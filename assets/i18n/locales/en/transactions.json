@@ -1062,6 +1062,8 @@
   "pricing": {
     "sourceAria": "Pricing source",
     "manualOverride": "Manual price override",
+    "stale": "Reopen the transaction and check its current price before saving a pricing change.",
+    "unavailable": "Update the Kassiber service to save pricing changes.",
     "manualOverrideHint": "Saves a reviewed price source and exact manual rate/value to the transaction row. Reprocess journals after saving.",
     "manualBasis": "Enter a rate or a total. Exclude network fees from sale proceeds. Enter only the rate if the debit is entirely fees or the included fee is unknown.",
     "automatic": "Automatic",

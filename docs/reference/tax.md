@@ -615,11 +615,21 @@ and the transaction editor. Existing prices and imported valuations
 stay as recorded. Check older manual totals against the payment before
 correcting them. Enter only a unit rate if the debit is entirely fees or
 the wallet included a fee without reporting its amount.
+
+Switching to manual pricing without entering a number uses the stored
+exact rate. For example, a debit of 0.004 BTC including 0.001 BTC in fees
+at EUR 100,000 per BTC gives EUR 300 in proceeds, even if the import shows
+EUR 400 for the entire debit. If there is only an imported total, enter
+the verified rate or sale proceeds yourself.
+
 Correcting the currency or evidence reference on a manual price leaves
 the exact rate and proceeds untouched, including an absent total. Change
 only the currency if the original code was wrong. This does not convert
 the amounts. A price in another currency than the book's still blocks
-journal processing for that row.
+journal processing for that row. A correction and its undo each apply
+only to the price reviewed at the time. If the price changed, reopen
+the transaction and check it before correcting it. Older corrections
+without a recorded price revision require a fresh correction.
 
 Each row explains itself: `category`, `blocks_reports`, the `root` for rows
 that only follow from another transaction, `evidence` and the next `actions`

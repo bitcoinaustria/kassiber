@@ -185,6 +185,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `store/src/semantics.rs` | `migrate_selected`, `partial_payout` | `TransactionBehavior::Immediate` | open (already) |
 | `store/src/stored_errors.rs` | `migrate` | `TransactionBehavior::Immediate` | open (already) |
 | `transactions/src/metadata/grouped.rs` | `update` | `WriteLock` before transaction lookup, validation, audit and journal invalidation | write |
+| `transactions/src/metadata.rs` | `Command::Revert` | One `WriteLock` covers transaction and event lookup, pricing revision checks, forward edit and invalidation | write |
 | `transactions/src/sql.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; metadata, notes, tags, documents, loans) | write |
 | `transfers/src/sql.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `transfers/src/legacy_refresh.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`) | write |

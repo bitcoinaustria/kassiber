@@ -197,6 +197,8 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             "pricing_source_kind",
             "pricing_quality",
             "pricing_external_ref",
+            "expected_pricing_revision",
+            "inherit_stored_rate",
             "review_status",
             "taxable",
             "at_regime",
@@ -204,7 +206,14 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             "kind",
         ],
         "ui.activity.stale" => &[],
-        "ui.transactions.history.revert" => &["transaction", "event", "field", "source", "reason"],
+        "ui.transactions.history.revert" => &[
+            "transaction",
+            "event",
+            "field",
+            "source",
+            "reason",
+            "check_pricing_revision",
+        ],
         "ui.transactions.history" => &[
             "transaction",
             "include_event",
@@ -262,9 +271,14 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             let source = get(args, "pricing_source_kind");
             let currency = get(args, "fiat_currency");
             let reference = get(args, "pricing_external_ref");
-            let valuation = ["fiat_rate", "fiat_value", "pricing_quality"]
-                .iter()
-                .any(|key| get(args, key).is_some());
+            let inherit_stored_rate = flag(args, "inherit_stored_rate", false)?;
+            let expected_pricing_revision = get(args, "expected_pricing_revision")
+                .map(|_| required(args, "expected_pricing_revision", "pricing revision"))
+                .transpose()?;
+            let valuation = inherit_stored_rate
+                || ["fiat_rate", "fiat_value", "pricing_quality"]
+                    .iter()
+                    .any(|key| get(args, key).is_some());
             // An omitted price is different from explicitly clearing it.
             let correction = !valuation
                 && (currency.is_some() || reference.is_some())
@@ -286,6 +300,8 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                 excluded: get(args, "excluded").cloned(),
                 pricing_evidence: reference.filter(|_| correction).cloned(),
                 manual_currency: currency.filter(|_| correction).cloned(),
+                expected_pricing_revision,
+                inherit_stored_rate,
                 pricing: reprice.then(|| PricingUpdate {
                     fiat_currency: value("fiat_currency"),
                     fiat_rate: value("fiat_rate"),
@@ -305,13 +321,21 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             }))
         }
         "ui.activity.stale" => Command::Stale,
-        "ui.transactions.history.revert" => Command::Revert {
-            transaction: required(args, "transaction", "transaction id")?,
-            event: required(args, "event", "event id")?,
-            field: optional(args, "field")?,
-            source: optional(args, "source")?.unwrap_or_else(|| "gui".into()),
-            reason: optional(args, "reason")?,
-        },
+        "ui.transactions.history.revert" => {
+            if !flag(args, "check_pricing_revision", true)? {
+                return Err(AppError::new(
+                    "validation",
+                    "Pricing checks cannot be disabled.",
+                ));
+            }
+            Command::Revert {
+                transaction: required(args, "transaction", "transaction id")?,
+                event: required(args, "event", "event id")?,
+                field: optional(args, "field")?,
+                source: optional(args, "source")?.unwrap_or_else(|| "gui".into()),
+                reason: optional(args, "reason")?,
+            }
+        }
         _ => Command::History(HistoryOptions {
             include_event: optional(args, "include_event")?,
             transaction: if kind == "ui.transactions.history" {

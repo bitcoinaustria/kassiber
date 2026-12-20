@@ -101,13 +101,12 @@ decimal string in the book's fiat currency (the cases' `fiat_currency`), plus an
 audit reason. Convert a receipt in another currency first and say so in the reason.
 For a sale, `fiat_value` is the proceeds for the principal, excluding the
 network fee even if the wallet debit includes it. Use a rate for a fee-only
-debit or an included fee of unknown size. To change only the evidence for
-an existing manual price, use `ui.transactions.metadata.update` with
-`pricing_source_kind` set to `manual_override` and `pricing_external_ref`.
-Omit rate, total, currency and quality so the stored price stays exact.
-When the user confirms a manual price was labelled with the wrong currency,
-send `pricing_source_kind` set to `manual_override` and the corrected
-`fiat_currency` without rate, total or quality. This preserves the numbers.
+debit or an included fee of unknown size. To correct only the evidence
+or currency label on an existing manual price, direct the user to the
+desktop transaction editor. Those corrections require the pricing revision
+from the editor's read. The agent tools cannot supply it. Never re-enter
+displayed numbers to work around this check. If undo reports a price
+conflict, ask the user to review the current price.
 Never relabel a foreign price to bypass a currency mismatch.
 A `price_currency_mismatch` case is a row priced in another currency than the
 book's (its detail names both); only a price override in the book's currency

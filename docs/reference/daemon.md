@@ -574,7 +574,15 @@ rules. The page and cursor remain unchanged. The AI tool uses normal paging.
 `ui.activity.stale` summarizes edit events that happened after the last journal
 processing run so report-readiness prompts can explain why reports are stale.
 `ui.transactions.history.revert` applies a selected field or event snapshot as a
-new forward metadata edit; it never updates or deletes prior history rows.
+new forward metadata edit and leaves prior history rows intact. A currency
+or evidence correction records the resulting pricing revision in local field
+metadata. Undo checks it under the writer lock, also for the inverse edit.
+An unbound or superseded correction fails with `conflict`. Revert a changed
+currency and its pricing pair together. A whole correction also checks the
+other edited fields. A separate note or exclusion undo remains available
+after a reprice. The desktop sends `check_pricing_revision: true` so older
+services refuse this command. The service always checks corrections and
+rejects an explicit `false`.
 
 `ai.providers.set_api_key` accepts
 `{"name":"provider","api_key":"..."}` or `{"name":"provider","api_key":null}`.
@@ -1131,14 +1139,32 @@ their exact scale. For a manual sale, derive the missing rate or proceeds
 from the principal after subtracting any included network fee. An unknown
 included fee or a fee-only debit requires a unit rate.
 
+The desktop requests `include_pricing_revision: true` on
+`ui.transactions.resolve` and sends the returned `transaction.pricingRevision`
+as `expected_pricing_revision` alongside `expected_scope` on price edits.
+The opaque revision covers the book, transaction, quantity, fee, exact and
+legacy price columns and provenance, including currency and evidence. A
+reload keeps a pending price edit bound to the original revision. A stale
+revision fails with `conflict`. Resolve and review the current price again.
+If an older service rejects the revision filter, the desktop retries
+the read without it once. Notes remain editable. Price writes stay disabled.
+
+Two operations require this revision. To switch to manual pricing or
+change its quality without entering numbers, send
+`pricing_source_kind: "manual_override"` and `inherit_stored_rate: true`.
+Omit both numbers. The core derives proceeds from the exact stored unit
+rate on the sale principal. A fee-only debit retains no proceeds. If the
+row only has a total or lacks an exact rate, enter a price explicitly.
+Never resubmit rounded display values as authored amounts.
+
 To correct an existing manual price's currency or evidence, send
 `pricing_source_kind: "manual_override"` and the changed `fiat_currency`,
 `pricing_external_ref` or both. Omit `fiat_rate`, `fiat_value` and
 `pricing_quality`. A currency correction requires a three-letter code and
 updates the pricing pair without converting the price. A null reference
 clears the evidence. Both exact numbers retain their stored values,
-including an absent total. A correction fails if an import has replaced
-the manual price. The grouped save takes the writer lock before looking
+including an absent total. A later manual price or import invalidates the
+correction. The grouped save takes the writer lock before looking
 up the transaction and holds it through validation, audit and invalidation.
 
 Exclusion preserves active custody evidence and kind overrides validate the

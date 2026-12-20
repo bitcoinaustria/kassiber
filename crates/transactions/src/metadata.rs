@@ -18,6 +18,7 @@ mod grouped;
 mod history;
 pub(crate) mod records;
 pub(crate) mod time;
+pub(crate) mod valuation;
 // The journal CLI reads page and bound their lists with the same helpers
 // (`_encode_event_cursor`, `_parse_iso_datetime`, `timestamp_predicate`).
 pub use cursor::{bind as cursor_bind, decode as decode_cursor, encode as encode_cursor};
@@ -294,6 +295,18 @@ fn append_fields(
     .remove(0);
     let id = uuid(conn)?;
     let version = int(&profile, "journal_input_version");
+    // Keep the guard in the existing append-only field metadata, including
+    // on a forward undo. No extra audit rows or stored price copies.
+    let correction = valuation::correction(changes.iter().map(|(field, _, _)| *field));
+    let revision = if correction {
+        Some(valuation::revision(&transaction(
+            conn,
+            scope.profile_id,
+            text(tx, "id"),
+        )?)?)
+    } else {
+        None
+    };
     conn.execute("INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,wallet_id,transaction_external_id,transaction_occurred_at,source,reason,changed_at,journal_input_version,journal_input_version_after,last_processed_input_version,last_processed_at,last_processed_tx_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         params![id, scope.workspace_id, scope.profile_id, text(tx,"id"), string(&value(tx,"wallet_id")), string(&value(tx,"external_id")), string(&value(tx,"occurred_at")), source, reason, now(conn)?, version, version+1, int(&profile,"last_processed_input_version"), string(&value(&profile,"last_processed_at")), int(&profile,"last_processed_tx_count")]).map_err(error)?;
     for (field, before, after) in changes {
@@ -331,6 +344,11 @@ fn append_fields(
                 ("before", before.clone()),
                 ("after", after.clone()),
             ])
+        } else if let Some(revision) = revision
+            .as_ref()
+            .filter(|_| valuation::correction_field(field))
+        {
+            dict([("pricing_revision_after", s(revision.as_str()))])
         } else {
             dict::<&str>([])
         };
@@ -470,15 +488,20 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
             field,
             source,
             reason,
-        } => history::revert(
-            conn,
-            scope,
-            transaction,
-            event,
-            field.as_deref(),
-            source,
-            reason.as_deref(),
-        ),
+        } => {
+            let lock = kassiber_store::WriteLock::begin(conn, "metadata_revert").map_err(error)?;
+            let result = history::revert(
+                &lock,
+                scope,
+                transaction,
+                event,
+                field.as_deref(),
+                source,
+                reason.as_deref(),
+            )?;
+            lock.commit().map_err(error)?;
+            Ok(result)
+        }
         _ => edit(conn, scope, command),
     }
 }
