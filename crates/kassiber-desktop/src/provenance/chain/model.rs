@@ -972,8 +972,10 @@ fn levels<'a>(nodes: &[&'a str], edges: &[(&'a str, &'a str)]) -> Block<'a> {
     // order. Two stable barycentre sweeps reduce crossings without moving
     // nodes to another level or using hypotheses to place physical links.
     let mut incoming = HashMap::<&str, Vec<&str>>::new();
-    for (&from, targets) in &adjacency {
-        for &to in targets {
+    // Sum predecessor ranks in node order. Hash map iteration can change
+    // floating-point rounding enough to break ties between rows.
+    for &from in nodes {
+        for &to in adjacency.get(from).into_iter().flatten() {
             incoming.entry(to).or_default().push(from);
         }
     }

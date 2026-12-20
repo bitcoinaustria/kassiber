@@ -142,8 +142,7 @@ fn opening_the_table_reveals_the_current_node_without_selecting_it() {
     assert!(rt.state.sent.is_empty());
 }
 
-#[test]
-fn a_range_endpoint_survives_table_and_graph_before_entering_flow() {
+fn trail_runtime() -> rune::Runtime<App> {
     let mut rt = runtime(1300.);
     rt.update(|a, _| {
         let query = json!({"observer":"public","mode":"overview"});
@@ -166,6 +165,12 @@ fn a_range_endpoint_survives_table_and_graph_before_entering_flow() {
         install_result(s, json!({"snapshot_id":"current","query":query,"nodes":nodes,"edges":edges}));
     });
     frames(&mut rt);
+    rt
+}
+
+#[test]
+fn a_range_endpoint_survives_table_and_graph_before_entering_flow() {
+    let mut rt = trail_runtime();
     for key in [
         "trail-range",
         "trail-node-1",
@@ -186,6 +191,34 @@ fn a_range_endpoint_survives_table_and_graph_before_entering_flow() {
     assert_eq!(flow.start, 1);
     assert!(!flow.example && flow.history.is_empty());
     assert!(rt.state.sent.is_empty());
+}
+
+#[test]
+fn a_panned_graph_reveals_the_range_endpoint_from_table_and_flow() {
+    for via in ["ca-view-table", "ca-view-flow"] {
+        let mut rt = trail_runtime();
+        rt.click("ca-view-graph");
+        frames(&mut rt);
+        let (x, y) = rt.find("ca-graph").unwrap();
+        rt.wheel_event(rune::WheelEvent::new(-2000., 0.).at(x, y).precise(true));
+        frames(&mut rt);
+        assert!(rt.find("ca-node-first").is_none());
+        for key in [
+            "ca-view-trail",
+            "trail-range",
+            "trail-node-1",
+            "trail-node-0",
+            via,
+            "ca-view-graph",
+        ] {
+            assert!(rt.find(key).is_some(), "{key}");
+            rt.click(key);
+            frames(&mut rt);
+        }
+        assert!(rt.find("ca-node-first").is_some(), "{via}");
+        assert!(rt.state.provenance.chain.sel.is_none());
+        assert!(rt.state.sent.is_empty());
+    }
 }
 
 #[test]
@@ -284,4 +317,17 @@ fn crossed_siblings_line_up_with_their_own_parent() {
     let p = &layout.positions;
     assert_eq!(p["a"].y, p["c"].y);
     assert_eq!(p["b"].y, p["d"].y);
+}
+
+#[test]
+fn tied_predecessor_ranks_keep_the_same_rows_across_layouts() {
+    // Both targets average the middle root's rank. Summing b, c, a
+    // instead of a, b, c can round e just below d.
+    for _ in 0..32 {
+        let layout = super::super::model::layout(
+            &["a", "b", "c", "d", "e"],
+            &[("a", "e"), ("b", "e"), ("c", "e"), ("b", "d")],
+        );
+        assert!(layout.positions["d"].y < layout.positions["e"].y);
+    }
 }

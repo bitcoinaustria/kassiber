@@ -155,13 +155,19 @@ fn view_toggle(tk: &Tk, s: &super::State) -> El {
                 if name == "graph"
                     && let Some(r) = s.result.as_deref()
                 {
-                    if s.table {
-                        if let Some(node) = s.table_anchor.and_then(|i| r.nodes.get(i)) {
-                            s.graph.anchor = Some(model::Sel::node(node.id.clone()));
-                        }
-                    } else if s.flow.active {
-                        s.graph.anchor = s.flow.focus(r);
+                    let anchor = if s.table {
+                        s.table_anchor
+                            .and_then(|i| r.nodes.get(i))
+                            .map(|node| model::Sel::node(node.id.clone()))
+                    } else {
+                        s.flow.focus(r)
+                    };
+                    // A range endpoint can move without opening the inspector.
+                    // A manually panned camera would ignore the new anchor.
+                    if anchor.is_some() && s.sel.is_none() {
+                        s.graph = Default::default();
                     }
+                    s.graph.anchor = anchor;
                 }
                 if name == "trail" {
                     // A selection elsewhere in the graph need not be on this path.
