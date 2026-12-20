@@ -594,6 +594,26 @@ pub fn is_book_refresh_event(env: &Value) -> bool {
     }
 }
 
+/// Graph follow-ups fill transaction references. They can arrive after the
+/// wallet-only reload has finished and carry no authority to rebuild journals.
+fn graph_followup_event(env: &Value) -> bool {
+    let data = &env["data"];
+    match env["kind"].as_str() {
+        Some("ui.freshness.background") => data["completed"].as_array().is_some_and(|jobs| {
+            !jobs.is_empty()
+                && jobs
+                    .iter()
+                    .all(|job| job["job_type"] == "wallet_graph_references")
+        }),
+        // The graph worker can fail before producing a completed job.
+        Some("ui.freshness.worker") => matches!(
+            data["code"].as_str(),
+            Some("freshness_background_open_failed" | "freshness_background_error")
+        ),
+        _ => false,
+    }
+}
+
 /// The lock screen's words for a refused unlock (`unlockFailureKey` + `formatDaemonEnvelopeError`).
 pub fn unlock_failure(r: &Reply) -> String {
     match r.error_detail["code"].as_str() {
@@ -1116,7 +1136,11 @@ impl App {
             }
             Incoming::Event(env) => {
                 if is_book_refresh_event(&env) {
-                    self.refresh_reads();
+                    if graph_followup_event(&env) {
+                        self.refresh_reads_only();
+                    } else {
+                        self.refresh_reads();
+                    }
                 }
                 crate::shell::on_event(self, &env);
             }

@@ -325,6 +325,8 @@ pub struct State {
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
     pub rollback: Option<Rollback>,
+    /// Dropped on navigation or a book change, before a sync has been sent.
+    reconnect: Option<Box<actions::Reconnect>>,
     /// `ui.wallets.sync_checked` in flight (menu sync, Refresh or Full rescan).
     pub syncing: bool,
     /// The wallet that sync is for: after navigating to another, its answer only notifies.
@@ -416,6 +418,7 @@ pub fn backend_required(app: &App, c: &Conn) -> bool {
 /// `isWalletSyncRunning`: this page's sync, a book refresh touching it, or an exchange sync.
 pub fn sync_running(app: &App) -> bool {
     app.wallets.detail.syncing
+        || app.wallets.detail.reconnect.is_some()
         || app.busy.syncing
         || crate::wallets::add::exchange::sync_pending(app)
 }
@@ -473,6 +476,7 @@ pub fn count(n: f64) -> String {
 
 impl State {
     pub(super) fn invalidate_page_reads(&mut self) {
+        self.reconnect = None;
         self.page_reads.clear();
         self.tx_first = None;
         self.tx_fetch = None;

@@ -1567,13 +1567,17 @@ source-scoped to that wallet, while a book/global refresh can enqueue the
 remaining wallet, rate, and journal jobs without duplicating the already queued
 source.
 
-The desktop uses `ui.wallets.sync_checked` for a single wallet from its
-page or the Wallet menu. The daemon advertises this streaming kind in
+The desktop uses `ui.wallets.sync_checked` for **Sync Current Wallet** and
+for Refresh and Full rescan on non-exchange wallet pages. Exchange API wallets
+use `ui.connections.exchange.sync` instead. The desktop supplies the active
+book scope when known, but that path has no `expected_wallet_id` check.
+
+The daemon advertises `ui.wallets.sync_checked` in
 `daemon.ready`. It requires `expected_scope`, `wallet`, `expected_wallet_id`
 and an explicit `process_journals` boolean. The menu sends `false`. Refresh
 and Full rescan on the page send `true` for the usual local journal step.
-The plan must select that single ID. A reassigned name or a name matching another wallet's ID
-returns `stale_context` before queueing work or contacting a backend.
+The plan must select that single ID. A reassigned name or a name matching
+another wallet's ID returns `stale_context` before queueing work or contacting a backend.
 The worker revalidates the selection before execution. The desktop never
 falls back to a label-only request if a different daemon starts.
 
@@ -1678,7 +1682,9 @@ Liquid graphs already present on the row are never replaced. A private source
 checkpoint advances the scan even past failed rows so the next sync can cover
 leftovers. Job results contain counts only. Completion emits the existing
 `ui.freshness.background` event, whose desktop query invalidation includes
-`ui.transactions.graph`. Ordinary graph reads remain local; the desktop's
+`ui.transactions.graph`. A graph-only completion or graph worker failure
+refreshes the display without requesting journal maintenance. A separate
+book refresh can still request maintenance. Ordinary graph reads remain local; the desktop's
 automatic wallet-backend lookup and the explicit lookup button are the only
 graph reads that reach a backend.
 

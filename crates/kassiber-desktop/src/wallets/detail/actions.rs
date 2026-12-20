@@ -230,6 +230,37 @@ enum Sync {
     Rescan,
 }
 
+pub(super) struct Reconnect {
+    ticket: crate::app::Ticket,
+    mode: Sync,
+    scope: Value,
+    wallet: String,
+    label: String,
+}
+
+fn after_reconnect(app: &mut App, r: &Reply) {
+    let Some(pending) = app.wallets.detail.reconnect.take() else {
+        return;
+    };
+    if !pending.ticket.answers(app)
+        || pending.scope != app.expected_scope()
+        || !super::current(app).is_some_and(|c| c.id == pending.wallet && c.label == pending.label)
+    {
+        return;
+    }
+    if let Some(error) = &r.error {
+        app.wallets.detail.sync_error = Some(error.clone());
+    } else if !supports_checked_sync(app) {
+        app.wallets.detail.sync_error = Some(t("connections:detail.sync.checkedSyncRequired"));
+    } else if r.data["environment_blocked"] != false {
+        app.wallets.detail.sync_error = Some(t("chrome:network.offlineMode.environment"));
+    } else if r.data["offline"] != false {
+        app.wallets.detail.sync_error = Some(t("chrome:network.offlineMode.on"));
+    } else if super::menu::Availability::of(app).enabled(super::menu::Action::Sync) {
+        request_sync(app, pending.mode);
+    }
+}
+
 pub(super) fn sync_current(app: &mut App) {
     request_sync(app, Sync::WalletOnly);
 }
@@ -257,7 +288,34 @@ fn request_sync(app: &mut App, mode: Sync) {
         app.wallets.detail.cert_problem = None;
         return;
     }
-    if app.wallets.detail.syncing || app.wallets.detail.core_testing || app.busy.syncing {
+    if app.wallets.detail.syncing
+        || app.wallets.detail.core_testing
+        || app.busy.syncing
+        || app.wallets.detail.reconnect.is_some()
+    {
+        return;
+    }
+    if app.daemon_error.is_some() && mode != Sync::WalletOnly {
+        // A local read restarts the supervisor. Its reply follows the new
+        // daemon.ready and confirms the book and offline policy before sync.
+        if app.locked || super::switching_book(app) {
+            return;
+        }
+        let scope = app.expected_scope();
+        let ticket = app.send_ticket(
+            "ui.network.offline",
+            json!({"expected_scope": scope}),
+            "wallets.detail.reconnect",
+        );
+        app.wallets.detail.cert_problem = None;
+        app.wallets.detail.sync_error = None;
+        app.wallets.detail.reconnect = Some(Box::new(Reconnect {
+            ticket,
+            scope,
+            mode,
+            wallet: c.id,
+            label: c.label,
+        }));
         return;
     }
     if !supports_checked_sync(app) {
@@ -782,6 +840,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     match tag {
+        "wallets.detail.reconnect" => after_reconnect(app, r),
         "wallets.detail.sync" | "wallets.detail.sync_full" | super::WALLET_ONLY_SYNC => {
             app.wallets.detail.syncing = false;
             // Its notice names the wallet it was for; its error shows only on that wallet's page.

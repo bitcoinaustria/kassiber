@@ -220,6 +220,54 @@ mod tests {
     }
 
     #[test]
+    fn refresh_after_exit_rechecks_the_daemon_and_the_original_wallet() {
+        use crate::app::tests::{answer, drop_answers};
+        for case in ["ready", "legacy", "switched", "left", "offline", "no_ready"] {
+            let mut a = test_wallet();
+            a.daemon_error = Some("exited".into());
+            assert!(!MenuState::of(&a).enabled(Gate::Wallet(Action::Sync)));
+            super::super::sync_now(&mut a);
+            super::super::sync_now(&mut a);
+            assert_eq!(a.sent.len(), 1);
+            assert_eq!(a.sent[0].0, "ui.network.offline");
+            let id = a.pending.keys().next().unwrap().clone();
+            drop_answers(&mut a);
+            if case != "no_ready" {
+                a.daemon_error = None;
+                let kind = if case == "legacy" {
+                    "ui.wallets.sync"
+                } else {
+                    "ui.wallets.sync_checked"
+                };
+                a.daemon_ready = Some(json!({"supported_kinds":[kind]}));
+            }
+            if case == "switched" {
+                a.shell.switching_profile = Some("next".into());
+            }
+            if case == "left" {
+                a.wallets.detail.leave();
+            }
+            answer(
+                &mut a,
+                &id,
+                "ui.network.offline",
+                json!({
+                    "offline":case == "offline", "environment_blocked":false
+                }),
+            );
+            a.pump();
+            if case == "ready" {
+                assert_eq!(a.sent.len(), 2);
+                assert_eq!(a.sent[1].0, "ui.wallets.sync_checked");
+                assert_eq!(a.sent[1].1["expected_wallet_id"], "w");
+                assert_eq!(a.sent[1].1["expected_scope"], a.expected_scope());
+            } else {
+                assert_eq!(a.sent.len(), 1, "{case}");
+            }
+        }
+    }
+
+    #[test]
     fn detail_refresh_keeps_the_journal_step_with_the_same_id_guard() {
         let mut a = test_wallet();
         super::super::sync_now(&mut a);

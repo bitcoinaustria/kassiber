@@ -355,6 +355,41 @@ mod tests {
     }
 
     #[test]
+    fn graph_followups_only_reload_reads_and_preserve_independent_refreshes() {
+        let graph = json!({"job_type":"wallet_graph_references"});
+        let background = |jobs: Value| {
+            json!({"kind":"ui.freshness.background","schema_version":1,
+            "event":true, "data":{"completed":jobs}})
+        };
+        let failed = |code: &str| {
+            json!({"kind":"ui.freshness.worker","schema_version":1,
+            "event":true, "data":{"status":"error","code":code}})
+        };
+        for event in [
+            background(json!([graph])),
+            failed("freshness_background_open_failed"),
+            failed("freshness_background_error"),
+        ] {
+            let mut a = book();
+            a.badges = Some(crate::model::Badges {
+                journals_needs_processing: true,
+                ..Default::default()
+            });
+            a.handle(1, crate::daemon::Incoming::Event(event.clone()));
+            assert_eq!(a.cycle.phase, Phase::StartRev);
+            a.release_cycle();
+            assert!(!a.journals_updating());
+
+            let mixed = background(json!([graph, {"job_type":"onchain_wallet_history"}]));
+            a.handle(1, crate::daemon::Incoming::Event(mixed));
+            a.handle(1, crate::daemon::Incoming::Event(event));
+            a.release_cycle();
+            a.release_cycle();
+            assert!(a.journals_updating());
+        }
+    }
+
+    #[test]
     fn wallet_menu_sync_does_not_schedule_a_journal_rebuild_on_reload() {
         for stale in [false, true] {
             let mut a = crate::wallets::detail::menu::test_wallet();
