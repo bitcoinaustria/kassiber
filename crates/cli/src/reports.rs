@@ -43,6 +43,7 @@ pub const COMMANDS: &[&str] = &[
     "reports.privacy-hygiene",
     "reports.privacy-mirror",
     "reports.key-exposure",
+    "reports.private-origins",
     "reports.source-funds",
     "source-funds.sources.list",
     "source-funds.links.list",
@@ -72,6 +73,23 @@ pub fn kind(command: &str) -> Option<&'static str> {
     }
 }
 pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<Value, AppError> {
+    if command == "reports.private-origins" {
+        let review = args.text("review_file").map(private_review).transpose()?;
+        return book.reports(
+            command,
+            &dict([
+                (
+                    "workspace",
+                    args.get("workspace").cloned().unwrap_or(Value::Null),
+                ),
+                (
+                    "profile",
+                    args.get("profile").cloned().unwrap_or(Value::Null),
+                ),
+                ("review", review.unwrap_or(Value::Null)),
+            ]),
+        );
+    }
     if command == "reports.psbt-privacy" {
         return book.reports(command, &psbt_request(args)?);
     }
@@ -233,6 +251,34 @@ fn exit_tax_request(args: &Namespace) -> Value {
         kassiber_envelope::set(&mut request, "assumed_btc_price", price.clone());
     }
     request
+}
+
+/// Only this CLI command reads a caller's file. Keep its path and parser
+/// diagnostics out of the report request and any failure response.
+fn private_review(path: &str) -> Result<Value, AppError> {
+    use std::io::Read;
+    let invalid = || {
+        AppError::new(
+            "validation",
+            "Expected a local private review JSON object up to 1 MiB",
+        )
+    };
+    let absolute = std::env::current_dir().map_err(|_| invalid())?.join(path);
+    if !kassiber_paths::core_storage::local_path(&absolute) {
+        return Err(invalid());
+    }
+    let file = kassiber_paths::open_regular_nofollow(&absolute).map_err(|_| invalid())?;
+    let mut raw = String::new();
+    file.take(1_048_577)
+        .read_to_string(&mut raw)
+        .map_err(|_| invalid())?;
+    if raw.len() > 1_048_576 {
+        return Err(invalid());
+    }
+    match kassiber_pytext::loads(&raw).map_err(|_| invalid())? {
+        v @ Value::Dict(_) => Ok(v),
+        _ => Err(invalid()),
+    }
 }
 
 /// The shared report request plus `--taproot-hidden`, the key-exposure report's own flag.

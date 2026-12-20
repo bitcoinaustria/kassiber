@@ -14,6 +14,7 @@ pub const KINDS: &[&str] = &[
     "ui.reports.portfolio_summary",
     "ui.reports.tax_summary",
     "ui.reports.balance_history",
+    "ui.reports.private_origins",
     "ui.reports.privacy_hygiene",
     "ui.reports.privacy_mirror",
     "ui.reports.key_exposure",
@@ -67,6 +68,21 @@ pub const KINDS: &[&str] = &[
     "ui.reports.cross_check",
 ];
 pub fn execute(book: &mut dyn Book, kind: &str, raw: Option<&Value>) -> Result<Value, AppError> {
+    if kind == "ui.reports.private_origins" {
+        let args = cross_check_args(raw)?;
+        let scope = get(&args, "expected_scope");
+        let review = get(&args, "review");
+        if !matches!(scope, Some(Value::Dict(_)))
+            || !matches!(review, None | Some(Value::Dict(_)))
+            || !matches!(&args, Value::Dict(fields) if fields.len() == 1 + usize::from(review.is_some()))
+        {
+            return Err(AppError::new(
+                "validation",
+                "Expected book scope and an optional private review object",
+            ));
+        }
+        return book.reports(kind, &args);
+    }
     if kind == "ui.privacy_hygiene.snapshot" {
         return book.reports(kind, raw.unwrap_or(&Value::Null));
     }
@@ -934,6 +950,7 @@ mod tests {
                 "ui.reports.export_audit_package",
                 "ui.reports.lightning_profitability",
                 "ui.reports.cross_check",
+                "ui.reports.private_origins",
                 "ui.reports.key_exposure",
                 "ui.reports.wealth_preview",
                 "ui.reports.preview_layout",
