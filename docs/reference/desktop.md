@@ -626,8 +626,10 @@ strand, with a block for the coin at its outer end (the fee has none). The
 glass piece folds sooner, past 60 legs a side, so a large transaction keeps the
 same shape instead of growing into a tall column of hairlines; the list below
 keeps every leg. It is seen from one fixed angle and does not turn. The
-ribbons meet in one slim glass collar, since a transaction spends its inputs
-together; their order does not say which input paid which output. Frosted
+smoked glass ribbons meet in one slim collar. Their upper edges catch more
+light than their lower edges in both the GPU view and the CPU fallback.
+A transaction spends its inputs together. The order of the ribbons does
+not say which input paid which output. Frosted
 ribbons carry no known amount, and hidden values give every leg an equal share
 of the same shape. The legend names only the swatches the drawing uses. As on mempool, the inputs and outputs are listed below the
 graph, inputs on the left. An input whose coin a row in this book

@@ -13,7 +13,7 @@ struct Mat {
 struct Frame {
     rot: mat4x4<f32>,        // model → view rotation (pitch about X, then yaw about Y)
     half: vec4<f32>,         // frame half width, half height (scene units), target px w, h
-    bg: vec4<f32>,           // linear background (the surface colour)
+    bg: vec4<f32>,           // linear surface colour, w = dark theme
     sky: vec4<f32>,          // hemisphere sky colour × intensity, w = highlighted part id
     ground: vec4<f32>,       // hemisphere ground colour × intensity, w = environment intensity
     key: vec4<f32>,          // key light direction (view space), w = intensity
@@ -32,6 +32,7 @@ struct VIn {
     @location(1) normal: vec3<f32>,
     @location(2) mat: u32,
     @location(3) part: u32,
+    @location(4) uv: vec2<f32>,
 };
 
 struct VOut {
@@ -39,6 +40,7 @@ struct VOut {
     @location(0) n: vec3<f32>,
     @location(1) @interpolate(flat) mat: u32,
     @location(2) @interpolate(flat) part: u32,
+    @location(3) uv: vec2<f32>,
 };
 
 @vertex
@@ -50,6 +52,7 @@ fn vs(v: VIn) -> VOut {
     o.n = (f.rot * vec4<f32>(v.normal, 0.0)).xyz;
     o.mat = v.mat;
     o.part = v.part;
+    o.uv = v.uv;
     return o;
 }
 
@@ -212,16 +215,38 @@ fn fs_opaque(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
 @fragment
 fn fs_glass(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let c = shade(o.mat, o.n, o.clip.xy, front);
+    var c = shade(o.mat, o.n, o.clip.xy, front);
+    // The light follows the ribbon surface, even on a bend.
+    let x = o.uv.x;
+    let y = o.uv.y;
+    // Input and output meshes wind in opposite directions. Light the screen-facing top edge of both.
+    let orientation = select(1.0, -1.0, dpdy(y) > 0.0);
+    if (o.mat == 4u) {
+        c += vec3<f32>(0.1134);
+    } else if (o.mat < 2u) {
+        let frost = o.mat == 1u;
+        let u = abs(y);
+        let silver = vec3<f32>(0.88, 0.93, 1.0);
+        let sky = 0.5 + 0.5 * y * orientation;
+        let rim = smoothstep(0.87, 0.998, u);
+        let inner = pow(u, 5.0) * (0.037 + 0.064 * sky);
+        // The light theme transmits a brighter background through the glass.
+        let dark = f.bg.w;
+        let face = c * select(mix(0.56, 0.148, dark), mix(0.64, 0.425, dark), frost);
+        let depth = 0.018 + 0.026 * sky * sky + 0.013 * (1.0-x);
+        let edge = rim * (0.145 + 0.26 * sky) * mix(0.24, 1.0, dark);
+        c = face + silver * (depth + inner + edge);
+    }
     return vec4<f32>(neutral(c), 1.0);
 }
 
-// Highlight sleeve: MeshBasicMaterial, opacity 0.42, only on the lit leg.
+// Highlight sleeve: MeshBasicMaterial, stronger at the rim, only on the lit leg.
 @fragment
 fn fs_sleeve(o: VOut) -> @location(0) vec4<f32> {
     if (f32(o.part) != f.sky.w) { discard; }
     let c = f.mats[o.mat].color.rgb;
-    return vec4<f32>(c * 0.42, 0.42);
+    let alpha = mix(0.18, 0.54, smoothstep(0.62, 0.98, abs(o.uv.y)));
+    return vec4<f32>(c * alpha, alpha);
 }
 
 // ---- Fullscreen helpers: separable blur of what lies behind the glass.

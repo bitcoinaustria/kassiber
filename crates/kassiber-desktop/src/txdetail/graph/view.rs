@@ -401,13 +401,12 @@ fn legend(c: &Ctx, keys: &[&'static str]) -> El {
     let swatch = |k: &str| -> (Color, Option<Color>) {
         let h = |s: &str| rune::color::hex(s).expect("colour");
         match k {
-            "known" => (h("#8fb4ff"), Some(Color::WHITE.alpha(0.4))),
+            "known" => (
+                glass::ribbon_face(tk.dark, false),
+                Some(Color::WHITE.alpha(0.4)),
+            ),
             "unknown" => (
-                if tk.dark {
-                    h("#94a3b8").alpha(0.6)
-                } else {
-                    h("#cbd5e1").alpha(0.8)
-                },
+                glass::ribbon_face(tk.dark, true),
                 Some(Color::WHITE.alpha(0.6)),
             ),
             "own" => (h("#2563eb"), None),

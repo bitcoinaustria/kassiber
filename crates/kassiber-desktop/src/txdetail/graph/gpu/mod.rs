@@ -127,10 +127,6 @@ fn lin(hex: &str) -> [f32; 3] {
     [c.r, c.g, c.b]
 }
 
-fn color_lin(c: Color) -> [f32; 4] {
-    [c.r, c.g, c.b, 1.0]
-}
-
 /// (colour, attenuation, roughness, distance, transmission, glow, glow intensity, rim)
 type Tone = (
     &'static str,
@@ -145,10 +141,10 @@ type Tone = (
 
 const LIGHT_TONES: [Tone; 5] = [
     (
-        "#d6e6ff", "#2f7cf6", 0.04, 1.1, 0.92, "#000000", 0.0, "#ffffff",
+        "#a6a7a9", "#595a5b", 0.04, 1.1, 0.92, "#000000", 0.0, "#ffffff",
     ),
     (
-        "#f5f7fa", "#b8c2d0", 0.5, 3.0, 0.85, "#000000", 0.0, "#ffffff",
+        "#f1f1f1", "#b8b9ba", 0.5, 3.0, 0.85, "#000000", 0.0, "#ffffff",
     ),
     (
         "#ffe9a8", "#f59e0b", 0.06, 0.8, 0.9, "#000000", 0.0, "#fff7d6",
@@ -162,10 +158,10 @@ const LIGHT_TONES: [Tone; 5] = [
 ];
 const DARK_TONES: [Tone; 5] = [
     (
-        "#9cc4ff", "#3b82f6", 0.05, 1.4, 0.55, "#1d4ed8", 0.45, "#cfe1ff",
+        "#8c8d8f", "#454648", 0.05, 1.4, 0.55, "#252628", 0.45, "#eeeeef",
     ),
     (
-        "#cbd3de", "#94a3b8", 0.5, 3.0, 0.45, "#334155", 0.4, "#e2e8f0",
+        "#cdcdcf", "#959698", 0.5, 3.0, 0.45, "#3c3d3f", 0.4, "#e7e7e7",
     ),
     (
         "#ffd466", "#f59e0b", 0.06, 1.0, 0.5, "#b45309", 0.6, "#fff1c2",
@@ -174,7 +170,7 @@ const DARK_TONES: [Tone; 5] = [
         "#e9dcb8", "#c9a860", 0.5, 2.5, 0.45, "#57451f", 0.4, "#f6ecd2",
     ),
     (
-        "#dbe5f3", "#60a5fa", 0.03, 4.0, 0.62, "#1e293b", 0.5, "#e0ecff",
+        "#dedede", "#959595", 0.03, 4.0, 0.62, "#242426", 0.5, "#e0ecff",
     ),
 ];
 
@@ -215,7 +211,7 @@ fn materials(dark: bool) -> [Mat; 12] {
         m[i] = glass_mat(tones[i], 0.6);
     }
     m[4] = glass_mat(tones[4], 1.4);
-    m[5] = satin_mat(if dark { "#0b1220" } else { "#3f4a5c" });
+    m[5] = satin_mat(if dark { "#58595b" } else { "#414244" });
     m[6] = satin_mat("#2563eb");
     m[7] = satin_mat(if dark { "#64748b" } else { "#7b8798" });
     m[8] = satin_mat(if dark { "#60a5fa" } else { "#3b82f6" });
@@ -271,7 +267,13 @@ fn frame_uniform(job: &Job, size: (u32, u32)) -> FrameUniform {
             size.0 as f32,
             size.1 as f32,
         ],
-        bg: color_lin(job.bg),
+        // The surface is opaque. The fourth component selects the ribbon lighting.
+        bg: [
+            job.bg.r,
+            job.bg.g,
+            job.bg.b,
+            if job.dark { 1.0 } else { 0.0 },
+        ],
         sky: [sky_c[0] * hemi, sky_c[1] * hemi, sky_c[2] * hemi, hl as f32],
         ground: [
             ground_c[0] * hemi,
@@ -320,6 +322,21 @@ fn shader_sources() -> (String, String) {
     let scene = all[..split].to_owned();
     let blur = format!("{}{}", "", &all[split..]);
     (scene, blur)
+}
+
+#[test]
+fn ribbon_shader_compiles_without_a_device() {
+    use wgpu::wgsl_hooks::{self, SpvEmitRequest};
+
+    wgpu::register_wgsl_compiler();
+    let hooks = wgsl_hooks::get().expect("Rune WGSL compiler");
+    let (scene, _) = shader_sources();
+    (hooks.emit_spv)(&SpvEmitRequest {
+        source: &scene,
+        constants: &[],
+        entry_point: None,
+    })
+    .expect("compile the glass scene");
 }
 
 impl Pipes {
@@ -395,8 +412,7 @@ impl Pipes {
             bind_group_layouts: &[Some(&scene_bgl)],
             immediate_size: 0,
         });
-        let vattrs =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32];
+        let vattrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32, 4 => Float32x2];
         let vlayout = Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<mesh::Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
