@@ -9,7 +9,7 @@ use crate::i18n::t;
 use crate::icons as I;
 use crate::logos::{self, Logo};
 use crate::overview::add_connection::{Art, Category, Frame, Source};
-use crate::overview::catalog::{CATEGORIES, SOURCES};
+use crate::overview::catalog::{CATEGORIES, DEVICES, SOURCES};
 use crate::theme::Tk;
 use crate::ui::ic;
 
@@ -26,9 +26,11 @@ pub fn selected(app: &App) -> &'static Source {
 fn visible(app: &App) -> Vec<&'static Source> {
     let query = app.ov.add_search.text.trim().to_lowercase();
     let category = app.ov.add_category.unwrap_or("wallets");
+    let device_group = available(app) && query.is_empty();
     SOURCES
         .iter()
         .filter(|s| app.prefs.developer_tools || !s.dev_only)
+        .filter(|s| !device_group || s.id == "ledger" || app.ov.add_selected == Some(s.id) || !hardware_brand(s.id))
         .filter(|s| !super::history_import(app) || super::is_history_source(s))
         .filter(|s| super::history_import(app) || !super::meta::history_only(s.id))
         .filter(|s| {
@@ -38,9 +40,131 @@ fn visible(app: &App) -> Vec<&'static Source> {
                 format!("{} {} {}", s.title(), s.description(), s.id)
                     .to_lowercase()
                     .contains(&query)
+                || (s.id=="descriptor" && "wallet import qr bbqr xpub ypub zpub bsms output descriptor bitcoin core electrum caravan multisig".contains(&query))
             }
         })
         .collect()
+}
+
+/// Continue only with a visible source. In particular a search must not
+/// accidentally launch the form for an earlier, now hidden selection.
+pub(super) fn choice(app: &App) -> Option<&'static Source> {
+    if super::st(app).hardware {
+        return None;
+    }
+    selected_visible(app, &visible(app))
+}
+fn selected_visible(app: &App, shown: &[&'static Source]) -> Option<&'static Source> {
+    shown
+        .iter()
+        .copied()
+        .find(|s| s.id == selected(app).id)
+        .or_else(|| shown.first().copied())
+}
+
+fn hardware_brand(id: &str) -> bool {
+    matches!(
+        id,
+        "bitbox" | "coldcard" | "foundation-passport" | "ledger" | "trezor"
+    )
+}
+fn devices() -> impl Iterator<Item = &'static Source> {
+    SOURCES
+        .iter()
+        .filter(|s| hardware_brand(s.id))
+        .chain(DEVICES)
+}
+
+pub(super) fn brand_name(id: &str) -> Option<String> {
+    devices()
+        .find(|s| s.id == id)
+        .or_else(|| super::source(id))
+        .map(Source::title)
+}
+
+fn available(a: &App) -> bool {
+    a.ov.add_open
+        && !a.locked
+        && !a.prefs.hide_sensitive()
+        && !super::history_import(a)
+        && !super::submitting(a)
+        && super::st(a).step == super::Step::Source
+}
+
+fn matches_device(src: &Source, query: &str) -> bool {
+    format!("{} {}", src.title(), src.id)
+        .to_lowercase()
+        .contains(query)
+}
+
+pub(super) fn open_device(a: &mut App, id: &'static str) {
+    if !available(a) {
+        return;
+    }
+    let Some(brand) = devices().find(|src| src.id == id) else {
+        return;
+    };
+    let src = super::source("descriptor").unwrap();
+    a.ov.add_selected = Some(src.id);
+    super::reset_form(a, src);
+    let s = super::stm(a);
+    s.form.label = rune::TextEdit::new(brand.title());
+    s.import.brand = Some(id);
+    s.step = super::Step::Setup;
+}
+
+fn hardware(app: &App, cx: &Cx<App>, tk: &Tk, query: &str) -> El {
+    let all = super::st(app).hardware;
+    let mut grid = col().w_full().gap(tk.r(0.65));
+    let models: Vec<_> = devices()
+        .filter(|d| all || matches_device(d, query))
+        .collect();
+    let columns = if all && app.shell.window_w >= tk.r(45.) {
+        3
+    } else {
+        1
+    };
+    for group in models.chunks(columns) {
+        let mut line = row().w_full().gap(tk.r(0.65));
+        for &src in group {
+            let id = src.id;
+            let name = src.title();
+            let label = t("connections:walletImport.title");
+            let tile = row()
+                .key(format!("add-hardware-{id}"))
+                .role("button")
+                .label(format!("{name} · {label}"))
+                .focusable(true)
+                .grow(1.)
+                .w(0.)
+                .min_w(0.)
+                .min_h(tk.r(4.5))
+                .padding(tk.r(0.85))
+                .gap(tk.r(0.75))
+                .center_y()
+                .radius(tk.r(0.65))
+                .border(1., tk.border)
+                .border_layout()
+                .hover(tk.row_hover)
+                .child(art(app, cx, tk, src, tk.r(1.7), tk.r(2.), tk.r(1.4)))
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .gap(tk.r(0.2))
+                        .child(text(name).font(tk.tsm(600.)).color(tk.fg).wrap())
+                        .child(text(label).font(tk.txs(400.)).color(tk.muted_fg).wrap()),
+                )
+                .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
+                .on_press(move |a: &mut App| open_device(a, id));
+            line = line.child(tile);
+        }
+        for _ in group.len()..columns {
+            line = line.child(el().grow(1.).w(0.));
+        }
+        grid = grid.child(line);
+    }
+    grid
 }
 
 /// The source's logo file, flattened to a black (dark: white) silhouette where the web's
@@ -175,10 +299,13 @@ fn category_button(app: &App, tk: &Tk, c: &'static Category) -> El {
         .child(text(c.label()).font(tk.tsm(400.0)).color(ink))
 }
 
-fn source_row(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
-    let is_selected = selected(app).id == src.id;
+fn source_row(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source, is_selected: bool) -> El {
     let id = src.id;
-    let title = src.title();
+    let title = if id == "ledger" {
+        "Ledger Live".to_owned()
+    } else {
+        src.title()
+    };
     let detail = src
         .format_label()
         .or_else(|| src.path_label())
@@ -227,6 +354,9 @@ fn source_row(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
         );
     if src.planned {
         r = r.child(planned_badge(tk));
+    }
+    if app.shell.window_w > 0. && app.shell.window_w < tk.r(40.) {
+        return r;
     }
     // The palette's right-aligned detail column (`ml-auto max-w-[45%] truncate text-xs`).
     r.child(el().grow(1.0)).child(
@@ -356,6 +486,23 @@ pub fn summary_of(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El 
 /// selected source's summary.
 pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     let shown = visible(app);
+    let query = app.ov.add_search.text.trim().to_lowercase();
+    let width = app.shell.window_w;
+    let narrow = width > 0. && width < tk.r(56.);
+    if super::st(app).hardware && available(app) {
+        return col()
+            .w_full()
+            .h_full()
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(
+                col()
+                    .w_full()
+                    .padding(tk.r(1.25))
+                    .child(hardware(app, cx, tk, "")),
+            );
+    }
     let mut cats = col().w_full().padding(tk.r(0.5)).gap(tk.r(0.125));
     let history = super::history_import(app);
     for c in CATEGORIES
@@ -388,7 +535,45 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 .min_w(0.0),
         );
     let mut list = col().w_full().padding(tk.r(0.5)).gap(tk.r(0.125));
-    if shown.is_empty() {
+    let hardware_entry = available(app)
+        && (if query.is_empty() {
+            app.ov.add_category.unwrap_or("wallets") == "wallets"
+        } else {
+            t("connections:walletImport.hardware")
+                .to_lowercase()
+                .contains(&query)
+                || "hardware qr microsd".contains(&query)
+        });
+    let brands =
+        available(app) && !query.is_empty() && devices().any(|d| matches_device(d, &query));
+    if hardware_entry {
+        let label = t("connections:walletImport.hardware");
+        list = list.child(
+            row()
+                .w_full()
+                .key("add-hardware")
+                .role("button")
+                .label(label.clone())
+                .focusable(true)
+                .center_y()
+                .gap(tk.r(0.75))
+                .padding(tk.r(0.65))
+                .radius(tk.r(0.5))
+                .hover(tk.row_hover)
+                .child(ic(&I::SCAN_LINE, tk.r(1.3), tk.fg))
+                .child(text(label).font(tk.tsm(600.)).color(tk.fg).grow(1.).wrap())
+                .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
+                .on_press(|a: &mut App| {
+                    if available(a) {
+                        super::stm(a).hardware = true;
+                    }
+                }),
+        );
+    }
+    if brands {
+        list = list.child(hardware(app, cx, tk, &query));
+    }
+    if shown.is_empty() && !hardware_entry && !brands {
         let msg = if app.ov.add_search.text.trim().is_empty() {
             "connections:add.noFilterMatch"
         } else {
@@ -402,8 +587,18 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 .py(tk.r(0.5)),
         );
     }
+    let active = selected_visible(app, &shown);
     for s in &shown {
-        list = list.child(source_row(app, cx, tk, s));
+        if brands && s.id != "ledger" && devices().any(|d| d.id == s.id) {
+            continue;
+        }
+        list = list.child(source_row(
+            app,
+            cx,
+            tk,
+            s,
+            active.is_some_and(|v| v.id == s.id),
+        ));
     }
     let middle = col()
         .h_full()
@@ -429,18 +624,18 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .child(
-            col()
-                .w_full()
-                .padding(tk.r(1.0))
-                .child(summary_of(app, cx, tk, selected(app))),
-        );
+        .child(col().w_full().padding(tk.r(1.0)).child(summary_of(
+            app,
+            cx,
+            tk,
+            active.unwrap_or_else(|| selected(app)),
+        )));
     row()
         .w_full()
         .h_full()
         .child(
             col()
-                .w(190.0)
+                .w(if narrow { tk.r(8.) } else { 190. })
                 .h_full()
                 .border_sides([0.0, 1.0, 0.0, 0.0], tk.border)
                 .border_layout()
@@ -450,5 +645,5 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 .child(cats),
         )
         .child(middle)
-        .child(right)
+        .children((!narrow && !shown.is_empty()).then_some(right))
 }

@@ -1,4 +1,29 @@
 {
+  "walletImport": {
+    "title": "Wallet importieren",
+    "hardware": "Hardware-Wallet",
+    "hardwareHint": "Wähle das Gerät, von dem der Export stammt. Für andere Geräte kannst du „Wallet-Export“ verwenden. Kassiber liest den Export lokal und verbindet sich nicht mit dem Gerät.",
+    "help": "Verwende einen öffentlichen Bitcoin-Export einer bestehenden Wallet. Kassiber prüft die Adressen lokal.",
+    "drop": "Füge einen Deskriptor, BSMS-Datensatz oder erweiterten öffentlichen Schlüssel ein oder ziehe eine Datei oder ein QR-Bild hierher.",
+    "file": "Datei wählen",
+    "warning": "Gib hier keine Wiederherstellungswörter, privaten Schlüssel oder Wallet-Backups ein.",
+    "check": "Wallet prüfen",
+    "review": "Wallet prüfen",
+    "checking": "Prüfung läuft…",
+    "compare": "Vergleiche diese Adressen vor dem Speichern mit deiner Wallet. Der Sync ist optional.",
+    "type": "Adresstyp wählen",
+    "typeHelp": "Prüfe den Adresstyp in der ursprünglichen Wallet. Der Schlüssel allein gibt ihn nicht an.",
+    "change": "Erste Wechselgeldadresse",
+    "receive": "Erste Empfangsadresse",
+    "threshold": "Multisig · {{policy}} Signaturen",
+    "origins": "Fingerabdrücke und Ableitungspfade",
+    "advanced": "Scan-Einstellungen",
+    "noBackend": "Kein Sync-Backend",
+    "save": "Wallet speichern",
+    "choose": "Wähle anhand des Skripts und der ersten Adresse ein Konto aus.",
+    "invalid": "Export konnte nicht gelesen werden. Prüfe das Netzwerk des Buchs und verwende einen öffentlichen Deskriptor, einen BSMS-Datensatz, einen Kontoschlüssel oder ein einzelnes QR-Bild.",
+    "hidden": "Deaktiviere den Datenschutzmodus, um eine Wallet zu importieren."
+  },
   "accountGroups": {
     "loadError": "Die Kontenzuordnung konnte nicht geladen werden.",
     "count_one": "{{count}} Konto",
@@ -2163,11 +2188,9 @@
         "title": "Wallet-Export",
         "description": "Import aus Descriptor, BSMS, xpub-Familie oder Wallet-Export.",
         "details": [
-          "Standardmäßig Mainnet",
-          "Nutzt ein konfiguriertes Bitcoin-Backend",
-          "Füge einen gängigen Wallet-Export oder Descriptor ein",
-          "ypub/zpub/upub/vpub-Keys und BSMS-Einträge werden in Descriptors umgewandelt",
-          "Kassiber speichert Empfangs- und Change-Zweige, wenn vorhanden"
+          "Öffne eine Datei oder ein QR-Bild, scanne einen QR-Code oder füge einen öffentlichen Export ein",
+          "Vergleiche vor dem Speichern das Netzwerk und die ersten Adressen mit deiner Wallet",
+          "Die Prüfung erfolgt lokal. Du entscheidest, ob du synchronisieren möchtest"
         ]
       },
       "address-list": {
