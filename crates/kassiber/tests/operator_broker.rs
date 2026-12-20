@@ -754,6 +754,20 @@ fn operator_leaves_unlock_route_and_lock_through_the_broker() {
     );
     assert!(no_lease.stderr.is_empty());
 
+    // Even a book-independent file preview goes through broker admission.
+    let preview = run_cli(
+        &["wallets", "inbox-preview", "--path", "missing-export"],
+        b"",
+    );
+    assert_eq!(error_code(&preview), "interaction_required");
+    assert_eq!(
+        text(
+            get(get(&stdout_json(&preview), "error"), "details"),
+            "reason"
+        ),
+        "operator_lease_required"
+    );
+
     let unlocked = run_cli(
         &[
             "operator",

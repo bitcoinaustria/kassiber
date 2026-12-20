@@ -39,7 +39,9 @@ earlier records.
 
 Use the same paths in the same order for planning and confirmation. Repeat
 `--path` for several files or folders. Inspection works without a book.
-Planning and confirmation use the active book.
+Planning and confirmation use the active book. In a project configured for
+[brokered access](operator-broker.md), all three commands require a running
+broker with a suitable lease, including preview.
 
 ```sh
 kassiber --machine wallets inbox-preview --path ./exports

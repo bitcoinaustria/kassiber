@@ -164,15 +164,20 @@ fn address_ranges_use_only_the_gated_agent_projection() {
 
 #[test]
 fn smart_import_paths_stay_out_of_agent_tools() {
-    for kind in [
-        "ui.wallets.inbox_preview",
-        "ui.wallets.inbox_plan",
-        "ui.wallets.inbox_apply",
+    for (kind, name) in [
+        ("ui.wallets.inbox_preview", "wallets_inbox_preview"),
+        ("ui.wallets.inbox_plan", "wallets_inbox_plan"),
+        ("ui.wallets.inbox_apply", "wallets_inbox_apply"),
     ] {
         assert!(desktop_allowlist().contains(kind));
         assert!(supported().contains(kind));
         assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
         assert!(kassiber_ai::get_tool(kind).is_none());
-        assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+        assert!(!kassiber_ai::tools()
+            .iter()
+            .any(|entry| entry.daemon_kind.as_deref() == Some(kind)));
+        assert!(!kassiber_mcp::tools::mcp_tools()
+            .iter()
+            .any(|tool| tool.name == name || tool.entry.daemon_kind.as_deref() == Some(kind)));
     }
 }
