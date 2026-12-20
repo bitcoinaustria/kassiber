@@ -73,18 +73,18 @@
 < {"kind":"daemon.shutdown","schema_version":1,"data":{},"request_id":"r6"}
 === provider requests
 POST /v1/responses None
-{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [204486 bytes fnv128 c7c4416e6a56b0fcf0d04c2eadd7beb1]
+{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [204486 bytes fnv128 d52b1176237fb6796720cc6e39d46639]
 POST /v1/responses None
-{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [206421 bytes fnv128 c39605245e18984cfc7f3b4b98fe633f]
+{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [206421 bytes fnv128 fc9b6934a58821f42ce4907a54761417]
 POST /v1/responses None
-{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [207985 bytes fnv128 f0b0f54ee770548762d0d70a06b3d76b]
+{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [207985 bytes fnv128 59d5859982e5cec1966e41d9089006a3]
 POST /v1/responses None
-{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [204483 bytes fnv128 1b4d9212cb4993a4348e2536fe3b95e7]
+{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [204483 bytes fnv128 21d07a50bde7edec14d5953363411b7f]
 POST /v1/responses None
-{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [206330 bytes fnv128 5516a70247e48e2d69dfa24c0d375f84]
+{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [206330 bytes fnv128 48a7fcd9962d7eaa32cbd3044469516c]
 POST /v1/responses None
-{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [204486 bytes fnv128 26f010d1e2948af3ced539244af155ad]
-… [1441075 bytes, 14 lines fnv128 0003be026cb59a7fe62d327a6612d3ac]
+{"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read the current book name and runtime version. For counts use ui.workspace.health.", "parameters": {"type": "object", "additional… [204486 bytes fnv128 bddd48dbdc0a0281f95c2c46caa60195]
+… [1441075 bytes, 14 lines fnv128 4c2f10d6012ba2a2b96c19cabf77a19c]
 === book changes after the session
 - chain_index_clock: id=i:1 | revision=i:35
 - chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:35
