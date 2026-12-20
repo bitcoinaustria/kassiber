@@ -131,9 +131,9 @@
   },
   {
     "id": "JQRES-precision",
-    "file": "crates/journals/src/views.rs",
-    "find": "    let context = Context::RP2;",
-    "replace": "    let context = Context::new(28, kassiber_pydecimal::Rounding::HalfEven);",
+    "file": "crates/transactions/src/metadata/grouped.rs",
+    "find": "const CONTEXT: Context = Context::new(32, Rounding::HalfEven);",
+    "replace": "const CONTEXT: Context = Context::new(28, Rounding::HalfEven);",
     "expect_failing": [
       "journals_quarantine_resolve_matches_python_envelope_and_book"
     ],
