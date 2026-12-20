@@ -39,6 +39,12 @@ impl Interval {
             Self::Hour => day.epoch_days() * 24 + i64::from(hour),
         }
     }
+    fn bucket(self, at: i64) -> i64 {
+        self.index(
+            Day::from_epoch_days(at.div_euclid(86_400)),
+            at.rem_euclid(86_400) as u32 / 3600,
+        )
+    }
     fn stamp(self, key: i64) -> (Day, u32) {
         match self {
             Self::Month => (
@@ -78,6 +84,7 @@ pub(super) struct Point {
 struct Series {
     points: Vec<Point>,
     truncated: bool,
+    end: i64,
 }
 
 fn number(v: &Value) -> Option<f64> {
@@ -90,8 +97,7 @@ impl Series {
     fn parse(data: &Value, interval: Interval, now: i64, btc_only: bool) -> Option<Self> {
         let truncated = data["summary"]["truncated"].as_bool().unwrap_or(false);
         let mut by = BTreeMap::<i64, Point>::new();
-        let today = Day::from_epoch_days(now.div_euclid(86_400));
-        let end = interval.index(today, now.rem_euclid(86_400) as u32 / 3600);
+        let end = interval.bucket(now);
         let rows = data["rows"].as_array()?;
         if rows.len() > HISTORY_LIMIT {
             return None;
@@ -144,6 +150,7 @@ impl Series {
             return Some(Self {
                 points: Vec::new(),
                 truncated,
+                end,
             });
         };
         let first = start.max(end - interval.limit() + 1);
@@ -166,6 +173,7 @@ impl Series {
         Some(Self {
             points,
             truncated: truncated || first > start,
+            end,
         })
     }
 }
@@ -176,8 +184,17 @@ pub(super) enum Failure {
     Read,
 }
 
+// A same-wallet refresh may hold its replies for several frames. Retain
+// only the displayed series, never use it to answer a fresh range request.
+struct Previous {
+    range: Range,
+    points: Vec<Point>,
+    options: Vec<Range>,
+}
+
 #[derive(Default)]
 pub(in crate::wallets::detail) struct History {
+    previous: Option<Previous>,
     months: Option<Series>,
     days: Option<Series>,
     hours: Option<Series>,
@@ -213,16 +230,18 @@ impl History {
     }
 
     fn interval(&self, range: Range) -> Interval {
+        let short = self.workspace
+            && self
+                .months
+                .as_ref()
+                .is_some_and(|s| !s.truncated && (1..=3).contains(&s.points.len()));
         match range {
+            // A refresh can start with 24h already selected. Re-establish
+            // the first funded day before requesting explicit hourly zeroes.
+            Range::H24 if short && self.bitcoin && self.days.is_none() => Interval::Day,
             Range::H24 => Interval::Hour,
             Range::D7 | Range::D30 => Interval::Day,
-            Range::All
-                if self.workspace
-                    && self
-                        .months
-                        .as_ref()
-                        .is_some_and(|s| !s.truncated && (1..=3).contains(&s.points.len())) =>
-            {
+            Range::All if short => {
                 if self
                     .days
                     .as_ref()
@@ -238,6 +257,11 @@ impl History {
     }
 
     pub(super) fn points(&self, range: Range) -> &[Point] {
+        if let Some(old) = &self.previous
+            && old.range == range
+        {
+            return &old.points;
+        }
         let series = self
             .series(self.interval(range))
             .filter(|s| !s.points.is_empty())
@@ -256,6 +280,9 @@ impl History {
     }
 
     pub(super) fn options(&self) -> Vec<Range> {
+        if let Some(old) = &self.previous {
+            return old.options.clone();
+        }
         let all = self.points(Range::All);
         Range::ALL
             .into_iter()
@@ -310,12 +337,19 @@ impl History {
             // Ask for explicit zeroes if the wallet predates the entire
             // window. Avoid adding zeroes before its first booking.
             let first_day = Day::from_epoch_days(start.div_euclid(86_400));
-            if self.bitcoin
+            let earlier_day = interval == Interval::Hour
                 && self
-                    .months
+                    .days
                     .as_ref()
                     .and_then(|s| s.points.first())
-                    .is_some_and(|p| (p.date.y, p.date.m) < (first_day.y, first_day.m))
+                    .is_some_and(|p| p.date.epoch_days() < first_day.epoch_days());
+            if self.bitcoin
+                && (earlier_day
+                    || self
+                        .months
+                        .as_ref()
+                        .and_then(|s| s.points.first())
+                        .is_some_and(|p| (p.date.y, p.date.m) < (first_day.y, first_day.m)))
             {
                 args["asset"] = json!("BTC");
             }
@@ -346,7 +380,18 @@ pub(in crate::wallets::detail) fn load(a: &mut App) {
         && c.as_ref()
             .is_some_and(|c| detail::wallet_chain(a, c) == "bitcoin");
     let d = &mut a.wallets.detail;
+    let old = &d.history;
+    let previous = (old.workspace == workspace
+        && old.bitcoin == bitcoin
+        && !old.failed()
+        && !old.points(d.range).is_empty())
+    .then(|| Previous {
+        range: d.range,
+        points: old.points(d.range).to_vec(),
+        options: old.options(),
+    });
     d.history = History {
+        previous,
         at: now_secs() as i64,
         workspace,
         bitcoin,
@@ -375,20 +420,50 @@ fn request(a: &mut App, interval: Interval) {
 }
 
 pub(super) fn choose(a: &mut App, range: Range) {
+    choose_at(a, range, now_secs() as i64);
+}
+
+fn choose_at(a: &mut App, range: Range, now: i64) {
     let d = &mut a.wallets.detail;
+    if d.history.failure == Some(Failure::Collateral) {
+        return;
+    }
     d.range = range;
     d.hist_hover = None;
     let h = &mut d.history;
+    h.initial = false;
+    // Let the new monthly reply establish coverage before refining the
+    // requested range. Never cancel it in favour of a cached chart.
+    if matches!(h.pending, Some((Interval::Month, _))) {
+        // A held reply from the previous month cannot establish a balance
+        // for the new month. Supersede its ticket instead of filling a gap.
+        let changed = Interval::Month.bucket(h.at) != Interval::Month.bucket(now);
+        h.at = now;
+        if changed {
+            request(a, Interval::Month);
+        }
+        return;
+    }
     let want = h.interval(range);
+    let same_bucket = want.bucket(h.at) == want.bucket(now);
+    h.at = now;
     if h.pending
         .as_ref()
-        .is_some_and(|(interval, _)| *interval == want)
+        .is_some_and(|(interval, _)| *interval == want && same_bucket)
     {
         return;
     }
     h.pending = None;
+    h.previous = None;
     h.failure = None;
-    if h.series(want).is_none() {
+    if h.series(want).is_none_or(|s| s.end != want.bucket(now)) {
+        // A failed request for a new window must not look like a current
+        // result from an earlier day or hour.
+        match want {
+            Interval::Hour => h.hours = None,
+            Interval::Day => h.days = None,
+            Interval::Month => h.months = None,
+        }
         request(a, want);
     }
 }
@@ -406,6 +481,7 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
     let d = &mut a.wallets.detail;
     let h = &mut d.history;
     h.pending = None;
+    let previous = h.previous.take();
     if !current
         || r.kind != KIND
         || r.error.is_some()
@@ -452,7 +528,8 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
     }
     d.hist_hover = None;
     let want = h.interval(d.range);
-    if h.series(want).is_none() {
+    if h.series(want).is_none_or(|s| s.end != want.bucket(h.at)) {
+        h.previous = previous;
         request(a, want);
     }
 }
@@ -511,6 +588,10 @@ mod tests {
         json!({"asset":"BTC","period_start":at,"quantity":qty,"market_value":0})
     }
 
+    fn choose(a: &mut App, range: Range) {
+        choose_at(a, range, a.wallets.detail.history.at);
+    }
+
     #[test]
     fn collateral_review_only_replaces_the_chart_for_the_current_wallet() {
         for current in [true, false] {
@@ -543,6 +624,142 @@ mod tests {
     }
 
     #[test]
+    fn a_daily_collateral_hold_overrides_a_successful_monthly_read() {
+        let mut a = new_wallet();
+        emit(&mut a, "month", json!([row("2026-12-01", 0.125)]));
+        drop_answers(&mut a);
+        let id = a.pending.keys().next().unwrap().clone();
+        crate::app::tests::answer_error(
+            &mut a,
+            &id,
+            json!({
+                "code":"loan_return_unresolved","message":"Review collateral","retryable":false
+            }),
+        );
+        a.pump();
+        let h = &a.wallets.detail.history;
+        assert!(h.months.is_some() && !h.loading());
+        assert!(matches!(h.failure, Some(Failure::Collateral)));
+        choose(&mut a, Range::All);
+        assert!(matches!(
+            a.wallets.detail.history.failure,
+            Some(Failure::Collateral)
+        ));
+        assert!(a.pending.is_empty());
+    }
+
+    #[test]
+    fn daily_coverage_proves_a_zero_hourly_window_in_the_first_month() {
+        let mut a = new_wallet();
+        emit(&mut a, "month", json!([row("2026-12-01", 0.)]));
+        assert!(a.sent.last().unwrap().1.get("asset").is_none());
+        emit(
+            &mut a,
+            "day",
+            json!([row("2026-12-01", 0.5), row("2026-12-09", 0.5)]),
+        );
+        choose(&mut a, Range::H24);
+        assert_eq!(a.sent.last().unwrap().1["asset"], "BTC");
+        emit(&mut a, "hour", json!([row("2026-12-12T14:00:00Z", 0.)]));
+        let points = a.wallets.detail.history.points(Range::H24);
+        assert_eq!(points.len(), 25);
+        assert!(points.iter().all(|p| p.qty == 0.));
+        let at = a.wallets.detail.history.at;
+        load(&mut a);
+        a.wallets.detail.history.at = at;
+        emit(&mut a, "month", json!([row("2026-12-01", 0.)]));
+        assert_eq!(a.sent.last().unwrap().1["interval"], "day");
+        emit(&mut a, "day", json!([row("2026-12-01", 0.5)]));
+        assert_eq!(a.sent.last().unwrap().1["asset"], "BTC");
+        assert_eq!(a.sent.last().unwrap().1["interval"], "hour");
+        assert_eq!(a.wallets.detail.history.points(Range::H24).len(), 25);
+        emit(&mut a, "hour", json!([row("2026-12-12T14:00:00Z", 0.)]));
+        assert_eq!(a.wallets.detail.history.points(Range::H24).len(), 25);
+        assert!(a.pending.is_empty());
+    }
+
+    #[test]
+    fn a_held_month_reply_cannot_add_a_zero_after_the_month_changes() {
+        let mut a = new_wallet();
+        let old = a.pending.keys().next().unwrap().clone();
+        let january = Day::parse("2027-01-01").unwrap().epoch_days() * 86_400;
+        choose_at(&mut a, Range::All, january);
+        assert_eq!(a.sent.iter().filter(|(k, _)| k == KIND).count(), 2);
+        drop_answers(&mut a);
+        answer(
+            &mut a,
+            &old,
+            KIND,
+            json!({"filters":{"wallet":"w","interval":"month"},
+            "rows":[row("2026-12-01", 0.25)]}),
+        );
+        a.pump();
+        assert!(a.wallets.detail.history.months.is_none());
+        emit(
+            &mut a,
+            "month",
+            json!([row("2026-09-01", 0.25), row("2027-01-01", 0.5)]),
+        );
+        assert_eq!(
+            a.wallets
+                .detail
+                .history
+                .points(Range::All)
+                .last()
+                .unwrap()
+                .qty,
+            0.5
+        );
+        assert!(a.pending.is_empty());
+    }
+
+    #[test]
+    fn recent_ranges_reuse_only_the_current_utc_bucket() {
+        let mut a = new_wallet();
+        let at = a.wallets.detail.history.at;
+        emit(&mut a, "month", json!([row("2018-03-01", 0.25)]));
+        choose_at(&mut a, Range::H24, at + 3600);
+        assert_eq!(a.sent.last().unwrap().1["end"], "2026-12-13T15:11:40Z");
+        emit(&mut a, "hour", json!([row("2026-12-13T15:00:00Z", 0.25)]));
+        choose_at(&mut a, Range::H24, at + 3700);
+        assert!(a.pending.is_empty());
+        choose_at(&mut a, Range::D7, at + 3800);
+        emit(&mut a, "day", json!([row("2026-12-13", 0.25)]));
+        choose_at(&mut a, Range::D30, at + 3900);
+        assert!(a.pending.is_empty());
+        choose_at(&mut a, Range::H24, at + 86400);
+        assert_eq!(a.sent.last().unwrap().1["end"], "2026-12-14T14:11:40Z");
+        emit(&mut a, "hour", json!([row("2026-12-14T14:00:00Z", 0.5)]));
+        choose_at(&mut a, Range::D7, at + 86400);
+        let args = &a.sent.last().unwrap().1;
+        assert_eq!(args["interval"], "day");
+        assert_eq!(args["end"], "2026-12-14T14:11:40Z");
+    }
+
+    #[test]
+    fn refresh_keeps_the_committed_chart_until_its_replacement_is_ready() {
+        let mut a = new_wallet();
+        let at = a.wallets.detail.history.at;
+        emit(&mut a, "month", json!([row("2026-12-01", 0.25)]));
+        emit(&mut a, "day", json!([row("2026-12-01", 0.25)]));
+        choose(&mut a, Range::D7);
+        let options = a.wallets.detail.history.options();
+        a.book_generation += 1;
+        a.wallets.detail.generation = a.book_generation;
+        load(&mut a);
+        a.wallets.detail.history.at = at;
+        assert_eq!(a.wallets.detail.history.points(Range::D7)[0].qty, 0.25);
+        assert_eq!(a.wallets.detail.history.options(), options);
+        choose(&mut a, Range::D7);
+        assert_eq!(a.pending.len(), 1);
+        emit(&mut a, "month", json!([row("2026-12-01", 0.5)]));
+        assert_eq!(a.wallets.detail.history.points(Range::D7)[0].qty, 0.25);
+        emit(&mut a, "day", json!([row("2026-12-01", 0.5)]));
+        assert_eq!(a.wallets.detail.history.points(Range::D7)[0].qty, 0.5);
+        assert!(!a.wallets.detail.history.loading());
+    }
+
+    #[test]
     fn first_booking_refines_to_hours_without_extending_before_it() {
         let mut a = new_wallet();
         assert_eq!(a.sent.last().unwrap().1["interval"], "month");
@@ -554,6 +771,7 @@ mod tests {
         emit(&mut a, "day", json!([row("2026-12-13", 0.125)]));
         let hourly = &a.sent.last().unwrap().1;
         assert_eq!(hourly["interval"], "hour");
+        assert!(hourly.get("asset").is_none());
         assert_eq!(hourly["start"], "2026-12-12T14:00:00Z");
         emit(&mut a, "hour", json!([row("2026-12-13T14:00:00Z", 0.125)]));
         assert!(has_history(&a));

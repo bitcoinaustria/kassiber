@@ -59,6 +59,33 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
     if app.prefs.hide_sensitive() {
         return el();
     }
+    let panel = col().key("wd-balance-history").w_full().min_w(0.);
+    let title = text(t("connections:detail.balanceHistory.title"))
+        .role("heading")
+        .font(tk.tsm(550.))
+        .color(tk.fg);
+    // A hold on a finer report also blocks any previously loaded coarser series.
+    if d.history.failure == Some(series::Failure::Collateral) {
+        use crate::ui::button::{Size, Variant, button};
+        return panel
+            .gap(tk.r(0.5))
+            .child(title.key("wd-history-heading"))
+            .child(super::ui::helper(tk, &t("reports:readiness.loanReturn")))
+            .child(
+                row().child(
+                    button(
+                        tk,
+                        "wd-history-review",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("nav:book.review"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| a.navigate("/review")),
+                ),
+            );
+    }
     let (cur, _) = super::fiat(app);
     let workspace = super::overview::active(c);
     let all = d.history.points(d.range);
@@ -84,12 +111,7 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
         .gap(tk.r(0.65))
         .center_y()
         .flex_wrap()
-        .child(
-            text(t("connections:detail.balanceHistory.title"))
-                .role("heading")
-                .font(tk.tsm(550.))
-                .color(tk.fg),
-        );
+        .child(title);
     if let (Some(first), Some(last)) = (visible.first(), visible.last()) {
         let change = val(last) - val(first);
         let ink = if change > 0. {
@@ -167,26 +189,6 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
     };
     let body = if d.history.loading() && visible.is_empty() {
         super::ui::skeleton(tk, None, height)
-    } else if visible.is_empty() && d.history.failure == Some(series::Failure::Collateral) {
-        use crate::ui::button::{Size, Variant, button};
-        col()
-            .w_full()
-            .gap(tk.r(0.5))
-            .child(super::ui::helper(tk, &t("reports:readiness.loanReturn")))
-            .child(
-                row().child(
-                    button(
-                        tk,
-                        "wd-history-review",
-                        Variant::Outline,
-                        Size::Sm,
-                        None,
-                        &t("nav:book.review"),
-                        true,
-                    )
-                    .on_press(|a: &mut App| a.navigate("/review")),
-                ),
-            )
     } else if visible.is_empty() {
         super::ui::helper(
             tk,
@@ -209,10 +211,7 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
             .role("img")
             .label(summary.join(" · "))
     };
-    col()
-        .key("wd-balance-history")
-        .w_full()
-        .min_w(0.)
+    panel
         .child(head.key("wd-history-heading"))
         .child(body.mt(tk.r(0.45)))
 }
@@ -450,9 +449,41 @@ fn plot(
                 .fill(color)
                 .inert(),
         );
-        let mut tip = col()
+        let mut lines = vec![
+            (stamp(p), tk.txs(400.), tk.muted_fg),
+            (
+                balance(p.qty, false, cur),
+                tk.txs(500.).features("'tnum' 1"),
+                tk.fg,
+            ),
+        ];
+        if let Some(v) = p.value {
+            lines.push((
+                crate::format::fiat(v, cur),
+                tk.txs(400.).features("'tnum' 1"),
+                tk.muted_fg,
+            ));
+        }
+        let pad = tk.r(0.625);
+        let widest = lines
+            .iter()
+            .map(|(label, style, _)| rune::text::measure(label, &[], *style, None).0)
+            .fold(0., f32::max);
+        let tip_w = (widest.ceil() + 2. * (pad + 1.)).min(w);
+        let tip_h = lines
+            .iter()
+            .map(|(_, style, _)| style.line_px())
+            .sum::<f32>()
+            + 2. * (tk.r(0.375) + 1.);
+        let tx = if x + 10. + tip_w > w {
+            x - 10. - tip_w
+        } else {
+            x + 10.
+        };
+        let tip = col()
             .key("wd-history-tip")
-            .px(tk.r(0.625))
+            .w(tip_w)
+            .px(pad)
             .py(tk.r(0.375))
             .radius(tk.r(0.375))
             .fill(tk.popover)
@@ -465,25 +496,11 @@ fn plot(
                 ..Default::default()
             })
             .inert()
-            .child(text(stamp(p)).font(tk.txs(400.0)).color(tk.muted_fg))
-            .child(
-                text(balance(p.qty, false, cur))
-                    .font(tk.txs(500.0).features("'tnum' 1"))
-                    .color(tk.fg),
-            );
-        if let Some(v) = p.value {
-            tip = tip.child(
-                text(crate::format::fiat(v, cur))
-                    .font(tk.txs(400.0).features("'tnum' 1"))
-                    .color(tk.muted_fg),
-            );
-        }
-        let tx = if x + 10.0 + 150.0 > w {
-            x - 10.0 - 150.0
-        } else {
-            x + 10.0
-        };
-        stack = stack.child(tip.absolute(tx.clamp(0., (w - 175.).max(0.)), (y - 30.0).max(0.0)));
+            .children(lines.into_iter().map(|(label, style, ink)| {
+                text(label).font(style).color(ink).min_w(0.).truncate()
+            }));
+        let ty = (y - tip_h / 2.).clamp(0., (hgt - tip_h).max(0.));
+        stack = stack.child(tip.absolute(tx.clamp(0., w - tip_w), ty));
     }
     stack
 }
@@ -491,6 +508,69 @@ fn plot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hovered_chart() -> rune::Runtime<App> {
+        let size = (340., 450.);
+        let spec = rune::AppSpec::new(
+            "wallet chart",
+            size,
+            || {
+                let mut a = crate::app::tests::quiet_app();
+                a.prefs.privacy = crate::app::Privacy::Normal;
+                a.prefs.scale = 1.25;
+                a.wallets.detail.history = History::scene(serde_json::json!({"rows":[
+                    {"asset":"BTC", "quantity":1, "period_start":"2026-11-01"},
+                    {"asset":"BTC", "quantity":2, "period_start":"2026-12-01", "market_value":1e40}
+                ]}));
+                a.wallets.detail.hist_hover = Some(1);
+                a
+            },
+            |a: &App, _| {
+                let c = Conn {
+                    kind: "descriptor".into(),
+                    chain: Some("bitcoin".into()),
+                    ..Default::default()
+                };
+                view(a, &a.tk(), &c, 300.)
+            },
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.frame(1. / 60.);
+        rt
+    }
+
+    #[test]
+    fn wide_hover_amount_fits_inside_the_plot() {
+        let rt = hovered_chart();
+        let elements = rt.elements();
+        let rect = |key| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let plot = rect("wd-history-plot");
+        let tip = rect("wd-history-tip");
+        assert!(tip[2] > 175.);
+        assert!(tip[0] >= plot[0] - 1. && tip[0] + tip[2] <= plot[0] + plot[2] + 1.);
+    }
+
+    #[test]
+    fn collateral_hold_replaces_cached_plot_and_range_controls() {
+        let mut rt = hovered_chart();
+        rt.update(|a, _| a.wallets.detail.history.failure = Some(series::Failure::Collateral));
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        let elements = rt.elements();
+        let has = |key| {
+            elements
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+        };
+        assert!(has("wd-history-review"));
+        assert!(!has("wd-history-plot") && !has("wd-history-tip") && !has("wd-range-24h"));
+    }
 
     #[test]
     fn balance_ticks_distinguish_every_sat_and_cover_negative_and_constant_series() {

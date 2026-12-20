@@ -340,7 +340,7 @@
     },
     "balanceHistory": {
       "title": "Balance history",
-      "empty": "No bookings in this period.",
+      "empty": "No balance history for this period.",
       "failed": "Couldn’t load the balance history.",
       "asOf": "As of {{month}}",
       "since": "since {{month}}",

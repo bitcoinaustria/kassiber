@@ -264,6 +264,7 @@ pub struct State {
     pub tab: Tab,
     pub txs: Read<Vec<Value>>,
     tx_first: Option<crate::app::Ticket>,
+    tx_interrupted: bool,
     pub dash: Read<Value>,
     pub utxos: Read<Value>,
     history: history::History,
@@ -449,6 +450,7 @@ impl State {
             wallet: k.wallet,
             generation: k.generation,
             txs: k.txs,
+            tx_interrupted: k.tx_interrupted || k.tx_first.is_some(),
             tx_cursor: k.tx_cursor,
             dash: k.dash,
             utxos: k.utxos,
@@ -667,7 +669,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         changed = true;
     } else {
         changed |= follow_generation(app) || history::resume(app);
-        if app.wallets.detail.txs.loading() && app.wallets.detail.tx_first.is_none() {
+        let detail = &app.wallets.detail;
+        if (detail.tx_interrupted || detail.txs.loading()) && detail.tx_first.is_none() {
             txs::load(app);
             changed = true;
         }

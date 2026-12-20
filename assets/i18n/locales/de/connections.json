@@ -340,7 +340,7 @@
     },
     "balanceHistory": {
       "title": "Guthabenverlauf",
-      "empty": "Keine Buchungen in diesem Zeitraum.",
+      "empty": "Kein Guthabenverlauf für diesen Zeitraum.",
       "failed": "Der Guthabenverlauf konnte nicht geladen werden.",
       "asOf": "Stand {{month}}",
       "since": "seit {{month}}",
