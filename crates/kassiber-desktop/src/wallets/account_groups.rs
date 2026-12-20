@@ -395,21 +395,32 @@ mod tests {
 
     #[test]
     fn wallet_commands_leave_an_open_group_editor_alone() {
+        use crate::native::menu::{ENTRIES, MenuState, fire};
+
         for saving in [false, true] {
             let mut a = quiet_app();
             a.route = Route("/connections".into());
             a.onboarding.identity = Some(Default::default());
+            a.reads.insert(
+                "ui.profiles.snapshot".into(),
+                crate::scene_reply(json!({"activeProfileId":"p","activeWorkspaceId":"w"}), None),
+            );
             a.locked = false;
             a.prefs.privacy = Privacy::Normal;
             a.sent.clear();
+            let normal = MenuState::of(&a);
             a.wallets.account_groups.editor = Some(Default::default());
             a.wallets.account_groups.editor.as_mut().unwrap().saving = saving;
+            let editing = MenuState::of(&a);
             let mut tx = rune::Tx::default();
             for id in [
                 "kassiber:workflow:connections-imports",
                 "kassiber:workflow:sync-all",
             ] {
-                crate::native::menu::fire(&mut a, &mut tx, id);
+                let entry = ENTRIES.iter().find(|e| e.id == id).unwrap();
+                assert!(normal.enabled(entry.gate), "{id}");
+                assert!(!editing.enabled(entry.gate), "{id}");
+                fire(&mut a, &mut tx, id);
             }
             for key in ['i', 'r', 'k'] {
                 let mut event = rune::KeyEvent {

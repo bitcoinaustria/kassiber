@@ -162,7 +162,7 @@ pub static ENTRIES: &[Entry] = &[
         FILE,
         Text::Key("chrome:nativeMenu.settings"),
         Some("cmd+,"),
-        Always,
+        Workspace,
     ),
     #[cfg(not(target_os = "macos"))]
     sep(FILE),
