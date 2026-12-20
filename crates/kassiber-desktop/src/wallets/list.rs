@@ -681,27 +681,21 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
         .enumerate()
         .filter(|(_, g)| st.server.is_empty() || g.backend == st.server)
     {
-        let fields = if searching {
+        // Records-only methods belong to the store, including when it also
+        // has wallet links. Keep those terms local to this membership.
+        let fields: Vec<_> = if searching {
             g.search_fields(app)
+                .into_iter()
+                .chain(
+                    g.records_only
+                        .iter()
+                        .map(|m| groups::method_label(m).to_lowercase()),
+                )
+                .collect()
         } else {
-            Default::default()
+            Vec::new()
         };
-        let hit = if !searching {
-            true
-        } else if g.wallets.is_empty() {
-            // An invoice-only store has no wallet row to match the remaining terms.
-            let methods: Vec<_> = g
-                .records_only
-                .iter()
-                .map(|m| groups::method_label(m).to_lowercase())
-                .collect();
-            super::tree::matches_terms(&fields, &methods, &query)
-        } else {
-            fields.iter().any(|field| field.contains(&query))
-                || g.records_only
-                    .iter()
-                    .any(|m| groups::method_label(m).to_lowercase().contains(&query))
-        };
+        let hit = !searching || super::tree::matches_terms(&fields, &[], &query);
         let mut visible = hit;
         for (mi, m) in g.wallets.iter().enumerate() {
             if hit
@@ -3650,6 +3644,47 @@ mod tests {
                     DisplayRow::RecordsLine { group_idx: 0 },
                 ]
             ));
+            app.wallets.list.query = rune::TextEdit::new("merchant-42 voucher");
+            assert!(prepare_list(&app).display_rows.is_empty());
+        }
+    }
+
+    #[test]
+    fn store_method_terms_find_only_the_matching_link_of_a_shared_wallet() {
+        let mut app = crate::app::tests::quiet_app();
+        set_rows(
+            &mut app,
+            serde_json::json!([{"id":"cold","label":"Cold","kind":"address"}]),
+        );
+        *app.wallets.list.groups_mut() = Some(serde_json::json!({"groups":[
+            {"key":"shop","store_id":"merchant-42","label":"Online","wallets":[{"wallet_id":"cold"}],
+             "records_only":[{"id":"BTC-LN","settlement":"lightning"}]},
+            {"key":"cafe","label":"Cafe","wallets":[{"wallet_id":"cold"}],
+             "records_only":[{"id":"Voucher"}]}
+        ]}));
+        for grouped in [false, true] {
+            app.wallets.list.group_by_store = grouped;
+            app.wallets.list.query = rune::TextEdit::new("LIGHTNING merchant-42");
+            let list = prepare_list(&app);
+            assert_eq!(list.shown_indices.len(), 1);
+            if grouped {
+                assert!(matches!(
+                    list.display_rows.as_slice(),
+                    [
+                        DisplayRow::GroupHeader { group_idx: 0, .. },
+                        DisplayRow::Wallet {
+                            member: Some((0, _)),
+                            ..
+                        },
+                        DisplayRow::RecordsLine { group_idx: 0 },
+                    ]
+                ));
+            } else {
+                assert!(matches!(list.display_rows.as_slice(),
+                    [DisplayRow::Wallet { links, .. }] if links == &[0]));
+            }
+            app.wallets.list.query = rune::TextEdit::new("cold merchant-42 lightning");
+            assert_eq!(prepare_list(&app).shown_indices.len(), 1);
             app.wallets.list.query = rune::TextEdit::new("merchant-42 voucher");
             assert!(prepare_list(&app).display_rows.is_empty());
         }

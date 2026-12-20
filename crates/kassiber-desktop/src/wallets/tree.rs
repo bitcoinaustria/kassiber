@@ -474,10 +474,9 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
     let title = t("connections:dashboard.eyebrow");
     let id = super::route_id(a).unwrap_or_default();
     let rows = conn::cached_all(a);
-    let list = &a.wallets.list;
-    // Keep the last committed headings and focus keys during a same-book refresh.
+    // Keep the last committed headings and focus keys even if a refresh fails.
     // Book resets clear the groups. Only wallets in the current snapshot can open.
-    let data = list.groups().filter(|_| !list.groups_failed);
+    let data = a.wallets.list.groups();
     let stores = data.map(groups::parse).unwrap_or_default();
     let (branches, singles) = branches(
         &rows,
@@ -963,24 +962,35 @@ mod tests {
                 .and_then(|e| e.key)
         };
         assert_eq!(focused(&rt).as_deref(), Some(target));
-        rt.update(|a, tx| {
-            a.book_generation += 1;
-            super::super::list::poll(a, tx);
-            drop_answers(a);
-        });
-        rt.frame(1. / 60.);
-        let held = focused(&rt);
-        rt.update(|a, _| {
-            let (id, kind) = pending(a)
-                .into_iter()
-                .find(|(_, k)| k == "ui.sources.groups")
-                .unwrap();
-            answer(a, &id, &kind, groups);
-            a.pump();
-        });
-        rt.frame(1. / 60.);
-        assert_eq!(held.as_deref(), Some(target));
-        assert_eq!(focused(&rt).as_deref(), Some(target));
+        for failed in [true, false] {
+            rt.update(|a, tx| {
+                a.book_generation += 1;
+                super::super::list::poll(a, tx);
+                drop_answers(a);
+            });
+            rt.frame(1. / 60.);
+            assert_eq!(focused(&rt).as_deref(), Some(target));
+            rt.update(|a, _| {
+                let (id, kind) = pending(a)
+                    .into_iter()
+                    .find(|(_, k)| k == "ui.sources.groups")
+                    .unwrap();
+                if failed {
+                    crate::app::tests::answer_error(
+                        a,
+                        &id,
+                        json!({"code":"busy","message":"Busy"}),
+                    );
+                } else {
+                    answer(a, &id, &kind, groups.clone());
+                }
+                a.pump();
+            });
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.wallets.list.groups_failed, failed);
+            assert!(rt.find("wt-group-A").is_some());
+            assert_eq!(focused(&rt).as_deref(), Some(target));
+        }
         key(&mut rt, rune::Key::Enter);
         assert_eq!(rt.state.route.path(), "/connections/node");
     }
