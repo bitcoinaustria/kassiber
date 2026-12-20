@@ -25,7 +25,8 @@ pub fn make_id(prefix: &str) -> String {
 pub const NOTICE_PHASES: [&str; 2] = ["fast_mode_unavailable", "reasoning_effort_unavailable"];
 
 /// `AI_TOOL_ONCE_ONLY_CONSENT`.
-const ONCE_ONLY: [&str; 8] = [
+const ONCE_ONLY: [&str; 9] = [
+    "ui.wallets.addresses",
     "ui.wallets.groups.save",
     "ui.wallets.groups.dissolve",
     "ui.journals.quarantine.resolve",
@@ -647,6 +648,32 @@ mod tests {
                 card.display_summary(),
                 t("connections:accountGroups.dissolveSummary")
             );
+        }
+        set_lang(previous);
+    }
+
+    #[test]
+    fn address_approval_identifies_the_range_and_recipient_in_both_languages() {
+        use crate::i18n::{Lang, lang, set_lang, t};
+        let previous = lang();
+        for locale in [Lang::De, Lang::En] {
+            set_lang(locale);
+            for (branch, count, label) in [
+                (0, 1, "connections:explorer.deposit"),
+                (1, 12, "connections:explorer.change"),
+            ] {
+                let card = consent_request(&json!({
+                    "call_id": "addresses", "name": "ui.wallets.addresses",
+                    "arguments_preview": {"wallet": "cold", "branch": branch, "index": 87, "count": count},
+                    "can_allow_session": true
+                }))
+                .unwrap();
+                assert!(!card.can_allow_session);
+                let summary = card.display_summary();
+                assert!(summary.contains("cold") && summary.contains(&t(label)));
+                assert!(summary.contains("87") && summary.contains(&count.to_string()));
+                assert!(summary.to_lowercase().contains("provider"));
+            }
         }
         set_lang(previous);
     }

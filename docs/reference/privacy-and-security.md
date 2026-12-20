@@ -1293,6 +1293,32 @@ mode remains available on such unusual no-PAM systems.
 
 ## Operating-system surfaces
 
+The desktop's [wallet address browser](desktop.md) derives receive and
+change addresses locally from the last successful BDK sync, including
+addresses outside the scanned range. It makes no backend request. Address
+pages stay in the open tab, outside the shared read cache. Closing the tab
+or hiding sensitive details discards the pages and pending export.
+**Export CSV** writes a plaintext file only after you
+choose a new destination. Keep it private. It links up to 1,000 addresses
+to one wallet and includes their observed activity and local balances.
+
+The [Assistant](ai.md#agent-access) and [external agents](mcp.md) can
+separately request up to 20 addresses per call with full agent access.
+Each result links those addresses, their observed activity and balances to
+the same wallet. Chat asks you to confirm each range before sharing it with
+the provider, including a remote provider. MCP requires the workspace and
+profile IDs and relies on the host's approval under the selected grant.
+The address tool rejects labels because another book can inherit them.
+Use a pinned desktop agent session or specify both IDs explicitly.
+An ordinary terminal lease can follow book switches and its default
+selection cannot authorize an address range.
+A host may automate calls and combine ranges within that book.
+Restricted providers and restricted MCP sessions cannot use this tool.
+Local loopback providers always have full access, so decline the prompt
+to keep the range private. Hiding the desktop tab does not change agent
+permissions. Neither path grants access to the CSV file,
+descriptors or wallet configuration.
+
 The desktop app hands some data to the operating system. These rules keep book
 data from spreading through those channels. None of them make a network
 request; all are local system calls, and tooling runs (tests, headless scenes,
@@ -1672,8 +1698,9 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
 - **A chat's permission mode decides who approves its writes.** `approval`
   asks before every consented tool call. `auto` approves only tools another
   AI tool can undo that stay on this machine; anything that contacts the
-  network still asks. `full_access` requires separate confirmation for saving
-  or dissolving account groups, workbook wallet ownership and private links.
+  network still asks. `full_access` requires separate confirmation for sharing
+  an address range, saving or dissolving account groups, workbook wallet
+  ownership and private links.
   It automatically approves ordinary calls including wallet sync, live-rate fetches,
   maintenance refreshes and chain-analysis
   acquisition: choosing that mode for a chat is the user's consent for those

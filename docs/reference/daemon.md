@@ -1179,6 +1179,26 @@ IDs and the `label`. Dissolve requires an existing group. The writer checks
 the selection, identities, active book and version again under the write lock.
 The group ID never serves as a wallet ID.
 
+`ui.wallets.addresses` is a local read for the desktop's **Addresses** tab.
+It requires `expected_scope`, the exact `wallet` id, `branch` (0 receive or
+1 change), a non-hardened starting `index`, positive `count` and boolean
+`export`. A page allows up to 100 rows and stops at index 2147483647.
+An export allows up to 1,000 rows and rejects a range that crosses that
+boundary. Both return the wallet id, network, branch, starting index,
+observer epoch, tip height and rows of addresses with local output counts
+and satoshi balances. The read checks the bound network, paired public
+descriptors and fresh BDK checkpoint. It rechecks the expected book in
+the same database snapshot as the observer. It takes no file path, performs no
+sync and exposes no descriptor or configuration. The desktop writes the
+CSV after the user chooses a new file.
+
+The [Assistant](ai.md#agent-access) and [MCP](mcp.md) can request a separate
+projection with full agent access. The executor checks the original project
+and book and takes only `wallet`, `branch`, `index` and `count` (1–20).
+It fixes `export` to false and returns the wallet, network, branch, starting
+index, tip height and rows with index, address, output count, unspent coin
+count and integer `balance_msat`. The observer epoch stays local.
+
 `ui.reports.preview_layout` is a scoped, read-only desktop request. It
 takes a report kind, its typed export options and a one-based page number.
 The source-of-funds variant requires the current review fingerprint.

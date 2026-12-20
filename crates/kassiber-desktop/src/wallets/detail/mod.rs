@@ -13,6 +13,7 @@
 //! - `ui`: shadcn pieces drawn locally.
 
 mod actions;
+mod addresses;
 mod archive;
 mod coins;
 mod descriptor;
@@ -50,11 +51,18 @@ pub enum Tab {
     Overview,
     Transactions,
     Coins,
+    Addresses,
     Details,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Overview, Tab::Transactions, Tab::Coins, Tab::Details];
+    pub const ALL: [Tab; 5] = [
+        Tab::Overview,
+        Tab::Transactions,
+        Tab::Coins,
+        Tab::Addresses,
+        Tab::Details,
+    ];
     pub(super) fn for_connection(self, c: &Conn) -> Self {
         if self == Tab::Overview && !overview::active(c) {
             Tab::Transactions
@@ -67,6 +75,7 @@ impl Tab {
             Tab::Overview => "overview",
             Tab::Transactions => "transactions",
             Tab::Coins => "coins",
+            Tab::Addresses => "addresses",
             Tab::Details => "details",
         }
     }
@@ -268,6 +277,8 @@ pub struct State {
     /// `App::book_generation` of the reads; a book refresh (an exclusion, a sync) reads again.
     pub generation: u64,
     pub tab: Tab,
+    addresses: addresses::State,
+    address_index: Option<u32>,
     pub txs: Read<Vec<Value>>,
     tx_first: Option<crate::app::Ticket>,
     tx_interrupted: bool,
@@ -557,10 +568,25 @@ fn follow_generation(app: &mut App) -> bool {
     if d.wallet.is_empty() || (!d.resume_reads && d.generation == app.book_generation) {
         return false;
     }
+    addresses::clear(app);
     app.wallets.detail.generation = app.book_generation;
     let id = app.wallets.detail.wallet.clone();
     send_reads(app, &id);
     true
+}
+
+pub(super) fn select_tab(app: &mut App, tab: Tab) {
+    addresses::clear(app);
+    app.wallets.detail.hist_hover = None;
+    if tab == Tab::Addresses {
+        if current(app).is_some_and(|c| addresses::available(app, &c)) {
+            addresses::open(app);
+        } else {
+            app.wallets.detail.tab = Tab::Transactions;
+        }
+    } else {
+        app.wallets.detail.tab = tab;
+    }
 }
 
 /// Re-reads after a mutation (the web invalidates every daemon query), keeping the UI state.
@@ -570,6 +596,7 @@ pub fn reload(app: &mut App) {
         return;
     }
     if app.route.path() != "/connections" {
+        addresses::clear(app);
         send_reads(app, &id);
     }
     app.refresh_reads();
@@ -724,6 +751,12 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= super::sources::poll(app, &c);
     changed |= super::checks::poll(app, &c);
+    if app.wallets.detail.tab == Tab::Addresses && !addresses::available(app, &c) {
+        addresses::clear(app);
+        changed = true;
+    } else {
+        changed |= addresses::poll(app, tx);
+    }
     changed
 }
 
@@ -797,6 +830,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "wallets.detail.txs" => txs::on_first(app, r),
         "wallets.detail.txs_more" => txs::on_more(app, r),
+        addresses::TAG => addresses::reply(app, r),
+        addresses::export::TAG => addresses::export::reply(app, r),
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
         "wallets.detail.archive" => archive::on_reply(app, r),
         history::TAG => history::reply(app, r),
@@ -835,7 +870,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let d = &mut app.wallets.detail;
     if matches!(ev.key, Key::Escape) {
-        if let Some(p) = d.date_picker.take() {
+        if d.addresses.export.take().is_some() {
+            return true;
+        } else if let Some(p) = d.date_picker.take() {
             tx.focus(p.key, true);
         } else if d.select.is_some() {
             d.select = None;
@@ -939,10 +976,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         Tab::Overview => page.child(overview::activity(app, tk, c, width)),
         Tab::Transactions => page.child(txs::panel(app, tk, c, width).key("wd-transactions")),
         Tab::Coins => page.children(coins::panel(app, tk, width)),
+        Tab::Addresses => page.child(addresses::panel(app, tk, width)),
         Tab::Details => page.children(info::panel(app, tk, c, width)),
     };
     dialogs::mount(app, tk, layer, c);
     descriptor::dialog(app, tk, layer, c);
+    addresses::export::mount(app, tk, layer);
     archive::mount(app, tk, layer, c);
     super::sources::mount(app, tk, layer);
     super::checks::mount(app, tk, layer);
@@ -977,6 +1016,7 @@ fn status_card(tk: &Tk, header: Option<El>, rows: Vec<El>) -> El {
 
 /// Where the Status card's balance rows lead: the Details tab lists every check.
 fn show_checks(a: &mut App) {
+    addresses::clear(a);
     a.wallets.detail.tab = Tab::Details;
 }
 
@@ -1329,6 +1369,15 @@ pub const SCENES: &[crate::app::Scene] = &[
         );
     }),
     ("wallets-detail-spending", |a| open_by_label(a, SPENDING)),
+    ("wallets-detail-spending-addresses", |a| {
+        open_by_label(a, SPENDING);
+        addresses::scene(a);
+    }),
+    ("wallets-detail-spending-address-export", |a| {
+        open_by_label(a, SPENDING);
+        addresses::scene(a);
+        addresses::export::open(a);
+    }),
     ("wallets-detail-spending-coins", |a| {
         with_tab(a, SPENDING, Tab::Coins)
     }),

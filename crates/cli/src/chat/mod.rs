@@ -1671,6 +1671,8 @@ fn render_tool_listing(args: &Args, io: &mut Io<'_>) {
             "mutating (asks consent)"
         } else if kassiber_ai::consent::book_set_read(&entry.name) {
             "read-only (asks once per answer)"
+        } else if entry.requires_consent() {
+            "read-only (asks consent)"
         } else {
             "read-only"
         };
@@ -2112,8 +2114,17 @@ mod tests {
     }
 
     #[test]
-    fn account_group_changes_wait_for_the_consent_summary_before_prompting() {
+    fn private_actions_wait_for_the_consent_summary_before_prompting() {
         for (name, arguments) in [
+            (
+                "ui.wallets.addresses",
+                dict([
+                    ("wallet", s("cold")),
+                    ("branch", Value::Int(1.into())),
+                    ("index", Value::Int(87.into())),
+                    ("count", Value::Int(12.into())),
+                ]),
+            ),
             ("ui.wallets.groups.save", dict([("label", s("Family"))])),
             (
                 "ui.wallets.groups.dissolve",
@@ -2189,6 +2200,7 @@ mod tests {
         for tool in [
             "ui.profiles.snapshot",
             "ui.workspace.overview.snapshot",
+            "ui.wallets.addresses",
             "ui.wallets.groups.save",
             "ui.wallets.groups.dissolve",
             "ui.chat_files.wallets.apply",

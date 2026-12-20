@@ -135,6 +135,20 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
     let name = tool.name.as_str();
     Ok(match name {
         name if crate::consent::book_set_read(name) => PyStr::from("Share the book list and summaries for this workspace with the provider for this answer only?"),
+        "ui.wallets.addresses" => {
+            let invalid = || AppError::new("validation", "Invalid wallet address range");
+            crate::validate::validate_arguments(tool, arguments).map_err(|_| invalid())?;
+            let wallet = string(arguments, "wallet")
+                .filter(|id| id.as_str().is_some_and(|id| !id.chars().any(char::is_control)))
+                .ok_or_else(invalid)?;
+            let branch = if get(arguments, "branch") == Some(&Value::from(0)) { "receive" } else { "change" };
+            let (Some(Value::Int(index)), Some(Value::Int(count))) =
+                (get(arguments, "index"), get(arguments, "count")) else { return Err(invalid()) };
+            Text::default()
+                .push(&format!("Share up to {count} {branch} addresses starting at index {index}, their activity and balances with the provider for wallet "))
+                .py(wallet)
+                .done()
+        }
         "ui.source_funds.evidence.inspect" => Text::default()
             .push("Compare the managed document locally and share matches and conflicts with the assistant. Attachment ")
             .py(&stripped(arguments,"attachment_id").unwrap_or_default())

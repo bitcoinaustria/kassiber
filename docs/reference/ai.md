@@ -403,8 +403,9 @@ and sensitive reads.
   chain-analysis acquisition), deletes without a restore, rollbacks, exports,
   policy changes and batch writes always ask.
 - `full_access` approves ordinary calls automatically, including network tools.
-  Saving or dissolving an account group, confirming workbook wallet ownership,
-  storing a private link and inspecting a managed document always require
+  Sharing a wallet address range, saving or dissolving an account group,
+  confirming workbook wallet ownership, storing a private link and inspecting
+  a managed document always require
   individual confirmation. Reading other books requires one decision per answer,
   even after switching modes or passing
   `--yes` to terminal chat.
@@ -1275,9 +1276,10 @@ Output modes cover scripting:
   the encrypted database.
 
 For automation, `kassiber chat --yes "..."` approves mutating tool requests for
-that chat session without prompting. Custody review, saving or dissolving an
-account group, workbook wallet ownership and saving a private workbook link
-each require a fresh interactive answer to the daemon-validated preview.
+that chat session without prompting. Custody review, sharing an address range,
+saving or dissolving an account group, workbook wallet ownership and saving
+a private workbook link each require a fresh interactive answer to the
+daemon-validated preview.
 Sharing the book list and summaries always needs an interactive decision for
 that answer, even with `--yes`. Declining lets the assistant continue with
 the current book. Cancelling stops the turn.
@@ -1739,9 +1741,9 @@ Each desktop chat sends its permission mode as `permission_mode` with every
 `ai.chat`. **Approval** asks before every change. **Auto** lets the daemon
 approve changes that can be undone and stay on this device, and asks before
 network access and anything permanent. **Full access** includes syncs and other network
-actions. It still asks before saving or dissolving an account group and when confirming
-wallet ownership or private workbook links. New chats start in the mode set at Settings →
-Assistant → **New chats start in** (Auto unless changed). A saved chat reopens in the mode it
+actions. It still asks before sharing an address range, saving or dissolving an
+account group, or confirming wallet ownership or private workbook links.
+New chats start in the mode set at Settings → Assistant → **New chats start in** (Auto unless changed). A saved chat reopens in the mode it
 last used, which the UI preferences keep by session id. Switching the mode in
 the model picker's footer while an answer streams sends `ai.chat.permission_mode` for that
 turn, and the daemon releases waiting approvals the new mode covers.
@@ -1958,6 +1960,13 @@ smuggle a hidden network or mutation argument into a narrower tool.
 Read tools return bounded, redacted projections. The following boundaries
 matter across tool additions:
 
+- Only the dedicated `ui.wallets.addresses` read shares indexed receive or
+  change addresses from the active book's local Bitcoin checkpoint. It needs
+  full agent access and individual confirmation of the wallet, branch, start
+  and count (1–20) on every call. The provider can link each address to the
+  wallet, observed output and unspent coin counts, and `balance_msat`.
+  Unobserved addresses may already have been used. This read never reserves
+  an address, starts a sync or exports a file.
 - UTXO/privacy projections omit addresses, scripts, derivation details, wallet
   material and backend endpoints. Privacy Mirror and chain analysis share the
   same snapshot and opaque provider references; use `ui.chain_analysis.ai_context`

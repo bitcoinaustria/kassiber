@@ -18,6 +18,7 @@ pub mod time;
 pub use snapshot::snapshot;
 
 pub mod acquisition;
+pub mod addresses;
 pub mod analysis_features;
 pub mod analysis_index;
 pub mod analysis_ops;

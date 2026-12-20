@@ -424,6 +424,27 @@ fn backends_list_redacts_and_scopes_to_active_profile_wallets() {
     desk.check();
 }
 
+#[test]
+fn address_pages_require_the_current_book_and_refuse_missing_observation() {
+    let desk = Desk::new("wallet_addresses");
+    let mut args =
+        serde_json::json!({"wallet":"cold","branch":0,"index":0,"count":50,"export":false});
+    let error = |request: &serde_json::Value| {
+        let reply = desk.ask("ui.wallets.addresses", &request.to_string());
+        path(&reply, &["error", "code"])
+            .and_then(text)
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(error(&args), "validation");
+    args["expected_scope"] = serde_json::json!({"workspace_id":"w","profile_id":"foreign"});
+    assert_eq!(error(&args), "stale_context");
+    args["expected_scope"]["profile_id"] = serde_json::json!("p");
+    assert_eq!(error(&args), "addresses_unavailable");
+    args["path"] = serde_json::json!("forbidden.csv");
+    assert_eq!(error(&args), "validation");
+}
+
 // --- ui.wallets.utxos (tests/test_rust_desktop_utxos.py) ---
 
 const UTXO_BACKENDS: &[&str] = &[

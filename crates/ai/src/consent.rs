@@ -61,6 +61,7 @@ pub fn explicit_confirmation(tool: &str) -> bool {
                 // can remove memberships without an undo operation.
                 | "ui.wallets.groups.save"
                 | "ui.wallets.groups.dissolve"
+                | "ui.wallets.addresses"
                 | "ui.source_funds.evidence.inspect"
         )
 }
@@ -287,6 +288,7 @@ fn private_confirmations_never_inherit_permission() {
         "ui.profiles.snapshot",
         "ui.workspace.overview.snapshot",
         "ui.source_funds.evidence.inspect",
+        "ui.wallets.addresses",
         "ui.wallets.groups.save",
         "ui.wallets.groups.dissolve",
         "ui.chat_files.wallets.apply",

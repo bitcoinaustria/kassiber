@@ -2119,6 +2119,19 @@ impl OperatorService {
                 ));
             }
             Some(session_id)
+        } else if agent_session_token.is_some() {
+            // The caller selected the book under an agent lease. A terminal
+            // unlock between status and submit cannot inherit that request,
+            // even when its arguments already contain both book IDs.
+            return Err(Error::App(
+                app(
+                    "interaction_required",
+                    "the desktop agent session ended before the call was accepted",
+                )
+                .with_details(dict([("reason", s("agent_session_ended"))]))
+                .with_hint("Start agent access again in Kassiber and retry the call.")
+                .retryable(true),
+            ));
         } else {
             None
         };

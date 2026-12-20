@@ -129,3 +129,23 @@ fn extension_pages_are_local_desktop_only() {
         assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
     }
 }
+
+#[test]
+fn address_ranges_use_only_the_gated_agent_projection() {
+    let kind = "ui.wallets.addresses";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    let tool = kassiber_ai::get_tool(kind).unwrap();
+    assert!(tool.requires_consent() && !tool.egresses);
+    assert!(kassiber_ai::consent::explicit_confirmation(kind));
+    let mcp = kassiber_mcp::tools::entry_for(&"wallets_addresses".into()).unwrap();
+    assert_eq!(mcp.entry.name, kind);
+    assert!(mcp.read_only() && mcp.full_access_only);
+    assert!(kassiber_mcp::tools::allows(mcp, "read", "full"));
+    assert!(!kassiber_mcp::tools::allows(
+        mcp,
+        "accounting_decisions",
+        "restricted"
+    ));
+}
