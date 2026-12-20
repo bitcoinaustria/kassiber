@@ -520,6 +520,19 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
     card.child(ui::card(tk).child(head).child(list)).child(nav)
 }
 
+/// Group the displayed glyphs while selection, copy and export retain the raw bytes.
+fn address_text(address: &str) -> El {
+    let line = text(address.to_owned());
+    if address.len() > 150 || !address.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        return line;
+    }
+    line.replace_ranges(
+        (4..address.len())
+            .step_by(4)
+            .map(|i| (i..i + 1, format!(" {}", &address[i..i + 1]))),
+    )
+}
+
 fn address_row(
     a: &App,
     tk: &Tk,
@@ -571,10 +584,10 @@ fn address_row(
         text(format!("#{index}"))
             .font(tk.txs(500.).mono())
             .color(tk.muted_fg)
-            .w(tk.r(5.5)),
+            .w(tk.r(6.3)),
     );
     let mut middle = col().grow(1.).w(0.).min_w(0.).gap(tk.r(0.27)).child(
-        text(addr.to_owned())
+        address_text(addr)
             .font(rune::TextStyle::new(tk.r(0.81), 450.).mono().lh(tk.r(1.2)))
             .color(if r["outputs"] == 0 {
                 tk.muted_fg

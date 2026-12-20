@@ -24,6 +24,7 @@ mod info;
 pub(crate) mod menu;
 mod notices;
 mod overview;
+mod pages;
 mod txs;
 pub mod ui;
 
@@ -294,6 +295,7 @@ pub struct State {
     pub tab: Tab,
     addresses: addresses::State,
     address_index: Option<u32>,
+    pages: pages::State,
     pub txs: Read<Vec<Value>>,
     tx_first: Option<crate::app::Ticket>,
     tx_interrupted: bool,
@@ -480,6 +482,7 @@ impl State {
         self.page_reads.clear();
         self.tx_first = None;
         self.tx_fetch = None;
+        self.pages.cancel();
         self.history.cancel_pending();
     }
 
@@ -494,6 +497,7 @@ impl State {
             list_only: k.list_only,
             generation: k.generation,
             resume_reads: k.resume_reads || !k.page_reads.is_empty(),
+            pages: k.pages.without_request(),
             txs: k.txs,
             tx_interrupted: k.tx_interrupted || k.tx_first.is_some(),
             tx_cursor: k.tx_cursor,
@@ -854,6 +858,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .unwrap_or_default()
             })
         }
+        "wallets.detail.page" => pages::reply(app, r),
         "wallets.detail.txs" => txs::on_first(app, r),
         "wallets.detail.txs_more" => txs::on_more(app, r),
         addresses::TAG => addresses::reply(app, r),
@@ -861,7 +866,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
         "wallets.detail.archive" => archive::on_reply(app, r),
         history::TAG => history::reply(app, r),
-        "wallets.detail.utxos" => d.utxos = read_of(r, Value::clone),
+        "wallets.detail.utxos" => {
+            d.pages.reset_coins();
+            d.utxos = read_of(r, Value::clone);
+        }
         "wallets.detail.imports" if r.error.is_none() => {
             d.imports = r
                 .data
@@ -945,11 +953,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         .gap(tk.section_gap())
         .fill(tk.background);
     let tab = app.wallets.detail.tab.for_connection(c);
-    page = page.child(hero::header(app, cx, tk, layer, c));
+    let workspace = overview::active(c);
+    page = page.child(hero::header(app, cx, tk, layer, c, width));
     if overview::active(c) {
         page = page.child(txs::tabs(app, tk, c, width));
     }
-    if tab == Tab::Overview || !overview::active(c) {
+    if tab == Tab::Overview {
+        page = page.child(overview::summary(app, tk, c, width));
+    } else if !workspace {
         page = page.child(hero::hero(app, tk, c, width).key("wd-wallet-balance"));
     }
     // Status: how far the source reaches and the one action that fixes it, then each item that
@@ -973,15 +984,46 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     let quiet =
         rows.len() == usize::from(header.is_some()) && !super::sources::needs_attention(app, c);
     rows.extend(archive::status_rows(app, tk, c));
-    rows.extend(notes.sync_rows);
-    rows.extend(
-        super::checks::notice(app, tk, c, show_checks)
-            .or_else(|| super::checks::confirmed(app, tk, c, show_checks)),
-    );
+    // Keep sync failures, certificate checks and backend setup actionable
+    // directly on the tab where the user tried to refresh.
+    let details = workspace && tab == Tab::Details;
+    if workspace && !details && !notes.sync_rows.is_empty() {
+        page = page.child(status_card(tk, None, notes.sync_rows));
+    } else {
+        rows.extend(notes.sync_rows);
+    }
+    let notice = super::checks::notice(app, tk, c, show_checks);
+    if !workspace || details {
+        rows.extend(notice.or_else(|| super::checks::confirmed(app, tk, c, show_checks)));
+    } else {
+        rows.extend(notice);
+    }
     rows.extend(notes.attention_rows);
     let quiet = quiet && rows.len() == usize::from(header.is_some());
-    if !rows.is_empty() && !quiet {
-        page = page.child(status_card(tk, header, rows));
+    let mut status =
+        (!rows.is_empty() && (!quiet || details)).then(|| status_card(tk, header, rows));
+    if !workspace {
+        page = page.children(status.take());
+    } else if !details && (status.is_some() || !notes.cards.is_empty()) {
+        let label = if !notes.cards.is_empty() {
+            t("connections:detail.balanceGap")
+        } else {
+            t("connections:detail.statusShortcut")
+        };
+        page = page.child(
+            row().w_full().child(
+                crate::ui::button::button(
+                    tk,
+                    "wd-status-link",
+                    crate::ui::button::Variant::Ghost,
+                    crate::ui::button::Size::Sm,
+                    Some(&I::TRIANGLE_ALERT),
+                    &label,
+                    true,
+                )
+                .on_press(show_checks),
+            ),
+        );
     }
     if exchange_kind(app, c).is_some() {
         page = page.child(crate::wallets::add::exchange::sync_card(
@@ -992,18 +1034,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
             sync_running(app) && !crate::wallets::add::exchange::sync_pending(app),
         ));
     }
-    for n in notes.cards {
-        page = page.child(n);
+    if !workspace || details {
+        page = page.children(notes.cards);
     }
     if !overview::active(c) {
         page = page.child(txs::tabs(app, tk, c, width));
     }
     page = match tab {
-        Tab::Overview => page.child(overview::activity(app, tk, c, width)),
+        Tab::Overview => page.child(overview::activity(app, tk, c, width, notes.pending)),
         Tab::Transactions => page.child(txs::panel(app, tk, c, width).key("wd-transactions")),
         Tab::Coins => page.children(coins::panel(app, tk, width)),
         Tab::Addresses => page.child(addresses::panel(app, tk, width)),
-        Tab::Details => page.children(info::panel(app, tk, c, width)),
+        Tab::Details => page.children(info::panel(app, tk, c, width, status)),
     };
     dialogs::mount(app, tk, layer, c);
     descriptor::dialog(app, tk, layer, c);

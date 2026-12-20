@@ -322,6 +322,9 @@
     }
   },
   "detail": {
+    "statusShortcut": "Check wallet status in Details",
+    "balanceGap": "Review the balance difference in Details",
+    "pageFailed": "Could not load this page.",
     "archive": {
       "menu": "Archive wallet…",
       "restoreMenu": "Restore wallet",

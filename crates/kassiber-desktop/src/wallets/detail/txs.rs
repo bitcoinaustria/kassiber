@@ -26,6 +26,7 @@ pub(super) fn load(app: &mut App) {
         "wallets.detail.txs",
     );
     let d = &mut app.wallets.detail;
+    d.pages.cancel();
     d.tx_first = Some(ticket);
     d.tx_interrupted = false;
     d.tx_fetch = None;
@@ -64,6 +65,7 @@ pub(super) fn on_first(app: &mut App, r: &crate::app::Reply) {
         && r.data["filters"]["wallet"] == d.wallet
         && let Some(rows) = r.data["txs"].as_array()
     {
+        d.pages.reset_transactions(rows);
         d.txs = Read::Ready(rows.clone());
         d.tx_cursor = super::next_cursor(r);
     } else {
@@ -486,7 +488,12 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             );
     }
     if preview {
-        return recent(app, tk, &rows[..rows.len().min(PREVIEW)], width);
+        let latest = if d.pages.recent.is_empty() {
+            &rows[..rows.len().min(PREVIEW)]
+        } else {
+            &d.pages.recent
+        };
+        return recent(app, tk, latest, width);
     }
     if rows.is_empty() {
         return empty(app, tk);
@@ -682,9 +689,15 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     let (cur, _) = super::fiat(app);
     let show_type = width >= tk.r(42.0);
     let show_value = width >= tk.r(48.0);
-    let show_status = width >= tk.r(36.0);
+    let paged = super::pages::windowed(app, c);
+    let show_status =
+        width >= tk.r(36.0) && rows.iter().any(|r| parse_row(r).status != "confirmed");
     let total = c.transaction_count.unwrap_or(rows.len() as f64);
-    let visible: Vec<RowData> = rows.iter().take(d.tx_visible).map(parse_row).collect();
+    let visible: Vec<RowData> = rows
+        .iter()
+        .take(if paged { rows.len() } else { d.tx_visible })
+        .map(parse_row)
+        .collect();
     let remaining = rows.len().saturating_sub(visible.len());
     // Column widths: content-sized (the table's auto layout), the description takes the rest.
     let w_date = tk.r(1.5) + 6.5 * 16.0;
@@ -780,87 +793,139 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
                 .child(head(&t("connections:detail.transactionsTable.status"))),
         );
     }
-    let mut body = col().w_full();
     let n = visible.len();
-    for (i, r) in visible.into_iter().enumerate() {
-        let id = r.id.clone();
-        let tr0 = tb::tr(tk, i + 1 == n)
-            .key(format!("wd-tx-{}", r.id))
-            .min_h(tk.r(2.75))
-            .role("button")
-            .label(row_label(&r, hide, &cur))
-            .focusable(true);
-        let mut tr_ = tb::interactive(tr0, tk, false)
-            .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details"));
-        tr_ = tr_.child(
-            row().w(w_date).pl(tk.r(1.0)).pr(tk.r(0.5)).child(
-                text(r.date.clone())
-                    .font(tk.txs(400.0).features("'tnum' 1"))
-                    .color(tk.muted_fg),
-            ),
-        );
-        if show_type {
-            let tile = flow_tile(tk, r.flow);
-            tr_ = tr_.child(
-                row()
-                    .w(w_type)
-                    .px(tk.r(0.5))
-                    .gap(tk.r(tb::LEAD_GAP))
-                    .center_y()
-                    .min_w(0.0)
-                    .child(tile)
-                    .child(sensitive(r.type_label.clone(), tk.tsm(400.0), tk.fg, hide).truncate()),
-            );
-        }
-        let desc = if hide {
-            sensitive(r.counterparty.clone(), tk.tsm(400.0), tk.fg, true).truncate()
-        } else {
-            tb::cell_text(r.counterparty.clone(), tk.tsm(400.0), tk.fg)
-        };
-        tr_ = tr_.child(row().grow(1.0).w(0.0).min_w(0.0).px(tk.r(0.5)).child(desc));
-        tr_ = tr_.child(
-            row()
-                .w(w_amount)
-                .px(tk.r(0.5))
-                .justify_end()
-                .child(sensitive(
-                    r.amount,
-                    tk.tsm(500.0).features("'tnum' 1"),
-                    amount_ink(tk, r.flow),
-                    hide,
-                )),
-        );
-        if show_value {
-            let v = match r.fiat {
-                None => t("common:state.unpriced"),
-                Some(x) => crate::format::fiat(x.abs(), r.fiat_cur.as_deref().unwrap_or(&cur)),
+    let overflow_label = t("connections:detail.recentTransactions.title");
+    let build = {
+        let tk = tk.clone();
+        let cur = cur.clone();
+        move |app: &App, i: usize| {
+            let tk = &tk;
+            let Some(row_data) = app.wallets.detail.txs.ready().and_then(|v| v.get(i)) else {
+                return el();
             };
+            let r = parse_row(row_data);
+            let id = r.id.clone();
+            let tr0 = tb::tr(tk, i + 1 == n)
+                .key(format!("wd-tx-{}", r.id))
+                .min_h(tk.r(2.75))
+                .role("button")
+                .label(row_label(&r, hide, &cur))
+                .focusable(true);
+            let mut tr_ = tb::interactive(tr0, tk, false)
+                .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details"));
+            tr_ = tr_.child(
+                row().w(w_date).pl(tk.r(1.0)).pr(tk.r(0.5)).child(
+                    col()
+                        .gap(tk.r(0.1))
+                        .child(
+                            text(r.date.clone())
+                                .font(tk.txs(400.0).features("'tnum' 1"))
+                                .color(tk.muted_fg),
+                        )
+                        .children((!show_status).then(|| status_chip(tk, r.status)).flatten()),
+                ),
+            );
+            if show_type {
+                let tile = flow_tile(tk, r.flow);
+                tr_ = tr_.child(
+                    row()
+                        .w(w_type)
+                        .px(tk.r(0.5))
+                        .gap(tk.r(tb::LEAD_GAP))
+                        .center_y()
+                        .min_w(0.0)
+                        .child(tile)
+                        .child(
+                            sensitive(r.type_label.clone(), tk.tsm(400.0), tk.fg, hide).truncate(),
+                        ),
+                );
+            }
+            let desc = if hide {
+                sensitive(r.counterparty.clone(), tk.tsm(400.0), tk.fg, true).truncate()
+            } else {
+                tb::cell_text(r.counterparty.clone(), tk.tsm(400.0), tk.fg)
+            };
+            tr_ = tr_.child(row().grow(1.0).w(0.0).min_w(0.0).px(tk.r(0.5)).child(desc));
             tr_ = tr_.child(
                 row()
-                    .w(w_value)
+                    .w(w_amount)
                     .px(tk.r(0.5))
                     .justify_end()
                     .child(sensitive(
-                        v,
-                        tk.txs(400.0).features("'tnum' 1"),
-                        tk.muted_fg,
+                        r.amount,
+                        tk.tsm(500.0).features("'tnum' 1"),
+                        amount_ink(tk, r.flow),
                         hide,
                     )),
             );
+            if show_value {
+                let v = match r.fiat {
+                    None => t("common:state.unpriced"),
+                    Some(x) => crate::format::fiat(x.abs(), r.fiat_cur.as_deref().unwrap_or(&cur)),
+                };
+                tr_ = tr_.child(
+                    row()
+                        .w(w_value)
+                        .px(tk.r(0.5))
+                        .justify_end()
+                        .child(sensitive(
+                            v,
+                            tk.txs(400.0).features("'tnum' 1"),
+                            tk.muted_fg,
+                            hide,
+                        )),
+                );
+            }
+            if show_status {
+                // A chip only while the transaction needs a look; a confirmed one shows none.
+                let cell = row().w(w_status).pl(tk.r(0.5)).pr(tk.r(1.0)).min_w(0.0);
+                tr_ = tr_.child(cell.children(status_chip(tk, r.status)));
+            }
+            tr_
         }
-        if show_status {
-            // A chip only while the transaction needs a look; a confirmed one shows none.
-            let cell = row().w(w_status).pl(tk.r(0.5)).pr(tk.r(1.0)).min_w(0.0);
-            tr_ = tr_.child(cell.children(status_chip(tk, r.status)));
-        }
-        body = body.child(tr_);
-    }
-    // While rows are left to show (read, or still with the daemon), the next show as the
-    // table's end scrolls into view.
-    // Re-mount the end marker after a refresh, even if the row count is unchanged.
-    if d.tx_first.is_none() && !d.tx_interrupted && (remaining > 0 || d.tx_cursor.is_some()) {
-        body = body.child(crate::ui::more::end("wd-tx", n, more));
-    }
+    };
+    let body = if paged {
+        col()
+            .key("wd-transaction-rows")
+            .w_full()
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                n,
+                tk.r(2.75),
+                |app: &App, i| {
+                    let id = app
+                        .wallets
+                        .detail
+                        .txs
+                        .ready()
+                        .and_then(|v| v.get(i))
+                        .and_then(|v| v["id"].as_str())
+                        .unwrap_or_default();
+                    std::borrow::Cow::Owned(format!("wd-tx-{id}"))
+                },
+                build,
+            )
+            .virtual_rows_version((
+                n,
+                d.generation,
+                d.pages.busy(),
+                d.tx_first.is_some(),
+                hide,
+                rows.first().map(|r| r["id"].to_string()),
+                rows.last().map(|r| r["id"].to_string()),
+            ))
+            .on_visible_rows(super::pages::visible)
+    } else {
+        col()
+            .w_full()
+            .children((0..n).map(|i| build(app, i)))
+            .children(
+                (d.tx_first.is_none()
+                    && !d.tx_interrupted
+                    && (remaining > 0 || d.tx_cursor.is_some()))
+                .then(|| crate::ui::more::end("wd-tx", n, more)),
+            )
+    };
     let label = c.label.clone();
     let mut actions = row().gap(tk.r(0.25)).center_y();
     actions = actions.child(
@@ -894,7 +959,10 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         .child(
             text(tr(
                 "connections:detail.transactionsTable.showing",
-                &[("shown", &count(n as f64)), ("total", &count(total))],
+                &[
+                    ("shown", &count((d.pages.skipped() + n) as f64)),
+                    ("total", &count(total)),
+                ],
             ))
             .font(tk.txs(400.0).features("'tnum' 1"))
             .color(tk.muted_fg),
@@ -916,13 +984,11 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         .sum::<f32>();
     let (table_w, overflow) = crate::ui::table::fit(width - 2.0, least);
     let grid = col().w(table_w).child(hr).child(body);
-    let grid = crate::ui::table::hscroll_if(
-        "wd-tx-scroll",
-        t("connections:detail.recentTransactions.title"),
-        overflow,
-        grid,
-    );
-    ui::card(tk).child(grid).child(footer)
+    let grid = super::pages::viewport(app, tk, "wd-tx-scroll", overflow_label, overflow, grid);
+    ui::card(tk)
+        .child(grid)
+        .children(super::pages::retry(app, tk, Tab::Transactions))
+        .child(footer)
 }
 
 /// The row's accessible name: its cells' text, as the web's `role="button"` row reads.
