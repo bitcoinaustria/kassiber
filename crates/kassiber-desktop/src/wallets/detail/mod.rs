@@ -45,6 +45,7 @@ pub const CHANGE_ACK: &str = "CHANGE LOCAL DATA";
 pub const DELETE_ACK: &str = "DELETE LOCAL DATA";
 pub const REVEAL_ACK: &str = "COPY LOCAL SECRET";
 pub const CLEAR_BACKEND: &str = "__kassiber_clear_backend__";
+pub(crate) const WALLET_ONLY_SYNC: &str = "wallets.detail.sync_only";
 
 /// Switches from the books pages can leave the previous wallet mounted
 /// until the daemon replies, without setting the shell's switch marker.
@@ -324,7 +325,7 @@ pub struct State {
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
     pub rollback: Option<Rollback>,
-    /// `ui.wallets.sync` in flight (a user's Refresh / Full rescan).
+    /// `ui.wallets.sync_checked` in flight (menu sync, Refresh or Full rescan).
     pub syncing: bool,
     /// The wallet that sync is for: after navigating to another, its answer only notifies.
     pub sync_wallet: Option<String>,
@@ -610,15 +611,19 @@ pub(super) fn select_tab(app: &mut App, tab: Tab) {
 
 /// Re-reads after a mutation (the web invalidates every daemon query), keeping the UI state.
 pub fn reload(app: &mut App) {
-    let id = app.wallets.detail.wallet.clone();
-    if id.is_empty() {
+    if app.wallets.detail.wallet.is_empty() {
         return;
     }
-    if app.route.path() != "/connections" {
+    reread_page(app);
+    app.refresh_reads();
+}
+
+fn reread_page(app: &mut App) {
+    let id = app.wallets.detail.wallet.clone();
+    if !id.is_empty() && app.route.path() != "/connections" {
         addresses::clear(app);
         send_reads(app, &id);
     }
-    app.refresh_reads();
 }
 
 /// Use the same forms over the overview. Never hydrate the wallet page's

@@ -457,7 +457,11 @@ File** (⌘⇧I) for file formats. In an open wallet, use **Transactions**
 Linux use Ctrl in place of ⌘ for these shortcuts.
 
 The menu uses generic labels and local state. **Sync Current Wallet**
-requests a refresh of the open live wallet only. If its name now refers to
+refreshes the open live wallet without processing book journals or pairing
+transfers. Refresh and Full rescan on the wallet page keep their usual
+local journal step. These single-wallet actions require a daemon that
+checks the wallet ID. If the menu command is disabled because you selected
+an older daemon, restart with the bundled daemon. If the wallet name now refers to
 another wallet or matches multiple wallets, refresh the list and check the
 wallet names before trying again. File imports and exchange
 API wallets keep their own controls. **Sync All Wallets** requests a book

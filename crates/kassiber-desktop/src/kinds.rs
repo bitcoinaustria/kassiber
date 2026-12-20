@@ -295,6 +295,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.update",
     "ui.wallets.delete",
     "ui.wallets.sync",
+    "ui.wallets.sync_checked",
     "ui.freshness.status",
     "ui.freshness.configure",
     "ui.freshness.run",
@@ -377,6 +378,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
 pub const STREAMING_DAEMON_KINDS: &[&str] = &[
     "ai.chat",
     "ui.wallets.sync",
+    "ui.wallets.sync_checked",
     "ui.freshness.run",
     "ui.workspace.freshness.run",
     "ui.journals.process",

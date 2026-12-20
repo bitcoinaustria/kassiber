@@ -784,6 +784,18 @@ impl App {
         self.refresh_reads_with(RefreshMode::Normal);
     }
 
+    /// Refresh the display without requesting journal work. A new read cycle
+    /// invalidates a pending health check, so preserve independent maintenance
+    /// by letting it recheck the final badges.
+    pub(crate) fn refresh_reads_only(&mut self) {
+        let mode = if self.journals_updating() {
+            RefreshMode::Normal
+        } else {
+            RefreshMode::ReadOnly
+        };
+        self.refresh_reads_with(mode);
+    }
+
     fn refresh_reads_with(&mut self, mode: RefreshMode) {
         if self.locked {
             return;
@@ -1268,7 +1280,9 @@ impl App {
                 self.quiet_errors = quiet;
                 self.deliver_ready(tag, &request_id, reply);
                 self.quiet_errors = false;
-                if stale && !self.locked {
+                // The wallet-only handler already refreshes even on refusal.
+                // Queuing a normal refresh would also request journal work.
+                if stale && !self.locked && tag != crate::wallets::detail::WALLET_ONLY_SYNC {
                     self.refresh_reads();
                 }
                 self.release_parked(tag);
@@ -2066,14 +2080,7 @@ impl App {
             .as_ref()
             .is_some_and(|session| session.example == crate::demo::Example::Business)
         {
-            // A new read cycle invalidates an in-flight health check. Let the independent
-            // request recheck the final badges even if its own read cycle already ended.
-            let mode = if self.journals_updating() {
-                RefreshMode::Normal
-            } else {
-                RefreshMode::ReadOnly
-            };
-            self.refresh_reads_with(mode);
+            self.refresh_reads_only();
             self.toast(
                 ToastTone::Info,
                 &t("chrome:demo.localRefresh"),

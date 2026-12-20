@@ -167,6 +167,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.groups.dissolve",
     "ui.wallets.checkpoints.list",
     "ui.wallets.addresses",
+    freshness::product::CHECKED_SYNC,
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.remove",
     "ui.wallets.checkpoints.import",
@@ -358,6 +359,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(kassiber_wallets::account_groups::KINDS);
     kinds.extend(checkpoints::KINDS);
     kinds.push("ui.wallets.addresses");
+    kinds.push(freshness::product::CHECKED_SYNC);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
@@ -1004,7 +1006,9 @@ impl Daemon {
         let mut args = get(request, "args").cloned();
         if matches!(
             kind_text.as_str(),
-            "ui.wallets.output_descriptor" | "ui.wallets.addresses"
+            "ui.wallets.output_descriptor"
+                | "ui.wallets.addresses"
+                | freshness::product::CHECKED_SYNC
         ) && args
             .as_ref()
             .and_then(|a| get(a, "expected_scope"))

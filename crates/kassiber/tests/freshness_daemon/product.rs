@@ -6,6 +6,7 @@ use crate::session::{assert_same_rows, field};
 
 #[test]
 fn wallet_sync_refuses_a_reassigned_or_ambiguous_label_before_fetch() {
+    let kind = "ui.wallets.sync_checked";
     for collision in [false, true] {
         let live = Live::new(
             "product",
@@ -22,25 +23,48 @@ fn wallet_sync_refuses_a_reassigned_or_ambiguous_label_before_fetch() {
             );
         }
         let mut daemon = live.start(None);
+        for (request, args) in [
+            (
+                "no-scope",
+                r#"{"wallet":"Cold","expected_wallet_id":"a","process_journals":false}"#,
+            ),
+            (
+                "no-id",
+                r#"{"wallet":"Cold","expected_scope":{"workspace_id":"w","profile_id":"p"},"process_journals":false}"#,
+            ),
+            (
+                "no-choice",
+                r#"{"wallet":"Cold","expected_scope":{"workspace_id":"w","profile_id":"p"},"expected_wallet_id":"a"}"#,
+            ),
+        ] {
+            daemon.send(kind, request, Some(args));
+            let reply = daemon.until(request, Some(kind));
+            assert_eq!(
+                str_at(&reply, &["error", "code"]),
+                "validation",
+                "{reply:?}"
+            );
+        }
         let expected = if collision { "a" } else { "previous" };
         let args = format!(
-            r#"{{"wallet":"Cold","expected_wallet_id":"{expected}","process_journals":false}}"#
+            r#"{{"wallet":"Cold","expected_scope":{{"workspace_id":"w","profile_id":"p"}},"expected_wallet_id":"{expected}","process_journals":false}}"#
         );
-        daemon.send("ui.wallets.sync", "sync", Some(&args));
-        let reply = daemon.until("sync", Some("ui.wallets.sync"));
+        daemon.send(kind, "sync", Some(&args));
+        let reply = daemon.until("sync", Some(kind));
         assert_eq!(str_at(&reply, &["error", "code"]), "stale_context");
         assert_eq!(live.count("SELECT count(*) FROM freshness_jobs"), 0);
         let writes = live.prepared.tape.with_extension("writes");
         assert!(!writes.exists() || std::fs::read(&writes).unwrap().is_empty());
         unpublished(&live);
         if !collision {
-            daemon.send(
-                "ui.wallets.sync",
-                "retry",
-                Some(r#"{"wallet":"Cold","expected_wallet_id":"a","process_journals":false}"#),
+            daemon.send(kind, "retry", Some(&args.replace("previous", "a")));
+            let retry = daemon.until("retry", Some(kind));
+            assert_eq!(field(&retry, "kind"), kind, "{retry:?}");
+            assert_eq!(
+                at(&retry, &["data", "journals"]),
+                &kassiber_pyjson::Value::Null
             );
-            let retry = daemon.until("retry", Some("ui.wallets.sync"));
-            assert_eq!(field(&retry, "kind"), "ui.wallets.sync");
+            assert_eq!(live.count("SELECT count(*) FROM freshness_jobs"), 1);
             assert!(!std::fs::read(&writes).unwrap().is_empty());
         }
         daemon.finish();

@@ -212,8 +212,41 @@ fn birthday_of(app: &App, c: &Conn) -> String {
 
 // ---- Sync -----------------------------------------------------------------------------------
 
+const CHECKED_SYNC: &str = "ui.wallets.sync_checked";
+
+pub(super) fn supports_checked_sync(app: &App) -> bool {
+    app.daemon_error.is_none()
+        && app
+            .daemon_ready
+            .as_ref()
+            .and_then(|ready| ready["supported_kinds"].as_array())
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind == CHECKED_SYNC))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sync {
+    WalletOnly,
+    Refresh,
+    Rescan,
+}
+
+pub(super) fn sync_current(app: &mut App) {
+    request_sync(app, Sync::WalletOnly);
+}
+
 /// `onSync`: the Refresh button, Full rescan, and the empty states' Refresh. Network egress.
 pub fn sync(app: &mut App, force_full: bool) {
+    request_sync(
+        app,
+        if force_full {
+            Sync::Rescan
+        } else {
+            Sync::Refresh
+        },
+    );
+}
+
+fn request_sync(app: &mut App, mode: Sync) {
     let Some(c) = conn(app) else { return };
     if super::exchange_kind(app, &c).is_some() {
         // Exchange wallets sync from their exchange through the sync card's own request.
@@ -227,13 +260,21 @@ pub fn sync(app: &mut App, force_full: bool) {
     if app.wallets.detail.syncing || app.wallets.detail.core_testing || app.busy.syncing {
         return;
     }
+    if !supports_checked_sync(app) {
+        app.wallets.detail.sync_error = Some(t("connections:detail.sync.checkedSyncRequired"));
+        app.wallets.detail.cert_problem = None;
+        return;
+    }
     let detail = super::wallet_detail(app, &c).cloned();
     let backend = detail
         .as_ref()
         .and_then(|w| w.get("backend"))
         .cloned()
         .unwrap_or(Value::Null);
-    if force_full && s(&backend, "kind") == Some("bitcoinrpc") && s(&backend, "name").is_some() {
+    if mode == Sync::Rescan
+        && s(&backend, "kind") == Some("bitcoinrpc")
+        && s(&backend, "name").is_some()
+    {
         // A rescan through Bitcoin Core first checks the node can cover the wallet's history.
         let mut args = json!({"backend": s(&backend, "name")});
         if let Some(b) = detail.as_ref().and_then(|w| s(w, "birthday")) {
@@ -252,24 +293,25 @@ pub fn sync(app: &mut App, force_full: bool) {
         }
         return;
     }
-    start_sync(app, &c, force_full);
+    start_sync(app, &c, mode);
 }
 
-fn start_sync(app: &mut App, c: &Conn, force_full: bool) {
+fn start_sync(app: &mut App, c: &Conn, mode: Sync) {
     app.wallets.detail.sync_error = None;
     app.wallets.detail.cert_problem = None;
     let mut args = json!({
         "wallet": c.label,
         "expected_wallet_id": c.id,
-        "force_full": force_full
+        "force_full": mode == Sync::Rescan,
+        "process_journals": mode != Sync::WalletOnly
     });
     args["expected_scope"] = app.expected_scope();
-    let tag = if force_full {
-        "wallets.detail.sync_full"
-    } else {
-        "wallets.detail.sync"
+    let tag = match mode {
+        Sync::Rescan => "wallets.detail.sync_full",
+        Sync::Refresh => "wallets.detail.sync",
+        Sync::WalletOnly => super::WALLET_ONLY_SYNC,
     };
-    if app.send("ui.wallets.sync", args, tag).is_some() {
+    if app.send(CHECKED_SYNC, args, tag).is_some() {
         app.wallets.detail.syncing = true;
         app.wallets.detail.sync_wallet = Some(c.id.clone());
     }
@@ -740,7 +782,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     match tag {
-        "wallets.detail.sync" | "wallets.detail.sync_full" => {
+        "wallets.detail.sync" | "wallets.detail.sync_full" | super::WALLET_ONLY_SYNC => {
             app.wallets.detail.syncing = false;
             // Its notice names the wallet it was for; its error shows only on that wallet's page.
             let sent_for = app.wallets.detail.sync_wallet.take();
@@ -816,7 +858,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     }
                 }
             }
-            super::reload(app);
+            if tag == super::WALLET_ONLY_SYNC {
+                super::reread_page(app);
+                app.refresh_reads_only();
+            } else {
+                super::reload(app);
+            }
         }
         "wallets.detail.core_test" => {
             // The rescan was asked for one wallet: after navigating to another, the probe's
@@ -873,7 +920,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     app.wallets.detail.sync_error = Some(m);
                     app.wallets.detail.cert_problem = None;
                 }
-                None => start_sync(app, &c, true),
+                None => start_sync(app, &c, Sync::Rescan),
             }
         }
         "wallets.detail.update" => {

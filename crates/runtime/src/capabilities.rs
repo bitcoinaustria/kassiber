@@ -270,7 +270,8 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.connections.exchange.test ui.connections.exchange.preview ui.connections.exchange.create ui.connections.exchange.sync
     ui.connections.coinos.test ui.connections.coinos.discover ui.connections.coinos.create
     ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update
-    ui.wallets.sync ai.chat ai.chat.cancel ai.chat.permission_mode ai.tool_call.consent ui.chat.attachments.upload
+    ui.wallets.sync ui.wallets.sync_checked
+    ai.chat ai.chat.cancel ai.chat.permission_mode ai.tool_call.consent ui.chat.attachments.upload
 ";
 
 const DAEMON_ACCOUNTING_DECISION_KINDS: &str = "

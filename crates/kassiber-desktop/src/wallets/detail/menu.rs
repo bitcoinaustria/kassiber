@@ -78,6 +78,7 @@ impl Availability {
         // File imports have no server, and exchange sync stays on its own card.
         state.sync = state.sync_all
             && !a.busy.syncing
+            && super::actions::supports_checked_sync(a)
             && wallets::bulk::can_sync(&c)
             && !(super::actions::is_deprecated(a, &c) && super::retired_from_sync(&c))
             // The daemon also checks the ID in the final plan. Suppress the
@@ -121,7 +122,7 @@ pub(crate) fn run(a: &mut App, tx: &mut Tx, action: Action) {
             }
         }
         SyncAll => crate::native::intent::wallet_sync(a),
-        Sync => super::sync_now(a),
+        Sync => super::actions::sync_current(a),
         Page(tab) => {
             super::select_tab(a, tab);
             tx.scroll_to_instant("app-main", 0., 0.);
@@ -130,12 +131,14 @@ pub(crate) fn run(a: &mut App, tx: &mut Tx, action: Action) {
 }
 
 #[cfg(test)]
-fn test_wallet() -> App {
+pub(crate) fn test_wallet() -> App {
     use crate::app::{Privacy, Reply, Route, tests::quiet_app};
     use serde_json::json;
     let mut a = quiet_app();
     a.sent.clear();
     a.onboarding.identity = Some(Default::default());
+    a.daemon_error = None;
+    a.daemon_ready = Some(json!({"supported_kinds":["ui.wallets.sync_checked"]}));
     a.locked = false;
     a.prefs.privacy = Privacy::Normal;
     a.route = Route("/connections/w".into());
@@ -190,12 +193,41 @@ mod tests {
         fire(&mut a, &mut tx, "kassiber:wallet:sync");
         assert_eq!(a.sent.len(), 1);
         let (kind, args) = &a.sent[0];
-        assert_eq!(kind, "ui.wallets.sync");
+        assert_eq!(kind, "ui.wallets.sync_checked");
+        assert_eq!(args["process_journals"], false);
         assert_eq!(args["wallet"], "Test");
         assert_eq!(args["expected_wallet_id"], "w");
         assert_eq!(args["expected_scope"], a.expected_scope());
         assert_eq!(args["force_full"], false);
         assert!(args.get("all").is_none());
+    }
+
+    #[test]
+    fn a_legacy_daemon_cannot_receive_a_single_wallet_sync() {
+        let mut a = test_wallet();
+        let mut tx = Tx::default();
+        assert!(MenuState::of(&a).enabled(Gate::Wallet(Action::Sync)));
+        for ready in [None, Some(json!({"supported_kinds":["ui.wallets.sync"]}))] {
+            a.daemon_ready = ready;
+            let state = MenuState::of(&a);
+            assert!(!state.enabled(Gate::Wallet(Action::Sync)));
+            assert!(state.enabled(Gate::Wallet(Action::SyncAll)));
+            fire(&mut a, &mut tx, "kassiber:wallet:sync");
+            super::super::sync_now(&mut a);
+            assert!(a.sent.is_empty());
+            assert!(a.wallets.detail.sync_error.is_some());
+        }
+    }
+
+    #[test]
+    fn detail_refresh_keeps_the_journal_step_with_the_same_id_guard() {
+        let mut a = test_wallet();
+        super::super::sync_now(&mut a);
+        assert_eq!(a.sent.len(), 1);
+        let (kind, args) = &a.sent[0];
+        assert_eq!(kind, "ui.wallets.sync_checked");
+        assert_eq!(args["process_journals"], true);
+        assert_eq!(args["expected_wallet_id"], "w");
     }
 
     #[test]
