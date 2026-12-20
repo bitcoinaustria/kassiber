@@ -355,7 +355,12 @@ neither is ever created.
       that registration open with a heartbeat. The broker takes the process id
       from the OS, not from the caller, and hands that connection a token the
       server must present with every call, so a process that later reuses the
-      id is a stranger. The registration ends when the process exits. Until the
+      id is a stranger. If a terminal unlock replaces the desktop session,
+      a regular `mcp serve` submission carrying the old token returns
+      `interaction_required` with `details.reason = agent_session_ended`.
+      The `--desktop` bridge checks for a live desktop session first and
+      can report `desktop_session_required` instead.
+      The registration ends when the process exits. Until the
       user allows it, calls return `interaction_required` with
       `details.reason = agent_pairing_required` and a hint to allow the agent
       in Kassiber; the row lists it as "*claude* wants to use this book" with
