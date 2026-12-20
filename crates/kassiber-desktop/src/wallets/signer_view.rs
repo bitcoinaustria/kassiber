@@ -136,7 +136,11 @@ pub(crate) fn payment_identity(record: &serde_json::Value) -> Option<(&str, Stri
 }
 
 pub(crate) fn bitcoin_identity(record: &serde_json::Value) -> Option<(&str, String)> {
-    if record["asset"] != "BTC" || record["chain"] != "bitcoin" {
+    // A Lightning payment hash looks like a txid on a row with the default chain.
+    if record["asset"] != "BTC"
+        || record["chain"] != "bitcoin"
+        || record["paymentMethod"] == "Lightning"
+    {
         return None;
     }
     let id = record["id"].as_str().filter(|s| !s.is_empty())?;

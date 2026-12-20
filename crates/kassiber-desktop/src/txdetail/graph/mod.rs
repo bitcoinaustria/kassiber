@@ -27,11 +27,11 @@ mod model;
 mod proposal;
 #[cfg(feature = "pro")]
 pub(crate) use proposal::Proposal;
+mod receipt;
 pub mod route;
 mod route_strings;
 pub mod sources;
 mod strip;
-mod trade;
 mod view;
 mod warnings;
 
@@ -247,18 +247,30 @@ pub fn ensure(app: &mut App, transaction_id: &str) {
     maybe_auto(app, transaction_id);
 }
 
-/// The transaction open in the panel.
+fn open_record(app: &App) -> Option<&Value> {
+    app.detail.open.as_ref()?.record.as_ref()
+}
+
 fn open_id(app: &App) -> Option<&str> {
-    app.detail
-        .open
-        .as_ref()
-        .and_then(|o| o.record.as_ref())
+    open_record(app)?["id"].as_str()
+}
+
+/// Lightning payment hashes cannot supply missing chain references, even if
+/// the list row carries Bitcoin as its default chain.
+fn open_lookup_id(app: &App) -> Option<&str> {
+    open_record(app)
+        .filter(|r| r["paymentMethod"] != "Lightning")
         .and_then(|r| r["id"].as_str())
 }
 
 /// Asks the wallet's own backend for `reference`'s missing amounts when `auto::wanted` says so.
 fn maybe_auto(app: &mut App, reference: &str) {
-    if !auto::wanted(&app.graph, reference, open_id(app), auto::allowed_here()) {
+    if !auto::wanted(
+        &app.graph,
+        reference,
+        open_lookup_id(app),
+        auto::allowed_here(),
+    ) {
         return;
     }
     let Some(tag) = app.graph.begin_auto(reference) else {
@@ -321,7 +333,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         app.graph
             .cache
             .retain(|k, e| !(k.ends_with("|wallet") && auto::offline_refusal(e)));
-        if let Some(id) = open_id(app).map(str::to_owned) {
+        if let Some(id) = open_lookup_id(app).map(str::to_owned) {
             maybe_auto(app, &id);
         }
     }
@@ -825,6 +837,20 @@ fn graphless_payment_hash_is_not_a_chain_analysis_subject() {
         ("On-chain", true),
     ] {
         let record = json!({"id":"row","chain":"bitcoin","explorerId":hash,"paymentMethod":method});
+        let mut panel = super::Open::new("row", super::Tab::Details, vec![]);
+        panel.record = Some(record.clone());
+        app.detail.open = Some(Box::new(panel));
+        if method == "Lightning" {
+            assert!(open_lookup_id(&app).is_none());
+            assert!(matches!(
+                sources::lookup(&app, &record, &shown(&app, "row")),
+                sources::Lookup::NotOnChain
+            ));
+            assert_eq!(
+                sources::explorer_for_record(&app, &record),
+                Err(sources::NoExplorer::NotOnChain)
+            );
+        }
         assert_eq!(
             analysis_action(&app, &app.tk(), &record).is_some(),
             available,
@@ -886,14 +912,14 @@ pub(super) fn section(
     let route = sh.route();
     let inline = route.filter(|r| route::case(r) != route::Case::Swap);
     let mut swap = None;
-    // The route alone in the card (no drawing, trade receipt or empty state follows it): no
+    let receipt = payload
+        .as_deref()
+        .filter(|_| sh.own && !loading && error.is_none())
+        .and_then(|p| receipt::for_row(record, p));
+    // The route alone in the card (no drawing, receipt or empty state follows it): no
     // divider under it.
     let alone = !drawn
-        && payload
-            .as_ref()
-            .filter(|_| sh.own && !loading && error.is_none())
-            .and_then(|p| trade::kind(record, p))
-            .is_none()
+        && receipt.is_none()
         && !lookup_failed
         && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
     if let Some(route) = route {
@@ -975,13 +1001,7 @@ pub(super) fn section(
                 .children(warnings::warnings(&c, Some(p)));
         }
         _ => {
-            // A buy or sell from an exchange import with no chain transaction: the trade receipt
-            // in place of the empty graph (`graphlessContent`), the record's own graph only.
-            let trade = payload
-                .as_ref()
-                .filter(|_| sh.own && !loading && error.is_none())
-                .and_then(|p| trade::kind(record, p).map(|k| (p.clone(), k)));
-            let quiet = trade.is_none()
+            let quiet = receipt.is_none()
                 && !lookup_failed
                 && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
             if quiet {
@@ -990,7 +1010,7 @@ pub(super) fn section(
                 // graph the wallet's backend fills in on open shows nothing either; only when
                 // that can't happen does one line say why: offline mode (no button: it would be
                 // disabled), or no backend of the wallet's own (what "Look up on-chain" would
-                // ask, and the button). Lightning, exchange and manual rows show nothing.
+                // ask, and the button).
                 let offline_now = off || matches!(state, sources::Lookup::WalletOffline);
                 let offer = matches!(state, sources::Lookup::Offer { .. });
                 let notice = if offline_now { None } else { notice };
@@ -1033,11 +1053,16 @@ pub(super) fn section(
             if can_lookup {
                 card = card.child(row().w_full().justify_end().child(lookup()));
             }
-            panel = match trade {
-                Some((p, k)) => panel
+            panel = match receipt {
+                Some(r) => panel
                     .children(notice)
-                    .child(trade::flow(&c, record, k))
-                    .children(warnings::warnings(&c, Some(&p))),
+                    .child(receipt::flow(
+                        &c,
+                        record,
+                        r,
+                        cx.layout_size("graph-panel").map_or(0., |s| s[0]),
+                    ))
+                    .children(warnings::warnings(&c, payload.as_deref())),
                 None => panel.children(notice).child(warnings::empty_state(
                     &c,
                     payload.as_deref(),
@@ -1172,12 +1197,17 @@ pub fn focus_view(
     let content = match &payload {
         Some(p) if p.drawable() => flow_layout(&c, cx, p, View::Expanded),
         _ => {
-            let trade = payload
-                .as_ref()
+            let receipt = payload
+                .as_deref()
                 .filter(|_| sh.own && !loading && error.is_none())
-                .and_then(|p| trade::kind(record, p));
-            match trade {
-                Some(k) => trade::flow(&c, record, k),
+                .and_then(|p| receipt::for_row(record, p));
+            match receipt {
+                Some(r) => receipt::flow(
+                    &c,
+                    record,
+                    r,
+                    cx.layout_size(FOCUS_SCROLL).map_or(0., |s| s[0] - 2. * pad),
+                ),
                 None => warnings::empty_state(&c, payload.as_deref(), loading, error.as_deref()),
             }
         }

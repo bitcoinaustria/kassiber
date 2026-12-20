@@ -1378,14 +1378,12 @@
     "copy": "Copy {{label}}"
   },
   "recordFlow": {
-    "title": "Trade",
-    "sale": "Sale",
-    "purchase": "Purchase",
+    "wallet": "Wallet",
+    "amount": "Amount",
     "sold": "Sold",
     "bought": "Bought",
     "reportedValue": "Reported trade value",
-    "valueMissing": "Not in the source record",
-    "noChainTransaction": "No blockchain transaction linked",
+    "valueMissing": "Not reported",
     "reportedFee": "Reported fee"
   },
   "exchangeTransfer": {

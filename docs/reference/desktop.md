@@ -686,6 +686,16 @@ unless privacy mode hides it. Switching wallets here leaves the
 transaction being edited unchanged. Hover the pixel link for the recorded
 fee and link provenance.
 
+When there is no chain graph or linked route, a purchase or sale shows the
+asset and the trade value side by side. Only an exact exchange execution
+with a recorded total supplies the fiat side. A manual price or market quote
+leaves the trade value marked as unreported. Lightning entries show the wallet and
+amount in payment order, including fractional sats and any recorded fee.
+The bolt identifies Lightning without suggesting a routing path. A Lightning
+payment hash never opens a block explorer from this card. A standalone fee
+appears once. Other amounts are shown as recorded, with no adjustment for
+fees that may already be included. Privacy mode masks both sides and hides the fee.
+
 **Wallets & sources** shows the balance and trend across the book alongside
 transaction counts, the tax-free split where available and any coverage issues.
 Choose **+ Add** to open the **Add connection** catalog in either edition.

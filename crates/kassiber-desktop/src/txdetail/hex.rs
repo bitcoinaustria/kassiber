@@ -351,6 +351,16 @@ mod tests {
     }
 
     #[test]
+    fn a_lightning_payment_hash_is_not_a_raw_bitcoin_transaction() {
+        let mut a = app();
+        assert!(available(&a, a.detail.open.as_ref().unwrap()));
+        a.detail.open.as_mut().unwrap().record.as_mut().unwrap()["paymentMethod"] =
+            json!("Lightning");
+        assert!(!available(&a, a.detail.open.as_ref().unwrap()));
+        assert!(a.sent.is_empty());
+    }
+
+    #[test]
     fn details_are_collapsed_until_requested_and_decode_legacy_inputs() {
         let size = (390., 810.);
         let mut rt = rune::App::new(rune::AppSpec::new(

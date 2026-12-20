@@ -25,6 +25,24 @@ pub(super) fn identifier(r: &Value) -> String {
         .unwrap_or_else(|| s(r, "id").to_owned())
 }
 
+pub(super) fn identifier_label(r: &Value) -> (String, Option<String>) {
+    let explorer = opt_s(r, "explorerId").is_some();
+    if !explorer && opt_s(r, "externalId").is_none() {
+        return (t("transactions:sourceRecord.kassiberRow"), None);
+    }
+    if r["paymentMethod"] == "Lightning" || (r["paymentMethod"] == "Exchange" && !explorer) {
+        (
+            t("transactions:details.externalId"),
+            Some(t("transactions:details.externalIdHint")),
+        )
+    } else {
+        (
+            t("transactions:details.transactionId"),
+            Some(t("transactions:details.transactionIdHint")),
+        )
+    }
+}
+
 fn trigger(control: El, o: &Open, kind: Select) -> El {
     control.menu_trigger(o.select == Some(kind), move |a| toggle_select(a, kind))
 }
@@ -170,7 +188,7 @@ pub(super) fn mount(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>
             if o.visible_in_book(app) {
                 let label = tr(
                     "transactions:infoHint.copy",
-                    &[("label", &t("transactions:details.transactionId"))],
+                    &[("label", &identifier_label(r).0)],
                 );
                 item("txd-copy-id", &I::COPY, label, None, |a, tx| {
                     if let Some(o) = &a.detail.open

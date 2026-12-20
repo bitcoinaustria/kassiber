@@ -425,15 +425,30 @@ pub const SCENES: &[Scene] = &[
     }),
     // Liquid: a local graph is never replaced; confidential amounts.
     ("txd-src-liquid", |a| open(a, fx("liquid"))),
-    // SYNTHETIC: a Lightning payment (the demo book has none): no chain, no txid.
+    // SYNTHETIC: a Lightning debit with a sub-sat fee. The list supplies a
+    // default Bitcoin chain even for records without a chain transaction.
     ("txd-src-lightning", |a| {
-        open(a, fx("graphless"));
+        let id = fx("graphless");
+        open(a, id);
         if let Some(r) = a.detail.open.as_mut().and_then(|o| o.record.as_mut()) {
             r["paymentMethod"] = json!("Lightning");
-            r["chain"] = Value::Null;
+            r["externalId"] = Value::Null;
             r["explorerId"] = Value::Null;
-            r["network"] = Value::Null;
+            r["account"] = json!("Mobile · Phoenix");
+            r["counter"] = Value::Null;
+            r["kind"] = json!("expense");
+            r["type"] = json!("Expense");
+            r["amountSat"] = json!(-12500);
+            r["feeSat"] = json!(0.725);
+            r["eur"] = Value::Null;
+            r["rate"] = Value::Null;
         }
+        let p = Payload::parse(&json!({"supportLevel":"graphless","transaction":{
+            "id":id,"asset":"BTC","direction":"outbound","amountMsat":12_500_000,
+            "feeMsat":725,"wallet":{"label":"Mobile · Phoenix","kind":"phoenix"}
+        }}))
+        .unwrap();
+        graph::scene_local(a, id, Entry::Ready(Rc::new(p)));
     }),
     // Privacy mode: explorer links hidden.
     ("txd-src-hidden", |a| {
