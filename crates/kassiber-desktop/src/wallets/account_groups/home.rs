@@ -130,7 +130,7 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
     let mut cap = ui::strip(tk)
         .border_sides([1., 0., 1., 0.], tk.border)
         .center_y()
-        .child(ui::card_title(tk, &key("title")));
+        .child(ui::card_title(tk, &key("accounts")));
     if !a.prefs.hide_sensitive()
         && let Some(total) = g.utxos
     {

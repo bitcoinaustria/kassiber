@@ -1,5 +1,6 @@
 {
   "accountGroups": {
+    "accounts": "Konten",
     "utxos_one": "{{count}} UTXO",
     "utxos_other": "{{count}} UTXOs",
     "repeated": "{{name}} · {{n}} Einträge",

@@ -955,14 +955,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     let tab = app.wallets.detail.tab.for_connection(c);
     let workspace = overview::active(c);
     page = page.child(hero::header(app, cx, tk, layer, c, width));
-    if overview::active(c) {
-        page = page.child(txs::tabs(app, tk, c, width));
-    }
-    if tab == Tab::Overview {
-        page = page.child(overview::summary(app, tk, c, width));
-    } else if !workspace {
-        page = page.child(hero::hero(app, tk, c, width).key("wd-wallet-balance"));
-    }
     // Status: how far the source reaches and the one action that fixes it, then each item that
     // needs attention (no backend, the sync error, a balance check, review and prices) as one
     // row; a matching stored balance check adds a quiet row. Only the reconciliation's figures
@@ -987,11 +979,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     // Keep sync failures, certificate checks and backend setup actionable
     // directly on the tab where the user tried to refresh.
     let details = workspace && tab == Tab::Details;
-    if workspace && !details && !notes.sync_rows.is_empty() {
-        page = page.child(status_card(tk, None, notes.sync_rows));
+    let sync = if workspace && !details && !notes.sync_rows.is_empty() {
+        Some(status_card(tk, None, notes.sync_rows))
     } else {
         rows.extend(notes.sync_rows);
-    }
+        None
+    };
     let notice = super::checks::notice(app, tk, c, show_checks);
     if !workspace || details {
         rows.extend(notice.or_else(|| super::checks::confirmed(app, tk, c, show_checks)));
@@ -1002,28 +995,43 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     let quiet = quiet && rows.len() == usize::from(header.is_some());
     let mut status =
         (!rows.is_empty() && (!quiet || details)).then(|| status_card(tk, header, rows));
-    if !workspace {
-        page = page.children(status.take());
-    } else if !details && (status.is_some() || !notes.cards.is_empty()) {
-        let label = if !notes.cards.is_empty() {
-            t("connections:detail.balanceGap")
+    if workspace {
+        let shortcut = (!details && (status.is_some() || !notes.cards.is_empty())).then(|| {
+            let label = if !notes.cards.is_empty() {
+                t("connections:detail.balanceGap")
+            } else {
+                t("connections:detail.statusShortcut")
+            };
+            crate::ui::button::button(
+                tk,
+                "wd-status-link",
+                crate::ui::button::Variant::Ghost,
+                crate::ui::button::Size::Sm,
+                Some(&I::TRIANGLE_ALERT),
+                &label,
+                true,
+            )
+            .on_press(show_checks)
+        });
+        let tabs = txs::tabs(app, tk, c, width);
+        let strip = if width >= tk.r(58.) {
+            row()
+                .w_full()
+                .center_y()
+                .child(tabs.w(0.).grow(1.))
+                .children(shortcut)
         } else {
-            t("connections:detail.statusShortcut")
+            col().w_full().items_start().child(tabs).children(shortcut)
         };
-        page = page.child(
-            row().w_full().child(
-                crate::ui::button::button(
-                    tk,
-                    "wd-status-link",
-                    crate::ui::button::Variant::Ghost,
-                    crate::ui::button::Size::Sm,
-                    Some(&I::TRIANGLE_ALERT),
-                    &label,
-                    true,
-                )
-                .on_press(show_checks),
-            ),
-        );
+        page = page.child(strip);
+        if tab == Tab::Overview {
+            page = page.child(overview::summary(app, tk, c, width));
+        }
+        page = page.children(sync);
+    } else {
+        page = page
+            .child(hero::hero(app, tk, c, width).key("wd-wallet-balance"))
+            .children(status.take());
     }
     if exchange_kind(app, c).is_some() {
         page = page.child(crate::wallets::add::exchange::sync_card(

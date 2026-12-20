@@ -634,6 +634,16 @@ fn address_row(
 
 pub(super) fn scene(a: &mut App) {
     let d = &mut a.wallets.detail;
+    // The demo's Spending wallet watches one address. Give the synthetic
+    // branch pages a matching connection in the in-memory scene snapshot.
+    if let Some(wallet) = a
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data["connections"].as_array_mut())
+        .and_then(|rows| rows.iter_mut().find(|r| r["id"] == d.wallet))
+    {
+        wallet["kind"] = json!("descriptor");
+    }
     d.tab = Tab::Addresses;
     for branch in 0..2 {
         let rows = (0..SIZE).map(|i| {
