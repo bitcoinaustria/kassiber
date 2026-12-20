@@ -641,18 +641,18 @@ or network access:
 - CLI `wallets create` and `wallets update` via
   `core.wallets.parse_wallet_config`, including `--descriptor-file`,
   `--change-descriptor-file`, stdin/fd material and config JSON/files.
-- Desktop/daemon `ui.wallets.create`, `ui.wallets.update`,
-  `ui.wallets.preview_descriptor` and `ui.wallets.detect_script_types` via
-  `_wallet_config_from_ui_args`, `_apply_wallet_material_config`,
-  `_preview_descriptor_payload` and `_detect_script_types_payload`.
-- JSON/Core/Sparrow-style descriptor exports and free-form descriptor files via
-  `wallet_setup.normalize_wallet_material`.
-- BSMS descriptor records via `parse_bsms_descriptor_record`.
+- Desktop/daemon `ui.wallets.create`, `ui.wallets.update` and
+  `ui.wallets.preview_descriptor` share validation with the local
+  `ui.wallets.read_public_export` review. The latter runs a bounded reader
+  before returning a canonical policy and derived addresses to the desktop.
+- Core/Sparrow descriptor exports, supported coordinator policies and
+  plaintext BSMS descriptor records use `kassiber_wallets::material`.
+  BSMS requires a matching first address and respects path restrictions.
 - Bare xpub/tpub plus explicit script types and SLIP-132 ypub/zpub/upub/vpub
-  compatibility input.
-  When the user requests script-type detection for a bare xpub, Esplora probes
-  one script type at a time. A failed probe stops detection and returns the
-  manual fallback with its reason.
+  compatibility input. Desktop Bitcoin import requires an address type for a
+  bare key. It never triggers `ui.wallets.detect_script_types`. Where detection
+  is explicitly requested, Esplora probes one script type at a time. A failed
+  probe stops detection and returns the manual fallback with its reason.
 - Samourai/Whirlpool public source sets via
   `core.samourai.import_samourai_wallet_group`, explicit descriptor sources,
   and account-xpub rendering.

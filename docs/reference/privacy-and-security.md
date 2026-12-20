@@ -1349,6 +1349,16 @@ Only an explicit `--inspect-socket` argument in a tooling build starts the inspe
 Interaction timing also requires a tooling build and an explicit `RUNE_PERF=1`.
 An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
 
+- **Public Bitcoin import.** Only an explicit check, file choice or drop
+  sends an export to the scoped desktop reader. The daemon accepts local
+  regular files up to 8 MiB. A one-shot sandboxed child receives the bytes
+  and network through stdin, with no book handle, filename or inherited
+  environment. It limits text to 1 MiB and QR images to 4096 × 4096 pixels.
+  The parent enforces a five-second timeout, revalidates at most 16 public
+  policies in a 64 KiB reply and derives addresses locally. Neither this read
+  nor the device catalog contacts a wallet, USB device or provider. The
+  review is sensitive and unavailable to AI and MCP. Saving uses the reviewed
+  policy without reopening the file. Sync requires a separate opt-in.
 - **Clipboard.** Every copy (addresses, transaction ids, `txid:vout`, payment
   hashes, amounts, labels, CSV, revealed wallet material, diagnostics) goes
   through one helper. On macOS Kassiber writes the pasteboard itself with

@@ -767,6 +767,21 @@ counts bound the balance; a capped inventory says how many coins it covers. Deta
 Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
 
+To import an existing Bitcoin wallet, open **Add wallet** and select
+**Hardware wallet** or the wallet export option. The device catalog helps
+you choose an export. Kassiber never connects to the hardware. Paste a
+public descriptor, a supported plaintext BSMS coordinator record or an
+account key, scan a QR code, or choose or drop a public file. A PNG or
+JPEG must contain a single QR code. Keep backups and recovery words out
+of the form. Anyone with an account key can follow the wallet's activity.
+
+Choose the address type from the original wallet for a bare xpub or tpub.
+A Bitcoin Core export can contain several accounts. Select one and compare
+its network, policy, key origins when available, and first addresses on the
+original wallet before choosing **Save wallet**. A new unbound book defaults
+to mainnet. Select the correct book network before importing test-family
+keys. Checking an export is local. Sync after saving is opt-in.
+
 For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
 show the checksummed public descriptor as text or QR, copy it for 30 seconds,
 or save it to a new `.txt` file. Large descriptors use rotating BBQr frames

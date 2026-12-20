@@ -773,6 +773,21 @@ re-supplies auth for the host it wants to reach.
 Both endpoints are desktop mutating kinds because they touch local RPC/cookie
 state and are not AI tools.
 
+`ui.wallets.read_public_export` is a local, desktop-only read requiring
+the unlocked book and matching `expected_scope`. Supply exactly one of
+`source_file` or `wallet_material`. For a bare extended key, resubmit
+the returned `bare_key` as text with an explicit `script_type`.
+The book selects the Bitcoin environment, with mainnet for an unbound
+book. Supported inputs include public Core descriptor lists, Sparrow
+descriptor text, Specter DIY exports, BIP84 account keys with origins,
+supported watch-only Electrum files and existing native P2WSH policies
+in Caravan or Coldcard format. Plaintext BSMS records must match their
+first address and any explicit change branch. The result contains the
+network and one or more accounts with canonical public material, script,
+optional threshold, key origins and first addresses. The user selects
+one account before saving through `ui.wallets.create`. The desktop keeps
+this reply out of its general read cache.
+
 `ui.wallets.create` is the desktop connection setup path for local/imported
 wallet sources. It accepts `label`, `kind`, and the same wallet config fields
 the CLI stores (`backend`, `chain`, `network`, `descriptor`,
