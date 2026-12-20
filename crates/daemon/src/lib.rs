@@ -161,6 +161,10 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.reports.export_wealth_pdf",
     "ui.reports.export_wealth_xlsx",
     "ui.reports.export_wealth_csv",
+    "ui.wallets.groups.list",
+    "ui.wallets.groups.options",
+    "ui.wallets.groups.save",
+    "ui.wallets.groups.dissolve",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.remove",
@@ -350,6 +354,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(chain_analysis_ops::KINDS);
     kinds.extend(chain_analysis_ops::DATASET_KINDS);
     // Rust only: advertised after every kind Python had.
+    kinds.extend(kassiber_wallets::account_groups::KINDS);
     kinds.extend(checkpoints::KINDS);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
@@ -1002,6 +1007,20 @@ impl Daemon {
                 .is_none()
         {
             return Err(AppError::new("validation", "Expected book scope is required").into());
+        }
+        if matches!(
+            kind_text.as_str(),
+            "ui.wallets.groups.save" | "ui.wallets.groups.dissolve"
+        ) && args
+            .as_ref()
+            .and_then(|v| get(v, "expected_scope"))
+            .is_none()
+        {
+            return Err(AppError::new(
+                "validation",
+                "Wallet group edits require the expected book scope",
+            )
+            .into());
         }
         if let Some(Value::Dict(pairs)) = &args {
             if pairs

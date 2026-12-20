@@ -1632,6 +1632,52 @@ kassiber status
 
 Use `--cli ...` for any other symlink or executable name.
 
+## Bitcoin account groups
+
+In **Wallets → Bitcoin account groups → Group accounts**, name a wallet and
+select two to 256 existing accounts. Expand a group to open an account or
+choose **Manage** to rename the group, change its members or ungroup it.
+Each account can belong to one group in its book. The editor offers active
+Bitcoin descriptor and xpub accounts with matching receive and change
+branches on the book's bound network. It excludes file imports, BTCPay
+sources and mapped settlement wallets, and refuses duplicate script sets.
+
+Saving the first group permanently upgrades the project database. Older
+Rust builds without group support can no longer open **any book** in that
+database, even after you ungroup the accounts. The legacy Python app can
+open the database and ignores the groups. Keep a backup from before the
+first save if you need to use an older version.
+
+The Assistant asks each time you create, replace or dissolve a group, even
+in Full access. The first save must happen in Kassiber before an external
+MCP client can edit groups.
+
+If the book refreshes while you edit, choose **Reload**. The editor keeps
+your draft name and the accounts that are still available. Review the
+updated selection before saving.
+
+The group shows the last observed Bitcoin balance from the members' local
+UTXO inventories. An out-of-date inventory carries a warning. The group
+section is hidden while sensitive information is masked.
+
+If the group total is unavailable, check the affected accounts.
+
+- Sync accounts with missing or inconsistent inventories individually.
+  A repeated output within one account also hides that account's balance.
+- If two complete inventories share an output, you can still see each
+  account's balance. Review which accounts watch the same addresses.
+- If an account changed identity or was archived, choose **Manage**.
+  Save without the unavailable accounts if at least two active accounts
+  remain, or choose **Ungroup wallet**. Review a changed account before
+  adding it again. Sync alone cannot update the saved identity.
+
+The account table and portfolio totals still count only the underlying
+accounts. Grouping changes no wallet configuration, ownership, custody,
+bookings or tax inputs. Ungrouping keeps every account and transaction.
+In `kassiber --machine wallets list`, grouped rows include the group's
+`wallet_group.id` and `wallet_group.label`. Continue to use the account ID
+for sync, history and other wallet commands.
+
 ## Sources: live sync and file snapshots
 
 Kassiber has two kinds of sources, and the desktop says which one each wallet

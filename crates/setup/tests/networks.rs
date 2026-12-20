@@ -441,6 +441,9 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
         }
         let conn = f.book.connection();
         conn.execute_batch("ALTER TABLE transaction_edit_events ADD COLUMN sync_signature TEXT; INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,source,changed_at,sync_signature) VALUES('edit-main','ws-1','profile-1','main','user','2026-01-01','old-device-signature')").unwrap();
+        kassiber_store::optional::ensure(conn, kassiber_store::optional::BITCOIN_ACCOUNTS).unwrap();
+        conn.execute_batch("INSERT INTO bitcoin_account_memberships(wallet_id,profile_id,group_id,label,binding,revision)
+        SELECT id,profile_id,'g','Display group','binding','rev' FROM wallets WHERE profile_id='profile-1'").unwrap();
         let attachments = f._root.path().join("attachments");
         fs::create_dir(&attachments).unwrap();
         fs::write(attachments.join("document"), b"synthetic attachment").unwrap();
@@ -542,6 +545,17 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
         )
         .unwrap();
         assert_eq!(target.encrypted(), encrypted);
+        assert_eq!(
+            target
+                .connection()
+                .query_row(
+                    "SELECT group_concat(wallet_id) FROM bitcoin_account_memberships",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "wallet-a"
+        );
         let age: String = target
             .connection()
             .query_row(

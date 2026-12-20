@@ -1643,3 +1643,141 @@ fn managed_evidence_inspection_keeps_mail_local_and_binds_the_agent_plan() {
     );
     live.finish();
 }
+
+#[test]
+fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = sandbox("empty");
+    sandbox.sql(r#"INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2026');
+        INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','Book','2026');
+        INSERT INTO settings(key,value) VALUES('context_workspace','w'),('context_profile','p');
+        INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at)
+        VALUES('p','network','signet','{}','{}','test','2026');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+        ('one','w','p','First','descriptor','{"descriptor":"wpkh(tpubD6NzVbkrYhZ4YNMyR58196b7FMyx5eXHTt7rzpoicpbcr3t1iwGbvm2HNfVHDbmGx9XNVHv7NxJoqago4HyeuuQAeen37uT6K3juYEJzjF6/<0;1>/*)","chain":"bitcoin","network":"signet"}','2026'),
+        ('two','w','p','Second','descriptor','{"descriptor":"wpkh(tpubDCdXCCt6F9BvmsPk8R6rmZLiFz6jYKcgSNEGvmV7U44XTBe46A6kHMCrRg45ZoiQ3aPCFWczELYvhq66vp2GXRLZEXaTTJ4XcZiT21Uvy92/<0;1>/*)","chain":"bitcoin","network":"signet"}','2026');"#);
+    let remote = state(REMOTE, "desktop", json!({}));
+    let call = |name: &str, args: Value, consent: bool| {
+        chat_file_call(&sandbox, &remote, name, args, "groups", consent)
+    };
+    let request = |kind: &str, args: Value| {
+        sandbox
+            .daemon(&[json!({"kind":kind,"args":args,"request_id":"r"})])
+            .iter()
+            .map(|s| serde_json::from_str::<Value>(s).unwrap())
+            .find(|r| r["request_id"] == "r")
+            .unwrap()
+    };
+    let options = call("ui_wallets_groups_options", json!({}), false);
+    let data = &options["envelope"]["data"];
+    assert_eq!(options["ok"], true, "{options}");
+    assert_eq!(data["activates_group_schema"], true);
+    let save = json!({"members":["one","two"],"label":"Family","revision":data["revision"],"expected_input_version":data["input_version"]});
+    assert_eq!(
+        call("ui_wallets_groups_save", save.clone(), false)["reason"],
+        "consent_required"
+    );
+    assert_eq!(
+        request("ui.wallets.groups.save", save.clone())["kind"],
+        "error"
+    );
+    let access = sandbox.path("agents.json");
+    std::fs::write(
+        &access,
+        r#"{"agent_access":"full","grant":"operator","mcp_enabled":true,"schema_version":1}"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&access, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mcp_save = |args: &Value| {
+        sandbox.machine(&[
+            "mcp",
+            "call",
+            "--workspace",
+            "w",
+            "--profile",
+            "p",
+            "--tool",
+            "wallets_groups_save",
+            "--arguments",
+            &args.to_string(),
+        ])
+    };
+    let denied = mcp_save(&save);
+    assert_eq!(
+        denied.json()["error"]["code"],
+        "interaction_required",
+        "{}",
+        denied.text()
+    );
+    assert_eq!(
+        denied.json()["error"]["details"]["reason"],
+        "account_group_upgrade_required"
+    );
+    assert_eq!(
+        request("ui.wallets.groups.options", json!({}))["data"]["activates_group_schema"],
+        true
+    );
+    let done = call("ui_wallets_groups_save", save, true);
+    assert_eq!(done["ok"], true, "{done}");
+    let group = &done["envelope"]["data"]["group"];
+    let list = call("ui_wallets_groups_list", json!({}), false);
+    assert_eq!(
+        list["envelope"]["data"]["groups"][0]["group"], *group,
+        "{list}"
+    );
+    for result in [&options, &list] {
+        for private in [
+            "tpub",
+            "wpkh(",
+            "binding",
+            "config_json",
+            "derivation",
+            "fingerprint",
+        ] {
+            assert!(!result.to_string().contains(private), "{private}");
+        }
+    }
+    let cli = sandbox.machine(&["wallets", "list"]);
+    let rows = cli.json();
+    assert_eq!(cli.code, 0, "{rows}");
+    let accounts = rows["data"].as_array().unwrap();
+    assert_eq!(accounts.len(), 2);
+    for account in accounts {
+        assert_eq!(
+            account["wallet_group"],
+            json!({"id":group,"label":"Family"})
+        );
+    }
+    let selected = request("ui.wallets.groups.options", json!({"group":group}));
+    assert_eq!(selected["data"]["activates_group_schema"], false);
+    let edit = json!({"group":group,"members":["one","two"],"label":"Household",
+        "revision":selected["data"]["revision"],"expected_input_version":selected["data"]["input_version"]});
+    let edited = mcp_save(&edit);
+    assert_eq!(edited.code, 0, "{}", edited.text());
+    assert_eq!(
+        mcp_save(&edit).json()["error"]["code"],
+        "wallet_accounts_changed"
+    );
+    let selected = request("ui.wallets.groups.options", json!({"group":group}));
+    assert_eq!(selected["data"]["label"], "Household");
+    let mut dissolve = json!({"group":group,"expected_input_version":selected["data"]["input_version"],"revision":selected["data"]["revision"],
+        "expected_scope":{"profile_id":"other","workspace_id":"w"}});
+    assert_eq!(
+        request("ui.wallets.groups.dissolve", dissolve.clone())["error"]["code"],
+        "stale_context"
+    );
+    dissolve["expected_scope"]["profile_id"] = json!("p");
+    assert_eq!(
+        request("ui.wallets.groups.dissolve", dissolve)["data"]["dissolved"],
+        true
+    );
+    assert!(sandbox
+        .query_strings("SELECT wallet_id FROM bitcoin_account_memberships")
+        .is_empty());
+    let fresh = call("ui_wallets_groups_options", json!({}), false);
+    let options = &fresh["envelope"]["data"];
+    assert_eq!(options["activates_group_schema"], false);
+    let recreated = mcp_save(&json!({"members":["one","two"],"label":"Family",
+        "revision":options["revision"],"expected_input_version":options["input_version"]}));
+    assert_eq!(recreated.code, 0, "{}", recreated.text());
+}

@@ -1842,6 +1842,14 @@ impl Book for RealBook {
                 &SetupSources,
             );
         }
+        if kassiber_wallets::account_groups::KINDS.contains(&operation) {
+            return kassiber_wallets::account_groups::execute(
+                self.conn()?,
+                operation,
+                args,
+                &self.backends,
+            );
+        }
         if connections::COMMANDS.contains(&operation) {
             return self.connection_service(operation, args);
         }

@@ -1159,6 +1159,26 @@ wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 
+The local [Bitcoin account group](desktop.md#bitcoin-account-groups) kinds
+use the active book. `ui.wallets.groups.list` returns the groups, their members,
+observed integer `balance_msat` or null, and `overlap` and `stale` flags.
+`ui.wallets.groups.options` accepts a `group` ID for edits. Omit it for creation.
+The response field `activates_group_schema` is true when saving would
+create the optional membership table for the entire project database.
+Show the compatibility warning before saving. The revision covers this
+flag, which is not a request argument. MCP checks the pinned book's
+options before allowing a write. It refuses to enable the project-wide
+table and requires a fresh revision after the user enables it in Kassiber.
+In chat, every group change requires individual approval in every permission
+mode. Wait for `ai.chat.tool_consent_required` before prompting. It includes
+the summary of the change and sets `can_allow_session` to false.
+Both `ui.wallets.groups.save` and `ui.wallets.groups.dissolve` require
+`expected_scope`, the options' `revision` and its `input_version` as
+`expected_input_version`. Save replaces the complete `members` list of wallet
+IDs and the `label`. Dissolve requires an existing group. The writer checks
+the selection, identities, active book and version again under the write lock.
+The group ID never serves as a wallet ID.
+
 `ui.reports.preview_layout` is a scoped, read-only desktop request. It
 takes a report kind, its typed export options and a one-based page number.
 The source-of-funds variant requires the current review fingerprint.

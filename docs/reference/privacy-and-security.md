@@ -1605,6 +1605,20 @@ before using a remote provider.
 
 ## AI provider configuration
 
+The local [Bitcoin account group tools](ai.md#bitcoin-account-groups) can
+show an assistant or authorized MCP client which accounts the user grouped,
+their labels, IDs, network, observed balances, coin counts and freshness.
+The editor returns an opaque revision, input version and a flag indicating
+whether saving would upgrade the project database. This flag discloses
+whether the optional table exists, even if the active book has no groups.
+An MCP grant cannot authorize the first save that upgrades the project.
+The editor and the Assistant show the compatibility warning before that
+save. Desktop and terminal chat ask for confirmation each time they create,
+replace or dissolve a group, even in Full access. A standing chat grant or
+a switch to Full access cannot release a pending group change.
+The editor withholds descriptors, derivation paths, keys, wallet configuration
+and stored identity hashes. Reading or editing a group contacts no backend.
+
 The [tax scenario](tax-variants.md) read tool shares the active book's
 policy choices or aggregate totals with the assistant or MCP caller.
 A remote chat can therefore disclose amounts by tax year. The local
@@ -1658,9 +1672,10 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
 - **A chat's permission mode decides who approves its writes.** `approval`
   asks before every consented tool call. `auto` approves only tools another
   AI tool can undo that stay on this machine; anything that contacts the
-  network still asks. `full_access` requires separate confirmation for workbook
-  wallet ownership and private links. It automatically approves ordinary calls including
-  wallet sync, live-rate fetches, maintenance refreshes and chain-analysis
+  network still asks. `full_access` requires separate confirmation for saving
+  or dissolving account groups, workbook wallet ownership and private links.
+  It automatically approves ordinary calls including wallet sync, live-rate fetches,
+  maintenance refreshes and chain-analysis
   acquisition: choosing that mode for a chat is the user's consent for those
   requests in that chat, and each run is still recorded in the egress ledger.
   See [permission modes](ai.md#permission-modes).
