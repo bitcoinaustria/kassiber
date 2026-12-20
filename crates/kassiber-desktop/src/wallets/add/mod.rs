@@ -721,7 +721,7 @@ pub fn on_material_scanned(app: &mut App, material: String) {
         }
         public::reset(app);
         if material.len() > 1024 * 1024 || libs::wallet_material::private_fields(&material) {
-            stm(app).setup_error = Some(t("connections:walletImport.invalid"));
+            public::refuse(app);
             return;
         }
     }

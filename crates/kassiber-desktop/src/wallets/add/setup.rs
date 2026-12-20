@@ -1405,7 +1405,7 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                     let material = &st(a).form.wallet_material.text;
                     if material.len() > 1024 * 1024 || wallet_material::private_fields(material) {
                         stm(a).form.wallet_material = rune::TextEdit::default();
-                        stm(a).setup_error = Some(t("connections:walletImport.invalid"));
+                        public::refuse(a);
                     }
                 }
                 let s = stm(a);

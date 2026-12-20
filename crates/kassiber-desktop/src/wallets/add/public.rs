@@ -3,7 +3,7 @@
 use super::{Step, libs::wallet_material, scanner, selected, st, stm, submitting};
 use crate::{
     app::{App, Reply},
-    i18n::t,
+    i18n::t_in,
 };
 use rune::{TextEdit, Tx};
 use serde::Deserialize;
@@ -130,12 +130,17 @@ fn request(a: &mut App, args: Value) {
     s.preview_req = Some((s.preview_gen, Some(sent)));
 }
 
+// A file or daemon reply can arrive before the first translated frame.
+pub(super) fn refuse(a: &mut App) {
+    stm(a).setup_error = Some(t_in("connections:walletImport.invalid", a.prefs.lang));
+}
+
 pub(super) fn file(a: &mut App, path: Option<&Path>) {
     if !editable(a) {
         return;
     }
     let Some(path) = path.and_then(Path::to_str).filter(|s| *s == s.trim()) else {
-        stm(a).setup_error = Some(t("connections:walletImport.invalid"));
+        refuse(a);
         return;
     };
     let s = stm(a);
@@ -218,7 +223,7 @@ pub(super) fn answer(a: &mut App, r: &Reply) {
             return;
         }
     }
-    stm(a).setup_error = Some(t("connections:walletImport.invalid"));
+    refuse(a);
 }
 
 #[cfg(test)]
@@ -284,6 +289,17 @@ mod tests {
         assert_eq!(args["network"], "testnet4");
         assert!(job.syncs.is_empty());
     }
+    #[test]
+    fn refusals_follow_the_book_language_even_before_the_first_frame() {
+        let mut a = start();
+        a.prefs.lang = crate::i18n::Lang::De;
+        file(&mut a, None);
+        assert_eq!(
+            st(&a).setup_error.as_deref(),
+            Some(t_in("connections:walletImport.invalid", crate::i18n::Lang::De).as_str())
+        );
+    }
+
     #[test]
     fn selected_export_returns_to_imports_and_never_skips_review() {
         let mut a = crate::app::tests::quiet_app();
