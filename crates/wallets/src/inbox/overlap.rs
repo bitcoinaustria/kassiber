@@ -229,7 +229,9 @@ impl Index {
                     role: match (terms.source.as_str(), terms.kind.as_str()) {
                         ("bitfinex", kind) => bitfinex_prefix(kind).unwrap_or_default(),
                         ("bitstamp" | "bitvavo", "fee") => "fee",
-                        ("bitstamp" | "bitvavo", "swap") => "swap",
+                        // Bitvavo uses the same transaction ID for the principal
+                        // even if another export describes a buy as a swap.
+                        ("bitstamp", "swap") => "swap",
                         _ => "",
                     },
                 };

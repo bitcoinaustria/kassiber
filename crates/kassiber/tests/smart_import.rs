@@ -317,6 +317,33 @@ fn bitvavo_and_blockpit_compare_the_original_reference_within_the_venue() {
 }
 
 #[test]
+fn bitvavo_buy_and_swap_with_a_shifted_principal_require_review() {
+    let desk = fresh_book();
+    let header = BLOCKPIT.lines().next().unwrap();
+    let buy =
+        format!("{header}\n2024-01-02T09:00:00Z,Bitvavo,Trade,EUR,401,BTC,0.01,,,,sample-btc\n");
+    let swap =
+        format!("{header}\n2024-01-02T09:01:00Z,Bitvavo,Trade,ETH,0.2,BTC,0.01,,,,sample-btc\n");
+    let path = folder(&desk, &[&buy, &swap]);
+    let (plan, mut args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    assert_eq!(args["selected"], json!([]));
+    for index in [1, 2] {
+        args["selected"] = json!([index]);
+        assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+    }
+
+    // The same reference on the other side of a swap is a different leg.
+    fs::write(
+        path.join("2"),
+        swap.replace("ETH,0.2,BTC,0.01", "BTC,0.01,ETH,0.2"),
+    )
+    .unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(args["selected"], json!([1, 2]), "{plan}");
+}
+
+#[test]
 fn bitfinex_trade_and_movement_numbers_are_independent() {
     let desk = fresh_book();
     let native = include_str!("fixtures/smart_providers/bitfinex.csv");
