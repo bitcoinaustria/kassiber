@@ -825,6 +825,8 @@ impl App {
         self.cycle.phase = Phase::Refetch;
         self.cycle.refetch_pump = self.pumps;
         self.book_generation += 1;
+        // Old replies can arrive in this same pump, before the next wallet poll.
+        self.wallets.invalidate_page_reads();
         self.send("ui.overview.snapshot", Value::Null, "app.overview");
         self.send("ui.review.badges", Value::Null, "app.badges");
         self.send("ui.freshness.status", Value::Null, "app.freshness");

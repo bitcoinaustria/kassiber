@@ -419,10 +419,6 @@ fn open_first_result(app: &mut App, tx: &mut Tx) {
     }
 }
 
-fn wallet_matches(c: &Conn, query: &str) -> bool {
-    super::tree::matches(c, "", query)
-}
-
 fn group_matches(app: &App, g: &groups::Group, query: &str) -> bool {
     query.is_empty()
         || g.records_only
@@ -682,45 +678,51 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
         .map(|(i, _)| i)
         .collect();
 
-    if searching || !st.server.is_empty() {
-        let mut linked = HashMap::<&str, bool>::new();
-        for g in all_groups
-            .iter()
-            .filter(|g| st.server.is_empty() || g.backend == st.server)
-        {
-            let hit = group_matches(app, g, &query);
-            for m in &g.wallets {
-                *linked.entry(&m.wallet_id).or_default() |= hit;
-            }
-        }
-        shown_indices.retain(|&idx| {
-            let c = &conns[idx];
-            let store = linked.get(c.id.as_str());
-            (st.server.is_empty() || store.is_some())
-                && (!searching || store == Some(&true) || wallet_matches(c, &query))
-        });
-    }
-
-    let direct: BTreeSet<&str> = if searching {
+    // Match each store and wallet together. A shared wallet can match under
+    // one store without making its other memberships appear in either view.
+    let candidates: HashMap<_, _> = if searching && !all_groups.is_empty() {
         shown_indices
             .iter()
-            .filter(|&&idx| wallet_matches(&conns[idx], &query))
-            .map(|&idx| conns[idx].id.as_str())
+            .map(|&idx| (conns[idx].id.as_str(), &conns[idx]))
             .collect()
     } else {
-        BTreeSet::new()
+        HashMap::new()
     };
-    let visible_groups: Vec<_> = all_groups
+    let mut links: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+    let mut visible_groups = Vec::new();
+    for (gi, g) in all_groups
         .iter()
         .enumerate()
-        .filter(|(_, g)| {
-            (st.server.is_empty() || g.backend == st.server)
-                && (group_matches(app, g, &query)
-                    || g.wallets
-                        .iter()
-                        .any(|m| direct.contains(m.wallet_id.as_str())))
-        })
-        .collect();
+        .filter(|(_, g)| st.server.is_empty() || g.backend == st.server)
+    {
+        let hit = group_matches(app, g, &query);
+        let mut visible = hit;
+        let name = if hit {
+            String::new()
+        } else {
+            format!("{} · {}", g.name(), g.backend)
+        };
+        for (mi, m) in g.wallets.iter().enumerate() {
+            if hit
+                || candidates
+                    .get(m.wallet_id.as_str())
+                    .is_some_and(|c| super::tree::matches(c, &name, &query))
+            {
+                links.entry(&m.wallet_id).or_default().push((gi, mi));
+                visible = true;
+            }
+        }
+        if visible {
+            visible_groups.push((gi, g));
+        }
+    }
+    if searching || !st.server.is_empty() {
+        shown_indices.retain(|&idx| {
+            let c = &conns[idx];
+            links.contains_key(c.id.as_str())
+                || (st.server.is_empty() && super::tree::matches(c, "", &query))
+        });
+    }
 
     let tax_ids_ref = tax_free_ids(app);
     let tax_col = tax_ids_ref.is_some();
@@ -765,14 +767,6 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
         > 0.0;
 
     let by_wallet = !st.group_by_store;
-    let mut links: HashMap<&str, Vec<usize>> = HashMap::new();
-    if by_wallet || !archive_indices.is_empty() {
-        for &(gi, g) in &visible_groups {
-            for member in &g.wallets {
-                links.entry(&member.wallet_id).or_default().push(gi);
-            }
-        }
-    }
 
     let mut display_rows = Vec::new();
     let mut grouped: BTreeSet<&str> = BTreeSet::new();
@@ -784,10 +778,10 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
         let members: Vec<(usize, usize)> = active_indices
             .iter()
             .filter_map(|&ci| {
-                g.wallets
+                links
+                    .get(conns[ci].id.as_str())?
                     .iter()
-                    .position(|m| m.wallet_id == conns[ci].id)
-                    .map(|mi| (ci, mi))
+                    .find_map(|&(group, mi)| (group == gi).then_some((ci, mi)))
             })
             .collect();
         if members.is_empty()
@@ -833,7 +827,10 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
         member: None,
         links: links
             .remove(conns[conn_idx].id.as_str())
-            .unwrap_or_default(),
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(gi, _)| gi)
+            .collect(),
         last,
     };
     let n = rest.len();
@@ -3630,6 +3627,56 @@ mod tests {
         let list = prepare_list(&a);
         assert_eq!(list.shown_indices.len(), 1);
         assert_eq!(list.conns[list.shown_indices[0]].id, "old");
+    }
+
+    #[test]
+    fn store_and_wallet_terms_select_only_the_matching_membership() {
+        for grouped in [true, false] {
+            let mut app = crate::app::tests::quiet_app();
+            app.locked = false;
+            app.onboarding.identity = Some(Default::default());
+            app.route = crate::app::Route("/connections".into());
+            set_rows(
+                &mut app,
+                serde_json::json!([
+                    {"id":"cold","label":"Cold","kind":"address"},
+                    {"id":"other","label":"Other","kind":"descriptor"}
+                ]),
+            );
+            let st = &mut app.wallets.list;
+            st.group_by_store = grouped;
+            *st.groups_mut() = Some(serde_json::json!({"groups":[
+                {"key":"cafe","backend":"east","label":"Cafe","wallets":[{"wallet_id":"cold"}]},
+                {"key":"shop","backend":"west","label":"Online","wallets":[
+                    {"wallet_id":"cold"},{"wallet_id":"other"}
+                ]}
+            ]}));
+            st.query = rune::TextEdit::new("ONLINE address");
+            st.server = "east".into();
+            assert!(prepare_list(&app).shown_indices.is_empty());
+            app.wallets.list.server.clear();
+            let list = prepare_list(&app);
+            assert_eq!(list.shown_indices.len(), 1);
+            let row = list.display_rows.last().unwrap();
+            if grouped {
+                assert_eq!(list.display_rows.len(), 2);
+                assert_eq!(
+                    row.key(&list.conns, &list.all_groups),
+                    "wallets-row-shop-cold"
+                );
+                app.wallets.list.collapsed.insert("shop".into());
+                open_first_result(&mut app, &mut Tx::default());
+                assert_eq!(app.route.path(), "/connections");
+                app.wallets.list.collapsed.clear();
+            } else {
+                let DisplayRow::Wallet { links, .. } = row else {
+                    panic!("expected a wallet row");
+                };
+                assert_eq!(links.as_slice(), &[1]);
+            }
+            open_first_result(&mut app, &mut Tx::default());
+            assert_eq!(app.route.path(), "/connections/cold");
+        }
     }
 
     #[test]

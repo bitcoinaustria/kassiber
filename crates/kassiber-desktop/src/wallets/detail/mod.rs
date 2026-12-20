@@ -446,6 +446,13 @@ pub fn count(n: f64) -> String {
 }
 
 impl State {
+    pub(super) fn invalidate_page_reads(&mut self) {
+        self.page_reads.clear();
+        self.tx_first = None;
+        self.tx_fetch = None;
+        self.history.cancel_pending();
+    }
+
     /// Leaving the wallet's page: `ConnectionDetail`'s `useState`s (tab, paging, sort, range,
     /// menus, the edit / delete / reveal / rollback dialogs, the last sync error and its
     /// certificate offer) start over. Keep completed reads and the flags of a sync or probe

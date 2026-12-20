@@ -353,6 +353,9 @@ impl History {
     pub(super) fn loading(&self) -> bool {
         self.pending.is_some()
     }
+    pub(in crate::wallets::detail) fn cancel_pending(&mut self) {
+        self.pending = None;
+    }
     pub(in crate::wallets::detail) fn failed(&self) -> bool {
         self.failure.is_some()
     }

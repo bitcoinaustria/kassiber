@@ -121,6 +121,16 @@
     "clearAll": "Alle entfernen"
   },
   "table": {
+    "sourceType": {
+      "csv": "Allgemeine CSV-Datei",
+      "json": "Allgemeine JSON-Datei",
+      "binanceSupplemental": "Ergänzende Binance-CSV",
+      "binanceHistory": "Binance-Transaktionsverlauf als CSV",
+      "wasabi": "Wasabi-Export",
+      "samourai": "Samourai (Watch-only)",
+      "cashu": "Cashu-Wallet",
+      "custom": "Eigene Quelle"
+    },
     "balanceOverlap": "Gemeinsamer Outpoint · Wallet-Anteile überschneiden sich",
     "columns": {
       "connection": "Verbindung",
