@@ -268,7 +268,7 @@ pub struct Ui {
     pub opened_for: bool,
     /// The transaction the detail panel showed at the last poll (a newly opened one comes to
     /// the front of the panel, as the web's `setActiveTab(detail)` does).
-    pub seen_detail: Option<String>,
+    pub seen_detail: Option<u64>,
     /// The tab chip under the pointer (its icon turns into the close mark).
     pub tab_hover: Option<Front>,
     // ---- Overlays and reads ----
@@ -504,6 +504,7 @@ pub fn surface_open(app: &App, s: Surface) -> bool {
 
 /// Brings a tab to the front.
 pub fn set_front(app: &mut App, f: Front) {
+    app.detail.tab_menu = None;
     if f != Front::Detail {
         app.assistant.opened_for = false;
     }
@@ -544,6 +545,7 @@ pub fn close_surface(app: &mut App, s: Surface) {
 pub fn hide_panel(app: &mut App) {
     app.prefs.right_panel_open = false;
     app.detail.maximized = false;
+    app.detail.tab_menu = None;
     app.assistant.menu = None;
     app.detail.add_open = false;
 }
@@ -664,11 +666,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     // A transaction opened since the last frame comes to the panel's front and shows a hidden
     // panel (`showDetail`); closing the last one returns to the tab it came from, and hides the
     // panel again when the transaction was what showed it.
-    let detail = app
-        .detail
-        .open
-        .as_ref()
-        .map(|o| o.id().unwrap_or("").to_owned());
+    // Resolving a record in the background must not bring its tab to the front.
+    let detail = app.detail.open.as_ref().map(|o| o.serial);
     if detail != app.assistant.seen_detail {
         let was_open = app.assistant.seen_detail.is_some();
         match &detail {

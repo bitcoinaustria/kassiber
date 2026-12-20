@@ -370,6 +370,8 @@ pub struct DetailUi {
     pub active_tab: usize,
     /// The tab whose icon shows the close mark (pointer over the tab chip).
     pub tab_hover: Option<usize>,
+    /// Serial of the open or parked transaction targeted by the tab menu.
+    pub tab_menu: Option<u64>,
     /// The `+` (Open in side panel) menu.
     pub add_open: bool,
     /// `sidePanelWidth`: default 600, 480–1680.
@@ -429,6 +431,7 @@ impl Default for DetailUi {
             tabs: vec![],
             active_tab: 0,
             tab_hover: None,
+            tab_menu: None,
             add_open: false,
             width: DEFAULT_WIDTH,
             maximized: false,
@@ -598,6 +601,7 @@ fn park_active(app: &mut App) {
 
 /// Brings tab `i` to the front.
 pub fn activate(app: &mut App, i: usize) {
+    app.detail.tab_menu = None;
     if i == app.detail.active_tab || i >= app.detail.tabs.len() {
         return;
     }
@@ -610,15 +614,21 @@ pub fn activate(app: &mut App, i: usize) {
     restore_panel_inputs(app);
 }
 
-/// "Keep open": the preview keeps its own tab.
+/// Keep the current preview in its own tab.
 pub fn pin(app: &mut App) {
-    if let Some(t) = app.detail.tabs.get_mut(app.detail.active_tab) {
+    pin_tab(app, app.detail.active_tab);
+}
+
+fn pin_tab(app: &mut App, i: usize) {
+    if let Some(t) = app.detail.tabs.get_mut(i) {
         t.pinned = true;
     }
 }
 
 /// Closes tab `i` (the active one shows the last remaining tab, or the panel closes).
 pub fn close_tab(app: &mut App, i: usize) {
+    app.detail.tab_menu = None;
+    app.detail.tab_hover = None;
     if i != app.detail.active_tab {
         if i < app.detail.tabs.len() {
             app.detail.tabs.remove(i);
@@ -628,7 +638,12 @@ pub fn close_tab(app: &mut App, i: usize) {
         }
         return;
     }
+    let in_background = crate::assistant::panel::in_front(app);
     close(app);
+    if in_background && let Some(o) = &app.detail.open {
+        // The next parked record is not a new request to bring Details forward.
+        app.assistant.seen_detail = Some(o.serial);
+    }
 }
 
 /// The host's row order, for "Save & next" (the Transactions table sets it; empty elsewhere).
@@ -638,6 +653,7 @@ pub fn set_nav_list(app: &mut App, ids: Vec<String>) {
 }
 
 fn open_inner(app: &mut App, id: &str, tab: Tab, trail: Vec<String>, follow_from: Option<String>) {
+    app.detail.tab_menu = None;
     if app.detail.tabs.is_empty()
         || app.detail.open.is_none() && app.detail.active_tab >= app.detail.tabs.len()
     {
@@ -714,6 +730,7 @@ pub fn close(app: &mut App) {
     }
     app.detail.open = None;
     app.detail.tab_hover = None;
+    app.detail.tab_menu = None;
     app.detail.add_open = false;
     if app.detail.tabs.is_empty() {
         app.detail.maximized = false;
