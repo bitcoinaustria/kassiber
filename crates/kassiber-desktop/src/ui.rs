@@ -23,6 +23,25 @@ pub use feedback::{destructive_tint, error_box, error_line, field_error, icon_no
 pub use loading::loading;
 pub use oneline::Cut;
 
+/// Local search fields share the sidebar search row’s size and focus treatment.
+/// Each screen owns its filtering, clear action and keyboard navigation.
+pub(crate) fn search_input(tk: &Tk, input: rune_kit::TextInput) -> El {
+    let mut kit = tk.kit();
+    kit.c.icon_muted = tk.sidebar_muted_fg;
+    kit.c.text_faint = tk.sidebar_muted_fg;
+    input
+        .plain()
+        .height(tk.r(2.))
+        .leading_icon(&crate::icons::SEARCH)
+        .leading_icon_size(tk.r(1.))
+        .text_style(tk.tsm(500.))
+        .build(&kit)
+        .w_full()
+        .radius(tk.r(0.375))
+        .hover(tk.row_hover)
+        .focus_within_ring(1.5, -1.5, tk.sidebar_fg)
+}
+
 /// `.kb-surface`: 0.75 rem radius, 1 px border at 70 %, card fill, soft two-layer shadow.
 pub fn surface(tk: &Tk) -> El {
     let (a, b) = if tk.dark {

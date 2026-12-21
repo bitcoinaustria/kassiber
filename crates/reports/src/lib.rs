@@ -292,6 +292,27 @@ pub fn execute_with_sources(
         let (workspace, profile) = kassiber_setup::references::scope(conn, args)?;
         if matches!(
             command,
+            "reports.private-origins" | "ui.reports.private_origins"
+        ) {
+            if command == "ui.reports.private_origins" {
+                let expected = value(args, "expected_scope");
+                if value(expected, "workspace_id") != value(&workspace, "id")
+                    || value(expected, "profile_id") != value(&profile, "id")
+                {
+                    return Err(AppError::new(
+                        "stale_context",
+                        "The active book changed before reading local outputs",
+                    ));
+                }
+            }
+            return kassiber_wallets::psbt_privacy::origins::report(
+                conn,
+                &text(&profile, "id"),
+                value(args, "review"),
+            );
+        }
+        if matches!(
+            command,
             "reports.privacy-hygiene" | "ui.reports.privacy_hygiene"
         ) {
             let report = privacy_hygiene::report(conn, &workspace, &profile)?;

@@ -1174,6 +1174,8 @@ registers them; exit-tax preserves its reference no-registration boundary.
 - [x] Port Privacy Mirror through the shared observation index, public-observer
   analytics, conditional entropy and process-bound redaction, and register its
   CLI/daemon reads; see the [audit and Mirror port](docs/reference/rust-audit-mirror.md).
+- [x] Compare [private Bitcoin origins](docs/reference/private-origins.md)
+  offline in Privacy Mirror and replay snapshot-bound reviews on the CLI.
 - [x] Port the audit package export (`ui.reports.export_audit_package`) with
   staged publication and enable the assistant's PDF, bundle and audit-package
   export targets; see the [audit and Mirror port](docs/reference/rust-audit-mirror.md).

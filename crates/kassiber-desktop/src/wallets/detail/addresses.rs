@@ -1,5 +1,6 @@
 //! Private, bounded BDK address pages. The lists hold their own scroll positions and tickets.
 pub(super) mod export;
+pub(super) mod exposure;
 use super::{App, El, I, Reply, Tab, TextEdit, Tk, Tx, Value, col, json, row, t, text, tr, ui};
 use crate::{app::Ticket, i18n::tc, ui::button::Variant};
 use std::fmt::Write as _;
@@ -13,6 +14,7 @@ const LIMIT: u32 = 1 << 31;
 #[derive(Default)]
 pub(super) struct State {
     pages: [BranchPage; 2],
+    exposure: Option<exposure::State>,
     input: TextEdit,
     due: Option<Instant>,
     pub(super) export: Option<Box<export::State>>,
@@ -51,9 +53,11 @@ fn visible(a: &App) -> bool {
 }
 
 pub(super) fn available(a: &App, c: &super::Conn) -> bool {
-    visible(a)
-        && c.id == a.wallets.detail.wallet
-        && c.kind == "descriptor"
+    visible(a) && c.id == a.wallets.detail.wallet && supported(a, c)
+}
+
+pub(super) fn supported(a: &App, c: &super::Conn) -> bool {
+    c.kind == "descriptor"
         && super::wallet_chain(a, c) == "bitcoin"
         && !super::actions::is_deprecated(a, c)
 }
@@ -75,6 +79,9 @@ pub(super) fn open(a: &mut App) {
     }
     load(a, 0, index.unwrap_or(0));
     load(a, 1, index.unwrap_or(0));
+    if a.prefs.wallet_key_exposure {
+        exposure::request(a);
+    }
 }
 
 fn request(
@@ -97,6 +104,7 @@ fn load(a: &mut App, branch: usize, start: u32) {
     let ticket = request(a, branch, start, SIZE, false, TAG);
     let d = &mut a.wallets.detail;
     d.dialogs += 1;
+    exposure::dismiss(&mut d.addresses);
     d.addresses.pages[branch] = BranchPage {
         start,
         pending: Some(ticket),
@@ -352,11 +360,12 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
     if target(s).is_none() {
         tools = tools.child(crate::ui::error_line(tk, t("connections:explorer.invalid")));
     }
-    let tools = tools.child(rune::el().grow(1.)).child(b);
+    let tools = exposure::tools(a, tk, tools.child(rune::el().grow(1.))).child(b);
     col()
         .w_full()
         .gap(tk.r(0.75))
         .child(tools)
+        .children(exposure::notice(a, tk))
         .child(branch_panel(
             a,
             tk,
@@ -392,7 +401,9 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
             return card;
         }
     }
-    let wide = width >= tk.r(47.);
+    let report = a.wallets.detail.addresses.exposure.as_ref();
+    let assessed = report.is_some_and(exposure::State::ready);
+    let wide = width >= tk.r(if assessed { 60. } else { 47. });
     let caption = |s: &str| text(t(s)).font(tk.txs(500.)).color(tk.muted_fg);
     let mut head = ui::strip(tk)
         .py(tk.r(0.8))
@@ -406,8 +417,11 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
                     .w(tk.r(9.))
                     .justify_end()
                     .child(caption("connections:explorer.balance")),
-            )
-            .child(rune::el().w(tk.r(1.75)));
+            );
+        if assessed {
+            head = head.child(caption("keyExposure:explorer.title").w(tk.r(12.)));
+        }
+        head = head.child(rune::el().w(tk.r(1.75)));
     }
     let Some(page) = &s.page else {
         let mut placeholder = col().h(height).w_full().clip_y();
@@ -436,7 +450,7 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
         .filter(|r| r["balance_sat"].as_u64().unwrap_or_default() > 0)
         .count();
     let seen = rows.iter().filter(|r| r["outputs"] != 0).count();
-    let nav = row()
+    let mut nav = row()
         .w_full()
         .center_y()
         .gap(tk.r(0.8))
@@ -475,10 +489,35 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
             .font(tk.txs(400.))
             .color(tk.muted_fg),
         );
+    let filter = report.map(|s| s.filter).unwrap_or_default();
+    let offsets = report.and_then(|report| report.offsets(s, rows));
+    let count = offsets.as_ref().map_or(rows.len(), Vec::len);
+    if offsets.is_some() && s.pending.is_none() && s.error.is_none() && end < LIMIT {
+        nav = nav.child(
+            crate::ui::button::button(
+                tk,
+                format!("wa-more-{branch}"),
+                Variant::Ghost,
+                crate::ui::button::Size::Xs,
+                Some(&I::PLUS),
+                &tr(
+                    "keyExposure:explorer.more",
+                    &[("n", &SIZE.min(LIMIT - end).to_string())],
+                ),
+                true,
+            )
+            .on_press(move |a: &mut App| more(a, branch)),
+        );
+    }
+    if count == 0 {
+        return card
+            .child(ui::helper(tk, &t("keyExposure:explorer.none")))
+            .child(nav);
+    }
     let theme = tk.clone();
-    let count = rows.len();
+    let revision = report.map(|s| s.revision);
     let list = col()
-        .key(format!("wa-list-{serial}"))
+        .key(format!("wa-list-{serial}-{filter:?}"))
         .w_full()
         .h(height)
         .scroll(rune::ScrollSpec {
@@ -492,8 +531,11 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
                 .virtual_rows(
                     count,
                     tk.r(3.2),
-                    move |_: &App, i| std::borrow::Cow::Owned(format!("wa-{serial}-{i}")),
+                    move |_: &App, i| {
+                        std::borrow::Cow::Owned(format!("wa-{serial}-{filter:?}-{i}"))
+                    },
                     move |a: &App, i| {
+                        let i = offsets.as_ref().map_or(i, |indices| indices[i]);
                         let Some(r) = a.wallets.detail.addresses.pages[branch]
                             .page
                             .as_ref()
@@ -504,9 +546,10 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
                         address_row(a, &theme, wide, branch, serial, i, r)
                     },
                 )
-                .virtual_rows_version((serial, count, wide))
+                .virtual_rows_version((serial, count, wide, revision, filter))
                 .on_visible_rows(move |a: &mut App, range: std::ops::Range<usize>| {
-                    if range.end + 5 < count
+                    if filter != exposure::Filter::All
+                        || range.end + 5 < count
                         || a.wallets.detail.addresses.pages[branch].serial != serial
                         || end >= LIMIT
                         || a.wallets.detail.addresses.pages[branch].pending.is_some()
@@ -609,6 +652,7 @@ fn address_row(
             ));
     }
     let key = format!("wa-copy-{serial}-{i}");
+    line = line.children(exposure::indicator(a, tk, branch, serial, i, r, wide));
     line.child(ui::copy_button(
         tk,
         &key,

@@ -1,12 +1,10 @@
-//! The title bar (AppShell.tsx header): nav toggle and history, the book crumb with its
-//! switcher, the page title and Alpha chip, then the right cluster — book status, the refresh
-//! split button, notifications, currency, theme, privacy, network, lock and the side panel.
+//! Navigation and the current page title, followed by book status and actions.
 
 use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit::Placement;
 
 use super::sidebar::shortcut;
-use super::{Popup, books, check_row, menu_row, menu_sep, network, notifications, page_title};
+use super::{Popup, check_row, current_page_title, menu_row, menu_sep, network, notifications};
 use crate::app::{App, Currency, Privacy, ThemeMode};
 use crate::i18n::{t, tr};
 use crate::icons as I;
@@ -58,36 +56,21 @@ pub(crate) fn alpha_block(tk: &Tk, cell: f32) -> El {
         .child(super::wordmark::alpha_mark(cell, tk.chrome))
 }
 
-/// The pre-alpha chip beside the sidebar's wordmark (an owner request; the web puts it in the
-/// title bar). `folded`: only a small accent dot on the K, opening the same popover.
-pub(crate) fn alpha_chip(app: &App, tk: &Tk, layer: &mut Vec<El>, folded: bool) -> El {
-    let chip = if folded {
-        row()
-            .key("sh-alpha")
-            .size(tk.r(0.75), tk.r(0.75))
-            .center()
-            .radius(tk.r(0.375))
-            .role("button")
-            .label(t("chrome:preAlpha.label"))
-            .help(t("chrome:preAlpha.label"))
-            .focusable(true)
-            .on_press(|s: &mut App| s.shell.toggle(Popup::Alpha))
-            .child(crate::ui::dot(tk.r(0.4), crate::art::orange()))
-    } else {
-        let tag = alpha_block(tk, 1.0);
-        row()
-            .key("sh-alpha")
-            .padding(tk.r(0.125))
-            .radius(tk.r(0.25))
-            .hover(crate::art::orange().alpha(0.10))
-            .role("button")
-            .label(t("chrome:preAlpha.label"))
-            .help(t("chrome:preAlpha.label"))
-            .focusable(true)
-            .focus_ring(2.0, 0.0, tk.ring)
-            .on_press(|s: &mut App| s.shell.toggle(Popup::Alpha))
-            .child(tag)
-    };
+/// Expanded sidebar and entry screens share the same alpha notice.
+pub(crate) fn alpha_chip(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    let tag = alpha_block(tk, 1.0);
+    let chip = row()
+        .key("sh-alpha")
+        .padding(tk.r(0.125))
+        .radius(tk.r(0.25))
+        .hover(crate::art::orange().alpha(0.10))
+        .role("button")
+        .label(t("chrome:preAlpha.label"))
+        .help(t("chrome:preAlpha.label"))
+        .focusable(true)
+        .focus_ring(2.0, 0.0, tk.ring)
+        .on_press(|s: &mut App| s.shell.toggle(Popup::Alpha))
+        .child(tag);
     if app.shell.popup == Some(Popup::Alpha) {
         // PopoverContent `w-72`: the title and body as the glass header, then the hint and an
         // outline `xs` Hide button side by side (`items-end justify-between gap-3`).
@@ -214,7 +197,7 @@ fn freshness_dot(app: &App, tk: &Tk, color: Color, pulse: bool) -> El {
 /// refresh button, the seam, the refresh card and the notifications show the work, the refresh
 /// button's tooltip and the refresh menu's header still name the state, and a zero-size live
 /// region keeps announcing it to assistive technology. In a narrow window only the dot shows
-/// (the words stay in its help and spoken label), so the right cluster leaves the breadcrumbs
+/// (the words stay in its help and spoken label), so the right cluster leaves the title
 /// room.
 fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     let f = freshness_state(app);
@@ -451,118 +434,81 @@ fn refresh_status(app: &App, tk: &Tk) -> El {
         .child(texts)
 }
 
-fn currency_toggle(app: &App, tk: &Tk) -> El {
-    let fiat_symbol = crate::format::symbol(&crate::format::book_currency(app));
-    let btc = app.prefs.currency == Currency::Btc;
-    let (bitcoin, euro) = (
-        t("chrome:currencyToggle.bitcoin"),
-        t("chrome:currencyToggle.euro"),
-    );
-    let (glyph, current, next) = if btc {
-        ("₿".to_owned(), bitcoin, euro)
-    } else {
-        (fiat_symbol, euro, bitcoin)
-    };
-    // A ghost icon button whose glyph is the currency's symbol (text, not an icon).
-    let h = tk.r(2.0);
-    button::sized_surface(
-        tk,
-        row().key("sh-currency").size(h, h).center(),
-        button::Variant::Ghost,
-        h,
-    )
-    .role("button")
-    .checked(btc)
-    .label(tr(
-        "chrome:currencyToggle.label",
-        &[("current", &current), ("next", &next)],
-    ))
-    .help(tr(
-        "chrome:currencyToggle.title",
-        &[("current", &current), ("next", &next)],
-    ))
-    .focusable(true)
-    .on_press(|s: &mut App| {
-        s.prefs.currency = if s.prefs.currency == Currency::Btc {
-            Currency::Fiat
-        } else {
-            Currency::Btc
-        };
-    })
-    .child(text(glyph).font(tk.tsm(600.0)).color(tk.sidebar_fg))
-}
-
-fn theme_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let open = app.shell.popup == Some(Popup::Theme);
-    let glyph = match app.prefs.theme {
-        ThemeMode::Dark => &I::MOON,
-        ThemeMode::Light => &I::SUN,
-        ThemeMode::System => &I::SUN_MOON,
-    };
-    let b = bar_button(tk, "sh-theme", glyph, &t("chrome:theme.label"), false)
-        .menu_trigger(open, |s: &mut App| s.shell.toggle(Popup::Theme));
+/// Appearance and the current page’s optional actions share one keyboard menu.
+fn more(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    let open = app.shell.popup == Some(Popup::More);
+    let label = t("chrome:notifications.moreActionsShort");
     if open {
-        let mut p = Popup_::menu("sh-theme", |s: &mut App| s.shell.popup = None)
-            .list_key("sh-theme-menu-surface");
-        let mut item = |mode: ThemeMode, key: &str, glyph: &'static Icon| {
-            let label = t(key);
-            let row = check_row(
-                tk,
-                format!("sh-theme-{mode:?}"),
-                app.prefs.theme == mode,
-                true,
-                Some(glyph),
-                &label,
-                None,
-            )
-            .on_press(move |s: &mut App| {
-                s.prefs.theme = mode;
-                s.shell.popup = None;
-            });
-            p.prepare(
-                row,
-                format!("sh-theme-{mode:?}"),
-                label,
-                true,
-                app.prefs.theme == mode,
-            )
-        };
-        let (i1, i2, i3) = (
-            item(ThemeMode::System, "chrome:theme.system", &I::SUN_MOON),
-            item(ThemeMode::Light, "chrome:theme.light", &I::SUN),
-            item(ThemeMode::Dark, "chrome:theme.dark", &I::MOON),
-        );
-        let menu = col()
-            .w(tk.r(11.0))
-            .label(t("chrome:theme.label"))
-            .child(super::popover_header(
-                tk,
-                &t("chrome:theme.label"),
-                None,
-                None,
-            ))
-            .child(
-                col()
-                    .w_full()
-                    .padding(super::menu_pad(tk))
-                    .child(i1)
-                    .child(i2)
-                    .child(i3),
+        let mut menu = Popup_::menu("sh-more", |a: &mut App| a.shell.popup = None);
+        if matches!(app.route.path(), "/overview" | "/")
+            && !app.ov.edit.on
+            && !crate::txdetail::view::page_hidden(app)
+            && let Some(snapshot) = app.snapshot()
+        {
+            let name = crate::overview::grid::copy::edit_home();
+            let edit = menu_row(tk, "overview-edit", Some(&I::PENCIL), &name, None).on_press(
+                |a: &mut App, tx: &mut rune::Tx| {
+                    a.shell.popup = None;
+                    crate::overview::grid::enter_edit(a, tx);
+                },
             );
-        let (menu, keys) = p.finish_custom(menu);
-        super::mount_menu_at(
+            menu.item(edit, "overview-edit", name, true, false);
+            if app.demo.active.is_none() && !snapshot.needs_first_source() {
+                let name = t("overview:welcome.addConnectionAria");
+                let add = menu_row(tk, "add-connection", Some(&I::PLUS), &name, None).on_press(
+                    |a: &mut App| {
+                        a.shell.popup = None;
+                        crate::overview::open_add_connection(a);
+                    },
+                );
+                menu.item(add, "add-connection", name, true, false);
+            }
+            menu.add(menu_sep(tk));
+        }
+        let unit = if app.prefs.currency == Currency::Btc {
+            crate::format::book_currency(app)
+        } else {
+            "BTC".into()
+        };
+        let name = tr("chrome:currencyToggle.switchTo", &[("unit", &unit)]);
+        let currency = menu_row(tk, "sh-currency", Some(&I::ARROW_LEFT_RIGHT), &name, None)
+            .on_press(|a: &mut App| {
+                a.prefs.currency = match a.prefs.currency {
+                    Currency::Btc => Currency::Fiat,
+                    Currency::Fiat => Currency::Btc,
+                };
+                a.shell.popup = None;
+            });
+        menu.item(currency, "sh-currency", name, true, false);
+        menu.add(menu_sep(tk));
+        menu.add(super::menu_label(tk, &t("chrome:theme.label")));
+        for (mode, key, glyph) in [
+            (ThemeMode::System, "chrome:theme.system", &I::SUN_MOON),
+            (ThemeMode::Light, "chrome:theme.light", &I::SUN),
+            (ThemeMode::Dark, "chrome:theme.dark", &I::MOON),
+        ] {
+            let name = t(key);
+            let id = format!("sh-theme-{mode:?}");
+            let checked = app.prefs.theme == mode;
+            let item = check_row(tk, id.clone(), checked, true, Some(glyph), &name, None).on_press(
+                move |a: &mut App| {
+                    a.prefs.theme = mode;
+                    a.shell.popup = None;
+                },
+            );
+            menu.item(item, id, name, true, checked);
+        }
+        menu.mount(
             tk,
             layer,
-            "sh-theme-menu",
-            "sh-theme",
+            col().w(tk.r(16.)).label(label.clone()),
+            |list| super::glass(tk, col().min_h(0.).padding(super::menu_pad(tk)).child(list)),
             Placement::BottomEnd,
-            menu,
-            keys,
-            true,
-            4.0,
+            4.,
         );
     }
-    b
+    bar_button(tk, "sh-more", &I::ELLIPSIS, &label, open)
+        .menu_trigger(open, |a: &mut App| a.shell.toggle(Popup::More))
 }
 
 pub(crate) fn privacy_label(p: Privacy) -> String {
@@ -687,23 +633,34 @@ fn privacy_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     b
 }
 
-/// Locked: the title bar keeps only the Alpha chip, right-aligned.
-fn locked_bar(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>) -> El {
-    // Only the alpha chip while locked, at the bar's right end as on Welcome and Setup (never by
-    // the lock's wordmark); still the window's drag region: with drag-regions-only chrome
-    // (`main.rs`), a bar without `.window_drag()` cannot move the window.
+pub(crate) fn page_heading(tk: &Tk, key: &'static str, name: String) -> El {
+    text(name.clone())
+        .key(key)
+        .role("heading")
+        .level(1)
+        .font(tk.tsm(600.))
+        .color(tk.fg)
+        .min_w(0.)
+        .shrink()
+        .truncate()
+        .help_when_truncated(name)
+}
+
+/// Transparent drag region over the sky. Match the native traffic lights
+/// and keep controls below the Windows caption buttons.
+pub(crate) const ENTRY_INSET: f32 = 40.;
+pub(crate) fn entry(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>) -> El {
     let mut bar = row()
         .key("titlebar")
         .w_full()
-        .h(40.0)
+        .h(ENTRY_INSET)
         .center_y()
         .justify_end()
         // The chip ends where the Windows caption buttons start.
         .pr(tk.r(0.75) + chrome.trailing)
-        .fill(tk.chrome)
         .window_drag();
     if app.prefs.alpha_visible {
-        bar = bar.child(alpha_chip(app, tk, layer, false));
+        bar = bar.child(alpha_chip(app, tk, layer));
     }
     bar
 }
@@ -720,7 +677,7 @@ pub fn view(
     layer: &mut Vec<El>,
 ) -> El {
     if app.locked {
-        return locked_bar(app, tk, chrome, layer);
+        return entry(app, tk, chrome, layer);
     }
     // macOS keeps the traffic lights' 80 pt free, except in full screen, where the lights are gone
     // and the bar's controls move to the edge (as T3 Code does).
@@ -729,14 +686,15 @@ pub fn view(
     } else {
         tk.r(0.5)
     };
+    let leading_pad = leading_pad.max(chrome.leading);
     let leading_w = if folded {
         leading_pad + tk.r(6.75)
     } else {
-        tk.r(16.0)
+        super::sidebar::width(tk, folded) + 1. + tk.page_pad()
     };
     let leading = row()
         .key("sh-leading")
-        .w(leading_w)
+        .min_w(leading_w)
         .pl(leading_pad)
         .pr(tk.r(0.5))
         .gap(tk.r(0.125))
@@ -768,48 +726,15 @@ pub fn view(
                 .on_press(|s: &mut App| s.go_forward()),
         );
 
-    // The breadcrumbs and the right cluster both take their content's width and share any
-    // shortfall (a spacer takes the rest): a long book name or status is cut, not the buttons.
-    let crumbs = row()
-        .key("sh-crumbs")
-        .shrink()
-        .pl(tk.r(1.25))
-        .gap(tk.r(0.75))
+    // The title yields to the status controls and the native caption buttons.
+    let heading = row()
+        .grow(1.)
+        .w(0.)
+        .min_w(0.)
         .center_y()
-        // BreadcrumbBook: the crumb button and its `/` in a `gap-2` span. It may shrink (the
-        // book name truncates) rather than run under the right cluster.
-        .child(
-            row()
-                .shrink()
-                .gap(tk.r(0.5))
-                .center_y()
-                .child(books::crumb(app, tk, layer))
-                .child(
-                    text("/")
-                        .font(tk.tbase(400.0))
-                        .color(tk.sidebar_muted_fg.alpha(0.4))
-                        .a11y_hidden(),
-                ),
-        )
-        .child(
-            // The page's own short name stays whole: the book name and the status beside the
-            // buttons give way first.
-            text(
-                if crate::custody::owns(app.route.path())
-                    && app.route.0 != crate::custody::route::HOME
-                {
-                    t("review:transfersPage.title")
-                } else {
-                    page_title(app.route.path()).to_owned()
-                },
-            )
-            .font(tk.tsm(500.0))
-            .color(tk.sidebar_fg)
-            .role("heading")
-            .level(1),
-        );
-
-    // The status words give way (cut) before the breadcrumbs do; the buttons keep their size.
+        .gap(tk.r(0.5))
+        .child(page_heading(tk, "sh-page-title", current_page_title(app)))
+        .children(crate::demo::tag(app, tk));
     let mut right = row()
         .key("sh-right")
         .shrink()
@@ -820,8 +745,7 @@ pub fn view(
         .child(freshness(app, tk, narrow))
         .child(refresh_split(app, tk, layer))
         .child(notifications::button(app, tk, layer))
-        .child(currency_toggle(app, tk))
-        .child(theme_menu(app, tk, layer))
+        .child(more(app, tk, layer))
         .child(privacy_menu(app, tk, layer))
         .child(network::button(app, tk, layer))
         .child(
@@ -852,6 +776,12 @@ pub fn view(
                 &t("assistant:panel.toggle"),
                 open,
             )
+            .expanded(open)
+            .help(format!(
+                "{} · {}",
+                t("assistant:panel.toggle"),
+                shortcut("I", false)
+            ))
             .on_press(crate::assistant::toggle_side_panel),
         );
     }
@@ -864,8 +794,7 @@ pub fn view(
         .fill(tk.chrome)
         .window_drag()
         .child(leading)
-        .child(crumbs)
-        .child(el().grow(1.0))
+        .child(heading)
         .child(right)
         .child(el().size(0.0, 0.0))
 }

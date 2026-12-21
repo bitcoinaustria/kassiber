@@ -1180,7 +1180,7 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> super::subpage::Parts {
         title: t(if f.edit {
             "settings:aiProvider.editTitle"
         } else {
-            "assistant:setup.title"
+            "settings:aiProvider.addTitle"
         }),
         description: Some(t(if f.edit {
             "settings:aiProvider.editDescription"

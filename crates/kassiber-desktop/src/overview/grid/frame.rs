@@ -141,6 +141,12 @@ pub fn figure(tk: &Tk, rem: f32) -> TextStyle {
         .tracking(-0.4)
 }
 
+/// Fit the largest displayed value in a row, leaving room for glyph rounding.
+pub fn fit_figure(tk: &Tk, width: f32, measured: f32) -> TextStyle {
+    let size = (1.75 * (width - tk.r(0.25)) / measured.max(1.)).clamp(1., 1.75);
+    figure(tk, size)
+}
+
 /// A small label over or under a figure.
 pub fn label(tk: &Tk) -> TextStyle {
     tk.txs(500.0)

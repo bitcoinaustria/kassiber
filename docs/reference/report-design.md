@@ -215,7 +215,8 @@ uses the recorded EUR rate or, when absent, the proportional share of the
 recorded EUR value for the principal. **EUR only** puts this value in
 the amount band and omits the original quantity, fee and total debit.
 Both euro modes require a stored EUR valuation. The reference section
-includes a short digest of the entry ID. It shows a TXID only when the
+includes a short digest of the entry ID. When present, the full TXID fits
+on one copyable line aligned above the entry reference. It appears only when the
 explicitly typed ID matches the on-chain identity and the entry carries no
 off-chain marker or payment hash, including in the raw import. This keeps
 Lightning hashes and provider references private even when an older import

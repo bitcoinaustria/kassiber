@@ -354,25 +354,19 @@ fn mount_level(
         }
     }
     let frame = |l: El| {
-        k.elevate(
-            col()
-                .min_w(min_width)
-                .min_h(0.0)
-                .items_stretch()
-                .radius(6.0)
-                .fill(c.layer_01)
-                .child(l),
-            &k.elevation.floating,
+        popup::frame(
+            tk,
+            col().min_w(min_width).min_h(0.0).items_stretch().child(l),
         )
     };
-    let container = col().items_stretch().padding(2.0);
+    let container = col().items_stretch().padding(tk.r(0.375));
     match &sub_of {
         None => p.mount(tk, layer, container, frame, placement, gutter),
         Some(_) => {
             // A submenu: a non-modal layer beside its row, as rune-kit's own menu mounts it, so
             // the parent stays live (and in the tree) under the modal it already owns; the
             // parent's scrim closes both on an outside press.
-            let (list, keys) = p.finish(container);
+            let (list, keys) = p.finish(tk, container);
             let list = col()
                 .key(format!("{anchor}-scroll"))
                 .shrink()

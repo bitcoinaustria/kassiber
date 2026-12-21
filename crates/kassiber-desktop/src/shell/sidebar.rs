@@ -3,14 +3,12 @@
 //! 3 rem icon rail whose rows show their names as tooltips.
 
 use rune::{Color, El, Icon, ScrollSpec, col, el, row, text};
-use rune_kit::Placement;
 
-use super::{DEV_HIDDEN, DEV_LOCKED, MAIN_NAV, Popup, go, menu_sep, wordmark};
+use super::{DEV_HIDDEN, DEV_LOCKED, MAIN_NAV, Popup, go, wordmark};
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::popup::TriggerExt;
 use crate::ui::{dot, ic};
 
 /// Support rows: (i18n key of the label, icon, URL).
@@ -251,21 +249,22 @@ fn group_header(
     let mut r = nav_button(tk, key.to_owned(), glyph, label, false, folded, false)
         .role("button")
         .expanded(open)
-        .on_press(move |s: &mut App| {
+        .on_press(move |s: &mut App, tx: &mut rune::Tx| {
             let flag = if support {
                 &mut s.shell.support_open
             } else {
                 &mut s.shell.extras_open
             };
-            if folded {
-                *flag = true;
-                if s.prefs.nav_collapsed {
-                    s.prefs.nav_collapsed = false;
+            *flag = folded || !*flag;
+            if *flag {
+                tx.scroll_into_view(if support {
+                    "sh-support-list"
                 } else {
-                    s.shell.nav_peek = true;
-                }
-            } else {
-                *flag = !*flag;
+                    "sh-extras-list"
+                });
+            }
+            if folded {
+                super::toggle_nav(s, super::narrow_now(s));
             }
         });
     if !folded {
@@ -369,14 +368,7 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .unwrap_or_else(|| t("chrome:shell.user.fallbackProfile"));
     // A book named like its set ("Regtest Demo" in "Regtest Demo") shows the name once.
     let show_detail = detail != name;
-    let menu_label = if show_detail {
-        tr(
-            "chrome:shell.user.menuLabel",
-            &[("name", &name), ("detail", &detail)],
-        )
-    } else {
-        tr("chrome:shell.user.menuLabelName", &[("name", &name)])
-    };
+    let menu_label = super::books::switch_label(app);
     let detail_line = |color| {
         show_detail.then(|| {
             text(detail.clone())
@@ -398,9 +390,9 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                     .color(tk.sidebar_fg),
             )
     };
-    let open = app.shell.popup == Some(Popup::UserMenu);
+    let open = app.shell.popup == Some(Popup::Books);
     let mut trigger = row()
-        .key("sh-user")
+        .key("sh-book-crumb")
         .center_y()
         .radius(tk.r(0.375))
         .fill(if open {
@@ -413,7 +405,8 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .label(menu_label.clone())
         .help(menu_label)
         .focusable(true)
-        .menu_trigger(open, |s: &mut App| s.shell.toggle(Popup::UserMenu));
+        .expanded(open)
+        .on_press(super::books::toggle);
     trigger = if folded {
         trigger
             .size(tk.r(2.25), tk.r(2.25))
@@ -443,121 +436,13 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
             .child(ic(&I::CHEVRONS_UP_DOWN, tk.r(1.0), tk.sidebar_fg))
     };
     if open {
-        // `w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg`; the header label is
-        // `p-0 font-normal` around `flex items-center gap-2 px-1 py-1.5 text-sm`, the avatar the
-        // default (`bg-muted`) fallback in `rounded-lg`.
-        let trigger_w = if folded {
-            tk.r(14.0)
-        } else {
-            (tk.r(16.0) - 2.0 * tk.r(0.5)).max(tk.r(14.0))
-        };
-        let mut pp = crate::ui::popup::Popup::menu("sh-user", |s: &mut App| s.shell.popup = None)
-            .list_key("sh-user-menu-surface");
-        let mut menu = col()
-            .w(trigger_w)
-            .padding(super::menu_pad(tk))
-            .child(
-                row()
-                    .w_full()
-                    .px(tk.r(0.25))
-                    .py(tk.r(0.375))
-                    .gap(tk.r(0.5))
-                    .center_y()
-                    .child(
-                        row()
-                            .size(tk.r(2.0), tk.r(2.0))
-                            .center()
-                            .radius(tk.r(0.5))
-                            .fill(tk.muted)
-                            .child(text(initials(&name)).font(tk.tsm(400.0)).color(tk.fg)),
-                    )
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .child(
-                                text(name.clone())
-                                    .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.25))
-                                    .color(tk.fg)
-                                    .truncate_middle(),
-                            )
-                            .children(detail_line(tk.muted_fg)),
-                    ),
-            )
-            .child(menu_sep(tk));
-        let projects = app
-            .read("ui.projects.list")
-            .and_then(|p| p["projects"].as_array())
-            .cloned()
-            .unwrap_or_default();
-        if !projects.is_empty() {
-            // `px-2 py-1.5 text-xs font-medium text-muted-foreground`
-            menu = menu.child(
-                row().w_full().px(tk.r(0.5)).py(tk.r(0.375)).child(
-                    text(t("chrome:projects.menuLabel"))
-                        .font(tk.txs(500.0))
-                        .color(tk.muted_fg),
-                ),
-            );
-            for p in projects {
-                let id = p["id"].as_str().unwrap_or_default().to_owned();
-                let pname = p["name"].as_str().unwrap_or(&id).to_owned();
-                let current = p["selected"].as_bool().unwrap_or(false);
-                let key = format!("sh-project-{id}");
-                let mut r = super::menu_row_spaced(tk, key.clone(), &I::DATABASE, &pname, None);
-                if current {
-                    r = r
-                        .child(ic(&I::BADGE_CHECK, tk.r(1.0), tk.primary).ml(tk.r(0.5)))
-                        .opacity(0.5);
-                } else {
-                    r = r.on_press(move |s: &mut App| super::books::select_project(s, &id));
-                }
-                menu = menu.child(pp.prepare(r, key, pname, !current, false));
-            }
-            menu = menu.child(menu_sep(tk));
-        }
-        let (books_l, lock_l) = (t("chrome:shell.user.books"), t("chrome:shell.lockKassiber"));
-        let books = pp.prepare(
-            super::menu_row_spaced(tk, "sh-user-books", &I::USER, &books_l, None)
-                .on_press(|s: &mut App| go(s, "/books")),
-            "sh-user-books",
-            books_l,
-            true,
-            false,
-        );
-        let lock = pp.prepare(
-            super::menu_row_spaced(
-                tk,
-                "sh-user-lock",
-                &I::LOG_OUT,
-                &lock_l,
-                Some(&super::sidebar::shortcut("L", false)),
-            )
-            .on_press(|s: &mut App| super::overlays::lock(s)),
-            "sh-user-lock",
-            lock_l,
-            true,
-            false,
-        );
-        menu = menu.child(books).child(menu_sep(tk)).child(lock);
-        let (menu, keys) = pp.finish_custom(menu);
-        super::mount_menu_at(
-            tk,
-            layer,
-            "sh-user-menu",
-            "sh-user",
-            if folded {
-                Placement::RightStart
-            } else {
-                Placement::TopEnd
-            },
-            menu,
-            keys,
-            true,
-            4.0,
-        );
+        super::books::mount(app, tk, layer, folded);
     }
-    trigger
+    row()
+        .key("sh-user")
+        .w_full()
+        .justify_center()
+        .child(trigger)
 }
 
 fn version_line(app: &App, tk: &Tk) -> El {
@@ -667,9 +552,10 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(group.child(nav));
+        .child(group.child(nav))
+        .child(el().grow(1.));
 
-    // Footer actions.
+    // The groups scroll with the links, leaving the book switcher and Settings pinned.
     let mut actions = col().w_full().gap(tk.r(0.25));
     if folded {
         actions = actions.items_center();
@@ -722,7 +608,7 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
                 .on_press(|s: &mut App| s.shell.donate_confirm = true),
             ))
             .collect();
-        actions = actions.child(sub_list(tk, rows));
+        actions = actions.child(sub_list(tk, rows).key("sh-support-list"));
     }
     actions = actions.child(group_header(
         tk,
@@ -760,7 +646,7 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
                 }
             }
         }
-        actions = actions.child(sub_list(tk, rows));
+        actions = actions.child(sub_list(tk, rows).key("sh-extras-list"));
     }
     let settings_active = app.shell.settings_open;
     // The web's Settings row has no shortcut hint (⌘, lives in the native menu only).
@@ -774,9 +660,10 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
         false,
     )
     .on_press(crate::settings::open);
-    actions = actions.child(
+    let settings =
         // `mt-1 -mx-2 border-t border-sidebar-border/60 px-2 pt-1`: the rule spans the footer.
         col()
+            .key("sh-settings-row")
             .w(width)
             // Folded, the rail's centring already spans the rule across it.
             .ml(if folded { 0.0 } else { -pad })
@@ -786,10 +673,13 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
             .border_sides([1.0, 0.0, 0.0, 0.0], tk.sidebar_border.alpha(0.6))
             .border_layout()
             .items_center()
-            .child(if folded { settings } else { settings.w_full() }),
-    );
+            .child(if folded { settings } else { settings.w_full() });
 
-    (content, actions)
+    (content.child(actions.px(pad)), settings)
+}
+
+pub(crate) fn width(tk: &Tk, folded: bool) -> f32 {
+    tk.r(if folded { 3. } else { 16. })
 }
 
 pub(crate) fn search_shortcut(tk: &Tk) -> El {
@@ -808,42 +698,40 @@ pub(crate) fn search_shortcut(tk: &Tk) -> El {
 }
 
 pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
-    let width = if folded { tk.r(3.0) } else { tk.r(16.0) };
+    let width = width(tk, folded);
     let pad = tk.r(0.5);
 
-    // Header: brand and the search row.
-    // SidebarBrand: an `h-8 px-2` row (folded `pl-[calc(1rem-4.5px)]`, inside the header's own
-    // `px-2`) around the `h-7 rounded-md` link that holds the wordmark.
-    let brand = row()
-        .h(tk.r(2.0))
+    // The folded K shares the rail's square hit target and icon centre.
+    let link = row()
+        .key("sh-brand")
         .center_y()
-        .pl(if folded { tk.r(1.0) - 4.5 } else { pad })
-        .pr(pad)
-        .child(
-            row()
-                .key("sh-brand")
-                .h(tk.r(1.75))
-                .center_y()
-                .radius(tk.r(0.375))
-                .role("link")
-                .label(t("chrome:shell.overviewLink"))
-                .focusable(true)
-                .on_press(|s: &mut App| go(s, "/overview"))
-                .child(wordmark::animated(
-                    app,
-                    wordmark::Site::Shell,
-                    1.0,
-                    tk.sidebar_fg,
-                    folded,
-                )),
-        );
-    let brand = if app.prefs.alpha_visible && !app.locked {
-        let chip = super::titlebar::alpha_chip(app, tk, layer, folded);
+        .radius(tk.r(0.375))
+        .role("link")
+        .label(t("chrome:shell.overviewLink"))
+        .focusable(true)
+        .on_press(|s: &mut App| go(s, "/overview"))
+        .child(wordmark::animated(
+            app,
+            wordmark::Site::Shell,
+            1.,
+            tk.sidebar_fg,
+            folded,
+        ));
+    let brand = row().key("sh-brand-row").h(tk.r(2.0)).center_y();
+    let brand = if folded {
+        brand.child(
+            link.size(tk.r(2.), tk.r(2.))
+                .justify_center()
+                .hover(tk.row_hover),
+        )
+    } else {
+        brand.px(pad).child(link.h(tk.r(1.75)))
+    };
+    let brand = if !folded && app.prefs.alpha_visible && !app.locked {
+        let chip = super::titlebar::alpha_chip(app, tk, layer);
         // Centred in the brand row, the 13 pt block's bottom lands on the wordmark's baseline
         // (the R's tail drops below it), as on the lock screen.
-        brand
-            .gap(if folded { 0.0 } else { tk.r(0.375) })
-            .child(chip)
+        brand.gap(tk.r(0.375)).child(chip)
     } else {
         brand
     };
@@ -857,6 +745,8 @@ pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Ve
         folded,
         false,
     )
+    .role("button")
+    .expanded(app.shell.popup == Some(Popup::Search))
     .label(search_name.clone())
     .help(search_name)
     .on_press(|s: &mut App| s.shell.toggle(Popup::Search));
@@ -879,11 +769,11 @@ pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Ve
         .child(brand)
         .children(show_search.then_some(search));
 
-    let (content, actions) = match wallet {
+    let (content, settings) = match wallet {
         Some(content) => (content, None),
         None => {
-            let (content, actions) = main_links(app, tk, folded, width);
-            (content, Some(actions))
+            let (content, settings) = main_links(app, tk, folded, width);
+            (content, Some(settings))
         }
     };
     // SidebarFooter, overridden to `gap-1 p-2` in AppShell.
@@ -891,7 +781,7 @@ pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Ve
         .w_full()
         .padding(pad)
         .gap(tk.r(0.25))
-        .children(actions);
+        .children(settings);
     // SidebarUpdatePill (`group-data-[collapsible=icon]:hidden`).
     if let Some(pill) = crate::native::update::pill(app, tk).filter(|_| !folded) {
         footer = footer.child(pill);

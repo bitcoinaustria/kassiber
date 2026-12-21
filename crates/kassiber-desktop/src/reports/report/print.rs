@@ -1748,7 +1748,7 @@ fn file_choices(
         .unwrap_or([850., 800.]);
     let width = tk.r(35.).min(w - tk.r(2.));
     let top = shell::dialog_top_centered(tk, h, KEY);
-    let (list, keys) = menu.finish(col().w_full().min_w(0.).label(label.clone()));
+    let (list, keys) = menu.finish(tk, col().w_full().min_w(0.).label(label.clone()));
     let anchor = keys.anchor().to_owned();
     let dismiss = crate::ui::button::icon_button(
         tk,

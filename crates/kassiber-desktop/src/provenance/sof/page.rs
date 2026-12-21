@@ -20,6 +20,13 @@ fn shell(tk: &Tk) -> El {
         .gap(tk.section_gap())
 }
 
+/// The dock and navigation can both change the space left for this page.
+/// Start stacked until the shell has measured the viewport.
+pub(super) fn content_width(cx: &Cx<App>, tk: &Tk) -> f32 {
+    let [width, _] = cx.layout_size("app-main").unwrap_or_default();
+    (width - 2. * tk.page_pad()).max(0.)
+}
+
 fn view_switch(tk: &Tk, stage: Stage) -> El {
     if stage == Stage::Export {
         return button(
@@ -144,11 +151,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .wrap(),
             );
         }
-        let narrow = crate::reports::ledger::common::avail(
-            cx,
-            "sof-page",
-            crate::reports::ledger::common::page_w(app, cx, tk) + 2.0 * tk.page_pad(),
-        ) < tk.r(49.0);
+        let narrow = content_width(cx, tk) < tk.r(49.);
         let mut strip = row().w_full().gap(tk.r(0.875)).center_y().child(info);
         let hidden = app.prefs.hide_sensitive();
         let amount = if let Some(r) = report {

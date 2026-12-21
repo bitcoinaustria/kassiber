@@ -1303,6 +1303,11 @@ change addresses locally from the last successful BDK sync, including
 addresses outside the scanned range. It makes no backend request. Address
 pages stay in the open tab, outside the shared read cache. Closing the tab
 or hiding sensitive details discards the pages and pending export.
+The optional **Key exposure** column reads stored history for the selected
+wallet locally. The desktop saves only the display switch
+(`walletKeyExposure`, off by default). The assessment and filter stay in
+the tab and disappear with it. The browser does not show keys or add any
+report fields to CSV, chat or MCP.
 **Export CSV** writes a plaintext file only after you
 choose a new destination. Keep it private. It links up to 1,000 addresses
 to one wallet and includes their observed activity and local balances.
@@ -1693,10 +1698,11 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   a PDF as its text (extracted on this device) or, for a scan, as page images.
   A restricted provider is shown none of them. Turning a photo or PDF into
   rows (`ui_wallets_read_document`) uses only a local provider on a loopback
-  address, after consent, whatever provider serves the chat. The user can restrict
-  any off-device provider in its form or with
-  `kassiber ai providers update <name> --agent-access restricted`, which keeps
-  it to the projected surface those tools used to be limited to. A provider on
+  address, after consent, whatever provider serves the chat. During first
+  setup you can restrict any off-device provider offered there. To restrict
+  the CLI proxy or another saved off-device provider, use Settings → Assistant
+  or run `kassiber ai providers update <name> --agent-access restricted`.
+  Restricted providers receive only the projected results. A provider on
   this device always has full access. Neither mode sends descriptors, xpubs,
   wallet configuration, secrets, local paths or URLs, or offers a shell; see
   [agent access](ai.md#agent-access).
@@ -2029,6 +2035,19 @@ command details are excluded from errors. It serves the same explicit profitabil
 requests through the shared book service. See the
 [CLN subprocess boundary](rust-port-egress.md#cln-profitability-subprocess-acquisition-r5-preparation).
 
+## Private Bitcoin origins
+
+[Private origins](private-origins.md) uses stored Bitcoin observations only.
+The desktop requests a separate inventory when you select **Show local
+outputs**. Closing the panel, leaving Mirror, refreshing the book, changing
+books, locking or enabling either privacy mode discards the session.
+The CLI alone accepts a local review file, up to 1 MiB. Keep that file and
+the result private. The result includes wallet IDs, outpoints, exact amounts
+and identity exposure categories. It omits wallet configuration, scripts,
+author and evidence references. Neither the review nor the comparison is
+saved to the book, sent to an assistant or exposed through MCP. The read
+performs no network or provider requests.
+
 ## Native reduced PSBT privacy reads
 
 `reports psbt-privacy --psbt …` / `--psbt-file …` and
@@ -2039,7 +2058,10 @@ accepts only PSBT text and cannot receive a path, scope or graph baseline.
 Neither transport performs DNS, sockets, provider probes, signing or broadcast.
 The read does not persist proposal material or alter historical evidence. Its
 reduced result omits raw proposals, scripts, keys, derivations, wallet
-configuration and anchor contents.
+configuration and anchor contents. A depth stop or exhausted traversal budget
+marks the historical linkage estimate as bounded. The reduced PSBT report
+describes the retained graph. Private origins additionally checks for gaps
+in the historical observations before comparing outputs.
 Exact wire and all-table comparisons run under strict no-egress in both
 offline-switch states. AI dispatch and the separate chain-analysis PSBT
 comparison/Payjoin/entropy routes retain their existing authority boundaries.
@@ -2064,8 +2086,11 @@ book-local derived index and source-change feed, inside the caller's transaction
 Stored wallet configuration and observations supply local evidence; they grant
 no acquisition consent or accounting authority. Installation, synchronization,
 expiry handling and recovery perform no DNS, socket, HTTP, RPC, loopback or
-provider operation. The Mirror report (`ui.reports.privacy_mirror`) and its
-redacted AI tool are registered.
+provider operation. The desktop Mirror report (`ui.reports.privacy_mirror`)
+can include observed Bitcoin paths from that local index. Their raw references
+stay out of the CLI report and the assistant's Mirror tool, including for
+providers with full access. The desktop obtains opaque references through
+`ui.chain_analysis.ai_context` before a finding-specific assistant handoff.
 
 Native Chain Analysis graph and synchronous entropy reads now use this derived
 publication boundary. Saved-case, label and dataset metadata/claim reads use

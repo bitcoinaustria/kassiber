@@ -149,6 +149,104 @@ fn opening_details_keeps_the_selected_node_visible_at_both_widths() {
     }
 }
 
+fn scrolling_runtime(size: (f32, f32)) -> Runtime<App> {
+    let spec = rune::AppSpec::new("stacked", size, setup, |a: &App, cx| {
+        col()
+            .key("app-main")
+            .w_full()
+            .h_full()
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(super::super::page::view(a, cx, &a.tk(), &mut vec![]))
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.shell.window_w = size.0;
+    frames(&mut rt);
+    rt
+}
+
+#[test]
+fn narrow_details_are_revealed_then_return_to_the_same_place() {
+    let size = (620., 650.);
+    let mut rt = scrolling_runtime(size);
+    rt.update(|_, tx| tx.scroll_into_view_in("app-main", "ca-graph-body"));
+    frames(&mut rt);
+    let before = rt.scroll_offset_f64("app-main").unwrap().1;
+    assert!(before > 0.);
+    rt.click("ca-node-c");
+    frames(&mut rt);
+    let [_, y, _, h] = rect(&rt, "ca-insp-close");
+    assert!(y >= 0. && y + h <= size.1, "close button at {y}");
+    assert!(rt.scroll_offset_f64("app-main").unwrap().1 > before);
+    rt.click("ca-insp-close");
+    frames(&mut rt);
+    assert!(rt.find("ca-inspector").is_none());
+    close(
+        rt.scroll_offset_f64("app-main").unwrap().1 as f32,
+        before as f32,
+    );
+    assert!(rt.state.sent.is_empty());
+}
+
+fn graph_to_flow_with_details(height: f32) -> (Runtime<App>, f32) {
+    let size = (932., height);
+    let mut rt = scrolling_runtime(size);
+    rt.update(|a, tx| {
+        let s = st(a);
+        s.flow = super::super::flow::Flow::new(s.result.as_ref().unwrap(), None);
+        // Leave enough content above the view switch to test a nonzero return offset.
+        s.open.insert("filters".into());
+        tx.scroll_center_in_instant("app-main", "ca-node-c");
+    });
+    frames(&mut rt);
+    rt.click("ca-node-c");
+    frames(&mut rt);
+    let [gx, _, gw, _] = rect(&rt, KEY);
+    assert!(rect(&rt, "ca-inspector")[0] >= gx + gw - 1.);
+    rt.update(|_, tx| tx.scroll_center_in_instant("app-main", "ca-view-flow"));
+    frames(&mut rt);
+    let before = rt.scroll_offset_f64("app-main").unwrap().1 as f32;
+    assert!(before > 0.);
+    rt.click("ca-view-flow");
+    frames(&mut rt);
+    let [_, fy, _, fh] = rect(&rt, "ca-flow-view");
+    let [_, y, _, h] = rect(&rt, "ca-insp-close");
+    assert!(y >= fy + fh);
+    assert!(y >= 0. && y + h <= height, "close button at {y}");
+    assert!(rt.scroll_offset_f64("app-main").unwrap().1 as f32 > before);
+    (rt, before)
+}
+
+#[test]
+fn closing_stacked_flow_details_restores_the_graph_scroll_position() {
+    let (mut rt, before) = graph_to_flow_with_details(600.);
+    rt.click("ca-insp-close");
+    frames(&mut rt);
+    assert!(rt.find("ca-inspector").is_none());
+    close(rt.scroll_offset_f64("app-main").unwrap().1 as f32, before);
+    assert!(rt.state.sent.is_empty());
+}
+
+#[test]
+fn switching_back_to_side_details_discards_the_stacked_return_position() {
+    let (mut rt, before) = graph_to_flow_with_details(460.);
+    rt.update(|_, tx| tx.scroll_key_to("ca-view-graph", 72.));
+    frames(&mut rt);
+    let current = rt.scroll_offset_f64("app-main").unwrap().1 as f32;
+    assert_ne!(current, before);
+    rt.click("ca-view-graph");
+    frames(&mut rt);
+    let [gx, _, gw, _] = rect(&rt, KEY);
+    assert!(rect(&rt, "ca-inspector")[0] >= gx + gw - 1.);
+    assert!(rt.state.provenance.chain.inspector_return.is_none());
+    rt.click("ca-insp-close");
+    frames(&mut rt);
+    assert!(rt.find("ca-inspector").is_none());
+    close(rt.scroll_offset_f64("app-main").unwrap().1 as f32, current);
+    assert!(rt.state.sent.is_empty());
+}
+
 #[test]
 fn spends_follow_all_inputs_and_cycles_remain_inspectable() {
     let layout = model::layout(
@@ -168,7 +266,7 @@ fn zoomed_selection_stays_visible_when_details_open_and_masks_its_amount() {
         zoom(a, 1.15, None);
     });
     frames(&mut rt);
-    rt.click("ca-node-c");
+    rt.click("ca-node-#3");
     frames(&mut rt);
     let r = rt.state.provenance.chain.result.as_ref().unwrap();
     let c = camera(&rt.state).unwrap();
@@ -178,7 +276,7 @@ fn zoomed_selection_stays_visible_when_details_open_and_masks_its_amount() {
         c,
         viewport(&rt.state)
     ));
-    rt.click("ca-link-bc");
+    rt.click("ca-link-#1");
     frames(&mut rt);
     assert_eq!(rt.state.provenance.chain.sel, Some(Sel::node("b")));
     for e in rt.elements() {
@@ -338,4 +436,40 @@ fn large_results_fit_or_open_at_the_executed_subject() {
         initial,
         vp
     ));
+}
+
+#[test]
+fn clipping_long_dashed_edges_preserves_phase_and_bounds_work() {
+    let pts = [[-10003., 4.], [-200., 4.], [11000., 4.]];
+    let clipped = visible_dashes(&pts, 5., 5., Some([100., 80.]));
+    assert!(clipped.len() <= 13);
+    let shown = |dashes: Vec<Vec<[f32; 2]>>| {
+        dashes
+            .into_iter()
+            .filter(|d| d[0][0] >= 0. && d[0][0] < 100.)
+            .map(|d| d[0][0].round() as i32)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(clipped), shown(dashed(&pts, 5., 5.)));
+    assert!(visible_dashes(&[[5., -10000.], [5., -200.]], 5., 5., Some([100., 80.])).is_empty());
+}
+
+#[test]
+fn closeup_keeps_the_selected_link_but_hides_unrelated_crossing_lines() {
+    let mut a = setup();
+    let s = &mut a.provenance.chain;
+    let e = &s.result.as_ref().unwrap().edges[0];
+    let left = Pos { x: -500., y: 100. };
+    let right = Pos { x: 1250., y: 100. };
+    let vp = [800., 400.];
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        scale: 1.,
+    };
+    s.sel = Some(Sel::node("c"));
+    assert!(!show_edge(s, e, left, right, camera, vp));
+    assert!(show_edge(s, e, left, Pos { x: 600., y: 100. }, camera, vp));
+    s.sel = Some(Sel::node("a"));
+    assert!(show_edge(s, e, left, right, camera, vp));
 }

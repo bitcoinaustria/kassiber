@@ -12,7 +12,7 @@ macro_rules! ext_parser {
 }
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 446] = [
+pub(crate) static PARSERS: [Parser; 447] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -4964,7 +4964,7 @@ pub(crate) static PARSERS: [Parser; 446] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("reports_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("summary", 327), ("tax-summary", 328), ("balance-sheet", 329), ("portfolio-summary", 330), ("capital-gains", 331), ("journal-entries", 332), ("privacy-hygiene", 333), ("privacy-mirror", 334), ("key-exposure", 422), ("explain-capital-gain", 335), ("psbt-privacy", 336), ("austrian-e1kv", 337), ("austrian-tax-summary", 338), ("exit-tax", 339), ("filed-snapshots", 340), ("balance-history", 343), ("export-pdf", 344), ("export-summary-pdf", 345), ("export-csv", 346), ("export-xlsx", 347), ("export-year-handoff", 348), ("cross-check", 349), ("lightning-profitability", 350), ("export-lightning-profitability-csv", 351), ("commercial-subledger", 352), ("export-commercial-subledger-csv", 353), ("source-funds", 354), ("export-source-funds-pdf", 355), ("export-source-funds-bundle", 356), ("export-austrian-e1kv-pdf", 357), ("export-austrian", 358), ("export-austrian-e1kv-xlsx", 359), ("export-austrian-e1kv-csv", 360), ("export-exit-tax-pdf", 361), ("export-exit-tax-xlsx", 362), ("wealth", 412), ("export-wealth-pdf", 413), ("export-wealth-xlsx", 414), ("export-wealth-csv", 415)], choice_help: &[ChoiceHelp { dest: "export-year-handoff", metavar: "export-year-handoff", help: Help::Text("Write one year's transactions, journal rows, opening/closing balances, roll-forward, and reconciliation to XLSX for EA / Jahresabschluss work.") }, ChoiceHelp { dest: "cross-check", metavar: "cross-check", help: Help::Text("Compare a CoinTracking or Blockpit transaction export with the book: matches, tax-relevant differences, and rows only one side has.") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("reports_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("summary", 327), ("tax-summary", 328), ("balance-sheet", 329), ("portfolio-summary", 330), ("capital-gains", 331), ("journal-entries", 332), ("privacy-hygiene", 333), ("privacy-mirror", 334), ("key-exposure", 422), ("private-origins", 446), ("explain-capital-gain", 335), ("psbt-privacy", 336), ("austrian-e1kv", 337), ("austrian-tax-summary", 338), ("exit-tax", 339), ("filed-snapshots", 340), ("balance-history", 343), ("export-pdf", 344), ("export-summary-pdf", 345), ("export-csv", 346), ("export-xlsx", 347), ("export-year-handoff", 348), ("cross-check", 349), ("lightning-profitability", 350), ("export-lightning-profitability-csv", 351), ("commercial-subledger", 352), ("export-commercial-subledger-csv", 353), ("source-funds", 354), ("export-source-funds-pdf", 355), ("export-source-funds-bundle", 356), ("export-austrian-e1kv-pdf", 357), ("export-austrian", 358), ("export-austrian-e1kv-xlsx", 359), ("export-austrian-e1kv-csv", 360), ("export-exit-tax-pdf", 361), ("export-exit-tax-xlsx", 362), ("wealth", 412), ("export-wealth-pdf", 413), ("export-wealth-xlsx", 414), ("export-wealth-csv", 415)], choice_help: &[ChoiceHelp { dest: "export-year-handoff", metavar: "export-year-handoff", help: Help::Text("Write one year's transactions, journal rows, opening/closing balances, roll-forward, and reconciliation to XLSX for EA / Jahresabschluss work.") }, ChoiceHelp { dest: "cross-check", metavar: "cross-check", help: Help::Text("Compare a CoinTracking or Blockpit transaction export with the book: matches, tax-relevant differences, and rows only one side has.") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6626,6 +6626,17 @@ pub(crate) static PARSERS: [Parser; 446] = [
     ext_parser!("erase", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_APPROVAL, ext_option(&["--record-key"],"record_key","Root record and its children",true)],
         &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--approval",3),("--record-key",4)], &[0,1,2,3,4]),
     ext_parser!("prompt", &[EXT_HELP, ext_option(&["--request"],"request","Plain requirements, or - for stdin. Omit private data.",true)], &[("-h",0),("--help",0),("--request",1)], &[0,1]),
+    Parser {
+        prog: "kassiber reports private-origins",
+        description: Some("Review local Bitcoin history and compare unspent outputs. Sensitive output. No sync, coin selection or signing."),
+        actions: &[EXT_HELP, ext_option(&["--workspace"],"workspace","Workspace",false),
+            ext_option(&["--profile"],"profile","Profile",false),
+            ext_option(&["--review-file"],"review_file","Private JSON review and optional outpoints for this snapshot (up to 1 MiB)",false)],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--review-file",3)],
+        mutex_groups: &[],
+        sections: &[Section { title: "options", description: None, actions: &[0,1,2,3] }],
+        defaults: &[],
+    },
 ];
 
 const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);

@@ -358,6 +358,10 @@ descriptors, xpubs, wallet configuration, secrets, local paths or URLs, or
 offers raw shell, filesystem or CLI dispatch, and consent still gates every
 write.
 
+The [private Bitcoin origins panel](private-origins.md) is local even with
+full access. Its selections and identity answers have no assistant or MCP
+tool. The public Privacy Mirror tool receives none of that session state.
+
 For a shared transaction, a full-access assistant uses `ui.review.cases`
 to ask about the difference between the user's inputs and outputs. A
 suggested mining fee needs owner confirmation. The assistant can plan
@@ -542,8 +546,11 @@ once it lists models they appear as choices, and on the Assistant page
 **Use** *model* saves the provider, makes it the default and the chat's model.
 In Settings the footer saves without a test. Editing a saved provider opens
 its fields in one column (name, address, key, privacy, model and test).
-Onboarding has no book to ask yet, so its copy never tests or checks: it saves
-the choice when setup finishes. The desktop test
+Onboarding never tests or checks a provider. The restriction is optional
+and does not replace the off-device acknowledgement. Review shows the
+chosen access level before setup saves it, including for a subscription
+already listed in a new book. Select the open subscription or API card's
+heading again to return to all choices. The desktop test
 `assistant::setup::tests::showing_and_choosing_contacts_no_provider` draws the
 setup in every host, opens each way and chooses a preset, and fails on any
 request that would reach a provider.

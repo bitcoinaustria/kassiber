@@ -635,6 +635,7 @@
     "assistantMoreSources_other": "{{line}} (+{{count}} weitere)"
   },
   "currencyToggle": {
+    "switchTo": "Beträge in {{unit}} anzeigen",
     "bitcoin": "Bitcoin",
     "euro": "Euro",
     "label": "Anzeigewährung ist {{current}}. Zu {{next}} wechseln.",
