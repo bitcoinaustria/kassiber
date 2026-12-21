@@ -1429,6 +1429,7 @@ impl App {
                     | "wallets.detail.txs_more"
             )
             && kind != "ui.reports.preview_layout"
+            && kind != "ui.reports.private_origins"
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"
             && kind != "ui.wallets.addresses"
@@ -2123,6 +2124,7 @@ impl App {
             .is_some()
         {
             self.busy.syncing = true;
+            self.provenance.mirror.discard_origins();
             crate::shell::maint::start_refresh(self, force_full);
             self.shell.run.exchanges = exchanges;
         }

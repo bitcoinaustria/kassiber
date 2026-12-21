@@ -9,6 +9,7 @@
 //! `retryDaemonQuery` does before it shows an error, and never lets an answer for another book
 //! or an older mount replace what the page shows.
 
+mod origins;
 pub mod scenes;
 mod view;
 
@@ -64,6 +65,14 @@ pub struct State {
     pub reveal: Option<String>,
     /// When the current read began (`app.clock`): the page counts the seconds while it waits.
     pub started: Option<f64>,
+    origins: Option<origins::Session>,
+}
+
+impl State {
+    /// Book sync starts before the read cycle advances the book generation.
+    pub(crate) fn discard_origins(&mut self) {
+        self.origins = None;
+    }
 }
 
 fn st(app: &mut App) -> &mut State {
@@ -84,6 +93,7 @@ fn load(app: &mut App) {
     let clock = app.clock;
     {
         let s = st(app);
+        s.discard_origins();
         s.started = Some(clock);
         s.epoch += 1;
         s.failures = 0;
@@ -268,6 +278,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             // Leaving keeps the cached report (the query cache), but a return reads again; the
             // page's own state (disclosures, the action error, a pending retry) goes with it.
             let s = st(app);
+            s.discard_origins();
             s.mounted_for = None;
             s.action_error = None;
             s.open.clear();
@@ -280,6 +291,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         }
         return false;
     }
+    origins::discard_if_stale(app);
     if let Some(k) = st(app).reveal.take() {
         tx.scroll_into_view(k);
     }
@@ -346,6 +358,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        origins::TAG => origins::on_reply(app, r),
         "provenance.mirror.report" => {
             let clock = app.clock;
             let s = st(app);

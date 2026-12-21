@@ -1158,6 +1158,14 @@ wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 
+`ui.reports.private_origins` requires `expected_scope` with the open workspace
+and profile IDs. The daemon checks the scope again in the report's SQLite
+snapshot. The only other argument is an optional `review` object following the
+[private origins format](private-origins.md#review-a-snapshot). It takes no
+paths, selectors or caller-provided inventory. This sensitive read returns
+outpoints, wallet IDs, integer msat strings and review categories. It performs
+no sync or journal maintenance. The desktop never caches or retries it.
+
 The local [Bitcoin account group](desktop.md#bitcoin-account-groups) kinds
 use the active book. `ui.wallets.groups.list` returns the groups, their members,
 observed integer `balance_msat` or null, and `overlap` and `stale` flags.

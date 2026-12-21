@@ -2030,6 +2030,19 @@ command details are excluded from errors. It serves the same explicit profitabil
 requests through the shared book service. See the
 [CLN subprocess boundary](rust-port-egress.md#cln-profitability-subprocess-acquisition-r5-preparation).
 
+## Private Bitcoin origins
+
+[Private origins](private-origins.md) uses stored Bitcoin observations only.
+The desktop requests a separate inventory when you select **Show local
+outputs**. Closing the panel, leaving Mirror, refreshing the book, changing
+books, locking or enabling either privacy mode discards the session.
+The CLI alone accepts a local review file, up to 1 MiB. Keep that file and
+the result private. The result includes wallet IDs, outpoints, exact amounts
+and identity exposure categories. It omits wallet configuration, scripts,
+author and evidence references. Neither the review nor the comparison is
+saved to the book, sent to an assistant or exposed through MCP. The read
+performs no network or provider requests.
+
 ## Native reduced PSBT privacy reads
 
 `reports psbt-privacy --psbt …` / `--psbt-file …` and
@@ -2040,7 +2053,10 @@ accepts only PSBT text and cannot receive a path, scope or graph baseline.
 Neither transport performs DNS, sockets, provider probes, signing or broadcast.
 The read does not persist proposal material or alter historical evidence. Its
 reduced result omits raw proposals, scripts, keys, derivations, wallet
-configuration and anchor contents.
+configuration and anchor contents. A depth stop or exhausted traversal budget
+marks the historical linkage estimate as bounded. The reduced PSBT report
+describes the retained graph. Private origins additionally checks for gaps
+in the historical observations before comparing outputs.
 Exact wire and all-table comparisons run under strict no-egress in both
 offline-switch states. AI dispatch and the separate chain-analysis PSBT
 comparison/Payjoin/entropy routes retain their existing authority boundaries.
