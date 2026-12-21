@@ -1152,14 +1152,21 @@ impl McpServer {
     /// Once the desktop revokes registration the bridge may retire with stdin
     /// still open. Observe EOF during the change so slow encryption cannot hide
     /// an early exit. A write can race retirement even if it succeeds.
-    fn status_after_lease_change(&mut self, change: impl FnOnce()) -> Option<Value> {
+    fn status_after_lease_change(
+        &mut self,
+        earliest_idle: &mut Instant,
+        change: impl FnOnce(),
+    ) -> Option<Value> {
         self.next += 1;
         let id = self.next;
-        let start = Instant::now();
+        let start = *earliest_idle;
         let (written, (reply, elapsed)) = std::thread::scope(|scope| {
             let mut stdin = self.stdin.take().unwrap();
             let reader = scope.spawn(|| (Self::read_reply(&mut self.stdout, id), start.elapsed()));
             change();
+            // The bridge resets its idle timer before writing the reply. The
+            // send time bounds the next idle period even if delivery stalls.
+            *earliest_idle = Instant::now();
             let written = Self::write_call(&mut stdin, id, "status");
             let observed = reader.join().unwrap();
             self.stdin = Some(stdin);
@@ -1809,7 +1816,8 @@ fn mcp_serve_desktop_allows_encrypting_plaintext_book_and_revokes_immediately_on
 
     // Encrypting the plaintext book while a desktop agent lease is active must
     // revoke the lease first instead of deadlocking on restore_maintenance.
-    let after = server.status_after_lease_change(|| {
+    let mut earliest_idle = Instant::now();
+    let after = server.status_after_lease_change(&mut earliest_idle, || {
         let encrypted = daemon.data(
             "ui.secrets.init",
             &format!(
@@ -1844,7 +1852,7 @@ fn mcp_serve_desktop_allows_encrypting_plaintext_book_and_revokes_immediately_on
         server.call("status")
     } else {
         server
-            .status_after_lease_change(regrant)
+            .status_after_lease_change(&mut earliest_idle, regrant)
             .unwrap_or_else(|| {
                 server = McpServer::start_desktop(&broker, &access_file);
                 server.call("status")
