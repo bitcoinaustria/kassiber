@@ -1081,6 +1081,17 @@ operator lease, and `unattended` opts into the separate CLI remembered-unlock
 credential. Brokered mode never falls through to remembered unlock. Unlocking
 one project does not unlock another.
 
+Using **New set** in Manage books or creating another set from Welcome
+creates a separate project on a normal managed launch. The set name is
+visible in the local catalog and on the lock screen. Choose a neutral name.
+Books added inside an open set share its database and passphrase. A launch
+with an explicit data root stays in that folder during setup.
+
+Anyone with access to an unlocked session can edit or remove a wallet
+source. Deletion asks once and removes the local imported transactions.
+Lock the app before leaving it unattended. Copying the stored wallet export
+still requires a passphrase or the plaintext acknowledgement.
+
 Journal processing and review apply temporarily raise the connection's page
 cache to 128 MiB. This can retain more decrypted pages in RAM during the build;
 the prior cache setting is restored on return, including failure. Encryption,

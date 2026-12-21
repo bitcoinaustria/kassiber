@@ -1040,11 +1040,14 @@ impl Daemon {
                 if let Some(locked) = self.check_expected_scope(args.as_ref(), &request_id)? {
                     return Ok((Some(locked), false));
                 }
-                // These private reads recheck scope in the same SQLite
-                // snapshot as the observer.
+                // Private reads recheck scope in the observer snapshot. Wallet
+                // mutations also need to know that the caller bound its target.
                 if !matches!(
                     kind_text.as_str(),
-                    "ui.wallets.addresses" | "ui.reports.private_origins"
+                    "ui.wallets.addresses"
+                        | "ui.reports.private_origins"
+                        | "ui.wallets.update"
+                        | "ui.wallets.delete"
                 ) {
                     args = Some(Value::Dict(
                         pairs

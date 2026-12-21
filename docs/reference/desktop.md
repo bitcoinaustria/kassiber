@@ -766,11 +766,17 @@ balance (exchange API, holdings check, your own entry) matches; a derived
 chain or node check that matches is not shown there, since it compares the
 book with the data it came from. With nothing to act on (a current source
 and none of these rows) the card is not shown; "No activity after…" and
-Clear statement are in the header's More menu too. An archived wallet (More
-menu → Archive wallet…, one confirmation that is the plaintext acknowledgement
-on a plaintext book and asks for the passphrase on an encrypted one; Restore
-wallet undoes it at once, after the passphrase on an encrypted book; a wallet
-that never synced, and a full rescan of all wallets, still include it) shows
+Clear statement are in the header's More menu too.
+
+The unlocked session authorizes source edits, asset scope changes, archiving
+and restoring. **Delete source** names the source and warns that deleting it
+also removes its imported transactions from this book permanently. Confirm
+once or cancel. There is no passphrase or text to retype. Copying a wallet
+export and deleting a whole group retain their separate checks.
+
+Choose **Archive wallet** and confirm once. Restore takes effect immediately.
+Refresh all still includes wallets that have never synced, and a full rescan
+includes all wallets. An archived wallet shows
 an Archived row with Restore instead of the Behind state, and once it has
 synced instead of the no-backend row and Sync now (until then Refresh all still
 includes it), plus an amber row while it still holds bitcoin; the wallets list puts

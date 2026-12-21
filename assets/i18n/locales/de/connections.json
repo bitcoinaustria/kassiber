@@ -323,8 +323,6 @@
       "rowTitle": "Archiviert",
       "rowBody": "Sobald sie synchronisiert wurde, überspringen „Alle aktualisieren“ und die Hintergrund-Aktualisierung diese Wallet; ein vollständiger Neuscan aller Wallets schließt sie weiterhin ein. Manuell aktualisieren geht weiterhin.",
       "restore": "Wiederherstellen",
-      "restoreTitle": "{{label}} wiederherstellen?",
-      "restoreBody": "„Alle aktualisieren“ und die Hintergrund-Aktualisierung schließen sie wieder ein.",
       "holdsTitle": "Archiviert, hält aber noch {{amount}}",
       "holdsBody": "Wenn du diese Wallet noch verwendest, stelle sie wieder her, damit sie synchron bleibt."
     },
@@ -552,9 +550,6 @@
     "deprecatedBadge": "Archiviert",
     "edit": {
       "title": "Verbindung bearbeiten",
-      "descriptionEncrypted": "Bestätige diese Änderung mit der lokalen Datenbank-Passphrase.",
-      "descriptionPlaintext": "Diese Bücher sind nicht verschlüsselt. Tippe unten CHANGE LOCAL DATA, um diese Änderung zu bestätigen.",
-      "descriptionName": "Ein neuer Name wird direkt gespeichert. Andere Änderungen musst du bestätigen.",
       "label": "Label",
       "syncBackend": "Sync-Backend",
       "keepCurrentBackend": "Aktuelles Backend behalten",
@@ -591,33 +586,26 @@
       "keepProvenanceRoute": "Route behalten",
       "clearProvenance": "BTCPay-Herkunftsrouten leeren",
       "clearProvenanceHelper": "Entfernt alle {{count}} gespeicherten Routen. Guthaben kommen weiterhin aus der Wallet selbst. Routen fügst du über „Wallet hinzufügen“ erneut hinzu.",
-      "passphrase": "Passphrase",
-      "plaintextChallenge": "Tippe CHANGE LOCAL DATA zur Bestätigung",
       "saving": "Wird gespeichert…",
       "errorEnterLabel": "Gib ein Verbindungslabel ein.",
       "errorChangeNothing": "Ändere das Label oder aktualisiere mindestens ein Feld.",
       "errorGapPositive": "Das Gap Limit muss eine positive Ganzzahl sein.",
       "errorGapMax": "Das Gap Limit muss {{max}} oder niedriger sein.",
-      "errorPlaintextAck": "Tippe {{ack}}, um die Änderung zu bestätigen.",
       "renamed": "{{from}} wurde in {{to}} umbenannt.",
       "updated": "{{label}} wurde aktualisiert.",
       "changedTitle": "Verbindung geändert",
-      "couldNotChange": "Verbindung konnte nicht geändert werden."
+      "couldNotChange": "Verbindung konnte nicht geändert werden.",
+      "description": "Quelle „{{label}}“ im geöffneten Buch"
     },
     "delete": {
-      "title": "Verbindung entfernen",
-      "description": "Entfernt {{label}} und die damit importierten Transaktionen. Gib zur Bestätigung {{challenge}} und den genauen Namen der Verbindung ein.",
-      "challengePassphrase": "die Datenbank-Passphrase",
-      "challengePlaintext": "die Klartext-Bestätigung für lokales Löschen",
-      "passphrase": "Passphrase",
-      "plaintextChallenge": "Bestätigung für Löschung im Klartextmodus",
-      "connectionLabel": "Verbindungslabel",
+      "title": "Quelle löschen?",
+      "description": "„{{label}}“ und die darüber importierten Transaktionen werden dauerhaft aus diesem Buch gelöscht. Das lässt sich nicht rückgängig machen.",
       "removing": "Wird entfernt…",
-      "errorConfirmLabel": "Tippe {{label}}, um das Entfernen zu bestätigen.",
-      "errorPlaintextAck": "Tippe {{ack}}, um die lokale Löschung zu bestätigen.",
       "removedTitle": "Verbindung entfernt",
       "removedBody": "{{label}} und die lokalen Transaktionen wurden entfernt.",
-      "couldNotRemove": "Verbindung konnte nicht entfernt werden."
+      "couldNotRemove": "Verbindung konnte nicht entfernt werden.",
+      "submit": "Quelle löschen",
+      "changed": "Die Quelle oder das Buch hat sich geändert. Prüfe die Auswahl erneut."
     },
     "auth": {
       "enterPassphrase": "Gib die Datenbank-Passphrase ein."
@@ -2654,11 +2642,6 @@
       "untrackTitle": "Wieder nur Bitcoin erfassen?",
       "untrackBody": "Spätere Syncs und Importe überspringen andere Kryptowährungen wieder. Bereits importierte Einträge bleiben im Buch; schließe sie auf der Seite Transaktionen aus, wenn du sie nicht in deinen Berichten haben willst.",
       "untrackButton": "Nur Bitcoin erfassen",
-      "passphrase": "Datenbank-Passphrase",
-      "ack": "Tippe {{ack}}, um die Änderung zu bestätigen",
-      "errorPassphrase": "Gib die Datenbank-Passphrase ein.",
-      "errorAck": "Tippe {{ack}}, um die Änderung zu bestätigen.",
-      "errorDenied": "Die Passphrase wurde nicht akzeptiert.",
       "cancel": "Abbrechen"
     }
   },

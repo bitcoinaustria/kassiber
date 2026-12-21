@@ -323,8 +323,6 @@
       "rowTitle": "Archived",
       "rowBody": "Once it has synced, Refresh all and background refresh skip this wallet; a full rescan of all wallets still includes it. You can still refresh it by hand.",
       "restore": "Restore",
-      "restoreTitle": "Restore {{label}}?",
-      "restoreBody": "Refresh all and background refresh include it again.",
       "holdsTitle": "Archived, but it still holds {{amount}}",
       "holdsBody": "If you still use this wallet, restore it so it stays in sync."
     },
@@ -552,9 +550,6 @@
     "deprecatedBadge": "Archived",
     "edit": {
       "title": "Edit connection",
-      "descriptionEncrypted": "Confirm this change with the local database passphrase.",
-      "descriptionPlaintext": "These books are not encrypted, so type CHANGE LOCAL DATA below to confirm this change.",
-      "descriptionName": "A new name is saved as it is. Other changes ask you to confirm them.",
       "label": "Label",
       "syncBackend": "Sync backend",
       "keepCurrentBackend": "Keep current backend",
@@ -591,33 +586,26 @@
       "keepProvenanceRoute": "Keep route",
       "clearProvenance": "Clear BTCPay provenance routes",
       "clearProvenanceHelper": "Removes all {{count}} saved routes. Balances still come from the wallet itself. Add routes again from Add wallet.",
-      "passphrase": "Passphrase",
-      "plaintextChallenge": "Type CHANGE LOCAL DATA to confirm",
       "saving": "Saving…",
       "errorEnterLabel": "Enter a connection label.",
       "errorChangeNothing": "Change the label or update at least one field.",
       "errorGapPositive": "Gap limit must be a positive integer.",
       "errorGapMax": "Gap limit must be {{max}} or lower.",
-      "errorPlaintextAck": "Type {{ack}} to confirm the change.",
       "renamed": "{{from}} was renamed to {{to}}.",
       "updated": "{{label}} was updated.",
       "changedTitle": "Connection changed",
-      "couldNotChange": "Could not change connection."
+      "couldNotChange": "Could not change connection.",
+      "description": "Source “{{label}}” in the open book"
     },
     "delete": {
-      "title": "Remove connection",
-      "description": "Removes {{label}} and the transactions it imported. Type {{challenge}} and the connection's exact name to confirm.",
-      "challengePassphrase": "the database passphrase",
-      "challengePlaintext": "the plaintext local-delete challenge",
-      "passphrase": "Passphrase",
-      "plaintextChallenge": "Plaintext delete challenge",
-      "connectionLabel": "Connection label",
+      "title": "Delete source?",
+      "description": "“{{label}}” and the transactions it imported will be permanently deleted from this book. This cannot be undone.",
       "removing": "Removing…",
-      "errorConfirmLabel": "Type {{label}} to confirm removal.",
-      "errorPlaintextAck": "Type {{ack}} to confirm local deletion.",
       "removedTitle": "Connection removed",
       "removedBody": "{{label}} and its local transactions were removed.",
-      "couldNotRemove": "Could not remove connection."
+      "couldNotRemove": "Could not remove connection.",
+      "submit": "Delete source",
+      "changed": "The source or book has changed. Check your selection again."
     },
     "auth": {
       "enterPassphrase": "Enter the database passphrase."
@@ -2654,11 +2642,6 @@
       "untrackTitle": "Track Bitcoin only again?",
       "untrackBody": "Later syncs and imports skip other crypto assets again. Entries already imported stay in the book; exclude them on the Transactions page if you don't want them in your reports.",
       "untrackButton": "Track Bitcoin only",
-      "passphrase": "Database passphrase",
-      "ack": "Type {{ack}} to confirm the change",
-      "errorPassphrase": "Enter the database passphrase.",
-      "errorAck": "Type {{ack}} to confirm the change.",
-      "errorDenied": "The passphrase was not accepted.",
       "cancel": "Cancel"
     }
   },

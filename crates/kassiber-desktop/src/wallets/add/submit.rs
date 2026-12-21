@@ -2113,6 +2113,10 @@ fn on_job(app: &mut App, r: &Reply) {
             }
         },
         Stage::Create => {
+            // File creation starts with a label. Bind subsequent scope edits and replays to the returned ID.
+            if let (Some(replay), Some(id)) = (job.replay.as_mut(), d["wallet"]["id"].as_str()) {
+                replay.wallet = id.to_owned();
+            }
             let rpc = meta(job.source_id).source_format == Some("wasabi_bundle")
                 && job.form.wasabi_mode == "rpc";
             if rpc {

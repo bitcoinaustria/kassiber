@@ -1131,23 +1131,25 @@ names to remove. `wallet_material`
 overwrites the receive/change descriptors when present so users can paste a
 fresh export to fix a typo. `ui.wallets.delete` accepts
 `{"wallet":"...","confirm":"DELETE","confirm_wallet":"...","cascade":true|false}`.
-Both kinds are sensitive local-state changes: encrypted databases require
-`args.auth_response.passphrase_secret`, verified with the same throwaway
-SQLCipher round-trip used by reveal requests; plaintext databases require an
-explicit acknowledgement (`CHANGE LOCAL DATA` for updates, `DELETE LOCAL DATA`
-for deletes). An update that only renames the wallet (`label` alone) needs
-neither: a name opens no connection and changes no accounting. Any config
-change or `clear` beside it still asks, and the desktop's Edit dialog shows the
-passphrase or acknowledgement field only then. `{"wallet":"...","deprecated":true|false}` archives or restores the
-wallet. It is authenticated like every other update: besides taking the wallet
-out of Refresh all and background refresh once it has synced (a wallet that never
-synced, and a forced-full sync of all wallets, still include it; see
-[backends](backends.md)), `deprecated` decides custody's owner when two wallets
-claim the same coins (the non-archived one wins), so it is an accounting input.
-The desktop's Archive dialog is the plaintext acknowledgement on a plaintext book
-and asks for the passphrase on an encrypted one. Asking for the state the wallet
-is already in writes nothing (journal inputs stay as they are), so a repeated or
-retried request has no effect.
+The desktop uses the unlocked session for these operations. It sends
+`expected_scope` (the open workspace and profile IDs) and `expected_wallet_id`.
+The latter must equal both `wallet` and the resolved source ID. Deletion also
+requires `confirm` and the exact current label in `confirm_wallet`. The desktop
+sends these after a single confirmation that names the source and describes
+the cascade. These checks guard against acting on the wrong source. They
+are not independent authentication.
+
+For compatibility, requests without `expected_wallet_id` still require
+`args.auth_response.passphrase_secret` on encrypted databases or a plaintext
+acknowledgement (`CHANGE LOCAL DATA` or `DELETE LOCAL DATA`), except for
+label-only updates. Wallet export authorization is unchanged.
+
+`{"wallet":"...","deprecated":true|false}` archives or restores the
+wallet. Once the wallet has synced, archiving removes it from Refresh all
+and background refresh. A forced full sync still includes it (see
+[backends](backends.md)). When two wallets claim the same coins, the
+non-archived one wins, so `deprecated` is an accounting input. Requesting
+the current state again leaves the journal inputs unchanged.
 
 For a store-wide archive or restore the desktop sends each wallet ID with
 `expected_exclusive_store: {"backend":"…","store_id":"…"}`. This condition

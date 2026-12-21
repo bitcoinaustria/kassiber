@@ -188,6 +188,32 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn deletion_confirms_the_reviewed_source_once_and_rejects_a_stale_book() {
+        for stale in [true, false] {
+            let mut a = test_wallet();
+            a.encrypted = true;
+            super::super::actions::open_delete(&mut a);
+            assert!(a.sent.is_empty());
+            if stale {
+                a.reads.get_mut("ui.profiles.snapshot").unwrap().data["activeProfileId"] =
+                    json!("another");
+            }
+            super::super::actions::submit_delete(&mut a);
+            if stale {
+                assert!(a.sent.is_empty());
+                assert!(a.wallets.detail.delete.is_none());
+                continue;
+            }
+            super::super::actions::submit_delete(&mut a);
+            assert_eq!(a.sent.len(), 1);
+            let args = &a.sent[0].1;
+            assert_eq!(args["expected_wallet_id"], "w");
+            assert_eq!(args["confirm_wallet"], "Test");
+            assert_eq!(args["expected_scope"], a.expected_scope());
+            assert!(args.get("auth_response").is_none());
+        }
+    }
+    #[test]
     fn sync_only_starts_on_selection_and_targets_the_current_wallet_once() {
         let mut a = test_wallet();
         let mut tx = Tx::default();
@@ -350,7 +376,6 @@ mod tests {
                 super::super::actions::open_edit(&mut a);
                 let edit = a.wallets.detail.edit.as_mut().unwrap();
                 edit.backend = "next".into();
-                edit.ack.text = super::super::CHANGE_ACK.into();
                 super::super::actions::submit_edit(&mut a);
                 assert_eq!(a.sent.last().unwrap().0, "ui.wallets.update");
                 assert_eq!(a.sent.last().unwrap().1["backend"], "next");
