@@ -25,6 +25,8 @@
       "skipped": "{{count}} skipped"
     },
     "coveredTogether": "Covered by files {{indices}} together.",
+    "exportGroup": "Import files {{indices}} together. Overlapping entries count only once.",
+    "linkedFiles": "Linked selection {{indices}}",
     "useTogether": "Use files {{indices}} together.",
     "sourceConflict": "Different sources",
     "referenceConflict": "Different transaction IDs",

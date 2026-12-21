@@ -19,9 +19,9 @@ wallet or transaction. **Clear preview** returns to the manual source catalog.
    in-memory copy of the active book. Check the existing or proposed wallet,
    asset scope and counts of new, updated and skipped transactions for each
    file. Check whether a new wallet will save the file path for sync.
-   A provider can refresh existing metadata or prices, even if a value stays
-   the same.
-3. Deselect any unwanted files. **Select all** covers every page. The import
+   A provider can refresh existing metadata or prices.
+3. Deselect any unwanted files. Linked files are selected together because
+   each file's counts depend on the earlier files. **Select all** covers every page. The import
    button confirms the selected files together. If the proposed destinations
    are wrong, go back and use the individual source setup instead.
 
@@ -32,7 +32,8 @@ folder copy in either order. Among directly selected copies, the first wins.
 The preview keeps each file's original number. The plan binds the chosen
 copy's number, path, selection method and exact bytes. A later sync reads
 the current contents of that path. Workbooks are always one-time imports.
-Existing wallets keep their sync settings.
+Linked files are one-time imports too, since no single path represents
+the whole history. Existing wallets keep their sync settings.
 
 Kassiber rechecks the files and book at confirmation. It writes the selected
 wallets, transactions and import runs in one transaction. A stale plan, failed
@@ -64,6 +65,8 @@ for future sync. Changing a folder argument to a file requires a new plan,
 even if both selections yield the same export.
 The indices in `data.review` require individual review. Use the exact
 `data.token` from the plan and repeat `--select` for each approved file.
+Select all or none of the indices in each `export_group`. To import just
+one version, plan again with only that file.
 For example, after reviewing files 2 and 4 and setting `TOKEN` locally, run
 
 ```sh
@@ -101,19 +104,30 @@ Blockpit. A Bitvavo buy and a swap that share a reference and an inbound BTC
 leg require review if their times differ. Fees remain separate. The overlap
 check rejects BTC and LBTC amounts and fees that still have sub-millisatoshi
 precision after parsing. It cannot detect rounding that already happened in
-a provider reader. Repeated movements at the same time require review. The
+a provider reader. Repeated movements at the same time across different
+readers require review. The
 `overlaps` summaries count possible matches and conflicts for each file pair
 and list the reasons for differences.
 
-If one larger export covers every entry in an overlap group, the preview can
+For versions from the same reader, Kassiber compares complete normalized
+records including their frequency. When no single version covers the
+history, matching records at shared times can link files in an `export_group`.
+The plan simulates them in file order in one wallet. Two payments without
+IDs in one Ledger Live export stay separate even if an earlier export
+contained only one. Conflicting records go to individual review. This
+includes a purchase in a tax export that disappears on one date and
+appears on another with otherwise identical details.
+
+If one export covers every entry in an overlap group, the preview can
 suggest that file in `suggested_source`. It can also suggest complementary
 whole files in `suggested_sources` when they cover every entry without
-overlapping each other or splitting simultaneous legs. A tie, conflict or
+overlapping each other or splitting simultaneous legs. A tie between readers, conflict or
 incomplete comparison prevents a recommendation. Suggestions never merge
 rows or decide ownership, custody, basis or tax treatment.
 
 A destination can match an existing compatible wallet by an active import
-of the same bytes or by provider transaction IDs with matching details.
+of the same bytes, by complete matching records from the same reader, or
+by provider transaction IDs with matching details.
 A name, amount or tax export's exchange label alone cannot pick a wallet.
 The plan holds back uncertain destinations, corrections, competing exports,
 possible overlap with another wallet and known provider references repeated
@@ -134,7 +148,8 @@ fee and precision checks. It can plan whole exports for the following sources.
   exports. Workbooks need one visible table starting at A1 without hidden
   rows or columns, formulas, merged cells, comments or links. Stored values
   determine amounts. An exact replay can match the wallet from an active
-  import even if you renamed the workbook. If the workbook has changed and
+  import even if you renamed the workbook. A newer export can match by
+  unchanged records. If the workbook has changed and
   no eligible match identifies the existing wallet, Smart Import leaves it
   for individual review. Use the individual source setup to select the
   intended wallet and a supported export.

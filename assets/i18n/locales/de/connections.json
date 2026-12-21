@@ -25,6 +25,8 @@
       "skipped": "{{count}} übersprungen"
     },
     "coveredTogether": "Schon durch Dateien {{indices}} abgedeckt.",
+    "exportGroup": "Dateien {{indices}} gemeinsam importieren. Überschneidungen zählen nur einmal.",
+    "linkedFiles": "Gemeinsame Auswahl {{indices}}",
     "useTogether": "Gemeinsam verwenden · Dateien {{indices}}",
     "sourceConflict": "Andere Quelle",
     "referenceConflict": "Abweichende Transaktions-IDs",

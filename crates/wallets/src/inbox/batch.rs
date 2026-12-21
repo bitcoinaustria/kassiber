@@ -20,8 +20,7 @@ fn stale() -> AppError {
 }
 
 struct Job {
-    index: usize,
-    source: SelectedFile,
+    exports: BTreeMap<usize, SelectedFile>,
     profile: String,
     label: String,
     existing: Option<String>,
@@ -49,11 +48,11 @@ impl Job {
     fn new(
         conn: &Connection,
         profile: &str,
-        index: usize,
-        file: SelectedFile,
+        exports: BTreeMap<usize, SelectedFile>,
         existing: Option<String>,
         number: bool,
     ) -> Result<Option<Self>, AppError> {
+        let (&index, file) = exports.first_key_value().ok_or_else(stale)?;
         let format = file.format;
         let (name, kind) = provider(format)?;
         let label = if let Some(id) = &existing {
@@ -93,8 +92,7 @@ impl Job {
             }
         };
         Ok(Some(Self {
-            index,
-            source: file,
+            exports,
             profile: profile.to_owned(),
             label,
             existing,
@@ -102,17 +100,14 @@ impl Job {
         }))
     }
 
-    fn run_export(
-        &self,
-        conn: &WriteLock<'_>,
-        workspace: &str,
-    ) -> Result<(Value, Value), AppError> {
-        let src = &self.source;
+    fn run(&self, conn: &WriteLock<'_>, workspace: &str) -> Result<Vec<(Value, Value)>, AppError> {
+        let src = self.exports.first_key_value().ok_or_else(stale)?.1;
         let path = src.path.to_str().ok_or_else(stale)?;
         // A folder grants access for this import only. Repeat sync reads a
         // directly selected delimited file and cannot replay a workbook.
-        let save_sync_path =
-            self.existing.is_none() && super::repeatable(src.directly_selected, &src.bytes);
+        let save_sync_path = self.existing.is_none()
+            && self.exports.len() == 1
+            && super::repeatable(src.directly_selected, &src.bytes);
         let wallet = match &self.existing {
             Some(id) => id.clone(),
             None => {
@@ -121,7 +116,7 @@ impl Job {
                 } else {
                     json!({})
                 };
-                if src.crypto {
+                if self.exports.values().any(|file| file.crypto) {
                     config["asset_scope"] = json!("crypto");
                 }
                 let created = crate::execute(
@@ -141,9 +136,33 @@ impl Job {
                 id.as_str().ok_or_else(stale)?.to_owned()
             }
         };
+        let indices: Vec<_> = self.exports.keys().copied().collect();
+        let mut effects = Vec::new();
+        for (&index, src) in &self.exports {
+            let (mut item, batch) = self.run_export(conn, &wallet, index, src, save_sync_path)?;
+            if indices.len() > 1 {
+                item["export_group"] = json!(indices);
+            }
+            effects.push((item, batch));
+        }
+        Ok(effects)
+    }
+
+    fn run_export(
+        &self,
+        conn: &WriteLock<'_>,
+        wallet: &str,
+        index: usize,
+        src: &SelectedFile,
+        save_sync_path: bool,
+    ) -> Result<(Value, Value), AppError> {
+        let path = src.path.to_str().ok_or_else(stale)?;
+        if src.shifted_purchase(conn, wallet)? {
+            return Err(stale());
+        }
         let request = import::Request {
             profile_id: self.profile.clone(),
-            wallet: wallet.clone(),
+            wallet: wallet.to_owned(),
             file: path.to_owned(),
             format: src.format,
             mode: None,
@@ -189,9 +208,9 @@ impl Job {
             .and_then(|n| n.checked_sub(updated))
             .ok_or_else(stale)?;
         let item = json!({
-            "index": self.index, "format": src.format.name(), "label": self.label,
+            "index": index, "format": src.format.name(), "label": self.label,
             "save_sync_path": save_sync_path,
-            "new_wallet": self.existing.is_none(), "crypto": Scope::of_wallet(conn, &wallet)? == Scope::Crypto,
+            "new_wallet": self.existing.is_none(), "crypto": Scope::of_wallet(conn, wallet)? == Scope::Crypto,
             "imported": field("imported").as_u64().ok_or_else(stale)?,
             "updated": updated, "skipped": skipped
         });
@@ -201,7 +220,7 @@ impl Job {
             .query_row(
                 "SELECT id FROM import_batches WHERE profile_id=?1
             AND wallet_id=?2 ORDER BY import_sequence DESC LIMIT 1",
-                (&self.profile, &wallet),
+                (&self.profile, wallet),
                 |row| row.get::<_, String>(0),
             )
             .map_err(database_error)?;
@@ -249,6 +268,7 @@ fn revision(conn: &Connection, profile: &str) -> Result<(String, String), AppErr
 
 fn recommended(row: &Value, index: usize) -> bool {
     row.get("overlaps").is_none()
+        || row["export_group"].is_array()
         || row["suggested_source"] == index
         || row["suggested_sources"]
             .as_array()
@@ -302,6 +322,7 @@ pub fn execute(
     }
     let (workspace, version) = revision(&copy, profile)?;
     let mut targets = BTreeMap::new();
+    let mut conflicts = BTreeSet::new();
     let mut origins = vec![];
     let mut formats = BTreeMap::new();
     let mut ready = scan.batch.take().ok_or_else(stale)?;
@@ -338,49 +359,77 @@ pub fn execute(
         if !recommended(row, index) {
             continue;
         }
-        if let Some(id) = file.suggested_wallet(&copy, profile, digest)? {
-            targets.insert(index, id);
+        use super::target::Destination;
+        match file.destination(&copy, profile, digest)? {
+            Destination::Matched(id) => {
+                targets.insert(index, id);
+            }
+            Destination::Review => {
+                conflicts.insert(index);
+            }
+            Destination::New => {}
         }
         *formats.entry(file.format.name()).or_insert(0usize) += 1;
     }
-    let conflicts = scan.overlap.book_conflicts(&copy, profile, &targets)?;
+    let mut requested: BTreeSet<_> = ready.keys().copied().collect();
+    conflicts.extend(scan.overlap.book_conflicts(&copy, profile, &targets)?);
     let mut review = Vec::new();
     let mut jobs = Vec::new();
     let mut items = Vec::new();
-    for (index, file) in ready {
-        if !recommended(&scan.files[index - 1], index) || conflicts.contains(&index) {
+    while let Some(index) = requested.pop_first() {
+        let row = &scan.files[index - 1];
+        // The group comes only from the rechecked scan. A caller cannot add
+        // another path by selecting an index outside its bound files.
+        let group = match row.get("export_group") {
+            Some(indices) => {
+                serde_json::from_value::<Vec<usize>>(indices.clone()).map_err(|_| stale())?
+            }
+            None => vec![index],
+        };
+        if !recommended(row, index)
+            || group.first() != Some(&index)
+            || group.iter().any(|i| conflicts.contains(i))
+            || group.iter().skip(1).any(|i| !requested.contains(i))
+        {
             review.push(index);
             continue;
         }
-        let number = formats[file.format.name()] > 1;
-        let Some(job) = Job::new(
-            &copy,
-            profile,
-            index,
-            file,
-            targets.get(&index).cloned(),
-            number,
-        )?
-        else {
-            review.push(index);
+        let mut files = BTreeMap::new();
+        for &i in &group {
+            requested.remove(&i);
+            files.insert(i, ready.remove(&i).ok_or_else(stale)?);
+        }
+        let mut destinations: BTreeSet<_> = group
+            .iter()
+            .filter_map(|i| targets.get(i).cloned())
+            .collect();
+        if destinations.len() > 1 {
+            review.extend(group);
+            continue;
+        }
+        let number = formats[files[&index].format.name()] > group.len();
+        let Some(job) = Job::new(&copy, profile, files, destinations.pop_first(), number)? else {
+            review.extend(group);
             continue;
         };
-        // Isolate each proposal so deselecting a sibling cannot supply
-        // a prerequisite. Recheck effects after the other selected writes.
+        // Isolate independent destinations. A later version of one export
+        // is simulated against its predecessors, exactly as at confirmation.
         let trial = WriteLock::begin(&copy, "inbox_trial").map_err(database_error)?;
-        let outcome = job.run_export(&trial, &workspace);
+        let outcome = job.run(&trial, &workspace);
         trial.rollback().map_err(database_error)?;
         match outcome {
-            Ok((effect, _)) => {
-                items.push(effect);
-                jobs.push(job);
+            Ok(effects) => {
+                let from = items.len();
+                items.extend(effects.into_iter().map(|(effect, _)| effect));
+                jobs.push((job, from..items.len()));
             }
-            Err(_) => review.push(index),
+            Err(_) => review.extend(group),
         }
     }
+    review.sort_unstable();
     let token = import::sha256_hex(
         json!([
-            "inbox-plan-v2",
+            "inbox-plan-v3",
             version,
             origins,
             scan.files,
@@ -395,7 +444,16 @@ pub fn execute(
         return from_json(&json!({"files":scan.files,"token":token,"items":items,"review":review}))
             .map_err(|_| invalid());
     };
-    if args["token"] != token || !selected.iter().all(|i| jobs.iter().any(|j| j.index == *i)) {
+    // The effect of one version depends on its siblings. A changed subset
+    // needs a new plan, never the counts for a different selection.
+    let mut remaining = selected.clone();
+    for (job, _) in &jobs {
+        let picked = job.exports.keys().filter(|i| remaining.remove(i)).count();
+        if picked != 0 && picked != job.exports.len() {
+            return Err(stale());
+        }
+    }
+    if args["token"] != token || !remaining.is_empty() {
         return Err(stale());
     }
     drop(copy);
@@ -405,19 +463,24 @@ pub fn execute(
     }
     let mut receipt = Vec::new();
     let mut totals = [0u64; 3];
-    for (job, expected) in jobs.iter().zip(items) {
-        if !selected.contains(&job.index) {
+    for (job, range) in jobs {
+        if !job.exports.keys().any(|i| selected.contains(i)) {
             continue;
         }
-        let (mut effect, batch) = job.run_export(&lock, &workspace).map_err(|_| stale())?;
-        if expected != effect {
+        let effects = job.run(&lock, &workspace).map_err(|_| stale())?;
+        if effects.len() != range.len() {
             return Err(stale());
         }
-        for (total, key) in totals.iter_mut().zip(["imported", "updated", "skipped"]) {
-            *total += effect[key].as_u64().ok_or_else(stale)?;
+        for ((mut effect, batch), expected) in effects.into_iter().zip(&items[range]) {
+            if *expected != effect {
+                return Err(stale());
+            }
+            for (total, key) in totals.iter_mut().zip(["imported", "updated", "skipped"]) {
+                *total += effect[key].as_u64().ok_or_else(stale)?;
+            }
+            effect["batch_id"] = batch;
+            receipt.push(effect);
         }
-        effect["batch_id"] = batch;
-        receipt.push(effect);
     }
     let result = from_json(
         &json!({"items":receipt,"imported":totals[0],"updated":totals[1],"skipped":totals[2]}),

@@ -1,6 +1,7 @@
 //! Comparison hints for separate validated exports. A timestamp is never an ID.
-//! Repeated movements in the same slot require review even when values agree.
-use super::super::{csv, dec, integer_or_zero, normalize, string, Decimal};
+//! Only complete receipts from the same reader can reconcile repeated
+//! movements in one slot without individual review.
+use super::super::{csv, dec, integer_or_zero, normalize, repeat, string, Decimal, Format};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -59,6 +60,7 @@ fn native_reference(format: &str, kind: &str, direction: &str, external: String)
 
 struct Terms {
     source: String,
+    account: String,
     reference: String,
     kind: String,
     amount: i64,
@@ -89,7 +91,8 @@ impl Comparison {
         let mut conflict = false;
         for (different, reason) in [
             (
-                !a.source.is_empty() && !b.source.is_empty() && a.source != b.source,
+                (!a.source.is_empty() && !b.source.is_empty() && a.source != b.source)
+                    || (!a.account.is_empty() && !b.account.is_empty() && a.account != b.account),
                 "source",
             ),
             (
@@ -115,10 +118,14 @@ impl Comparison {
     }
 }
 
-pub(super) struct Observations(Vec<(Slot, Terms)>);
+type Occurrences = BTreeMap<repeat::Proof, usize>;
+type Evidence = BTreeMap<String, Occurrences>;
+
+pub(super) struct Observations(Vec<(Slot, Terms)>, Evidence);
 
 #[derive(Default)]
 pub(super) struct Index {
+    versions: BTreeMap<usize, Evidence>,
     // None marks multiple records from that source. Never greedily pair them.
     slots: BTreeMap<Slot, BTreeMap<usize, Option<Terms>>>,
     // Preserve references even where multiple records share a slot.
@@ -137,43 +144,35 @@ impl Index {
         format: &str,
         rows: &[csv::Row],
         deadline: Instant,
+        mut checked: Option<&mut Vec<super::target::Checked>>,
     ) -> Option<(Value, Observations)> {
+        let reader = Format::from_source_format(format)?;
         let mut observations = Vec::new();
+        let mut evidence = BTreeMap::<String, Occurrences>::new();
         for row in rows {
             if self.limited(deadline) {
                 return None;
             }
             self.rows += 1;
             let record = normalize(row).ok()?;
-            if record.deferred.is_some() || !record.binding_errors.is_empty() {
+            if !repeat::precise(&record) {
                 return None;
             }
-            // Check BTC and LBTC exactness only at the precision the reader
-            // retained. Earlier rounding cannot be detected here.
-            let fields = record.fields;
-            let asset = string(&fields, "asset");
-            if super::assets::class(&asset) == super::assets::Class::Bitcoin {
-                for (field, quantity) in [("amount", &record.amount), ("fee", &record.fee)] {
-                    if super::assets::exact_units(&asset, field, quantity).ok()?
-                        != integer_or_zero(fields.get(field))
-                    {
-                        return None;
-                    }
-                }
-            }
+            let fields = &record.fields;
+            let asset = string(fields, "asset");
             let slot = (
-                string(&fields, "occurred_at"),
+                string(fields, "occurred_at"),
                 asset,
-                string(&fields, "direction"),
+                string(fields, "direction"),
             );
-            let fiat = string(&fields, "fiat_value_exact");
+            let fiat = string(fields, "fiat_value_exact");
             let value = if fiat.is_empty() {
                 None
             } else {
                 Some(dec(&fiat).ok()?)
             };
             let source = match format {
-                "cointracking_csv" | "blockpit_csv" => match string(&fields, "counterparty")
+                "cointracking_csv" | "blockpit_csv" => match string(fields, "counterparty")
                     .trim()
                     .to_lowercase()
                     .as_str()
@@ -185,25 +184,37 @@ impl Index {
                 "binance_history_csv" => "binance".into(),
                 _ => format.trim_end_matches("_csv").into(),
             };
-            let kind = string(&fields, "kind");
+            let kind = string(fields, "kind");
             let reference = match format {
                 "cointracking_csv" | "blockpit_csv" => row.data["pricing_external_ref"]
                     .as_str()
                     .unwrap_or_default()
                     .trim()
                     .to_owned(),
-                _ => native_reference(format, &kind, &slot.2, string(&fields, "external_id")),
+                _ => native_reference(format, &kind, &slot.2, string(fields, "external_id")),
             };
             let terms = Terms {
                 source,
+                account: repeat::account(reader, fields),
                 reference,
                 kind,
                 amount: integer_or_zero(fields.get("amount")),
                 fee: integer_or_zero(fields.get("fee")),
                 inclusive: integer_or_zero(fields.get("amount_includes_fee")) != 0,
-                currency: string(&fields, "fiat_currency"),
+                currency: string(fields, "fiat_currency"),
                 value,
             };
+            let proof = repeat::proof(reader, fields);
+            if let Some(key) = proof {
+                *evidence
+                    .entry(slot.0.clone())
+                    .or_default()
+                    .entry(key)
+                    .or_default() += 1;
+            }
+            if let Some(selected) = &mut checked {
+                selected.push(super::target::Checked { record, proof });
+            }
             observations.push((slot, terms));
         }
         // Dates are normalized in UTC. Count distinct assets without echoing
@@ -219,11 +230,18 @@ impl Index {
             .collect::<BTreeSet<_>>()
             .len();
         let coverage = json!({"first_date": first, "last_date": last, "asset_count": assets});
-        Some((coverage, Observations(observations)))
+        Some((coverage, Observations(observations, evidence)))
     }
 
-    pub(super) fn include(&mut self, file: usize, Observations(observations): Observations) {
+    pub(super) fn include(
+        &mut self,
+        file: usize,
+        Observations(observations, evidence): Observations,
+    ) {
         self.sizes.insert(file, observations.len());
+        if evidence.values().flat_map(|at| at.values()).sum::<usize>() == observations.len() {
+            self.versions.insert(file, evidence);
+        }
         for (slot, terms) in observations {
             if !terms.source.is_empty() && !terms.reference.is_empty() {
                 let key = Reference {
@@ -346,12 +364,68 @@ impl Index {
         true
     }
 
+    // For different versions of the same provider export, compare full rows,
+    // never just amounts. At each shared instant all legs have to agree.
+    // Repeated identical rows keep the largest count in any one file. A
+    // different fee, counterparty, provider ID or partial swap breaks the group.
+    fn versions(&self, group: &[usize], files: &mut [Value]) -> bool {
+        let format = &files[group[0] - 1]["format"];
+        let mut union: BTreeMap<&str, Occurrences> = BTreeMap::new();
+        for &i in group {
+            if files[i - 1]["format"] != *format {
+                return false;
+            }
+            let Some(entries) = self.versions.get(&i) else {
+                return false;
+            };
+            for (at, rows) in entries {
+                let largest = union.entry(at).or_default();
+                for (&key, &n) in rows {
+                    let prior = largest.entry(key).or_default();
+                    *prior = n.max(*prior);
+                }
+            }
+        }
+        let count = union.values().flat_map(|rows| rows.values()).sum::<usize>();
+        if let Some(&covers) = group.iter().filter(|i| self.sizes[i] == count).min() {
+            for &i in group {
+                files[i - 1]["suggested_source"] = json!(covers);
+            }
+        } else {
+            // Without a complete superset, require every shared instant to
+            // have the same records. Only their multiplicity may vary and
+            // some file must actually show the full set at that instant.
+            let mut covered = BTreeSet::new();
+            for &i in group {
+                for (at, rows) in &self.versions[&i] {
+                    let all = &union[at.as_str()];
+                    if !rows.keys().eq(all.keys()) {
+                        return false;
+                    }
+                    if rows == all {
+                        covered.insert(at);
+                    }
+                }
+            }
+            if covered.len() != union.len() {
+                return false;
+            }
+            // The folder plan must simulate all versions together, in this
+            // order, to show disjoint counts and one shared destination.
+            for &i in group {
+                files[i - 1]["export_group"] = json!(group);
+            }
+        }
+        true
+    }
+
     // Prefer a strict superset. Otherwise recommend whole files only when
     // unique observations force a disjoint cover. Count normalized legs.
     // This is a preview hint, never permission to discard or merge records.
     fn suggest(&self, pairs: &BTreeMap<(usize, usize), Comparison>, files: &mut [Value]) {
         let mut neighbors = BTreeMap::<usize, Vec<usize>>::new();
-        let mut ambiguous = self.shifted_references();
+        let shifted = self.shifted_references();
+        let mut ambiguous = BTreeSet::new();
         for (&(a, b), pair) in pairs {
             neighbors.entry(a).or_default().push(b);
             neighbors.entry(b).or_default().push(a);
@@ -383,19 +457,30 @@ impl Index {
                     pending.extend(&neighbors[&file]);
                 }
             }
+            group.sort_unstable();
+            if group.iter().any(|i| shifted.contains(i)) || self.versions(&group, files) {
+                continue;
+            }
             if group.iter().any(|i| ambiguous.contains(i)) {
                 continue;
             }
             let Some(&best) = group.iter().max_by_key(|i| self.sizes[i]) else {
                 continue;
             };
-            if group.iter().all(|&i| {
-                i == best
-                    || (self.sizes[&i] < self.sizes[&best]
-                        && pairs
-                            .get(&(i.min(best), i.max(best)))
-                            .is_some_and(|p| p.matches == self.sizes[&i]))
-            }) {
+            // A failed full-record comparison of one reader must not
+            // become a covering-file suggestion on weaker evidence.
+            let mixed_readers = group
+                .iter()
+                .any(|&i| files[i - 1]["format"] != files[best - 1]["format"]);
+            if mixed_readers
+                && group.iter().all(|&i| {
+                    i == best
+                        || (self.sizes[&i] < self.sizes[&best]
+                            && pairs
+                                .get(&(i.min(best), i.max(best)))
+                                .is_some_and(|p| p.matches == self.sizes[&i]))
+                })
+            {
                 for i in group {
                     files[i - 1]["suggested_source"] = json!(best);
                 }
