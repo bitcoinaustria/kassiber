@@ -106,6 +106,11 @@ pub fn synthetic_csv_identity(external_id: &str, raw_json: &str) -> Option<(Stri
         "binance-supplemental:",
         "binance:",
     ];
+    // Account Statement IDs cannot be legacy numbered dividend IDs.
+    // Avoid parsing every history row again as a supplemental export.
+    if external_id.starts_with("binance:csv:") {
+        return None;
+    }
     let old_prefix = *PREFIXES.iter().find(|p| external_id.starts_with(**p))?;
     let Ok(Json::Object(raw)) = serde_json::from_str::<Json>(raw_json) else {
         return None;

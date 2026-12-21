@@ -156,6 +156,12 @@ impl HttpRequest {
         Ok(self)
     }
 
+    /// The actual destination, including any per-attempt query signature.
+    /// For credential withholding only. Never log this value.
+    pub fn url(&self) -> &str {
+        self.url.as_str()
+    }
+
     /// The headers set so far, so a caller can withhold the credentials
     /// they carry from whatever the server answers.
     pub fn headers(&self) -> &[(String, String)] {
@@ -171,6 +177,13 @@ impl HttpRequest {
     /// protocol's headers (including Sec-WebSocket-Accept) before using the stream.
     pub fn allow_upgrade(mut self) -> Self {
         self.upgrade = true;
+        self
+    }
+
+    /// Keep connection reuse for GETs, but return disconnects to the caller
+    /// so a signed request is rebuilt before the next attempt.
+    pub fn without_replay(mut self) -> Self {
+        self.safe_to_replay = false;
         self
     }
 
@@ -206,8 +219,8 @@ impl HttpRequest {
         response
     }
 
-    /// Like [`HttpRequest::send`], reusing an idle HTTP/1.1 keep-alive
-    /// connection for replay-safe requests matching this exact `Route::request`.
+    /// Like [`HttpRequest::send`], reusing an idle HTTP/1.1 connection for
+    /// GETs and replay-safe requests matching this exact `Route::request`.
     pub fn send_pooled(
         self,
         route: Route,
@@ -227,10 +240,10 @@ impl HttpRequest {
         check: &dyn Fn() -> Result<(), Error>,
     ) -> Result<HttpResponse, Error> {
         let cancel = self.cancel.clone();
-        // A non-replayable request always opens a fresh socket. Retaining
-        // those sockets after wallet creation/import can exhaust Core's
-        // connection limit before the next request can run.
-        let use_pool = self.safe_to_replay && !self.upgrade;
+        // Signed GETs can reuse an open connection, but only their caller
+        // can reissue them. A non-replayable POST still opens a fresh socket
+        // so wallet creation/import cannot exhaust Core's connection limit.
+        let use_pool = (self.safe_to_replay || self.method == "GET") && !self.upgrade;
         #[cfg(feature = "test-observer")]
         let use_pool = use_pool && !crate::tape::is_taped();
         let active_pool = use_pool.then_some(pool);
@@ -316,7 +329,7 @@ impl HttpRequest {
                 .map(remaining)
                 .transpose()?
                 .map_or(options.timeout, |budget| budget.min(options.timeout));
-            let mut try_pooled = pool.is_some() && self.safe_to_replay;
+            let mut try_pooled = pool.is_some();
             let (status, location, response, reusable) = loop {
                 if let Err(error) = check() {
                     wire.fill(0);
@@ -346,6 +359,7 @@ impl HttpRequest {
                         if pooled
                             .rebind_pooled(rebound, timeout, options.deadline)
                             .is_ok()
+                            && (self.safe_to_replay || idle_socket_open(&mut pooled))
                         {
                             reused = true;
                             pooled
@@ -400,9 +414,7 @@ impl HttpRequest {
                         wire.fill(0);
                         break done;
                     }
-                    Err(error)
-                        if reused && self.safe_to_replay && is_stale_pooled_error(&error) =>
-                    {
+                    Err(error) if reused && self.safe_to_replay && error.is_disconnect() => {
                         continue;
                     }
                     Err(error) => {
@@ -1173,6 +1185,28 @@ fn read_line_eof(
 
 type Headers = Vec<(String, String)>;
 
+/// Only after rebinding a checked-out connection to the authorized route.
+/// A peer may time out keep-alive during a rate-limit pause. Check for an
+/// already delivered FIN before writing a signed GET. No probe is sent,
+/// and a disconnect during the actual request still goes to the signer.
+fn idle_socket_open(connection: &mut Connection) -> bool {
+    let stream = &connection.transport().stream;
+    #[cfg(feature = "test-observer")]
+    let crate::tape::Stream::Tcp(stream) = stream
+    else {
+        return false;
+    };
+    if stream.set_nonblocking(true).is_err() {
+        return false;
+    }
+    // A quiet socket would block. Discard EOF, errors and unsolicited
+    // input (which can include a TLS close alert) without consuming it.
+    let quiet = stream
+        .peek(&mut [0])
+        .is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock);
+    stream.set_nonblocking(false).is_ok() && quiet
+}
+
 fn is_stale_pooled_io(error: &io::Error) -> bool {
     matches!(
         error.kind(),
@@ -1183,11 +1217,11 @@ fn is_stale_pooled_io(error: &io::Error) -> bool {
     )
 }
 
-fn is_stale_pooled_error(error: &Error) -> bool {
-    match error {
-        Error::Io(io_err) => is_stale_pooled_io(io_err),
-        Error::HttpInvalid => false,
-        _ => false,
+impl Error {
+    /// A broken connection or prematurely ended framed body. The caller
+    /// decides whether the operation can safely be issued again.
+    pub fn is_disconnect(&self) -> bool {
+        matches!(self, Self::Io(error) if is_stale_pooled_io(error))
     }
 }
 
@@ -1923,6 +1957,69 @@ mod tests {
         assert_eq!(send("GET").unwrap().status, 200);
         assert!(matches!(send("POST"), Err(Error::HttpInvalid)));
         assert_eq!(send("GET").unwrap().status, 200);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn signed_get_skips_an_idle_peer_that_already_closed_before_sending() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let timeout = Duration::from_secs(3);
+        let server = std::thread::spawn(move || {
+            // The first connection stays up for two requests. The peer then
+            // times it out while the caller waits for its next rate-limit slot.
+            for pages in [1..=2, 3..=3] {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(timeout)).unwrap();
+                for page in pages {
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        let mut byte = [0];
+                        socket.read_exact(&mut byte).unwrap();
+                        head.push(byte[0]);
+                    }
+                    assert!(head.starts_with(format!("GET /{page} HTTP/1.1\r\n").as_bytes()));
+                    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n").unwrap();
+                }
+            }
+        });
+        let gate = crate::Gate::new(|| crate::Offline::Online, crate::Ledger::default());
+        let request = Request::new(
+            crate::Subsystem::Sync,
+            Endpoint::new("127.0.0.1", addr.port()).unwrap(),
+            TlsTrust::Plaintext,
+        );
+        let proof = crate::Consent::explicit_trigger(&request);
+        let pool = HttpPool::new();
+        let send = |page| {
+            let route = gate
+                .authorize(request.clone(), Some(proof.clone()))
+                .unwrap();
+            HttpRequest::new("GET", &format!("http://{addr}/{page}"))
+                .unwrap()
+                .without_replay()
+                .send_pooled(
+                    route,
+                    HttpOptions {
+                        timeout,
+                        ..Default::default()
+                    },
+                    &pool,
+                )
+                .unwrap()
+        };
+        assert_eq!(send(1).status, 200);
+        assert_eq!(send(2).status, 200);
+        {
+            // Wait for the FIN, without a timing assumption or consuming bytes.
+            let mut idle = pool.idle.lock().unwrap();
+            assert_eq!(idle.len(), 1);
+            let socket = crate::cancel_handle(&idle[0].connection.transport().stream)
+                .unwrap()
+                .unwrap();
+            assert_eq!(socket.peek(&mut [0]).unwrap(), 0);
+        }
+        assert_eq!(send(3).status, 200);
         server.join().unwrap();
     }
 

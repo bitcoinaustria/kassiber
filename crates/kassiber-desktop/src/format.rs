@@ -282,6 +282,19 @@ pub fn signed_msat_sats(msat: i128) -> String {
     }
 }
 
+/// Localize an exact decimal without grouping or parsing it as a float.
+pub fn decimal_input(s: &str) -> String {
+    decimal_input_in(s, crate::i18n::lang())
+}
+
+pub fn decimal_input_in(s: &str, lang: crate::i18n::Lang) -> String {
+    use crate::i18n::Lang;
+    match lang {
+        Lang::De | Lang::DeDe => s.replace('.', ","),
+        Lang::En | Lang::DeCh => s.to_owned(),
+    }
+}
+
 /// Plain count in the UI locale (`en`): `1,234`.
 pub fn count(n: usize) -> String {
     count_in(n, crate::i18n::lang())
@@ -699,6 +712,21 @@ mod tests {
         assert_eq!(count_in(1_234, crate::i18n::Lang::De), "1\u{a0}234");
         assert_eq!(count_in(1_234, crate::i18n::Lang::DeDe), "1.234");
         assert_eq!(count_in(1_234, crate::i18n::Lang::DeCh), "1’234");
+    }
+
+    #[test]
+    fn decimal_input_preserves_precision_and_trailing_zeros() {
+        use crate::i18n::Lang;
+        let exact = "123456789012345678.00000000010";
+        for lang in [Lang::De, Lang::DeDe] {
+            assert_eq!(
+                decimal_input_in(exact, lang),
+                "123456789012345678,00000000010"
+            );
+        }
+        for lang in [Lang::En, Lang::DeCh] {
+            assert_eq!(decimal_input_in(exact, lang), exact);
+        }
     }
 
     /// The stored placeholder time reads "Unconfirmed" (or "Unknown" when confirmed) in every

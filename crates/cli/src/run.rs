@@ -819,6 +819,8 @@ pub fn run(
                 store.local_service(&dotted, &crate::diagnostics::replay_arguments(&namespace, &passphrase))
             })
             .and_then(|payload| emit(&mut sink, format, &kind, payload)),
+        "wallets.inbox-preview" => kassiber_wallets::smart_import::preview(namespace.get("paths"))
+            .and_then(|payload| emit(&mut sink, format, &kind, payload)),
         "wallets.ledger-template" => crate::wallets::ledger_template(&namespace)
             .and_then(|payload| emit(&mut sink, format, &kind, payload)),
         // No book: the runtime layout is bootstrapped as in Python.

@@ -74,21 +74,50 @@ fn backend_detail(b: Option<&Value>) -> (String, ui::Val) {
     (format!("{name}{kind}{source}"), ui::Val::Name)
 }
 
-pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> Vec<El> {
-    let mut out = vec![
-        details(app, tk, c, width),
-        crate::wallets::checks::section(app, tk, c),
-    ];
+pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32, status: Option<El>) -> Vec<El> {
+    let split = super::overview::active(c) && width >= tk.r(60.);
+    let routes = super::actions::provenance_routes(app, c);
+    let mut connection = col()
+        .key("wd-connection-column")
+        .min_w(0.)
+        .gap(tk.section_gap())
+        .child(details(
+            app,
+            tk,
+            c,
+            if split {
+                width * 0.5 - tk.section_gap() * 0.5
+            } else {
+                width
+            },
+        ));
+    if !routes.is_empty() {
+        connection = connection.child(provenance(app, tk, &routes));
+    }
+    let checks = col()
+        .key("wd-checks-column")
+        .min_w(0.)
+        .gap(tk.section_gap())
+        .children(status)
+        .child(crate::wallets::checks::section(app, tk, c));
+    let mut out = if split {
+        vec![
+            row()
+                .w_full()
+                .items_start()
+                .gap(tk.section_gap())
+                .child(connection.w(0.).grow(1.))
+                .child(checks.w(0.).grow(1.)),
+        ]
+    } else {
+        vec![connection.w_full(), checks.w_full()]
+    };
     if let Some(p) = imports(app, tk) {
         out.push(p);
     }
     let wd = super::wallet_detail(app, c);
     if let Some(sam) = wd.and_then(|w| w.get("samourai")).filter(|x| x.is_object()) {
         out.push(samourai(app, tk, c, sam));
-    }
-    let routes = super::actions::provenance_routes(app, c);
-    if !routes.is_empty() {
-        out.push(provenance(app, tk, &routes));
     }
     out
 }

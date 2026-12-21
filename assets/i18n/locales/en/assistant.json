@@ -869,9 +869,9 @@
     "surfaceChanges": "Changes",
     "surfaceLogs": "Logs",
     "developerOnly": "Turn on developer tools to open this here.",
-    "pin": "Keep open",
-    "pinHint": "Keep this transaction open in its own tab",
-    "previewHint": "preview, replaced by the next transaction you open; double-click to keep",
+    "pin": "Pin tab",
+    "closeCurrentTab": "Close tab",
+    "previewHint": "Preview · Double-click or open the context menu to pin this tab.",
     "retry": "Try again",
     "review": {
       "loading": "Loading what needs review",

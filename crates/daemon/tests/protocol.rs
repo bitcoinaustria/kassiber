@@ -220,6 +220,24 @@ fn expected_scope_guards_the_book() {
 }
 
 #[test]
+fn guarded_exclusion_undo_rejects_missing_scope_wrong_book_and_malformed_requests() {
+    let scope = r#""expected_scope":{"workspace_id":"ws-1","profile_id":"pf-1"}"#;
+    for (fields, code) in [
+        (r#""field":"excluded","require_current_exclusion":true"#.into(), "validation"),
+        (r#""field":"excluded","require_current_exclusion":true,"expected_scope":{"workspace_id":"ws-1","profile_id":"other"}"#.into(), "stale_context"),
+        (format!(r#""field":"note","require_current_exclusion":true,{scope}"#), "validation"),
+        (format!(r#""require_current_exclusion":true,{scope}"#), "validation"),
+        (format!(r#""field":"excluded","require_current_exclusion":"true",{scope}"#), "validation"),
+        (format!(r#""field":"excluded","require_current_exclusion":false,{scope}"#), "validation"),
+    ] {
+        let input = format!(r#"{{"request_id":"undo","kind":"ui.transactions.history.revert","args":{{"transaction":"tx","event":"event",{fields}}}}}"#);
+        let (_, lines, _) = run(FakeConfig::default(), &input);
+        let reply = parse(&lines[1]);
+        assert_eq!(text(get(&reply, "error").unwrap(), "code"), code, "{fields}");
+    }
+}
+
+#[test]
 fn expected_scope_guards_refresh_and_journal_runs() {
     // The desktop binds a notification's Retry to the book it came from; a
     // book switch in between must refuse the run before any handler starts.

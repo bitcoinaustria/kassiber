@@ -25,7 +25,7 @@ pub(crate) fn reveal(app: &mut App, v: View, part: &str, tx: &mut Tx) {
     tx.scroll_into_view(super::list::row_key(v, part));
 }
 
-fn canvas_width(cx: &mut Cx<App>, key: &str, fallback: f32) -> f32 {
+fn canvas_width(cx: &Cx<App>, key: &str, fallback: f32) -> f32 {
     cx.layout_size(key)
         .map(|[w, _]| w)
         .filter(|w| *w > 0.0)
@@ -33,32 +33,40 @@ fn canvas_width(cx: &mut Cx<App>, key: &str, fallback: f32) -> f32 {
 }
 
 pub fn glass_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
+    drawing(c, cx, glass::layout_cached(p, c.hide), v)
+}
+
+/// Keep space for the first input/output rows on wide panels while using
+/// the extra canvas on a tall display. A normal dock keeps its compact height.
+fn inline_limit(width: f32, window_h: f32, rem: f32) -> f32 {
+    let dock = 12.5 * rem;
+    let extra = (width - 36. * rem).max(0.) * 0.46;
+    (dock + extra).min((window_h * 0.40).max(dock))
+}
+
+#[test]
+fn wide_graph_uses_more_height_but_leaves_space_for_the_list() {
+    assert_eq!(inline_limit(525., 1100., 16.), 200.);
+    assert_eq!(inline_limit(1364., 1100., 16.), 440.);
+    assert_eq!(inline_limit(1364., 800., 16.), 320.);
+}
+
+/// The inline and expanded views share one renderer, compositor and hit tester.
+pub(super) fn drawing(c: &Ctx, cx: &Cx<App>, scene: Rc<glass::Scene>, v: View) -> El {
     let tk = c.tk;
     let app = c.app;
     let key = format!("graph-3d-{}", v as usize);
     let w = canvas_width(cx, &key, if v == View::Expanded { 1120.0 } else { 900.0 });
-    let scene = glass::layout_cached(p, c.hide);
     let frame = scene.frame();
-    // Inline, the camera frames the content's own height (not the web's minimum), so the canvas
-    // fitted to it and the camera's scale agree and a flat scene is drawn at full width.
-    let frame = match v {
-        View::Compact => glass::Frame {
-            hh: frame.span.max(0.25),
-            ..frame
-        },
-        View::Expanded => frame,
+    // Fit the content at the current pose, including in graph focus.
+    let frame = glass::Frame {
+        hh: frame.span.max(0.25),
+        ..frame
     };
     let h = match v {
-        // Inline: as tall as the content at full width, between a floor (a hover card fits) and
-        // the old fixed height, so a flat piece does not sit in an empty band.
-        View::Compact => {
-            let cap = if app.shell.window_w >= 1280.0 {
-                440.0
-            } else {
-                380.0
-            };
-            frame.fit_height(w, tk.r(1.5)).clamp(tk.r(14.0), cap)
-        }
+        View::Compact => frame
+            .fit_height(w, tk.r(0.75))
+            .clamp(tk.r(10.), inline_limit(w, app.shell.window_h, tk.rem)),
         // Graph focus: the body's height less the legend and a peek of the inputs/outputs below.
         View::Expanded => match cx
             .layout_size(super::FOCUS_SCROLL)
@@ -113,6 +121,13 @@ pub fn glass_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
                 half,
                 cy: cam.cy,
                 highlight: lit.clone(),
+                swap_frame: if v == View::Compact {
+                    super::open_id(app)
+                        .and_then(|id| super::swap_frame(app, id))
+                        .map(|(_, frame)| frame)
+                } else {
+                    None
+                },
                 dark: tk.dark,
                 bg: surface,
                 clip_keys,
@@ -183,7 +198,7 @@ pub fn glass_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
         .w_full()
         .gap(tk.r(0.5))
         .child(drawing)
-        .child(legend(c, &scene.legend()))
+        .children((v != View::Compact || legend_open(c)).then(|| legend(c, &scene.legend(), v)))
 }
 
 pub fn flat_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
@@ -196,6 +211,7 @@ pub fn flat_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
         v == View::Expanded,
         w as f64,
         app.shell.window_h.max(600.0) as f64,
+        inline_limit(w, app.shell.window_h, c.tk.rem) as f64,
     ));
     let vs = app.graph.view(v);
     let lit = vs.hover.clone().or_else(|| app.graph.active.clone());
@@ -345,13 +361,17 @@ fn leg_card(c: &Ctx, r: &Row, w: f32) -> El {
     }
     parts.push(model::role_label(n.role.as_deref()));
     parts.push(model::ownership_label(n));
-    let reference = model::copy_reference(n).map(|r| {
-        if c.hide {
-            hidden_label.clone()
-        } else {
-            model::short(&r)
-        }
-    });
+    let reference = model::copy_reference(n)
+        .map(|r| {
+            if c.hide {
+                hidden_label.clone()
+            } else if n.address.as_deref() == Some(r.as_str()) {
+                super::address::short(&r)
+            } else {
+                model::short(&r)
+            }
+        })
+        .filter(|s| s != &title);
     let card_bg = rune::color::hex("#101114").expect("colour").alpha(0.95);
     let mut line2 = row().flex_wrap().gap(tk.r(0.25)).child(
         text(parts.join(" · "))
@@ -396,22 +416,43 @@ fn leg_card(c: &Ctx, r: &Row, w: f32) -> El {
 }
 
 /// The swatches a drawing uses, then the reading note behind an info hint.
-fn legend(c: &Ctx, keys: &[&'static str]) -> El {
+fn legend_open(c: &Ctx) -> bool {
+    c.app.detail.open.as_ref().is_none_or(|o| o.legend_open)
+}
+
+pub(super) fn legend_toggle(c: &Ctx, caption: Option<&str>) -> El {
+    let tk = c.tk;
+    crate::ui::button::icon_button(
+        tk,
+        "graph-legend-toggle",
+        crate::ui::button::Variant::Ghost,
+        tk.r(1.75),
+        &I::INFO,
+        tk.r(1.),
+        t("transactions:graph.legend.readingLabel"),
+    )
+    .expanded(legend_open(c))
+    .help(
+        caption
+            .map(str::to_owned)
+            .unwrap_or_else(|| t("transactions:graph.view3dLegend")),
+    )
+    .on_press(|a: &mut App| {
+        if let Some(o) = &mut a.detail.open {
+            o.legend_open = !o.legend_open;
+        }
+    })
+}
+
+fn legend(c: &Ctx, keys: &[&'static str], v: View) -> El {
     let tk = c.tk;
     let swatch = |k: &str| -> (Color, Option<Color>) {
         let h = |s: &str| rune::color::hex(s).expect("colour");
         match k {
-            "known" => (h("#8fb4ff"), Some(Color::WHITE.alpha(0.4))),
-            "unknown" => (
-                if tk.dark {
-                    h("#94a3b8").alpha(0.6)
-                } else {
-                    h("#cbd5e1").alpha(0.8)
-                },
-                Some(Color::WHITE.alpha(0.6)),
-            ),
-            "own" => (h("#2563eb"), None),
-            "other" => (if tk.dark { h("#64748b") } else { h("#7b8798") }, None),
+            "known" => (glass::ribbon_face(tk.dark, false), Some(h("#9fa0a2"))),
+            "unknown" => (glass::ribbon_face(tk.dark, true), Some(h("#9a9a9a"))),
+            "own" => (h(glass::OWN), None),
+            "other" => (h(glass::OTHER), None),
             _ => (h("#f5b544"), None),
         }
     };
@@ -421,17 +462,26 @@ fn legend(c: &Ctx, keys: &[&'static str]) -> El {
         .gap(tk.r(1.0))
         .center_y();
     for k in keys {
+        let label = t(&format!("transactions:graph.legend.{k}"));
         let (fill, ring) = swatch(k);
         let mut sw = el().size(10.0, 10.0).radius(2.0).fill(fill);
         if let Some(ring) = ring {
             sw = sw.border(1.0, ring);
         }
         r = r.child(
-            row().gap(tk.r(0.375)).center_y().child(sw).child(
-                text(t(&format!("transactions:graph.legend.{k}")))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-            ),
+            row()
+                .gap(tk.r(0.375))
+                .center_y()
+                .child(sw)
+                .child(text(label).font(tk.txs(400.0)).color(tk.muted_fg)),
+        );
+    }
+    if v == View::Compact {
+        return col().w_full().gap(tk.r(0.5)).child(r).child(
+            text(t("transactions:graph.view3dLegend"))
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .wrap(),
         );
     }
     r.child(

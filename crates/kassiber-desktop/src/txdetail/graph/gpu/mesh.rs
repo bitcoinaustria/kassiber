@@ -1,5 +1,5 @@
 //! Triangle meshes for the glass scene, built once per layout (glassScene.ts):
-//! ribbons as a stadium cross-section swept along the centre line (depth 0.07, both ends capped),
+//! ribbons as a rounded rectangle swept along the centre line (depth 0.07, both ends capped),
 //! satin edge lines on wide ribbons, rounded-box coins, the tube collar, and highlight sleeves.
 //! Coordinates are scene units (1 = 100 virtual px), y up, z toward the viewer.
 
@@ -33,6 +33,9 @@ pub struct Vertex {
     pub normal: [f32; 3],
     pub mat: u32,
     pub part: u32,
+    /// Normalized distance along the ribbon from the collar, and signed
+    /// position across the face. Both are independent of the amount.
+    pub uv: [f32; 2],
 }
 
 #[derive(Default)]
@@ -53,6 +56,7 @@ impl Mesh {
             ],
             mat,
             part,
+            uv: [0.; 2],
         });
         (self.vertices.len() - 1) as u32
     }
@@ -85,9 +89,9 @@ impl SceneMeshes {
 }
 
 /// A rounded rectangle cross-section (half extents `a` across, `b` deep, corner radius
-/// `min(a, b)` as the web's stadium), as (u, v, nu, nv) points in loop order.
+/// kept small to leave a flat glass face), as (u, v, nu, nv) points in loop order.
 fn profile(a: f64, b: f64, quarter_steps: usize) -> Vec<[f64; 4]> {
-    let r = a.min(b);
+    let r = a.min(b) * 0.46;
     let (cu, cv) = (a - r, b - r);
     let mut out = Vec::new();
     for (k, (ou, ov)) in [(cu, cv), (-cu, cv), (-cu, -cv), (cu, -cv)]
@@ -132,7 +136,8 @@ fn sweep(m: &mut Mesh, pts: &[[f64; 2]], offset: f64, a: f64, b: f64, mat: u32, 
         for q in &prof {
             let pos = [c[0] + n[0] * q[0], c[1] + n[1] * q[0], q[1]];
             let nrm = [n[0] * q[2], n[1] * q[2], q[3]];
-            m.v(pos, nrm, mat, part);
+            let id = m.v(pos, nrm, mat, part);
+            m.vertices[id as usize].uv = [(p[0] / pts[0][0]).abs() as f32, (q[0] / a) as f32];
         }
     }
     for i in 0..pts.len() as u32 - 1 {

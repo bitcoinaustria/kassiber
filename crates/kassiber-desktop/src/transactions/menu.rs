@@ -310,23 +310,17 @@ fn number(entries: Vec<Entry>) -> Vec<Entry> {
                 max_h,
                 entries,
             } => {
-                let mut i = 0;
                 let entries = entries
                     .into_iter()
-                    .map(|x| match x {
-                        Entry::Check {
-                            label, checked, on, ..
-                        } => {
-                            let key = format!("txs-menu-{name}-{i}");
-                            i += 1;
-                            Entry::Check {
-                                key,
-                                label,
-                                checked,
-                                on,
+                    .enumerate()
+                    .map(|(i, mut item)| {
+                        match &mut item {
+                            Entry::Check { key, .. } | Entry::Radio { key, .. } => {
+                                *key = format!("txs-menu-{name}-{i}");
                             }
+                            Entry::Sub { .. } => {}
                         }
-                        other => other,
+                        item
                     })
                     .collect();
                 Entry::Sub {

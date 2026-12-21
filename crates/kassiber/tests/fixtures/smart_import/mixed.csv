@@ -1,0 +1,4 @@
+Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Exchange,Trade-Group,Comment,Date,Tx-ID
+Trade,2,ETH,1800,EUR,,,Market,,,2021-01-03,t1
+Trade,2100,USDT,2,ETH,0.01,BNB,Market,,,2021-02-02,t2
+Trade,0.05,BTC,2100,USDT,,,Market,,,2021-02-25,t3

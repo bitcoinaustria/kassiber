@@ -32,8 +32,8 @@ const EXPORT: &str =
     "Export the transaction history from Bitstamp in the RFC 4180 format and import it unchanged.";
 
 /// The export's transactions as events, mapped by the API sync's rules.
-pub(super) fn load(file: &str, mapper: &mut Mapper) -> Result<(), AppError> {
-    let rows = csv::rows(&csv::read_sig(file)?)?;
+pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), AppError> {
+    let rows = csv::rows(&source.text()?)?;
     let Some(first) = rows.first() else {
         return Ok(());
     };

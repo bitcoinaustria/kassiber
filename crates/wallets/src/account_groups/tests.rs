@@ -55,6 +55,11 @@ impl Book {
 
         book
     }
+    fn tx(&self, id: &str, wallet: &str, txid: &str, direction: &str, amount: i64, fee: i64) {
+        self.conn.execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,
+            direction,asset,amount,fee,created_at) VALUES(?1,'ws','p',?2,?3,'txid',?1,'2026',?4,'BTC',?5,?6,'2026')",
+            params![id,wallet,txid,direction,amount,fee]).unwrap();
+    }
     fn add(&self, id: &str, key: &str) {
         let config = json!({"descriptor":format!("wpkh({key}/<0;1>/*)"),"chain":"bitcoin","network":"signet","backend":"testserver"});
         self.conn
@@ -313,6 +318,69 @@ fn source_bound_exact_inventory_rejects_misleading_totals() {
 }
 
 #[test]
+fn inventory_pins_the_book_before_a_competing_refresh_and_borrows_caller_transactions() {
+    let b = Book::seed();
+    let dir = std::env::temp_dir().join(format!(
+        "kassiber-inventory-{:x}",
+        getrandom::u64().unwrap()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("book.sqlite3");
+    b.conn
+        .execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+        .unwrap();
+    let reader = Connection::open(&path).unwrap();
+    reader.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+    let writer = Connection::open(&path).unwrap();
+    let args = projection(&json!({"wallet":"w"}));
+    let backend = |name: &str| b.config.configured(name).cloned();
+    let read = || {
+        let response = crate::utxos::snapshot(&reader, Some(&args), None, &backend).unwrap();
+        kassiber_custody::codec::to_json(&response)
+    };
+    let before = read();
+    assert_eq!(before["summary"]["count"], 2);
+    assert!(before.get("inventory_page").is_none());
+    // The configuration lookup runs after selecting the wallet and before
+    // reading its rows. Commit a real second connection at exactly that point.
+    let during = crate::utxos::snapshot(&reader, Some(&args), None, &|name| {
+        writer
+            .execute_batch(
+                "BEGIN IMMEDIATE;
+            UPDATE wallets SET label='Refreshed' WHERE id='w';
+            UPDATE wallet_utxos SET spent_at='2027' WHERE id='u';
+            UPDATE wallet_utxos SET last_seen_at='2027' WHERE id='u2';
+            UPDATE wallet_utxo_refreshes SET last_seen_at='2027',active_count=1 WHERE wallet_id='w';
+            COMMIT",
+            )
+            .unwrap();
+        backend(name)
+    })
+    .unwrap();
+    assert_eq!(kassiber_custody::codec::to_json(&during), before);
+    assert!(reader.is_autocommit());
+    let after = read();
+    assert_eq!(after["wallet"]["label"], "Refreshed");
+    assert_eq!(after["utxos"].as_array().unwrap().len(), 1);
+    assert_eq!(after["summary"]["count"], 1);
+    assert_ne!(after["totals"], before["totals"]);
+    assert_eq!(after["freshness"]["last_seen_at"], "2027");
+
+    reader
+        .execute_batch("BEGIN IMMEDIATE; UPDATE wallets SET label='Pending' WHERE id='w'")
+        .unwrap();
+    assert_eq!(read()["wallet"]["label"], "Pending");
+    assert!(crate::utxos::snapshot(&reader, None, None, &backend).is_err());
+    assert!(!reader.is_autocommit());
+    assert_eq!(read()["wallet"]["label"], "Pending");
+    reader.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(read(), after);
+    drop(writer);
+    drop(reader);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn ten_thousand_coins_use_exact_totals_and_an_empty_inventory_requires_a_refresh() {
     let b = Book::seed();
     b.group();
@@ -321,6 +389,24 @@ fn ten_thousand_coins_use_exact_totals_and_an_empty_inventory_requires_a_refresh
         INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,backend_name,backend_kind,chain,network,asset,amount,txid,vout,outpoint,confirmation_status,first_seen_at,last_seen_at)
         SELECT 'i'||i,'ws','p','b','testserver','electrum','bitcoin','signet','BTC',i*1000,printf('%064x',i),0,printf('%064x',i)||':0','confirmed','2026','2026' FROM n").unwrap();
     let summary = b.summary();
+    // The local inventory pages retain the same whole-wallet summary.
+    let page = |index: i64| {
+        let args = projection(&json!({"wallet":"b","inventory_page":index}));
+        crate::utxos::snapshot(&b.conn, Some(&args), None, &|name| {
+            b.config.configured(name).cloned()
+        })
+        .map(|v| kassiber_custody::codec::to_json(&v))
+    };
+    let first = page(0).unwrap();
+    let last = page(19).unwrap();
+    assert_eq!(first["inventory_page"], 0);
+    assert_eq!(last["inventory_page"], 19);
+    assert_eq!(first["summary"]["count"], 10000);
+    assert_eq!(first["totals"], last["totals"]);
+    assert_eq!(first["utxos"][0]["id"], "i1");
+    assert_eq!(last["utxos"][499]["id"], "i10000");
+    assert_eq!(page(20).unwrap()["utxos"], json!([]));
+    assert!(page(-1).is_err() && page(i64::MAX).is_err());
     assert_eq!(summary["utxos"], 10002);
     assert_eq!(summary["balance_msat"], 50255000000i64);
     assert!(summary.to_string().len() < 2048);
@@ -393,4 +479,148 @@ fn existing_memberships_bind_the_original_accounts_and_surface_stale_inventory()
     assert!(b.summary()["balance_msat"].is_null());
     assert!(b.call("dissolve", stale).is_err());
     b.call("dissolve", b.edit(Some("g"))).unwrap();
+}
+
+#[test]
+fn shared_activity_has_one_native_identity_and_no_guessed_fee() {
+    let b = Book::seed();
+    let group = b.group();
+    let args = json!({"version":b.summary()["version"],"group":group,"page":0});
+    b.tx("a", "w", &"aa".repeat(32), "outbound", 100000, 5000);
+    b.tx("b", "b", &"AA".repeat(32), "inbound", 100000, 0);
+    let first = b.call("activity", args.clone()).unwrap();
+    assert_eq!(first["total"], 1);
+    assert_eq!(first["entries"][0]["delta_msat"], -5000);
+    assert_eq!(
+        first["entries"][0]["observations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    b.conn.execute_batch("SAVEPOINT duplicate").unwrap();
+    b.tx("repeat", "w", &"AA".repeat(32), "outbound", 100000, 5000);
+    b.conn
+        .execute_batch(
+            "UPDATE wallets SET label='Savings' WHERE id='w';
+        UPDATE wallets SET label='savings' WHERE id='b'",
+        )
+        .unwrap();
+    let dupe = b.call("activity", args.clone()).unwrap();
+    assert_eq!(dupe["total"], 1);
+    let leg = &dupe["entries"][0]["observations"][1];
+    assert_eq!(leg["wallet"], "w");
+    assert_eq!(leg["count"], 2);
+    assert_eq!(
+        leg["records"],
+        json!([
+            {"id":"a","time":"2026","delta_msat":-105000},
+            {"id":"repeat","time":"2026","delta_msat":-105000}
+        ])
+    );
+    assert_eq!(dupe["entries"][0]["observations"][0]["id"], "b");
+    assert!(leg["id"].is_null() && leg["delta_msat"].is_null());
+    assert!(dupe["entries"][0]["delta_msat"].is_null());
+    for i in 0..23 {
+        b.tx(
+            &format!("extra{i}"),
+            "w",
+            &"aa".repeat(32),
+            "inbound",
+            1000,
+            0,
+        );
+    }
+    let large = b.call("activity", args.clone()).unwrap();
+    let leg = &large["entries"][0]["observations"][1];
+    assert_eq!(leg["count"], 25);
+    assert!(leg["records"].is_null() && leg["id"].is_null());
+    assert!(large["entries"][0]["delta_msat"].is_null());
+    b.conn
+        .execute_batch("ROLLBACK TO duplicate; RELEASE duplicate")
+        .unwrap();
+    for change in [
+        "amount=1",
+        "amount=-1000",
+        "fee=1",
+        "amount=2100000000000001000",
+        "amount=2100000000000000000",
+        "fee=-1000",
+    ] {
+        b.conn
+            .execute_batch(&format!(
+                "SAVEPOINT malformed; UPDATE transactions SET {change} WHERE id='a'"
+            ))
+            .unwrap();
+        assert!(
+            b.call("activity", args.clone()).unwrap()["entries"][0]["delta_msat"].is_null(),
+            "{change}"
+        );
+        b.conn
+            .execute_batch("ROLLBACK TO malformed; RELEASE malformed")
+            .unwrap();
+    }
+    b.conn
+        .execute_batch("UPDATE transactions SET amount_includes_fee=1,amount=105000 WHERE id='a'")
+        .unwrap();
+    assert_eq!(
+        b.call("activity", args.clone()).unwrap()["entries"][0]["delta_msat"],
+        -5000
+    );
+    b.conn
+        .execute_batch("UPDATE transactions SET direction='outbound' WHERE id='b'")
+        .unwrap();
+    assert!(b.call("activity", args.clone()).unwrap()["entries"][0]["delta_msat"].is_null());
+    b.conn
+        .execute_batch("UPDATE transactions SET external_id_kind=NULL WHERE id='b'")
+        .unwrap();
+    assert_eq!(b.call("activity", args.clone()).unwrap()["total"], 2);
+    b.conn
+        .execute_batch("UPDATE transactions SET excluded=1 WHERE id='a'")
+        .unwrap();
+    assert_eq!(b.call("activity", args).unwrap()["total"], 1);
+}
+
+#[test]
+fn large_activity_is_paged_stable_and_invalidated_by_changes() {
+    let b = Book::seed();
+    let group = b.group();
+    b.conn.execute_batch("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10000)
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,direction,asset,amount,created_at)
+        SELECT CAST(i AS TEXT),'ws','p','w',printf('%064x',i),'txid',CAST(i AS TEXT),'2026','inbound','BTC',i*1000,'2026' FROM n").unwrap();
+    let mut args = json!({"version":b.summary()["version"],"group":group,"page":0});
+    let first = b.call("activity", args.clone()).unwrap();
+    assert_eq!(first["total"], 10000);
+    assert_eq!(first["entries"].as_array().unwrap().len(), 25);
+    args["page"] = json!(1);
+    args["version"] = Value::Null;
+    assert!(b.call("activity", args.clone()).is_err());
+    args["version"] = first["version"].clone();
+    assert_eq!(
+        b.call("activity", args.clone()).unwrap()["entries"][0]["delta_msat"],
+        9975000
+    );
+    args["page"] = json!(399);
+    let last = b.call("activity", args.clone()).unwrap();
+    assert_eq!(last["entries"][24]["delta_msat"], 1000);
+    assert_eq!(last["more"], false);
+    b.conn
+        .execute_batch("UPDATE profiles SET journal_input_version=journal_input_version+1")
+        .unwrap();
+    assert!(b.call("activity", args).is_err());
+}
+
+#[test]
+fn activity_requires_the_reviewed_group_even_on_the_first_page() {
+    let b = Book::seed();
+    let group = b.group();
+    let args = json!({"group":group,"version":b.summary()["version"],"page":0});
+    b.call("activity", args.clone()).unwrap();
+    b.add("other", C);
+    b.call("save", b.save(Some(&group), json!(["w", "other"])))
+        .unwrap();
+    assert_eq!(
+        b.call("activity", args).unwrap_err().code,
+        "wallet_accounts_changed"
+    );
 }

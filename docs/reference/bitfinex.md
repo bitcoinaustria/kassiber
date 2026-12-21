@@ -27,7 +27,8 @@ secret, which Bitfinex shows once. Give Kassiber its own key (see nonces).
 
 ```bash
 kassiber backends create bitfinex-main --kind bitfinex \
-  --url https://api.bitfinex.com --token-stdin --auth-header-stdin
+  --url https://api.bitfinex.com \
+  --token-fd 3 --auth-header-stdin 3<bitfinex-key.txt <bitfinex-secret.txt
 kassiber wallets sync-bitfinex --backend bitfinex-main
 kassiber wallets import-bitfinex --file bitfinex-reports.zip
 ```
@@ -37,7 +38,8 @@ kassiber wallets import-bitfinex --file bitfinex-reports.zip
 Signed POSTs with a JSON body (`bfx-apikey`, `bfx-nonce`, `bfx-signature` =
 hex HMAC-SHA384 of `/api/` + path + nonce + body), re-signed on every retry:
 
-1. `/v2/auth/r/permissions`: a key with any write flag refuses the sync
+1. `/v2/auth/r/permissions` must confirm both `history` and `wallets` read
+   grants. Any write flag refuses the sync
    (`auth_error`, `details.write_permissions`) before any history is read.
    Only entries shaped like a scope name (lowercase letters and `_`, at most
    32 characters) are named; any other writable entry could be an echoed
@@ -45,8 +47,11 @@ hex HMAC-SHA384 of `/api/` + path + nonce + body), re-signed on every retry:
 2. `/v2/auth/r/ledgers/BTC/hist`, `/v2/auth/r/trades/hist` (`"sort":-1`) and
    `/v2/auth/r/movements/BTC/hist`, paged by `end` = the oldest millisecond
    of the last page (inclusive; limits 2,500 and 1,000). A repeated entry
-   must be identical; a full page within one millisecond fails
-   `protocol_error`.
+   must be identical. Rows after the requested end, even on a short
+   last page, or a full page within one millisecond fail `protocol_error`.
+   [Older trades](https://docs.bitfinex.com/reference/rest-auth-trades)
+   can lack an order type. They require a matching exchange-wallet ledger
+   entry to establish a spot trade, as for the export.
 3. `/v2/auth/r/wallets`: `reported_balance`, scope
    `exchange_and_funding_wallets` (the BTC `BALANCE` of both, orders'
    reserved and lent-out BTC included; the margin wallet is not counted). The sync stores it
@@ -56,9 +61,11 @@ JSON numbers are kept as written and must be whole msat, never read as
 floats. Error arrays (`["error", code, message]`) keep only the status and
 a documented code (10000, 10001, 10020, 10100, 10111–10114, 11000) or
 `"unknown"`, never Bitfinex's text: 10100 and 10111–10113 are `auth_error`,
-10114 is a nonce refusal. `ERR_RATE_LIMIT` is `rate_limited` (retryable);
-Bitfinex then blocks for a minute. **Nonces**: one signed request of this
-process runs at a time, each nonce above the last (microseconds at least).
+10114 is a nonce refusal. `ERR_RATE_LIMIT` waits a minute before a fresh
+attempt. A generic HTTP 500 without a specific refusal follows the
+[temporary service retry policy](rust-exchange-sync.md#retrying-a-page).
+The process holds the rising microsecond nonce lock from signing to the
+reply and releases it before waiting.
 Another program, or another Kassiber process, using the same key at once
 can send a larger nonce; the sync then stops on error 10114 with nothing
 imported and can simply run again. The desktop key check reads the
@@ -97,7 +104,7 @@ is refused in either scope, naming the row ([exchange contract](exchange-contrac
 
 | Event | Record |
 | --- | --- |
-| Trade of BTC against USD, EUR, GBP or JPY (API order type `EXCHANGE …`) | `buy`/`sell`, `pricing_method` `bitfinex_trade`, exact value amount × price without rounding: a buy's fiat fee raises the cost, a BTC fee leaves fewer coins for the same cost; a sale's fiat fee lowers the proceeds, a BTC fee leaves besides the coins sold |
+| Trade of BTC against USD, EUR, GBP or JPY (order type `EXCHANGE …`, or legacy null with a matching exchange-wallet booking) | `buy`/`sell`, `pricing_method` `bitfinex_trade`, exact value amount × price without rounding: a buy's fiat fee raises the cost, a BTC fee leaves fewer coins for the same cost; a sale's fiat fee lowers the proceeds, a BTC fee leaves besides the coins sold |
 | Completed BTC deposit, to the exchange or the funding wallet | `deposit`, unpriced; a 64-hex `TRANSACTION_ID` lowercased into `raw_json.txid` for transfer pairing |
 | Completed BTC withdrawal, from either wallet | `withdrawal`: `AMOUNT` sent, `FEES` apart (see below when the ledger does not reach its date); its destination (`DESTINATION_ADDRESS`, the Reports `DESCRIPTION`), when it is one word of 14–100 letters and digits, in `raw_json._kassiber_address`, which custody compares with the matched receipt's output |
 | Completed BTC movement over Lightning: the `LNX` rail, or a Lightning invoice (`lnbc…`, `lntb…`) as its destination or transaction id | as above, with `raw_json.normalized_network` `lightning` and no txid or address: no Bitcoin receipt matches it by amount. Every invoice-shaped text in the stored movement is nulled (an invoice carries its payment secret and the payee's route hints; [Lightning discard policy](lightning-opsec.md)) |
@@ -110,7 +117,10 @@ entries (Bitfinex gives it its own deposit addresses), its interest and
 its transfers. A movement's entries are in one wallet, and a withdrawal fee
 entry charges only a withdrawal whose own entries are in its wallet (one
 without entries counts as the exchange wallet's), so a funding-wallet entry
-never proves an exchange-wallet withdrawal:
+never proves an exchange-wallet withdrawal. For trades, their fees and
+internal transfers the reader indexes entries by time and checks both
+ends of the 60-second window inclusively. It still requires a unique
+match when several entries are close in time.
 
 | Description | Pairs with |
 | --- | --- |
@@ -145,7 +155,7 @@ kind or description>') …`); record it through the generic ledger.
   stablecoins such as UST), named with the coin, from a trade or from a
   ledger entry in any currency: a ledgers-only export never turns the BTC
   leg of BTC → ETH into a deposit or withdrawal.
-- Margin (a non-`EXCHANGE` order type; any entry in the `margin` wallet,
+- Margin (an explicit non-`EXCHANGE` order type; any entry in the `margin` wallet,
   transfers to or from it), anything in the `funding` wallet but interest
   payments, transfers, deposits and withdrawals (funding charges, offers,
   trades), a transfer without its other leg, and derivatives (`F0` pairs).

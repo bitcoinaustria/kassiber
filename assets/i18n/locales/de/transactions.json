@@ -1,4 +1,40 @@
 {
+  "timeline": {
+    "title": "Zeitachse",
+    "table": "Tabelle",
+    "year": "Jahr",
+    "month": "Monat",
+    "day": "Tag",
+    "hidden": "„Alles ausblenden“ verbirgt die Zeitachse samt Datumsangaben und Verbindungen zwischen Wallets.",
+    "partial_one": "{{count}} passende Transaktion geladen · Für weitere scrollen",
+    "partial_other": "{{count}} passende Transaktionen geladen · Für weitere scrollen",
+    "periods": "Zeitraum",
+    "wallets": "Wallets",
+    "undated": "Ohne Datum",
+    "period": "Zeitraum {{n}}",
+    "wallet": "Wallet {{n}}",
+    "events_one": "{{count}} Transaktion",
+    "events_other": "{{count}} Transaktionen",
+    "legend": "Karten zeigen zuerst Lücken, sonst den ersten Eintrag. Gestrichelte Pfeile zeigen mögliche Verbindungen. … überspringt Zeiträume ohne geladene Einträge.",
+    "suggested": "Vorschlag",
+    "possible_one": "Möglich · {{count}} Hop",
+    "possible_other": "Möglich · {{count}} Hops",
+    "gap": "Lücke",
+    "more_one": "+{{count}} weitere",
+    "more_other": "+{{count}} weitere",
+    "gaps_one": "{{count}} Lücke",
+    "gaps_other": "{{count}} Lücken",
+    "nextGap": "Zur nächsten Transaktion mit fehlender Historie",
+    "nextReview": "Nächste Prüfung",
+    "fit": "Mehr Daten anzeigen",
+    "out": "Verkleinern",
+    "in": "Vergrößern",
+    "sources": "Eingang",
+    "destinations": "Ausgang",
+    "unlabelled": "Ohne Label",
+    "unknown": "Keine Beschreibung",
+    "show": "In Tabelle zeigen"
+  },
   "confirmation": {
     "title": "Transaktionsbestätigung",
     "amounts": "Beträge auf dem Beleg",
@@ -62,6 +98,12 @@
     "layerTransition": "Bitcoin-Swap"
   },
   "detailHeader": {
+    "rateChange": "BTC-Kursänderung seit der Transaktion",
+    "showAsset": "Beträge in {{asset}} anzeigen",
+    "showOriginal": "Ursprüngliche Beträge anzeigen",
+    "analyze": "Analysieren",
+    "previewPdf": "Bestätigung als PDF",
+    "openChainAnalysis": "In der Chain-Analyse öffnen",
     "back": "Zurück zur vorherigen Transaktion",
     "valueThen": "Marktwert damals",
     "valueNow": "Marktwert jetzt",
@@ -521,7 +563,7 @@
       "copyId": "ID kopieren",
       "exclude": "Transaktion ausnehmen",
       "voidConfirm": "Diese Transaktion stornieren? Das kann nicht rückgängig gemacht werden.",
-      "excludeConfirm": "Diese Transaktion von Journalen und Berichten ausnehmen? Du kannst sie im Tab „Klassifizieren“ wieder einbeziehen.",
+      "excludeConfirm": "Diese Transaktion aus Journalen und Steuerberichten ausnehmen? Du kannst sie in den Transaktionsdetails wieder einbeziehen.",
       "collateral": {
         "collateralBadge": "BTC-Sicherheit gestellt",
         "returnedBadge": "BTC-Sicherheit zurück",
@@ -630,7 +672,8 @@
       "title": "Beleg konnte nicht wiederverwendet werden"
     },
     "editRevertFailed": {
-      "title": "Bearbeitung konnte nicht rückgängig gemacht werden"
+      "title": "Bearbeitung konnte nicht rückgängig gemacht werden",
+      "exclusionChanged": "Der Ausschluss wurde geändert. Prüfe den Bearbeitungsverlauf der Transaktion."
     },
     "commercialReviewFailed": {
       "title": "Kommerzielle Herkunft konnte nicht aktualisiert werden"
@@ -656,8 +699,8 @@
     "loading": "Bearbeitungshistorie wird geladen…",
     "emptyTimeline": "Noch keine Bearbeitungshistorie",
     "editUnavailable": "Die verlinkte Änderung ist nicht verfügbar.",
-    "confirmRevertField": "{{label}} rückgängig machen? Dadurch wird ein neuer Eintrag in der Bearbeitungshistorie erstellt.",
-    "confirmRevertAll": "alle Felder dieser Bearbeitung",
+    "confirmRevertField": "{{label}} rückgängig machen? Kassiber speichert die Rücknahme als neue Änderung.",
+    "confirmRevertAll": "Alle Änderungen dieses Eintrags",
     "staleCount_one": "{{count}} Bearbeitung nach dem letzten Journallauf",
     "staleCount_other": "{{count}} Bearbeitungen nach dem letzten Journallauf",
     "reportsNeedFreshState": "Berichte benötigen einen aktuellen Journalstand",
@@ -670,10 +713,10 @@
     "transactionId": "Transaktions-ID",
     "transactionIdHint": "Kanonische on-chain-Kennung oder Import-Zeilen-ID, je nach Quelle.",
     "priceAtTime": "Damaliger Kurs",
-    "priceAtTimeHint": "BTC/Fiat-Kurs, mit dem diese Tx zum Zeitpunkt ihres Eintritts bewertet wurde.",
+    "priceAtTimeHint": "Fiat-Preis pro Einheit, mit dem diese Transaktion zum damaligen Zeitpunkt bewertet wurde.",
     "priceMissing": "Fehlt",
-    "perBtc": "{{value}} / BTC",
-    "manualPerBtc": "{{price}} {{currency}}/BTC",
+    "perAsset": "{{value}} / {{asset}}",
+    "manualPerAsset": "{{price}} {{currency}}/{{asset}}",
     "fee": "Gebühr",
     "feeHint": "Netzwerk- oder Abwicklungsgebühr für diese Transaktion.",
     "feeNone": "Keine",
@@ -691,7 +734,7 @@
     "included": "Einbezogen",
     "includedYes": "Einbezogen",
     "includedNo": "Ausgenommen",
-    "technical": "Technischer Graph",
+    "technical": "Technische Details",
     "inputCount": "Inputs",
     "outputCount": "Outputs",
     "networkFee": "Netzwerkgebühr",
@@ -709,6 +752,7 @@
     "counterpartyNone": "Nicht erfasst"
   },
   "graph": {
+    "backToDetails": "Zurück zu den Transaktionsdetails",
     "addBitcoinBackend": "Bitcoin-Backend hinzufügen",
     "addLiquidBackend": "Liquid-Backend hinzufügen",
     "annotations": {
@@ -733,7 +777,7 @@
     "view3dAria": "3D-Ansicht des Transaktionsflusses.",
     "view3dLoading": "3D-Ansicht wird vorbereitet…",
     "view3dUnavailable": "Die 3D-Ansicht ist auf diesem Gerät nicht verfügbar, daher wird der 2D-Graph gezeigt.",
-    "view3dLegend": "Klare Bänder: bekannte Beträge. Milchige Bänder: Betrag unbekannt. Blaue Blöcke: deine Wallets. Alle Inputs werden im Glasring gemeinsam ausgegeben; die Reihenfolge der Bänder sagt nicht, welcher Input welchen Output bezahlt hat.",
+    "view3dLegend": "Klare Bänder zeigen bekannte Beträge, matte Bänder unbekannte. Orange Blöcke markieren deine Wallets. In der Mitte werden alle Inputs gemeinsam ausgegeben. Die Reihenfolge zeigt keine Zuordnung zu einzelnen Outputs.",
     "feeRate": "Gebührenrate",
     "fullSupport": "Bitcoin-Input/Output-Graph mit bekannten Beträgen",
     "graphless": "Kein Graph für diese Quelle",
@@ -952,8 +996,8 @@
         "addsInputs_other": "die Beträge von {{count}} ausgegebenen Inputs und damit Gebühr und Gebührenrate",
         "sendsTo": "„{{button}}“ sendet die Transaktions-ID {{txid}} und für fehlende Input-Beträge die IDs der ausgegebenen Transaktionen an den ersten dieser Server, der antwortet:",
         "asks": "„{{button}}“ sendet die Transaktions-ID {{txid}} zuerst an {{first}}{{rest}}. Dieser Server sieht deine IP-Adresse; die Freigabe gilt nur für diese Transaktion.",
-        "asksMore_one": ", bei Bedarf danach an {{count}} weiteres konfiguriertes Backend (Netzwerk & Datenquellen nennt es)",
-        "asksMore_other": ", bei Bedarf danach an {{count}} weitere konfigurierte Backends (Netzwerk & Datenquellen nennt sie)",
+        "asksMore_one": ", bei Bedarf danach an {{count}} weiteres konfiguriertes Backend (siehe Technische Details)",
+        "asksMore_other": ", bei Bedarf danach an {{count}} weitere konfigurierte Backends (siehe Technische Details)",
         "footnote": "Dieser Server sieht deine IP-Adresse und den Zeitpunkt der Anfrage. Die Freigabe gilt nur für diese Transaktion; die nächste fragt erneut.",
         "contactsNone": "Kein konfiguriertes {{chain}}-Backend passt zum Netzwerk dieser Transaktion ({{network}}). „{{button}}“ würde das melden, ohne etwas zu kontaktieren.",
         "offline": "Der Offline-Modus ist an, daher ist die Abfrage ausgeschaltet und es wird nichts gesendet. Schalte im Verbindungsbereich der Titelleiste „{{online}}“ ein, um sie zu nutzen.",
@@ -1085,7 +1129,8 @@
     "manualOverrideHint": "Überschreibt den automatischen Marktkurs für diese Transaktion. Verarbeite die Journale nach dem Speichern erneut.",
     "calculatedFromAmount": "Berechnet aus dem festen Betrag: {{amount}}.",
     "currency": "Währung",
-    "pricePerBtc": "Preis / BTC",
+    "pricePerAsset": "Preis / {{asset}}",
+    "unitPrice": "Preis pro Einheit",
     "totalValue": "Gesamtwert",
     "evidenceSource": "Beleg / Quelle",
     "evidenceHint": "Der Nachweis für den eingegebenen Preis – Rechnungsnummer, Screenshot eines OTC-Angebots, Bankbeleg oder Notiz der Steuerberatung. Für eine prüfbare manuelle Bewertung erforderlich.",
@@ -1094,7 +1139,6 @@
     "importedPrice": "Importierter Preis",
     "importedPriceHint": "Der Preis, der mit dem Import kam. Bleibt hier als Prüfreferenz, auch wenn du ihn überschreibst.",
     "importedPriceNone": "Keiner",
-    "perBtc": "{{value}} / BTC",
     "rateCacheSource": "Quelle des Kurs-Caches",
     "priceSource": "Preisquelle",
     "provider": "Provider",
@@ -1115,7 +1159,7 @@
     "manualExactPrice": "Manueller exakter Preis",
     "manualPricePlaceholder": "69.453,46",
     "manualValuePlaceholder": "17086,29",
-    "noSign": "Gib Preis und Wert ohne Minuszeichen ein. Die Transaktion hält bereits fest, ob die Bitcoin gesendet oder empfangen wurden."
+    "noSign": "Gib Preis und Wert ohne Minuszeichen ein. Die Transaktion enthält bereits die Richtung."
   },
   "tax": {
     "austrianCategory": "Österreichische Kategorie",
@@ -1184,6 +1228,7 @@
     "overrideCategory": "Österreichische Kategorie überschreiben…"
   },
   "classify": {
+    "labelHint": "Das Label hilft beim Filtern. Die steuerliche Einordnung änderst du unter „Steuer“.",
     "label": "Label",
     "reviewStatus": "Prüfstatus",
     "reviewStatusHint": "Lokaler Prüfstatus für Filterung und Audit-Workflow. Er ändert nichts an den on-chain-Bestätigungen.",
@@ -1198,6 +1243,7 @@
     "loanRoleHint": "Änderungen hier gelten sofort. Zusammengehörige Buchungen findest du unter „Verknüpft“."
   },
   "linked": {
+    "pairPolicy": "Regel der Verknüpfung",
     "pairedMovement": "Verknüpfte Bewegung",
     "unpairing": "Verknüpfung wird aufgehoben…",
     "unpair": "Verknüpfung aufheben",
@@ -1221,6 +1267,7 @@
     "noJournalEntries": "Noch keine Journaleinträge für diese Zeile. Verarbeite die Journale nach Änderungen an Metadaten oder Bewertung."
   },
   "attachments": {
+    "add": "Anhang hinzufügen",
     "title": "Anhänge",
     "reuseEvidenceAria": "Beleg wiederverwenden",
     "detailHidden": "Anhang-Detail verborgen",
@@ -1242,19 +1289,17 @@
     "linkTextTooLong": "Der Link-Text darf höchstens {{max}} Zeichen lang sein.",
     "couldNotRename": "Link konnte nicht umbenannt werden.",
     "linksDialog": {
-      "title": "Links anhängen",
-      "description": "Eine URL pro Zeile. Kassiber speichert nur den Link und ruft ihn nie ab. Den Link-Text kannst du später bearbeiten.",
-      "urls": "URLs",
-      "placeholder": "https://btcpay.example/invoice/abc123\nhttps://drive.example/receipt-2026-04.pdf",
-      "noUrls": "Noch keine URLs",
-      "urlsReady_one": "{{count}} URL bereit",
-      "urlsReady_other": "{{count}} URLs bereit",
-      "invalidLines_one": " · {{count}} ungültige Zeile zu korrigieren",
-      "invalidLines_other": " · {{count}} ungültige Zeilen zu korrigieren",
-      "addAtLeastOne": "Füge mindestens eine URL hinzu.",
+      "title": "Link anhängen",
+      "description": "Kassiber speichert den Link, ohne ihn aufzurufen.",
+      "urls": "URL",
+      "multiple": "Ein Link pro Zeile",
+      "placeholder": "https://…",
+      "label": "Anzeigename (optional)",
+      "labelExample": "z. B. Rechnung vom Oktober",
+      "checkLine": "Prüfe Zeile {{line}}. Erlaubt sind http://, https:// und ipfs://.",
+      "singleLabel": "Für mehrere Links bitte den Anzeigenamen entfernen.",
+      "labelLimit": "Der Anzeigename darf höchstens 200 Zeichen lang sein.",
       "couldNotAdd": "Links konnten nicht hinzugefügt werden.",
-      "invalidProtocol": "{{url}} — muss mit http://, https:// oder ipfs:// beginnen",
-      "invalidUrl": "{{url}} — keine gültige URL",
       "attaching": "Wird angehängt…",
       "attachMany": "{{count}} Links anhängen",
       "attachOne": "Link anhängen"
@@ -1282,6 +1327,7 @@
       "linked": "Verknüpft"
     },
     "banner": {
+      "inMempool": "Im Mempool · Wartet auf die erste Blockbestätigung.",
       "journalQuarantine": "Journal-Quarantäne",
       "missingFiatPrice": "Fehlender Fiat-Preis",
       "noPricingSource": "Keine Preisquelle",
@@ -1298,12 +1344,23 @@
       "openPricing": "Bewertung öffnen",
       "exclude": "Ausnehmen",
       "excluded": "Aus Steuerberichten ausgenommen",
-      "excludedPending": "Nach dem Speichern aus Steuerberichten ausgenommen",
-      "excludedHint": "Diese Transaktion wird bei der Journalverarbeitung ausgelassen und zählt daher in keinem Steuerbericht. Bezieh sie wieder ein, damit sie zählt.",
+      "excludedPending": "Wird ausgenommen",
+      "reviewBlocked": "Ausschluss blockiert. Öffne zuerst die zugehörige Verwahrungsprüfung erneut.",
+      "excludedHint": "Kassiber lässt diese Transaktion bei der nächsten Journalverarbeitung aus. Sie bleibt in der Wallet sichtbar.",
       "include": "Wieder einbeziehen",
       "openEarlier": "Frühere Transaktion öffnen",
       "openReview": "Prüfung öffnen",
-      "rootInReview": "auf der Seite „Prüfung“ gelistet"
+      "rootInReview": "auf der Seite „Prüfung“ gelistet",
+      "includePending": "Wird wieder einbezogen",
+      "reason": "Grund (optional)",
+      "suggestions": "Grund auswählen",
+      "undo": "Rückgängig",
+      "reasons": {
+        "test": "Testtransaktion",
+        "borrowed": "Fremdmittel",
+        "duplicate": "Doppelter Import",
+        "other": "Sonstiges"
+      }
     },
     "quarantineHint": "Transaktionen in Quarantäne werden erst nach ihrer Klärung in Journale und Steuerberichte aufgenommen.",
     "footer": {
@@ -1357,14 +1414,12 @@
     "copy": "{{label}} kopieren"
   },
   "recordFlow": {
-    "title": "Handel",
-    "sale": "Verkauf",
-    "purchase": "Kauf",
+    "wallet": "Wallet",
+    "amount": "Betrag",
     "sold": "Verkauft",
     "bought": "Gekauft",
-    "reportedValue": "Handelswert laut Quelle",
-    "valueMissing": "Nicht in der Quelle enthalten",
-    "noChainTransaction": "Keine Blockchain-Transaktion verknüpft",
+    "reportedValue": "Handelswert",
+    "valueMissing": "Nicht gemeldet",
     "reportedFee": "Gebühr laut Quelle"
   },
   "exchangeTransfer": {

@@ -477,3 +477,309 @@ fn public_output_requires_the_active_book_and_returns_only_a_checked_policy() {
         assert!(!format!("{refused:?}").contains("PRIVATE_MARKER"));
     }
 }
+
+#[test]
+fn liquid_descriptor_json_preview_and_save_follow_the_selected_chain() {
+    use serde_json::json;
+    let desk = Desk::new("desktop_sources_unrecorded");
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
+    let scope = json!({"workspace_id":"w","profile_id":"p"});
+    let public = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let view = "13".repeat(32);
+    let descriptor = format!("ct(slip77({view}),elwpkh({public}))");
+    let ask = |kind, args: &serde_json::Value| {
+        let response = desk.ask(kind, &args.to_string());
+        let wire = format!("{response:?}");
+        assert!(
+            !wire.contains(&view) && !wire.contains(public) && !wire.contains("PRIVATE_MARKER")
+        );
+        response
+    };
+    let mut args = json!({"kind":"descriptor", "label":"Liquid export", "backend":"liquid",
+        "chain":"liquid", "network":"liquidv1", "expected_scope":scope});
+    for bad in [
+        json!({"chain":"bitcoin", "descriptor":descriptor}),
+        json!({"network":"liquidtestnet", "descriptor":descriptor}),
+        json!({"network":"PRIVATE_MARKER", "descriptor":descriptor}),
+        json!({"chain":"PRIVATE_MARKER", "descriptor":descriptor}),
+    ] {
+        args["wallet_material"] = json!(bad.to_string());
+        for kind in ["ui.wallets.preview_descriptor", "ui.wallets.create"] {
+            assert_eq!(kind_of(&ask(kind, &args)), "error");
+        }
+    }
+    for (label, network, export) in [
+        (
+            "Chain only",
+            "liquidv1",
+            json!({"chain":"liquid", "descriptor":descriptor}),
+        ),
+        (
+            "Network only",
+            "liquidv1",
+            json!({"network":"liquidv1", "descriptor":descriptor}),
+        ),
+        (
+            "Test",
+            "liquidtestnet",
+            json!({"chain":"lbtc", "network":"testnet", "descriptor":descriptor}),
+        ),
+        (
+            "Regtest",
+            "elementsregtest",
+            json!({"chain":"elements", "chain_network":"regtest", "descriptor":descriptor}),
+        ),
+    ] {
+        args["network"] = json!(network);
+        args["wallet_material"] = json!(export.to_string());
+        args["label"] = json!(label);
+        let refuse = json!({"expected_scope":scope, "wallet_material":args["wallet_material"]});
+        assert_eq!(
+            kind_of(&ask("ui.wallets.read_public_export", &refuse)),
+            "error"
+        );
+        let preview = ask("ui.wallets.preview_descriptor", &args);
+        let preview = data(&preview);
+        assert_eq!(get(preview, "chain").and_then(text), Some("liquid"));
+        assert_eq!(get(preview, "network").and_then(text), Some(network));
+        assert!(matches!(get(preview, "addresses"), Some(Value::List(rows)) if !rows.is_empty()));
+        data(&ask("ui.wallets.create", &args));
+        let stored: String = desk
+            .connection()
+            .query_row(
+                "SELECT config_json FROM wallets WHERE label=? AND profile_id='p'",
+                [label],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let cfg: serde_json::Value = serde_json::from_str(&stored).unwrap();
+        assert_eq!(cfg["chain"], "liquid");
+        assert_eq!(cfg["network"], network);
+        assert!(cfg["descriptor"] == descriptor);
+    }
+    let bitcoin =
+        json!({"chain":"btc","bitcoin_network":"mainnet","descriptor":format!("wpkh({public})")});
+    let args = json!({"expected_scope":scope,"kind":"descriptor","label":"Bitcoin export",
+        "wallet_material":bitcoin.to_string()});
+    let preview = ask("ui.wallets.preview_descriptor", &args);
+    assert_eq!(get(data(&preview), "chain").and_then(text), Some("bitcoin"));
+    data(&ask("ui.wallets.create", &args));
+}
+
+#[test]
+fn public_wallet_review_requires_scope_and_projects_only_the_checked_account() {
+    const KIND: &str = "ui.wallets.read_public_export";
+    let desk = Desk::new("desktop_sources_unrecorded");
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
+    let file = desk.base.path().join("export.json");
+    let policy = "wpkh(0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798)";
+    let write = |v: serde_json::Value| std::fs::write(&file, v.to_string()).unwrap();
+    write(serde_json::json!({"descriptor":policy,"label":"PRIVATE_MARKER"}));
+    let scope = serde_json::json!({"workspace_id":"w","profile_id":"p"});
+    let args = serde_json::json!({"source_file":file,"expected_scope":scope});
+    let result = desk.ask(KIND, &args.to_string());
+    let Some(Value::List(accounts)) = get(data(&result), "accounts") else {
+        panic!("missing public accounts")
+    };
+    assert_eq!(accounts.len(), 1);
+    let account = &accounts[0];
+    assert_eq!(get(account, "script").and_then(text), Some("P2WPKH"));
+    let checked = get(account, "wallet_material").and_then(text).unwrap();
+    assert!(checked.starts_with(&format!("{policy}#")));
+    assert!(!format!("{result:?}").contains("PRIVATE_MARKER"));
+    for bad in [
+        serde_json::json!({"source_file":file}),
+        serde_json::json!({"source_file":file,"expected_scope":{"profile_id":"other","workspace_id":"w"}}),
+        serde_json::json!({"source_file":file,"expected_scope":scope,"wallet_material":policy}),
+        serde_json::json!({"source_file":file,"expected_scope":scope,"network":"signet"}),
+        serde_json::json!({"source_file":format!("{} ",file.display()),"expected_scope":scope}),
+    ] {
+        assert_eq!(kind_of(&desk.ask(KIND, &bad.to_string())), "error");
+    }
+    write(serde_json::json!({"descriptor":policy,"seed":"PRIVATE_MARKER"}));
+    let refused = desk.ask(KIND, &args.to_string());
+    assert_eq!(kind_of(&refused), "error");
+    assert!(!format!("{refused:?}").contains("PRIVATE_MARKER"));
+    let create = serde_json::json!({"kind":"descriptor","label":"Reviewed","chain":"bitcoin","network":get(data(&result),"network").and_then(text),"wallet_material":checked,"expected_scope":scope});
+    let saved = desk.ask("ui.wallets.create", &create.to_string());
+    data(&saved);
+    assert!(!format!("{saved:?}").contains(policy));
+}
+
+const PUBLIC_ACCOUNT: &str = "xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz";
+
+#[test]
+fn core_receive_only_scope_survives_worker_review_preview_save_and_reload() {
+    use serde_json::json;
+    let desk = Desk::new("desktop_sources_unrecorded");
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
+    let scope = json!({"workspace_id":"w","profile_id":"p"});
+    let receive = format!("wpkh({PUBLIC_ACCOUNT}/0/*)");
+    let change = format!("wpkh({PUBLIC_ACCOUNT}/1/*)");
+    let single =
+        json!({"descriptors":[{"desc":receive,"internal":false,"active":true}]}).to_string();
+    let pair = json!([{"desc":receive},{"desc":change,"internal":true}]).to_string();
+    for (label, input, count) in [
+        ("Core receive", single, 1),
+        ("Core pair", pair, 2),
+        ("Plain", receive, 2),
+    ] {
+        let request = json!({"expected_scope":scope,"wallet_material":input});
+        let reply = desk.ask("ui.wallets.read_public_export", &request.to_string());
+        let Some(Value::List(accounts)) = get(data(&reply), "accounts") else {
+            panic!("missing accounts")
+        };
+        let [account] = accounts.as_slice() else {
+            panic!("expected one account")
+        };
+        let Some(Value::List(addresses)) = get(account, "addresses") else {
+            panic!("missing addresses")
+        };
+        assert_eq!(addresses.len(), count);
+        assert_eq!(get(&addresses[0], "branch").and_then(text), Some("receive"));
+        let checked = get(account, "wallet_material").and_then(text).unwrap();
+        let args = json!({"kind":"descriptor","label":label,"wallet_material":checked,"expected_scope":scope});
+        if count == 1 {
+            assert!(checked.starts_with('{'));
+            for field in ["descriptor", "change_descriptor"] {
+                let mut bad = args.clone();
+                bad[field] = json!(change);
+                for kind in ["ui.wallets.preview_descriptor", "ui.wallets.create"] {
+                    assert_eq!(kind_of(&desk.ask(kind, &bad.to_string())), "error");
+                }
+            }
+        }
+        let preview = desk.ask("ui.wallets.preview_descriptor", &args.to_string());
+        assert_eq!(
+            get(data(&preview), "has_change_branch"),
+            Some(&Value::Bool(count == 2))
+        );
+        data(&desk.ask("ui.wallets.create", &args.to_string()));
+        let raw: String = desk
+            .connection()
+            .query_row(
+                "SELECT config_json FROM wallets WHERE profile_id='p' AND label=?",
+                [label],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let cfg = serde_json::from_str(&raw).unwrap();
+        let plan = kassiber_wallets::descriptors::load(&cfg)
+            .ok()
+            .flatten()
+            .expect("saved policy");
+        assert_eq!(plan.branches.len(), count);
+        for (i, address) in addresses.iter().enumerate() {
+            let derived = plan
+                .derive(Some(i as u32), 0, 1)
+                .ok()
+                .expect("derived address");
+            assert_eq!(
+                derived[0]["address"].as_str(),
+                get(address, "address").and_then(text)
+            );
+        }
+    }
+}
+
+#[test]
+fn public_review_shows_fixed_key_origins_with_or_without_derivation() {
+    use serde_json::json;
+    let desk = Desk::new("desktop_sources_unrecorded");
+    let key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    for (origin, expected) in [
+        ("[deadbeef]", vec!["deadbeef"]),
+        ("[deadbeef/1/2]", vec!["deadbeef · m/1/2"]),
+        ("", vec![]),
+    ] {
+        let args = json!({"expected_scope":{"workspace_id":"w","profile_id":"p"},"wallet_material":format!("wpkh({origin}{key})")});
+        let reply = desk.ask("ui.wallets.read_public_export", &args.to_string());
+        let Some(Value::List(accounts)) = get(data(&reply), "accounts") else {
+            panic!("missing accounts")
+        };
+        let Some(Value::List(origins)) = get(&accounts[0], "origins") else {
+            panic!("missing origins")
+        };
+        assert_eq!(
+            origins.iter().filter_map(text).collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn cli_repairs_an_older_raw_bsms_in_place_and_refuses_a_different_plan() {
+    use kassiber_wallets::descriptors::load;
+    use serde_json::json;
+    let desk = Desk::new("desktop_sources_unrecorded");
+    let receive = format!("wpkh({PUBLIC_ACCOUNT}/0/*)");
+    let template = receive.replace("/0/*", "/**");
+    let original =
+        json!({"descriptor":receive,"synthesize_change":false,"network":"main","chain":"bitcoin"});
+    let plan = load(&original).ok().flatten().unwrap();
+    let targets = plan.derive(Some(0), 0, 1).ok().unwrap();
+    let address = targets[0]["address"].as_str().unwrap();
+    let record = |paths: &str, first: &str| format!("BSMS 1.0\n{template}\n{paths}\n{first}");
+    let stored =
+        json!({"descriptor":record("/0/*","wrong-address"),"chain":"bitcoin","network":"main"});
+    desk.connection().execute("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('legacy','w','p','Legacy','descriptor',?,'2025')",[stored.to_string()]).unwrap();
+    let read = || {
+        let config: String = desk
+            .connection()
+            .query_row(
+                "SELECT config_json FROM wallets WHERE id='legacy' AND profile_id='p'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(&config).unwrap()
+    };
+    let get = desk.run(&["wallets", "get", "--wallet", "legacy"], &[]);
+    assert!(get.status.success());
+    let projection = String::from_utf8(get.stdout).unwrap();
+    assert!(projection.contains("invalid"));
+    assert!(!projection.contains(PUBLIC_ACCOUNT));
+    let file = desk.base.path().join("repair.json");
+    let update = |cfg: serde_json::Value| {
+        std::fs::write(&file, cfg.to_string()).unwrap();
+        desk.run(
+            &[
+                "wallets",
+                "update",
+                "--wallet",
+                "legacy",
+                "--config-file",
+                file.to_str().unwrap(),
+            ],
+            &[],
+        )
+    };
+    for cfg in [
+        json!({"descriptor":stored["descriptor"],"descriptor_source":"bsms","legacy":true}),
+        json!({"descriptor":record("/0/*,/1/*",address)}),
+        json!({"descriptor":receive}),
+        json!({"descriptor":receive.replace("/0/*","/2/*"),"synthesize_change":false}),
+    ] {
+        let refused = update(cfg);
+        assert!(!refused.status.success());
+        assert!(!String::from_utf8_lossy(&refused.stdout).contains(PUBLIC_ACCOUNT));
+        assert_eq!(read(), stored);
+    }
+    let corrected = record("/0/*", address);
+    let repaired = update(json!({"descriptor":corrected}));
+    assert!(
+        repaired.status.success(),
+        "{}",
+        String::from_utf8_lossy(&repaired.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&repaired.stdout).contains(PUBLIC_ACCOUNT));
+    let saved = read();
+    assert_eq!(saved["descriptor"], corrected);
+    let reloaded = load(&saved).ok().flatten().unwrap();
+    assert_eq!(reloaded.fingerprint, plan.fingerprint);
+    assert_eq!(reloaded.branches.len(), 1);
+    assert!(desk
+        .run(&["wallets", "get", "--wallet", "legacy"], &[])
+        .status
+        .success());
+}

@@ -176,49 +176,46 @@ const EXCHANGE_RECORDED_COUNTERPART: &str = "exchange-recorded-counterpart-v1";
 /// transaction), never a CoinTracking or Blockpit row. Since 2026-12-01 custody links such a record as the platform row's
 /// counterpart (`exchange_recorded_counterpart`) where earlier builds
 /// booked a disposal and a new acquisition. The selection is wider than the
-/// matcher (txids, amounts and times are not compared).
+/// matcher (the actual txids and times are not compared).
+///
+/// A correlated scan of the other wallets for every row is quadratic even
+/// on a book with just one imported wallet. Count candidates of matching
+/// principal once per partition. Subtract the same direction and the same
+/// wallet, adding their intersection back since we subtracted it twice.
+/// Keep all rows until after the windows, including non-platform receipts.
 const EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: &str = concat!(
     "(EXISTS (SELECT 1 FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
-    ") AND EXISTS (WITH platform_tx AS MATERIALIZED ( \
-      SELECT t.wallet_id, \
-        lower(trim(coalesce(t.direction, ''))) AS dir, \
-        (CASE WHEN lower(trim(coalesce(t.direction, ''))) = 'outbound' \
-          AND coalesce(t.amount_includes_fee, 0) != 0 \
-          THEN t.amount - coalesce(t.fee, 0) ELSE t.amount END) AS principal \
-      FROM transactions t \
-      WHERE t.profile_id = ?1 \
-        AND t.excluded = 0 \
-        AND t.wallet_id IN (SELECT w.id FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) IN ",
+    ") AND EXISTS (WITH active AS (\
+       SELECT t.wallet_id, lower(trim(coalesce(t.direction, ''))) AS direction, \
+              CASE WHEN lower(trim(coalesce(t.direction, ''))) = 'outbound' \
+                  AND coalesce(t.amount_includes_fee, 0) != 0 \
+                THEN t.amount - coalesce(t.fee, 0) ELSE t.amount END AS principal, \
+              lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
-    ") AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
-        AND lower(trim(coalesce(t.kind, ''))) IN ",
+    " AND lower(trim(coalesce(t.kind, ''))) IN ",
     movement_kinds!(),
-    "), counterpart_tx AS MATERIALIZED ( \
-      SELECT o.wallet_id, \
-        lower(trim(coalesce(o.direction, ''))) AS dir, \
-        (CASE WHEN lower(trim(coalesce(o.direction, ''))) = 'outbound' \
-          AND coalesce(o.amount_includes_fee, 0) != 0 \
-          THEN o.amount - coalesce(o.fee, 0) ELSE o.amount END) AS principal \
-      FROM transactions o \
-      JOIN wallets ow ON ow.id = o.wallet_id \
-      WHERE o.profile_id = ?1 \
-        AND o.excluded = 0 \
-        AND upper(trim(coalesce(o.asset, ''))) = 'BTC' \
-        AND lower(trim(coalesce(ow.kind, ''))) NOT IN ('cointracking', 'blockpit') \
-        AND (lower(trim(coalesce(ow.kind, ''))) IN ",
+    " AS movement, \
+       CASE WHEN lower(trim(coalesce(w.kind, ''))) NOT IN ('cointracking', 'blockpit') \
+         AND (lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
-    " OR lower(trim(coalesce(o.external_id_kind, ''))) = 'txid' \
-          OR instr(lower(coalesce(o.raw_json, '')), 'tx') > 0 \
-          OR instr(lower(coalesce(o.raw_json, '')), 'transaction') > 0 \
-          OR instr(lower(coalesce(o.raw_json, '')), 'hash') > 0) \
-        AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance c \
-          WHERE c.transaction_id = o.id) \
-    ) \
-    SELECT 1 FROM platform_tx t \
-    JOIN counterpart_tx o ON o.principal = t.principal \
-      AND o.wallet_id != t.wallet_id \
-      AND o.dir != t.dir))"
+    " OR lower(trim(coalesce(t.external_id_kind, ''))) = 'txid' \
+           OR instr(lower(coalesce(t.raw_json, '')), 'tx') > 0 \
+           OR instr(lower(coalesce(t.raw_json, '')), 'transaction') > 0 \
+           OR instr(lower(coalesce(t.raw_json, '')), 'hash') > 0) \
+         AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance c \
+           WHERE c.transaction_id = t.id) THEN 1 ELSE 0 END AS candidate \
+       FROM transactions t JOIN wallets w ON w.id = t.wallet_id \
+       WHERE t.profile_id = ?1 AND t.excluded = 0 \
+         AND upper(trim(coalesce(t.asset, ''))) = 'BTC'\
+     ), paired AS (\
+       SELECT movement, \
+           sum(candidate) OVER (PARTITION BY principal) \
+         - sum(candidate) OVER (PARTITION BY principal, direction) \
+         - sum(candidate) OVER (PARTITION BY principal, wallet_id) \
+         + sum(candidate) OVER (PARTITION BY principal, direction, wallet_id) AS others \
+       FROM active WHERE principal IS NOT NULL\
+     ) SELECT 1 FROM paired WHERE movement AND others > 0))"
 );
 const EXCHANGE_LIGHTNING_HASH: &str = "exchange-lightning-hash-v1";
 /// Since 2026-12-05 the Bark sync's on-chain rows link under the exchange
@@ -1502,6 +1499,27 @@ pub(crate) fn legacy_pair_fee(
     observer(&format!("{LEGACY_PAIR_FEE}.after_commit"))
 }
 
+/// Old writers match these legs without the Ledger account. Record this
+/// compatibility boundary only when the import actually creates a sibling.
+pub(crate) const LEDGER_ACCOUNT_LEGS: &str = "ledger-account-legs-v1";
+
+pub fn mark_ledger_account_legs(conn: &Connection, batch: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at)
+         SELECT ?1,?1,1,json_object('migration',?1,'schema_version',1),strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE NOT EXISTS (SELECT 1 FROM schema_migration_audits WHERE id=?1)
+           AND EXISTS (
+             SELECT 1 FROM import_batch_transactions bt
+             JOIN transactions t ON t.id=bt.transaction_id
+             JOIN transactions other ON other.wallet_id=t.wallet_id AND other.external_id=t.external_id
+                 AND other.direction=t.direction AND other.asset=t.asset AND other.amount=t.amount
+                 AND other.fee=t.fee AND other.id<>t.id
+             WHERE bt.batch_id=?2 AND t.external_id<>'')",
+        [LEDGER_ACCOUNT_LEGS, batch],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2549,10 +2567,48 @@ mod tests {
         assert!(!mark_bark_custody_parity_current(&book.connection, "affected").unwrap());
     }
 
-    /// `exchange-link-hardening-v1` invalidates, once, every processed book
-    /// holding an active platform BTC row (any kind, with or without a txid)
-    /// beside another wallet's observed BTC row, also when the book already
-    /// carries the `exchange-amount-time-v1` audit an earlier build wrote.
+    #[test]
+    fn checking_an_import_for_recorded_counterparts_does_not_scan_each_pair() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        seed(conn);
+        // A single wallet cannot have a recorded counterpart. Repeated
+        // equal amounts and distinct amounts both occur in long exports.
+        conn.execute_batch(
+            "UPDATE wallets SET kind='kraken' WHERE id='wal';
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at)
+             VALUES('other','ws','at','Other','ledgerlive','fixed');",
+        )
+        .unwrap();
+        let steps = |first: usize, last: usize| {
+            conn.execute_batch(&format!(
+                "WITH RECURSIVE seq(i) AS (SELECT {first} UNION ALL SELECT i+1 FROM seq WHERE i<{last})
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,kind,created_at)
+                 SELECT 'x'||i,'ws','at','wal','x'||i,'fixed',
+                 CASE WHEN i%2=0 THEN 'inbound' ELSE 'outbound' END,'BTC',
+                 CASE WHEN i%3=0 THEN i ELSE 10 END,'deposit','fixed' FROM seq;"
+            ))
+            .unwrap();
+            let probe = |sql: String| {
+                let mut statement = conn.prepare(&sql).unwrap();
+                assert!(!statement
+                    .query_row(["at"], |r| r.get::<_, bool>(0))
+                    .unwrap());
+                statement.get_status(rusqlite::StatementStatus::VmStep)
+            };
+            let at_open = EXCHANGE_RECORDED_COUNTERPART_ROW_SQL.replace("?1", "profiles.id");
+            [
+                probe(format!("SELECT {EXCHANGE_RECORDED_COUNTERPART_ROW_SQL}")),
+                probe(format!("SELECT {at_open} FROM profiles WHERE id=?1")),
+            ]
+        };
+        let small = steps(1, 200);
+        let large = steps(201, 800);
+        for (before, after) in small.into_iter().zip(large) {
+            assert!(after < before * 8, "200 rows: {before}, 800 rows: {after}");
+        }
+    }
+
     /// `exchange-recorded-counterpart-v1` selects a processed book whose
     /// platform movement row sits beside another wallet's BTC row no backend
     /// observed: a file import, or a second platform account.
@@ -2652,6 +2708,10 @@ mod tests {
         assert!(!mark_exchange_recorded_counterpart_current(&book.connection, "file").unwrap());
     }
 
+    /// `exchange-link-hardening-v1` invalidates, once, every processed book
+    /// holding an active platform BTC row (any kind, with or without a txid)
+    /// beside another wallet's observed BTC row, also when the book already
+    /// carries the `exchange-amount-time-v1` audit an earlier build wrote.
     #[test]
     fn exchange_link_hardening_invalidates_books_the_amount_time_audit_covered() {
         let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
@@ -2781,17 +2841,12 @@ mod tests {
             .collect::<std::result::Result<_, _>>()
             .unwrap();
         let joined = plan.join("\n");
-        assert!(
-            joined.contains("MATERIALIZE platform_tx")
-                && joined.contains("MATERIALIZE counterpart_tx"),
-            "expected platform_tx and counterpart_tx CTEs to materialize once:\n{joined}"
-        );
         assert_eq!(
             plan.iter()
-                .filter(|line| line.contains("MATERIALIZE platform_tx"))
+                .filter(|line| line.contains("transactions"))
                 .count(),
             1,
-            "platform_tx must not be re-materialized inside counterpart_tx:\n{joined}"
+            "transactions must only be scanned once (no correlated self-scan):\n{joined}"
         );
     }
 }
