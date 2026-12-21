@@ -130,6 +130,8 @@ const SENSITIVE_KEYS: &[&str] = &[
     "token",
     "descriptor",
     "change_descriptor",
+    "wallet_material",
+    "bare_key",
     "blinding_key",
     "auth_header",
     "password",

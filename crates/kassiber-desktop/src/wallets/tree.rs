@@ -1,7 +1,7 @@
 //! Book-local wallet navigation. Membership is presentation only. Every leaf
 //! routes to a real connection, even when two stores settle to the same one.
 use super::{
-    common,
+    account_groups, common,
     conn::{self, Conn},
     detail, groups,
 };
@@ -31,25 +31,27 @@ pub(super) struct State {
     popup_search: bool,
 }
 
+fn allowed(a: &App) -> bool {
+    !a.locked
+        && !detail::switching_book(a)
+        && !a.prefs.hide_sensitive()
+        && a.onboarding.identity.is_some()
+        && a.onboarding.import_root_error.is_none()
+}
+
 fn current(a: &App) -> Option<Conn> {
-    if a.locked
-        || a.switching()
-        || a.shell.switching_profile.is_some()
-        || a.prefs.hide_sensitive()
-        || a.onboarding.identity.is_none()
-        || a.onboarding.import_root_error.is_some()
-    {
+    if !allowed(a) {
         return None;
     }
     conn::find(a, &super::route_id(a)?).filter(|c| !c.is_backend())
 }
 
 pub(super) fn visible(a: &App) -> bool {
-    current(a).is_some()
+    allowed(a) && (account_groups::current(a).is_some() || current(a).is_some())
 }
 
 fn toggle(a: &mut App) {
-    if current(a).is_some() {
+    if visible(a) {
         a.wallets.tree.search = TextEdit::default();
         a.wallets.tree.search.focused = true;
         a.wallets.tree.popup_search = true;
@@ -69,7 +71,7 @@ fn dismiss(a: &mut App) {
 }
 
 pub(super) fn poll(a: &mut App) {
-    if current(a).is_none() {
+    if !visible(a) {
         if a.shell.popup == Some(crate::shell::Popup::Wallets) {
             a.shell.popup = None;
         }
@@ -84,8 +86,11 @@ pub(super) fn poll(a: &mut App) {
     }
 }
 
-fn open(a: &mut App, id: &str, parent: Option<&str>, keep_open: Option<String>) {
-    let Some(from) = current(a) else { return };
+pub(super) fn open(a: &mut App, id: &str, parent: Option<&str>, keep_open: Option<String>) {
+    if !visible(a) || a.wallets.account_groups.editing() {
+        return;
+    }
+    let from = current(a);
     let Some(to) = conn::find(a, id).filter(|c| !c.is_backend()) else {
         return;
     };
@@ -99,12 +104,15 @@ fn open(a: &mut App, id: &str, parent: Option<&str>, keep_open: Option<String>) 
         state.preferred.insert(id.to_owned(), key.to_owned());
         state.expanded.insert(key.to_owned());
     }
-    if from.id == id {
+    if from.as_ref().is_some_and(|c| c.id == id) {
         return;
     }
     // Carry only the selected tab. Bind fresh detail reads to the new wallet
     // before the next frame, without opening a sync or a live node request.
-    let tab = a.wallets.detail.tab.for_connection(&from);
+    let tab = from
+        .as_ref()
+        .filter(|c| !c.is_node())
+        .map(|c| a.wallets.detail.tab.for_connection(c));
     let node_tab = a.wallets.node.tab;
     a.navigate(&format!("/connections/{id}"));
     if super::route_id(a).as_deref() != Some(id) {
@@ -114,7 +122,7 @@ fn open(a: &mut App, id: &str, parent: Option<&str>, keep_open: Option<String>) 
         super::node::switch(
             a,
             id,
-            if from.is_node() {
+            if from.as_ref().is_some_and(Conn::is_node) {
                 node_tab
             } else {
                 Default::default()
@@ -122,7 +130,7 @@ fn open(a: &mut App, id: &str, parent: Option<&str>, keep_open: Option<String>) 
         );
     } else {
         detail::load(a, &to);
-        if !from.is_node() {
+        if let Some(tab) = tab {
             detail::select_tab(a, tab);
         }
     }
@@ -394,7 +402,10 @@ pub(crate) fn sidebar(
     compact: bool,
     layer: &mut Vec<El>,
 ) -> Option<El> {
-    let wallet = current(a)?;
+    if !visible(a) {
+        return None;
+    }
+    let wallet = current(a);
     let open = a.shell.popup == Some(crate::shell::Popup::Wallets);
     let back = crate::shell::sidebar::nav_button(
         tk,
@@ -429,10 +440,17 @@ pub(crate) fn sidebar(
         let header = row().key("wt-heading").w_full().h(tk.r(2.)).center_y();
         let hint = format!(
             "{} · {}",
-            wallet.label,
+            wallet
+                .as_ref()
+                .map(|w| w.label.as_str())
+                .or_else(|| account_groups::current(a).map(|g| g.label.as_str()))
+                .unwrap_or_default(),
             t("connections:sidebar.switchWallet")
         );
-        let mut switch = header.justify_center().child(logo(a, cx, tk, &wallet));
+        let mut switch = header.justify_center().child(wallet.as_ref().map_or_else(
+            || ic(&I::WALLET_CARDS, tk.r(1.1), tk.sidebar_fg),
+            |w| logo(a, cx, tk, w),
+        ));
         if can_switch(a) {
             switch = switch
                 .key("wt-toggle")
@@ -566,8 +584,83 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
             wallets = wallets.child(items);
         }
     }
-    let mut singles_title = shops;
-    for c in singles.into_iter().filter(|c| matches(c, &[], &q)) {
+    let by_id: BTreeMap<_, _> = rows
+        .iter()
+        .filter(|c| !c.is_backend())
+        .map(|c| (c.id.as_str(), c))
+        .collect();
+    let mut grouped = BTreeSet::new();
+    let mut grouped_title = false;
+    for group in account_groups::groups(a) {
+        let fields = [group.label.to_lowercase()];
+        let children: Vec<_> = group
+            .accounts
+            .iter()
+            .filter_map(|m| {
+                let c = by_id.get(m.wallet.as_str())?;
+                grouped.insert(c.id.as_str());
+                matches(c, &fields, &q).then_some(*c)
+            })
+            .collect();
+        if children.is_empty() {
+            continue;
+        }
+        count += 1;
+        let home = account_groups::route(a) == Some(group.group.as_str());
+        let selected = home || children.iter().any(|c| c.id == id);
+        if count > limit && !selected {
+            continue;
+        }
+        if !grouped_title {
+            wallets = wallets.child(section(t("connections:accountGroups.title")));
+            grouped_title = true;
+        }
+        let group_id = group.group.clone();
+        let heading = line(tk, format!("wt-accounts-{group_id}"), &group.label, home)
+            .child(ic(&I::WALLET_CARDS, tk.r(1.), tk.sidebar_muted_fg))
+            .child(label(tk, &group.label, home).font(tk.tsm(600.)))
+            .child(
+                text(group.accounts.len().to_string())
+                    .font(tk.txs(500.))
+                    .color(tk.sidebar_muted_fg),
+            );
+        let go = move |a: &mut App, tx: &mut rune::Tx| {
+            if visible(a) {
+                if a.wallets.tree.popup_search {
+                    dismiss(a);
+                }
+                account_groups::open(a, &group_id);
+                tx.scroll_to_instant("app-main", 0., 0.);
+            }
+        };
+        wallets = wallets.child(if matches_terms(&fields, &[], &q) {
+            first.bind(heading, go)
+        } else {
+            heading.on_press(go)
+        });
+        if selected || !q.is_empty() {
+            let mut items = col().w_full().pl(tk.r(1.16)).gap(tk.r(0.08));
+            for c in children {
+                count += 1;
+                if count <= limit || c.id == id {
+                    items = items.child(leaf(
+                        tk,
+                        logo(a, cx, tk, c),
+                        format!("wt-account-{}", c.id),
+                        c,
+                        (None, c.id == id),
+                        &mut first,
+                    ));
+                }
+            }
+            wallets = wallets.child(items);
+        }
+    }
+    let mut singles_title = shops || grouped_title;
+    for c in singles
+        .into_iter()
+        .filter(|c| !grouped.contains(c.id.as_str()) && matches(c, &[], &q))
+    {
         count += 1;
         if count <= limit || c.id == id {
             if singles_title {
@@ -793,6 +886,79 @@ mod tests {
         rt.settle_all();
         rt.frame(1. / 60.);
         rt
+    }
+
+    #[test]
+    fn repeated_group_observations_stay_inline_and_never_search_by_account_name() {
+        let mut rt = navigation((1440., 900.));
+        rt.update(|a, _| {
+            account_groups::grouped_book(a);
+            account_groups::open(a, "g");
+            account_groups::poll(a);
+            let id = a.pending.iter()
+                .find(|(_, (tag, _, _))| *tag == "wallets.groups.activity").unwrap().0.clone();
+            drop_answers(a);
+            let records = json!([
+                {"id":"local-first","time":"2026-03-01","delta_msat":1000},
+                {"id":"local-second","time":"2026-03-02","delta_msat":2000}
+            ]);
+            answer(a, &id, "ui.wallets.groups.activity", json!({
+                "group":"g","version":"v","page":0,"total":2,"entries":[
+                    {"txid":"ab".repeat(32),"observations":[{"wallet":"w","count":2,"records":records}]},
+                    {"txid":"bc".repeat(32),"observations":[{"wallet":"w","count":2}]}
+                ]
+            }));
+            a.pump();
+            a.sent.clear();
+        });
+        rt.frame(1. / 60.);
+        rt.settle_all();
+        press(&mut rt, "accounts-tx-0");
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("local-first") && tree.contains("local-second"));
+        // A legacy response with only the count cannot offer a safe link.
+        press(&mut rt, "accounts-tx-1");
+        assert!(!rt.accessibility_json().to_string().contains("local-first"));
+        assert_eq!(account_groups::route(&rt.state), Some("g"));
+        assert!(rt.state.detail.open.is_none());
+        assert!(
+            rt.state
+                .sent
+                .iter()
+                .all(|(kind, _)| !kind.starts_with("ui.transactions."))
+        );
+    }
+
+    #[test]
+    fn group_home_switch_account_and_back_keep_actions_on_real_wallets() {
+        let mut rt = navigation((1440., 900.));
+        rt.update(|a, _| {
+            account_groups::grouped_book(a);
+            a.sent.clear();
+        });
+        rt.frame(1. / 60.);
+        rt.settle_all();
+        press(&mut rt, "accounts-open-g");
+        assert_eq!(account_groups::route(&rt.state), Some("g"));
+        assert!(super::super::route_id(&rt.state).is_none());
+        assert!(rt.find("wd-refresh").is_none());
+        press(&mut rt, "accounts-child-w");
+        assert_eq!(rt.state.wallets.detail.wallet, "w");
+        press(&mut rt, "wd-tab-coins");
+        press(&mut rt, "wt-account-b");
+        assert_eq!(rt.state.wallets.detail.wallet, "b");
+        assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Coins);
+        press(&mut rt, "wd-back");
+        assert_eq!(account_groups::route(&rt.state), Some("g"));
+        press(&mut rt, "accounts-back");
+        assert_eq!(rt.state.route.0, "/connections");
+        for (kind, args) in &rt.state.sent {
+            assert_ne!(args["wallet"], "g");
+            assert!(
+                !kind.contains("sync") && !kind.contains("descriptor"),
+                "{kind}"
+            );
+        }
     }
 
     fn key(rt: &mut rune::Runtime<App>, key: rune::Key) {

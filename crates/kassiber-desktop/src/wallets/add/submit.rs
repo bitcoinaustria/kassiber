@@ -352,6 +352,9 @@ fn selected_is_core(app: &App) -> bool {
 
 /// `missingBackend`.
 pub fn missing_backend(app: &App) -> bool {
+    if selected(app).id == "descriptor" {
+        return st(app).form.sync_after && selected_backend(app).is_none();
+    }
     matches!(
         kind(app),
         SetupKind::Descriptor
@@ -361,8 +364,23 @@ pub fn missing_backend(app: &App) -> bool {
     ) && selected_options(app).is_empty()
 }
 
+pub(super) fn choose_backend(app: &mut App, name: &str) {
+    let importing = selected(app).id == "descriptor";
+    let s = stm(app);
+    s.form.backend = name.to_owned();
+    if importing {
+        s.form.no_backend_selected = name.is_empty();
+        s.form.sync_after = false;
+    }
+    s.errors.remove("backend");
+    coverage_inputs_changed(app);
+}
+
 /// The effect that fills the backend from the default when the options arrive.
 pub fn apply_default_backend(app: &mut App) {
+    if st(app).form.no_backend_selected {
+        return;
+    }
     let k = kind(app);
     if !matches!(
         k,
@@ -531,6 +549,8 @@ pub fn submit_label(app: &App) -> String {
         "coinos.submit"
     } else if k == SetupKind::Descriptor && f.sync_after {
         "add.submit.createAndScan"
+    } else if src.id == "descriptor" {
+        "walletImport.save"
     } else if k == SetupKind::BullbitcoinWallet && f.bull_mode == "existing_wallets" {
         "add.submit.saveWalletMapping"
     } else if k == SetupKind::BullbitcoinWallet && f.bull_networks.len() > 1 {
@@ -639,7 +659,10 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
                 }
             }
             gap_errors(&mut e, &f.gap_limit.text);
-            if !descriptor_options(app).is_empty() && f.backend.trim().is_empty() {
+            if (src.id != "descriptor" || f.sync_after)
+                && !descriptor_options(app).is_empty()
+                && f.backend.trim().is_empty()
+            {
                 e.push(("backend", t("connections:add.validation.chooseBackend")));
             }
             if !txt(&f.birthday).is_empty() && !parse_date(&f.birthday.text) {
@@ -995,6 +1018,15 @@ pub fn submit(app: &mut App) {
     let src = selected(app);
     let m = meta(src.id);
     let k = m.kind();
+    if src.id == "descriptor" {
+        if super::public::review(app).is_none() {
+            super::public::preview(app);
+            return;
+        }
+        if missing_backend(app) {
+            return;
+        }
+    }
     if history_import(app) && !is_history_source(src) {
         stm(app).setup_error = Some(t("connections:add.enrichment.errorNoFormat"));
         return;
@@ -1023,6 +1055,13 @@ pub fn submit(app: &mut App) {
     let errors = validate(app);
     stm(app).errors = errors.iter().cloned().collect();
     if !errors.is_empty() {
+        if src.id == "descriptor"
+            && errors
+                .iter()
+                .any(|(key, _)| matches!(*key, "birthday" | "gapLimit"))
+        {
+            stm(app).import.advanced = true;
+        }
         return;
     }
     let f = form(app);
@@ -1271,7 +1310,7 @@ pub fn first_required_missing(app: &App) -> Option<(&'static str, bool)> {
     let file_required = m.source_format != Some("generic_ledger");
     match m.kind() {
         SetupKind::Descriptor => select(
-            backend_required(descriptor_options(app)),
+            (src.id != "descriptor" || f.sync_after) && backend_required(descriptor_options(app)),
             "connection-backend",
         )
         .or_else(|| text(empty(&f.wallet_material), "connection-wallet-material")),
@@ -1377,6 +1416,9 @@ fn after_coverage(app: &mut App, mut job: Job) {
         let bare = wallet_material::detect(&job.form.wallet_material.text).kind
             == wallet_material::Kind::BareXpub;
         if bare && job.form.script_type.is_empty() {
+            if job.source_id == "descriptor" {
+                return fail_job(app, job, t("connections:walletImport.invalid"));
+            }
             let args = json!({
                 "wallet_material": txt(&job.form.wallet_material),
                 "backend": opt(&job.form.backend),
@@ -1440,7 +1482,7 @@ fn create_descriptor(app: &mut App, mut job: Job, script_types: Option<Vec<Strin
         "kind": m.wallet_kind.unwrap_or("descriptor"),
         "backend": opt(&job.form.backend),
         "chain": m.chain,
-        "network": m.network,
+        "network": job.form.import_network.as_deref().or(m.network),
         "wallet_material": txt(&job.form.wallet_material),
         "script_types": script_types,
         "gap_limit": txt(&job.form.gap_limit).parse::<i64>().ok(),
@@ -2601,6 +2643,9 @@ pub type Sent = (String, crate::app::Ticket);
 /// "Preview addresses": detect script types first for a bare xpub on auto, then derive five.
 /// Script-type detection asks the backend (egress), as the web's does.
 pub fn preview_addresses(app: &mut App) {
+    if selected(app).id == "descriptor" {
+        return super::public::preview(app);
+    }
     let m = meta(selected(app).id);
     let f = &st(app).form;
     if txt(&f.wallet_material).is_empty() || st(app).preview_pending {
@@ -2780,6 +2825,7 @@ fn probe_message(d: &Value, fallback: &str) -> String {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "wallets.add.job" => on_job(app, r),
+        "wallets.add.public" => super::public::answer(app, r),
         "wallets.add.backends" | "wallets.add.settings" | "wallets.add.wallets" => {
             if tag == "wallets.add.backends" {
                 apply_default_backend(app);
@@ -3487,6 +3533,7 @@ mod tests {
     #[test]
     fn stale_coverage_preview_and_core_detect_replies_are_dropped() {
         let mut app = crate::app::tests::quiet_app();
+        app.locked = false;
         app.reads.insert(
             "ui.backends.options".into(),
             Reply {

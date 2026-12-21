@@ -225,6 +225,21 @@ fn extra_fields(format: Format, fields: &Fields) -> Json {
     ])
 }
 
+/// A date-free tax statement comparison can flag a possible correction.
+/// It must never be used to match two payments or discard either of them.
+pub(super) fn without_date(format: Format, raw: &str) -> Option<Proof> {
+    let mut original: Json = serde_json::from_str(raw).ok()?;
+    let cells = original.as_object_mut()?;
+    let size = cells.len();
+    cells.retain(|name, _| !matches!(river::column(name).as_str(), "date" | "date (utc)"));
+    if cells.len() == size {
+        return None;
+    }
+    canonical_cells(format, &mut original);
+    original.sort_all_objects();
+    Some(Sha256::digest(original.to_string().as_bytes()).into())
+}
+
 pub(super) fn proof(format: Format, fields: &Fields) -> Option<Proof> {
     let raw = string(fields, "raw_json");
     let mut original: Json = serde_json::from_str(&raw).ok()?;

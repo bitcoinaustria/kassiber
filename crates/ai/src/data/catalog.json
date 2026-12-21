@@ -310,6 +310,11 @@
      "wallet": {
       "type": "string",
       "description": "Wallet id or label to read coin inventory for."
+     },
+     "inventory_page": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Zero-based page of the local inventory. Omit for the first page. Check freshness and totals again before combining pages."
      }
     }
    },
@@ -10109,6 +10114,37 @@
    "kind_class": "mutating",
    "daemon_kind": "ui.chat_files.reference.apply",
    "summary_template": "Save a private document link",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.activity",
+   "wire_name": "ui_wallets_groups_activity",
+   "description": "Read 25 local Bitcoin payments per page across a display group. Use the group and version from ui_wallets_groups_list. Start at page 0. Reload groups after a change. One transaction can have multiple account observations. A null delta means the movement is ambiguous. Grouping establishes no ownership or tax treatment.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "group": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "group",
+     "version",
+     "page"
+    ]
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.groups.activity",
+   "summary_template": "Read Bitcoin account group activity",
    "egresses": false,
    "reversible": false
   },

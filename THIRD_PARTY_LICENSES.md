@@ -113,7 +113,7 @@ third-party package or runtime requirement is added.
 | `lwk_common` | `=0.20.0` (exact, default features off) | LWK's network parameters and store traits; no SQLite or network feature | MIT OR BSD-2-Clause |
 | `lwk_registry` | `0.20.0` (transitive, `client` feature off) | Required by `lwk_wollet` 0.20 for asset-registry types; its `reqwest` client is compiled out, and `crates/net/tests/dependencies.rs` fails if the feature appears | MIT OR BSD-2-Clause |
 | `bitcoin_hashes` / `bitcoin-internals` | `1.2.0` / `0.6.0` (transitive) | The hash and internals crates `elements` 0.27 builds on, alongside the 0.14 line `bitcoin` 0.32 uses | CC0-1.0 |
-| `aes-gcm-siv`, `fxhash`, `qr_code`, `bmp-monochrome`, `regex-lite`, `tokio-macros` | locked transitive | LWK's own store encryption, hashing, QR, parsing and runtime-macro dependencies. The backend calls none of them directly, and `tokio` has no `net` feature in this tree | MIT OR Apache-2.0 / MIT (`bmp-monochrome`, `tokio-macros`) |
+| `aes-gcm-siv`, `fxhash`, `qr_code`, `bmp-monochrome`, `regex-lite`, `tokio-macros` | locked transitive | LWK's own store encryption, hashing, QR, parsing and runtime-macro dependencies. Wallet tests reuse the QR encoder for image round trips. In the backend, `tokio` has no `net` feature in this tree | MIT OR Apache-2.0 / MIT (`bmp-monochrome`, `tokio-macros`) |
 | `bip39` | `=2.2.2`, no default features (already locked through LWK) | The BIP39 English word list, so the workbook reader can recognise a recovery word list in an attached file and mask it; Kassiber is watch-only and never derives or keeps a seed | CC0-1.0 |
 | `bitcoin_hashes` | `0.14` (already locked) | Python-compatible UUIDv5 review identities using the existing SHA-1 primitive | CC0-1.0 |
 | `bitcoin` | `0.32` | Native watch-only BIP32 derivation, key validation, scripts and addresses, including synthetic regtest addresses in managed node tests. Custody also reads the payout address a platform row names into its output script. Cryptography and Bitcoin encodings have no standard-library equivalent | CC0-1.0 |
@@ -131,6 +131,7 @@ third-party package or runtime requirement is added.
 | `time` | 0.3 (already locked) | Calendar validation for host-rendered documents and RFC 3339 parsing for the host. Rust std lacks these calendar and timestamp parsers. | MIT OR Apache-2.0 |
 | `chacha20poly1305` | 0.10.1 (already locked) | XChaCha20-Poly1305 authenticates each extension record under an independent random key. The standard library provides no authenticated cipher. The host reuses base64 for binary fields. | Apache-2.0 OR MIT |
 | `wasmi` and `wasmparser` | 1.1.0 and 0.239.0 (already locked) | Direct use for offline extension validation and fuel-limited interpretation. Rust has no standard WebAssembly runtime. The SDK and host reuse locked serde, serde_json, base64, sha2, time, num-bigint and tempfile. The desktop shares the SDK types and base64 codec, and the daemon reuses the isolated host. The host reuses getrandom 0.4.3 for OS-generated history identifiers, record keys and Windows sandbox identities. The standard library lacks a stable secure random source. The host uses kassiber-backup for authenticated age encryption and zeroize to clear sensitive buffers. The host reuses kassiber-ipc and its locked libc bindings for isolated child launches and Linux seccomp. No new external packages. | MIT OR Apache-2.0 (wasmparser also Apache-2.0 WITH LLVM-exception) |
+| `image` / `quircs` / `num-derive` | 0.25.10 (already locked) / 0.10.3 / 0.4.2 | Offline PNG and JPEG reading and QR decoding for public wallet exports. The standard library and QR encoder cannot decode them. The reader reuses serde, zeroize and the existing IPC sandbox. | MIT OR Apache-2.0 / MIT (see notice below) / MIT OR Apache-2.0 |
 | Typst's transitive crates (`krilla`, `hayro-*`, `rustybuzz`/`ttf-parser`, `icu_*`, `image`, `tiny-skia`, `wasmi`/`wasmparser` and others; 216 locked packages) | locked transitive | Text shaping, Unicode segmentation, image decoding and PDF writing inside the engine; Kassiber exposes no plugin, image-file or font-file input | mostly MIT OR Apache-2.0; also Apache-2.0, MIT, Unicode-3.0 (`icu_*`, `zerovec`, `yoke`, `litemap`), BSD-2-Clause (`arrayref`, `kamadak-exif`, `mutate_once`), BSD-3-Clause (`tiny-skia`), Zlib (`slotmap`), Apache-2.0 WITH LLVM-exception (`wasmparser`, `ar_archive_writer`), 0BSD OR CC0-1.0 (`roman-numerals-rs`), Unlicense OR MIT (`csv`, `byteorder-lite`) |
 | `keyring-core` | `1.0.0` | Rust trait layer for desktop AI-provider storage and runtime CLI remembered unlock; no standard-library native credential API | MIT OR Apache-2.0 |
 | `apple-native-keyring-store` | `1.0.0` | macOS Keychain backend for AI provider API keys and opt-in database passphrase remember-unlock | MIT OR Apache-2.0 |
@@ -158,8 +159,8 @@ third-party package or runtime requirement is added.
 | `ssh-key` / `signature` | `=0.6.7` / `=2.2.0`, default features off, `std` and `ed25519` only | In-process `verify-download` signature check replacing the `ssh-keygen -Y verify` subprocess: the SSHSIG signed-data encoding and Ed25519 verification. Kassiber keeps OpenSSH's own armour and field parsing, which the crate's stricter PEM decoder does not reproduce. No key generation, encryption, RSA, ECDSA or I/O | Apache-2.0 OR MIT |
 | `plist` | `=1.10.3`, default features off, already locked through Typst's syntect | `kassiber-release`'s macOS steps: reads the entitlements and provisioning-profile property lists Apple's tools print | MIT |
 | `ed25519-dalek` / `ed25519` / `ssh-encoding` / `ssh-cipher` / `pem-rfc7468` / `base64ct` | locked transitive (`2.2.0` / `2.2.3` / `0.2.0` / `0.2.0` / `0.7.0` / `1.8.3`) | ssh-key's Ed25519 verifier (canonical-scalar checking, as OpenSSH 10.6 verifies) and its wire, cipher-name and PEM support; the lockfile also lists ssh-key's optional RSA/ECDSA crates, which are not compiled | BSD-3-Clause / Apache-2.0 OR MIT |
-| `zeroize` | `1` | Erases application-owned passphrase, fd input, key-literal and decoded exchange credential buffers on drop, including error paths | MIT OR Apache-2.0 |
-| `nix` / `libc` | `0.30` / `0.2` | OS-account-home/uid lookup, no-follow file flags, exclusive atomic storage publication unavailable in the standard library, consuming raw passphrase fds without assuming a valid Rust descriptor, test-only journal-loader process CPU timing, and the provider broker's SIGTERM to a tracked agent, errno names and executable lookup | MIT / MIT OR Apache-2.0 |
+| `zeroize` | `1` | Erases application-owned passphrase, fd input, Smart Import intake, key-literal and decoded exchange credential buffers on drop, including error paths | MIT OR Apache-2.0 |
+| `nix` / `libc` | `0.30` / `0.2` | OS-account-home/uid lookup, no-follow file flags, descriptor-relative Smart Import directory iteration unavailable in the standard library, exclusive atomic storage publication unavailable in the standard library, consuming raw passphrase fds without assuming a valid Rust descriptor, test-only journal-loader process CPU timing, and the provider broker's SIGTERM to a tracked agent, errno names and executable lookup | MIT / MIT OR Apache-2.0 |
 | `windows-sys` | `0.61` | Windows AppContainer launch, job limits, native ownership SID checks, stable AppData, Python-compatible file identity and the per-user Startup Apps entry. Kassiber paths reuses the locked `tempfile` crate and these bindings for write-through publication of extension histories and exports. Rust's standard library lacks write-through rename, AppContainer, SID and registry APIs. | MIT OR Apache-2.0 |
 | `rpassword` | `7` | Restoring no-echo controlling-terminal passphrase prompt; the standard library has no portable terminal echo control | Apache-2.0 OR MIT |
 | `toml_edit` | `0.25`, parse only (dev only) | Parse Cargo dependency, feature, patch/replace and source policy in the network chokepoint regression scanner; the standard library has no TOML parser, and line matching missed valid Cargo syntax | MIT OR Apache-2.0 |
@@ -167,6 +168,29 @@ third-party package or runtime requirement is added.
 | `flate2` | `1.1.9` (exact; pure Rust backend) | Inflate local Kraken and generic-ledger XLSX ZIP members without extracting files or starting a subprocess, and (test-only, `kassiber-envelope`) the locked gzip redaction corpora; the standard library has no DEFLATE decoder | MIT OR Apache-2.0 |
 
 | `bitcoin_hashes` | `0.14.101` | HASH160/SHA-256 for replaying legacy public HTLC witness evidence; std and existing SHA-256 code do not provide RIPEMD160. Pure hashing only; no transport or key handling | CC0-1.0 |
+
+### QR decoder
+
+The `quircs` distribution includes this notice in its LICENSE file.
+
+    Copyright (C)
+    2010-2012 Daniel Beer <dlbeer@gmail.com>
+    2020 Friedel Ziegelmayer <me@dignifiedquire.com>
+
+    Permission to use, copy, modify, and/or distribute this software for
+    any purpose with or without fee is hereby granted, provided that the
+    above copyright notice and this permission notice appear in all
+    copies.
+
+    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+    WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+    WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+    AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL
+    DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR
+    PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+    TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+    PERFORMANCE OF THIS SOFTWARE.
+
 
 ## Desktop app (`crates/kassiber-desktop`)
 

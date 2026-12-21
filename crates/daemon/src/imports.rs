@@ -7,7 +7,13 @@ use kassiber_runtime::store::Book;
 use crate::output::{with_request_id, RequestId};
 use crate::{Daemon, Handled};
 
-pub const KINDS: &[&str] = &["ui.imports.list", "ui.imports.rollback"];
+pub const KINDS: &[&str] = &[
+    "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
+    "ui.imports.list",
+    "ui.imports.rollback",
+];
 
 pub(super) fn optional_string(args: &Value, key: &str) -> Result<Option<String>, AppError> {
     match get(args, key) {
@@ -78,6 +84,24 @@ pub(super) fn handle(
         }
     };
     let book = daemon.book.as_mut().expect("opened book");
+    if kind == "ui.wallets.inbox_preview" {
+        let payload = kassiber_wallets::smart_import::preview(get(args, "paths"))?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            false,
+        ));
+    }
+    if matches!(kind, "ui.wallets.inbox_plan" | "ui.wallets.inbox_apply") {
+        let apply = kind == "ui.wallets.inbox_apply";
+        if get(args, "files").is_none() {
+            return Err(AppError::new("validation", "Inspect the selected files first.").into());
+        }
+        let payload = book.inbox_batch(args, apply)?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            apply,
+        ));
+    }
     let payload = if kind == "ui.imports.list" {
         list(book.as_mut(), args)?
     } else {

@@ -10,6 +10,11 @@ written.
 
 ## Supported import paths
 
+For several local exports or a folder, start with
+[Smart Import](smart-import.md). It checks formats and overlap offline,
+previews the destination of each eligible export in the active book and
+requires explicit confirmation before saving the selected files together.
+
 - generic JSON / CSV transaction files
 - generic ledger: a fill-in Excel (`.xlsx`) or CSV/TSV template for manual entry
 - local-AI photo/PDF OCR drafts (`wallets preview-document` / `wallets import-document`)
@@ -1217,8 +1222,9 @@ Run the import again with the choice:
   so the same export or the next API sync does not ask again and reports the
   kept values in `corrections_ignored`. A new source price, payment hash,
   kind, account or fee convention requires a fresh decision even if the
-  amounts stayed the same. Rolling back the import run that recorded an
-  answer also retires that decision.
+  amounts stayed the same. If the run added rows, rolling it back also
+  retires its answers. A run that added no rows still records coverage,
+  but has nothing to roll back. Its answers remain in effect.
 - Choose `--changed-rows import` only for separate transactions. This
   answers the open differences and preserves earlier decisions to skip
   other rows. If no differences are awaiting a decision, an explicit CLI
@@ -3117,7 +3123,9 @@ kassiber wallets import-binance-history --workspace W --profile P \
 The columns must be exactly `User_ID,UTC_Time,Account,Operation,Coin,Change,Remark`
 and `UTC_Time` a `YYYY-MM-DD HH:MM:SS` UTC time. Keep one Binance user
 per wallet. The importer checks `User_ID` within the export and against
-previous history before writing. It goes through the
+earlier Binance Transaction History rows linked to their import runs
+that still have a readable `User_ID`. Check the account yourself for
+older imports missing that link or ID. It goes through the
 [exchange contract](exchange-contract.md): every asset is read, and the
 wallet's `asset_scope` filters events before their operation is read, so an
 operation Kassiber does not map in another coin never stops a `bitcoin`

@@ -711,10 +711,12 @@ search. The full table also supports multi-word wallet search and Enter
 respects its filters and sort order. These actions read local data only.
 Both privacy modes hide the switcher and clear its search.
 
-In Wallets & sources, on-chain wallets open on **Overview**. The balance
-panel shows the wallet's balance, UTXOs, transaction count and date span,
-last sync and backend. Below it, up to four recent transactions open in the
-docked detail panel. **View all** switches to the wallet's Transactions tab.
+In Wallets & sources, on-chain wallets open on **Overview** with the balance
+and its history above up to four recent transactions. The header shows the
+backend and last sync when available. The tabs show transaction and coin
+counts. The balance moves into the header on other tabs. Recent activity
+includes the date span when known and opens in the docked detail panel.
+**View all** switches to the wallet's Transactions tab.
 Both views show each transaction in its own asset. For swaps between different
 assets, the amount and rate belong to the displayed leg.
 Other sources keep their existing tabs and monthly balance panel.
@@ -738,24 +740,23 @@ range is priced, otherwise it stays in bitcoin. Hiding amounts removes the
 chart and masks transaction amounts and descriptions. Changing the range
 reads only the local book and never starts a sync.
 
-When the on-chain inventory and the books
-disagree, a card compares the two. One Status card sits under the panel: its
-header names the source's mode and state, its first row says how far the
-source reaches with the actions that extend it, and every item that needs
-attention follows as a row of its own: no backend (Add backend replaces Sync
-now), the last sync error, a balance check, and transactions marked for
-review, failed or without a price (counted by the wallet-scoped
-`ui.transactions.dashboard` read the Transactions page uses, linking into
-that page filtered to the wallet). Pending transactions (no confirmation time
-yet) are not review items and block no report: they get one quiet row of
-their own. A balance check shows there only when the
+For on-chain wallets, **Details** shows source coverage, wallet settings,
+balance checks and any difference between the local inventory and the books.
+Other tabs link to Details when attention is needed. A sync error or missing
+backend keeps its actions on the current tab as well. Other sources show
+Status under the balance panel. Status gives the source's mode and state,
+the period covered and the actions available to extend it. Rows for review,
+failed and unpriced transactions use the wallet-scoped
+`ui.transactions.dashboard` read and open the filtered Transactions page.
+Pending transactions block no report. They appear beside recent activity on
+Overview or in a quiet Status row for other sources. A balance check shows there only when the
 latest reported balance differs (or waits for the next sync), with its
 reported, booked and difference amounts, or as one quiet row when a stored
 balance (exchange API, holdings check, your own entry) matches; a derived
 chain or node check that matches is not shown there, since it compares the
-book with the data it came from. With nothing to act on (a current source
-and none of these rows) the card is not shown; "No activity after…" and
-Clear statement are in the header's More menu too. An archived wallet (More
+book with the data it came from. Details keeps the coverage row for a current source. Other tabs omit
+an empty Status card. "No activity after…" and Clear statement are also
+in the header's More menu. An archived wallet (More
 menu → Archive wallet…, one confirmation that is the plaintext acknowledgement
 on a plaintext book and asks for the passphrase on an encrypted one; Restore
 wallet undoes it at once, after the passphrase on an encrypted book; a wallet
@@ -770,14 +771,32 @@ marks a wallet whose latest reported balance differs, and such a wallet is a
 Needs attention condition until a later read shows it matching. Tabs carry
 the rest. Transactions is
 a table of the wallet's transactions (date, type, description, amount, value,
-status) whose rows open in the docked transaction detail; its footer opens the
-full list on the Transactions page. Coins groups the unspent outputs by size
+status) whose rows open in the docked transaction detail. Scrolling through
+on-chain activity keeps three pages of up to 100 rows each in memory plus the
+four latest rows for Overview. The footer counts the actual rows reached,
+including earlier pages that have left memory. Scroll up to load them again.
+The footer opens the full list on the Transactions page. Coins groups the unspent outputs by size
 and by age since confirmation, with the largest, median and smallest coin;
 these are chain facts, not tax lots, so a coin's age says nothing about its
 holding period. With values hidden, the size bands show nothing, since their
 counts bound the balance; a capped inventory says how many coins it covers. Details holds the connection settings, import runs, and the
 Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
+
+To import an existing Bitcoin wallet, open **Add wallet** and select
+**Hardware wallet** or the wallet export option. The device catalog helps
+you choose an export. Kassiber never connects to the hardware. Paste a
+public descriptor, a supported plaintext BSMS coordinator record or an
+account key, scan a QR code, or choose or drop a public file. A PNG or
+JPEG must contain a single QR code. Keep backups and recovery words out
+of the form. Anyone with an account key can follow the wallet's activity.
+
+Choose the address type from the original wallet for a bare xpub or tpub.
+A Bitcoin Core export can contain several accounts. Select one and compare
+its network, policy, key origins when available, and first addresses on the
+original wallet before choosing **Save wallet**. A new unbound book defaults
+to mainnet. Select the correct book network before importing test-family
+keys. Checking an export is local. Sync after saving is opt-in.
 
 For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
 show the checksummed public descriptor as text or QR, copy it for 30 seconds,
@@ -793,13 +812,16 @@ The Coins tab includes a read-only UTXOs table for chain-backed
 wallet sources. Refreshing a descriptor/xpub/address wallet updates the local
 output inventory, and the table shows current unspent transaction outputs with
 outpoint, amount, confirmation state, receive/change branch/index when known,
-address or safe label, and source freshness. It shows the rows returned by the
-daemon payload a page at a time, reports when that payload is capped, offers
-sorting by size, chain date, confirmations, or outpoint, and can open the UTXO's
-transaction in a configured/public explorer after the same privacy warning used
-by transaction detail explorer links. The table is
-inventory-only: there is no spend, PSBT, signing, broadcast, coin-selection, or
-freeze action.
+address or safe label, and source freshness. Scroll to reveal 50 rows at
+a time. The desktop reads further pages of up to 500 coins from the local
+inventory as needed and checks the returned page number, wallet, freshness,
+totals and outpoints before appending them. A failed request offers **Retry**.
+If an older daemon omits the page number, the loaded rows stay visible.
+Update the daemon or use the bundled version to load further pages.
+Sort the loaded rows by size, chain date or outpoint.
+The breakdown above the table describes the first page and indicates when
+that sample is partial. Selecting a coin looks up its transaction locally.
+Hiding values masks labels and identifiers and removes the copy controls.
 Unsupported file/BTCPay/Lightning-style sources show an unsupported state, and
 Liquid sources show an unblind blocker unless Kassiber has descriptor material
 that can unblind outputs locally.
@@ -809,7 +831,8 @@ receive and change branches independently. This requires a bound book, matching
 account branches and a fresh local BDK observation from an Electrum sync.
 The tab is hidden while sensitive details are hidden. Enter an index such as
 `42` or `#42` to jump both lists to that row. Clear the field to start at zero.
-Scrolling loads 50 more entries on that branch. Copy takes the full address.
+Scrolling loads 50 more entries on that branch. The display groups characters
+in fours. Selection, Copy and CSV export keep the full address without spaces.
 **Not observed** means the local snapshot has no output for that address.
 An address beyond the scan horizon may already have been used. Browsing
 neither reserves addresses nor changes the sync range.
@@ -1751,8 +1774,27 @@ Use `--cli ...` for any other symlink or executable name.
 ## Bitcoin account groups
 
 In **Wallets → Bitcoin account groups → Group accounts**, name a wallet and
-select two to 256 existing accounts. Expand a group to open an account or
-choose **Manage** to rename the group, change its members or ungroup it.
+select two to 256 existing accounts. Select the group name to see the balance,
+the share held by each account and their combined Bitcoin activity. Choose
+**Manage** there to rename the group, change its members or ungroup it.
+The arrow in the wallet list folds or expands the accounts. Local search
+matches group names together with account terms. A filtered group shows
+how many accounts match and omits the combined balance. Only individual
+wallets contribute to book totals and have sync actions.
+
+Select an account to see its wallet. Switch accounts in the sidebar to
+keep the current tab when available. The wallet's back arrow returns to
+the group, and the group's back arrow returns to all wallets.
+
+Activity shows up to 25 transactions per page. Matching Bitcoin transaction
+IDs share a row. Expand it to inspect each account's observation. Repeated
+observations in one account expand in place under its wallet ID, with each
+record's date, local ID and amount when known. If the transaction has more
+than 25 observations or an older daemon supplies only a count, the count
+remains visible without a link. Ambiguous movements have no net amount.
+Grouping changes neither ownership nor tax treatment. Reload
+after a membership or book change to start again with current activity.
+
 Each account can belong to one group in its book. The editor offers active
 Bitcoin descriptor and xpub accounts with matching receive and change
 branches on the book's bound network. It excludes file imports, BTCPay
@@ -1771,6 +1813,11 @@ MCP client can edit groups.
 If the book refreshes while you edit, choose **Reload**. The editor keeps
 your draft name and the accounts that are still available. Review the
 updated selection before saving.
+
+Going back closes an unsent draft. Once you submit a change, going back
+leaves it in progress. Kassiber waits for the result before allowing another
+group edit and refreshes the accounts on success. If the change cannot be
+confirmed, check the current membership before trying again.
 
 The group shows the last observed Bitcoin balance from the members' local
 UTXO inventories. An out-of-date inventory carries a warning. The group
@@ -1891,6 +1938,10 @@ behind the assistant's consent gate like every mutating tool.
 
 ### Wallets & sources list
 
+Choose **Smart Import** to [inspect local exports](smart-import.md), compare
+overlaps and review destinations before confirming a selection. The same
+page offers individual sources for manual setup.
+
 The balance card shows BTC and its fiat value when a market rate is available.
 Select the amount to switch the main currency. The second card shows transaction
 counts, the tax-free split when available, and any sync or coverage issues.
@@ -1904,7 +1955,7 @@ scroll horizontally to reach the balances and actions. Choose
 Closing the dock restores the wider layout.
 
 ```
- Wallets & sources                                     [ + Add wallet ]
+ Wallets & sources                   [ Smart Import ]  [ + Add wallet ]
  ┌────────────────────────┐ ┌──────────────────────┐
  │ Wallet balance         │ │ Transactions     128 │
  │ 1.23450000 BTC         │ │ Current        4 / 6 │

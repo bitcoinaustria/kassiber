@@ -1492,6 +1492,27 @@ pub(crate) fn legacy_pair_fee(
     observer(&format!("{LEGACY_PAIR_FEE}.after_commit"))
 }
 
+/// Old writers match these legs without the Ledger account. Record this
+/// compatibility boundary only when the import actually creates a sibling.
+pub(crate) const LEDGER_ACCOUNT_LEGS: &str = "ledger-account-legs-v1";
+
+pub fn mark_ledger_account_legs(conn: &Connection, batch: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at)
+         SELECT ?1,?1,1,json_object('migration',?1,'schema_version',1),strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE NOT EXISTS (SELECT 1 FROM schema_migration_audits WHERE id=?1)
+           AND EXISTS (
+             SELECT 1 FROM import_batch_transactions bt
+             JOIN transactions t ON t.id=bt.transaction_id
+             JOIN transactions other ON other.wallet_id=t.wallet_id AND other.external_id=t.external_id
+                 AND other.direction=t.direction AND other.asset=t.asset AND other.amount=t.amount
+                 AND other.fee=t.fee AND other.id<>t.id
+             WHERE bt.batch_id=?2 AND t.external_id<>'')",
+        [LEDGER_ACCOUNT_LEGS, batch],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

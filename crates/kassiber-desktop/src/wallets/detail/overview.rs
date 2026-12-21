@@ -18,7 +18,27 @@ pub(super) fn active(c: &Conn) -> bool {
         )
 }
 
-pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
+pub(super) fn summary(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
+    let pad = tk.card_pad();
+    let mut card = super::ui::card(tk)
+        .key("wd-wallet-balance")
+        .padding(pad)
+        .gap(tk.r(0.9))
+        .child(super::hero::balance(app, tk, c, super::hero::BalanceLayout::Summary).0);
+    if !app.prefs.hide_sensitive()
+        && (super::history::has_history(app) || app.wallets.detail.history.failed())
+    {
+        card = card.child(super::history::view(
+            app,
+            tk,
+            c,
+            width - 2. - pad * 2. + tk.r(0.5),
+        ));
+    }
+    card
+}
+
+pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option<String>) -> El {
     let mut header = row()
         .key("wd-activity-header")
         .w_full()
@@ -32,6 +52,14 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 .color(tk.fg)
                 .role("heading"),
         );
+    if !app.prefs.hide_sensitive()
+        && let Some(span) = super::hero::activity_span(app)
+    {
+        header = header.child(text(span).font(tk.txs(400.)).color(tk.muted_fg));
+    }
+    if let Some(label) = pending {
+        header = header.child(super::ui::badge_secondary(tk, &label).key("wd-status-pending"));
+    }
     let d = &app.wallets.detail;
     if d.tx_cursor.is_some()
         || d.txs.ready().is_some_and(|rows| rows.len() > txs::PREVIEW)

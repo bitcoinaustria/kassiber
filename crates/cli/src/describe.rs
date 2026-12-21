@@ -77,6 +77,9 @@ pub const IMPLEMENTED: &[&str] = &[
     "journals.quarantine.resolve.exclude",
     "wallets.identify",
     "wallets.analyze-file",
+    "wallets.inbox-preview",
+    "wallets.inbox-plan",
+    "wallets.inbox-apply",
     "wallets.reveal-descriptor",
     "maintenance.purge-legacy-ledger",
     "diagnostics.collect",
@@ -432,6 +435,7 @@ const NO_DATABASE_PATHS: &[&str] = &[
     "wallets.kinds",
     "wallets.ledger-template",
     "wallets.analyze-file",
+    "wallets.inbox-preview",
     "diagnostics.replay-bundle.verify",
 ];
 

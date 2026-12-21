@@ -23,6 +23,7 @@ pub mod ledger_preview;
 pub mod libs;
 pub mod meta;
 pub mod picker;
+mod public;
 pub mod scanner;
 mod setup;
 mod submit;
@@ -56,6 +57,7 @@ pub struct Form {
     pub report_provider: TextEdit,
     pub tax_year: TextEdit,
     pub backend: String,
+    pub no_backend_selected: bool,
     pub birthday: TextEdit,
     pub core_url: TextEdit,
     /// "cookiefile" | "basic".
@@ -72,6 +74,7 @@ pub struct Form {
     pub bull_networks: Vec<&'static str>,
     pub bull_routes: HashMap<&'static str, String>,
     pub wallet_material: TextEdit,
+    pub import_network: Option<String>,
     pub script_type: String,
     pub sp_descriptor: TextEdit,
     /// "local_index" | "server_assisted".
@@ -174,6 +177,7 @@ impl Form {
             report_provider: te(""),
             tax_year: te(""),
             backend: String::new(),
+            no_backend_selected: false,
             birthday: te(""),
             core_url: te(CORE_DEFAULT_RPC_URLS[0].1),
             core_auth: "cookiefile",
@@ -187,6 +191,7 @@ impl Form {
             bull_networks: vec!["bitcoin", "liquid", "lightning"],
             bull_routes: HashMap::new(),
             wallet_material: te(""),
+            import_network: None,
             script_type: String::new(),
             sp_descriptor: te(""),
             sp_scan_mode: "local_index",
@@ -215,14 +220,15 @@ impl Form {
             bip329_file: te(""),
             bip329_export_mode: "stored",
             // An exchange sync waits for an explicit opt-in: saving alone never contacts it.
-            sync_after: matches!(
-                m.kind(),
-                SetupKind::Descriptor
-                    | SetupKind::Btcpay
-                    | SetupKind::FileWallet
-                    | SetupKind::BullbitcoinWallet
-                    | SetupKind::AddressList
-            ),
+            sync_after: src.id != "descriptor"
+                && matches!(
+                    m.kind(),
+                    SetupKind::Descriptor
+                        | SetupKind::Btcpay
+                        | SetupKind::FileWallet
+                        | SetupKind::BullbitcoinWallet
+                        | SetupKind::AddressList
+                ),
         }
     }
 }
@@ -307,6 +313,8 @@ pub struct State {
     pub bip329_preview: Option<Value>,
     /// Derived addresses (`previewAddresses`): branch, index, address.
     pub preview_addresses: Option<Vec<(String, u64, String)>>,
+    import: public::Import,
+    hardware: bool,
     pub preview_error: Option<String>,
     pub preview_pending: bool,
     /// Bumped whenever wallet material / script type / form resets, dropping stale preview replies.
@@ -551,6 +559,17 @@ pub fn open(app: &mut App, initial_source: Option<&str>) {
     open_dialog(app, initial_source, None);
 }
 
+/// Entry for a public policy selected in Imports. The caller retains its
+/// route and selection. Recheck the policy in this book before allowing save.
+pub(super) fn open_public_export(app: &mut App, material: String) {
+    if app.locked || app.prefs.hide_sensitive() || app.ov.add_open || submitting(app) {
+        return;
+    }
+    open(app, Some("descriptor"));
+    on_material_scanned(app, material);
+    public::preview(app);
+}
+
 pub(crate) fn open_for_core(app: &mut App, name: &'static str) {
     open_dialog(app, None, Some(name));
 }
@@ -617,6 +636,7 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
     submit::dismiss_asset_preview(app);
     let s = stm(app);
     s.form = Form::defaults(src);
+    s.import = Default::default();
     s.form_for = src.id;
     s.errors.clear();
     s.setup_error = None;
@@ -674,6 +694,11 @@ pub fn close(app: &mut App) {
     if submitting(app) {
         submit::dismiss_job(app);
     }
+    if selected(app).id == "descriptor" {
+        public::reset(app);
+        stm(app).form.wallet_material = TextEdit::default();
+    }
+    stm(app).scanner = Default::default();
     app.ov.add_open = false;
     clear_api_setup(app);
     let s = stm(app);
@@ -703,6 +728,16 @@ pub fn select_source_for_setup(app: &mut App, id: &str) {
 
 /// The scanner's result (`onMaterialScanned`).
 pub fn on_material_scanned(app: &mut App, material: String) {
+    if selected(app).id == "descriptor" {
+        if !public::editable(app) {
+            return;
+        }
+        public::reset(app);
+        if material.len() > 1024 * 1024 || libs::wallet_material::private_fields(&material) {
+            public::refuse(app);
+            return;
+        }
+    }
     let s = stm(app);
     s.form.wallet_material = TextEdit::new(&material);
     s.form.script_type.clear();
@@ -725,7 +760,9 @@ fn can_continue(app: &App, src: &Source) -> bool {
 /// Continue: advance to the setup step (the forward target's for brand sources) without
 /// submitting or showing validation errors on an untouched form.
 fn continue_to_setup(app: &mut App) {
-    let src = selected(app);
+    let Some(src) = picker::choice(app) else {
+        return;
+    };
     if !can_continue(app, src) {
         return;
     }
@@ -735,9 +772,37 @@ fn continue_to_setup(app: &mut App) {
         reset_form(app, target);
     }
     let s = stm(app);
+    if target.id == "descriptor" && src.id != target.id {
+        s.form.label = TextEdit::new(src.title());
+        s.import.brand = Some(src.id);
+    }
     s.step = Step::Setup;
     s.required_hint = None;
     s.focus_required = None;
+}
+
+fn setup_back(a: &mut App) {
+    if submitting(a) {
+        return;
+    }
+    if st(a).step == Step::Source {
+        stm(a).hardware = false;
+        return;
+    }
+    if selected(a).id == "descriptor" {
+        let review = public::review(a).is_some() || !st(a).import.accounts.is_empty();
+        let brand = st(a).import.brand;
+        public::reset(a);
+        if review {
+            return;
+        }
+        stm(a).form.wallet_material = TextEdit::default();
+        if let Some(id) = brand.filter(|id| source(id).is_some()) {
+            a.ov.add_selected = Some(id);
+        }
+    }
+    clear_api_setup(a);
+    stm(a).step = Step::Source;
 }
 
 /// Submits the setup step (the exchange panel's "Add key to …" offer).
@@ -777,11 +842,6 @@ fn clear_api_setup(app: &mut App) {
     }
 }
 
-fn back(a: &mut App) {
-    clear_api_setup(a);
-    stm(a).step = Step::Source;
-}
-
 pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     // vertically centred, `sm:h-[740px] sm:max-w-[960px] lg:max-w-[1040px]`,
     // never past `--kb-dialog-max-h` (the window less the top and 1 rem).
@@ -792,9 +852,38 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     };
     let win_h = crate::shell::window_h(app);
     let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
-    let max_w: f32 = if win_w >= 1024.0 { 1040.0 } else { 960.0 };
+    let importing = st(app).step == Step::Setup && selected(app).id == "descriptor";
+    let reviewing = importing && public::review(app).is_some();
+    let hardware = st(app).step == Step::Source
+        && st(app).hardware
+        && !app.prefs.hide_sensitive()
+        && !app.locked;
+    let max_w: f32 = if importing {
+        tk.r(45.)
+    } else if win_w >= 1024.0 {
+        1040.0
+    } else {
+        960.0
+    };
     let width = max_w.min(win_w - tk.r(2.0));
-    let height = 740.0f32.min(crate::shell::dialog_max_h(tk, win_h));
+    let height = (if importing && !public::available(app) {
+        tk.r(15.)
+    } else if hardware && win_w >= tk.r(45.) {
+        tk.r(29.)
+    } else if hardware && win_w >= tk.r(34.) {
+        tk.r(36.)
+    } else if importing && !st(app).import.advanced {
+        if reviewing || !st(app).import.accounts.is_empty() {
+            tk.r(41.)
+        } else if st(app).form.wallet_material.text.is_empty() && st(app).setup_error.is_none() {
+            tk.r(27.)
+        } else {
+            tk.r(35.)
+        }
+    } else {
+        740.0f32
+    })
+    .min(crate::shell::dialog_max_h(tk, win_h));
     let src = selected(app);
     let s = st(app);
     let setup_step = s.step == Step::Setup;
@@ -802,12 +891,37 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     let busy = submitting(app);
 
     // Header: `px-5 pt-5 pb-4 pr-12`, title `text-lg leading-none font-semibold`, `gap-2`.
-    let title = if setup_step {
+    let title = if hardware {
+        t("connections:walletImport.hardware")
+    } else if importing {
+        t(if reviewing {
+            "connections:walletImport.check"
+        } else {
+            "connections:walletImport.title"
+        })
+    } else if setup_step {
         tr("connections:add.setupTitle", &[("title", &src.title())])
     } else {
         t("connections:add.title")
     };
-    let desc = if btcpay_setup && btcpay::converting(app) {
+    let title = if importing && public::available(app) {
+        s.import
+            .brand
+            .and_then(picker::brand_name)
+            .map(|name| format!("{title} · {name}"))
+            .unwrap_or(title)
+    } else {
+        title
+    };
+    let desc = if hardware {
+        t("connections:walletImport.hardwareHint")
+    } else if importing {
+        t(if reviewing {
+            "connections:walletImport.compare"
+        } else {
+            "connections:walletImport.help"
+        })
+    } else if btcpay_setup && btcpay::converting(app) {
         t("connections:add.btcpay.reviewBark")
     } else if btcpay_setup && btcpay::reviewing(app) {
         t("connections:add.btcpay.reviewDescription")
@@ -829,7 +943,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                 .color(tk.fg)
                 .role("heading"),
         )
-        .child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg));
+        .child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
     // Open select lists mount above the dialog (after it), or its modal would cover them.
     let mut popups = Vec::new();
     let body_inner = if setup_step {
@@ -858,7 +972,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
         .border_layout();
-    footer = if setup_step {
+    footer = if setup_step || hardware {
         let b = button(
             tk,
             "add-back",
@@ -868,7 +982,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             &t("connections:add.back"),
             !busy,
         );
-        footer.child(if busy { b } else { b.on_press(back) })
+        footer.child(if busy { b } else { b.on_press(setup_back) })
     } else {
         footer.child(el())
     };
@@ -882,7 +996,29 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         true,
     )
     .on_press(close);
-    let primary = if btcpay_setup && s.btcpay.plan.is_none() {
+    let primary = if hardware {
+        el()
+    } else if importing && !reviewing {
+        let ready = public::ready(app);
+        let b = button(
+            tk,
+            "add-submit",
+            Variant::Default,
+            Size::Sm,
+            Some(&I::ARROW_RIGHT),
+            &t(if s.preview_pending {
+                "connections:walletImport.checking"
+            } else {
+                "connections:walletImport.review"
+            }),
+            ready,
+        );
+        if ready {
+            b.on_press(public::preview)
+        } else {
+            b
+        }
+    } else if btcpay_setup && s.btcpay.plan.is_none() {
         btcpay::discover_button(app, tk)
     } else if setup_step {
         let m = meta(src.id);
@@ -909,14 +1045,15 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             b
         }
     } else {
-        let ready = can_continue(app, src);
+        let choice = picker::choice(app);
+        let ready = choice.is_some_and(|c| can_continue(app, c));
         let b = button(
             tk,
             "add-continue",
             Variant::Default,
             Size::Sm,
             None,
-            &t(if !src.planned {
+            &t(if !choice.is_some_and(|c| c.planned) {
                 "connections:add.continue"
             } else {
                 "connections:add.plannedLabel"
@@ -1000,7 +1137,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     if let Some(h) = &st(app).required_hint {
         layer.push(required_bubble(tk, h));
     }
-    if scanner::is_open(app) {
+    if scanner::is_open(app) && !app.locked && !app.prefs.hide_sensitive() {
         scanner::view(app, cx, tk, layer);
     }
 }
@@ -1060,7 +1197,21 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         btcpay::reset(app);
         clear_api_setup(app);
     }
-    if !app.ov.add_open && scanner::is_open(app) {
+    if (app.locked || app.prefs.hide_sensitive() || !app.ov.add_open || public::stale(app))
+        && st(app).form_for == "descriptor"
+        && (st(app).preview_pending
+            || !st(app).form.wallet_material.text.is_empty()
+            || !st(app).import.accounts.is_empty())
+    {
+        public::reset(app);
+        stm(app).form.wallet_material = TextEdit::default();
+        changed = true;
+    }
+    if (app.locked || app.prefs.hide_sensitive()) && st(app).hardware {
+        stm(app).hardware = false;
+        changed = true;
+    }
+    if (!app.ov.add_open || app.locked || app.prefs.hide_sensitive()) && scanner::is_open(app) {
         // The dialog went away under the scanner: its camera stops with it.
         stm(app).scanner = scanner::State::default();
         changed = true;
@@ -1152,6 +1303,11 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             tx.focus(p.key, true);
         } else if st(app).select.is_some() {
             stm(app).select = None;
+        } else if (st(app).step == Step::Source && st(app).hardware)
+            || public::review(app).is_some()
+            || !st(app).import.accounts.is_empty()
+        {
+            setup_back(app);
         } else {
             close(app);
         }
@@ -1164,6 +1320,16 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn settle(app: &mut App) {
     crate::wallets::common::settle(app);
     ledger_preview::prime(app);
+}
+
+// Synthetic public account, reviewed by the real offline daemon.
+const PUBLIC_SAMPLE: &str = "wpkh([4ba43603/84h/0h/0h]xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/<0;1>/*)";
+fn scene_wallet_review(a: &mut App) {
+    scene_pick(a, "descriptor");
+    picker::open_device(a, "coldcard");
+    on_material_scanned(a, PUBLIC_SAMPLE.into());
+    public::preview(a);
+    settle(a);
 }
 
 fn scene_setup(a: &mut App, id: &str) {
@@ -1301,6 +1467,26 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_scanner(a);
     }),
     ("wallets-add", |a| scene_pick(a, "descriptor")),
+    ("wallets-add-hardware", |a| {
+        scene_pick(a, "descriptor");
+        stm(a).hardware = true;
+    }),
+    ("wallets-add-key", |a| {
+        crate::wallets::scene_route(a, "/connections");
+        open_public_export(a,"xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A".into());
+        settle(a);
+    }),
+    ("wallets-add-review", scene_wallet_review),
+    ("wallets-add-review-hidden", |a| {
+        scene_wallet_review(a);
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+    }),
+    ("wallets-add-refusal", |a| {
+        scene_setup(a, "descriptor");
+        on_material_scanned(a, "wpkh(invalid)".into());
+        public::preview(a);
+        settle(a);
+    }),
     ("wallets-add-nodes", |a| scene_pick(a, "bitcoin-core")),
     ("wallets-add-lightning", |a| scene_pick(a, "phoenix")),
     ("wallets-add-merchant", |a| scene_pick(a, "btcpay")),
@@ -1322,7 +1508,8 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_setup(a, "descriptor")
     }),
     ("wallets-add-descriptor-birthday-picker", |a| {
-        scene_setup(a, "descriptor");
+        scene_wallet_review(a);
+        stm(a).import.advanced = true;
         stm(a).date_picker = Some(crate::ui::date_picker::PickerState {
             key: "connection-birthday".into(),
             year: 2024,
@@ -1332,7 +1519,8 @@ pub const SCENES: &[crate::app::Scene] = &[
         });
     }),
     ("wallets-add-descriptor-birthday-years", |a| {
-        scene_setup(a, "descriptor");
+        scene_wallet_review(a);
+        stm(a).import.advanced = true;
         stm(a).date_picker = Some(crate::ui::date_picker::PickerState {
             key: "connection-birthday".into(),
             year: 2024,
@@ -1343,7 +1531,8 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // "Create connection" pressed with the label empty: the validation bubble on that field.
     ("wallets-add-descriptor-required", |a| {
-        scene_setup(a, "descriptor");
+        scene_wallet_review(a);
+        stm(a).form.label = TextEdit::default();
         submit::submit(a);
     }),
     ("wallets-add-sparrow", |a| scene_continue(a, "sparrow")),
@@ -1424,7 +1613,7 @@ mod tests {
             let mut app = crate::app::tests::quiet_app();
             open(&mut app, Some(source));
             stm(&mut app).exchange.api_key = TextEdit::new("earlier");
-            back(&mut app);
+            setup_back(&mut app);
             assert!(st(&app).exchange.api_key.text.is_empty());
             app.ov.add_selected = Some(source);
             continue_to_setup(&mut app);
@@ -1522,6 +1711,72 @@ mod tests {
                 panic!("missing element {key:?}; present keys: {keys:?}")
             })
             .rect
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn hardware_picker_checks_a_public_export_and_back_clears_the_review() {
+        let mut rt = headless_descriptor_runtime();
+        rt.state.locked = false;
+        open(&mut rt.state, None);
+        let paint = |rt: &mut rune::Runtime<App>| {
+            for _ in 0..4 {
+                rt.frame(1. / 60.);
+            }
+        };
+        let click = |rt: &mut rune::Runtime<App>, key| {
+            let [x, y, w, h] = el_rect(rt, key);
+            click_point(rt, x + w / 2., y + h / 2.);
+        };
+        paint(&mut rt);
+        click(&mut rt, "add-hardware");
+        for device in [
+            "jade",
+            "specter-diy",
+            "bitbox",
+            "coldcard",
+            "ledger",
+            "foundation-passport",
+            "trezor",
+        ] {
+            el_rect(&rt, &format!("add-hardware-{device}"));
+        }
+        click(&mut rt, "add-hardware-coldcard");
+        assert_eq!(selected(&rt.state).id, "descriptor");
+        el_rect(&rt, "load-wallet-export");
+        el_rect(&rt, "add-scan");
+        on_material_scanned(&mut rt.state, PUBLIC_SAMPLE.into());
+        public::preview(&mut rt.state);
+        let id = st(&rt.state)
+            .preview_req
+            .as_ref()
+            .unwrap()
+            .1
+            .as_ref()
+            .unwrap()
+            .0
+            .clone();
+        crate::app::tests::drop_answers(&mut rt.state);
+        crate::app::tests::answer(
+            &mut rt.state,
+            &id,
+            "ui.wallets.read_public_export",
+            json!({
+                "network":"main","accounts":[{"wallet_material":PUBLIC_SAMPLE,"origins":[],"script":"P2WPKH",
+                "addresses":[{"branch":"receive","address":"bc1qexample"}]}]
+            }),
+        );
+        paint(&mut rt);
+        assert!(public::review(&rt.state).is_some());
+        assert!(st(&rt.state).job.is_none());
+        el_rect(&rt, "connection-label");
+        click(&mut rt, "add-back");
+        assert!(public::review(&rt.state).is_none());
+        el_rect(&rt, "connection-wallet-material");
+        click(&mut rt, "add-back");
+        el_rect(&rt, "add-hardware-coldcard");
+        click(&mut rt, "add-back");
+        el_rect(&rt, "add-search");
     }
 
     #[cfg(feature = "tooling")]
@@ -1782,13 +2037,14 @@ mod tests {
             // 1. Clean Descriptor setup form (with birthday set so Clear button renders too).
             let mut rt = headless_descriptor_runtime();
             rt.state.prefs.lang = lang;
+            rt.state.locked = false;
             rt.state.reads.insert(
                 "ui.backends.options".into(),
                 Reply {
                     kind: "ui.backends.options".into(),
                     data: json!({
                         "backends": [
-                            {"name": "esplora-btc", "kind": "esplora", "chain": "bitcoin", "is_default": true}
+                            {"name": "esplora-btc", "kind": "esplora", "chain": "liquid", "is_default": true}
                         ]
                     }),
                     error: None,
@@ -1796,6 +2052,11 @@ mod tests {
                     elapsed: std::time::Duration::ZERO,
                 },
             );
+            // The Liquid form keeps the same date and required-field controls inline.
+            open(&mut rt.state, Some("liquid-descriptor"));
+            for _ in 0..4 {
+                rt.frame(1. / 60.);
+            }
             stm(&mut rt.state).form.backend = "esplora-btc".into();
             stm(&mut rt.state).form.birthday = TextEdit::new("2021-05-15");
             // Open date picker via real click (forces render) and verify Days -> Years -> Months.
@@ -1843,6 +2104,7 @@ mod tests {
             });
             let mut rt_sync = spec.headless_runtime((1440.0, 900.0), rune::Env::new(true, 1.0));
             rt_sync.state.prefs.lang = lang;
+            rt_sync.state.locked = false;
             rt_sync.state.route = crate::app::Route("/connections".into());
             open(&mut rt_sync.state, Some("descriptor"));
             stm(&mut rt_sync.state).job = Some(submit::Job {
@@ -1938,6 +2200,7 @@ mod tests {
         rt.state.shell.window_h = size.1;
         rt.state.route = crate::app::Route("/connections".into());
         open(&mut rt.state, Some("descriptor"));
+        rt.state.locked = false;
         scanner::open(&mut rt.state, "Scan descriptor".into());
         {
             let sc = &mut rt.state.wallets.add.scanner;

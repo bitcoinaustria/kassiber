@@ -21,7 +21,8 @@
 //! `skip` is remembered for that stored row and that exact incoming row (the
 //! wallet's `changed_rows_kept`), so the same difference does not ask again
 //! on the next import or sync; a new difference does, and so does the same
-//! one once the import run that recorded the answer is rolled back.
+//! one once the batch that recorded the answer is rolled back. Runs with
+//! no inserted rows have no rollback members and retain their answers.
 //!
 //! A matched row whose provider values differ where the import never
 //! overwrites them (a fee an exchange price relaxed, a date, a kind) is
@@ -188,7 +189,7 @@ fn wallet_config(conn: &Connection, wallet: &str) -> Result<Json, AppError> {
 
 /// Remembers `skip` answers (stored transaction id, incoming key) on the
 /// wallet, each bound to `batch`, the import run that recorded it (`None`
-/// when the run stored no row and left no run to roll back); the caller's
+/// when the run inserted no rows and has no rollback members). The caller's
 /// write transaction holds it. Answers whose run was rolled back go.
 pub(super) fn remember(
     conn: &Connection,
@@ -258,7 +259,7 @@ fn live_batches(conn: &Connection, kept: Option<&Json>) -> Result<BTreeSet<Strin
 }
 
 /// A remembered answer's key while it stands: its run is still in the book,
-/// or it was recorded by a run that stored nothing.
+/// or the run inserted no rows and the answer has no batch binding.
 fn kept_key<'k>(entry: &'k Json, live: &BTreeSet<String>) -> Option<&'k str> {
     let key = entry.get("key")?.as_str()?;
     match entry.get("batch")? {

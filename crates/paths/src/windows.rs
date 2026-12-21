@@ -21,6 +21,8 @@ use windows_sys::Win32::{
     System::Threading::{GetCurrentProcess, OpenProcessToken},
     UI::Shell::SHGetFolderPathW,
 };
+mod import;
+pub use import::ImportEntry;
 fn error() -> Error {
     Error::new(
         ErrorKind::UnsafeProjectOwner,
@@ -85,7 +87,7 @@ fn sid_text(sid: *mut core::ffi::c_void) -> Result<String> {
     if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
         return Err(error());
     }
-    let result = (|| {
+    let result = {
         let mut len = 0;
         // SAFETY: ConvertSidToStringSidW returns a terminated allocated string.
         unsafe {
@@ -95,7 +97,7 @@ fn sid_text(sid: *mut core::ffi::c_void) -> Result<String> {
         }
         // SAFETY: the preceding scan found the valid allocation's terminator.
         String::from_utf16(unsafe { std::slice::from_raw_parts(text, len) }).map_err(|_| error())
-    })();
+    };
     // SAFETY: released with the allocator documented by ConvertSidToStringSidW.
     unsafe {
         LocalFree(text.cast());
@@ -178,6 +180,9 @@ pub fn owned_by_current_user(path: &Path) -> Result<bool> {
 }
 fn info(path: &Path) -> Result<BY_HANDLE_FILE_INFORMATION> {
     let file = File::open(path).map_err(Error::io)?;
+    handle_info(&file)
+}
+fn handle_info(file: &File) -> Result<BY_HANDLE_FILE_INFORMATION> {
     let mut info = std::mem::MaybeUninit::uninit();
     // SAFETY: file handle lives through the call; output initialized on success.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {

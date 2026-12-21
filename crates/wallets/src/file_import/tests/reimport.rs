@@ -1279,6 +1279,7 @@ fn ledger_live_keeps_each_named_account_sharing_an_operation_once() {
         };
         if initial {
             load(&a).unwrap();
+            assert_eq!(scalar(&conn, "SELECT count(*) FROM schema_migration_audits WHERE id='ledger-account-legs-v1'"), 0);
         }
         let both = load(&format!("{b}{a}{a}")).unwrap();
         assert_eq!(int(&both, "imported"), if initial { 1 } else { 2 });
@@ -1305,6 +1306,13 @@ fn ledger_live_keeps_each_named_account_sharing_an_operation_once() {
             1
         );
         assert!(load(&a.replace(",A", ",")).is_err());
+        assert_eq!(
+            scalar(
+                &conn,
+                "SELECT count(*) FROM schema_migration_audits WHERE id='ledger-account-legs-v1'"
+            ),
+            1
+        );
     }
 }
 

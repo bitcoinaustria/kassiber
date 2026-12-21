@@ -52,9 +52,12 @@ fn main() -> ExitCode {
     // Arm the process-wide attempt observer before dispatch. Service clients
     // supply their own fresh offline preference reader and exact-action grant.
     let _gate = Gate::new(|| Offline::Unavailable, Ledger::process());
-    // Both worker entry points run before SQLite and book initialization.
+    // Worker entry points run before SQLite and book initialization.
     let mut args = std::env::args_os().skip(1);
     if let (Some(flag), None) = (args.next(), args.next()) {
+        if flag == kassiber_wallets::public_reader::WORKER_FLAG {
+            return kassiber_wallets::public_reader::serve_wallet_reader();
+        }
         if flag == kassiber_extensions::worker::FLAG {
             return kassiber_extensions::worker::serve();
         }
