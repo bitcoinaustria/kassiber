@@ -57,7 +57,7 @@ remains blocked. These additions apply when creating a fresh business demo.
 - On Welcome or the lock screen, open **Try the demo** and choose an
   example. The book switcher also offers both examples. When a demo is open,
   the switcher offers the other example, **Leave demo** and **Reset demo**.
-  A **Demo** tag sits beside the book name in the title bar.
+  The **Demo** tag beside the page title opens the same switcher.
   In the demo the Overview
   shows no sync line or **Add connection** (nothing connects to it), prices are
   labelled **Sample prices**, and **Stack goal** uses the demo's own target (a

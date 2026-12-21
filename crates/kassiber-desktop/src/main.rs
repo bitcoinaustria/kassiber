@@ -737,7 +737,10 @@ static SCENES: &[crate::app::Scene] = &[
         a.shell.search.focused = true;
     }),
     ("books", |a| a.shell.toggle(shell::Popup::Books)),
-    ("user-menu", |a| a.shell.toggle(shell::Popup::UserMenu)),
+    ("user-menu", |a| {
+        a.prefs.nav_collapsed = true;
+        a.shell.toggle(shell::Popup::Books);
+    }),
     ("refresh-menu", |a| {
         a.shell.toggle(shell::Popup::RefreshMenu)
     }),
@@ -766,7 +769,7 @@ static SCENES: &[crate::app::Scene] = &[
         a.shell.toggle(shell::Popup::Notifications);
     }),
     ("privacy-menu", |a| a.shell.toggle(shell::Popup::Privacy)),
-    ("theme-menu", |a| a.shell.toggle(shell::Popup::Theme)),
+    ("theme-menu", |a| a.shell.toggle(shell::Popup::More)),
     ("network", |a| a.shell.toggle(shell::Popup::Network)),
     // The demo book's dropdown: three sample rows, tagged, and no Check connections.
     ("network-demo", scene_network_demo),

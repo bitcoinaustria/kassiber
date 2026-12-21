@@ -8,6 +8,7 @@
 pub mod chain;
 pub mod key_exposure;
 pub mod mirror;
+mod trail;
 
 use rune::{Cx, El, KeyEvent, Tx};
 
@@ -15,6 +16,30 @@ use crate::app::{App, Reply};
 use crate::theme::Tk;
 
 pub mod sof;
+
+/// Use the actual scroll area after layout, accounting for docked panels
+/// and the current sidebar when estimating the first frame.
+fn content_width(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
+    let width = cx
+        .layout_size("app-main")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or_else(|| {
+            let win = cx
+                .layout_size("sh-root")
+                .map_or(app.shell.window_w, |[w, _]| w);
+            let win = if win > 0. { win } else { 1440. };
+            let nav = if crate::shell::nav_folded(app, cx) {
+                3.
+            } else {
+                16.
+            };
+            win - tk.r(nav)
+                - crate::assistant::docked_width(app)
+                - crate::txdetail::docked_width(app)
+        });
+    (width - 2. * tk.page_pad()).max(0.)
+}
 
 /// This area's UI state (`app.provenance`).
 #[derive(Default)]
@@ -136,9 +161,19 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // Privacy Mirror (src/provenance/mirror/scenes.rs).
     ("provenance-mirror-default", mirror::scenes::open),
+    ("provenance-mirror-origins", mirror::scenes::origins),
+    ("provenance-mirror-origins-hidden", |a| {
+        mirror::scenes::origins(a);
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    }),
     ("provenance-mirror-light", mirror::scenes::light),
     ("provenance-mirror-de", mirror::scenes::german),
     ("provenance-mirror-narrow", mirror::scenes::open),
+    ("provenance-mirror-chat", mirror::scenes::chat),
+    ("provenance-mirror-private", |a| {
+        mirror::scenes::attention(a);
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+    }),
     ("provenance-mirror-attention", mirror::scenes::attention),
     ("provenance-mirror-context", |a| {
         mirror::scenes::with_open(a, &["context"])
@@ -167,6 +202,8 @@ pub const SCENES: &[crate::app::Scene] = &[
     ),
     ("provenance-mirror-empty", mirror::scenes::empty),
     ("provenance-mirror-nothing", mirror::scenes::nothing_found),
+    ("provenance-mirror-trail", mirror::scenes::trail),
+    ("provenance-mirror-script", mirror::scenes::script),
     ("provenance-mirror-drill", mirror::scenes::drill),
     // Key exposure (src/provenance/key_exposure/scenes.rs).
     ("key-exposure-default", key_exposure::scenes::with_rows),

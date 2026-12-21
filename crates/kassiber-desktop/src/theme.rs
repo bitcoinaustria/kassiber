@@ -25,16 +25,6 @@ pub struct Tone {
     pub solid: Color,
 }
 
-// One spacing scale for every screen, in rem (owner request, 2026-11: the Overview was a little
-// cramped, the other screens a little loose; both converge here). It replaces the web's
-// `--kb-page-gutter` 1.25 / `--kb-page-gap` 0.75 and the Overview's 0.75 inset and gutter.
-// Read it through `Tk::page_pad`, `card_gap`, `section_gap` and `card_pad`.
-/// The page's inset.
-pub const PAGE_PAD: f32 = 1.0;
-/// Between sibling cards and tiles, both axes.
-pub const CARD_GAP: f32 = 0.875;
-/// Between a page's header row and its first card (and between later page blocks).
-pub const SECTION_GAP: f32 = 0.875;
 /// A card's inner padding.
 pub const CARD_PAD: f32 = 1.0;
 
@@ -219,17 +209,26 @@ impl Tk {
         rem * self.rem
     }
 
-    /// The page's inset from the content panel's edges (every screen, the Overview included).
+    /// Scale only the outside gutter. Repeated gaps would compound on dense pages.
+    /// Measure before the right dock takes its share so resizing it never
+    /// shifts the page or its title. Content still reflows inside app-main.
     pub fn page_pad(&self) -> f32 {
-        self.r(PAGE_PAD)
+        let [w, h] = rune::memo::layout_size("page-dock-row").unwrap_or_default();
+        if w >= self.r(84.) && h >= self.r(54.) {
+            self.r(1.5)
+        } else if w >= self.r(60.) && h >= self.r(44.) {
+            self.r(1.25)
+        } else {
+            self.r(1.)
+        }
     }
     /// The space between sibling cards and tiles, across and down.
     pub fn card_gap(&self) -> f32 {
-        self.r(CARD_GAP)
+        self.r(0.75)
     }
     /// The space between a page's blocks: its header row and the first card, and below.
     pub fn section_gap(&self) -> f32 {
-        self.r(SECTION_GAP)
+        self.r(1.)
     }
     /// A card's (and an Overview tile's) inner padding.
     pub fn card_pad(&self) -> f32 {

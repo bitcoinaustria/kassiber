@@ -177,7 +177,7 @@ pub struct Ui {
     pub loading_regtest: bool,
     pub opening_regtest: bool,
     auto_opened_regtest: bool,
-    /// `ui.backends.public_defaults` (None until read).
+    /// Only a successful `ui.backends.public_defaults` reply can establish an empty list.
     pub defaults: Option<Vec<BackendRow>>,
     defaults_asked: bool,
     can_migrate_credentials: bool,
@@ -784,6 +784,9 @@ fn after_unlock(app: &mut App, r: &Reply, then: AfterNames) {
     // The passphrase opened the folder; the form keeps no copy of it.
     ui.form.passphrase = TextEdit::new("");
     ui.after_names = Some(then);
+    if ui.defaults.is_none() && ui.defaults_ticket.is_none() {
+        request_defaults(app);
+    }
     app.onboarding.folder_request =
         Some(app.send_ticket("ui.profiles.snapshot", Value::Null, TAG_NAMES));
 }
@@ -884,6 +887,15 @@ fn provider_args(app: &App, ai_mode: AiMode) -> Option<Value> {
         "kind": c.kind,
         "acknowledged": c.acknowledged,
     });
+    if c.kind != "local" {
+        // A retry can update a provider saved before a keychain failure.
+        let access = if app.onboarding.form.ai.restrict {
+            "restricted"
+        } else {
+            "full"
+        };
+        args["agent_access"] = json!(access);
+    }
     if let Some(fmt) = c.api_format {
         args["api_format"] = json!(fmt);
     }
@@ -1380,9 +1392,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             if !app.onboarding.can_migrate_credentials {
                 app.onboarding.form.migrate_credentials = false;
             }
-            app.onboarding.defaults = Some(match &r.error {
-                Some(_) => vec![],
-                None => r.data["backends"]
+            app.onboarding.defaults = r.error.is_none().then(|| {
+                r.data["backends"]
                     .as_array()
                     .into_iter()
                     .flatten()
@@ -1402,7 +1413,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         }
                     })
                     .filter(|b| !b.name.is_empty() && !b.kind.is_empty() && !b.url.is_empty())
-                    .collect(),
+                    .collect()
             });
         }
         TAG_OFFLINE | TAG_SECRETS | TAG_COMPLETE | TAG_AI if !finish_claimed(app) => {}
@@ -1789,6 +1800,8 @@ pub fn poll(app: &mut App) -> bool {
         app.lock = Default::default();
         app.daemon_auth_required = false;
         let msg = t("onboarding:shell.passphraseRequired");
+        // A lock retires both setup reads. Retry missing presets only after unlock.
+        app.onboarding.defaults_ticket = None;
         // The folder's `status` answered with its passphrase challenge: its books are encrypted.
         if app.onboarding.folder_read.take().is_some() {
             app.onboarding.form.folder = Folder::Locked;
@@ -1930,7 +1943,7 @@ pub fn prime(app: &mut App) {
         }
         pump_until(
             app,
-            |a| a.onboarding.defaults.is_some(),
+            |a| a.onboarding.defaults_ticket.is_none(),
             Duration::from_secs(20),
         );
     }
@@ -2207,6 +2220,92 @@ mod folder_tests {
             assert_eq!(sent(&app, "ai.providers.create"), 0);
             assert_eq!(sent(&app, "ui.agent_access.configure"), 0);
         }
+    }
+
+    #[test]
+    fn restricted_provider_requires_acknowledgement_and_is_saved_only_after_review() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        let ai = &mut app.onboarding.form.ai;
+        ai.route = Some("app");
+        ai.agent = Some("claude");
+        ai.restrict = true;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+        app.onboarding.form.ai.remote_ack = true;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ai.providers.create"), 0);
+        created(&mut app);
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ai.providers.create"
+                    && args["agent_access"] == "restricted"
+                    && args["acknowledged"] == true)
+        );
+        // A seeded subscription is updated after the create reports a conflict.
+        deliver(
+            &mut app,
+            TAG_AI,
+            Value::Null,
+            Some(json!({"code":"conflict","message":"already exists"})),
+        );
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ai.providers.update"
+                    && args["agent_access"] == "restricted"
+                    && args["acknowledged"] == true)
+        );
+    }
+
+    #[test]
+    fn retry_after_keychain_failure_applies_the_revised_access_choice() {
+        use crate::settings::aiform::{Slot, scene_pick};
+
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        scene_pick(&mut app, Slot::Onboarding, "api", "openai");
+        let ai = &mut app.onboarding.form.ai;
+        ai.api_key = TextEdit::new("test-key");
+        ai.remote_ack = true;
+        ai.restrict = true;
+        submit(&mut app);
+        created(&mut app);
+        assert!(app.sent.iter().any(|(kind, args)| {
+            kind == "ai.providers.create" && args["agent_access"] == "restricted"
+        }));
+        deliver(&mut app, TAG_AI, Value::Null, None);
+        assert_eq!(sent(&app, "ai.providers.set_api_key"), 1);
+        deliver(
+            &mut app,
+            TAG_AI,
+            Value::Null,
+            Some(json!({"code":"internal_error","message":"keychain unavailable"})),
+        );
+
+        app.onboarding.form.ai.restrict = false;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ai.providers.create"), 1);
+        deliver(
+            &mut app,
+            TAG_AI,
+            Value::Null,
+            Some(json!({"code":"conflict","message":"already exists"})),
+        );
+        assert!(app.sent.iter().any(|(kind, args)| {
+            kind == "ai.providers.update" && args["agent_access"] == "full"
+        }));
     }
 
     #[test]
@@ -2883,22 +2982,76 @@ mod folder_tests {
     }
 
     #[test]
+    fn unlock_retries_failed_defaults_but_keeps_a_successful_empty_list() {
+        for failed in [false, true] {
+            let mut app = quiet_app();
+            enter_welcome_with(&mut app, false);
+            begin_setup(&mut app);
+            deliver(
+                &mut app,
+                TAG_DEFAULTS,
+                json!({"backends": []}),
+                failed.then(|| json!({"code": "internal_error", "message": "read failed"})),
+            );
+            poll(&mut app);
+            assert_eq!(sent(&app, "ui.backends.public_defaults"), 0);
+            app.lock_session(false);
+            poll(&mut app);
+            assert_eq!(sent(&app, "ui.backends.public_defaults"), 0);
+            app.onboarding.form.workspace = TextEdit::new("Second");
+            app.onboarding.form.passphrase = TextEdit::new("folder passphrase");
+            app.onboarding.step = SECURITY_STEP;
+            submit(&mut app);
+            let status = json!({"status": {"workspaces": 0, "database_encrypted": true}});
+            deliver(&mut app, TAG_STEP_UNLOCK, status, None);
+            assert_eq!(
+                sent(&app, "ui.backends.public_defaults"),
+                usize::from(failed)
+            );
+            if failed {
+                let rows = json!({"backends": [{
+                    "name": "Liquid", "kind": "electrum", "url": "ssl://example.invalid:995",
+                    "chain": "liquid", "liquid_opt_in": true
+                }]});
+                deliver(&mut app, TAG_DEFAULTS, rows, None);
+                assert!(app.onboarding.defaults.as_ref().unwrap()[0].liquid_opt_in);
+            }
+        }
+    }
+
+    #[test]
     fn a_locked_folder_is_unlocked_with_its_passphrase() {
         let mut app = quiet_app();
         enter_welcome_with(&mut app, false);
         begin_setup(&mut app);
         // The folder's `status` answered with its challenge: the app locked, and Welcome
         // takes the lock back.
-        app.locked = true;
+        app.lock_session(false);
         poll(&mut app);
         assert!(!app.locked);
         assert_eq!(app.onboarding.form.folder, Folder::Locked);
+        app.onboarding.form.workspace = rune::TextEdit::new("Second");
+        submit(&mut app);
+        assert_eq!(app.onboarding.step, 1);
+        assert_eq!(sent(&app, "ui.backends.public_defaults"), 0);
         app.onboarding.form.passphrase = rune::TextEdit::new("");
         assert!(!app.onboarding.form.security_complete());
         app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
         assert!(app.onboarding.form.security_complete());
         // Finishing unlocks the folder, then creates the books in it.
         let folder = app.onboarding.form.passphrase.clone();
+        app.onboarding.form.backend_mode = Some(BackendMode::Skip);
+        submit(&mut app);
+        assert_eq!(app.onboarding.step, SECURITY_STEP);
+        submit(&mut app);
+        let status =
+            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
+        deliver(&mut app, TAG_STEP_UNLOCK, status.clone(), None);
+        assert_eq!(sent(&app, "ui.backends.public_defaults"), 1);
+        deliver(&mut app, TAG_NAMES, json!({"workspaces": []}), None);
+        assert_eq!(app.onboarding.step, STEPS.len() - 1);
+
+        // A folder locked again at Review requires a fresh unlock.
         let mut app2 = at_review(Folder::Locked, DbMode::Plaintext);
         app2.onboarding.form.passphrase = folder;
         submit(&mut app2);
@@ -2914,8 +3067,6 @@ mod folder_tests {
         );
         app2.pending.clear();
         submit(&mut app2);
-        let status =
-            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
         deliver(&mut app2, TAG_FOLDER_UNLOCK, status, None);
         // The folder's names first: the books are created only under a free name.
         assert_eq!(sent(&app2, "ui.onboarding.complete"), 0);

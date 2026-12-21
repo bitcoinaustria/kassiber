@@ -2120,7 +2120,22 @@ fn inferred_incoming(row: &Value, outputs: &[Value]) -> Option<Value> {
 fn profile_spends(
     conn: &Connection,
     profile_id: &str,
+    graph: &Graph,
 ) -> Result<HashMap<(String, String, String), Value>> {
+    let Some(output) = graph.outputs.first() else {
+        return Ok(HashMap::new());
+    };
+    // parse_graph builds every output from the same transaction id. Only use
+    // a canonical hash as a prefilter. Keep escaped JSON (including \uXXXX)
+    // and fall back to the full scan for legacy ids. The decoded vin and the
+    // chain/network below still decide every match, including conflicts.
+    let point = string_or_none(g(output, "outpoint")).unwrap_or_default();
+    let hash = point
+        .rsplit_once(':')
+        .map(|(id, _)| id)
+        .filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     type Spenders = Vec<((String, String, String), Vec<(String, Value)>)>;
     let mut candidates: Spenders = Vec::new();
     let mut positions: HashMap<(String, String, String), usize> = HashMap::new();
@@ -2142,8 +2157,11 @@ fn profile_spends(
     }
     for row in rows(
         conn,
-        "SELECT t.id, t.external_id, t.raw_json, t.asset, w.kind AS wallet_kind, w.config_json AS wallet_config_json FROM transactions t JOIN wallets w ON w.id = t.wallet_id WHERE t.profile_id = ? ORDER BY t.occurred_at, t.created_at, t.id",
-        [profile_id],
+        "SELECT t.id, t.external_id, t.raw_json, t.asset, w.kind AS wallet_kind, w.config_json AS wallet_config_json
+         FROM transactions t JOIN wallets w ON w.id = t.wallet_id
+         WHERE t.profile_id = ?1 AND (?2 = '' OR instr(lower(t.raw_json), ?2) OR instr(t.raw_json, char(92) || 'u'))
+         ORDER BY t.occurred_at, t.created_at, t.id",
+        [profile_id, &hash],
     )? {
         let graph = json_obj(g(&row, "raw_json"));
         let Some(vin) = list(g(&graph, "vin")) else { continue };
@@ -2171,12 +2189,16 @@ fn profile_spends(
     let local: BTreeSet<(String, String, String)> = positions.keys().cloned().collect();
     for row in rows(
         conn,
-        "SELECT lower(outpoint) AS outpoint, spent_by, chain, network FROM wallet_utxos WHERE profile_id = ? AND spent_by IS NOT NULL AND spent_by != '' ORDER BY outpoint",
-        [profile_id],
+        "SELECT lower(outpoint) AS outpoint, spent_by, chain, network FROM wallet_utxos
+         WHERE profile_id = ?1 AND spent_by IS NOT NULL AND spent_by != ''
+         AND (?2 = '' OR instr(lower(outpoint), ?2)) ORDER BY outpoint",
+        [profile_id, &hash],
     )? {
         let point = string_or_none(g(&row, "outpoint"));
         let spent = string_or_none(g(&row, "spent_by"));
-        let (Some(point), Some(spent)) = (point, spent) else { continue };
+        let (Some(point), Some(spent)) = (point, spent) else {
+            continue;
+        };
         if !looks_like_txid(&s(spent.as_str())) {
             continue;
         }
@@ -2184,7 +2206,13 @@ fn profile_spends(
         let key = (chain, network, lower(&point));
         if !local.contains(&key) {
             let spent = lower(&spent);
-            add(&mut candidates, &mut positions, key, spent.clone(), dict([("txid", s(spent))]));
+            add(
+                &mut candidates,
+                &mut positions,
+                key,
+                spent.clone(),
+                dict([("txid", s(spent))]),
+            );
         }
     }
     Ok(candidates
@@ -2397,11 +2425,11 @@ fn annotate_heights(
 
 struct Semantics {
     current: bool,
-    by_row: HashMap<String, Vec<Value>>,
+    annotations: Vec<Value>,
 }
 
 /// `_stored_custody_semantics`.
-fn semantics(conn: &Connection, profile: &Value) -> Result<Semantics> {
+fn semantics(conn: &Connection, profile: &Value, tx_id: &str) -> Result<Semantics> {
     let id = text(g(profile, "id"));
     let active: i64 = conn
         .query_row(
@@ -2413,22 +2441,20 @@ fn semantics(conn: &Connection, profile: &Value) -> Result<Semantics> {
     let freshness = kassiber_workspace::readiness::evaluate_freshness(profile, active)?;
     let mut output = Semantics {
         current: truthy(g(&freshness, "is_current")),
-        by_row: HashMap::new(),
+        annotations: Vec::new(),
     };
     if !output.current {
         return Ok(output);
     }
     let mut add = |transaction: String, item: &Value| {
-        output
-            .by_row
-            .entry(transaction)
-            .or_default()
-            .push(without_none(item.clone()));
+        if transaction == tx_id {
+            output.annotations.push(without_none(item.clone()));
+        }
     };
     for row in rows(
         conn,
-        "SELECT d.decision_id, d.source_transaction_id, d.target_transaction_id, d.source_wallet_id, source_wallet.label AS source_wallet_label, d.target_wallet_id, target_wallet.label AS target_wallet_label, d.source_end_msat - d.source_start_msat AS amount_msat, d.state, d.basis_state, d.reason, d.atomic_group_id, d.component_id FROM journal_custody_decisions d LEFT JOIN wallets source_wallet ON source_wallet.id = d.source_wallet_id LEFT JOIN wallets target_wallet ON target_wallet.id = d.target_wallet_id WHERE d.profile_id = ? ORDER BY d.occurred_at, d.decision_id",
-        [&id],
+        "SELECT d.decision_id, d.source_transaction_id, d.target_transaction_id, d.source_wallet_id, source_wallet.label AS source_wallet_label, d.target_wallet_id, target_wallet.label AS target_wallet_label, d.source_end_msat - d.source_start_msat AS amount_msat, d.state, d.basis_state, d.reason, d.atomic_group_id, d.component_id FROM journal_custody_decisions d LEFT JOIN wallets source_wallet ON source_wallet.id = d.source_wallet_id LEFT JOIN wallets target_wallet ON target_wallet.id = d.target_wallet_id WHERE d.profile_id = ?1 AND (d.source_transaction_id = ?2 OR d.target_transaction_id = ?2) ORDER BY d.occurred_at, d.decision_id",
+        [id.as_str(), tx_id],
     )? {
         let source = text(g(&row, "source_transaction_id"));
         let target = text(g(&row, "target_transaction_id"));
@@ -2461,8 +2487,8 @@ fn semantics(conn: &Connection, profile: &Value) -> Result<Semantics> {
     }
     for row in rows(
         conn,
-        "SELECT id AS relation_id, relation_kind, out_transaction_id AS source_transaction_id, in_transaction_id AS target_transaction_id, component_id, out_asset AS source_asset, in_asset AS target_asset, out_amount AS source_amount_msat, in_amount AS target_amount_msat, kind AS review_kind, policy, basis_state FROM journal_custody_projection_relations WHERE profile_id = ? AND relation_kind IN ('conversion', 'direct_payout') ORDER BY occurred_at, id",
-        [&id],
+        "SELECT id AS relation_id, relation_kind, out_transaction_id AS source_transaction_id, in_transaction_id AS target_transaction_id, component_id, out_asset AS source_asset, in_asset AS target_asset, out_amount AS source_amount_msat, in_amount AS target_amount_msat, kind AS review_kind, policy, basis_state FROM journal_custody_projection_relations WHERE profile_id = ?1 AND (out_transaction_id = ?2 OR in_transaction_id = ?2) AND relation_kind IN ('conversion', 'direct_payout') ORDER BY occurred_at, id",
+        [id.as_str(), tx_id],
     )? {
         let source = text(g(&row, "source_transaction_id"));
         let target = match g(&row, "target_transaction_id") {
@@ -2956,13 +2982,14 @@ pub fn snapshot_with(
         .into_iter()
         .next()
         .unwrap_or_else(|| dict([("id", s(profile_id.as_str()))]));
-    let semantics = semantics(conn, &profile)?;
-    let spends = profile_spends(conn, &profile_id)?;
+    let tx_id = text(g(&row, "id"));
+    let semantics = semantics(conn, &profile, &tx_id)?;
     let raw = json_obj(g(&row, "raw_json"));
     let mode = lookup_mode(Some(&args))?;
     let enriched = enrich(conn, &profile_id, &row, raw, mode, public)?;
     let local = local_outpoint_amounts(conn, &profile_id, &row, &enriched)?;
     let mut graph = parse_graph(&row, &enriched, &local)?;
+    let spends = profile_spends(conn, &profile_id, &graph)?;
     let mut references = BTreeSet::new();
     for node in graph.inputs.iter().chain(&graph.outputs) {
         if let Some(point) = string_or_none(g(node, "outpoint")) {
@@ -2974,8 +3001,7 @@ pub fn snapshot_with(
     }
     let (index, index_warnings) = crate::loader::owned_index(conn, &profile_id, &references)
         .map_err(|error| AppError::new("internal_error", error.to_string()))?;
-    let tx_id = text(g(&row, "id"));
-    let by_row = semantics.by_row.get(&tx_id).cloned().unwrap_or_default();
+    let by_row = semantics.annotations;
     annotate(&mut graph, &row, &index, &by_row, &enriched);
     annotate_spends(&row, &mut graph, &spends);
     annotate_funding(conn, &profile_id, &row, &mut graph)?;
@@ -3138,6 +3164,103 @@ pub fn snapshot_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custody_annotations_keep_both_directions_and_require_current_journals() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE transactions(profile_id,excluded);
+            CREATE TABLE wallets(id,label);
+            CREATE TABLE journal_custody_decisions(profile_id, decision_id, source_transaction_id,
+                target_transaction_id, source_wallet_id, target_wallet_id, source_end_msat,
+                source_start_msat, state, basis_state, reason, atomic_group_id, component_id, occurred_at);
+            INSERT INTO journal_custody_decisions VALUES
+                ('p','d','src','tx',NULL,NULL,9007199254740996,3,NULL,NULL,NULL,NULL,NULL,0),
+                ('p','e','tx','dest',NULL,NULL,12,1,NULL,NULL,NULL,NULL,NULL,0);
+            CREATE TABLE journal_custody_projection_relations(profile_id,id, relation_kind,
+                out_transaction_id, in_transaction_id, component_id, out_asset, in_asset, out_amount,
+                in_amount, kind, policy, basis_state, occurred_at);
+            INSERT INTO journal_custody_projection_relations VALUES
+                ('p','r1','direct_payout','tx',NULL,NULL,'BTC',NULL,17,0,NULL,NULL,NULL,0),
+                ('p','r2','conversion','src','tx',NULL,'BTC','LBTC',23,20,NULL,NULL,NULL,0);").unwrap();
+        let mut profile = dict([
+            ("id", s("p")),
+            ("last_processed_at", s("now")),
+            ("required_journal_semantics_version", int_value(0)),
+            ("journal_semantics_version", int_value(0)),
+        ]);
+        let items = semantics(&db, &profile, "tx").unwrap().annotations;
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| int_or_none(g(item, "amountMsat")).unwrap())
+                .collect::<Vec<_>>(),
+            [9007199254740993, 11, 17, 23]
+        );
+        assert_eq!(g(&items[0], "outTransactionId"), &s("src"));
+        assert_eq!(g(&items[1], "inTransactionId"), &s("dest"));
+        assert_eq!(g(&items[3], "targetAmountMsat"), &int_value(20));
+        assert!(semantics(&db, &profile, "absent")
+            .unwrap()
+            .annotations
+            .is_empty());
+        set(&mut profile, "journal_input_version", int_value(1));
+        let stale = semantics(&db, &profile, "tx").unwrap();
+        assert!(!stale.current);
+        assert!(stale.annotations.is_empty());
+    }
+
+    #[test]
+    fn spend_candidates_keep_escaped_conflicts_and_local_precedence() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE wallets(id, kind, config_json);
+            INSERT INTO wallets VALUES('w','bitcoin','{}');
+            CREATE TABLE transactions(id, external_id, raw_json, asset, wallet_id, profile_id, occurred_at, created_at);
+            CREATE TABLE wallet_utxos(outpoint, spent_by, chain, network, profile_id);").unwrap();
+        let hash = "ab".repeat(32);
+        let raw = kassiber_pytext::loads(&format!(
+            r#"{{"txid":"{hash}","vin":[],"vout":[{{}},{{}},{{}}]}}"#
+        ))
+        .unwrap();
+        let row = dict([("asset", s("BTC"))]);
+        let mut graph = parse_graph(&row, &raw, &BTreeMap::new()).unwrap();
+        for (id, spender, parent, vout, network) in [
+            ("1", "1", hash.to_uppercase(), "0", "main"),
+            ("2", "2", hash.replacen('a', r"\u0061", 1), "0", "main"),
+            ("3", "3", hash.to_uppercase(), "1", "main"),
+            ("4", "4", hash.clone(), "1", "regtest"),
+            ("5", "3", hash.clone(), "1", "main"),
+            ("6", "6", "legacy".to_owned(), "0", "main"),
+        ] {
+            let raw =
+                format!(r#"{{"network":"{network}","vin":[{{"txid":"{parent}","vout":{vout}}}]}}"#);
+            db.execute(
+                "INSERT INTO transactions VALUES(?,?,?,'BTC','w','p',0,0)",
+                [id, &spender.repeat(64), &raw],
+            )
+            .unwrap();
+        }
+        for n in [1, 2] {
+            db.execute(
+                "INSERT INTO wallet_utxos VALUES(?,?,'bitcoin','main','p')",
+                [format!("{hash}:{n}"), "5".repeat(64)],
+            )
+            .unwrap();
+        }
+        let spends = profile_spends(&db, "p", &graph).unwrap();
+        annotate_spends(&row, &mut graph, &spends);
+        assert!(graph
+            .warnings
+            .iter()
+            .any(|w| g(w, "code") == &s("conflicting_local_spends")));
+        assert_eq!(g(&graph.outputs[0], "spentByTxid"), &Value::Null);
+        assert_eq!(g(&graph.outputs[1], "spentByTransactionId"), &s("3"));
+        assert_eq!(g(&graph.outputs[2], "spentByTxid"), &s("5".repeat(64)));
+        let legacy = kassiber_pytext::loads(r#"{"txid":"legacy","vin":[],"vout":[{}]}"#).unwrap();
+        let mut graph = parse_graph(&row, &legacy, &BTreeMap::new()).unwrap();
+        let spends = profile_spends(&db, "p", &graph).unwrap();
+        annotate_spends(&row, &mut graph, &spends);
+        assert_eq!(g(&graph.outputs[0], "spentByTransactionId"), &s("6"));
+    }
 
     #[test]
     fn only_an_exact_lookup_flag_leaves_the_local_read() {

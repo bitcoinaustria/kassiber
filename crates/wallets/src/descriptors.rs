@@ -990,6 +990,23 @@ impl Plan {
         )
     }
     pub fn derive(&self, branch: Option<u32>, start: u32, end: u32) -> Result<Vec<Value>> {
+        self.derive_range(branch, start, end, 1)
+    }
+
+    /// A cold ownership read covers hundreds of targets per branch. Split
+    /// just this local calculation, never the wallet's sync or network work.
+    pub fn ownership_targets(&self, end: u32) -> Result<Vec<Value>> {
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        self.derive_range(None, 0, end, workers)
+    }
+
+    fn derive_range(
+        &self,
+        branch: Option<u32>,
+        start: u32,
+        end: u32,
+        workers: usize,
+    ) -> Result<Vec<Value>> {
         if end < start {
             return Err(Error::Value(
                 "Descriptor range must satisfy 0 <= start <= end".into(),
@@ -1035,11 +1052,12 @@ impl Plan {
             };
             if (start as usize) <= cached_len && (effective_end as usize) <= 25_000 {
                 // Extend the contiguous prefix cache from `cached_len..effective_end`.
-                let mut suffix =
-                    Vec::with_capacity((effective_end as usize).saturating_sub(cached_len));
-                for index in (cached_len as u32)..effective_end {
-                    suffix.push(self.target_with(b, index, liquid_bitcoin.as_ref())?);
-                }
+                let suffix = self.derive_suffix(
+                    b,
+                    cached_len as u32..effective_end,
+                    liquid_bitcoin.as_ref(),
+                    workers,
+                )?;
                 let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
                 if guard.total_targets + suffix.len() > DERIVATION_CACHE_MAX_TARGETS {
                     guard.entries.clear();
@@ -1082,6 +1100,46 @@ impl Plan {
         }
         Ok(result)
     }
+    fn derive_suffix(
+        &self,
+        branch: &Branch,
+        range: std::ops::Range<u32>,
+        liquid: Option<&Descriptor<DescriptorPublicKey>>,
+        workers: usize,
+    ) -> Result<Vec<Value>> {
+        let derive = |part: std::ops::Range<u32>| -> Result<Vec<Value>> {
+            part.map(|index| self.target_with(branch, index, liquid))
+                .collect()
+        };
+        if workers == 1 || range.len() < 256 {
+            return derive(range);
+        }
+        // All workers finish before the caller publishes a complete prefix.
+        // Consume results in index order, including the first derivation error.
+        let step = range.len().div_ceil(workers) as u32;
+        std::thread::scope(|scope| {
+            let mut chunks = Vec::new();
+            for start in range.clone().step_by(step as usize).skip(1) {
+                let part = start..(start + step).min(range.end);
+                let task = std::thread::Builder::new().spawn_scoped(scope, {
+                    let part = part.clone();
+                    move || derive(part)
+                });
+                chunks.push((part, task));
+            }
+            let mut values = derive(range.start..range.start + step)?;
+            for (part, task) in chunks {
+                values.extend(match task {
+                    Ok(task) => task
+                        .join()
+                        .unwrap_or_else(|e| std::panic::resume_unwind(e))?,
+                    Err(_) => derive(part)?,
+                });
+            }
+            Ok(values)
+        })
+    }
+
     fn target_with(
         &self,
         branch: &Branch,
@@ -1372,6 +1430,20 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn ownership_chunks_keep_the_serial_order_for_a_partial_prefix() {
+        let plan = load(&json!({
+            "chain":"bitcoin", "network":"main",
+            "descriptor":"wpkh(xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz/0/*)"
+        })).ok().flatten().expect("valid plan");
+        let derive = |workers| {
+            plan.derive_suffix(&plan.branches[0], 17..278, None, workers)
+                .ok()
+                .expect("targets")
+        };
+        assert_eq!(derive(4), derive(1));
     }
 
     #[test]

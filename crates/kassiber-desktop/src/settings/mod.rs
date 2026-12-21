@@ -803,8 +803,7 @@ fn layout(app: &App, tk: &Tk) -> Layout {
     }
 }
 
-/// Root sections and forms share a title baseline, even when a back link
-/// occupies the space above a nested form.
+/// A nested form shares its heading row with a link to its parent section.
 fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back: Option<El>) -> El {
     let top = tk.r(if crate::shell::window_h(app) >= 900. {
         3.75
@@ -816,20 +815,25 @@ fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back:
     } else {
         "set-heading"
     };
-    let mut head = col()
-        .w_full()
-        .mb(tk.r(2.))
-        .child(row().w_full().h(top).center_y().children(back))
-        .child(
-            text(title)
-                .key(key)
-                .w_full()
-                .font(tk.px(tk.r(1.5), 500.))
-                .color(tk.fg)
-                .role("heading")
-                .level(1)
-                .wrap(),
-        );
+    let mut head = col().w_full().mb(tk.r(2.)).pt(top).child(
+        row()
+            .w_full()
+            .min_h(tk.r(2.))
+            .center_y()
+            .gap(tk.r(0.5))
+            .children(back)
+            .child(
+                text(title)
+                    .key(key)
+                    .grow(1.)
+                    .min_w(0.)
+                    .font(tk.px(tk.r(1.5), 500.))
+                    .color(tk.fg)
+                    .role("heading")
+                    .level(1)
+                    .wrap(),
+            ),
+    );
     if let Some(d) = description {
         head = head.child(
             text(d)
@@ -1117,11 +1121,6 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
     let mut input = rune_kit::TextInput::new(&app.settings.query)
         .label(t("settings:nav.findLabel"))
         .placeholder(t("settings:nav.find"))
-        .plain()
-        .height(tk.r(2.))
-        .leading_icon(&I::SEARCH)
-        .leading_icon_size(tk.r(1.))
-        .text_style(tk.tsm(500.))
         .on_edit(|a: &mut App| &mut a.settings.query)
         .on_change(|a: &mut App, tx: &mut Tx| {
             a.settings.query_selection = 0;
@@ -1141,13 +1140,7 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
                 .a11y_hidden(),
         );
     }
-    let input = input
-        .build(&tk.kit())
-        .key("set-search")
-        .w_full()
-        .radius(tk.r(0.375))
-        .hover(tk.row_hover)
-        .focus_within_ring(1.5, -1.5, tk.sidebar_fg);
+    let input = crate::ui::search_input(tk, input).key("set-search");
     col()
         .key("set-rail")
         .w(width)
@@ -2031,7 +2024,7 @@ mod tests {
     }
 
     #[test]
-    fn section_and_form_titles_keep_the_same_position_and_width() {
+    fn section_and_form_breadcrumbs_share_the_content_edge_and_guard_edits() {
         for size in [(980., 700.), (1440., 960.)] {
             let mut rt = settings_runtime(size);
             rt.state.prefs.developer_tools = true;
@@ -2065,7 +2058,24 @@ mod tests {
                 assert!(open_index(a, BITCOIN));
                 backend::open_add(a, Some("electrum"));
             });
-            assert_eq!(heading(&mut rt, "set-form-heading"), reference);
+            let form = heading(&mut rt, "set-form-heading");
+            let parent = heading(&mut rt, "set-page-back");
+            assert_eq!(parent[0], reference[0]);
+            assert!(form[0] > parent[0] + parent[2]);
+            assert_eq!(form[1], reference[1]);
+            rt.update(|a, _| a.settings.backend.name = rune::TextEdit::new("Draft"));
+            rt.frame(1. / 60.);
+            rt.click("set-page-back");
+            assert_eq!(rt.state.settings.discard, Some(subpage::After::Back));
+            rt.frame(1. / 60.);
+            rt.click("set-discard-cancel");
+            assert_eq!(rt.state.settings.backend.name.text, "Draft");
+            rt.frame(1. / 60.);
+            rt.click("set-page-back");
+            rt.frame(1. / 60.);
+            rt.click("set-discard-ok");
+            assert!(subpage::active(&rt.state).is_none());
+            assert_eq!(current(&rt.state), BITCOIN);
         }
     }
 

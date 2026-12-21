@@ -56,11 +56,10 @@ pub enum Popup {
     Wallets,
     Search,
     Books,
-    UserMenu,
+    More,
     RefreshMenu,
     Notifications,
     Network,
-    Theme,
     Privacy,
     Alpha,
 }
@@ -403,6 +402,7 @@ pub const DEV_HIDDEN: &[&str] = &["/egress", "/logs", "/settings/lightning"];
 /// The translated title of a route, in the current language. Interned so callers keep the
 /// `&'static str` they had before localization (at most a few dozen strings per language).
 pub fn page_title(path: &str) -> &'static str {
+    let path = if path == "/" { "/overview" } else { path };
     let key = PAGES
         .iter()
         .find(|(p, _)| *p == path)
@@ -446,15 +446,15 @@ pub fn nav_folded(app: &App, cx: &Cx<App>) -> bool {
 }
 
 pub(crate) fn folded_for(app: &App, narrow: bool) -> bool {
-    app.prefs.nav_collapsed || (narrow && !app.shell.nav_peek)
+    if narrow {
+        !app.shell.nav_peek
+    } else {
+        app.prefs.nav_collapsed
+    }
 }
 
 pub fn narrow(app: &App, cx: &Cx<App>) -> bool {
-    let w = cx
-        .layout_size("sh-root")
-        .map(|[w, _]| w)
-        .unwrap_or(app.shell.window_w);
-    narrow_at(app, w)
+    narrow_at(app, cx.window_size().0)
 }
 
 /// Narrow, from the width the root last reported (key handlers have no `Cx`).
@@ -462,9 +462,27 @@ pub fn narrow_now(app: &App) -> bool {
     narrow_at(app, app.shell.window_w)
 }
 
+fn dock_width(app: &App) -> f32 {
+    crate::assistant::docked_width(app) + crate::txdetail::docked_width(app)
+}
+
 fn narrow_at(app: &App, w: f32) -> bool {
-    let panel = crate::assistant::docked_width(app) + crate::txdetail::docked_width(app);
-    w > 0.0 && w < 1100.0 + panel
+    w > 0.0 && w < 1100.0 + dock_width(app)
+}
+
+/// Width inside the scrolling page's gutters. The dock shares page-panel with
+/// app-main. Only estimate the sidebar and dock before the first layout.
+pub(crate) fn content_width(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
+    let width = cx
+        .layout_size("app-main")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or_else(|| {
+            let win = cx.window_size().0;
+            let win = if win > 0. { win } else { 1440. };
+            win - sidebar::width(tk, nav_folded(app, cx)) - dock_width(app) - tk.r(0.375) - 2.
+        });
+    (width - 2. * tk.page_pad()).max(0.)
 }
 
 /// The toggle: in a narrow window it opens the rail only for now.
@@ -472,37 +490,14 @@ pub fn toggle_nav(app: &mut App, narrow: bool) {
     if narrow {
         app.shell.nav_peek = !app.shell.nav_peek;
     } else {
+        app.shell.nav_peek = false;
         app.prefs.nav_collapsed = !app.prefs.nav_collapsed;
     }
 }
 
-/// `.kb-glass-popover`: popover fill, a hairline in the foreground at 10 %, a soft drop shadow.
+/// Standard popovers reserve the border outside their list padding.
 pub(crate) fn glass(tk: &Tk, content: El) -> El {
-    let shadow = if tk.dark {
-        Shadow {
-            y: 18.0,
-            blur: 44.0,
-            spread: -18.0,
-            color: Color::BLACK.alpha(0.8),
-            ..Shadow::default()
-        }
-    } else {
-        Shadow {
-            y: 16.0,
-            blur: 40.0,
-            spread: -18.0,
-            color: Color::BLACK.alpha(0.55),
-            ..Shadow::default()
-        }
-    };
-    // `.kb-glass-popover`: color-mix(popover 18%, popover at 80 %) = popover at 83.6 %, over a
-    // 12 px backdrop blur (saturate(1.14) isn't available and is left out).
-    content
-        .radius(tk.r(0.375))
-        .frost(tk.popover.alpha(0.836), 12.0)
-        .border(1.0, tk.fg.alpha(0.10))
-        .border_layout()
-        .box_shadow(shadow)
+    crate::ui::popup::frame(tk, content).border_layout()
 }
 
 // ---- Glass overlay motion ----
@@ -861,9 +856,7 @@ pub(crate) fn mount_menu_at(
     offset: f32,
 ) {
     let back = keys.anchor().to_owned();
-    let mut surface = keys
-        .attach_to_list(glass_surface(tk, content))
-        .focus_return(back);
+    let mut surface = keys.attach_to_list(glass(tk, content)).focus_return(back);
     if modal {
         layer.push(rune_kit::scrim(format!("{key}-scrim"), |s: &mut App| {
             s.shell.popup = None
@@ -873,8 +866,7 @@ pub(crate) fn mount_menu_at(
     layer.push(anchored(tk, surface, anchor, placement, offset));
 }
 
-/// A dropdown menu row (`rounded-sm px-2 py-1.5 text-sm`, accent on hover).
-/// A DropdownMenuItem whose icon carries `mr-2` (the user menu's items).
+/// The book switcher keeps extra space after its project icon.
 pub(crate) fn menu_row_spaced(
     tk: &Tk,
     key: impl Into<String>,
@@ -882,33 +874,7 @@ pub(crate) fn menu_row_spaced(
     label: &str,
     shortcut: Option<&str>,
 ) -> El {
-    let mut r = row()
-        .key(key.into())
-        .w_full()
-        // `px-2 py-1.5`: one text-sm line makes it 2 rem tall, a wrapped label grows it.
-        .px(tk.r(0.5))
-        .py(tk.r(0.375))
-        .gap(tk.r(0.5))
-        .center_y()
-        .radius(tk.r(0.25))
-        .hover(tk.accent)
-        .focus_highlight(tk.accent)
-        .role("menuitem")
-        .label(label.to_owned())
-        .focusable(true)
-        .child(ic(glyph, tk.r(1.0), tk.muted_fg).mr(tk.r(0.5)))
-        .child(
-            text(label.to_owned())
-                .font(tk.tsm(400.0))
-                .color(tk.fg)
-                .wrap_anywhere()
-                .grow(1.0)
-                .min_w(0.0),
-        );
-    if let Some(s) = shortcut {
-        r = r.child(menu_shortcut(tk, s));
-    }
-    r
+    menu_row(tk, key, Some(glyph), label, shortcut).gap(tk.r(1.))
 }
 
 pub(crate) fn menu_row(
@@ -921,12 +887,11 @@ pub(crate) fn menu_row(
     let mut r = row()
         .key(key.into())
         .w_full()
-        // `px-2 py-1.5`: one text-sm line makes it 2 rem tall, a wrapped label grows it.
-        .px(tk.r(0.5))
-        .py(tk.r(0.375))
-        .gap(tk.r(0.5))
+        .px(tk.r(0.625))
+        .py(tk.r(0.4375))
+        .gap(tk.r(0.625))
         .center_y()
-        .radius(tk.r(0.25))
+        .radius(tk.r(0.4375))
         .hover(tk.accent)
         .focus_highlight(tk.accent)
         .role("menuitem")
@@ -1063,37 +1028,41 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     }
     wordmark::observe(app, cx);
     let is_narrow = narrow(app, cx);
-    let folded = nav_folded(app, cx);
+    let folded = folded_for(app, is_narrow);
+    let entry_height = || (cx.window_size().1 - titlebar::ENTRY_INSET).max(tk.r(30.));
     let main_content = if app.onboarding.import_root_error.is_some() {
-        overlays::import_root_screen(app, tk)
+        overlays::import_root_screen(app, tk, entry_height())
     } else if app.locked {
-        overlays::lock_screen(app, tk, layer)
+        overlays::lock_screen(app, tk, layer, entry_height())
     } else {
         page
     };
-    let mut panel = col()
+    let panel = if app.locked {
+        col()
+    } else {
+        col()
+            .fill(tk.background)
+            .radius(tk.r(1.0))
+            .border(1.0, tk.border.alpha(tk.border.a * 0.7))
+            .border_layout()
+            .clip_rounded(tk.r(1.0))
+    };
+    let mut panel = panel
         .key("page-panel")
         .on_layout(|s: &mut App, r: [f32; 4]| s.shell.panel_rect = r)
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .fill(tk.background)
-        .radius(tk.r(1.0))
-        // The 1 px border takes layout room, as the web's does; nothing else insets the page.
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
-        .clip_rounded(tk.r(1.0))
-        // The lock's night side under its page (`crate::art`).
-        .children(
-            (app.locked && app.onboarding.import_root_error.is_none()).then(|| {
-                let (w, h) = crate::art::lock_panel_size(app, tk);
-                crate::art::backdrop(app, w, h, &crate::art::lock_light(app, tk, w, h))
-            }),
-        )
         .child({
             // The docked transaction detail panel sits beside the scrolling page (both screens).
             let main = col()
                 .key("app-main")
+                .role("main")
+                .label(if app.locked {
+                    t("chrome:shell.lockKassiber")
+                } else {
+                    page_title(app.route.path()).to_owned()
+                })
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()
@@ -1177,18 +1146,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     let mut body = row().w_full().grow(1.0).min_h(0.0);
     if !app.locked {
         body = body.child(sidebar::view(app, cx, tk, folded, layer));
-    } else {
-        body = body.pl(tk.r(0.375));
     }
-    body = body.child(
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .h_full()
-            .pr(tk.r(0.375))
-            .pb(tk.r(0.375))
-            .child(panel),
-    );
+    let column = col().grow(1.).min_w(0.).h_full();
+    let column = if app.locked {
+        column
+    } else {
+        column.pr(tk.r(0.375)).pb(tk.r(0.375))
+    };
+    body = body.child(column.child(panel));
     if app.prefs.right_panel_open
         && app.prefs.ai_features
         && !app.locked
@@ -1218,7 +1183,13 @@ fn frame(
         .key("sh-root")
         .w_full()
         .h_full()
-        .fill(tk.chrome)
+        .fill(if app.locked { tk.background } else { tk.chrome })
+        .children(
+            (app.locked && app.onboarding.import_root_error.is_none()).then(|| {
+                let (w, h) = cx.window_size();
+                crate::art::backdrop(app, w, h, &crate::art::lock_light(app, tk, w, h))
+            }),
+        )
         .on_layout(|s: &mut App, r: [f32; 4]| {
             s.shell.window_w = r[2];
             s.shell.window_h = r[3];
@@ -1248,7 +1219,7 @@ fn frame(
     }
     if !crate::settings::showing(app) {
         if !app.locked {
-            search::mount(app, tk, layer);
+            search::mount(app, tk, cx.window_size(), layer);
         }
         sidebar::donate_dialog(app, tk, layer);
     }
@@ -1300,4 +1271,112 @@ pub fn skip_link_poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     let changed = focused != app.shell.skip_focused;
     app.shell.skip_focused = focused;
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{Currency, Load, Privacy, Route};
+    use rune::{Key, KeyEvent, Runtime};
+
+    fn overview(size: (f32, f32)) -> Runtime<App> {
+        let spec = rune::AppSpec {
+            on_key: Some(crate::on_key),
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            ..rune::AppSpec::new("shell", size, crate::app::tests::quiet_app, crate::view)
+        };
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.locked = false;
+            a.onboarding.identity = Some(Default::default());
+            a.route = Route("/overview".into());
+            a.prefs.ai_features = true;
+            a.prefs.lang = crate::i18n::Lang::De;
+            a.prefs.scale = 1.2;
+            a.prefs.privacy = Privacy::HideAll;
+            a.overview = Load::Ready(Default::default());
+        });
+        rt.frame(1. / 60.);
+        rt
+    }
+
+    fn key(rt: &mut Runtime<App>, key: Key) {
+        rt.key(KeyEvent {
+            key,
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+    }
+
+    #[test]
+    fn narrow_peek_reaches_search_books_and_settings_without_changing_the_saved_rail() {
+        let mut rt = overview((980., 640.));
+        let caption = 3. * rune::Titlebar::CAPTION_BUTTON_WIDTH;
+        rt.set_chrome_insets(rune::ChromeInsets::new(0., caption, 40.));
+        rt.update(|a, _| a.prefs.nav_collapsed = true);
+        rt.frame(1. / 60.);
+        let folded = rt.presented("sh-sidebar").unwrap().0[2];
+        rt.click("sh-toggle-nav");
+        rt.frame(1. / 60.);
+        assert!(rt.presented("sh-sidebar").unwrap().0[2] > folded);
+        assert!(rt.state.prefs.nav_collapsed);
+        let [x, _, w, _] = rt.presented("sh-side-panel").unwrap().0;
+        assert!(x + w <= 980. - caption);
+        rt.click("sh-search-row");
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-search-input").is_some());
+        rt.set_viewport((1240., 700.), 1.);
+        rt.frame(1. / 60.);
+        let [left, _, width, _] = rt.presented("sh-search-dialog").unwrap().0;
+        assert!((2. * left + width - 1240.).abs() <= 1.);
+        key(&mut rt, Key::Escape);
+        assert_eq!(rt.presented("sh-sidebar").unwrap().0[2], folded);
+        rt.click("sh-book-crumb");
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-books-manage").is_some());
+        key(&mut rt, Key::Escape);
+        rt.click("sh-settings");
+        rt.frame(1. / 60.);
+        assert!(rt.find("set-search").is_some());
+        assert!(rt.find("sh-sidebar").is_none());
+        assert_eq!(rt.state.prefs.privacy, Privacy::HideAll);
+    }
+
+    #[test]
+    fn more_actions_support_keyboard_navigation_and_keep_privacy() {
+        let mut rt = overview((1440., 900.));
+        rt.click("sh-more");
+        rt.frame(1. / 60.);
+        key(&mut rt, Key::Home);
+        key(&mut rt, Key::Down);
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.prefs.currency, Currency::Fiat);
+        assert_eq!(rt.state.prefs.privacy, Privacy::HideAll);
+        assert!(rt.state.shell.popup.is_none());
+        assert!(!rt.state.ov.edit.on);
+    }
+
+    #[test]
+    fn assistant_reflows_the_grid_and_restores_the_expanded_sidebar() {
+        let mut rt = overview((1120., 880.));
+        rt.frame(1. / 60.);
+        let bounds = |rt: &Runtime<App>| {
+            ["sh-sidebar", "app-main", "ov-cell-stats", "ov-cell-taxYear"]
+                .map(|key| rt.presented(key).unwrap().0)
+        };
+        let initial = bounds(&rt);
+        rt.click("sh-side-panel");
+        rt.frame(1. / 60.);
+        let [rail, main, stats, tax] = bounds(&rt);
+        assert!(rail[2] < initial[0][2] && main[2] < initial[1][2]);
+        assert!(tax[1] >= stats[1] + stats[3]);
+        for cell in [stats, tax] {
+            assert!(cell[0] >= main[0] && cell[0] + cell[2] <= main[0] + main[2] + 1.);
+        }
+        rt.click("sh-side-panel");
+        rt.frame(1. / 60.);
+        assert_eq!(bounds(&rt), initial);
+        assert!(!rt.state.prefs.nav_collapsed);
+    }
 }

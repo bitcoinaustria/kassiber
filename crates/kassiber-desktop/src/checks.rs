@@ -478,6 +478,14 @@ fn scenes_are_accessible_and_translated() {
                 continue 'scenes;
             }
             let (tree, elements) = (rt.accessibility_json(), rt.elements());
+            if name == "wallets-detail-spending-exposure" {
+                assert!(
+                    elements
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("wa-exposure")),
+                    "{label}: the wallet did not draw the address browser"
+                );
+            }
             // A failed demo launch can leave a perfectly accessible Welcome
             // screen in place of the requested extension dialog.
             if !default_book && name.starts_with("settings-extension") {

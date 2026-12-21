@@ -90,7 +90,11 @@ fn finding_card(app: &App, tk: &Tk, i: usize, f: &Value) -> El {
         &format!("privacyMirror:findingTitle.{code}"),
         f.get("title").and_then(Value::as_str).unwrap_or(""),
     );
-    let id = f.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+    let id = if app.prefs.hide_sensitive() {
+        ""
+    } else {
+        f["id"].as_str().unwrap_or("")
+    };
     card(tk)
         .child(
             row()
@@ -105,12 +109,10 @@ fn finding_card(app: &App, tk: &Tk, i: usize, f: &Value) -> El {
                         .gap(4.0)
                         .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
                         .child(
-                            text(
-                                f.get("detail")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_owned(),
-                            )
+                            text(t_or(
+                                &format!("privacyMirror:findingDetail.{code}"),
+                                f["detail"].as_str().unwrap_or_default(),
+                            ))
                             .font(tk.txs(400.0).lh(tk.r(1.21875)))
                             .color(tk.muted_fg)
                             .wrap(),
@@ -126,6 +128,25 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = &app.provenance.chain;
     let Some(r) = s.result.clone() else {
         return col();
+    };
+    // The full result contains unrelated observations beyond the example.
+    let title = text(t("chainAnalysis:resultView"))
+        .font(tk.tsm(500.))
+        .color(tk.fg);
+    let title = if s.trail.active {
+        let summary = kit::summary(tk, app, "trail-results", title, [0., 0.])
+            .label(t("chainAnalysis:resultView"))
+            .h(tk.r(2.));
+        if !kit::is_open(app, "trail-results") {
+            return crate::ui::surface(tk)
+                .w_full()
+                .px(tk.r(1.))
+                .py(tk.r(0.5))
+                .child(summary);
+        }
+        summary.w(0.).grow(1.)
+    } else {
+        title
     };
     let opts = model::TABS
         .iter()
@@ -145,11 +166,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .center_y()
         .justify_between()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .child(
-            text(t("chainAnalysis:resultView"))
-                .font(tk.tsm(500.0))
-                .color(tk.fg),
-        )
+        .child(title)
         .child(kit::menu_select(
             app,
             tk,
@@ -161,6 +178,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             |a: &mut App, v: &str| {
                 if let Some(tab) = model::TABS.iter().find(|x| **x == v) {
                     st(a).tab = tab;
+                    st(a).result_page = 0;
                 }
             },
         ));
@@ -176,7 +194,19 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             if list.is_empty() {
                 body = body.child(empty(tk));
             }
-            for (i, f) in list.iter().enumerate() {
+            const PAGE: usize = 8;
+            let page = s.result_page.min(list.len().saturating_sub(1) / PAGE);
+            if list.len() > PAGE {
+                body = body.child(super::flow::pager(
+                    tk,
+                    "results",
+                    page,
+                    PAGE,
+                    list.len(),
+                    |a, p| st(a).result_page = p,
+                ));
+            }
+            for (i, f) in list.iter().enumerate().skip(page * PAGE).take(PAGE) {
                 body = body.child(finding_card(app, tk, i, f));
             }
         }
@@ -189,12 +219,15 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 let mut line = row().w_full().gap(12.0).items_start();
                 for (j, c) in pair.iter().enumerate() {
                     let id = c.get("id").and_then(Value::as_str).unwrap_or("");
-                    let label = c
-                        .get("label")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| short_id(id, 24));
+                    let label = if app.prefs.hide_sensitive() {
+                        model::node_number(pair_i * 2 + j)
+                    } else {
+                        c.get("label")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| short_id(id, 24))
+                    };
                     line = line.child(
                         card(tk)
                             .w(0.0)
@@ -212,7 +245,13 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                         ids(c, "node_ids"),
                                     )),
                             )
-                            .child(kit::evidence(tk, app, &format!("ev-c-{id}"), c, None)),
+                            .child(kit::evidence(
+                                tk,
+                                app,
+                                &format!("ev-c-{pair_i}-{j}"),
+                                c,
+                                None,
+                            )),
                     );
                 }
                 if pair.len() == 1 {
@@ -230,6 +269,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 let kind = e.get("kind").and_then(Value::as_str).unwrap_or("");
                 let title = e
                     .pointer("/claim/label")
+                    .filter(|_| !app.prefs.hide_sensitive())
                     .and_then(Value::as_str)
                     .map(str::to_owned)
                     .unwrap_or_else(|| {
@@ -239,7 +279,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         )
                     });
                 let n = ids(e, "node_ids");
-                let id = e.get("id").and_then(Value::as_str).unwrap_or("");
+                let id = if app.prefs.hide_sensitive() {
+                    i.to_string()
+                } else {
+                    e["id"].as_str().unwrap_or("").to_owned()
+                };
                 body = body.child(
                     card(tk)
                         .child(
@@ -379,10 +423,16 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                 .color(tk.fg),
                             )
                             .child(
-                                text(node.clone().unwrap_or_default())
-                                    .font(tk.px(11.0, 400.0).mono())
-                                    .color(tk.muted_fg)
-                                    .wrap_anywhere(),
+                                text(if app.prefs.hide_sensitive() {
+                                    node.as_deref()
+                                        .map(|id| r.private_ref(id))
+                                        .unwrap_or_default()
+                                } else {
+                                    node.clone().unwrap_or_default()
+                                })
+                                .font(tk.px(11.0, 400.0).mono())
+                                .color(tk.muted_fg)
+                                .wrap_anywhere(),
                             )
                             .child(kit::evidence(tk, app, &format!("ev-fr-{i}"), item, None)),
                     );
@@ -1092,6 +1142,35 @@ pub fn entropy(
     c
 }
 
+fn scenario(app: &App, tk: &Tk, value: &Value) -> El {
+    if app.prefs.hide_sensitive() {
+        text(t("common:state.hidden"))
+            .font(tk.txs(400.))
+            .color(tk.muted_fg)
+    } else {
+        kit::structured(tk, value, 0)
+    }
+}
+
+fn entropy_reference(app: &App, result: &Value, id: &str, compact: bool) -> String {
+    if !app.prefs.hide_sensitive() {
+        return if compact {
+            short_id(id, 24)
+        } else {
+            id.to_owned()
+        };
+    }
+    app.provenance
+        .chain
+        .result
+        .as_ref()
+        .filter(|graph| !graph.snapshot_id.is_empty() && result["snapshot_id"] == graph.snapshot_id)
+        .map_or_else(
+            || crate::theme::MASK.to_owned(),
+            |graph| graph.private_ref(id),
+        )
+}
+
 fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
     let p = w.p();
     let small = tk.txs(400.0);
@@ -1120,10 +1199,14 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
                         .color(tk.fg),
                 )
                 .child(
-                    text(snapshot)
-                        .font(tk.px(10.0, 400.0).mono())
-                        .color(tk.muted_fg)
-                        .wrap_anywhere(),
+                    text(if app.prefs.hide_sensitive() {
+                        crate::theme::MASK.to_owned()
+                    } else {
+                        snapshot
+                    })
+                    .font(tk.px(10.0, 400.0).mono())
+                    .color(tk.muted_fg)
+                    .wrap_anywhere(),
                 ),
         );
     if status == "running" {
@@ -1266,11 +1349,7 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
                         .font(tk.tsm(500.0))
                         .color(tk.fg),
                 )
-                .child(kit::structured(
-                    tk,
-                    b.get("scenario").unwrap_or(&Value::Null),
-                    0,
-                ))
+                .child(scenario(app, tk, &b["scenario"]))
                 .child(
                     text(t("chainAnalysis:workbench.comparisonHelp"))
                         .font(small)
@@ -1349,8 +1428,8 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
                                 .child(
                                     text(format!(
                                         "{} → {}",
-                                        short_id(&l.input_id, 24),
-                                        short_id(&l.output_id, 24)
+                                        entropy_reference(app, r, &l.input_id, true),
+                                        entropy_reference(app, r, &l.output_id, true)
                                     ))
                                     .font(small.mono())
                                     .color(tk.fg)
@@ -1417,11 +1496,15 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
     };
     let mut first = row().w_full().gap(16.0).child(f(
         &t("chainAnalysis:entropyPanel.resultSubject"),
-        r.get("subject")
-            .filter(|v| !v.is_null())
-            .cloned()
-            .or(request.and_then(|q| q.get("subject")).cloned())
-            .unwrap_or(Value::Null),
+        if app.prefs.hide_sensitive() {
+            json!(crate::theme::MASK)
+        } else {
+            r.get("subject")
+                .filter(|v| !v.is_null())
+                .cloned()
+                .or(request.and_then(|q| q.get("subject")).cloned())
+                .unwrap_or(Value::Null)
+        },
     ));
     if let Some(q) = request {
         let chain = q.get("chain").and_then(Value::as_str).unwrap_or("bitcoin");
@@ -1498,7 +1581,7 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
                         .font(tk.txs(500.0))
                         .color(tk.fg),
                 )
-                .child(kit::structured(tk, &r["scenario"], 0)),
+                .child(scenario(app, tk, &r["scenario"])),
         );
     }
     let lists = [
@@ -1586,7 +1669,7 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
                         .gap(8.0)
                         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
                         .child(
-                            text(i.clone())
+                            text(entropy_reference(app, r, i, false))
                                 .font(small.mono())
                                 .color(tk.fg)
                                 .wrap_anywhere()
@@ -1594,7 +1677,7 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
                                 .grow(1.0),
                         )
                         .child(
-                            text(o.clone())
+                            text(entropy_reference(app, r, o, false))
                                 .font(small.mono())
                                 .color(tk.fg)
                                 .wrap_anywhere()
@@ -1665,6 +1748,77 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
         c = c.child(d);
     }
     c
+}
+
+#[test]
+fn expanded_links_and_pinned_fees_redact_when_privacy_changes() {
+    use crate::app::Privacy;
+    let size = (940., 1800.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "entropy",
+        size,
+        crate::app::tests::quiet_app,
+        |a: &App, _| {
+            let tk = a.tk();
+            let entropy = ent_ref(a, Which::Graph);
+            col()
+                .w_full()
+                .child(input(&tk, a, "ent.paid", "Paid", "", true, 32., true, None))
+                .child(input(
+                    &tk,
+                    a,
+                    "ent.received",
+                    "Received",
+                    "",
+                    true,
+                    32.,
+                    true,
+                    None,
+                ))
+                .child(job_view(
+                    a,
+                    &tk,
+                    Which::Graph,
+                    entropy.job.as_ref().unwrap(),
+                    entropy,
+                ))
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    let a = &mut rt.state;
+    kit::set_val(a, "ent.paid", "3518964");
+    kit::set_val(a, "ent.received", "6420357");
+    let mut result = json!({"snapshot_id":"private-snapshot","subject":"private-tx","status":"exact",
+        "interpretation_count":"4","scenario":{"paid":"1815247"},
+        "link_counts":[{"input_id":"private-input","output_id":"private-output","interpretation_count":"3"}]});
+    let e = ent(a, Which::Graph);
+    e.job = Some(json!({"result":result,"status":"completed"}));
+    result["scenario"]["paid"] = json!("7351982");
+    result["link_counts"][0]["interpretation_count"] = json!("1");
+    e.baseline = Some(result);
+    kit::toggle_open(a, "ent-links");
+    for mode in [
+        Privacy::Normal,
+        Privacy::HideAmounts,
+        Privacy::HideAll,
+        Privacy::Normal,
+    ] {
+        rt.update(|a, _| a.prefs.privacy = mode);
+        rt.frame(1. / 60.);
+        let tree = rt.accessibility_json().to_string();
+        for token in [
+            "private-input",
+            "private-output",
+            "private-tx",
+            "private-snapshot",
+            "1815247",
+            "7351982",
+            "3518964",
+            "6420357",
+        ] {
+            assert_eq!(tree.contains(token), mode == Privacy::Normal, "{token}");
+        }
+    }
 }
 
 /// Polls a running entropy job every 500 ms.
@@ -2025,6 +2179,13 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if items.is_empty() && !l.loading {
         c = c.child(
             text(t("chainAnalysis:labels.empty"))
+                .font(small)
+                .color(tk.muted_fg),
+        );
+    }
+    if !items.is_empty() && app.prefs.hide_sensitive() {
+        return c.child(
+            text(t("common:state.hidden"))
                 .font(small)
                 .color(tk.muted_fg),
         );

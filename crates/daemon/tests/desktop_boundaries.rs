@@ -89,6 +89,18 @@ fn public_wallet_imports_are_only_for_the_local_desktop() {
 }
 
 #[test]
+fn private_origin_answers_are_not_agent_tools() {
+    let kind = "ui.reports.private_origins";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(!kassiber_mcp::tools::mcp_tools().iter().any(|tool| {
+        tool.entry.daemon_kind.as_deref() == Some(kind) || tool.name == "reports_private_origins"
+    }));
+}
+
+#[test]
 fn public_descriptors_are_only_for_the_local_desktop() {
     let kind = "ui.wallets.output_descriptor";
     assert!(desktop_allowlist().contains(kind));
