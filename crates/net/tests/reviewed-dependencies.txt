@@ -171,6 +171,9 @@ bytemuck derive
 miniz_oxide
 # Desktop descriptor QR encoding with no optional features or transport.
 qr_code
+# Offline, sandboxed public Bitcoin export reader.
+image png jpeg
+quircs
 dispatch2
 
 # Offline WebAssembly extensions. No WASI or host imports.

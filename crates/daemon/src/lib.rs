@@ -147,6 +147,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
     "ui.wallets.output_descriptor",
+    "ui.wallets.read_public_export",
     "ui.connections.exchange.preview",
     "ui.connections.coinos.key_guide",
     "ui.connections.coinos.test",
@@ -318,6 +319,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(wallets::KINDS.iter().copied().filter(|k| {
         [
             "ui.wallets.preview_descriptor",
+            "ui.wallets.read_public_export",
             "ui.wallets.output_descriptor",
         ]
         .contains(k)
@@ -1007,7 +1009,8 @@ impl Daemon {
         let mut args = get(request, "args").cloned();
         if matches!(
             kind_text.as_str(),
-            "ui.wallets.output_descriptor"
+            "ui.wallets.read_public_export"
+                | "ui.wallets.output_descriptor"
                 | "ui.wallets.addresses"
                 | "ui.reports.private_origins"
                 | freshness::product::CHECKED_SYNC

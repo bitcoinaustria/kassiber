@@ -46,6 +46,7 @@ pub mod fetch;
 pub mod freshness;
 pub mod identify;
 pub mod import_identity;
+mod interchange;
 pub mod key_exposure;
 pub mod material;
 pub mod observer_apply;
@@ -57,10 +58,11 @@ pub mod sync;
 pub mod utxos;
 pub use derive::{derive_wallet, Derive};
 mod preview;
+pub mod public_reader;
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::Value;
 use kassiber_store::rusqlite::{self, Connection, OptionalExtension, Row};
-pub use preview::preview;
+pub use preview::{preview, review_public};
 
 /// Map database failures without disclosing SQL, bound values or wallet material.
 pub fn database_error(error: rusqlite::Error) -> AppError {

@@ -678,7 +678,15 @@ fn cli_config(
     }
     if !update {
         if let Some(text) = secret_fields.get("descriptor").and_then(Json::as_str) {
-            if let Some(v) = material::bsms(text).map_err(descriptors::Error::into_app)? {
+            let mut options = c.clone();
+            for key in ["network", "chain"] {
+                if let Some(value) = n.text(key).filter(|v| !v.is_empty()) {
+                    options[key] = json!(value);
+                }
+            }
+            if let Some(v) =
+                material::bsms_for(text, &options).map_err(descriptors::Error::into_app)?
+            {
                 c["descriptor"] = v["descriptor"].clone();
                 if c.get("change_descriptor").is_none() {
                     if let Some(change) = v.get("change_descriptor") {
@@ -879,8 +887,19 @@ mod tests {
         assert_eq!(c["xpub"], xpub);
         assert_eq!(c["script_types"], json!(["p2tr", "p2wpkh"]));
         assert!(c.get("descriptor").is_none());
+        let plan = descriptors::load(&json!({"descriptor":descriptor}))
+            .map_err(descriptors::Error::into_app)
+            .unwrap()
+            .unwrap();
+        let address = plan
+            .derive(Some(0), 0, 1)
+            .map_err(descriptors::Error::into_app)
+            .unwrap()[0]["address"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let bsms = format!(
-            "BSMS 1.0\n{}\n/0/*,/1/*\nfirst-address",
+            "BSMS 1.0\n{}\n/0/*,/1/*\n{address}",
             descriptor.replace("/0/*", "/**")
         );
         let n = inputs(&[("descriptor_stdin", Value::Bool(true))]);
@@ -888,6 +907,13 @@ mod tests {
         assert_eq!(c["descriptor"], descriptor);
         assert_eq!(c["change_descriptor"], descriptor.replace("/0/*", "/1/*"));
         assert_eq!(c["descriptor_source"], "bsms");
+        assert!(cli_config(
+            &n,
+            false,
+            &mut format!("{bsms}x").as_bytes(),
+            &mut Vec::new()
+        )
+        .is_err());
         assert_eq!(c["synthesize_change"], false);
         let n = inputs(&[("descriptor", s(descriptor.as_str()))]);
         assert_eq!(

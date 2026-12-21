@@ -1429,6 +1429,7 @@ impl App {
                     | "wallets.detail.txs_more"
             )
             && kind != "ui.reports.preview_layout"
+            && kind != "ui.wallets.read_public_export"
             && kind != "ui.reports.private_origins"
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"
