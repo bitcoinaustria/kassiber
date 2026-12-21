@@ -563,7 +563,7 @@ fn list(
         "SELECT u.*, (SELECT t.id FROM transactions t WHERE t.profile_id = u.profile_id \
          AND t.wallet_id = u.wallet_id AND t.external_id IS NOT NULL AND lower(t.external_id) = lower(u.txid) \
          ORDER BY t.occurred_at DESC, t.created_at DESC, t.id DESC LIMIT 1) AS transaction_id \
-         FROM (SELECT * FROM wallet_utxos WHERE wallet_id = ? AND spent_at IS NULL{source_where} \
+         FROM (SELECT * FROM wallet_utxos u WHERE u.wallet_id = ? AND spent_at IS NULL{source_where} \
          ORDER BY asset ASC, CASE WHEN block_height IS NULL OR block_height <= 0 THEN 1 ELSE 0 END ASC, \
          block_height ASC, txid ASC, vout ASC, id ASC LIMIT ? OFFSET ?) u \
          ORDER BY u.asset ASC, CASE WHEN u.block_height IS NULL OR u.block_height <= 0 THEN 1 ELSE 0 END ASC, \
