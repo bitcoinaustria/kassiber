@@ -86,7 +86,7 @@ enum Identity {
 
 struct Representative {
     index: usize,
-    repeatable: bool,
+    directly_selected: bool,
     digest: String,
     copies: Vec<usize>,
     inspected: Option<(Value, overlap::Observations)>,
@@ -275,13 +275,12 @@ impl Scan {
             Some(table) => Identity::Table(item.format, table),
             None => Identity::File(digest.clone()),
         };
-        let repeatable = repeatable(directly_selected, bytes);
         use std::collections::btree_map::Entry;
         match self.seen.entry(key) {
             Entry::Occupied(mut entry) => {
                 let source = entry.get_mut();
-                if !repeatable
-                    || source.repeatable
+                if source.directly_selected
+                    || !repeatable(directly_selected, bytes)
                     || source.inspected.is_none()
                     || item.status != "ready"
                 {
@@ -295,13 +294,13 @@ impl Scan {
                     batch.remove(&source.index);
                 }
                 source.index = index;
-                source.repeatable = true;
+                source.directly_selected = true;
                 source.digest = digest;
             }
             Entry::Vacant(entry) => {
                 let mut source = Representative {
                     index,
-                    repeatable,
+                    directly_selected,
                     digest,
                     copies: vec![],
                     inspected: None,

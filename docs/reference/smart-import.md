@@ -27,8 +27,8 @@ wallet or transaction. **Clear preview** returns to the manual source catalog.
 
 Confirming files found in a folder or its subfolders authorizes a one-time
 import. Only a delimited file selected directly can become a new wallet's
-sync source. If that file duplicates a folder copy, Kassiber uses the
-first directly selected delimited copy even when the folder came first.
+sync source. A directly selected delimited file takes precedence over a
+folder copy in either order. Among directly selected copies, the first wins.
 The preview keeps each file's original number. The plan binds the chosen
 copy's number, path, selection method and exact bytes. A later sync reads
 the current contents of that path. Workbooks are always one-time imports.
