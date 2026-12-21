@@ -286,6 +286,21 @@ impl Item {
 }
 
 impl Coverage {
+    fn dates(&self) -> String {
+        use crate::format::Day;
+        let display = |s: &str| {
+            Day::parse(s)
+                .map(Day::numeric_ui)
+                .unwrap_or_else(|| s.to_owned())
+        };
+        let first = display(&self.first_date);
+        if self.first_date == self.last_date {
+            first
+        } else {
+            format!("{first} – {}", display(&self.last_date))
+        }
+    }
+
     fn range(&self) -> Option<(i64, i64)> {
         use crate::format::Day;
         Some((
@@ -299,11 +314,7 @@ impl Coverage {
 // Endpoints are observations. The line between them does not imply continuity.
 fn period(tk: &Tk, c: &Coverage, bounds: (i64, i64), color: rune::Color) -> El {
     let (a, b) = c.range().unwrap_or(bounds);
-    let dates = if c.first_date == c.last_date {
-        c.first_date.clone()
-    } else {
-        format!("{} – {}", c.first_date, c.last_date)
-    };
+    let dates = c.dates();
     let mut bar = row().w_full().center_y().a11y_hidden();
     for (n, active) in [(a - bounds.0, false), (b - a, true), (bounds.1 - b, false)] {
         if active {
@@ -972,6 +983,26 @@ mod tests {
         tests::{answer, drop_answers, quiet_app},
     };
     use serde_json::Value;
+
+    #[test]
+    fn coverage_localizes_both_endpoints_and_shows_a_single_day_once() {
+        use crate::i18n::{Lang, lang, set_lang};
+        let original = lang();
+        let mut coverage = Coverage {
+            first_date: "2023-02-01".into(),
+            last_date: "2024-01-02".into(),
+            asset_count: 1,
+        };
+        set_lang(Lang::De);
+        assert_eq!(coverage.dates(), "01.02.2023 – 02.01.2024");
+        set_lang(Lang::En);
+        assert_eq!(coverage.dates(), "2023-02-01 – 2024-01-02");
+        coverage.last_date.clone_from(&coverage.first_date);
+        assert_eq!(coverage.dates(), "2023-02-01");
+        set_lang(Lang::De);
+        assert_eq!(coverage.dates(), "01.02.2023");
+        set_lang(original);
+    }
 
     fn start() -> App {
         let mut a = quiet_app();
