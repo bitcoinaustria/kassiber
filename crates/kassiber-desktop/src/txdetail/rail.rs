@@ -64,12 +64,6 @@ fn detail_of(a: &Value) -> String {
 pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
     let hide = app.prefs.hide_sensitive();
     let list = o.attachments.clone().unwrap_or_default();
-    let reuse_ok = app
-        .snapshot()
-        .is_some_and(|sn| sn.txs.len() + sn.activity_txs.len() > 1);
-    // `kb-surface-inset p-3`; header `mb-2 justify-between gap-2`: Paperclip (1 rem, muted), the
-    // title (`text-sm font-semibold`, `gap-2`) and its InfoHint; the count (`text-xs`) and the
-    // buttons at the end.
     let title = t("transactions:attachments.title");
     let mut tail = row().gap(tk.r(0.375)).center_y();
     if !list.is_empty() {
@@ -79,7 +73,6 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
                 .color(tk.muted_fg),
         );
     }
-    // The attach buttons sit in the header row, so an empty card is one line.
     let head = row()
         .w_full()
         .gaps(tk.r(0.375), tk.r(0.5))
@@ -99,9 +92,11 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
                     tk.fg,
                 )),
         );
-    let mut c = super::widgets::surface_inset(tk)
+    let mut c = col()
+        .w_full()
         .key("txd-attachments")
-        .padding(tk.r(0.75))
+        .border_sides([1., 0., 0., 0.], tk.border)
+        .pt(tk.r(0.75))
         .gap(tk.r(0.5));
     let mut items = col().w_full().gap(tk.r(0.375));
     for a in &list {
@@ -110,7 +105,7 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
         let is_url = super::actions::is_url(a);
         let renaming = o.rename.as_ref().filter(|r| r.attachment == id);
         let row_el: El = if let Some(edit) = renaming {
-            let k = tk.kit();
+            let k = super::widgets::form_kit(tk);
             let input = TextInput::new(&app.detail.rename)
                 .label(tr(
                     "transactions:attachments.linkTextAria",
@@ -137,7 +132,7 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
                     .w_full()
                     .gap(tk.r(0.25))
                     .center_y()
-                    .child(input)
+                    .child(super::widgets::field(tk, input))
                     .child(
                         super::widgets::icon_button(
                             tk,
@@ -272,56 +267,7 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
         };
         items = items.child(row_el);
     }
-    // Outline `xs` buttons with 0.875 rem icons, at the header's end.
-    let picking = o.busy.attach;
-    let mut attach = crate::ui::button::button_busy(
-        tk,
-        "txd-attach-files",
-        super::widgets::Variant::Outline,
-        super::widgets::Size::Xs,
-        picking,
-        Some(&I::FILE_TEXT),
-        &if picking {
-            t("transactions:attachments.picking")
-        } else {
-            t("transactions:attachments.attachFiles")
-        },
-        !picking,
-    );
-    if !picking {
-        attach = attach.on_press(super::actions::attach_file);
-    }
-    let links = super::widgets::button(
-        tk,
-        "txd-attach-links",
-        super::widgets::Variant::Outline,
-        super::widgets::Size::Xs,
-        Some(&I::LINK_2),
-        &t("transactions:attachments.attachLinks"),
-        true,
-    )
-    .on_press(|a: &mut App| {
-        if let Some(o) = a.detail.open.as_mut() {
-            o.links_open = true;
-            o.links_error = None;
-        }
-        a.detail.links.focused = true;
-    });
-    // Reuse: a named button (a bare copy icon read as "copy something"), last as the rarest.
-    let reuse = reuse_ok.then(|| {
-        super::widgets::button(
-            tk,
-            "txd-reuse",
-            super::widgets::Variant::Outline,
-            super::widgets::Size::Xs,
-            Some(&I::COPY),
-            &t("transactions:attachments.reuseEvidenceAria"),
-            true,
-        )
-        .help(t("transactions:attachments.reuseEvidenceHelp"))
-        .on_press(super::actions::open_reuse)
-    });
-    c = c.child(head.child(tail.child(attach).child(links).children(reuse)));
+    c = c.child(head.child(tail.child(super::toolbar::attach(tk, o))));
     if !list.is_empty() {
         c = c.child(items);
     }
@@ -376,13 +322,10 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
     }
     let stale = h["stale"]["edit_count"].as_u64().unwrap_or(0) as usize;
     let open = o.history_open;
-    // `<details kb-surface-inset>`: the summary (`p-3 justify-between gap-2`) names the panel
-    // (History 1 rem, `text-sm font-semibold`), then the stale and event counts (only when there
-    // are any) and a chevron that turns as it opens.
     let mut summary = row()
         .key("txd-history-toggle")
         .w_full()
-        .padding(tk.r(0.75))
+        .py(tk.r(0.75))
         .gap(tk.r(0.5))
         .center_y()
         .role("button")
@@ -431,7 +374,9 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
         tk.r(0.875),
         tk.muted_fg,
     )));
-    let shell = super::widgets::surface_inset(tk)
+    let shell = col()
+        .w_full()
+        .border_sides([1., 0., 0., 0.], tk.border)
         .key("txd-history")
         .child(summary);
     if !open {
@@ -602,10 +547,7 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
             );
         if let Some(rsn) = opt_s(&e, "reason") {
             item = item.child(
-                text(rsn)
-                    .font(tk.t2xs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap_anywhere(),
+                super::widgets::sens(tk, rsn, tk.t2xs(400.0), tk.muted_fg, hide).wrap_anywhere(),
             );
         }
         if expanded {

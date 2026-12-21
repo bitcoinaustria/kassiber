@@ -43,7 +43,9 @@ fn at_overridden(o: &Open, r: &Value) -> bool {
 }
 
 pub fn narrative(app: &App, o: &Open, r: &Value) -> String {
-    let counterparty = opt_s(r, "counter").filter(|c| !c.trim().is_empty());
+    let counterparty = opt_s(r, "counter")
+        .filter(|c| !c.trim().is_empty())
+        .map(|c| super::graph::route::arrows(&c));
     let fiat = match f(r, "eur").filter(|x| *x != 0.0) {
         Some(v) => tr(
             "transactions:tax.narrative.worthAtTime",
@@ -70,7 +72,7 @@ pub fn narrative(app: &App, o: &Open, r: &Value) -> String {
             )],
         )
     };
-    let amount = draft::btc_amount(draft::amount_btc(r));
+    let amount = draft::row_amount(r);
     let date = s(r, "date");
     let key = match (draft::direction(r), counterparty.is_some()) {
         (Direction::Receive, true) => "transactions:tax.narrative.receivedFrom",
@@ -197,32 +199,8 @@ fn effect(events: &[Value]) -> Effect {
 }
 
 pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
-    let hide = app.prefs.hide_sensitive();
     let dirt = o.dirty();
-    // `space-y-3`; the sentence box `rounded-md border bg-muted/50 p-3 text-sm leading-relaxed`
-    // with its `mb-1 text-xs font-semibold uppercase text-muted-foreground` heading.
-    let mut body = col().key("txd-tax").w_full().gap(tk.r(0.75));
-    let box_ = || {
-        col()
-            .w_full()
-            .min_w(0.0)
-            .padding(tk.r(0.75))
-            .radius(tk.r(0.375))
-            .border(1.0, tk.border)
-    };
-    // The sentence alone: what happened and how it counts.
-    body = body.child(
-        box_().fill(tk.muted.alpha(0.5)).child(
-            super::widgets::sens(
-                tk,
-                narrative(app, o, r),
-                tk.tsm(400.0).lh(tk.r(0.875) * 1.625),
-                tk.fg,
-                hide,
-            )
-            .wrap(),
-        ),
-    );
+    let mut body = col().key("txd-tax").w_full().gap(tk.r(1.));
     match draft::direction(r) {
         Direction::Transfer => {}
         Direction::Receive => body = body.child(acquisition(app, tk, o, r, layer)),
@@ -234,9 +212,9 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
                 draft::kind_label(&current)
             };
             body = body.child(
-                box_()
-                    .fill(tk.background)
-                    .items_start()
+                col()
+                    .w_full()
+                    .min_w(0.)
                     .gap(tk.r(0.375))
                     .child(field_label(
                         tk,
@@ -252,6 +230,7 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
                             &label,
                             true,
                         )
+                        .w_full()
                         .select_trigger(o.select == Some(Select::Kind), |a: &mut App| {
                             toggle_select(a, Select::Kind)
                         }),
@@ -295,24 +274,16 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
     }
     let taxable_label = t("transactions:tax.taxable");
     let excluded_label = t("transactions:tax.excluded");
-    // Each switch sits in `flex h-9 items-center gap-2 rounded-md border px-2.5` with its
-    // `text-xs` label (Excluded adds "(<kbd>e</kbd>)").
     let switch_box = |label_row: El, sw: El| {
         row()
-            .h(tk.r(2.25))
-            .px(tk.r(0.625))
-            .gap(tk.r(0.5))
+            .w_full()
+            .min_h(tk.r(2.25))
             .center_y()
-            .radius(tk.r(0.375))
-            .border(1.0, tk.border)
+            .justify_between()
             .child(label_row)
             .child(sw)
     };
-    let small_label = |l: &str| {
-        text(l.to_owned())
-            .font(tk.txs(500.0).lh(tk.r(0.75)))
-            .color(tk.fg)
-    };
+    let small_label = |l: &str| text(l.to_owned()).font(tk.tsm(400.)).color(tk.fg);
     let taxable = switch_box(
         row()
             .gap(tk.r(0.375))
@@ -336,7 +307,7 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
         crate::ui::switch(tk, "txd-excluded", o.draft.excluded, &excluded_label).on_press(
             |a: &mut App| {
                 if let Some(o) = a.detail.open.as_mut() {
-                    o.draft.excluded = !o.draft.excluded;
+                    super::exclusion::toggle(o);
                 }
             },
         ),
@@ -364,15 +335,10 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
                 toggle_select(a, Select::Category)
             }),
         );
-    let toggles = row()
-        .gap(tk.r(0.5))
-        .flex_wrap()
-        .center_y()
-        .child(taxable)
-        .child(excluded);
+    let toggles = col().w_full().child(taxable).child(excluded);
     // The §27b category is the Austrian engine's marker; other countries' books don't read it.
     if !austrian(app) {
-        body = body.child(box_().fill(tk.background).child(toggles));
+        body = body.child(toggles);
         return body.child(effect_table(app, tk, o, r));
     }
     // The engine works the category out itself; the select is an override, shown once there
@@ -391,41 +357,13 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
         .on_press(|a: &mut App| {
             if let Some(o) = a.detail.open.as_mut() {
                 o.at_override = true;
-                o.select = Some(Select::Category);
+                o.set_select(Some(Select::Category));
             }
         });
-        body = body.child(
-            box_().fill(tk.background).child(
-                row()
-                    .w_full()
-                    .gap(tk.r(0.5))
-                    .center_y()
-                    .flex_wrap()
-                    .child(toggles)
-                    .child(rune::el().grow(1.0))
-                    .child(more),
-            ),
-        );
+        body = body.child(toggles.items_start().child(more));
         return body.child(effect_table(app, tk, o, r));
     }
-    // `grid gap-3 @2xl:grid-cols-[minmax(0,1fr)_auto] @2xl:items-end`: side by side once the tab
-    // panel is 42 rem wide (a wide docked panel).
-    let wide = super::view::tab_width() >= tk.r(42.0);
-    let inner = if wide {
-        row()
-            .w_full()
-            .gap(tk.r(0.75))
-            .items_end()
-            .child(category.grow(1.0))
-            .child(toggles.justify_end())
-    } else {
-        col()
-            .w_full()
-            .gap(tk.r(0.75))
-            .child(category)
-            .child(toggles)
-    };
-    body = body.child(box_().fill(tk.background).child(inner));
+    body = body.child(category).child(toggles);
     body.child(effect_table(app, tk, o, r))
 }
 
@@ -561,27 +499,21 @@ fn effect_table(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             );
     }
     let gain_last = !manual && refs.is_empty();
-    // `overflow-hidden rounded-md border`; the header `border-b bg-muted px-3 py-1.5 text-2xs
-    // font-semibold uppercase tracking-wide text-muted-foreground`.
-    let mut table = col()
+    let mut table = super::widgets::ledger_table(tk)
         .key("txd-tax-effect")
-        .w_full()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border)
-        .clip_rounded(tk.r(0.375))
-        .child(
-            row()
-                .w_full()
-                .px(tk.r(0.75))
-                .py(tk.r(0.375))
-                .fill(tk.muted)
-                .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-                .child(
-                    text(t("transactions:tax.projectedEffect").to_uppercase())
-                        .font(tk.t2xs(600.0).tracking(0.25))
-                        .color(tk.muted_fg),
-                ),
-        )
+        .child(super::widgets::ledger_header(
+            tk,
+            &I::SCALE,
+            &t("transactions:tax.projectedEffect"),
+            (!hide).then(|| {
+                hint(
+                    tk,
+                    &t("transactions:tax.projectedEffect"),
+                    narrative(app, o, r),
+                )
+            }),
+            None,
+        ))
         .child(line(
             cost_label,
             t("transactions:tax.costBasisHint"),
@@ -693,17 +625,12 @@ fn acquisition(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         draft::kind_label(&current)
     };
     let changed = selected != initial;
-    // `<section space-y-3 rounded-md border bg-background p-3>`.
     let mut c = col()
         .key("txd-acq")
         .w_full()
-        .min_w(0.0)
+        .min_w(0.)
         .items_start()
-        .padding(tk.r(0.75))
-        .gap(tk.r(0.75))
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border)
-        .fill(tk.background)
+        .gap(tk.r(0.5))
         .child(field_label(
             tk,
             &t("transactions:tax.kind"),
@@ -722,7 +649,7 @@ fn acquisition(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
             toggle_select(a, Select::AcqKind)
         });
     }
-    c = c.child(trigger);
+    c = c.child(trigger.w_full());
     if o.select == Some(Select::AcqKind) && !pinned {
         let mut opts = vec![(
             UNCLASSIFIED.to_owned(),

@@ -87,6 +87,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         .h_full()
         .min_h(0.0)
         .fill(if sheet { tk.popover } else { tk.background });
+    // Keep the modal sheet below its own tab menus and other overlays.
+    let panel_layer = layer.len();
     panel = panel.child(tab_bar(app, tk, sheet, layer));
     panel = match front {
         Some(Front::Assistant) => panel.child(body(app, cx, tk, sheet, layer)),
@@ -96,7 +98,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         _ => panel.child(launcher(app, tk)),
     };
     if sheet {
-        layer.push(
+        layer.insert(
+            panel_layer,
             crate::shell::sheet_backdrop(tk, "asst-sheet-scrim")
                 .on_press(super::hide_panel)
                 .role("none"),
@@ -104,7 +107,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         let w = width(app, window).min((window - 48.0).max(0.0));
         // Its own layer root on the right edge below the title bar, so it slides in and out
         // itself.
-        layer.push(
+        layer.insert(
+            panel_layer + 1,
             panel
                 .pin(
                     None,
@@ -374,62 +378,6 @@ fn own_tabs(app: &App, tk: &Tk) -> Vec<El> {
         .collect()
 }
 
-/// A detail's tab while another tab is in front: pressing it brings the details forward.
-fn detail_tab(app: &App, tk: &Tk, i: usize) -> El {
-    let slot = app.detail.tabs.get(i);
-    let label = crate::txdetail::view::slot_label(app, i);
-    let preview = !slot.is_some_and(|s| s.pinned);
-    let mut style = tk.txs(400.0);
-    if preview {
-        style = style.italic();
-    }
-    let close_label = tr("assistant:panel.closeTab", &[("label", &label)]);
-    row()
-        .key(format!("asst-dtab-{i}"))
-        .h(tk.r(1.5))
-        .max_w(tk.r(11.0))
-        .shrink()
-        .pl(tk.r(0.25))
-        .pr(tk.r(0.5))
-        .gap(tk.r(0.125))
-        .center_y()
-        .radius(tk.r(0.375))
-        .hover(tk.accent.alpha(0.6))
-        .on_middle_press(move |a: &mut App, _: &mut Tx| crate::txdetail::close_tab(a, i))
-        .child(
-            row()
-                .key(format!("asst-dtab-close-{i}"))
-                .size(tk.r(1.0), tk.r(1.0))
-                .center()
-                .radius(tk.r(0.25))
-                .hover(tk.muted)
-                .role("button")
-                .label(close_label.clone())
-                .help(close_label)
-                .on_press(move |a: &mut App| crate::txdetail::close_tab(a, i))
-                .child(ic(&I::RECEIPT, tk.r(0.75), tk.muted_fg)),
-        )
-        .child(
-            row()
-                .key(format!("asst-dtab-label-{i}"))
-                .h_full()
-                .shrink()
-                .center_y()
-                .role("tab")
-                .checked(false)
-                .label(label.clone())
-                .on_press(move |a: &mut App| {
-                    super::set_front(a, Front::Detail);
-                    crate::txdetail::activate(a, i);
-                })
-                .child(
-                    oneline::revealed(label, Cut::End)
-                        .font(style)
-                        .color(tk.muted_fg),
-                ),
-        )
-}
-
 /// The tab bar (`h-10 border-b border-border/60 px-2 gap-1`).
 fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
     let a = &app.assistant;
@@ -444,7 +392,7 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
     tabs = tabs.children(own);
     if app.detail.open.is_some() {
         for i in 0..app.detail.tabs.len().max(1) {
-            tabs = tabs.child(detail_tab(app, tk, i));
+            tabs = tabs.child(crate::txdetail::view::panel_tab(app, tk, i, false, layer));
             any = true;
         }
     }
@@ -882,6 +830,55 @@ pub fn detail_bar_tab(app: &App, tk: &Tk) -> Vec<El> {
         return vec![];
     }
     own_tabs(app, tk)
+}
+
+#[test]
+fn transaction_menu_stays_above_the_assistant_sheet() {
+    let size = (880., 760.);
+    let spec = rune::AppSpec::new("sheet", size, crate::app::tests::quiet_app, |app, cx| {
+        let mut layer = vec![];
+        view(app, cx, &app.tk(), &mut layer);
+        rune_kit::root(row().w_full().h_full(), layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, tx| {
+        tx.instant();
+        a.onboarding.identity = Some(Default::default());
+        a.route = crate::app::Route("/overview".into());
+        a.locked = false;
+        a.prefs.ai_features = true;
+        a.shell.window_w = size.0;
+        a.shell.window_h = size.1;
+        crate::txdetail::open(a, "previous", "details");
+        crate::txdetail::pin(a);
+        crate::txdetail::open(a, "preview", "details");
+        super::poll(a, tx);
+        super::open_panel(a);
+    });
+    rt.frame(1. / 60.);
+    for pinned in [false, true] {
+        let (x, y) = rt.find("asst-dtab-label-1").unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1. / 60.);
+        // The first item pins the preview. On a pinned tab it closes the tab.
+        rt.click("txd-tab-context-item0");
+        rt.update(|a, tx| {
+            super::poll(a, tx);
+            if pinned {
+                // The newly exposed background detail finishes loading after the close.
+                a.detail.open.as_mut().unwrap().record = Some(serde_json::json!({"id":"previous"}));
+                super::poll(a, tx);
+            }
+        });
+        rt.frame(1. / 60.);
+        assert!(super::assistant_in_view(&rt.state));
+        if pinned {
+            assert_eq!(rt.state.detail.tabs.len(), 1);
+        } else {
+            assert!(rt.state.detail.tabs[1].pinned);
+        }
+    }
 }
 
 #[test]

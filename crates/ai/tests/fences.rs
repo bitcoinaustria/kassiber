@@ -1350,6 +1350,19 @@ fn a_chat_file_kept_as_evidence_never_names_the_file_to_a_restricted_provider() 
 }
 
 #[test]
+fn history_restore_keeps_the_desktop_exclusion_guard_out_of_ai_arguments() {
+    let entry = get_tool("ui.transactions.history.revert").unwrap();
+    let mut args = dict([
+        ("transaction", s("tx")),
+        ("event", s("edit")),
+        ("field", s("excluded")),
+    ]);
+    kassiber_ai::validate::validate_arguments(entry, &args).unwrap();
+    kassiber_envelope::set(&mut args, "require_current_exclusion", Value::Bool(true));
+    assert!(kassiber_ai::validate::validate_arguments(entry, &args).is_err());
+}
+
+#[test]
 fn mutating_tools_run_only_when_advertised_this_turn() {
     let mut fake = book();
     let mut state = consented();
