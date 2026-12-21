@@ -1,5 +1,6 @@
-//! Local project catalog services. These never open or unlock a book.
+//! Local project catalog services. Only the explicit move opens a new database for verification.
 use super::*;
+pub mod separate;
 use kassiber_paths::{Catalog, Context, ProjectEntry, DB_FILENAME};
 use std::path::{Path, PathBuf};
 

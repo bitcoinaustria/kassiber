@@ -779,11 +779,37 @@ Fresh installs use `$XDG_DATA_HOME/kassiber` on Linux (falling back to
 that directory `<state-root>`. On first default launch, safe same-filesystem
 state under `~/.kassiber` moves there with an atomic rename when the native
 target is absent. Any top-level entry except `bin` or `run` counts as state.
-Kassiber never copies then deletes accounting data, merges roots, or overwrites
+This startup migration never copies then deletes accounting data, merges roots, or overwrites
 an existing native root; cross-filesystem, symlink-managed, and conflicting
 layouts stay legacy, while `~/.kassiber/{bin,run}` stay fixed. An active legacy
 desktop or operator owner defers migration; startup keeps using the legacy root
 until that process stops. `kassiber status` reports the effective root.
+
+**Moving a book.** The explicit move in [Manage books](desktop.md) creates
+a fresh encrypted database under a new public catalog name. The selected
+book keeps its history, tax settings, wallet data and evidence. Only files
+referenced by that book are copied, with size and digest checks. Files
+remain outside SQLCipher in the attachments directory. Shared servers,
+credentials from backend configuration, AI settings and rate caches stay
+behind. Set up servers again in the destination. Saved chats, database-bound
+acquisition grants, unsupported source configurations, pending reset data,
+legacy ledger records or unverifiable attachments can block a move.
+
+The source writer stays reserved while Kassiber rechecks the reviewed
+revision, reopens the encrypted copy, checks integrity and compares scoped
+rows. Removal rolls back if another book’s transferred data would change.
+The new directory and catalog entry are published before the source commits.
+Interruption may leave two copies or a directory without a catalog entry.
+Check both before retrying. Original files are removed only after commit.
+This is not secure erasure. Older backups and previously exported files
+are unchanged.
+
+**Sharing.** A backup contains the current database with all its books,
+the full attachments directory (including loose files), and local settings
+and backend environment files if present. It may include credentials.
+A single book can itself contain private wallet information, original imports,
+URLs, notes and documents referring to others. For an accountant or auditor,
+review and send only the required report and specific supporting evidence.
 
 - The desktop's UI preferences (`desktop-ui.json` in the app's config
   directory `at.bitcoinaustria.kassiber`, or `KASSIBER_DESKTOP_PREFS_FILE`)

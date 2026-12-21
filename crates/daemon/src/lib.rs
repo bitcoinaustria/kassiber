@@ -117,6 +117,8 @@ pub struct DaemonConfig {
 /// new Rust-only kind is listed here instead of rewriting frozen recordings;
 /// every Python kind is still compared.
 pub const RUST_ONLY_KINDS: &[&str] = &[
+    "ui.profiles.separate_plan",
+    "ui.profiles.separate",
     "ui.extensions.inspect",
     "ui.extensions.run",
     "ui.extensions.preview",
@@ -291,10 +293,15 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push(workspace_reads::HEALTH_KIND);
     kinds.push("ui.workspace.freshness.run");
     kinds.extend(services::kinds().filter(|k| workspaces::KINDS.contains(k)));
-    kinds.extend(
-        services::kinds()
-            .filter(|k| profiles::KINDS.contains(k) && ["ui.profiles.reset_data"].contains(k)),
-    );
+    kinds.extend(services::kinds().filter(|k| {
+        profiles::KINDS.contains(k)
+            && [
+                "ui.profiles.reset_data",
+                "ui.profiles.separate_plan",
+                "ui.profiles.separate",
+            ]
+            .contains(k)
+    }));
     kinds.extend(projects::KINDS);
     kinds.extend(backup::KINDS);
     kinds.extend(secrets::KINDS);
@@ -1008,6 +1015,8 @@ impl Daemon {
         if matches!(
             kind_text.as_str(),
             "ui.wallets.output_descriptor"
+                | "ui.profiles.separate_plan"
+                | "ui.profiles.separate"
                 | "ui.wallets.addresses"
                 | "ui.reports.private_origins"
                 | freshness::product::CHECKED_SYNC
@@ -1047,6 +1056,8 @@ impl Daemon {
                     "ui.wallets.addresses"
                         | "ui.reports.private_origins"
                         | "ui.wallets.update"
+                        | "ui.profiles.separate_plan"
+                        | "ui.profiles.separate"
                         | "ui.wallets.delete"
                 ) {
                     args = Some(Value::Dict(
@@ -1589,6 +1600,7 @@ impl Daemon {
                     "ui.profiles.switch"
                         | "ui.profiles.create"
                         | "ui.profiles.reset_data"
+                        | "ui.profiles.separate"
                         | "ui.workspace.create"
                         | "ui.workspace.delete"
                         | "ui.onboarding.complete"
@@ -1601,7 +1613,10 @@ impl Daemon {
                 }
                 let payload =
                     services::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
-                if kind_text == "ui.profiles.switch" {
+                if matches!(
+                    kind_text.as_str(),
+                    "ui.profiles.switch" | "ui.profiles.separate"
+                ) {
                     self.analysis.clear();
                     // Document grants are bound to the book they were staged in.
                     self.document_sessions.clear();

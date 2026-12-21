@@ -2017,6 +2017,18 @@ impl Book for RealBook {
             )?;
             return Ok(kassiber_chain::probes::python_payload(operation, &value));
         }
+        if matches!(
+            operation,
+            "ui.profiles.separate_plan" | "ui.profiles.separate"
+        ) {
+            return kassiber_setup::projects::separate::execute(
+                self.conn()?,
+                &context()?,
+                Path::new(&self.data_root),
+                args,
+                operation == "ui.profiles.separate",
+            );
+        }
         if operation == "ui.profiles.reset_data" {
             let attachments = context()?
                 .state_root_for_data(Path::new(&self.data_root))

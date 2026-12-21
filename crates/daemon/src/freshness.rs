@@ -369,6 +369,7 @@ impl Daemon {
             "daemon.lock"
                 | "daemon.shutdown"
                 | "ui.profiles.switch"
+                | "ui.profiles.separate"
                 | "ui.backup.apply"
                 | "ui.projects.create"
                 | "ui.projects.select"

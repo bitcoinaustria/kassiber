@@ -623,6 +623,19 @@ group / book (`context_workspace` / `context_profile` internally) after the
 database is already unlocked. It does not create a per-book passphrase
 boundary. SQLCipher encryption is database-level.
 
+`ui.profiles.separate_plan` and `ui.profiles.separate` are local desktop
+admin operations. Neither is an AI or MCP tool. Both require the open
+book’s `expected_scope`. The plan returns a revision, label, file count
+and counts of wallets, transactions and attachments. Applying requires
+the same revision, `confirm: "MOVE"`, the current label in `confirm_profile`,
+a new public set `name`, and `new_passphrase_secret` (at least 12 characters).
+Local authorization requires `auth_response.passphrase_secret` for the
+source database or `auth_response.plaintext_move_ack` of `MOVE BOOK` for
+a plaintext source. Success switches the source session to a remaining
+book and returns `moved`, `project_id` and `cleanup_required`. If cleanup is
+required, check the old attachments directory for remaining copies.
+See [storage and sharing limits](privacy-and-security.md#local-storage).
+
 `ui.profiles.create` accepts `{"workspace_id":"...","label":"..."}` and creates
 a new book in that group. `workspace` and `profile` remain the daemon/API
 names for group and book. It inherits fiat currency, tax country, long-term
