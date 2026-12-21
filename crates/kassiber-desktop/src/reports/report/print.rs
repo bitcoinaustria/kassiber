@@ -2599,6 +2599,20 @@ mod tests {
             );
             assert!(rt.state.reports.report.active.is_none());
             if report == "austrian_e1kv" {
+                for (choice, once, visit) in [
+                    ("rep-names-1", true, false),
+                    ("rep-names-2", false, true),
+                    ("rep-names-1", true, false),
+                    ("rep-names-0", false, false),
+                ] {
+                    click(&mut rt, choice);
+                    assert_eq!(single_names(&rt.state), once);
+                    assert_eq!(rt.state.reports.report.include_identifiers, visit);
+                    assert_eq!(
+                        embedded(&rt.state).unwrap().shows_identifiers(),
+                        once || visit
+                    );
+                }
                 assert_eq!(
                     embedded(&rt.state).unwrap().options["include_snapshot"],
                     false

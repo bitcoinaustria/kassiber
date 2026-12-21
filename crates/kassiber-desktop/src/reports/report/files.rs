@@ -1721,7 +1721,7 @@ fn disclosure_scope(app: &App, tk: &Tk, fmt: Fmt) -> El {
         .w_full()
         .gap(tk.r(0.5))
         .child(text(label.clone()).font(tk.tsm(500.)).color(tk.fg))
-        .child(crate::ui::segmented(tk, items).label(label))
+        .child(crate::ui::segmented(tk, items).label(label).self_start())
         .child(
             text(t(note))
                 .font(tk.txs(400.))
