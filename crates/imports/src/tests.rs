@@ -40,6 +40,7 @@ fn fixture(rows: usize) -> Connection {
         CREATE TABLE import_batch_transactions(batch_id TEXT REFERENCES import_batches(id) ON DELETE CASCADE,transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE,PRIMARY KEY(batch_id,transaction_id));
         CREATE TABLE transaction_tags(transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE,tag TEXT);
         CREATE TABLE loose_notes(transaction_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,note TEXT);
+        CREATE TABLE custody_component_legs(id TEXT PRIMARY KEY,transaction_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,anchor_transaction_id TEXT);
         CREATE INDEX batch_transaction ON import_batch_transactions(transaction_id);
         CREATE INDEX tag_transaction ON transaction_tags(transaction_id);
         CREATE TABLE transaction_pairs(id TEXT PRIMARY KEY,in_transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE,out_transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE);
@@ -200,6 +201,42 @@ fn collateral_counts_once_and_follows_transitive_cascades() {
             r.get::<_, bool>(0)
         })
         .unwrap());
+}
+
+#[test]
+fn rollback_binds_live_custody_links_separately_from_deletions() {
+    let conn = fixture(1);
+    conn.execute_batch(
+        "DELETE FROM transaction_tags;
+         INSERT INTO custody_component_legs VALUES
+            ('private-1','tx-0','tx-0'), ('private-2','tx-0','tx-0'),
+            ('private-3',NULL,'tx-0'), ('private-4','other','other');",
+    )
+    .unwrap();
+    let first = plan(&conn, "p", "b").unwrap();
+    assert_eq!(get(&first, "also_removed"), Some(&Value::Dict(vec![])));
+    assert_eq!(get(&first, "custody_legs_detached"), Some(&Value::from(2)));
+    assert!(!format!("{first:?}").contains("private-"));
+    conn.execute_batch(
+        "UPDATE custody_component_legs SET transaction_id=NULL WHERE id='private-1';
+         UPDATE custody_component_legs SET transaction_id='tx-0' WHERE id='private-3';",
+    )
+    .unwrap();
+    let err = rollback(&conn, "p", "b", &digest(&first)).unwrap_err();
+    assert_eq!(err.code, "rollback_plan_stale");
+    assert_eq!(count(&conn, "transactions"), 3);
+    let reviewed = plan(&conn, "p", "b").unwrap();
+    let receipt = rollback(&conn, "p", "b", &digest(&reviewed)).unwrap();
+    assert_eq!(
+        get(&receipt, "custody_legs_detached"),
+        Some(&Value::from(2))
+    );
+    assert!(!format!("{receipt:?}").contains("private-"));
+    assert_eq!(count(&conn, "custody_component_legs"), 4);
+    assert_eq!(conn.query_row(
+        "SELECT COUNT(*) FROM custody_component_legs WHERE transaction_id IS NULL AND anchor_transaction_id='tx-0'",
+        [], |r| r.get::<_, i64>(0)
+    ).unwrap(), 3);
 }
 
 #[test]
@@ -381,8 +418,21 @@ fn rollback_clears_the_ranges_of_re_imports_of_the_same_file() {
                  ('other-wallet','p','v','csv','2025-02-03',0,0,1,'2025-01-01','2025-12-31',1,'aa');",
     )
     .unwrap();
+    let first = plan(&conn, "p", "b").unwrap();
+    assert_eq!(
+        get(&first, "reimport_ranges_cleared"),
+        Some(&Value::from(1))
+    );
+    conn.execute("UPDATE import_batches SET rows_read=3 WHERE id='again'", [])
+        .unwrap();
+    let err = rollback(&conn, "p", "b", &digest(&first)).unwrap_err();
+    assert_eq!(err.code, "rollback_plan_stale");
     let reviewed = digest(&plan(&conn, "p", "b").unwrap());
-    rollback(&conn, "p", "b", &reviewed).unwrap();
+    let receipt = rollback(&conn, "p", "b", &reviewed).unwrap();
+    assert_eq!(
+        get(&receipt, "reimport_ranges_cleared"),
+        Some(&Value::from(1))
+    );
     let range = |id: &str| -> (Option<String>, Option<i64>) {
         conn.query_row(
             "SELECT last_row_at, rows_read FROM import_batches WHERE id=?",
@@ -394,4 +444,26 @@ fn rollback_clears_the_ranges_of_re_imports_of_the_same_file() {
     assert_eq!(range("again"), (None, None));
     assert_eq!(range("other-file"), (Some("2024-12-31".into()), Some(1)));
     assert_eq!(range("other-wallet"), (Some("2025-12-31".into()), Some(1)));
+}
+
+#[test]
+fn removing_an_empty_run_keeps_other_runs_coverage() {
+    let conn = fixture(0);
+    conn.execute_batch(
+        "DELETE FROM import_batch_transactions;
+         UPDATE import_batches SET wallet_id='w', file_sha256='aa', rows_read=1;",
+    )
+    .unwrap();
+    let preview = plan(&conn, "p", "b").unwrap();
+    assert!(get(&preview, "reimport_ranges_cleared").is_none());
+    rollback(&conn, "p", "b", &digest(&preview)).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT rows_read FROM import_batches WHERE id='c'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
 }

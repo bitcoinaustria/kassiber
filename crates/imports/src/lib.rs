@@ -413,12 +413,48 @@ fn bind_rows(
     Ok(count)
 }
 
-fn deletion_scope(
+// Evaluate before deleting the run. Only siblings that will have no surviving
+// members lose file coverage. Preview and UPDATE use the same predicate.
+const REIMPORT_RANGES: &str = "id <> ?1 AND (profile_id, wallet_id, file_sha256) =
+    (SELECT profile_id, wallet_id, file_sha256 FROM import_batches WHERE id=?1)
+    AND (first_row_at IS NOT NULL OR last_row_at IS NOT NULL OR rows_read IS NOT NULL)
+    AND NOT EXISTS (SELECT 1 FROM import_batch_transactions bt
+                    WHERE bt.batch_id=import_batches.id
+                    AND bt.transaction_id NOT IN (SELECT id FROM temp._import_rollback_ids))";
+
+struct RollbackScope {
+    removed: Value,
+    detached: i64,
+    ranges: i64,
+    digest: String,
+}
+
+impl RollbackScope {
+    fn with_effects(self, mut payload: Value, staged: i64) -> Value {
+        kassiber_envelope::set(&mut payload, "also_removed", self.removed);
+        kassiber_envelope::set(
+            &mut payload,
+            "journals_invalidated",
+            Value::Bool(staged != 0),
+        );
+        for (key, count) in [
+            ("custody_legs_detached", self.detached),
+            ("reimport_ranges_cleared", self.ranges),
+        ] {
+            if count > 0 {
+                kassiber_envelope::set(&mut payload, key, Value::from(count));
+            }
+        }
+        payload
+    }
+}
+
+fn rollback_scope(
     conn: &WriteLock<'_>,
     batch: &str,
     staged: i64,
     version: i64,
-) -> Result<(Value, String), AppError> {
+) -> Result<RollbackScope, AppError> {
     let mut scope = Sha256::new();
     scope.update(b"import-rollback-v1");
     scope.update(version.to_le_bytes());
@@ -431,6 +467,8 @@ fn deletion_scope(
         [batch],
     )?;
     let mut counts = Vec::new();
+    let mut detached = 0;
+    let mut ranges = 0;
     if staged != 0 {
         bind_rows(
             conn,
@@ -445,13 +483,28 @@ fn deletion_scope(
                 counts.push((table, Value::from(count)));
             }
         }
+        // SET NULL preserves the historical anchor but retracts the live
+        // link. These legs survive, so keep them out of deletion counts.
+        detached = bind_rows(
+            conn,
+            &mut scope,
+            "custody_component_legs",
+            "transaction_id IN (SELECT id FROM temp._import_rollback_ids)",
+            [],
+        )?;
+        ranges = bind_rows(conn, &mut scope, "import_batches", REIMPORT_RANGES, [batch])?;
     }
     let digest = scope
         .finalize()
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    Ok((dict(counts), digest))
+    Ok(RollbackScope {
+        removed: dict(counts),
+        detached,
+        ranges,
+        digest,
+    })
 }
 
 fn with_staged<T>(
@@ -482,15 +535,16 @@ fn plan(conn: &Connection, profile: &str, reference: &str) -> Result<Value, AppE
     let row = batch(&lock, profile, reference)?;
     let version = input_version(&lock, profile)?;
     let result = with_staged(&lock, &row.id, |staged| {
-        let (counts, digest) = deletion_scope(&lock, &row.id, staged, version)?;
-        Ok(dict([
+        let scope = rollback_scope(&lock, &row.id, staged, version)?;
+        let payload = dict([
             ("batch", row.payload(&lock, profile, staged)?),
             ("transactions_to_delete", Value::from(staged)),
-            ("also_removed", counts),
-            ("journals_invalidated", Value::Bool(staged != 0)),
-            ("input_version", Value::from(version)),
-            ("plan_digest", s(digest)),
-        ]))
+        ]);
+        let digest = s(scope.digest.as_str());
+        let mut preview = scope.with_effects(payload, staged);
+        kassiber_envelope::set(&mut preview, "input_version", Value::from(version));
+        kassiber_envelope::set(&mut preview, "plan_digest", digest);
+        Ok(preview)
     })?;
     lock.commit().map_err(database_error)?;
     Ok(result)
@@ -506,50 +560,37 @@ fn rollback(
     let result = {
         let conn = lock.conn();
         let row = batch(conn, profile, reference)?;
-        let (staged, counts) = with_staged(conn, &row.id, |staged| {
-            let (counts, digest) =
-                deletion_scope(&lock, &row.id, staged, input_version(conn, profile)?)?;
-            if digest != expected {
+        let (staged, scope) = with_staged(conn, &row.id, |staged| {
+            let scope = rollback_scope(&lock, &row.id, staged, input_version(conn, profile)?)?;
+            if scope.digest != expected {
                 return Err(AppError::new(
                     "rollback_plan_stale",
                     "The import run or its dependent data changed since the preview.",
                 )
                 .with_hint(
-                    "Preview the rollback again and review all deletions before confirming.",
+                    "Preview the rollback again and review all effects before confirming.",
                 ));
+            }
+            if scope.ranges > 0 {
+                conn.execute(
+                    &format!("UPDATE import_batches SET first_row_at=NULL, last_row_at=NULL, rows_read=NULL WHERE {REIMPORT_RANGES}"),
+                    [&row.id],
+                )
+                .map_err(database_error)?;
             }
             conn.execute(
                 "DELETE FROM transactions WHERE id IN (SELECT id FROM temp._import_rollback_ids)",
                 [],
             )
             .map_err(database_error)?;
-            Ok((staged, counts))
+            Ok((staged, scope))
         })?;
-        // Re-imports of the same file that created nothing only re-observed
-        // the rows this run created; with them gone, their file ranges no
-        // longer rest on anything (docs/reference/imports.md#import-runs-and-rolling-one-back).
-        let file: Option<String> = conn
-            .query_row(
-                "SELECT file_sha256 FROM import_batches WHERE id=?",
-                [&row.id],
-                |r| r.get(0),
-            )
-            .map_err(database_error)?;
         conn.execute("DELETE FROM import_batches WHERE id=?", [&row.id])
             .map_err(database_error)?;
-        if let (Some(file), Some(wallet)) = (&file, &row.wallet_id) {
-            conn.execute(
-                "UPDATE import_batches SET first_row_at=NULL, last_row_at=NULL, rows_read=NULL \
-                 WHERE profile_id=?1 AND wallet_id=?2 AND file_sha256=?3 \
-                 AND NOT EXISTS (SELECT 1 FROM import_batch_transactions bt WHERE bt.batch_id=import_batches.id)",
-                rusqlite::params![profile, wallet, file],
-            )
-            .map_err(database_error)?;
-        }
         if staged != 0 {
             invalidate_journals(conn, profile)?;
         }
-        dict([
+        let receipt = dict([
             ("id", s(row.id)),
             ("source_format", s(row.source_format)),
             (
@@ -559,9 +600,8 @@ fn rollback(
             ("wallet_id", row.wallet_id.map_or(Value::Null, s)),
             ("rolled_back", Value::Bool(true)),
             ("transactions_deleted", Value::from(staged)),
-            ("also_removed", counts),
-            ("journals_invalidated", Value::Bool(staged != 0)),
-        ])
+        ]);
+        scope.with_effects(receipt, staged)
     };
     lock.commit().map_err(database_error)?;
     Ok(result)

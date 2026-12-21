@@ -1275,6 +1275,9 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if let Some(warning) = super::info::import_warning(batch, tk) {
         items.push(warning);
     }
+    if let Some(plan) = &r.plan {
+        items.extend(super::rollback_warnings(plan, tk));
+    }
     if let Some(also) = r
         .plan
         .as_ref()

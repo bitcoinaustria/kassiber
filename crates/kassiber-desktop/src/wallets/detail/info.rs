@@ -348,6 +348,32 @@ pub(super) fn import_warning(batch: &Value, tk: &Tk) -> Option<El> {
     )
 }
 
+/// Surviving records that change, shown on both local and assistant plans.
+pub(crate) fn rollback_warnings(plan: &Value, tk: &Tk) -> Vec<El> {
+    [
+        (
+            "custody_legs_detached",
+            "connections:detail.imports.custodyDetached",
+        ),
+        (
+            "reimport_ranges_cleared",
+            "connections:detail.imports.rangesCleared",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(field, key)| {
+        let count = plan.get(field)?.as_u64().filter(|n| *n > 0)?;
+        Some(
+            text(tc(key, count as usize, &[]))
+                .font(tk.tsm(500.0))
+                .color(tk.fg)
+                .wrap()
+                .w_full(),
+        )
+    })
+    .collect()
+}
+
 /// `ImportRunsPanel`: nothing when the connection has no file imports.
 fn imports(app: &App, tk: &Tk) -> Option<El> {
     let batches = &app.wallets.detail.imports;

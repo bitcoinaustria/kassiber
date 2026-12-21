@@ -500,9 +500,11 @@ leave it running. Python-only internal-error traceback text is not fabricated
 by Rust; expected application errors and successful records compare as bytes.
 
 Only rows created by the selected run are deleted. Enriched pre-existing rows
-and other runs remain. Collateral counts follow the schema's CASCADE graph,
-including transitive paths; repeated paths count each row once and SET NULL
-references are excluded. IDs are staged in an in-memory SQLite temp table,
+and other runs remain. Deletion counts follow the schema's CASCADE graph,
+including transitive paths. Repeated paths count each row once. The plan
+separately counts custody legs detached by SET NULL and other runs whose
+file coverage is cleared. Both effects are bound to the reviewed digest.
+IDs are staged in an in-memory SQLite temp table,
 without a parameter per transaction. Rollback and journal invalidation share a
 savepoint, including recovery from a failed cascade/invalidation. Empty runs
 do not change journal inputs. The owning profile's input version advances after

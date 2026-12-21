@@ -778,6 +778,10 @@
       "confirmBody_one": "Dadurch wird {{count}} Transaktion gelöscht, die durch {{file}} erstellt wurde.",
       "confirmBody_other": "Das löscht die {{count}} Transaktionen, die {{file}} erstellt hat. Zeilen, die nur ergänzt wurden, bleiben erhalten — und die Verbindung selbst auch.",
       "alsoRemoved": "Ebenfalls gelöscht: {{items}}.",
+      "custodyDetached_one": "{{count}} Zuordnung zur Verwahrung verliert den Bezug zur Transaktion. Prüfe sie nach dem erneuten Import.",
+      "custodyDetached_other": "{{count}} Zuordnungen zur Verwahrung verlieren den Bezug zu den Transaktionen. Prüfe sie nach dem erneuten Import.",
+      "rangesCleared_one": "Bei {{count}} weiteren Import derselben Datei werden Zeitraum und Zeilenzahl zurückgesetzt.",
+      "rangesCleared_other": "Bei {{count}} weiteren Importen derselben Datei werden Zeitraum und Zeilenzahl zurückgesetzt.",
       "cancel": "Abbrechen",
       "confirmAction": "Transaktionen löschen",
       "loadingPlan": "Wird geprüft…"

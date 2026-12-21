@@ -1040,11 +1040,11 @@ these columns have NULLs; coverage then uses only the rows those runs created.
 A run's range counts only as far as the rows that import runs of the same
 wallet and importer (`source_format`, its identity scheme) created still
 reach; rows entered by hand, synced from an API, or created by another
-importer never support it. Rolling a
-run back also clears `first_row_at`, `last_row_at` and `rows_read` of the
-runs of the same file (`file_sha256`) that created no rows of their own, since
-they only re-observed the rows just removed; `profiles reset` clears them on
-every run of the book. The runs themselves, their hash and size stay.
+importer never support it. When rollback removes transactions, it clears
+`first_row_at`, `last_row_at` and `rows_read` on other runs of the same file
+(`file_sha256`) in the same wallet and profile that have no remaining members.
+The runs themselves, their hash and size stay. Removing an empty run leaves
+other runs' ranges intact. `profiles reset` clears the ranges on every run.
 Re-importing an identical file records a run with no new rows, and the desktop
 says "nothing new". Exchange API syncs
 record no run: the next sync re-imports any rolled-back row by its exchange ID,
@@ -1134,10 +1134,12 @@ automatically from the rollback dialog on the connection's detail screen.
 The daemon uses `ui.imports.list` and `ui.imports.rollback` (`dry_run` for
 the plan, then `confirm: "DELETE"` with that plan's `plan_digest`).
 Before deleting, the service checks the book input version, run, membership,
-transactions and dependent rows under the writer lock. Even replacing one
-attachment with another can invalidate the plan without changing the counts.
-On `rollback_plan_stale`, open the preview again and review all deletions.
-The assistant also requires consent and blocks removal of reviewed work.
+transactions, dependent rows, affected custody legs and other runs whose
+coverage will change under the writer lock. Replacing an attachment or
+changing a custody link invalidates the plan even if counts stay the same.
+On `rollback_plan_stale`, open the preview again and review all effects.
+The assistant requires consent and blocks deletion of reviewed work and
+detachment of custody links.
 See [onboarding with the assistant](#onboarding-an-unsupported-exchange-with-the-assistant).
 
 What a rollback does and does not remove:
@@ -1145,14 +1147,20 @@ What a rollback does and does not remove:
 - **Only rows the run created.** An import that *enriched* an existing
   transaction (added pricing, a note, a label) touched a row that predates the
   run, so that row stays. An import that inserted nothing records a run with
-  no members, so its rollback removes nothing.
-- **Everything attached to the deleted rows goes with them** — tags,
-  attachments, metadata history, pairs, custody components — via the schema's
-  `ON DELETE CASCADE`. The plan reports those counts first, which is why
-  rollback is two steps.
+  no members, so rolling it back deletes only the run record.
+- **Dependent deletions.** The preview and receipt report rows removed by
+  `ON DELETE CASCADE` in `also_removed`, including tags, attachments,
+  metadata history, pairs and custody memberships.
+- **Custody links.** When present, `custody_legs_detached` counts legs losing
+  their live transaction reference. The leg and historical anchor survive.
+  The validator flags the anchor as retracted. Review the affected custody
+  components after re-importing because the link is not restored automatically.
+- **File coverage.** When present, `reimport_ranges_cleared` counts other
+  runs whose date range or row count is cleared. Both extra counts appear
+  in the preview and receipt only when positive.
 - **A row inserted by run A and later enriched by run B is removed when A is
   rolled back.** It would not exist without A.
-- Journals are invalidated, so reports do not stay on pre-rollback numbers.
+- Deleting transactions invalidates the journals so reports cannot use stale numbers.
 
 The run also stores the confirmed `column_map`, so a recurring export from the
 same platform can be re-imported with the same plan.
@@ -1483,9 +1491,10 @@ reported as `updates_existing_rows_not_rolled_back`. Errors are
 Each applied import is an ordinary import run. The assistant can list runs
 (`ui.imports.list`), plan a rollback (`ui.imports.rollback.plan`) and, with
 consent, apply it (`ui.imports.rollback`, bound to the rollback plan's digest
-and the input version). A rollback that would also delete reviewed work
-attached to the run's rows is blocked for the assistant
-(`rollback_removes_reviewed_work`); use the connection's Import-runs panel.
+and the input version). If a rollback would delete reviewed work
+(`rollback_removes_reviewed_work`) or detach custody links
+(`rollback_detaches_custody_legs`), the assistant cannot apply it.
+Review the plan in the connection's Import-runs panel.
 Resolving the resulting quarantine, filling
 pricing gaps, and spotting holes in the history are the assistant's existing
 tools (`ui.journals.quarantine`, `ui.rates.coverage`, `ui.report.blockers`,

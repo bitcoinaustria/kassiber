@@ -21,6 +21,7 @@ mod dialogs;
 mod hero;
 mod history;
 mod info;
+pub(crate) use info::rollback_warnings;
 pub(crate) mod menu;
 mod notices;
 mod overview;
@@ -1610,7 +1611,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         batch["import_review"] = json!({"reason":"csv_bom", "rows":1});
         a.wallets.detail.rollback = Some(Rollback {
             batch,
-            plan: None,
+            plan: Some(json!({"custody_legs_detached": 2, "reimport_ranges_cleared": 1})),
             plan_pending: false,
             pending: false,
             error: None,

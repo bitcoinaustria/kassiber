@@ -56,7 +56,9 @@ code change.
   Preview `kassiber imports rollback --batch <id>` before any confirmation.
   Confirmation needs `--confirm --plan-digest <plan_digest>` from that
   preview. Review the new plan if the previous one is stale.
-  Rollback deletes every row the run created and its dependent data.
+  Check dependent deletions, `custody_legs_detached` and
+  `reimport_ranges_cleared`. Rollback deletes every row the run created.
+  Review detached custody links after re-importing.
 
   `wallets import-csv` / `import-json` remain the path for data the user is
   generating themselves rather than exporting. Build a dedicated `import-<slug>`
