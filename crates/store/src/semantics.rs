@@ -22,15 +22,16 @@ const BINANCE_ONCHAIN_SCOPE: &str = "binance-onchain-scope-v1";
 /// an internal `transferType` gives it a chain identity. Earlier builds
 /// booked one naming its txid as a disposal and a new buy and held every
 /// other one for its unscoped network.
-const BINANCE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
-    JOIN wallets w ON w.id = t.wallet_id \
+const BINANCE_ONCHAIN_ROW_SQL: &str = "(EXISTS (SELECT 1 FROM wallets w \
+    WHERE lower(trim(coalesce(w.kind, ''))) = 'binance') \
+    AND EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
-      AND lower(trim(coalesce(w.kind, ''))) = 'binance' \
+      AND t.wallet_id IN (SELECT w.id FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) = 'binance') \
       AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
       AND json_valid(t.raw_json) \
       AND json_type(t.raw_json) = 'object' \
-      AND json_extract(t.raw_json, '$.network') = 'BTC')";
+      AND json_extract(t.raw_json, '$.network') = 'BTC'))";
 const BINANCE_BITCOIN_RAILS: &str = "binance-bitcoin-rails-v1";
 /// An active Binance BTC deposit or withdrawal of profile `?1` on the
 /// `SEGWITBTC` or `LIGHTNING` rail, or naming a `txId` but no rail, since
@@ -41,17 +42,18 @@ const BINANCE_BITCOIN_RAILS: &str = "binance-bitcoin-rails-v1";
 /// Earlier builds held the first two for their unscoped network and gave
 /// the last a chain identity from its txid. A book `binance-onchain-scope-v1`
 /// already rebuilt is selected again by this name.
-const BINANCE_BITCOIN_RAILS_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
-    JOIN wallets w ON w.id = t.wallet_id \
+const BINANCE_BITCOIN_RAILS_ROW_SQL: &str = "(EXISTS (SELECT 1 FROM wallets w \
+    WHERE lower(trim(coalesce(w.kind, ''))) = 'binance') \
+    AND EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
-      AND lower(trim(coalesce(w.kind, ''))) = 'binance' \
+      AND t.wallet_id IN (SELECT w.id FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) = 'binance') \
       AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
       AND json_valid(t.raw_json) \
       AND json_type(t.raw_json) = 'object' \
       AND (json_extract(t.raw_json, '$.network') IN ('SEGWITBTC', 'LIGHTNING') \
         OR (coalesce(json_extract(t.raw_json, '$.network'), '') = '' \
-          AND json_type(t.raw_json, '$.txId') IS NOT NULL)))";
+          AND json_type(t.raw_json, '$.txId') IS NOT NULL))))";
 const EXCHANGE_AMOUNT_TIME: &str = "exchange-amount-time-v1";
 const COINBASE_NETWORK_SCOPE: &str = "coinbase-network-scope-v1";
 /// An active Coinbase BTC row of profile `?1` keeping Coinbase's `network`
@@ -68,11 +70,12 @@ const COINBASE_NETWORK_SCOPE: &str = "coinbase-network-scope-v1";
 /// holds a row an earlier build stored unsettled or with its fee inside the
 /// amount (`coinbase_movement_repair_required`) until a re-sync or an
 /// exclusion, where those builds booked it.
-const COINBASE_NETWORK_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
-    JOIN wallets w ON w.id = t.wallet_id \
+const COINBASE_NETWORK_ROW_SQL: &str = "(EXISTS (SELECT 1 FROM wallets w \
+    WHERE lower(trim(coalesce(w.kind, ''))) = 'coinbase') \
+    AND EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
-      AND lower(trim(coalesce(w.kind, ''))) = 'coinbase' \
+      AND t.wallet_id IN (SELECT w.id FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) = 'coinbase') \
       AND json_valid(t.raw_json) \
       AND json_type(t.raw_json) = 'object' \
       AND ((upper(trim(coalesce(t.asset, ''))) = 'BTC' \
@@ -81,7 +84,7 @@ const COINBASE_NETWORK_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
             OR lower(trim(coalesce(json_extract(t.raw_json, '$.from.resource'), ''))) IN ('user', 'account', 'email'))) \
         OR (lower(trim(coalesce(json_extract(t.raw_json, '$.type'), ''))) IN ('send', 'receive', 'exchange_deposit', 'exchange_withdrawal', 'pro_deposit', 'pro_withdrawal', 'prime_withdrawal') \
           AND (lower(trim(coalesce(json_extract(t.raw_json, '$.status'), ''))) != 'completed' \
-            OR json_type(t.raw_json, '$.network.transaction_fee') = 'object'))))";
+            OR json_type(t.raw_json, '$.network.transaction_fee') = 'object')))))";
 /// Custodial platform kinds whose movement rows custody links to the
 /// owner's wallets (`kassiber_custody::interpretation::platforms::KINDS`; a
 /// journals test fails when the lists drift apart).
@@ -125,12 +128,11 @@ macro_rules! observed_btc_row {
 /// time, where earlier builds booked a disposal and a new acquisition.
 const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
     "(EXISTS (SELECT 1 FROM transactions t \
-    JOIN wallets w ON w.id = t.wallet_id \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
-      AND lower(trim(coalesce(w.kind, ''))) IN ",
+      AND t.wallet_id IN (SELECT w.id FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
-    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+    ") AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
       AND lower(trim(coalesce(t.kind, ''))) IN ",
     movement_kinds!(),
     " AND lower(trim(coalesce(t.external_id_kind, ''))) != 'txid' \
@@ -156,12 +158,11 @@ const EXCHANGE_LINK_HARDENING: &str = "exchange-link-hardening-v1";
 /// that a former exact link now refuses is selected too).
 const EXCHANGE_LINK_HARDENING_ROW_SQL: &str = concat!(
     "(EXISTS (SELECT 1 FROM transactions t \
-    JOIN wallets w ON w.id = t.wallet_id \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
-      AND lower(trim(coalesce(w.kind, ''))) IN ",
+      AND t.wallet_id IN (SELECT w.id FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
-    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC') \
+    ") AND upper(trim(coalesce(t.asset, ''))) = 'BTC') \
     AND ",
     observed_btc_row!(),
     ")"
@@ -177,29 +178,34 @@ const EXCHANGE_RECORDED_COUNTERPART: &str = "exchange-recorded-counterpart-v1";
 /// booked a disposal and a new acquisition. The selection is wider than the
 /// matcher (txids, amounts and times are not compared).
 const EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: &str = concat!(
-    "(EXISTS (SELECT 1 FROM transactions t \
-    JOIN wallets w ON w.id = t.wallet_id \
-    WHERE t.profile_id = ?1 \
-      AND t.excluded = 0 \
-      AND lower(trim(coalesce(w.kind, ''))) IN ",
+    "(EXISTS (SELECT 1 FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
-    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
-      AND lower(trim(coalesce(t.kind, ''))) IN ",
+    ") AND EXISTS (WITH platform_tx AS MATERIALIZED ( \
+      SELECT t.wallet_id, \
+        lower(trim(coalesce(t.direction, ''))) AS dir, \
+        (CASE WHEN lower(trim(coalesce(t.direction, ''))) = 'outbound' \
+          AND coalesce(t.amount_includes_fee, 0) != 0 \
+          THEN t.amount - coalesce(t.fee, 0) ELSE t.amount END) AS principal \
+      FROM transactions t \
+      WHERE t.profile_id = ?1 \
+        AND t.excluded = 0 \
+        AND t.wallet_id IN (SELECT w.id FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) IN ",
+    platform_kinds!(),
+    ") AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+        AND lower(trim(coalesce(t.kind, ''))) IN ",
     movement_kinds!(),
-    " AND EXISTS (SELECT 1 FROM transactions o \
+    "), counterpart_tx AS MATERIALIZED ( \
+      SELECT o.wallet_id, \
+        lower(trim(coalesce(o.direction, ''))) AS dir, \
+        (CASE WHEN lower(trim(coalesce(o.direction, ''))) = 'outbound' \
+          AND coalesce(o.amount_includes_fee, 0) != 0 \
+          THEN o.amount - coalesce(o.fee, 0) ELSE o.amount END) AS principal \
+      FROM transactions o \
       JOIN wallets ow ON ow.id = o.wallet_id \
       WHERE o.profile_id = ?1 \
-        AND o.wallet_id != t.wallet_id \
         AND o.excluded = 0 \
         AND upper(trim(coalesce(o.asset, ''))) = 'BTC' \
         AND lower(trim(coalesce(ow.kind, ''))) NOT IN ('cointracking', 'blockpit') \
-        AND lower(trim(coalesce(o.direction, ''))) != lower(trim(coalesce(t.direction, ''))) \
-        AND (CASE WHEN lower(trim(coalesce(o.direction, ''))) = 'outbound' \
-              AND coalesce(o.amount_includes_fee, 0) != 0 \
-              THEN o.amount - coalesce(o.fee, 0) ELSE o.amount END) \
-          = (CASE WHEN lower(trim(coalesce(t.direction, ''))) = 'outbound' \
-              AND coalesce(t.amount_includes_fee, 0) != 0 \
-              THEN t.amount - coalesce(t.fee, 0) ELSE t.amount END) \
         AND (lower(trim(coalesce(ow.kind, ''))) IN ",
     platform_kinds!(),
     " OR lower(trim(coalesce(o.external_id_kind, ''))) = 'txid' \
@@ -207,7 +213,12 @@ const EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: &str = concat!(
           OR instr(lower(coalesce(o.raw_json, '')), 'transaction') > 0 \
           OR instr(lower(coalesce(o.raw_json, '')), 'hash') > 0) \
         AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance c \
-          WHERE c.transaction_id = o.id))))"
+          WHERE c.transaction_id = o.id) \
+    ) \
+    SELECT 1 FROM platform_tx t \
+    JOIN counterpart_tx o ON o.principal = t.principal \
+      AND o.wallet_id != t.wallet_id \
+      AND o.dir != t.dir))"
 );
 const EXCHANGE_LIGHTNING_HASH: &str = "exchange-lightning-hash-v1";
 /// Since 2026-12-05 the Bark sync's on-chain rows link under the exchange
@@ -225,12 +236,11 @@ const BARK_CUSTODY_PARITY: &str = "bark-custody-parity-v1";
 /// kind or amount), never narrower.
 const EXCHANGE_LIGHTNING_HASH_ROW_SQL: &str = concat!(
     "EXISTS (SELECT 1 FROM transactions t \
-    JOIN wallets w ON w.id = t.wallet_id \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
-      AND lower(trim(coalesce(w.kind, ''))) IN ",
+      AND t.wallet_id IN (SELECT w.id FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
-    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+    ") AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
       AND length(trim(coalesce(t.payment_hash, ''))) = 64 \
       AND EXISTS (SELECT 1 FROM transactions o \
         WHERE o.profile_id = ?1 \
@@ -265,14 +275,13 @@ const PLATFORM_LIGHTNING_OFF_CHAIN: &str = "platform-lightning-off-chain-v1";
 /// than the rule (any direction, amount or hash), never narrower.
 const PLATFORM_LIGHTNING_OFF_CHAIN_ROW_SQL: &str = concat!(
     "EXISTS (SELECT 1 FROM transactions t \
-    JOIN wallets w ON w.id = t.wallet_id \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
-      AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
-      AND (lower(trim(coalesce(w.kind, ''))) = 'custom' \
+      AND t.wallet_id IN (SELECT w.id FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) = 'custom' \
         OR lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
-    ") AND (instr(lower(coalesce(t.raw_json, '')), 'lightning') > 0 \
+    ") AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND (instr(lower(coalesce(t.raw_json, '')), 'lightning') > 0 \
         OR instr(lower(coalesce(t.raw_json, '')), 'internal') > 0 \
         OR length(trim(coalesce(t.payment_hash, ''))) > 0))"
 );
@@ -285,15 +294,21 @@ const BTCPAY_CHAIN_LINKS: &str = "btcpay-chain-links-v1";
 /// (`kassiber_custody` `btcpay_chain`), where earlier builds booked a
 /// disposal beside the other wallets' receipts. Wider than the rule (either
 /// direction, any fee, txids compared as text), never narrower.
-const BTCPAY_CHAIN_LINKS_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
-    JOIN wallets w ON w.id = t.wallet_id \
-    WHERE t.profile_id = ?1 \
-      AND t.excluded = 0 \
-      AND lower(trim(coalesce(w.kind, ''))) = 'custom' \
+const BTCPAY_CHAIN_LINKS_ROW_SQL: &str = "(EXISTS (SELECT 1 FROM wallets w \
+    WHERE lower(trim(coalesce(w.kind, ''))) = 'custom' \
       AND (CASE WHEN json_valid(w.config_json) AND json_type(w.config_json) = 'object' \
         THEN lower(trim(coalesce(json_extract(w.config_json, '$.sync_source'), ''))) = 'btcpay' \
           AND upper(replace(trim(coalesce(json_extract(w.config_json, '$.payment_method_id'), '')), '_', '-')) != 'BTC-ARK' \
-        ELSE 0 END) \
+        ELSE 0 END)) \
+    AND EXISTS (SELECT 1 FROM transactions t \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND t.wallet_id IN (SELECT w.id FROM wallets w \
+        WHERE lower(trim(coalesce(w.kind, ''))) = 'custom' \
+          AND (CASE WHEN json_valid(w.config_json) AND json_type(w.config_json) = 'object' \
+            THEN lower(trim(coalesce(json_extract(w.config_json, '$.sync_source'), ''))) = 'btcpay' \
+              AND upper(replace(trim(coalesce(json_extract(w.config_json, '$.payment_method_id'), '')), '_', '-')) != 'BTC-ARK' \
+            ELSE 0 END)) \
       AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
       AND length(trim(coalesce(t.external_id, ''))) = 64 \
       AND EXISTS (SELECT 1 FROM transactions o \
@@ -301,7 +316,7 @@ const BTCPAY_CHAIN_LINKS_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
           AND o.excluded = 0 \
           AND o.wallet_id != t.wallet_id \
           AND (lower(trim(coalesce(o.external_id, ''))) = lower(trim(t.external_id)) \
-            OR instr(lower(coalesce(o.raw_json, '')), lower(trim(t.external_id))) > 0)))";
+            OR instr(lower(coalesce(o.raw_json, '')), lower(trim(t.external_id))) > 0))))";
 const BARK_ACTIVE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
@@ -2748,5 +2763,35 @@ mod tests {
         );
         crate::schema::verify(&book.connection).unwrap();
         assert!(!mark_exchange_link_hardening_current(&book.connection, "affected").unwrap());
+    }
+
+    #[test]
+    fn exchange_recorded_counterpart_avoids_quadratic_transaction_self_scan() {
+        let (_root, book) = book();
+        let query = format!(
+            "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM profiles WHERE {}",
+            EXCHANGE_RECORDED_COUNTERPART_ROW_SQL.replace("?1", "profiles.id")
+        );
+        let plan: Vec<String> = book
+            .connection
+            .prepare(&query)
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let joined = plan.join("\n");
+        assert!(
+            joined.contains("MATERIALIZE platform_tx")
+                && joined.contains("MATERIALIZE counterpart_tx"),
+            "expected platform_tx and counterpart_tx CTEs to materialize once:\n{joined}"
+        );
+        assert_eq!(
+            plan.iter()
+                .filter(|line| line.contains("MATERIALIZE platform_tx"))
+                .count(),
+            1,
+            "platform_tx must not be re-materialized inside counterpart_tx:\n{joined}"
+        );
     }
 }
