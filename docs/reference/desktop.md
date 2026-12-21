@@ -227,11 +227,11 @@ the bar's controls move to the window's edge. On Windows the window has no
 native title bar: the same row moves the window and Rune draws the caption
 buttons at its trailing edge. Linux keeps its native decorated frame, and the
 row is an in-app toolbar. Welcome, setup and the lock screen extend the
-background behind the drag region. The lock screen shows a glass card about
-the book it opens. The card sits just above centre and shows a small wordmark,
-the public catalog name or a generic heading, and a folder icon showing
-encryption status. When multiple managed sets are available, choose one
-from the heading. The three most recently opened sets come first, followed
+background behind the drag region. The lock screen centres the monochrome
+Kassiber wordmark above a glass card. The card starts with the public catalog
+name or a generic heading and a folder icon showing encryption status.
+When multiple managed sets are available, choose one from the heading.
+The three most recently opened sets come first, followed
 by the others in alphabetical order. From six sets, the menu searches public
 names and shows up to seven rows before scrolling. Arrow keys move through
 matches, Enter chooses a set and Escape closes the menu.

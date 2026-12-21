@@ -59,9 +59,9 @@ impl Default for LockUi {
     }
 }
 
-/// The lock wordmark's points per pixel: small over the book's name. The sunrise draws the
+/// The lock wordmark's points per pixel above the card. The sunrise draws the
 /// wordmark at the same size where it stood (`crate::art::sunrise_overlay`).
-pub const LOCK_MARK_CELL: f32 = 2.0;
+pub const LOCK_MARK_CELL: f32 = 2.5;
 
 /// Whether the lock screen leads with the Touch ID button: a passphrase saved for Touch ID
 /// can be used, and the user has not switched to typing it (a running Touch ID unlock always
@@ -136,9 +136,8 @@ fn ink2(tk: &Tk) -> Color {
 }
 
 /// The lock screen inside the page panel, which the shell already draws full width with the
-/// sidebar gone, over the dawn light's night side (`crate::art`). One glass card, the size of a
-/// sign-in card, a little above the middle: the small wordmark (it decrypts while an unlock
-/// runs), a catalog label or generic heading and whether it is encrypted, then one way in. With a
+/// sidebar gone, over the dawn light's night side (`crate::art`). The animated wordmark sits
+/// above a glass card with the public catalog label, encryption state and a way in. With a
 /// passphrase saved for Touch ID that is the Touch ID button ("Use passphrase instead" under
 /// it); otherwise the passphrase field and the Unlock button (or "Open books" for a plaintext
 /// book). One reserved line carries the refusal or the Caps Lock note, then the Touch ID notes.
@@ -251,7 +250,6 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .key("sh-lock-identity")
         .w_full()
         .items_center()
-        .child(word.mb(tk.r(1.25)))
         .child(title);
     // The card's tray: the ways out, in a quieter band attached under the form.
     let other_label = "chrome:lock.openOtherBooks";
@@ -300,7 +298,6 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         0.74,
     )
     .clip_rounded(tk.r(1.0))
-    .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.content = Some(r))
     .child(
         col()
             .w_full()
@@ -314,17 +311,22 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
     )
     .child(tray);
 
-    // `m-auto`: a little above the middle of the panel (the optical centre, clear of the
-    // horizon), scrolling to the card in a short window; the version at the foot.
+    // Centre the pair together and keep the sky quiet behind both elements.
+    let content = col()
+        .items_center()
+        .gap(tk.r(1.75).clamp(24., 32.))
+        .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.content = Some(r))
+        .child(word)
+        .child(card);
     let mut page = col()
         .key("sh-lock-screen")
         .w_full()
         .h(panel_h)
         .px(tk.r(1.5))
         .items_center()
-        .child(el().grow(0.8).min_h(tk.r(2.0)))
-        .child(card)
-        .child(el().grow(1.2).min_h(tk.r(2.0)));
+        .child(el().grow(1.).min_h(tk.r(1.5)))
+        .child(content)
+        .child(el().grow(1.).min_h(tk.r(1.5)));
     if let Some(v) = version_label(app) {
         page = page.child(
             text(v)
