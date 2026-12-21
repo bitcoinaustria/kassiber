@@ -176,6 +176,26 @@ fn every_language_keeps_the_english_keys() {
     }
 }
 
+// The consent card builds these keys from the daemon codes at runtime, so
+// the literal-key check cannot catch a missing entry in both bundles.
+#[test]
+fn import_rollback_blockers_resolve_without_english_fallback() {
+    for code in [
+        "nothing_to_roll_back",
+        "rollback_removes_reviewed_work",
+        "rollback_detaches_custody_legs",
+    ] {
+        let key = format!("assistant:consent.plan.blocker.{code}");
+        for lang in Lang::ALL {
+            assert!(
+                raw(&key, lang).is_some_and(|text| !text.trim().is_empty()),
+                "{} missing {key}",
+                lang.code()
+            );
+        }
+    }
+}
+
 #[test]
 fn cldr_plural_dispatch_picks_zero_one_and_other() {
     assert_eq!(Lang::En.plural_category(0.0), PluralCategory::Other);
