@@ -493,12 +493,18 @@ still planned and validated in full.
 With `{"economics":true}`, `ui.transfers.list` returns the same local analysis
 as `kassiber --machine transfers list --economics`. It cannot be combined with
 `priced: true` or `include_unlinked: true`. The response data contains
-`input_version`, `currency`, `journal_current`, `events`, `routes`, `wallet_search`, `annual`, `total`,
+`snapshot`, `input_version`, `currency`, `journal_current`, `events`, `routes`, `wallet_search`, `annual`, `total`,
 `skipped` and `next_offset`. The skipped count covers unusable observations or links. Missing or stale journals leave the booked
 figures unavailable. The comparison can still use the local observations.
 `limit` (1–250, default 50) and `offset` (default 0) page through events.
-Pass `next_offset` as `offset` until it is null. Restart if `input_version`
-or `wallet_search.graph_revision` changes. The CLI uses `--limit` and `--offset`.
+Pass `next_offset` as `offset` until it is null. The CLI uses `--limit` and `--offset`.
+Compare the opaque `snapshot` on every page, including the first annual
+drilldown. It binds the active workspace and profile, `input_version`,
+`wallet_search.graph_revision`, journal freshness and the last publication
+(processed input version and exact timestamp). Republishing the same inputs
+can change routes and booked amounts. If the snapshot changes, discard the
+page, restart at offset zero without a group, and reselect the annual group
+from the new summary. The snapshot is a result field only.
 
 The desktop requests `group_routes: true` with `economics: true` for its
 Matches list. The default, CLI and assistant views still page individual

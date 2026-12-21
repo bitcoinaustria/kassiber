@@ -182,7 +182,34 @@ fn sequence(tk: &Tk, marks: AssetMarks<'_>, path: &Value, selected: &Value, widt
         }
         points.push(point);
     }
-    track::view(tk, points, width, None)
+    let path_view = track::view(tk, points, width, None);
+    if path["grouped"] == true {
+        return path_view;
+    }
+    // A reused balance still has two distinct observations. The previous
+    // point opens its receipt. Offer the spend separately without repeating
+    // the amount, including when a sale ends at a transactionless cash leg.
+    let sends = steps.iter().enumerate().skip(1).filter_map(|(i, step)| {
+        let id = super::super::route::entity_id(step["out"]["transaction_id"].as_str())?;
+        let label = format!("{} · {}", count(path, Some(step)), l("inspectSend"));
+        Some(
+            button(
+                tk,
+                format!("route-send-{i}"),
+                Variant::Link,
+                Size::Xs,
+                Some(&I::ARROW_UP_RIGHT),
+                &label,
+                true,
+            )
+            .help(format!("{} · {label}", title(step)))
+            .on_press(move |a: &mut App| super::super::show_transaction(a, &id, None)),
+        )
+    });
+    col()
+        .w_full()
+        .child(path_view)
+        .child(row().w_full().flex_wrap().gap(tk.r(0.5)).children(sends))
 }
 
 fn stop(reason: &str) -> Option<String> {

@@ -2139,8 +2139,11 @@ tools for booked results.
 
 Treat `wallet_path` as a possible missing wallet. The read shows the known
 endpoints and the amounts along up to three locally observed Bitcoin spends.
-Report competing explanations and incomplete searches. Restart paging on
-a changed `input_version` or `wallet_search.graph_revision`. Never infer the
+Report competing explanations and incomplete searches. Compare `snapshot`
+on every economics page and annual drilldown. It covers `input_version`,
+`wallet_search.graph_revision` and journal publication even when the input
+version is unchanged. On mismatch discard the page, restart at offset zero
+without an annual filter and reselect the group. Never infer the
 number of wallets, ownership, a transfer or a fee from the path.
 
 Three properties of `ui_transfers_pair` are documented on the tool because the

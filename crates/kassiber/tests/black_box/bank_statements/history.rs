@@ -63,6 +63,21 @@ fn economics_route_is_the_same_local_lead_through_cli_daemon_ai_and_mcp() {
     let args = json!({"economics":true});
     let ai = ai_request(&book, "ui_transfers_list", args.clone(), true, false);
     assert_eq!(ai["envelope"]["data"]["routes"], page["routes"], "{ai}");
+    let snapshot = page["snapshot"].as_str().unwrap();
+    assert!(!snapshot.is_empty());
+    assert_eq!(ai["envelope"]["data"]["snapshot"], snapshot);
+    let annual = book
+        .machine(&[
+            "transfers",
+            "list",
+            "--economics",
+            "--annual-index",
+            "0",
+            "--limit",
+            "1",
+        ])
+        .json();
+    assert_eq!(annual["data"]["snapshot"], snapshot);
     let meta = json!({"io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/protocolVersion": "2026-07-28"});
     let answers = serve(
         &book,
@@ -74,6 +89,7 @@ fn economics_route_is_the_same_local_lead_through_cli_daemon_ai_and_mcp() {
     );
     assert!(
         answers.iter().any(|a| a.contains("branched")
+            && a.contains(snapshot)
             && a.contains("trade:sale2")
             && a.contains("trade:buy1")),
         "{answers:?}"

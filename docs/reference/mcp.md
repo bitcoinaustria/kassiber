@@ -192,6 +192,9 @@ nothing to stderr and logs only to the bounded RAM ring; see
 The existing read grant includes the filtered timeline in `transactions_list`
 and local comparisons in `transfers_list` with `economics: true`. These can
 reveal activity dates, wallet labels, amounts and possible connections.
+Check the economics result's `snapshot` before using the next page or an
+annual drilldown. If the inputs, graph or journal publication changed,
+restart at offset zero and select the group again from the new summary.
 They use the [Assistant disclosure rules](ai.md#agent-access). The compact
 desktop path request is unavailable to agents.
 

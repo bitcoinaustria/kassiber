@@ -15,11 +15,7 @@ impl Fee {
         let label = hint(tk, &self.text)
             .font(c::tnum(tk.txs(500.)))
             .group_color(tk.fg);
-        if self.text == self.evidence {
-            label
-        } else {
-            label.help(&self.evidence).label(&self.evidence)
-        }
+        label.help(&self.evidence).label(&self.evidence)
     }
 }
 
@@ -36,7 +32,7 @@ pub(super) fn fees(event: &Value) -> Vec<Fee> {
             };
             let value = detail::leg_amount(item);
             let evidence = format!("{} {value}", l(kind));
-            let text = if items.len() == 1 {
+            let text = if items.len() == 1 && !matches!(s(item, "kind"), "attested" | "provider") {
                 format!("{} {value}", l("fee"))
             } else {
                 evidence.clone()
@@ -149,13 +145,25 @@ pub(super) fn connector(tk: &Tk, inferred: bool, width: f32) -> El {
     }
 }
 
+pub(super) fn down(tk: &Tk, inferred: bool) -> El {
+    if inferred {
+        row()
+            .size(tk.r(1.), tk.r(1.))
+            .center()
+            .help(l("inferred"))
+            .child(dashes(tk, tk.r(1.)).rotate(std::f32::consts::FRAC_PI_2))
+    } else {
+        ic(&I::ARROW_DOWN, tk.r(1.), tk.muted_fg).a11y_hidden()
+    }
+}
+
 fn track(
     tk: &Tk,
     marker: El,
     before: Option<f32>,
     after: Option<f32>,
     height: f32,
-    inferred: bool,
+    inferred: [bool; 2],
     cell_width: f32,
 ) -> El {
     // Each point contributes half the connector on either side of its marker.
@@ -165,7 +173,11 @@ fn track(
             if arrow {
                 stem = stem.child(rune::el().w(gap / 2.));
             }
-            stem = stem.child(connector(tk, inferred && !arrow, cell_width / 2.));
+            stem = stem.child(connector(
+                tk,
+                if arrow { inferred[0] } else { inferred[1] },
+                cell_width / 2.,
+            ));
             if arrow {
                 stem = stem.child(
                     ic(&I::CHEVRON_RIGHT, tk.r(0.625), tk.muted_fg).group_color(tk.sky.text),
@@ -285,28 +297,26 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
                     (i > 0).then_some(link),
                     widths.get(i + 1).copied(),
                     height,
-                    p.inferred_after,
+                    [inferred_before, p.inferred_after],
                     width / len as f32,
                 ))
                 .child(amount)
                 .child(label)
                 .children(caption)
         } else {
-            if !p.fees.is_empty() || inferred_before {
+            if i > 0 {
                 path = path.child(
                     row()
                         .key(format!("path-change-{i}"))
                         .reveal_shared(key.clone())
                         .center_y()
                         .gap(tk.r(0.5))
-                        .child(row().w(tk.r(1.85)).center().child(if inferred_before {
+                        .child(
                             row()
-                                .size(tk.r(1.), tk.r(1.))
+                                .w(tk.r(1.85))
                                 .center()
-                                .child(dashes(tk, tk.r(1.)).rotate(std::f32::consts::FRAC_PI_2))
-                        } else {
-                            ic(&I::ARROW_DOWN, tk.r(0.85), tk.muted_fg).a11y_hidden()
-                        }))
+                                .child(down(tk, inferred_before)),
+                        )
                         .child(
                             col()
                                 .shrink()
@@ -411,6 +421,30 @@ mod tests {
                 crate::custody::model::msat_sats(2501)
             )
         );
+    }
+
+    #[test]
+    fn single_network_fee_keeps_provenance_visible_and_accessible_in_both_languages() {
+        use crate::i18n::{self, Lang};
+        let prior = i18n::lang();
+        for lang in [Lang::De, Lang::En] {
+            i18n::set_lang(lang);
+            for (kind, key) in [("attested", "attested"), ("provider", "providerFee")] {
+                let expected = l(key);
+                let items = crate::ui::oneline::probe::elements(280., move || {
+                    let event = json!({"fees":[{"kind":kind,"asset":"BTC","msat":"2501"}]});
+                    fees(&event)[0].view(&Tk::new(true, 1.))
+                });
+                assert!(items.iter().any(|e| {
+                    e.text
+                        .as_deref()
+                        .is_some_and(|text| text.contains(&expected))
+                        && e.label == e.text
+                        && e.help == e.text
+                }));
+            }
+        }
+        i18n::set_lang(prior);
     }
 
     #[test]

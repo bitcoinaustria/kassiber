@@ -204,8 +204,12 @@ after their sinks.
 ## Comparing purchases, sales and swaps
 
 Use `ui_transfers_list` with `{"economics":true,"limit":25}`. Continue with
-`offset` equal to the returned `next_offset` until null. Restart on a changed
-`input_version` or `wallet_search.graph_revision`. To inspect one group, pass its zero-based position in
+`offset` equal to the returned `next_offset` until null. Compare the returned
+`snapshot` before combining pages or using an annual drilldown. It covers
+`input_version`, `wallet_search.graph_revision` and journal publication, even
+after a rebuild of unchanged inputs. On mismatch, discard the page and start
+again at offset zero without the annual filter. Select the group again from
+the new summary. To inspect one group, pass its zero-based position in
 `annual` as `annual_index` (CLI `--annual-index`). Keep that index while
 paging and check that the group still matches. Read `annual` once for all
 pages. Use each event's `route_index` to select a possible path from the

@@ -31,6 +31,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("matches-comparison", super::economics::sample_comparison),
     ("matches-buy", |a| super::economics::sample(a, Some(0))),
     ("matches-sale", |a| super::economics::sample(a, Some(1))),
+    ("matches-annual-sale", super::economics::sample_annual_sale),
     ("matches-layer", |a| super::economics::sample(a, Some(2))),
     ("matches-transfer", |a| {
         super::economics::sample_move(a, false)

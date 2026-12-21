@@ -73,7 +73,9 @@ fn source(quote: &Value) -> Option<String> {
         "minute" | "hour" | "day" => l(s(quote, "granularity")),
         _ => l("sample"),
     };
-    let at = at.replace('T', " ").replace('Z', " UTC");
+    let day = format::Day::parse(at)?.numeric_ui();
+    let tail = at.get(10..)?.replace('T', " ").replace('Z', " UTC");
+    let at = format!("{day}{tail}");
     Some(format!("{name} · {sample} · {at}"))
 }
 
@@ -386,4 +388,24 @@ pub(super) fn view(tk: &Tk, marks: AssetMarks<'_>, v: &Value, data: &Value, widt
         }
     }
     detail
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn quote_source_localizes_only_the_date_and_preserves_precise_utc_time() {
+        use crate::i18n::{self, Lang};
+        let prior = i18n::lang();
+        for (lang, day) in [(Lang::De, "16.03.2026"), (Lang::En, "2026-03-16")] {
+            i18n::set_lang(lang);
+            let quote = json!({"source":"manual","timestamp":"2026-03-16T13:20:22.000001Z"});
+            assert!(
+                source(&quote)
+                    .unwrap()
+                    .ends_with(&format!("{day} 13:20:22.000001 UTC"))
+            );
+        }
+        i18n::set_lang(prior);
+    }
 }

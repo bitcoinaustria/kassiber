@@ -77,6 +77,60 @@ fn separates_fill_payment_quote_and_fresh_journal() {
     assert!(read(c, json!({}))["events"][0]["journal"].is_null());
 }
 #[test]
+fn publication_binds_offsets_and_annual_rows_even_with_identical_inputs_and_graph() {
+    let (_d, b) = book();
+    let c = b.connection();
+    // Current installations also mark the graph dirty on any profile edit.
+    // Isolate the publication marker from that incidental invalidation.
+    c.execute_batch("DROP TRIGGER chain_index_track_profiles_update")
+        .unwrap();
+    let pages = || {
+        let all = read(c, json!({"limit":1}));
+        assert!(all["snapshot"].as_str().is_some_and(|s| !s.is_empty()));
+        for args in [
+            json!({"offset":1}),
+            json!({"group_routes":true}),
+            json!({"annual_index":0}),
+            json!({"annual_index":0,"offset":1}),
+        ] {
+            assert_eq!(read(c, args)["snapshot"], all["snapshot"]);
+        }
+        all
+    };
+    c.execute_batch(
+        "UPDATE profiles SET last_processed_at='2025-02-03T00:00:00.000001Z',
+        last_processed_tx_count=3,last_processed_input_version=journal_input_version",
+    )
+    .unwrap();
+    // Publishing the timestamp invalidates the semantics stamp until the
+    // writer finishes. Exercise freshness independently of timestamp changes.
+    let publish = || {
+        c.execute(
+        "UPDATE profiles SET journal_semantics_version=?1,required_journal_semantics_version=?1",
+        [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
+    ).unwrap()
+    };
+    let stale = pages();
+    publish();
+    let current = pages();
+    c.execute_batch("UPDATE profiles SET last_processed_at='2025-02-03T00:00:00.000002Z'")
+        .unwrap();
+    publish();
+    let rebuilt = pages();
+    assert_eq!(stale["journal_current"], false);
+    assert_eq!(current["journal_current"], true);
+    assert_eq!(rebuilt["journal_current"], true);
+    for other in [stale, rebuilt] {
+        assert_eq!(current["input_version"], other["input_version"]);
+        assert_eq!(
+            current["wallet_search"]["graph_revision"],
+            other["wallet_search"]["graph_revision"]
+        );
+        assert_ne!(current["snapshot"], other["snapshot"]);
+    }
+}
+
+#[test]
 fn stale_and_future_prices_and_unconfirmed_cash_never_imply_fees_or_payments() {
     let (_d, b) = book();
     let c = b.connection();

@@ -23,7 +23,8 @@ use crate::{
 };
 use rune::{Cx, El, col, row, text};
 pub(super) use scenes::{
-    sample, sample_comparison, sample_fees, sample_missing, sample_move, sample_open, sample_route,
+    sample, sample_annual_sale, sample_comparison, sample_fees, sample_missing, sample_move,
+    sample_open, sample_route,
 };
 use serde_json::{Value, json};
 const PAGE: usize = 25;
@@ -38,7 +39,7 @@ pub struct State {
     expanded: Option<usize>,
     group: Option<usize>,
     selected_group: Option<Value>,
-    page_version: Option<(Value, Value)>,
+    page_version: Option<[Value; 4]>,
     show_all: bool,
     show_comparison: bool,
     show_details: bool,
@@ -52,7 +53,8 @@ fn current(a: &App) -> bool {
 }
 fn move_to(a: &mut App, offset: usize, group: Option<usize>) {
     let p = &mut a.custody.economics;
-    p.page_version = p.data.as_ref().filter(|_| offset > 0).map(page_version);
+    // The first annual page is also a continuation of the summary.
+    p.page_version = p.data.as_ref().map(page_version);
     p.selected_group = group.and_then(|i| p.data.as_ref()?.get("annual")?.get(i).cloned());
     p.offset = offset;
     p.expanded = None;
@@ -61,11 +63,14 @@ fn move_to(a: &mut App, offset: usize, group: Option<usize>) {
     p.data = None;
     p.failed = false;
 }
-fn page_version(data: &Value) -> (Value, Value) {
-    (
+fn page_version(data: &Value) -> [Value; 4] {
+    // Keep checking the original markers when connected to an older daemon.
+    [
         data["input_version"].clone(),
         data["wallet_search"]["graph_revision"].clone(),
-    )
+        data["journal_current"].clone(),
+        data["snapshot"].clone(),
+    ]
 }
 pub(super) fn poll(a: &mut App) -> bool {
     if !current(a) {
@@ -224,6 +229,10 @@ fn leg_value(event: &Value, key: &str, sats: bool) -> (String, Option<String>) {
     };
     (value, note)
 }
+fn inferred_connection(event: &Value, grouped: bool) -> bool {
+    grouped || event["kind"] == "wallet_path" || track::unknown_cash(event)
+}
+
 fn flow(
     tk: &Tk,
     marks: AssetMarks<'_>,
@@ -232,6 +241,7 @@ fn flow(
     available: f32,
 ) -> El {
     let horizontal = available >= tk.r(22.);
+    let inferred = inferred_connection(event, group.is_some());
     let leg = |key: &str| {
         let endpoint = |e: &Value| {
             let (value, note) = leg_value(e, key, group.is_some());
@@ -264,7 +274,7 @@ fn flow(
         .shrink()
         .children(fees.iter().map(|f| f.view(tk)));
     if !horizontal {
-        if fees.is_empty() {
+        if fees.is_empty() && !inferred {
             return pairing::Size::List.flow(tk, leg("out"), leg("in"), false);
         }
         return col()
@@ -275,7 +285,7 @@ fn flow(
                 row()
                     .center_y()
                     .gap(tk.r(0.5))
-                    .child(ic(&I::ARROW_DOWN, tk.r(1.), tk.muted_fg).a11y_hidden())
+                    .child(track::down(tk, inferred))
                     .child(charges),
             )
             .child(leg("in"));
@@ -283,7 +293,6 @@ fn flow(
     // Reserve the same fee lane across the page, including rows without charges.
     // Keep at least 8.25 rem for the incoming amount after the arrow and gaps.
     let minimum = tk.r(14.).min(available - tk.r(10.55));
-    let inferred = group.is_some() || event["kind"] == "wallet_path" || track::unknown_cash(event);
     let slot = minimum.max((available - tk.r(2.3)) / 2.);
     let preview = group.and_then(|path| route::preview(tk, marks, path, slot));
     let connector = track::connector(tk, inferred, available);
@@ -471,7 +480,7 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
             a.custody.economics.expanded = (!open).then_some(i);
             a.custody.economics.show_details = false;
         });
-    let btn = if grouped.is_some() || track::unknown_cash(v) {
+    let btn = if inferred_connection(v, grouped.is_some()) {
         btn.help(l("inferred"))
     } else {
         btn
@@ -924,6 +933,76 @@ mod tests {
         a.pump();
     }
     #[test]
+    fn narrow_connectors_distinguish_possible_links_with_and_without_charges() {
+        for fees in [
+            json!([]),
+            json!([{"asset":"BTC","kind":"observed","msat":"5000"}]),
+        ] {
+            for (kind, missing, grouped, dashed) in [
+                ("transfer", false, false, false),
+                ("wallet_path", false, false, true),
+                ("buy", true, false, true),
+                ("swap", false, true, true),
+            ] {
+                let a = book();
+                let event = json!({"kind":kind,"fees":fees,"out":{"asset":"EUR","amount":"2",
+                    "basis":if missing {"missing"} else {"payment"}},"in":{"asset":"BTC","msat":"7000"}});
+                let path = json!({"steps":[event]});
+                let items = crate::ui::oneline::probe::elements(240., move || {
+                    flow(
+                        &Tk::new(true, 1.),
+                        AssetMarks { app: &a, scale: 1. },
+                        &event,
+                        grouped.then_some(&path),
+                        240.,
+                    )
+                });
+                assert_eq!(
+                    items
+                        .iter()
+                        .any(|e| e.help.as_deref() == Some(l("inferred").as_str())),
+                    dashed,
+                    "{kind}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn annual_sale_reuses_the_purchase_amount_but_keeps_both_observations_accessible() {
+        for width in [260., 860.] {
+            let mut a = book();
+            sample_annual_sale(&mut a);
+            let items = crate::ui::oneline::probe::elements(width, move || {
+                let data = a.custody.economics.data.as_ref().unwrap();
+                route::view(
+                    &Tk::new(true, 1.),
+                    AssetMarks { app: &a, scale: 1. },
+                    &data["events"][0],
+                    data,
+                    width,
+                )
+            });
+            let amount = crate::custody::model::msat_sats(2000000000);
+            assert_eq!(
+                items
+                    .iter()
+                    .filter(|e| e.text.as_ref() == Some(&amount))
+                    .count(),
+                1
+            );
+            for key in ["path-point-1", "route-send-1"] {
+                assert!(
+                    items
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some(key) && e.help.is_some()),
+                    "{key}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn grouped_row_hides_the_middle_and_keeps_each_transaction_accessible() {
         for (expanded, details) in [(false, false), (true, false), (true, true)] {
             let mut a = book();
@@ -1048,6 +1127,34 @@ mod tests {
         assert!(a.custody.economics.data.is_none());
         assert!(a.custody.economics.group.is_none());
     }
+    #[test]
+    fn publication_restarts_list_and_annual_navigation_before_showing_mixed_rows() {
+        for (offset, group) in [(25, None), (0, Some(0)), (25, Some(0))] {
+            for was_current in [false, true] {
+                let mut a = book();
+                let mut data = json!({"input_version":1,"wallet_search":{"graph_revision":12},
+                    "journal_current":was_current,"snapshot":"original","annual":[{"count":50}],
+                    "events":[{"kind":"sell"}]});
+                assert!(poll(&mut a));
+                respond(&mut a, data.clone());
+                move_to(&mut a, offset, group);
+                assert!(poll(&mut a));
+                data["snapshot"] = json!("republished");
+                data["journal_current"] = json!(true);
+                respond(&mut a, data.clone());
+                let state = &a.custody.economics;
+                assert!(state.data.is_none() && state.group.is_none());
+                assert_eq!(state.offset, 0);
+                assert!(poll(&mut a));
+                let req = &a.sent.last().unwrap().1;
+                assert_eq!(req["offset"], 0);
+                assert!(req.get("annual_index").is_none());
+                respond(&mut a, data.clone());
+                assert_eq!(a.custody.economics.data, Some(data));
+            }
+        }
+    }
+
     #[test]
     fn new_graph_evidence_restarts_paging_even_when_book_inputs_are_unchanged() {
         let mut a = book();

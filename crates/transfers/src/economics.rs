@@ -8,6 +8,7 @@ mod routes;
 mod trades;
 use super::{get, records, rows, AppError, Connection, Result, Scope, Value};
 use crate::sql::error;
+use bitcoin_hashes::{sha256, Hash};
 use kassiber_custody::{codec, components::review};
 use kassiber_pydecimal::{finite_price, Decimal};
 use kassiber_store::rusqlite::params;
@@ -200,14 +201,22 @@ fn read(
     grouped: bool,
     paths_only: bool,
 ) -> Result<Value> {
-    let (version,currency,fresh):(i64,String,bool)=conn.query_row(
-        &format!("SELECT journal_input_version,upper(fiat_currency),
-          coalesce(length(last_processed_at)>0,0) AND journal_input_version=last_processed_input_version
-          AND last_processed_tx_count=(SELECT count(*) FROM transactions WHERE profile_id=p.id AND excluded=0)
-          AND {}
-         FROM profiles p WHERE id=?1 AND workspace_id=?2", kassiber_store::semantics::current_sql("p")),
-         params![scope.profile_id,scope.workspace_id],
-         |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(error)?;
+    let semantics = kassiber_store::semantics::current_sql("p");
+    let (version, currency, fresh, processed, processed_version) = conn.query_row(
+        &format!("SELECT journal_input_version, upper(fiat_currency),
+            coalesce(length(last_processed_at)>0,0) AND journal_input_version=last_processed_input_version
+            AND last_processed_tx_count=(SELECT count(*) FROM transactions WHERE profile_id=p.id AND excluded=0)
+            AND {semantics}, last_processed_at, last_processed_input_version
+            FROM profiles p WHERE id=?1 AND workspace_id=?2"),
+        params![scope.profile_id, scope.workspace_id],
+        |r| Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, bool>(2)?,
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, Option<i64>>(4)?,
+        )),
+    ).map_err(error)?;
     // The timeline can skip the entire history read when the local graph
     // exceeds its budget. The ordinary economics page still needs its trades.
     let preflight = if paths_only {
@@ -377,7 +386,20 @@ fn read(
         grouped,
     );
     let next = offset.saturating_add(page.len());
-    codec::from_json(&json!({"input_version":version,"currency":currency,"journal_current":fresh,
+    // Publishing journals can change links and booked costs without changing
+    // the inputs or chain index. The publication timestamp advances even on a
+    // same-input rebuild. Keep one identity across offsets and annual groups.
+    let binding = json!([
+        scope.workspace_id,
+        scope.profile_id,
+        version,
+        coverage["graph_revision"],
+        fresh,
+        processed,
+        processed_version
+    ]);
+    let snapshot = sha256::Hash::hash(binding.to_string().as_bytes()).to_string();
+    codec::from_json(&json!({"input_version":version,"snapshot":snapshot,"currency":currency,"journal_current":fresh,
         "events":page,"routes":routes,"wallet_search":coverage,"annual":annual,"total":total,"skipped":skipped,"next_offset":(next<total).then_some(next)}))
         .map_err(|_|AppError::new("internal_error","Invalid economic projection"))
 }

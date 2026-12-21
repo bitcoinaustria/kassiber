@@ -1047,11 +1047,15 @@ comparison. Trades without comparable rates are excluded
 from the average.
 Only current, unambiguous journal entries supply booked basis or gain.
 Missing prices or stale journals leave the remaining observations visible.
+If the book, local graph or journal publication changes between pages,
+Matches reloads the first page and clears the annual selection.
 
 Expand a row to follow the amounts from left to right, or from top to bottom
 in a narrow window. Select a station backed by a transaction to open it.
 An approximate market value marked **≈** leaves the payment unknown. Each
 arrow shows the recorded fees for that step in their original units.
+The label distinguishes a network fee attested by the owner from one
+reported by the provider.
 The first price comparison shows the market rate, effective rate and
 deviation when available. **Calculation** reveals secondary amounts,
 quote sources and available journal figures.
@@ -1067,7 +1071,9 @@ to see the quote source, also available under **Calculation**.
 **Steps and rates** gives access to the individual
 transactions, rates and journal figures. The comparison filter, open
 matches and longer paths keep individual rows with the selected event
-highlighted in the sequence. On a linear
+highlighted in the sequence. When a receipt and a later spend share one
+displayed amount, **Open send** opens the outgoing transaction for that
+step. On a linear
 path, the overall rate compares a known fiat payment with the final quantity
 received or original quantity sent. Branches show which steps supplied each
 amount. A partial view shows up to 12 nearby steps. An unresolved match
