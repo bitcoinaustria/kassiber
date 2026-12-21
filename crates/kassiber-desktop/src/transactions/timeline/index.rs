@@ -198,9 +198,8 @@ impl Index {
             .into_iter()
             .map(|(slot, mut lanes)| {
                 for (&lane, cell) in &mut lanes {
-                    // ui.transactions.list supplies a UTC YYYY-MM-DD HH:MM display cut.
                     cell.rows
-                        .sort_unstable_by_key(|&i| (&rows[i].date, &rows[i].id));
+                        .sort_unstable_by_key(|&i| (&rows[i].timeline_at, &rows[i].id));
                     for (pos, &i) in cell.rows.iter().enumerate() {
                         let row = &rows[i];
                         let is_gap = gap(row).is_some();

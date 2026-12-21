@@ -318,6 +318,8 @@ pub struct Row {
     pub txn_id: String,
     pub explorer_id: Option<String>,
     pub date: String,
+    /// Full UTC event key. The table's minute label cannot order a timeline.
+    pub timeline_at: String,
     /// UTC seconds for the chart filters and date sort, parsed once as each page arrives.
     time: Option<f64>,
     /// `conf > 0`: names a placeholder `date` "Unknown" rather than "Unconfirmed".
@@ -512,12 +514,26 @@ impl Row {
                 rest.push(tg.clone());
             }
         }
-        let date = s(v, "date");
+        let date = v["timelineAt"]
+            .as_str()
+            .and_then(|at| at.get(..16))
+            .map(|at| at.replace('T', " "))
+            .unwrap_or_else(|| s(v, "date"));
+        let mut timeline_at = v["timelineAt"]
+            .as_str()
+            .or_else(|| v["occurredAt"].as_str())
+            .unwrap_or(&date)
+            .trim_end_matches('Z')
+            .replace('T', " ");
+        if timeline_at.len() == 10 {
+            timeline_at.push_str(" 00:00:00");
+        }
         Row {
             id: s(v, "id"),
             txn_id: os(v, "externalId").unwrap_or_else(|| s(v, "id")),
             explorer_id: os(v, "explorerId"),
             time: format::parse_ts(&date),
+            timeline_at,
             date,
             confirmed: conf > 0.0,
             tx_type,

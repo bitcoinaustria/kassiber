@@ -23,6 +23,23 @@ fn page(app: &mut App, rows: Value, more: bool) {
 }
 
 #[test]
+fn locally_indexed_events_use_the_utc_key_and_sort_fractions_after_whole_seconds() {
+    let mut a = crate::app::tests::quiet_app();
+    page(
+        &mut a,
+        json!([
+            {"id":"a","account":"Vault","date":"2027-01-01 00:00","occurredAt":"2027-01-01T00:00:59Z"},
+            {"id":"b","account":"Vault","date":"2027-01-01 00:00","occurredAt":"2027-01-01T00:00:01.000001Z"},
+            {"id":"z","account":"Vault","date":"2026-12-31 23:00","occurredAt":"2026-12-31T23:00:01-01:00","timelineAt":"2027-01-01T00:00:01Z"}
+        ]),
+        false,
+    );
+    let index = Index::build(&a.txs.rows, &a.txs.filtered, Scale::Day);
+    assert_eq!(index.columns.len(), 1);
+    assert_eq!(index.columns[0].lanes[&0].rows, [2, 1, 0]);
+}
+
+#[test]
 fn filtered_lanes_keep_real_legs_and_unknown_time_across_pages_and_replacements() {
     let mut a = crate::app::tests::quiet_app();
     page(
@@ -394,6 +411,41 @@ fn older_pages_and_scale_changes_follow_the_selected_date_and_failed_reloads_hid
     assert!(rt.find("history-retry").is_some());
     assert!(rt.find(&key).is_none());
     assert!(rt.state.txs.next_cursor.is_none());
+    rt.update(|a, _| {
+        a.txs.timeline.open = false;
+        a.txs.list_key = "failed-filter".into();
+        a.clock += 30.;
+    });
+    settle(&mut rt);
+    assert!(!rt.state.txs.rows.is_empty());
+    assert!(rt.find("txs-scroll").is_none());
+    press(&mut rt, "txs-list-retry");
+    assert!(rt.state.txs.list_key.is_empty());
+    rt.update(|a, _| {
+        page(
+            a,
+            json!([{"id":"fresh","account":"Vault","date":"2026-03-16"}]),
+            false,
+        )
+    });
+    settle(&mut rt);
+    assert!(rt.find("txs-list-retry").is_none());
+    assert_eq!(rt.state.txs.rows[0].id, "fresh");
+}
+
+#[test]
+fn principal_and_accessible_cell_use_the_same_localized_decimal() {
+    for (lang, expected) in [(Lang::En, "0.5 BTC"), (Lang::De, "0,5 BTC")] {
+        let mut rt = scene(860., lang);
+        rt.update(|a,_| page(a,json!([{"id":"half","account":"Vault","date":"2026-02-01 09:00","asset":"BTC","amountSat":50000000}]),false));
+        settle(&mut rt);
+        assert_eq!(board::amount(&rt.state.txs.rows[0], None), expected);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.label.as_deref().is_some_and(|s| s.contains(expected)))
+        );
+    }
 }
 
 #[test]
@@ -1418,13 +1470,13 @@ fn keyboard_fold_works_across_the_scroll_window_without_motion_or_unmasking() {
     assert!(
         rt.accessibility_json()
             .to_string()
-            .contains("0.01234 BTC → Zulu")
+            .contains("0,01234 BTC → Zulu")
     );
     rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
     settle(&mut rt);
     assert!(rt.find("history-lane-1").is_some());
     let tree = rt.accessibility_json().to_string();
-    for secret in ["Alpha", "Zulu", "0.01234", "0.01233"] {
+    for secret in ["Alpha", "Zulu", "0.01234", "0.01233", "0,01234", "0,01233"] {
         assert!(!tree.contains(secret));
     }
     assert!(rt.state.sent.is_empty());

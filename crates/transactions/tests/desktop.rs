@@ -551,6 +551,57 @@ fn records<'a>(v: &'a Value, k: &str) -> &'a [Value] {
 }
 
 #[test]
+fn timeline_windows_and_positions_use_full_utc_instants_even_across_years() {
+    use kassiber_envelope::{dict, set};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    conn.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,occurred_at,created_at)
+      VALUES ('z-first','w','p','ln','first','BTC','inbound',1000,'2026-12-31T23:00:01-01:00','2027'),
+      ('y-tie','w','p','ln','tie','BTC','inbound',1000,'2027-01-01T00:00:01Z','2027'),
+      ('b-later','w','p','ln','later','BTC','inbound',1000,'2027-01-01T00:00:01.000001Z','2027'),
+      ('a-last','w','p','ln','last','BTC','inbound',1000,'2027-01-01T00:00:59Z','2027'),
+      ('end','w','p','ln','end','BTC','inbound',1000,'2027-01-02T00:59:59.999999+01:00','2027');").unwrap();
+    for (scale, slot) in [
+        ("year", "2027"),
+        ("month", "2027-01"),
+        ("day", "2027-01-01"),
+    ] {
+        let mut opts = dict([("scale", s(scale))]);
+        let mut args = dict([("timeline", opts.clone()), ("since", s("2027-01-01"))]);
+        let overview = timeline_read(conn, &args).unwrap();
+        let buckets = records(&overview, "buckets");
+        assert_eq!(buckets.len(), 1);
+        assert_eq!(get(&buckets[0], "slot"), Some(&s(slot)));
+        assert_eq!(get(&buckets[0], "count"), Some(&Value::Int(5.into())));
+        set(
+            &mut opts,
+            "snapshot",
+            get(&overview, "snapshot").unwrap().clone(),
+        );
+        set(&mut opts, "slots", Value::List(vec![s(slot)]));
+        set(&mut args, "timeline", opts.clone());
+        let window = timeline_read(conn, &args).unwrap();
+        assert_eq!(get(&records(&window, "cells")[0], "id"), Some(&s("y-tie")));
+        set(&mut opts, "wallet", s("Lightning"));
+        set(&mut args, "timeline", opts);
+        let slice = timeline_read(conn, &args).unwrap();
+        let ids = records(&slice, "events")
+            .iter()
+            .map(|row| get(row, "id").unwrap().clone())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["y-tie", "z-first", "b-later", "a-last", "end"].map(s));
+        let first = records(&slice, "txs")
+            .iter()
+            .find(|r| get(r, "id") == Some(&s("z-first")))
+            .unwrap();
+        assert_eq!(get(first, "timelineAt"), Some(&s("2027-01-01T00:00:01Z")));
+    }
+}
+
+#[test]
 fn timeline_aggregates_all_filtered_dates_and_loads_only_requested_rows() {
     use kassiber_envelope::{dict, set};
     let tmp = tempfile::tempdir().unwrap();

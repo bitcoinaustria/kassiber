@@ -145,7 +145,9 @@ fn units(sats: f64, asset: &str) -> String {
         value.push('.');
         value.push_str(fraction);
     }
-    format!("{value} {asset}").trim_end().to_owned()
+    format!("{} {asset}", crate::format::decimal_input(&value))
+        .trim_end()
+        .to_owned()
 }
 
 pub(super) fn amount(r: &Row, wallet: Option<&str>) -> String {

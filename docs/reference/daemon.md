@@ -333,6 +333,11 @@ answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
 
 The optional `timeline` object on `ui.transactions.list` uses the list's
 filters and chronological UTC periods. Omit it for ordinary list results.
+Retained offsets are normalized before grouping and filtering a window.
+Within each lane, full UTC instants (including microseconds) sort first,
+then transaction ID breaks ties. The display minute is never the sort key.
+List and timeline rows keep the original `occurredAt`. When present,
+`timelineAt` supplies the normalized UTC instant for locally built timelines.
 
 - Set `scale` to `year`, `month` (default) or `day`. The response includes
   a `snapshot`, empty `txs` and `buckets` with `slot`, `count`, `gaps` and

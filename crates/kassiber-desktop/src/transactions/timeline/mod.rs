@@ -135,8 +135,8 @@ impl Timeline {
         if let Some(activity) = h.activity()
             && let Ok(pos) = activity
                 .rows
-                .binary_search_by_key(&(&ui.rows[row].date, &ui.rows[row].id), |&i| {
-                    (&ui.rows[i].date, &ui.rows[i].id)
+                .binary_search_by_key(&(&ui.rows[row].timeline_at, &ui.rows[row].id), |&i| {
+                    (&ui.rows[i].timeline_at, &ui.rows[i].id)
                 })
         {
             ui.timeline.event_pos = pos;

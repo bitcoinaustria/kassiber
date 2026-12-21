@@ -1050,7 +1050,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let timeline = ui.timeline.open && !ui.expanded;
     if !timeline
         && let ListState::Failed(msg) = &ui.list
-        && ui.rows.is_empty()
+        && !ui.refreshing
     {
         return page
             .pt(tk.page_pad())
@@ -1077,6 +1077,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .color(tk.muted_fg)
                         .wrap_anywhere()
                         .w_full(),
+                    )
+                    .child(
+                        crate::ui::button::button(
+                            tk,
+                            "txs-list-retry",
+                            crate::ui::button::Variant::Outline,
+                            crate::ui::button::Size::Sm,
+                            None,
+                            &t("common:actions.retry"),
+                            true,
+                        )
+                        .on_press(|a: &mut App| a.txs.list_key.clear()),
                     ),
             );
     }
