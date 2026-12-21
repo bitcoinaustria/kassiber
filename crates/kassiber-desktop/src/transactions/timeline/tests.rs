@@ -1441,6 +1441,43 @@ fn timeline_reports_only_a_recorded_transfer_fee_and_hides_it_in_privacy_mode() 
 }
 
 #[test]
+fn selecting_the_folded_wallet_keeps_its_card_in_view() {
+    let mut rt = scene(490., Lang::En);
+    rt.set_system_reduced_motion(true);
+    rt.update(|a, _| {
+        a.shell.marks.set_reduced_for_test(true);
+        let mut rows: Vec<_> = (0..24)
+            .map(|i| {
+                json!({"id":format!("other-{i}"),"account":format!("Middle {i}"),
+                "date":"2025-01-03 08:15","amountSat":999})
+            })
+            .collect();
+        rows.push(
+            json!({"id":"move","type":"Transfer","date":"2025-01-03 08:15","pair":{
+                "type":"transfer","outWallet":"Alpha","inWallet":"Zulu",
+                "outAmountSat":1234000,"outAsset":"BTC","inAmountSat":1233000,"inAsset":"BTC"
+            }}),
+        );
+        page(a, json!(rows), false);
+    });
+    settle(&mut rt);
+    let first = rt.find("history-cell-0-0").unwrap();
+    rt.pointer_move(first.0, first.1);
+    for _ in 0..30 {
+        rt.frame(0.016);
+    }
+    let partner = "history-cell-25-0";
+    assert!(rt.find("history-lane-1").is_none());
+    let folded = rt.find(partner).unwrap();
+    assert!(folded.1 > first.1 && folded.1 - first.1 < 100.);
+    press(&mut rt, partner);
+    assert_eq!(rt.state.txs.timeline.selected.as_ref().unwrap().1, "Zulu");
+    assert!(rt.find("history-lane-1").is_none());
+    assert_eq!(rt.scroll_offset_f64("history-wallet-scroll").unwrap().1, 0.);
+    assert!(rt.find(partner).unwrap().1 > first.1);
+}
+
+#[test]
 fn keyboard_fold_works_across_the_scroll_window_without_motion_or_unmasking() {
     let mut rt = scene(490., Lang::De);
     rt.set_system_reduced_motion(true);

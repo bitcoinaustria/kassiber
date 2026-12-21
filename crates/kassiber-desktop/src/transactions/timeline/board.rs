@@ -1204,16 +1204,13 @@ impl Board<'_> {
                     .iter()
                     .position(|&i| self.index.wallets[i] == *name)
             {
+                let target = (lane_y(lane) - limit / 2.).max(0.);
                 plot = plot.child(
                     el().key(format!("history-lane-anchor-{lane}"))
                         .size(0., 0.)
                         .absolute(0., 0.)
                         .on_mount(move |_: &mut App, tx| {
-                            tx.scroll_to_instant(
-                                "history-wallet-scroll",
-                                0.,
-                                (band + (lane as f32 + 0.5) * pitch - limit / 2.).max(0.),
-                            );
+                            tx.scroll_to_instant("history-wallet-scroll", 0., target);
                         }),
                 );
             }
