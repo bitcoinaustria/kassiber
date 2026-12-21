@@ -65,7 +65,7 @@ pub(super) fn on_first(app: &mut App, r: &crate::app::Reply) {
         && r.data["filters"]["wallet"] == d.wallet
         && let Some(rows) = r.data["txs"].as_array()
     {
-        d.pages.reset_transactions(rows);
+        d.pages.reset_transactions(rows, r.data["total"].as_u64());
         d.txs = Read::Ready(rows.clone());
         d.tx_cursor = super::next_cursor(r);
     } else {
@@ -152,9 +152,11 @@ fn tab_count(tk: &Tk, n: f64) -> El {
 
 pub fn tabs(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let d = &app.wallets.detail;
-    let tx_count = c
-        .transaction_count
-        .unwrap_or_else(|| d.txs.ready().map(|v| v.len() as f64).unwrap_or(0.0));
+    let tx_count = d
+        .txs
+        .ready()
+        .map(|rows| d.pages.transaction_count(c, rows.len()))
+        .or(c.transaction_count);
     let inv = d.utxos.ready();
     let tracked = inv.is_none_or(|i| {
         i.get("support")
@@ -186,7 +188,7 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         }
         let name = t(&format!("connections:detail.tabs.{}", tab.key()));
         let n = match tab {
-            Tab::Transactions => Some(tx_count),
+            Tab::Transactions => tx_count,
             Tab::Coins if tracked => utxo_active,
             _ => None,
         };
@@ -692,7 +694,7 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     let paged = super::pages::windowed(app, c);
     let show_status =
         width >= tk.r(36.0) && rows.iter().any(|r| parse_row(r).status != "confirmed");
-    let total = c.transaction_count.unwrap_or(rows.len() as f64);
+    let total = d.pages.transaction_count(c, rows.len());
     let visible: Vec<RowData> = rows
         .iter()
         .take(if paged { rows.len() } else { d.tx_visible })

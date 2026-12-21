@@ -760,8 +760,9 @@ Needs attention condition until a later read shows it matching. Tabs carry
 the rest. Transactions is
 a table of the wallet's transactions (date, type, description, amount, value,
 status) whose rows open in the docked transaction detail. Scrolling through
-on-chain activity keeps up to three pages of 100 rows in memory plus the
-four latest rows for Overview. Scroll up to load earlier pages again.
+on-chain activity keeps three pages of up to 100 rows each in memory plus the
+four latest rows for Overview. The footer counts the actual rows reached,
+including earlier pages that have left memory. Scroll up to load them again.
 The footer opens the full list on the Transactions page. Coins groups the unspent outputs by size
 and by age since confirmation, with the largest, median and smallest coin;
 these are chain facts, not tax lots, so a coin's age says nothing about its

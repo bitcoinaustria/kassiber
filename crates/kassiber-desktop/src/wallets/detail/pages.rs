@@ -1,5 +1,6 @@
 //! Virtual transaction rows keep their keys when the oldest/newest chunk
-//! scrolls out of the three-chunk window. Only cursor strings survive eviction.
+//! scrolls out of the three-chunk window. A page may be shorter than the
+//! request limit even when the daemon has another cursor.
 use super::{App, Conn, El, Read, Reply, Tab, Tk, json, t, ui};
 use crate::{
     app::Ticket,
@@ -17,6 +18,8 @@ pub(super) struct State {
     pub(super) extra: Vec<serde_json::Value>,
     cursors: Vec<String>,
     sizes: std::collections::VecDeque<usize>,
+    skipped: usize,
+    transaction_total: Option<u64>,
     retry_forward: bool,
     pending: Option<(Ticket, Tab, bool)>,
     failed: Option<Tab>,
@@ -29,13 +32,23 @@ impl State {
         !self.busy() && !self.missing_coin_page && self.failed != Some(Tab::Coins)
     }
     pub(super) fn skipped(&self) -> usize {
-        (self.cursors.len() + 1).saturating_sub(self.sizes.len().max(1)) * super::RECENT_LIMIT
+        self.skipped
+    }
+    pub(super) fn transaction_count(&self, c: &Conn, loaded: usize) -> f64 {
+        let reached = (self.skipped + loaded) as f64;
+        self.transaction_total
+            .map(|n| n as f64)
+            .or(c.transaction_count)
+            .unwrap_or(reached)
+            .max(reached)
     }
     pub(super) fn cancel(&mut self) {
         self.pending = None;
         self.failed = None;
     }
-    pub(super) fn reset_transactions(&mut self, rows: &[serde_json::Value]) {
+    pub(super) fn reset_transactions(&mut self, rows: &[serde_json::Value], total: Option<u64>) {
+        self.skipped = 0;
+        self.transaction_total = total;
         self.recent = rows.iter().take(super::txs::PREVIEW).cloned().collect();
         self.sizes.clear();
         self.cursors.clear();
@@ -294,12 +307,17 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
                 rows.extend_from_slice(chunk);
                 if pages.sizes.len() > 3 {
                     let drop = pages.sizes.pop_front().unwrap();
+                    pages.skipped += drop;
                     rows.drain(..drop);
                 }
             } else {
                 if next.as_ref() != pages.cursors.iter().rev().nth(pages.sizes.len() - 1) {
                     return;
                 }
+                let Some(skipped) = pages.skipped.checked_sub(chunk.len()) else {
+                    return;
+                };
+                pages.skipped = skipped;
                 pages.sizes.push_front(chunk.len());
                 rows.splice(0..0, chunk.iter().cloned());
                 if pages.sizes.len() > 3 {
@@ -307,6 +325,9 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
                     rows.truncate(rows.len() - drop);
                     d.tx_cursor = pages.cursors.pop();
                 }
+            }
+            if let Some(total) = r.data["total"].as_u64() {
+                pages.transaction_total = Some(total);
             }
         }
         Tab::Overview | Tab::Details | Tab::Addresses => return,
@@ -400,6 +421,31 @@ mod tests {
         assert_eq!(d.tx_cursor.as_deref(), Some("c99"));
         deliver(&mut a, true, chunk(100));
         assert_eq!(a.wallets.detail.txs.ready().unwrap()[0]["id"], "tx-9800");
+    }
+
+    #[test]
+    fn short_nonterminal_pages_count_only_the_rows_actually_evicted() {
+        let mut a = book(Tab::Transactions);
+        let c = Conn::parse(&json!({"id":"w","transactionCount":300}));
+        let mut first = chunk(0);
+        first["txs"].as_array_mut().unwrap().truncate(80);
+        first["total"] = json!(490);
+        let (id, ticket) = inject_ticket(&mut a, "ui.transactions.list", "wallets.detail.txs");
+        a.wallets.detail.tx_first = Some(ticket);
+        answer(&mut a, &id, "ui.transactions.list", first.clone());
+        a.pump();
+        for i in 1..=4 {
+            deliver(&mut a, true, chunk(i));
+        }
+        let pages = &a.wallets.detail.pages;
+        assert_eq!(pages.skipped(), 180);
+        assert_eq!(pages.transaction_count(&c, 300), 490.);
+        deliver(&mut a, false, chunk(1));
+        assert_eq!(a.wallets.detail.pages.skipped(), 80);
+        deliver(&mut a, false, first);
+        assert_eq!(a.wallets.detail.pages.skipped(), 0);
+        deliver(&mut a, true, chunk(3));
+        assert_eq!(a.wallets.detail.pages.skipped(), 80);
     }
 
     #[test]
