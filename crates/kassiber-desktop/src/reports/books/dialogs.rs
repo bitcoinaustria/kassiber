@@ -66,6 +66,32 @@ pub fn request_book_settings(app: &mut App, ws: &Workspace, p: &Profile) {
     super::settings::open(app, &ws.id, &p.id, &p.name);
 }
 
+pub fn request_rename_set(app: &mut App) {
+    if app.locked
+        || app.demo.active.is_some()
+        || app.onboarding.seed_explicit
+        || app.reports.books.submitting
+    {
+        return;
+    }
+    let Some(set) = super::list::active_set(app) else {
+        return;
+    };
+    let (Some(id), Some(name)) = (set["id"].as_str(), set["name"].as_str()) else {
+        return;
+    };
+    let dialog = Dialog::RenameSet {
+        id: id.to_owned(),
+        previous: name.to_owned(),
+    };
+    let edit = fresh_name(name);
+    let b = &mut app.reports.books;
+    b.popup = None;
+    b.error = None;
+    b.name = edit;
+    b.dialog = Some(dialog);
+}
+
 /// `requestRenameWorkspace`.
 pub fn request_rename_workspace(app: &mut App, ws: &Workspace) {
     let b = &mut app.reports.books;
@@ -178,6 +204,26 @@ pub fn submit(app: &mut App) {
             );
         }
         Dialog::Settings { .. } => super::settings::review(app),
+        Dialog::RenameSet { id, previous } => {
+            if label == previous {
+                close(app);
+                return;
+            }
+            if label.is_empty() || label.chars().count() > 80 || label.chars().any(char::is_control)
+            {
+                app.reports.books.error = Some(t("onboarding:books.renameSet.invalid"));
+                return;
+            }
+            let ticket = app.send_ticket(
+                "ui.projects.rename",
+                json!({"project_id":id, "expected_name":previous,"name":label}),
+                "reports.books.rename_set",
+            );
+            let b = &mut app.reports.books;
+            b.error = None;
+            b.rename_ticket = Some(ticket);
+            b.submitting = true;
+        }
         Dialog::RenameWorkspace { ws } => {
             if label.is_empty() {
                 app.reports.books.error =
@@ -240,6 +286,32 @@ fn finish(app: &mut App) {
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    if tag == "reports.books.rename_set" {
+        if !app
+            .reports
+            .books
+            .rename_ticket
+            .as_ref()
+            .is_some_and(|ticket| ticket.answers(app))
+        {
+            return;
+        }
+        let b = &mut app.reports.books;
+        b.submitting = false;
+        b.rename_ticket = None;
+        if r.error.is_some() {
+            b.error = Some(t(match r.error_detail["code"].as_str() {
+                Some("project_exists") => "onboarding:books.renameSet.taken",
+                Some("validation") => "onboarding:books.renameSet.invalid",
+                _ => "onboarding:books.renameSet.failed",
+            }));
+        } else {
+            b.query = TextEdit::default();
+            close(app);
+        }
+        app.send("ui.projects.list", Value::Null, "app.projects");
+        return;
+    }
     let fallback = match tag {
         "reports.books.create_profile" => "onboarding:books.create.errorGeneric",
         "reports.books.update" | "reports.books.rename_profile" => {
@@ -648,6 +720,31 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
             )
         }
         Dialog::Settings { .. } => return,
+        Dialog::RenameSet { .. } => {
+            let title = t("onboarding:books.renameSet.title");
+            let desc = t("onboarding:books.renameSet.description");
+            let label = t("onboarding:books.renameSet.label");
+            let key = "books-rename-set";
+            let body = col()
+                .w_full()
+                .gap(tk.r(1.))
+                .child(dialog_header(tk, &title, &desc))
+                .child(labelled(
+                    tk,
+                    &label,
+                    name_input(app, tk, "books-rename-set-name", &label, None),
+                ))
+                .child_opt(b.error.as_ref().map(|e| error_box(tk, e)))
+                .child(footer(
+                    app,
+                    tk,
+                    key,
+                    &t("common:actions.cancel"),
+                    close,
+                    &t("onboarding:books.renameWorkspace.submit"),
+                ));
+            (key, title, desc, body)
+        }
         Dialog::RenameWorkspace { ws } => {
             let title = t("onboarding:books.renameWorkspace.title");
             let desc = t("onboarding:books.renameWorkspace.description");

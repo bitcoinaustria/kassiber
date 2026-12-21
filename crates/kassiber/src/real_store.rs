@@ -984,6 +984,18 @@ impl BookStore for RealStore {
                 stamp.then(timestamp).transpose()?.as_deref(),
                 select,
             )?,
+            ProjectCatalog::Rename {
+                project_id,
+                data_root,
+                expected_name,
+                name,
+            } => catalog::rename(
+                &context,
+                project_id,
+                Path::new(data_root),
+                expected_name,
+                name,
+            )?,
             ProjectCatalog::Select(id) => catalog::set_selected(&context, id, Some(&timestamp()?))?,
         };
         Ok(catalog::payload(&entry))

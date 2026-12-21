@@ -129,6 +129,13 @@ pub enum Unlock<'a> {
 pub enum ProjectCatalog<'a> {
     /// `list_projects()`, refreshing and persisting encryption metadata.
     List,
+    /// Change the public name of the open catalog entry only.
+    Rename {
+        project_id: &'a str,
+        data_root: &'a str,
+        expected_name: &'a str,
+        name: &'a str,
+    },
     /// `get_project(id)`.
     Get(&'a str),
     /// `create_project(name, project_id=..., select=...,

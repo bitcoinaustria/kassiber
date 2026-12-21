@@ -11,6 +11,7 @@ use kassiber_runtime::store::{OwnerKind, ProjectCatalog, ProjectOwner, Secret, U
 pub const KINDS: &[&str] = &[
     "ui.projects.list",
     "ui.projects.create",
+    "ui.projects.rename",
     "ui.projects.select",
 ];
 
@@ -25,6 +26,7 @@ pub(super) fn handle(
 ) -> Handled {
     let data = match kind {
         "ui.projects.list" => list(daemon)?,
+        "ui.projects.rename" => rename(daemon, &coerce(args)?)?,
         "ui.projects.create" => create(daemon, &coerce(args)?)?,
         _ => return select(daemon, &coerce(args)?, request_id),
     };
@@ -102,6 +104,36 @@ fn list(daemon: &mut Daemon) -> Result<Value, AppError> {
         ),
         ("projects", Value::List(projects)),
     ]))
+}
+
+fn rename(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> {
+    let required = |key| match get(args, key) {
+        Some(Value::Str(v)) => utf8(v, key),
+        _ => Err(AppError::new(
+            "validation",
+            format!("missing project field {key}"),
+        )),
+    };
+    let project_id = required("project_id")?;
+    // A daemon reopened by data root can lack an ID. The catalog service
+    // always verifies the unique ID/root pair against the live daemon root.
+    if daemon.book.is_none()
+        || daemon
+            .project_id
+            .as_deref()
+            .is_some_and(|id| id != project_id)
+    {
+        return Err(AppError::new(
+            "project_mismatch",
+            "open this set before renaming it",
+        ));
+    }
+    daemon.store.project_catalog(ProjectCatalog::Rename {
+        project_id,
+        data_root: &daemon.data_root,
+        expected_name: required("expected_name")?,
+        name: required("name")?,
+    })
 }
 
 fn create(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> {

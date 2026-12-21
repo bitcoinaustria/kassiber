@@ -117,6 +117,7 @@ pub struct DaemonConfig {
 /// new Rust-only kind is listed here instead of rewriting frozen recordings;
 /// every Python kind is still compared.
 pub const RUST_ONLY_KINDS: &[&str] = &[
+    "ui.projects.rename",
     "ui.profiles.separate_plan",
     "ui.profiles.separate",
     "ui.extensions.inspect",

@@ -155,6 +155,63 @@ pub fn skeleton(app: &App, tk: &Tk, metrics: usize, title_w: f32) -> El {
         )
 }
 
+pub(super) fn active_set(app: &App) -> Option<&serde_json::Value> {
+    let mut entries = app.read("ui.projects.list")?["projects"]
+        .as_array()?
+        .iter()
+        .filter(|p| crate::onboarding::current_project(p, app.daemon.data_root()));
+    let set = entries.next()?;
+    entries.next().is_none().then_some(set)
+}
+
+fn set_heading(app: &App, tk: &Tk, layer: &mut Vec<El>, name: String, editable: bool) -> El {
+    let heading = text(name.clone())
+        .font(tk.tlg(600.))
+        .color(tk.fg)
+        .truncate()
+        .shrink();
+    if !editable {
+        return heading.role("heading");
+    }
+    let key = "books-set-name";
+    let action = t("onboarding:books.renameSet.title");
+    let open = app.reports.books.popup.as_deref() == Some("set");
+    if open {
+        let item = kit::menu_item(tk, "books-set-rename", &I::PENCIL, &action)
+            .on_press(dialogs::request_rename_set);
+        kit::dropdown(
+            tk,
+            layer,
+            key,
+            tk.r(14.),
+            Placement::BottomStart,
+            vec![(item, "books-set-rename".to_owned(), action.clone())],
+        );
+    }
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("{name} · {action}"))
+        .help(t("onboarding:books.renameSet.hint"))
+        .focusable(true)
+        .expanded(open)
+        .radius(tk.r(0.375))
+        .hover(tk.row_hover)
+        .focus_highlight(tk.accent)
+        .py(tk.r(0.25))
+        .shrink()
+        .child(heading)
+        .on_secondary_press(|a: &mut App, _: rune::PointerPress, _: &mut rune::Tx| {
+            a.reports.books.popup = Some("set".into())
+        })
+        .on_double_press(|a: &mut App, _: &mut rune::Tx| dialogs::request_rename_set(a))
+        .on_press(|a: &mut App, tx: &mut rune::Tx| {
+            if tx.by_keys() {
+                dialogs::request_rename_set(a);
+            }
+        })
+}
+
 pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let Some(raw) = app.read("ui.profiles.snapshot") else {
         return skeleton(app, tk, 3, tk.r(7.0));
@@ -190,9 +247,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .unwrap_or_default();
     let selected =
         |p: &serde_json::Value| crate::onboarding::current_project(p, app.daemon.data_root());
-    let name = projects
-        .iter()
-        .find(|p| selected(p))
+    let current = managed.then(|| active_set(app)).flatten();
+    let name = current
         .and_then(|p| p["name"].as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| t("onboarding:books.sets.local"));
@@ -303,14 +359,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         if tk.dark { tk.chart_btc } else { tk.warn.text },
                     )),
             )
-            .child(
-                text(name)
-                    .font(tk.tlg(600.))
-                    .color(tk.fg)
-                    .role("heading")
-                    .truncate()
-                    .shrink(),
-            );
+            .child(set_heading(app, tk, layer, name, current.is_some()));
         content = content.child(
             surface(tk)
                 .w_full()
@@ -322,7 +371,10 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let mut rest = col().w_full();
     let mut others = false;
-    for project in projects.iter().filter(|p| !selected(p)) {
+    for project in crate::shell::books::ordered_sets(projects)
+        .into_iter()
+        .filter(|p| !selected(p))
+    {
         let (Some(id), Some(label), Some(encrypted)) = (
             project["id"].as_str(),
             project["name"].as_str(),

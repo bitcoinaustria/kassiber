@@ -1,11 +1,20 @@
 //! Choose a database on the lock card, before unlocking it.
 use super::*;
-use crate::ui::popup::{Popup, TriggerExt};
+use crate::ui::popup::{self, Popup};
+use rune::{Key, KeyEvent, Tx};
+
+const ROW_HEIGHT: f32 = 2.5;
+const VISIBLE_ROWS: f32 = 7.;
+const KEY: &str = "sh-lock-sets";
+const LIST: &str = "sh-lock-set-list";
+const SEARCH: &str = "sh-lock-set-search";
 
 #[derive(Default)]
 pub(crate) struct Catalog {
     choices: Vec<Choice>,
-    open: bool,
+    pub(super) open: bool,
+    query: TextEdit,
+    cursor: usize,
 }
 
 struct Choice {
@@ -17,6 +26,24 @@ struct Choice {
 }
 
 impl Catalog {
+    fn searchable(&self) -> bool {
+        self.choices.len() >= 6
+    }
+
+    fn matches(&self) -> Vec<&Choice> {
+        let q = self.query.text.trim().to_lowercase();
+        self.choices
+            .iter()
+            .filter(|c| q.is_empty() || c.alias.to_lowercase().contains(&q))
+            .collect()
+    }
+
+    fn close(&mut self) {
+        self.open = false;
+        self.query = TextEdit::default();
+        self.cursor = 0;
+    }
+
     pub fn available(&self) -> bool {
         self.choices.len() > 1
     }
@@ -31,8 +58,9 @@ pub(crate) fn catalog(app: &App) -> Catalog {
     let choices = app
         .read("ui.projects.list")
         .and_then(|v| v["projects"].as_array())
+        .map(|sets| crate::shell::books::ordered_sets(sets))
+        .unwrap_or_default()
         .into_iter()
-        .flatten()
         .filter_map(|p| {
             let field = |key: &str| {
                 p[key]
@@ -51,7 +79,7 @@ pub(crate) fn catalog(app: &App) -> Catalog {
         .collect();
     Catalog {
         choices,
-        open: false,
+        ..Default::default()
     }
 }
 
@@ -66,7 +94,7 @@ fn choose(app: &mut App, id: &str) {
     if !app.locked || app.lock.submitting || app.lock.touch_submitting || app.demo.busy() {
         return;
     }
-    app.lock.sets.open = false;
+    app.lock.sets.close();
     let Some(choice) = app.lock.sets.choices.iter().find(|c| c.id == id) else {
         return;
     };
@@ -89,7 +117,6 @@ fn choose(app: &mut App, id: &str) {
 }
 
 pub(super) fn selector(app: &App, tk: &Tk, layer: &mut Vec<El>, title: El) -> El {
-    const KEY: &str = "sh-lock-sets";
     let encrypted = app.passphrase_required();
     let state = t(if encrypted {
         "chrome:lock.encrypted"
@@ -116,47 +143,17 @@ pub(super) fn selector(app: &App, tk: &Tk, layer: &mut Vec<El>, title: El) -> El
     let label = t("onboarding:books.sets.choose");
     let enabled = !app.lock.submitting && !app.lock.touch_submitting && !app.demo.busy();
     let open = catalog.open && enabled;
-    if open {
-        let mut menu = Popup::menu(KEY, |a: &mut App| a.lock.sets.open = false);
+    if open && catalog.searchable() {
+        search_popup(app, tk, layer, &label);
+    } else if open {
+        let mut menu = Popup::menu(KEY, |a: &mut App| a.lock.sets.close());
         for c in &catalog.choices {
-            let checked = selected(app, c);
-            let id = c.id.clone();
-            let state = t(if c.encrypted {
-                "chrome:lock.encrypted"
-            } else {
-                "onboarding:stepper.summary.plaintext"
-            });
-            let item = row()
-                .w_full()
-                .center_y()
-                .gap(tk.r(0.625))
-                .padding(tk.r(0.75))
-                .radius(tk.r(0.5))
-                .hover(tk.accent)
-                .focus_highlight(tk.accent)
-                .role("menuitem")
-                .label(format!("{} · {state}", c.alias))
-                .child(ic(
-                    crate::shell::books::folder(c.encrypted),
-                    tk.r(1.),
-                    tk.muted_fg,
-                ))
-                .child(
-                    text(c.alias.clone())
-                        .font(tk.tsm(500.))
-                        .color(tk.fg)
-                        .grow(1.)
-                        .min_w(0.)
-                        .truncate(),
-                )
-                .children(checked.then(|| ic(&I::CHECK, tk.r(1.), tk.chart_btc)))
-                .on_press(move |a: &mut App| choose(a, &id));
             menu.item(
-                item,
+                choice_row(app, tk, c),
                 format!("sh-lock-set-{}", c.id),
                 c.alias.clone(),
                 true,
-                checked,
+                selected(app, c),
             );
         }
         menu.mount(
@@ -168,7 +165,7 @@ pub(super) fn selector(app: &App, tk: &Tk, layer: &mut Vec<El>, title: El) -> El
             tk.r(0.375),
         );
     }
-    row()
+    let trigger = row()
         .key(KEY)
         .role("button")
         .label(format!(
@@ -186,8 +183,148 @@ pub(super) fn selector(app: &App, tk: &Tk, layer: &mut Vec<El>, title: El) -> El
         .focus_highlight(tk.accent)
         .child(folder)
         .child(title.max_w(220.))
-        .child(ic(&I::CHEVRONS_UP_DOWN, tk.r(1.125), tk.muted_fg))
-        .menu_trigger(open, move |a: &mut App| a.lock.sets.open = !open)
+        .child(ic(&I::CHEVRONS_UP_DOWN, tk.r(1.125), tk.muted_fg));
+    popup::trigger_tx(trigger, popup::Kind::Menu, open, move |a, tx| {
+        let sets = &mut a.lock.sets;
+        sets.close();
+        sets.open = !open;
+        if sets.open && sets.searchable() {
+            tx.focus(SEARCH, tx.by_keys());
+            tx.scroll_to_instant(LIST, 0., 0.);
+        }
+    })
+}
+
+fn choice_row(app: &App, tk: &Tk, c: &Choice) -> El {
+    let checked = selected(app, c);
+    let id = c.id.clone();
+    let state = t(if c.encrypted {
+        "chrome:lock.encrypted"
+    } else {
+        "onboarding:stepper.summary.plaintext"
+    });
+    row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.625))
+        .h(tk.r(ROW_HEIGHT))
+        .px(tk.r(0.75))
+        .radius(tk.r(0.5))
+        .hover(tk.accent)
+        .focus_highlight(tk.accent)
+        .role("menuitem")
+        .label(format!("{} · {state}", c.alias))
+        .child(ic(
+            crate::shell::books::folder(c.encrypted),
+            tk.r(1.),
+            tk.muted_fg,
+        ))
+        .child(
+            text(c.alias.clone())
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .grow(1.)
+                .min_w(0.)
+                .truncate(),
+        )
+        .children(checked.then(|| ic(&I::CHECK, tk.r(1.), tk.chart_btc)))
+        .on_press(move |a: &mut App| choose(a, &id))
+}
+
+fn search_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let sets = &mut app.lock.sets;
+    if ev.key == Key::Escape {
+        sets.close();
+        return true;
+    }
+    if !matches!(
+        ev.key,
+        Key::Up | Key::Down | Key::Enter | Key::PageUp | Key::PageDown
+    ) {
+        return false;
+    }
+    let choices = sets.matches();
+    if choices.is_empty() {
+        return true;
+    }
+    let i = sets.cursor.min(choices.len() - 1);
+    if ev.key == Key::Enter {
+        let id = choices[i].id.clone();
+        choose(app, &id);
+        return true;
+    }
+    let next = popup::step(&vec![true; choices.len()], Some(i), &ev.key).unwrap_or(i);
+    tx.scroll_into_view(format!("sh-lock-set-{}", choices[next].id));
+    sets.cursor = next;
+    true
+}
+
+fn search_popup(app: &App, tk: &Tk, layer: &mut Vec<El>, label: &str) {
+    let sets = &app.lock.sets;
+    let hint = t("onboarding:books.sets.search");
+    let input = TextInput::new(&sets.query)
+        .label(hint.clone())
+        .placeholder(hint)
+        .on_edit(|a: &mut App| &mut a.lock.sets.query)
+        .on_change(|a: &mut App, tx: &mut Tx| {
+            a.lock.sets.cursor = 0;
+            tx.scroll_to_instant(LIST, 0., 0.);
+        })
+        .on_key(search_key);
+    let search = crate::ui::search_input(tk, input).key(SEARCH).autofocus();
+    let choices = sets.matches();
+    let mut list = col()
+        .key(LIST)
+        .w_full()
+        .min_h(0.)
+        .max_h(tk.r(VISIBLE_ROWS * ROW_HEIGHT))
+        .role("listbox")
+        .label(label.to_owned())
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
+    if choices.is_empty() {
+        list = list.child(
+            text(t("onboarding:books.sets.noMatches"))
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .padding(tk.r(0.75)),
+        );
+    }
+    for (i, c) in choices.into_iter().enumerate() {
+        let mut item = choice_row(app, tk, c)
+            .key(format!("sh-lock-set-{}", c.id))
+            .role("option")
+            .checked(selected(app, c))
+            .on_hover(move |a: &mut App| a.lock.sets.cursor = i);
+        if i == sets.cursor {
+            item = item.fill(tk.fg.alpha(0.10));
+        }
+        list = list.child(item);
+    }
+    let close = |a: &mut App| a.lock.sets.close();
+    layer.push(rune_kit::scrim("sh-lock-set-scrim", close));
+    let surface = glass(
+        tk,
+        col()
+            .w(320.)
+            .min_h(0.)
+            .padding(tk.r(0.25))
+            .child(col().w_full().padding(tk.r(0.25)).child(search))
+            .child(el().w_full().h(1.).fill(tk.border))
+            .child(list),
+    )
+    .role("dialog")
+    .label(label.to_owned())
+    .modal(true, close)
+    .focus_return(KEY);
+    layer.push(crate::shell::anchored(
+        tk,
+        surface,
+        KEY,
+        rune_kit::Placement::Bottom,
+        tk.r(0.375),
+    ));
 }
 
 #[cfg(test)]
@@ -216,6 +353,46 @@ mod tests {
         a.encrypted = true;
         a.lock_session(false);
         a
+    }
+
+    #[test]
+    fn large_catalog_searches_only_aliases_and_forgets_the_query() {
+        let mut a = quiet_app();
+        a.onboarding.seed_explicit = false;
+        let projects: Vec<_> = (0..50).rev().map(|n| json!({
+            "id":format!("hidden-{n}"),"name":format!("Set {n:02}"),"data_root":format!("/private/{n}"),
+            "encrypted":true,"last_opened_at":format!("2026-01-01T10:00:{n:02}Z")
+        })).collect();
+        let id = inject(&mut a, "ui.projects.list", "app.projects");
+        answer(
+            &mut a,
+            &id,
+            "ui.projects.list",
+            json!({"projects":projects}),
+        );
+        a.pump();
+        a.lock_session(false);
+        let sets = &mut a.lock.sets;
+        assert_eq!(sets.choices.len(), 50);
+        let labels: Vec<_> = sets
+            .choices
+            .iter()
+            .take(5)
+            .map(|c| c.alias.as_str())
+            .collect();
+        assert_eq!(labels, ["Set 49", "Set 48", "Set 47", "Set 00", "Set 01"]);
+        sets.query = TextEdit::new("hidden");
+        assert!(sets.matches().is_empty());
+        sets.query = TextEdit::new("private");
+        assert!(sets.matches().is_empty());
+        sets.query = TextEdit::new("  SET 2 ");
+        assert_eq!(sets.matches().len(), 10);
+        sets.choices.truncate(6);
+        assert!(sets.searchable());
+        sets.choices.pop();
+        assert!(!sets.searchable());
+        sets.close();
+        assert_eq!(sets.matches().len(), 5);
     }
 
     #[test]

@@ -292,7 +292,7 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.extensions.erase ui.extensions.recover
     ui.backends.delete ui.backends.certificate.trust
     ui.workspace.delete ui.profiles.reset_data ui.profiles.separate_plan ui.profiles.separate ui.projects.create
-    ui.projects.select ui.backup.export ui.backup.preview ui.backup.apply ui.backup.cancel
+    ui.projects.select ui.projects.rename ui.backup.export ui.backup.preview ui.backup.apply ui.backup.cancel
     ui.backup.checkpoints ui.backup.checkpoint_remove
     ui.secrets.init ui.secrets.change_passphrase
     ui.secrets.forget_cli_unlock ui.wallets.delete ui.imports.rollback daemon.lock daemon.unlock

@@ -55,6 +55,43 @@ pub fn get_project(context: &Context, reference: &str) -> Result<ProjectEntry> {
             .with_details(dict([("project_id", s(reference))]))
         })
 }
+/// Edit only the public catalog alias. Never derive a path or a new ID from it.
+pub fn rename(
+    context: &Context,
+    id: &str,
+    data_root: &Path,
+    expected_name: &str,
+    name: &str,
+) -> Result<ProjectEntry> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
+        return Err(AppError::new("validation", "invalid project name"));
+    }
+    let mut catalog = read(context)?;
+    let mut matching = catalog
+        .projects
+        .iter_mut()
+        .filter(|p| p.path.join("data") == data_root);
+    let entry = matching
+        .next()
+        .filter(|p| p.id == id && p.name == expected_name && matching.next().is_none())
+        .ok_or_else(|| AppError::new("project_mismatch", "the open project or name has changed"))?;
+    entry.name = name.to_owned();
+    let renamed = entry.clone();
+    if catalog
+        .projects
+        .iter()
+        .any(|other| other.id != id && other.name.to_lowercase() == name.to_lowercase())
+    {
+        return Err(AppError::new(
+            "project_exists",
+            "project name already in use",
+        ));
+    }
+    write(context, &catalog)?;
+    Ok(renamed)
+}
+
 pub fn payload(entry: &ProjectEntry) -> Value {
     let path = |path: &Path| s(path.to_string_lossy().as_ref());
     dict([

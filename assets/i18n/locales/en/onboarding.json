@@ -357,7 +357,18 @@
         }
       }
     },
+    "renameSet": {
+      "title": "Rename book set",
+      "hint": "Double-click or right-click to rename",
+      "description": "The name is visible on the lock screen. Books, folder and passphrase stay the same.",
+      "label": "Book set name",
+      "invalid": "Enter a single line of up to 80 characters.",
+      "taken": "Another set already uses this name.",
+      "failed": "Could not rename this set. Reopen it and try again."
+    },
     "sets": {
+      "search": "Search book sets",
+      "noMatches": "No matching book sets",
       "choose": "Switch book set",
       "add": "Add book",
       "title": "Book sets",

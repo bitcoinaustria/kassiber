@@ -230,3 +230,33 @@ fn two_encrypted_projects_keep_passphrases_and_initialization_independent() {
     )
     .unwrap());
 }
+
+#[test]
+fn rename_default_only_changes_its_alias_even_after_reopening() {
+    let f = Fixture::new();
+    let p = f.create("Default", false);
+    f.create("Studio", true);
+    let root = std::path::PathBuf::from(field(&p, "data_root"));
+    let old = std::fs::read(f.catalog()).unwrap();
+    for (id, from, to) in [
+        ("default", "Default", "  "),
+        ("default", "Default", "STUDIO"),
+        ("studio", "Studio", "Test"),
+        ("default", "Old", "Test"),
+        ("default", "Default", "One\nTwo"),
+    ] {
+        assert!(projects::rename(&f.context, id, &root, from, to).is_err());
+    }
+    assert_eq!(std::fs::read(f.catalog()).unwrap(), old);
+    let renamed = projects::rename(&f.context, "default", &root, "Default", "  Privat  ").unwrap();
+    let mut expected = p;
+    kassiber_envelope::set(&mut expected, "name", s("Privat"));
+    assert_eq!(projects::payload(&renamed), expected);
+    let after = projects::record_opened(&f.context, "default", &root, None, true).unwrap();
+    assert_eq!(projects::payload(&after), expected);
+    assert_eq!(
+        projects::payload(&projects::get_project(&f.context, "default").unwrap()),
+        expected
+    );
+    assert!(!root.join("kassiber.sqlite3").exists());
+}

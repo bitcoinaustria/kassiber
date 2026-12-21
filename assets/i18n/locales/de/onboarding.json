@@ -357,7 +357,18 @@
         }
       }
     },
+    "renameSet": {
+      "title": "Buchset umbenennen",
+      "hint": "Doppelklick oder Rechtsklick zum Umbenennen",
+      "description": "Der Name ist auf dem Sperrbildschirm sichtbar. Bücher, Ordner und Passphrase bleiben unverändert.",
+      "label": "Name des Buchsets",
+      "invalid": "Gib einen einzeiligen Namen mit bis zu 80 Zeichen ein.",
+      "taken": "Ein anderes Buchset heißt bereits so.",
+      "failed": "Das Buchset konnte nicht umbenannt werden. Öffne es erneut und versuch es noch einmal."
+    },
     "sets": {
+      "search": "Buchset suchen",
+      "noMatches": "Kein Buchset gefunden",
       "choose": "Buchset wechseln",
       "add": "Buch hinzufügen",
       "title": "Buchsets",

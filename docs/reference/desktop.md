@@ -188,7 +188,12 @@ privacy, network, lock and the optional side panel stay directly available.
 offers layout editing and, for connected books outside the demo, adding a
 connection. Search stays at the top of the sidebar. Support and Extras scroll
 with the page links, keeping Settings and the book switcher at the bottom.
-Use the switcher to find a book, switch book sets, manage books or try a demo.
+The switcher searches open books, their groups and other sets’ public names.
+Use it to switch books or sets, manage books or try a demo.
+In **Manage books**, double-click the open set’s name (including **Default**)
+or right-click and choose **Rename book set**. Keyboard users can focus the
+name and press Enter. The public name appears before unlock. Changing it
+leaves the folder, database, passphrase, groups and books unchanged.
 In **Manage books**, **New set** locks the current session and starts setup
 for a separate database. Choose the set name, first book and encryption.
 **Add book** uses the open database. Its books share one unlock, including
@@ -226,7 +231,11 @@ background behind the drag region. The lock screen shows a glass card about
 the book it opens. The card sits just above centre and shows a small wordmark,
 the public catalog name or a generic heading, and a folder icon showing
 encryption status. When multiple managed sets are available, choose one
-from the heading. Changing the selection clears any passphrase draft
+from the heading. The three most recently opened sets come first, followed
+by the others in alphabetical order. From six sets, the menu searches public
+names and shows up to seven rows before scrolling. Arrow keys move through
+matches, Enter chooses a set and Escape closes the menu.
+Changing the selection clears any passphrase draft
 and waits for an explicit unlock. A book saved for Touch ID leads with an Unlock with Touch ID
 button and a "Use passphrase instead" link; typing anything switches to the
 passphrase too. Otherwise the passphrase field (only the reveal button inside)

@@ -762,10 +762,10 @@
   },
   "bookSwitcher": {
     "title": "Switch books",
-    "searchPlaceholder": "Switch to a book…",
+    "searchPlaceholder": "Search books and sets…",
     "loading": "Loading books…",
     "loadError": "Could not load books.",
-    "noMatches": "No books match.",
+    "noMatches": "No matching books or sets.",
     "empty": "No books in this data folder.",
     "manageBooks": "Manage books",
     "switchError": "Could not switch books.",

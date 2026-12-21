@@ -210,6 +210,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.workspace.delete",
     "ui.projects.list",
     "ui.projects.create",
+    "ui.projects.rename",
     "ui.projects.select",
     "ui.backup.checkpoints",
     "ui.backup.checkpoint_remove",

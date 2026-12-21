@@ -74,6 +74,9 @@ pub fn touch_first(app: &App) -> bool {
 /// text typed while the Touch ID button leads switches to the passphrase, starting it with that
 /// text.
 pub fn on_lock_key(app: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if app.lock.sets.open {
+        return false;
+    }
     // The title bar's alpha popover closes with Escape here too.
     if ev.key == rune::Key::Escape && app.shell.popup.is_some() {
         app.shell.popup = None;

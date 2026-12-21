@@ -1173,6 +1173,13 @@ wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 
+`ui.projects.rename` updates the open set’s public catalog name. It takes
+`project_id`, `expected_name` and `name`. The open database root must match
+exactly one catalog entry with that ID and previous name. The new name
+must be unique ignoring case, trimmed and 1–80 characters without control
+characters. This desktop-only action returns the updated catalog entry.
+It does not open a database, move files, select a set or change credentials.
+
 `ui.reports.private_origins` requires `expected_scope` with the open workspace
 and profile IDs. The daemon checks the scope again in the report's SQLite
 snapshot. The only other argument is an optional `review` object following the

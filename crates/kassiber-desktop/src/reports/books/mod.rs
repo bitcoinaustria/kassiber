@@ -52,6 +52,10 @@ pub enum Dialog {
         ws: String,
         profile_id: String,
     },
+    RenameSet {
+        id: String,
+        previous: String,
+    },
     RenameWorkspace {
         ws: String,
     },
@@ -72,6 +76,7 @@ pub struct Ui {
     pub error: Option<String>,
     /// A dialog's mutation is in flight.
     pub submitting: bool,
+    rename_ticket: Option<crate::app::Ticket>,
     /// After `ui.profiles.update`, the rename still to send: (profile id, label).
     pub then_rename: Option<(String, String)>,
     /// The book being opened (its row spins, the others lock).
