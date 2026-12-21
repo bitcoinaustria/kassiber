@@ -36,6 +36,9 @@ const RUST_ONLY_OWN: &[(&str, &str)] = &[
     ("import-bisq", "import-strike"),
     ("import-coinosv3", "import-phoenix"),
     ("merchant-evidence", "sync-coinos"),
+    ("inbox-preview", "analyze-file"),
+    ("inbox-plan", "inbox-preview"),
+    ("inbox-apply", "inbox-plan"),
 ];
 
 /// Rust-only leaves with no Python sibling to be described like, each with

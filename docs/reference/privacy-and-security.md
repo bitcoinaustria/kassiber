@@ -770,6 +770,44 @@ may reveal sensitive data even when the history is encrypted. The sale
 handoff omits party names and payment instructions, but dates,
 amounts and repeated keys may be linkable. Nothing is sent automatically.
 
+## Selected exports
+
+[Smart Import](smart-import.md) reads only files and folders explicitly
+chosen by the user in the native desktop or named on the CLI. Keep backups,
+signing material and unrelated private data out of the selection. Inspection
+is bounded and offline. It never runs OCR, calls a model, starts a sync or
+attaches the file. The result uses file numbers and omits paths, file names
+and raw rows. Treat the returned content digests as sensitive.
+
+Planning uses a temporary in-memory copy of the active book. The desktop
+keeps paths, wallet labels and the plan token in the import screen and
+discards the selection on navigation. No path-based inbox operation is
+available to chat or MCP. Confirmation scans the selection again and checks
+it against the plan. The provider rows, file size and hash all come from
+the same in-memory copy of each confirmed file. The writer never reopens
+the source to record the run. The book stores file names, hashes and original
+provider rows. A new wallet saves a path for repeat sync only for a directly
+selected delimited file. A later sync can read changed content at that path.
+Files discovered in folders and workbooks are one-time imports. If a folder
+copy duplicates a directly selected delimited file, the latter supplies the
+reviewed path, bytes and file number in either selection order. The plan
+binds how each file was selected and shows whether it will save a path.
+Existing wallets keep their sync settings.
+
+On Unix, Smart Import opens each path component relative to its open parent
+without following links. It lists folders through those handles and checks
+that each child still has the listed inode. It checks the device and inode
+of each opened component and rechecks the chain around reads. It reads
+regular files through the inspected handle. Renaming a folder cannot
+redirect the handle. Detected replacements block the affected entry.
+These checks do not freeze files or directories during inspection.
+
+On Windows, Smart Import checks for a local drive before opening path
+components. It opens each component without following reparse points and
+keeps the parent handles open during the visit. It checks the resolved
+handle path and file identity before reading through that same handle.
+If verification fails, the file is blocked.
+
 ## Local storage
 
 Fresh installs use `$XDG_DATA_HOME/kassiber` on Linux (falling back to
@@ -1354,6 +1392,16 @@ Only an explicit `--inspect-socket` argument in a tooling build starts the inspe
 Interaction timing also requires a tooling build and an explicit `RUNE_PERF=1`.
 An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
 
+- **Public Bitcoin import.** Only an explicit check, file choice or drop
+  sends an export to the scoped desktop reader. The daemon accepts local
+  regular files up to 8 MiB. A one-shot sandboxed child receives the bytes
+  and network through stdin, with no book handle, filename or inherited
+  environment. It limits text to 1 MiB and QR images to 4096 × 4096 pixels.
+  The parent enforces a five-second timeout, revalidates at most 16 public
+  policies in a 64 KiB reply and derives addresses locally. Neither this read
+  nor the device catalog contacts a wallet, USB device or provider. The
+  review is sensitive and unavailable to AI and MCP. Saving uses the reviewed
+  policy without reopening the file. Sync requires a separate opt-in.
 - **Clipboard.** Every copy (addresses, transaction ids, `txid:vout`, payment
   hashes, amounts, labels, CSV, revealed wallet material, diagnostics) goes
   through one helper. On macOS Kassiber writes the pasteboard itself with

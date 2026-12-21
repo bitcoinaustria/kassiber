@@ -2,6 +2,13 @@
 
 Use this reference for wallet onboarding, descriptor setup, backend selection, wallet imports, and wallet sync.
 
+## Smart Import
+
+For mixed exports, direct the user to **Wallets & sources → Smart Import**.
+They choose local files or a folder, check overlapping records and review
+the proposed wallets before confirming. The assistant and MCP have no
+access to these paths or plans. Never request keys or wallet backups.
+
 ## Local extensions
 
 The CLI can run offline WebAssembly extensions. Settings → Extensions can
@@ -97,6 +104,12 @@ commands. Backend-backed connections should select an already configured
 backend; if none exists, route to Settings/backends. For CLI-only handoff, use
 placeholders or `--*-stdin` / `--*-fd FD` forms for secrets; do not ask users
 to paste descriptors, tokens, or credentials into chat.
+
+For a public Bitcoin export, direct the user to Add wallet in the desktop.
+They can select Hardware wallet, open an export or scan a QR code, then
+compare the first addresses on the original wallet before saving. A bare
+account key requires choosing the address type. Never request an account
+key, QR image, descriptor or backup in chat. The local review is desktop-only.
 
 The Connections modal should ask for one wallet export / descriptor field, not
 separate receive and change descriptors. The daemon normalizes common formats

@@ -1386,7 +1386,23 @@ pub fn read_for_ai(
             set(&mut args, "export", Value::Bool(false));
             wallet_addresses_for_ai(book.read(kind, &args, "gui")?)
         }
-        "ui.wallets.utxos" => Ok(wallet_utxos_for_ai(book.read(kind, arguments, "gui")?)),
+        "ui.wallets.utxos" => {
+            let payload = book.read(kind, arguments, "gui")?;
+            if let Some(page) = get(arguments, "inventory_page") {
+                if !matches!(page, Value::Int(_)) || get(&payload, "inventory_page") != Some(page) {
+                    return Err(
+                        AppError::new("validation", "Wallet inventory page unavailable").into(),
+                    );
+                }
+            }
+            Ok(wallet_utxos_for_ai(payload))
+        }
+        // Inline details for repeated observations belong to the desktop.
+        // Agents retain the account, count and unknown aggregate.
+        "ui.wallets.groups.activity" => Ok(filter_keys(
+            &book.read(kind, arguments, "gui")?,
+            &|key| matches!(key, Key::Str(name) if name.is("records")),
+        )),
         "ui.wallets.groups.list" | "ui.wallets.groups.options" => book.read(kind, arguments, "gui"),
         "ui.wallets.checkpoints.list" => Ok(checkpoints_for_ai(book.read(kind, arguments, "gui")?)),
         // The trace's checkpoints are projected like the list's.

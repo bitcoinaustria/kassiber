@@ -51,10 +51,18 @@ fn files(file: &str) -> Result<Vec<String>, AppError> {
 
 /// The export's rows as events, mapped by the API sync's rules (Kassiber
 /// reads only BTC from Bitfinex; other assets are counted).
-pub(super) fn load(file: &str, mapper: &mut Mapper) -> Result<(), AppError> {
+pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), AppError> {
     let (mut trades, mut movements, mut ledger) = (None, None, None);
-    for text in files(file)? {
-        let mut rows = csv::rows(&text)?;
+    let archive;
+    let texts = match source {
+        ExportSource::Path(file) => {
+            archive = files(file)?;
+            archive.iter().map(String::as_str).collect::<Vec<_>>()
+        }
+        ExportSource::Csv(text) => vec![text],
+    };
+    for text in texts {
+        let mut rows = csv::rows(text)?;
         let blank = |r: &csv::Row| {
             let values = r.data.as_object().into_iter().flat_map(|o| o.values());
             r.rest.is_none()

@@ -359,11 +359,10 @@ fn breakdown(app: &App, tk: &Tk, inv: &Value, width: f32) -> Option<El> {
 
 // ---- UTXO inventory ---------------------------------------------------------------------------
 
-fn amount_msat(r: &Value) -> f64 {
-    f(r, "amount_msat")
-        .or_else(|| f(r, "amount_sat").map(|x| x * 1000.0))
-        .or_else(|| f(r, "amount"))
-        .unwrap_or(0.0)
+fn amount_msat(r: &Value) -> Option<i64> {
+    r["amount_msat"]
+        .as_i64()
+        .or_else(|| r["amount_sat"].as_i64()?.checked_mul(1000))
 }
 
 fn outpoint(r: &Value) -> &str {
@@ -417,7 +416,7 @@ pub fn sorted(mut rows: Vec<Value>, sort: Sort) -> Vec<Value> {
     }
     rows.sort_by(|a, b| {
         let base = match sort {
-            Sort::SizeDesc | Sort::SizeAsc => amount_msat(a).total_cmp(&amount_msat(b)),
+            Sort::SizeDesc | Sort::SizeAsc => amount_msat(a).cmp(&amount_msat(b)),
             Sort::DateDesc | Sort::DateAsc => block_secs(a)
                 .unwrap_or(0.0)
                 .total_cmp(&block_secs(b).unwrap_or(0.0)),
@@ -596,34 +595,18 @@ fn local_offset(secs: f64) -> i64 {
 }
 
 fn utxo_amount_text(r: &Value) -> String {
-    let v = f(r, "amount")
-        .map(|x| format!("{x:.8}"))
-        .unwrap_or_default();
+    let v = amount_msat(r)
+        .map(crate::wallets::add::exchange::model::format_msat_as_btc)
+        .or_else(|| f(r, "amount").map(|x| format!("{x:.8}")))
+        .unwrap_or_else(|| "—".to_owned());
     match s(r, "asset").unwrap_or("BTC") {
         "BTC" => format!("₿ {v}"),
         a => format!("{v} {a}"),
     }
 }
 
-/// `AmountDisplay`: `₿ 0.54271688` for BTC; other assets carry their ticker once.
 fn amount_display(tk: &Tk, r: &Value, hide: bool, style: rune::TextStyle) -> El {
-    let v = f(r, "amount")
-        .map(|x| format!("{x:.8}"))
-        .unwrap_or_else(|| r.get("amount").map(|x| x.to_string()).unwrap_or_default());
-    let asset = s(r, "asset").unwrap_or("BTC");
-    if asset == "BTC" {
-        sensitive(format!("₿ {v}"), style.features("'tnum' 1"), tk.fg, hide)
-    } else {
-        row()
-            .gap(tk.r(0.25))
-            .items_end()
-            .child(sensitive(v, style.features("'tnum' 1"), tk.fg, hide))
-            .child(
-                text(asset.to_owned())
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-            )
-    }
+    sensitive(utxo_amount_text(r), style.features("'tnum' 1"), tk.fg, hide)
 }
 
 fn sort_head(tk: &Tk, label: &str, col_: Column, cur: Sort, right: bool) -> El {
@@ -697,7 +680,8 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
     let d = &app.wallets.detail;
     let hide = app.prefs.hide_sensitive();
     let inv = d.utxos.ready();
-    let all = inv.map(rows).unwrap_or_default();
+    let mut all = inv.map(rows).unwrap_or_default();
+    all.extend_from_slice(&d.pages.extra);
     let total = inv
         .and_then(|i| {
             i.get("summary")
@@ -705,16 +689,8 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
                 .or_else(|| i.get("freshness").and_then(|x| f(x, "active_count")))
         })
         .unwrap_or(all.len() as f64);
-    let returned = inv
-        .and_then(|i| i.get("summary").and_then(|x| f(x, "returned_count")))
-        .unwrap_or(all.len() as f64);
-    let truncated = inv
-        .and_then(|i| {
-            i.get("summary")
-                .and_then(|x| x.get("truncated"))
-                .and_then(Value::as_bool)
-        })
-        .unwrap_or(false);
+    let returned = all.len() as f64;
+    let truncated = returned < total;
     let unsupported = inv.and_then(|i| {
         i.get("support")
             .and_then(|x| x.get("supported"))
@@ -960,8 +936,14 @@ fn table(
             d.utxo_sort,
             true,
         )));
-    let mut body = col().w_full().px(tk.r(1.0));
-    for (i, r) in sorted_rows.iter().take(shown).enumerate() {
+    let length = sorted_rows.len();
+    let data = std::rc::Rc::new(sorted_rows);
+    let keys = data.clone();
+    let theme = tk.clone();
+    let build = move |app: &App, i: usize| {
+        let tk = &theme;
+        let d = &app.wallets.detail;
+        let r = &data[i];
         let reference = s(r, "transaction_id")
             .or_else(|| s(r, "txid"))
             .unwrap_or("")
@@ -971,11 +953,13 @@ fn table(
         let copied_op = d.is_copied(&format!("op-{key}"), app.clock);
         let copied_ad = d.is_copied(&format!("ad-{key}"), app.clock);
         let mempool = !confirmed(r);
-        let mut loc = col().shrink().child(
+        let mut loc = col().shrink().child(if hide {
+            sensitive(location(r), tk.tsm(400.0), tk.fg, true)
+        } else {
             revealed(location(r), location_cut(r))
                 .font(tk.tsm(400.0))
-                .color(tk.fg),
-        );
+                .color(tk.fg)
+        });
         if let Some(addr) = s(r, "address") {
             loc = loc.child(
                 row()
@@ -993,14 +977,16 @@ fn table(
                         )
                         .shrink(),
                     )
-                    .child(ui::copy_button(
-                        tk,
-                        &format!("ad-{key}"),
-                        addr,
-                        Some(t("connections:utxos.copyAddress")),
-                        true,
-                        copied_ad,
-                    )),
+                    .children((!hide).then(|| {
+                        ui::copy_button(
+                            tk,
+                            &format!("ad-{key}"),
+                            addr,
+                            Some(t("connections:utxos.copyAddress")),
+                            true,
+                            copied_ad,
+                        )
+                    })),
             );
         }
         // A chip only while the coin waits for a block; a confirmed one shows none.
@@ -1085,43 +1071,85 @@ fn table(
                     .justify_end()
                     .center_y()
                     .child(op_btn)
-                    .child(ui::copy_button(
-                        tk,
-                        &format!("op-{key}"),
-                        &op,
-                        Some(t("connections:utxos.copyOutpoint")),
-                        true,
-                        copied_op,
-                    )),
+                    .children((!hide).then(|| {
+                        ui::copy_button(
+                            tk,
+                            &format!("op-{key}"),
+                            &op,
+                            Some(t("connections:utxos.copyOutpoint")),
+                            true,
+                            copied_op,
+                        )
+                    })),
             );
         if i + 1 < shown {
             tr_ = tr_
                 .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
                 .border_layout();
         }
-        body = body.child(tr_);
-    }
+        tr_
+    };
+    let body = col().w_full().px(tk.r(1.0));
+    let body = if length > PAGE {
+        body.key("wd-coin-rows")
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                shown,
+                tk.r(3.6),
+                move |_: &App, i| {
+                    std::borrow::Cow::Owned(format!(
+                        "wd-utxo-{}",
+                        s(&keys[i], "id").unwrap_or_else(|| outpoint(&keys[i]))
+                    ))
+                },
+                build,
+            )
+            .virtual_rows_version((
+                shown,
+                length,
+                d.generation,
+                d.pages.busy(),
+                d.page_reads.is_empty(),
+                hide,
+                d.utxo_sort as u8,
+            ))
+            .on_visible_rows(move |a: &mut App, range: std::ops::Range<usize>| {
+                if range.is_empty()
+                    || range.end + 6 < shown
+                    || a.wallets.detail.tab != super::Tab::Coins
+                {
+                    return false;
+                }
+                if shown < length && a.wallets.detail.utxo_visible == shown {
+                    a.wallets.detail.utxo_visible += PAGE;
+                    return true;
+                }
+                if shown == length && truncated {
+                    return super::pages::more_coins(a);
+                }
+                false
+            })
+    } else {
+        body.children((0..shown).map(|i| build(app, i)))
+    };
     // shadcn's `overflow-x-auto` table container: below the columns' least widths the rows
     // scroll sideways inside the card instead of running past its edge.
     let overflow = total_w > width - 2.0 - 2.0 * tk.r(1.0) + 0.5;
     let grid = col().w(avail + 2.0 * tk.r(1.0)).child(hr).child(body);
-    c = c.child(crate::ui::table::hscroll_if(
+    c = c.child(super::pages::viewport(
+        app,
+        tk,
         "wd-utxo-scroll",
         t("connections:utxos.title"),
         overflow,
         grid,
     ));
-    // The next coins show as the table's end scrolls into view.
-    if shown < sorted_rows.len() {
-        c = c.child(crate::ui::more::end("wd-utxo", shown, |a: &mut App| {
-            a.wallets.detail.utxo_visible += PAGE
-        }));
-    }
-    if shown < sorted_rows.len() || truncated {
+    c = c.children(super::pages::retry(app, tk, super::Tab::Coins));
+    if shown < length || truncated {
         let (loaded, tot) = if truncated {
             (returned, total)
         } else {
-            (shown as f64, sorted_rows.len() as f64)
+            (shown as f64, length as f64)
         };
         let foot = row()
             .w_full()
@@ -1155,16 +1183,7 @@ fn utxo_label(r: &Value, hide: bool) -> String {
             v
         }
     };
-    let v = f(r, "amount")
-        .map(|x| format!("{x:.8}"))
-        .unwrap_or_default();
-    let asset = s(r, "asset").unwrap_or("BTC");
-    let amount = if asset == "BTC" {
-        format!("₿ {v}")
-    } else {
-        format!("{v} {asset}")
-    };
-    let mut parts = vec![mask(amount), location(r)];
+    let mut parts = vec![mask(utxo_amount_text(r)), mask(location(r))];
     if let Some(a) = s(r, "address") {
         parts.push(mask(fmt_address(a)));
     }
@@ -1218,6 +1237,17 @@ mod tests {
         app
     }
 
+    #[test]
+    fn amounts_and_order_keep_integer_precision() {
+        let bigger = serde_json::json!({"amount_msat":9007199254741001_i64,"outpoint":"a"});
+        let smaller = serde_json::json!({"amount_msat":9007199254741000_i64,"outpoint":"b"});
+        assert_eq!(utxo_amount_text(&bigger), "₿ 90071.99254741001");
+        assert_eq!(
+            sorted(vec![bigger, smaller.clone()], Sort::SizeAsc)[0],
+            smaller
+        );
+    }
+
     /// The inventory in a window narrow enough to cut both identifiers.
     fn render(make: fn() -> App) -> Vec<rune::ElementInfo> {
         fn view(app: &App, _cx: &mut rune::Cx<App>) -> El {
@@ -1243,7 +1273,7 @@ mod tests {
             for e in &els {
                 for s in [&e.text, &e.label, &e.help].into_iter().flatten() {
                     assert!(
-                        !s.contains(ADDRESS) && !s.contains(TXID),
+                        !s.contains(ADDRESS) && !s.contains(TXID) && !s.contains("Receive"),
                         "{:?} gives a whole identifier away: {s}",
                         e.key
                     );

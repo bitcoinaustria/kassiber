@@ -513,6 +513,14 @@ Wasabi-imported wallets also include privacy-accounting fields such as
 `anonymity_score`, `spent_by`, `excluded_from_coinjoin`, and `key_state`; the
 AI variant drops addresses, labels, branch/index values, and anonymity-history
 details.
+An optional zero-based integer `inventory_page` selects up to 500 outputs in
+stable chain order. For an explicit request, a supported inventory echoes the
+applied `inventory_page` at the top level, even for page zero or an empty page.
+Omitting the field returns the original first sample without the echo.
+Reject a missing or different page number before appending rows. Older daemons
+can silently ignore the request. Each request reads the active book, wallet,
+rows, totals and freshness in one database snapshot. Separate requests can
+observe different refreshes.
 The row payload is capped and includes `summary.returned_count`,
 `summary.count`, `summary.truncated`, and `summary.row_limit`; asset totals and
 freshness counts are computed against the full active inventory, not just the
@@ -779,6 +787,24 @@ dropped when that URL addresses a different scheme/host/port: the caller
 re-supplies auth for the host it wants to reach.
 Both endpoints are desktop mutating kinds because they touch local RPC/cookie
 state and are not AI tools.
+
+`ui.wallets.read_public_export` is a local, desktop-only read requiring
+the unlocked book and matching `expected_scope`. Supply exactly one of
+`source_file` or `wallet_material`. For a bare extended key, resubmit
+the returned `bare_key` as text with an explicit `script_type`.
+The book selects the Bitcoin environment, with mainnet for an unbound
+book. Supported inputs include public Core descriptor lists, Sparrow
+descriptor text, Specter DIY exports, BIP84 account keys with origins,
+supported watch-only Electrum files and existing native P2WSH policies
+in Caravan or Coldcard format. Plaintext BSMS records must match their
+first address and any explicit change branch. The result contains the
+network and one or more accounts with canonical public material, script,
+optional threshold, key origins and first addresses. The user selects
+one account before saving through `ui.wallets.create`. The desktop keeps
+this reply out of its general read cache. Pass the selected canonical
+`wallet_material` unchanged. A Core list with a single receive `/0/*` row
+stays a one-row list so preview and save preserve its receive-only scope.
+A standalone `/0/*` descriptor keeps the existing implicit change branch.
 
 `ui.wallets.create` is the desktop connection setup path for local/imported
 wallet sources. It accepts `label`, `kind`, and the same wallet config fields
@@ -1166,6 +1192,21 @@ wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 
+[Smart Import](smart-import.md) has three native desktop operations.
+`ui.wallets.inbox_preview` accepts `paths`, a list of selected files and
+folders, and returns numbered `files` and `truncated`. Ready files include
+a SHA-256 `digest`. The two book operations require `expected_scope`, the
+same `paths` and `files` containing the reviewed `{index, digest}` pairs.
+`ui.wallets.inbox_plan` simulates the imports locally and returns the fresh
+scan, a `token`, proposed `items` with destinations, asset scope and counts,
+and `review` indices withheld from the batch. `ui.wallets.inbox_apply` also
+requires that token, a nonempty `selected` list of unique proposed indices
+and `confirm: true`. The server recomputes the plan and verifies the active
+book and input revision under the write lock. It commits all selected
+imports together and returns per-file run IDs, counts and journal status.
+A successful apply closes the daemon session like a desktop file import.
+None of these operations is a chat or MCP tool.
+
 `ui.reports.private_origins` requires `expected_scope` with the open workspace
 and profile IDs. The daemon checks the scope again in the report's SQLite
 snapshot. The only other argument is an optional `review` object following the
@@ -1176,7 +1217,16 @@ no sync or journal maintenance. The desktop never caches or retries it.
 
 The local [Bitcoin account group](desktop.md#bitcoin-account-groups) kinds
 use the active book. `ui.wallets.groups.list` returns the groups, their members,
-observed integer `balance_msat` or null, and `overlap` and `stale` flags.
+observed integer `balance_msat` or null, `overlap` and `stale` flags, and a
+`version` for each group. Pass that version, the `group` ID and a zero-based
+`page` to `ui.wallets.groups.activity`. The desktop sends `expected_scope`.
+The read groups local BTC observations by native txid before paging, with
+25 entries per page. Each account keeps its wallet ID and observation count.
+A single observation has a row ID. Repeats have a null `id` and `delta_msat`.
+For transactions with at most 25 observations across all accounts, the desktop
+also gets each repeated account's `records` with local ID, time and individual
+`delta_msat`. These records are omitted from AI and MCP results. Ambiguous
+movement returns a null aggregate. Reload the list after membership or input changes.
 `ui.wallets.groups.options` accepts a `group` ID for edits. Omit it for creation.
 The response field `activates_group_schema` is true when saving would
 create the optional membership table for the entire project database.
@@ -1608,7 +1658,7 @@ cancel, pause, and resume results as well as status snapshots.
 
 Every user-triggered `ui.wallets.sync` or `ui.wallets.sync_checked`
 (unless `process_journals: false`),
-`ui.wallets.import_file`, `ui.wallets.document_import.import`,
+`ui.wallets.import_file`, `ui.wallets.inbox_apply`, `ui.wallets.document_import.import`,
 `ui.wallets.import_samourai` and confirmed BTCPay Bark conversion finishes
 with the local journal step. This runs exact
 automatic transfer pairing followed by a rebuild, recorded as the book's

@@ -603,7 +603,7 @@ fn checkpoint_row(app: &App, tk: &Tk, i: usize, c: &Value, removable: bool, last
         .w_full()
         .gap(tk.r(0.5))
         .center_y()
-        .wrap()
+        .flex_wrap()
         .child(text(origin_label).font(tk.tsm(500.0)).color(tk.fg))
         .child(status_badge(tk, status))
         .child(

@@ -457,6 +457,22 @@ pub(super) fn tags_same_second(format: Format) -> bool {
 /// the record ids it shows never took effect ([`guard_voided`]).
 pub(super) type Loaded = (Vec<csv::Row>, assets::Tally, Vec<PyStr>);
 
+/// A dedicated importer can open its chosen path (including Reports archives).
+/// Smart Import can only supply the bounded UTF-8 CSV it already screened.
+pub(super) enum ExportSource<'a> {
+    Path(&'a str),
+    Csv(&'a str),
+}
+
+impl<'a> ExportSource<'a> {
+    fn text(self) -> Result<std::borrow::Cow<'a, str>, AppError> {
+        match self {
+            Self::Path(file) => csv::read_sig(file).map(std::borrow::Cow::Owned),
+            Self::Csv(text) => Ok(std::borrow::Cow::Borrowed(text)),
+        }
+    }
+}
+
 /// An exchange file export's records as import rows, and the rows the
 /// wallet's asset scope left out; `None` for a format no exchange owns.
 /// Without a target wallet the export is read in the `bitcoin` scope.
@@ -465,12 +481,20 @@ pub(super) fn load_file(
     file: &str,
     target: Option<tax_platform::Target<'_>>,
 ) -> Result<Option<Loaded>, AppError> {
+    load_source(format, ExportSource::Path(file), target)
+}
+
+fn load_source(
+    format: Format,
+    source: ExportSource<'_>,
+    target: Option<tax_platform::Target<'_>>,
+) -> Result<Option<Loaded>, AppError> {
     let Some((exchange, export)) = contract::registry::by_format(format) else {
         return Ok(None);
     };
     let (scope, wallet) = target.map_or((assets::Scope::Bitcoin, ""), |t| (t.scope, t.wallet));
     let mut mapper = Mapper::reading(exchange, export.reads, scope, wallet);
-    (export.load)(file, &mut mapper)?;
+    (export.load)(source, &mut mapper)?;
     let mapped = mapper.finish();
     // Only the API sync checks an invoice's network against the book's
     // (`guard_networks`); an export that reads invoices must add that first.
@@ -491,6 +515,23 @@ pub(super) fn load_file(
         })
         .collect();
     Ok(Some((rows, mapped.tally, mapped.voided)))
+}
+
+/// Parse the screened snapshot through the registered file reader. A voided
+/// payment needs the dedicated import's comparison against the live wallet.
+pub(super) fn screened_csv(
+    format: Format,
+    text: &str,
+    target: tax_platform::Target<'_>,
+) -> Result<(Vec<csv::Row>, assets::Tally), AppError> {
+    let Some((rows, tally, voided)) = load_source(format, ExportSource::Csv(text), Some(target))?
+    else {
+        return Err(preview_stale("selection"));
+    };
+    if !voided.is_empty() {
+        return Err(preview_stale("selection"));
+    }
+    Ok((rows, tally))
 }
 
 /// Refuses an exchange file export into a wallet that syncs the exchange's
