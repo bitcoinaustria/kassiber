@@ -7,6 +7,8 @@
 
 #![cfg(feature = "test-harness")]
 
+#[path = "support/recorded_override.rs"]
+mod recorded_override;
 mod support;
 
 use kassiber_pyjson::Value;
@@ -528,6 +530,20 @@ fn resolve_desk(golden: &str, book: &str, sql: &str) -> Desk {
     desk
 }
 
+fn recorded_override(desk: &mut Desk, args: &str) -> Vec<Value> {
+    let requests = reads(RESOLVE, &[Some(args)]);
+    if path(&kassiber_pytext::loads(args).unwrap(), &["action"]).and_then(text)
+        == Some("price_override")
+    {
+        recorded_override::run(desk, &requests, "a", |table, columns, values| {
+            recorded_override::legacy_diff(table, columns, values);
+            resolve_table_mask(table, columns, values);
+        })
+    } else {
+        desk.raw_session(RESOLVE, &requests, true)
+    }
+}
+
 fn quarantined(golden: &str) -> Desk {
     let desk = resolve_desk(
         golden,
@@ -579,7 +595,7 @@ fn journals_quarantine_resolve_matches_python_envelope_and_book() {
         let args = format!(
             r#"{{"transaction": " ext-a ", "reason": " reviewed receipt ", "reprocess": false, {request}}}"#
         );
-        let rows = desk.raw_session(RESOLVE, &reads(RESOLVE, &[Some(&args)]), true);
+        let rows = recorded_override(&mut desk, &args);
         assert_eq!(kind_of(&rows[1]), RESOLVE, "{name}");
         assert_eq!(
             path(&rows[1], &["data", "reprocessed"]),
@@ -634,6 +650,21 @@ fn manual_switch_uses_the_stored_exact_rate_and_never_a_gross_or_synthetic_total
             path(&missing, &["error", "code"]).and_then(text),
             Some("conflict")
         );
+        let display = daemon.step(
+            "display",
+            "ui.transactions.resolve",
+            Some(r#"{"query":"a"}"#),
+        );
+        assert!(path(&display, &["data", "transaction", "storedRateExact"]).is_none());
+        let editor = daemon.step(
+            "editor",
+            "ui.transactions.resolve",
+            Some(r#"{"query":"a","include_pricing_revision":true}"#),
+        );
+        assert_eq!(
+            path(&editor, &["data", "transaction", "storedRateExact"]).and_then(text),
+            (exact != "NULL").then(|| exact.trim_matches('\''))
+        );
         let bound = reviewed_price_args(&mut daemon, switch);
         let reused = daemon.step("switch", UPDATE, Some(&bound));
         if exact == "NULL" {
@@ -666,6 +697,121 @@ fn manual_switch_uses_the_stored_exact_rate_and_never_a_gross_or_synthetic_total
                 path(&stale, &["error", "code"]).and_then(text),
                 Some("conflict")
             );
+        }
+        daemon.exit_cleanly();
+    }
+}
+
+#[test]
+fn price_reversals_require_the_complete_current_valuation() {
+    const UPDATE: &str = "ui.transactions.metadata.update";
+    const UNDO: &str = "ui.transactions.history.revert";
+    for metadata in [
+        r#""fiat_currency":"USD""#,
+        r#""pricing_external_ref":"later receipt""#,
+    ] {
+        let desk = journal_desk("price_undo", "plain-blocked-processed");
+        desk.change(
+            "UPDATE transactions SET direction='outbound',amount=400000000,
+            fee=100000000,amount_includes_fee=1 WHERE id='a'",
+        );
+        let mut daemon = Daemon::spawn(&desk, &[]);
+        daemon.step("open", "status", None);
+        let edit = |fields: &str| {
+            format!(r#"{{"transaction":"a","pricing_source_kind":"manual_override",{fields}}}"#)
+        };
+        let undo = |event: &str, field: Option<&str>| {
+            let which = field
+                .map(|f| format!(r#","field":"{f}""#))
+                .unwrap_or_default();
+            format!(
+                r#"{{"transaction":"a","event":"{event}","check_pricing_revision":"complete"{which}}}"#
+            )
+        };
+        let event_id = |response: &Value| {
+            path(response, &["data", "history_event_id"])
+                .and_then(text)
+                .unwrap_or_else(|| panic!("{response:?}"))
+                .to_owned()
+        };
+        let first = daemon.step(
+            "original",
+            UPDATE,
+            Some(&edit(r#""fiat_rate":"100000.00000000000001""#)),
+        );
+        let second = daemon.step("reprice", UPDATE, Some(&edit(r#""fiat_rate":"110000""#)));
+        let event = event_id(&second);
+        let refuse = |daemon: &mut Daemon, event: &str, field| {
+            let before = desk.tables();
+            let reply = daemon.step("refuse", UNDO, Some(&undo(event, field)));
+            assert_eq!(
+                path(&reply, &["error", "code"]).and_then(text),
+                Some("conflict"),
+                "{reply:?}"
+            );
+            // Includes the exact and legacy prices, audit rows and journal version.
+            assert_eq!(desk.tables(), before);
+        };
+        for field in ["fiat_rate", "fiat_value"] {
+            refuse(&mut daemon, &event, Some(field));
+        }
+        let pending = reviewed_price_args(&mut daemon, &edit(metadata));
+        let correction = daemon.step("correct", UPDATE, Some(&pending));
+        for field in [None, Some("fiat_rate"), Some("fiat_value")] {
+            refuse(&mut daemon, &event, field);
+        }
+        let restore = daemon.step("restore", UNDO, Some(&undo(&event_id(&correction), None)));
+        assert_eq!(kind_of(&restore), UNDO);
+        let reversed = daemon.step("undo", UNDO, Some(&undo(&event, None)));
+        for field in [
+            "fiat_rate_exact",
+            "fiat_value_exact",
+            "fiat_currency",
+            "pricing_external_ref",
+        ] {
+            assert_eq!(
+                path(&reversed, &["data", "transaction", field]),
+                path(&first, &["data", field]),
+                "{field}"
+            );
+        }
+        let reverse_event = event_id(&reversed);
+        let pending = reviewed_price_args(&mut daemon, &edit(metadata));
+        let correction = daemon.step("correct_again", UPDATE, Some(&pending));
+        refuse(&mut daemon, &reverse_event, None);
+        refuse(&mut daemon, &reverse_event, Some("fiat_rate"));
+        let restored = daemon.step(
+            "restore_again",
+            UNDO,
+            Some(&undo(&event_id(&correction), None)),
+        );
+        assert_eq!(kind_of(&restored), UNDO);
+        let reapplied = daemon.step("redo", UNDO, Some(&undo(&reverse_event, None)));
+        assert_eq!(
+            path(&reapplied, &["data", "transaction", "fiat_rate_exact"]).and_then(text),
+            Some("110000")
+        );
+        let history = daemon.step(
+            "history",
+            "ui.transactions.history",
+            Some(r#"{"transaction":"a"}"#),
+        );
+        assert_eq!(kind_of(&history), "ui.transactions.history");
+        assert!(!format!("{history:?}").contains("pricing_revision_after"));
+        // A single missing or substituted binding invalidates a whole reprice,
+        // even if all of its changed values still match.
+        let redo_event = event_id(&reapplied);
+        let earlier: String = desk.connection().query_row(
+            "SELECT diff_json FROM transaction_edit_fields WHERE event_id=? AND field='fiat_rate'",
+            [event_id(&first)], |row| row.get(0),
+        ).unwrap();
+        for bad in ["{}", &earlier] {
+            let changed = desk.connection().execute(
+                "UPDATE transaction_edit_fields SET diff_json=? WHERE event_id=? AND field='fiat_rate'",
+                [bad,&redo_event],
+            ).unwrap();
+            assert_eq!(changed, 1);
+            refuse(&mut daemon, &redo_event, None);
         }
         daemon.exit_cleanly();
     }
@@ -1027,7 +1173,7 @@ fn journals_resolve_by_group_reports_the_same_effect_and_book() {
         let mut desk = held(&format!(
             "journals_resolve_by_group_reports_the_same_effect_and_book_{name}"
         ));
-        let rows = desk.raw_session(RESOLVE, &reads(RESOLVE, &[Some(args)]), true);
+        let rows = recorded_override(&mut desk, args);
         let data = path(&rows[1], &["data"]).unwrap_or_else(|| panic!("{name}: {:?}", rows[1]));
         let status = path(data, &["quarantine_delta", "status"]).and_then(text);
         if args.contains("\"reprocess\": false") {

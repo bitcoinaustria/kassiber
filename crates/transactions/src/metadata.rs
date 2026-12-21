@@ -297,8 +297,10 @@ fn append_fields(
     let version = int(&profile, "journal_input_version");
     // Keep the guard in the existing append-only field metadata, including
     // on a forward undo. No extra audit rows or stored price copies.
-    let correction = valuation::correction(changes.iter().map(|(field, _, _)| *field));
-    let revision = if correction {
+    let revision = if changes
+        .iter()
+        .any(|(field, _, _)| valuation::pricing_field(field))
+    {
         Some(valuation::revision(&transaction(
             conn,
             scope.profile_id,
@@ -346,7 +348,7 @@ fn append_fields(
             ])
         } else if let Some(revision) = revision
             .as_ref()
-            .filter(|_| valuation::correction_field(field))
+            .filter(|_| valuation::pricing_field(field))
         {
             dict([("pricing_revision_after", s(revision.as_str()))])
         } else {

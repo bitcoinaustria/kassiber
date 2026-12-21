@@ -1,7 +1,14 @@
-//! Bind corrections to the price and observation the editor actually read.
+//! Bind price edits and their reversals to the complete reviewed valuation.
 use super::*;
 use kassiber_store::WriteLock;
 use sha2::{Digest, Sha256};
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 
 /// Use the stored columns, never the rounded, signed or pair-derived display
 /// figures. Unrelated edits such as notes and tags do not invalidate a price.
@@ -41,11 +48,17 @@ pub(crate) fn revision(tx: &Value) -> Result<String> {
             "Incomplete pricing snapshot.",
         ));
     }
-    let snapshot = dict(columns.map(|key| (key, value(tx, key))));
-    Ok(Sha256::digest(json(&snapshot)?.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    let snapshot = dict(columns.map(|key| {
+        // Legacy amounts and fees can be SQLite blobs. Bind their raw
+        // bytes separately from text or numbers without rewriting the row
+        // or changing the existing encoding for ordinary observations.
+        let stored = match value(tx, key) {
+            Value::Bytes(bytes) => dict([("$sqlite_blob_sha256", s(digest(&bytes)))]),
+            other => other,
+        };
+        (key, stored)
+    }));
+    Ok(digest(json(&snapshot)?.as_bytes()))
 }
 
 fn conflict() -> AppError {
@@ -62,32 +75,15 @@ pub(super) fn check(tx: &Value, expected: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn correction_field(field: &str) -> bool {
-    matches!(
-        field,
-        "fiat_currency" | "pricing_pair" | "pricing_external_ref"
-    )
+pub(super) fn pricing_field(field: &str) -> bool {
+    history::FIELDS
+        .iter()
+        .any(|&(key, _, family)| key == field && family == "pricing")
 }
 
-// The same classification applies to a correction and its forward undo.
-pub(super) fn correction<'a>(fields: impl Iterator<Item = &'a str>) -> bool {
-    let mut found = false;
-    for field in fields {
-        if correction_field(field) {
-            found = true;
-        } else if history::FIELDS
-            .iter()
-            .any(|&(key, _, family)| key == field && family == "pricing")
-        {
-            return false;
-        }
-    }
-    found
-}
-
-/// Check the complete event before narrowing a field undo. A currency and
-/// its pricing pair must move together. Other fields can still be undone
-/// independently, even when the price has since changed.
+/// Check the full event even for a single-field reversal. Never detach a
+/// number from its counterpart or provenance. A reference-only correction
+/// can be undone separately from a label correction on the same price.
 pub(super) fn check_reversal(
     conn: &WriteLock<'_>,
     tx: &Value,
@@ -95,43 +91,48 @@ pub(super) fn check_reversal(
     selected: Option<&str>,
 ) -> Result<()> {
     let selected = selected.filter(|f| !f.is_empty());
-    if selected.is_some_and(|field| !correction_field(field)) {
+    if selected.is_some_and(|field| !pricing_field(field)) {
         return Ok(());
     }
-    let names = || fields.iter().map(|row| text(row, "field"));
-    if matches!(selected, Some("fiat_currency" | "pricing_pair"))
-        && names().any(|field| field == "fiat_currency")
-        && names().any(|field| field == "pricing_pair")
-    {
-        return Err(AppError::new(
-            "conflict",
-            "Revert the currency and pricing pair together.",
-        ));
-    }
-    // A standalone reference or currency reversal needs its own binding
-    // even if the original event was a full reprice. A complete historical
-    // reprice still restores its own price through the usual validation.
-    if selected.is_none() && !correction(names()) {
+    let mut prices = fields
+        .iter()
+        .map(|row| text(row, "field"))
+        .filter(|f| pricing_field(f))
+        .peekable();
+    if prices.peek().is_none() {
         return Ok(());
+    }
+    if let Some(key) = selected {
+        if prices.any(|field| {
+            field != key
+                && !(key == "pricing_external_ref"
+                    && matches!(field, "fiat_currency" | "pricing_pair"))
+        }) {
+            return Err(AppError::new(
+                "conflict",
+                "Revert the complete pricing edit together.",
+            ));
+        }
     }
     let current = revision(tx)?;
     for row in fields {
         let field = text(row, "field");
-        if selected.is_some_and(|key| key != field) {
-            continue;
-        }
-        if correction_field(field) {
+        if pricing_field(field) {
             let diff = history::load(&value(row, "diff_json"));
-            if text(&diff, "pricing_revision_after") != current {
+            if !matches!(&diff, Value::Dict(pairs) if pairs.len() == 1)
+                || text(&diff, "pricing_revision_after") != current
+            {
                 return Err(conflict());
             }
+        } else if selected.is_some() {
+            continue;
         }
         if json(&history::state(conn, tx, field)?)?
             != json(&history::load(&value(row, "after_value")))?
         {
             return Err(AppError::new(
                 "conflict",
-                "This edit has changed since the price correction.",
+                "This transaction has changed since the pricing edit.",
             ));
         }
     }

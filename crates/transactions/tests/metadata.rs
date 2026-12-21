@@ -187,6 +187,92 @@ fn grouped_save_checks_the_source_and_audits_the_row_after_waiting_for_a_writer(
 }
 
 #[test]
+fn pricing_revision_distinguishes_legacy_blob_observations_from_numbers() {
+    use kassiber_transactions::metadata::PricingUpdate;
+    let (_tmp, book) = book();
+    let conn = book.connection();
+    conn.execute("UPDATE transactions SET amount=X'3737' WHERE id='tx'", [])
+        .unwrap();
+    let result = run(
+        &book,
+        Command::Update(Box::new(kassiber_transactions::metadata::GroupedUpdate {
+            pricing: Some(PricingUpdate {
+                source_kind: s("manual_override"),
+                fiat_rate: s("20000.00"),
+                ..Default::default()
+            }),
+            ..grouped()
+        })),
+    );
+    let event = kassiber_envelope::py_str(get(&result, "history_event_id").unwrap());
+    let revision = pricing_revision(&book);
+    for quantity in ["77", "X'3738'"] {
+        conn.execute(
+            &format!("UPDATE transactions SET amount={quantity} WHERE id='tx'"),
+            [],
+        )
+        .unwrap();
+        assert_ne!(pricing_revision(&book), revision);
+        let undo = Command::Revert {
+            transaction: "tx".into(),
+            event: event.clone(),
+            field: None,
+            source: "gui".into(),
+            reason: None,
+        };
+        assert_eq!(execute(conn, &scope(), &undo).unwrap_err().code, "conflict");
+    }
+    assert_eq!(count(&book, "transaction_edit_events"), 1);
+}
+
+#[test]
+fn a_single_rate_reversal_also_depends_on_unchanged_evidence() {
+    let (_tmp, book) = book();
+    let conn = book.connection();
+    // A fee-only valuation can change just one number. There is no
+    // counterpart or other changed field that could catch a stale undo.
+    conn.execute_batch(
+        "UPDATE transactions SET direction='outbound',amount=0,fee=1,
+         pricing_source_kind='manual_override',fiat_rate=97,fiat_rate_exact='97.00',
+         pricing_external_ref='first' WHERE id='tx';
+         INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,wallet_id,source,changed_at)
+         VALUES('rate','w','p','tx','wal','gui','2025');",
+    ).unwrap();
+    let revision = pricing_revision(&book);
+    conn.execute(
+        "INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json)
+         VALUES('rate','rate','fiat_rate','\"42.00\"','\"97.00\"',?)",
+        [format!(r#"{{"pricing_revision_after":"{revision}"}}"#)],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE transactions SET pricing_external_ref='second' WHERE id='tx'",
+        [],
+    )
+    .unwrap();
+    for field in [None, Some("fiat_rate".into())] {
+        let undo = Command::Revert {
+            transaction: "tx".into(),
+            event: "rate".into(),
+            field,
+            source: "gui".into(),
+            reason: None,
+        };
+        assert_eq!(execute(conn, &scope(), &undo).unwrap_err().code, "conflict");
+    }
+    assert_eq!(count(&book, "transaction_edit_events"), 1);
+    conn.execute(
+        "UPDATE transactions SET pricing_external_ref='first' WHERE id='tx'",
+        [],
+    )
+    .unwrap();
+    let result = revert(&book, "rate", Some("fiat_rate"));
+    let tx = get(&result, "transaction").unwrap();
+    assert_eq!(get(tx, "fiat_rate_exact"), Some(&s("42.00")));
+    assert_eq!(get(tx, "fiat_value_exact"), Some(&Value::Null));
+}
+
+#[test]
 fn correction_and_undo_follow_the_exact_price_but_not_unrelated_metadata() {
     use kassiber_transactions::metadata::{GroupedUpdate, PricingUpdate};
     let (_tmp, book) = book();
@@ -213,6 +299,7 @@ fn correction_and_undo_follow_the_exact_price_but_not_unrelated_metadata() {
             pricing_evidence: Some(s("second")),
             manual_currency: Some(s("USD")),
             note: Some(s("corrected")),
+            tags: Some(Value::List(vec![s("receipt")])),
             excluded: Some(Value::Bool(true)),
             ..grouped()
         }))
@@ -294,6 +381,8 @@ fn correction_and_undo_follow_the_exact_price_but_not_unrelated_metadata() {
         get(get(&note_undo, "transaction").unwrap(), "note"),
         Some(&s("old note"))
     );
+    let tags_undo = undo(&event, Some("tags")).unwrap();
+    assert!(list_values(get(&tags_undo, "transaction").unwrap(), "tags").is_empty());
     let exclusion_undo = undo(&event, Some("excluded")).unwrap();
     let tx = get(&exclusion_undo, "transaction").unwrap();
     assert_eq!(get(tx, "excluded"), Some(&Value::Bool(false)));
@@ -1432,6 +1521,7 @@ fn grouped_revert_restores_tax_pricing_tags_and_rolls_back_invalidation_failure(
         Value::Str(t) => t.as_str().unwrap(),
         _ => unreachable!(),
     };
+    let revision = pricing_revision(&book);
     for (field, before, after) in [
         ("tags", r#"["Receipt","receipt"]"#, "[]"),
         ("taxable", "false", "null"),
@@ -1443,7 +1533,12 @@ fn grouped_revert_restores_tax_pricing_tags_and_rolls_back_invalidation_failure(
         ("fiat_value", r#""-0.00000001""#, "null"),
         ("pricing_fetched_at", r#""2025""#, "null"),
     ] {
-        book.connection().execute("INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json) VALUES(?,?,?,?,?,'{}')",params![field,event,field,before,after]).unwrap();
+        let diff = if matches!(field, "fiat_rate" | "fiat_value" | "pricing_fetched_at") {
+            format!(r#"{{"pricing_revision_after":"{revision}"}}"#)
+        } else {
+            "{}".into()
+        };
+        book.connection().execute("INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json) VALUES(?,?,?,?,?,?)",params![field,event,field,before,after,diff]).unwrap();
     }
     book.connection().execute_batch("CREATE TRIGGER deny_history_invalidation BEFORE UPDATE OF journal_input_version ON profiles BEGIN SELECT RAISE(ABORT,'fail invalidation'); END;").unwrap();
     let command = || Command::Revert {
@@ -1453,7 +1548,12 @@ fn grouped_revert_restores_tax_pricing_tags_and_rolls_back_invalidation_failure(
         source: "gui".into(),
         reason: Some(" grouped ".into()),
     };
-    assert!(execute(book.connection(), &scope(), &command()).is_err());
+    assert_eq!(
+        execute(book.connection(), &scope(), &command())
+            .unwrap_err()
+            .code,
+        "internal_error"
+    );
     assert_eq!(count(&book, "tags"), 0);
     assert_eq!(count(&book, "transaction_edit_events"), 1);
     assert_eq!(
@@ -1497,7 +1597,7 @@ fn grouped_revert_restores_tax_pricing_tags_and_rolls_back_invalidation_failure(
 }
 
 #[test]
-fn legacy_history_refuses_unbound_corrections_and_fetch_timestamp_alone_remains_a_noop() {
+fn legacy_history_refuses_unbound_prices_and_bound_fetch_timestamp_alone_remains_a_noop() {
     let (_tmp, book) = book();
     let fields = [
         ("note", r#""Old note""#),
@@ -1519,16 +1619,14 @@ fn legacy_history_refuses_unbound_corrections_and_fetch_timestamp_alone_remains_
         ("pricing_timestamp", r#""2025-01-01T00:00:00Z""#),
         ("pricing_granularity", r#""exact""#),
         ("pricing_method", r#""manual""#),
+        ("pricing_review_accepted", r#""rate:1.00""#),
         ("pricing_external_ref", r#""invoice-42""#),
         ("pricing_fetched_at", r#""2025-01-01T00:00:00Z""#),
     ];
     for (field, old) in fields {
         book.connection().execute("INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,wallet_id,source,changed_at) VALUES(?,'w','p','tx','wal','gui','2025')",[field]).unwrap();
         book.connection().execute("INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json) VALUES(?,?,?,?,'null','{}')",params![field,field,field,old]).unwrap();
-        if matches!(
-            field,
-            "fiat_currency" | "pricing_pair" | "pricing_external_ref"
-        ) {
+        if field.starts_with("fiat_") || field.starts_with("pricing_") {
             let undo = Command::Revert {
                 transaction: "tx".into(),
                 event: field.into(),
@@ -1542,7 +1640,19 @@ fn legacy_history_refuses_unbound_corrections_and_fetch_timestamp_alone_remains_
                     .code,
                 "conflict"
             );
-            continue;
+            if field != "pricing_fetched_at" {
+                continue;
+            }
+            let revision = pricing_revision(&book);
+            book.connection()
+                .execute(
+                    "UPDATE transaction_edit_fields SET diff_json=? WHERE event_id=?",
+                    params![
+                        format!(r#"{{"pricing_revision_after":"{revision}"}}"#),
+                        field
+                    ],
+                )
+                .unwrap();
         }
         let result = revert(&book, field, None);
         assert_eq!(
@@ -1556,7 +1666,7 @@ fn legacy_history_refuses_unbound_corrections_and_fetch_timestamp_alone_remains_
             "{field}"
         );
     }
-    assert_eq!(count(&book, "transaction_edit_events"), 38);
+    assert_eq!(count(&book, "transaction_edit_events"), 30);
     let legacy = run(
         &book,
         Command::Get {

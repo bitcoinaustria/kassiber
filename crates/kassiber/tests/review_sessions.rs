@@ -6,6 +6,8 @@
 
 #![cfg(feature = "test-harness")]
 
+#[path = "support/recorded_override.rs"]
+mod recorded_override;
 mod support;
 
 use kassiber_envelope::get;
@@ -317,12 +319,17 @@ fn review_austrian_reviewed_prices_are_stored_in_the_book_currency() {
     desk.change("UPDATE transactions SET fiat_currency='USD' WHERE id='unpriced'");
     desk.setup_cli(&["journals", "process"]);
     mask_generated(&mut desk, &since);
-    desk.session(
+    let requests = Desk::requests(
         "ui.journals.quarantine.resolve",
         &[Some(
             r#"{"transaction": "unpriced", "action": "price_override", "fiat_rate": "20000", "reason": "Receipt"}"#,
         )],
-        true,
+    );
+    recorded_override::run(
+        &mut desk,
+        &requests,
+        "unpriced",
+        recorded_override::legacy_diff,
     );
     let currency: String = desk
         .connection()

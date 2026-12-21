@@ -105,8 +105,9 @@ debit or an included fee of unknown size. To correct only the evidence
 or currency label on an existing manual price, direct the user to the
 desktop transaction editor. Those corrections require the pricing revision
 from the editor's read. The agent tools cannot supply it. Never re-enter
-displayed numbers to work around this check. If undo reports a price
-conflict, ask the user to review the current price.
+displayed numbers to work around this check. Undo a price change as a
+whole. If undo reports a price conflict, ask the user to review the current
+valuation. Never retry by restoring individual numbers.
 Never relabel a foreign price to bypass a currency mismatch.
 A `price_currency_mismatch` case is a row priced in another currency than the
 book's (its detail names both); only a price override in the book's currency

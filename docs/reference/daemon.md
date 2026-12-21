@@ -574,15 +574,23 @@ rules. The page and cursor remain unchanged. The AI tool uses normal paging.
 `ui.activity.stale` summarizes edit events that happened after the last journal
 processing run so report-readiness prompts can explain why reports are stale.
 `ui.transactions.history.revert` applies a selected field or event snapshot as a
-new forward metadata edit and leaves prior history rows intact. A currency
-or evidence correction records the resulting pricing revision in local field
-metadata. Undo checks it under the writer lock, also for the inverse edit.
-An unbound or superseded correction fails with `conflict`. Revert a changed
-currency and its pricing pair together. A whole correction also checks the
-other edited fields. A separate note or exclusion undo remains available
-after a reprice. The desktop sends `check_pricing_revision: true` so older
-services refuse this command. The service always checks corrections and
-rejects an explicit `false`.
+new forward metadata edit and leaves prior history rows intact. Each
+pricing field records the full resulting pricing revision in local audit
+metadata, including on an inverse edit. Public history omits that revision.
+Under the writer lock, undo checks the current valuation against every
+pricing field of the original event. Even a rate-only edit becomes stale
+when the currency or reference changes. An unbound, superseded or split
+price reversal fails with `conflict`. Invalid stored decimals still fail
+validation before any write.
+
+Revert a multi-field price change together. An evidence reference can be
+undone separately when the other pricing changes only correct the currency
+and pair. A whole pricing event also checks all other edited fields. Separate
+note, tag and exclusion reversals remain available after a reprice. The
+desktop sends `check_pricing_revision: "complete"` so older services,
+including those checking only corrections, refuse this command. The service
+always checks pricing edits, including when a client omits the marker or
+sends the original `true`. Other values fail validation.
 
 `ai.providers.set_api_key` accepts
 `{"name":"provider","api_key":"..."}` or `{"name":"provider","api_key":null}`.
@@ -1142,6 +1150,9 @@ included fee or a fee-only debit requires a unit rate.
 The desktop requests `include_pricing_revision: true` on
 `ui.transactions.resolve` and sends the returned `transaction.pricingRevision`
 as `expected_pricing_revision` alongside `expected_scope` on price edits.
+This opt-in read also supplies `transaction.storedRateExact` as a positive
+decimal string or null. The manual editor shows this rate and clears
+the previous displayed total when switching to an inherited price.
 The opaque revision covers the book, transaction, quantity, fee, exact and
 legacy price columns and provenance, including currency and evidence. A
 reload keeps a pending price edit bound to the original revision. A stale
