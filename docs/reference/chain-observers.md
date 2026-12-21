@@ -670,6 +670,32 @@ or network access:
 Spending-private Bitcoin or Liquid descriptor material is rejected. Liquid
 private blinding/view keys are allowed but classified as sensitive.
 
+### Repair an older raw BSMS record
+
+Older CLI configuration files and direct descriptor writes could store a
+coordinator record verbatim. The loader used its policy without checking the
+first address. Wallets already stored as expanded descriptors with
+`descriptor_source` set to `bsms` have no coordinator address to recheck and
+need no conversion.
+
+If `wallets get` shows an invalid descriptor after the upgrade, verify the
+original policy and first address independently with the coordinator. Keep
+the existing wallet ID. Prepare a private local JSON file with `descriptor`
+set to the corrected four-line BSMS record, using JSON newline escapes.
+For an older record with a separate change override, preserve that effective
+branch. You can instead supply the exact expanded `descriptor` and
+`change_descriptor` with `synthesize_change` set to `false`. For a receive-only
+policy use `null` for `change_descriptor`. Keep the file out of logs and
+shared folders.
+
+Run `kassiber wallets update --wallet <id> --config-file <private-file>`.
+The update validates the replacement normally and compares it with the
+stored policy under the write lock. Chain, network, gap limit, branch
+numbers, selectors and canonical descriptors must match. A failed comparison
+leaves the record untouched. The previous record remains in local policy
+history. As with other configuration changes, check the wallet again and
+explicitly resync when ready to refresh its observation state.
+
 ## Watch-only enforcement
 
 Phase 2 centralized the spending-key boundary, which the Rust backend keeps in

@@ -67,37 +67,6 @@ pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
     if lines.len() != 4 {
         return Err(AppError::new("validation","Incomplete BSMS descriptor record").with_hint("Paste the plaintext coordinator descriptor record, not an encrypted .dat payload.").into());
     }
-    // The address is part of the BSMS record. Verify it before any caller
-    // discards the original text, including CLI and desktop normalization.
-    let checked = |record: Value| -> Result<Option<Value>> {
-        let mut config = validate(record.clone())?;
-        let expected = &lines[3];
-        let change = d::field(options, "change_descriptor");
-        if !change.is_empty() && change != d::field(&record, "change_descriptor") {
-            return Err(validation("BSMS change descriptor override"));
-        }
-        let chain = d::field(options, "chain");
-        if !chain.is_empty() && d::normalize_chain(&chain)? != "bitcoin" {
-            return Err(validation("BSMS requires a Bitcoin wallet"));
-        }
-        let network = d::field(options, "network");
-        if !network.is_empty() {
-            config["network"] = json!(network);
-        } else {
-            // An address or tpub cannot distinguish the test-family environments.
-            config["network"] = json!("main");
-        }
-        let plan = d::load(&config)?.ok_or_else(|| validation("Invalid BSMS descriptor"))?;
-        let rows = plan.derive(Some(0), 0, 1)?;
-        if plan.chain != "bitcoin"
-            || rows.first().and_then(|row| row["address"].as_str()) != Some(expected)
-        {
-            return Err(validation(
-                "BSMS first address does not match the descriptor",
-            ));
-        }
-        Ok(Some(record))
-    };
     let descriptor = if let Some((body, supplied)) = lines[1].split_once('#') {
         if miniscript::descriptor::checksum::desc_checksum(body)
             .ok()
@@ -110,6 +79,44 @@ pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
     } else {
         lines[1].as_str()
     };
+    let record = expand_bsms(descriptor, &lines[2], BsmsUse::Intake)?;
+    // Verify the coordinator's address before any caller discards the text.
+    let mut config = validate(record.clone())?;
+    let expected = &lines[3];
+    let change = d::field(options, "change_descriptor");
+    if !change.is_empty() && change != d::field(&record, "change_descriptor") {
+        return Err(validation("BSMS change descriptor override"));
+    }
+    let chain = d::field(options, "chain");
+    if !chain.is_empty() && d::normalize_chain(&chain)? != "bitcoin" {
+        return Err(validation("BSMS requires a Bitcoin wallet"));
+    }
+    let network = d::field(options, "network");
+    if !network.is_empty() {
+        config["network"] = json!(network);
+    } else {
+        // An address or tpub cannot distinguish the test-family environments.
+        config["network"] = json!("main");
+    }
+    let plan = d::load(&config)?.ok_or_else(|| validation("Invalid BSMS descriptor"))?;
+    let rows = plan.derive(Some(0), 0, 1)?;
+    if plan.chain != "bitcoin"
+        || rows.first().and_then(|row| row["address"].as_str()) != Some(expected)
+    {
+        return Err(validation(
+            "BSMS first address does not match the descriptor",
+        ));
+    }
+    Ok(Some(record))
+}
+
+#[derive(PartialEq)]
+enum BsmsUse {
+    Intake,
+    StoredPolicyComparison,
+}
+
+fn expand_bsms(descriptor: &str, paths: &str, usage: BsmsUse) -> Result<Value> {
     if !looks_like(descriptor) {
         return Err(
             AppError::new("validation", "BSMS key records are not wallet descriptors")
@@ -117,17 +124,21 @@ pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
                 .into(),
         );
     }
-    if lines[2].to_lowercase() == "no path restrictions" {
+    if paths.to_lowercase() == "no path restrictions" {
         if descriptor.contains("/**") {
             return Err(validation(
                 "BSMS descriptor template requires path restrictions",
             ));
         }
-        return checked(
+        return Ok(
             json!({"descriptor":descriptor,"descriptor_source":"bsms","synthesize_change":false}),
         );
     }
-    let restrictions: Vec<_> = lines[2].split(',').map(kassiber_pytext::strip).collect();
+    let restrictions: Vec<_> = paths
+        .split(',')
+        .map(kassiber_pytext::strip)
+        .filter(|s| usage == BsmsUse::Intake || !s.is_empty())
+        .collect();
     if restrictions.is_empty() {
         return Err(validation(
             "BSMS descriptor record has no path restrictions",
@@ -151,11 +162,11 @@ pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
             "BSMS records with more than receive/change path restrictions are not supported",
         ));
     }
-    if restrictions.first() == restrictions.get(1)
+    if (usage == BsmsUse::Intake && restrictions.first() == restrictions.get(1))
         || descriptor
             .matches("/**")
             .count()
-            .saturating_mul(lines[2].len())
+            .saturating_mul(paths.len())
             > 65536
     {
         return Err(validation("Invalid BSMS path restrictions"));
@@ -164,8 +175,37 @@ pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
     if restrictions.len() > 1 {
         result["change_descriptor"] = json!(descriptor.replace("/**", restrictions[1]));
     }
-    checked(result)
+    Ok(result)
 }
+
+/// Older direct config writes could retain an unchecked coordinator record.
+/// Only recover its plan fingerprint for comparing an explicit repair. Never
+/// pass the legacy expansion to intake, storage, derivation or sync.
+pub(crate) fn rejected_bsms_fingerprint(stored: &Value) -> Result<Option<String>> {
+    let Some(raw) = stored["descriptor"].as_str() else {
+        return Ok(None);
+    };
+    if bsms_for(raw, stored).is_ok() {
+        return Ok(None);
+    }
+    let record = lines(raw);
+    if record.len() < 4 {
+        return Err(validation("Incomplete stored BSMS record"));
+    }
+    d::assert_watch_only(raw)?;
+    let expanded = expand_bsms(&record[1], &record[2], BsmsUse::StoredPolicyComparison)?;
+    let mut previous = stored.clone();
+    previous["descriptor"] = expanded["descriptor"].clone();
+    previous["synthesize_change"] = json!(false);
+    // Before address verification, an explicit change descriptor took
+    // precedence over the coordinator's second path.
+    if kassiber_pytext::strip(&d::field(stored, "change_descriptor")).is_empty() {
+        previous["change_descriptor"] = expanded["change_descriptor"].clone();
+    }
+    let plan = d::load(&previous)?.ok_or_else(|| validation("Invalid stored BSMS policy"))?;
+    Ok(Some(plan.fingerprint))
+}
+
 const RECEIVE: &[&str] = &[
     "descriptor",
     "recv_descriptor",

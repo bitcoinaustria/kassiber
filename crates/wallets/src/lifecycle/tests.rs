@@ -725,3 +725,68 @@ fn birthdays_and_silent_payment_scan_keys_persist_without_spending_authority() {
         before
     );
 }
+
+#[test]
+fn raw_bsms_repair_keeps_the_original_change_override_and_history() {
+    let conn = fixture();
+    let receive = descriptors::field(&descriptor_config(), "descriptor");
+    let template = receive.replace("/0/*", "/**");
+    let change = receive.replace("/0/*", "/2/*");
+    let old = json!({"descriptor":format!("BSMS 1.0\n{template}#unchecked\n/0/*,,/1/*\nplaceholder\nextra"),
+        "change_descriptor":change,"chain":"bitcoin","network":"main","gap_limit":25});
+    assert!(config::validate("descriptor", &old).is_err());
+    let id = create(&conn, "Legacy", json!({}));
+    conn.execute(
+        "UPDATE wallets SET kind='descriptor',config_json=? WHERE id=?",
+        params![config::stored_json(&old), id],
+    )
+    .unwrap();
+    history(&conn, &id, "{}");
+    let expected = json!({"descriptor":receive,"change_descriptor":change,"synthesize_change":false,
+        "chain":"bitcoin","network":"main","gap_limit":25});
+    let plan = |config: &Value| descriptors::load(config).ok().flatten().unwrap();
+    for invalid in [
+        json!({"descriptor":receive,"change_descriptor":receive.replace("/0/*","/1/*")}),
+        json!({"descriptor":receive,"change_descriptor":null,"synthesize_change":false}),
+        json!({"descriptor":receive,"gap_limit":50}),
+    ] {
+        assert_eq!(update(&conn, &id, invalid).unwrap_err().code, "validation");
+        assert_eq!(load(&conn, "p", &id).unwrap().config, old);
+    }
+    let result = update(&conn, &id, expected.clone()).unwrap();
+    assert_eq!(field(&result, "id"), Some(&s(id.as_str())));
+    let saved = load(&conn, "p", &id).unwrap();
+    assert_eq!(plan(&saved.config).fingerprint, plan(&expected).fingerprint);
+    assert_eq!(plan(&saved.config).branches.len(), 2);
+    assert_eq!(
+        scalar(&conn, "SELECT COUNT(*) FROM transactions WHERE id='tx'"),
+        1
+    );
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT COUNT(*) FROM wallet_policy_epochs WHERE status='retired'"
+        ),
+        1
+    );
+}
+
+#[test]
+fn normalized_bsms_with_no_coordinator_text_remains_usable() {
+    let conn = fixture();
+    let receive = descriptors::field(&descriptor_config(), "descriptor");
+    let config = json!({"descriptor":receive,"descriptor_source":"bsms","synthesize_change":false});
+    let id = create(&conn, "Normalized", config);
+    update(&conn, &id, json!({"gap_limit":42})).unwrap();
+    let stored = load(&conn, "p", &id).unwrap().config;
+    assert_eq!(
+        descriptors::load(&stored)
+            .ok()
+            .flatten()
+            .unwrap()
+            .branches
+            .len(),
+        1
+    );
+    assert_eq!(stored["gap_limit"], 42);
+}

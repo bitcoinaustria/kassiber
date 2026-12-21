@@ -706,3 +706,80 @@ fn public_review_shows_fixed_key_origins_with_or_without_derivation() {
         );
     }
 }
+
+#[test]
+fn cli_repairs_an_older_raw_bsms_in_place_and_refuses_a_different_plan() {
+    use kassiber_wallets::descriptors::load;
+    use serde_json::json;
+    let desk = Desk::new("desktop_sources_unrecorded");
+    let receive = format!("wpkh({PUBLIC_ACCOUNT}/0/*)");
+    let template = receive.replace("/0/*", "/**");
+    let original =
+        json!({"descriptor":receive,"synthesize_change":false,"network":"main","chain":"bitcoin"});
+    let plan = load(&original).ok().flatten().unwrap();
+    let targets = plan.derive(Some(0), 0, 1).ok().unwrap();
+    let address = targets[0]["address"].as_str().unwrap();
+    let record = |paths: &str, first: &str| format!("BSMS 1.0\n{template}\n{paths}\n{first}");
+    let stored =
+        json!({"descriptor":record("/0/*","wrong-address"),"chain":"bitcoin","network":"main"});
+    desk.connection().execute("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('legacy','w','p','Legacy','descriptor',?,'2025')",[stored.to_string()]).unwrap();
+    let read = || {
+        let config: String = desk
+            .connection()
+            .query_row(
+                "SELECT config_json FROM wallets WHERE id='legacy' AND profile_id='p'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(&config).unwrap()
+    };
+    let get = desk.run(&["wallets", "get", "--wallet", "legacy"], &[]);
+    assert!(get.status.success());
+    let projection = String::from_utf8(get.stdout).unwrap();
+    assert!(projection.contains("invalid"));
+    assert!(!projection.contains(PUBLIC_ACCOUNT));
+    let file = desk.base.path().join("repair.json");
+    let update = |cfg: serde_json::Value| {
+        std::fs::write(&file, cfg.to_string()).unwrap();
+        desk.run(
+            &[
+                "wallets",
+                "update",
+                "--wallet",
+                "legacy",
+                "--config-file",
+                file.to_str().unwrap(),
+            ],
+            &[],
+        )
+    };
+    for cfg in [
+        json!({"descriptor":stored["descriptor"],"descriptor_source":"bsms","legacy":true}),
+        json!({"descriptor":record("/0/*,/1/*",address)}),
+        json!({"descriptor":receive}),
+        json!({"descriptor":receive.replace("/0/*","/2/*"),"synthesize_change":false}),
+    ] {
+        let refused = update(cfg);
+        assert!(!refused.status.success());
+        assert!(!String::from_utf8_lossy(&refused.stdout).contains(PUBLIC_ACCOUNT));
+        assert_eq!(read(), stored);
+    }
+    let corrected = record("/0/*", address);
+    let repaired = update(json!({"descriptor":corrected}));
+    assert!(
+        repaired.status.success(),
+        "{}",
+        String::from_utf8_lossy(&repaired.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&repaired.stdout).contains(PUBLIC_ACCOUNT));
+    let saved = read();
+    assert_eq!(saved["descriptor"], corrected);
+    let reloaded = load(&saved).ok().flatten().unwrap();
+    assert_eq!(reloaded.fingerprint, plan.fingerprint);
+    assert_eq!(reloaded.branches.len(), 1);
+    assert!(desk
+        .run(&["wallets", "get", "--wallet", "legacy"], &[])
+        .status
+        .success());
+}
