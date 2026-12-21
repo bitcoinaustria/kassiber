@@ -1073,6 +1073,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if ui.export.open {
         export::dialog(app, tk, layer);
     }
+    if app.ov.add_open {
+        crate::overview::add_connection::dialog(app, cx, tk, layer);
+    }
     let timeline = ui.timeline.open && !ui.expanded;
     if !timeline
         && let ListState::Failed(msg) = &ui.list

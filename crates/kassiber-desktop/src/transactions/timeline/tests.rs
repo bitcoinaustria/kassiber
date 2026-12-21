@@ -795,12 +795,17 @@ fn explicit_history_gaps_jump_to_the_affected_event_and_keep_the_target_open() {
     press(&mut rt, "history-recover-0");
     assert_eq!(rt.state.wallets.add.form_for, "descriptor");
     assert!(!rt.state.wallets.add.form.sync_after);
-    rt.update(|a, _| crate::wallets::add::close(a));
-    settle(&mut rt);
+    assert!(rt.find("add-connection-dialog").is_some());
+    press(&mut rt, "add-close");
+    assert!(rt.find("add-connection-dialog").is_none());
     press(&mut rt, "history-gap-next");
     assert!(rt.find("history-recover-1000").is_some());
     press(&mut rt, "history-recover-1000");
     assert!(crate::wallets::add::history_import(&rt.state));
+    assert!(rt.find("add-connection-dialog").is_some());
+    press(&mut rt, "add-close");
+    assert!(rt.find("history-recover-1000").is_some());
+    assert!(rt.find("add-connection-dialog").is_none());
     assert!(!rt.state.sent.iter().any(|(kind, _)| kind.contains("sync")
         || kind.contains("create")
         || kind.contains("apply")));
