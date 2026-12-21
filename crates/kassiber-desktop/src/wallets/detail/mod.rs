@@ -1607,6 +1607,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         let mut batch = a.wallets.detail.imports.last().cloned().unwrap_or_default();
         batch["source_filename"] =
             "KrakenLedgerExport_FullYearStatement_Account0042_NotaryVaultVienna_2025.csv".into();
+        batch["import_review"] = json!({"reason":"csv_bom", "rows":1});
         a.wallets.detail.rollback = Some(Rollback {
             batch,
             plan: None,

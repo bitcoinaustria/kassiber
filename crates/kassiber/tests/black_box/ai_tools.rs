@@ -722,6 +722,39 @@ fn test_attachment_import_flow_matches_python() {
     t.finish();
 }
 
+#[test]
+fn import_review_across_cli_desktop_and_restricted_ai() {
+    let book = sandbox("desktop");
+    book.sql(r#"INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted,rows_updated,rows_skipped)
+        VALUES('legacy','w','p','exchange','csv','sensitive.csv','2025',1,0,0);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('legacy','c');
+        UPDATE transactions SET raw_json='{"\ufeffdirection":"sensitive-value"}' WHERE id='c';"#);
+    let cli = book.machine(&["imports", "list", "--wallet", "exchange"]);
+    assert_eq!(cli.code, 0, "{}", cli.text());
+    let cli: Value = serde_json::from_str(&cli.text()).unwrap();
+    let review = json!({"reason":"csv_bom","rows":1});
+    assert_eq!(cli["data"]["batches"][0]["import_review"], review);
+    let mut request = tool(
+        "ui_imports_list",
+        json!({"wallet":"exchange"}),
+        "list",
+        state(REMOTE, "desktop", json!({})),
+    );
+    request["request_id"] = json!("list");
+    let lines = book.daemon(&[
+        json!({"request_id":"desktop","kind":"ui.imports.list","args":{"wallet":"exchange"}}),
+        request,
+    ]);
+    let desktop: Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(desktop["data"]["batches"][0]["import_review"], review);
+    let ai = output(&serde_json::from_str(&lines[1]).unwrap());
+    assert_eq!(
+        ai["envelope"]["data"]["batches"][0]["import_review"], review,
+        "{ai}"
+    );
+    assert!(!ai.to_string().contains("sensitive"));
+}
+
 /// The Rust-only balance checkpoint tools (docs/reference/ai.md#balance-checkpoints):
 /// the read projects away import references, the writes need consent and
 /// the input version the read returned, and a stale version or another book

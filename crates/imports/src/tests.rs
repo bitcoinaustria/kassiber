@@ -26,11 +26,20 @@ fn fixture(rows: usize) -> Connection {
         INSERT INTO transactions VALUES('old','p','w'),('other','p','v');
         INSERT INTO import_batches(id,profile_id,wallet_id,source_format,source_filename,column_map_json,imported_at,rows_inserted,rows_updated,rows_skipped) VALUES('b','p','w','csv','source.csv','{\"date\": \"Datum\"}','2024-01-01',1,1,1),('c','p','v','json','other.json',NULL,'2024-02-01',1,0,0);
         INSERT INTO import_batch_transactions VALUES('c','other');").unwrap();
-    conn.execute_batch("BEGIN").unwrap();
+    conn.execute_batch(
+        "ALTER TABLE transactions ADD COLUMN raw_json TEXT;
+        ALTER TABLE transactions ADD COLUMN occurred_at TEXT;
+        ALTER TABLE transactions ADD COLUMN excluded INTEGER DEFAULT 0;
+        BEGIN",
+    )
+    .unwrap();
     for index in 0..rows {
         let id = format!("tx-{index}");
-        conn.execute("INSERT INTO transactions VALUES(?,'p','w')", [&id])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO transactions(id,profile_id,wallet_id) VALUES(?,'p','w')",
+            [&id],
+        )
+        .unwrap();
         conn.execute("INSERT INTO import_batch_transactions VALUES('b',?)", [&id])
             .unwrap();
         conn.execute("INSERT INTO transaction_tags VALUES(?,'reviewed')", [&id])
@@ -58,6 +67,46 @@ fn count(conn: &Connection, table: &str) -> i64 {
         r.get(0)
     })
     .unwrap()
+}
+
+#[test]
+fn suspect_rows_are_counted_once_in_the_run_and_rollback_plan() {
+    let conn = fixture(5);
+    conn.execute_batch(
+        r#"UPDATE transactions SET raw_json=CASE id
+        WHEN 'tx-0' THEN '{"\ufefffee":"private","\ufeffasset":"private"}'
+        WHEN 'tx-1' THEN '{"memo":"\ufefftext"}'
+        WHEN 'tx-2' THEN 'invalid json'
+        WHEN 'tx-3' THEN '{"nested":{"\ufefftxid":"private"}}'
+        ELSE '{"\ufeffdirection":"private"}' END;
+        UPDATE transactions SET excluded=1 WHERE id='tx-4'"#,
+    )
+    .unwrap();
+    let listed = list(&conn, "p", Some("w"), 50).unwrap();
+    let Value::List(batches) = &listed else {
+        panic!()
+    };
+    let warning = dict([("reason", s("csv_bom")), ("rows", Value::from(1))]);
+    assert_eq!(get(&batches[0], "import_review"), Some(&warning));
+    let plan = plan(&conn, "p", "b").unwrap();
+    assert_eq!(
+        get(get(&plan, "batch").unwrap(), "import_review"),
+        Some(&warning)
+    );
+    assert_eq!(get(&plan, "transactions_to_delete"), Some(&Value::from(5)));
+    assert_eq!(input_version(&conn, "p").unwrap(), 7);
+    conn.execute_batch(r#"UPDATE import_batches SET source_format='binance_supplemental_csv';
+        UPDATE transactions SET raw_json='{"divTime":"1576568069"}', occurred_at='1970-01-19T05:56:08Z' WHERE id='tx-1';"#).unwrap();
+    let Value::List(batches) = list(&conn, "p", Some("w"), 50).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        get(&batches[0], "import_review"),
+        Some(&dict([
+            ("reason", s("dividend_time")),
+            ("rows", Value::from(1))
+        ]))
+    );
 }
 
 #[test]

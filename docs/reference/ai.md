@@ -2321,7 +2321,10 @@ transaction ids, never the values; a file whose rows look like rows the book
 has under another id or amount is a blocker (`import_changed_rows`) the user
 answers in the desktop or CLI ([re-importing](imports.md#re-importing-a-newer-export)). Only file
 and exchange wallets, or a new `custom` wallet, are targets. Applied imports
-are ordinary import runs: `ui_imports_list`, `ui_imports_rollback_plan` and the
+are ordinary import runs. The list and rollback plan can flag
+[older imports](imports.md#checking-older-files) with an `import_review`
+reason and row count. The warning exposes no source keys or cell values.
+`ui_imports_list`, `ui_imports_rollback_plan` and the
 consented, plan-bound `ui_imports_rollback` undo them, except when a rollback
 would delete reviewed work, which stays in the desktop. No tool takes a path,
 and results never carry one. A restricted provider gets counts and the column

@@ -56,7 +56,7 @@ Use these without opening extra references when the request clearly matches:
 | Update an earlier export | Keep the full export and use the same reader and wallet. Confirm the account and any scope change. Leave genuine repeated payments intact. |
 | Inspect local exports chosen by the user | `kassiber --machine wallets inbox-preview --path <export-folder>` then `wallets inbox-plan` with the same paths. Review destinations and get explicit approval of the selected files before [confirming](../../docs/reference/smart-import.md#cli). |
 | Import an export from a platform Kassiber doesn't list | `kassiber --machine wallets analyze-file --file <export>` |
-| Undo an import that mapped columns wrongly | `kassiber imports list` then `imports rollback --batch <id> --confirm` |
+| Review an import that mapped columns wrongly | `kassiber imports list` then `imports rollback --batch <id>` to preview all deletions |
 | An import or file sync refused with `import_changed_rows` | Ask the user about the current differences before using `--changed-rows skip` (keep the book's rows) or `--changed-rows import` (separate transactions). For a file wallet, rerun the matching `wallets import-*` command with the same wallet, file and options if it supports the flag. `wallets sync` has no such flag. Leave it off for routine repeats. An API sync creates no file run to undo. See [re-importing](../../docs/reference/imports.md#re-importing-a-newer-export). |
 | How complete is each wallet's history | `kassiber --machine wallets list` (`completeness_class`, `scan_bounds`) |
 | Ask the in-product assistant with tools | `kassiber chat "<question>"` |

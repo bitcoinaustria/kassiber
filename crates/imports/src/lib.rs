@@ -164,7 +164,7 @@ impl Batch {
         })
     }
 
-    fn payload(&self, remaining: i64) -> Result<Value, AppError> {
+    fn payload(&self, conn: &Connection, profile: &str, remaining: i64) -> Result<Value, AppError> {
         let column_map = match self.column_map.as_deref().map(kassiber_pytext::loads) {
             Some(Ok(value)) => value,
             Some(Err(error))
@@ -174,7 +174,7 @@ impl Batch {
             }
             _ => Value::Null,
         };
-        Ok(dict([
+        let mut payload = dict([
             ("id", s(self.id.as_str())),
             (
                 "wallet_id",
@@ -196,7 +196,18 @@ impl Batch {
                 "rolled_back",
                 Value::Bool(self.inserted > 0 && remaining == 0),
             ),
-        ]))
+        ]);
+        if remaining > 0 {
+            if let Some(review) = kassiber_wallets::file_import::legacy::review(
+                conn,
+                profile,
+                &self.source_format,
+                &self.id,
+            )? {
+                kassiber_envelope::set(&mut payload, "import_review", review);
+            }
+        }
+        Ok(payload)
     }
 }
 
@@ -232,7 +243,7 @@ fn list(
         .map_err(database_error)?;
     let payloads = batches
         .into_iter()
-        .map(|(batch, remaining)| batch.payload(remaining))
+        .map(|(batch, remaining)| batch.payload(conn, profile, remaining))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Value::List(payloads))
 }
@@ -400,7 +411,7 @@ fn plan(conn: &Connection, profile: &str, reference: &str) -> Result<Value, AppE
     let row = batch(conn, profile, reference)?;
     with_staged(conn, &row.id, |staged| {
         Ok(dict([
-            ("batch", row.payload(staged)?),
+            ("batch", row.payload(conn, profile, staged)?),
             ("transactions_to_delete", Value::from(staged)),
             ("also_removed", collateral(conn, staged)?),
             ("journals_invalidated", Value::Bool(staged != 0)),

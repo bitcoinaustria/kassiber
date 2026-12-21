@@ -206,6 +206,30 @@ too-narrow range, or another degraded state, Kassiber records partial success,
 blocks report readiness for that source, and does not apply a full UTXO
 snapshot update until the range completes.
 
+## Text files and dates
+
+Wallet transaction CSV and JSON files accept UTF-8 with or without one
+leading byte order mark (BOM). The reader removes it before parsing quotes,
+column names or JSON. The original file and its recorded hash stay unchanged.
+Use unique column names. A repeated name, including differences only in case
+or surrounding or repeated whitespace, can hide a fee or change an asset.
+Kassiber refuses these tables before mapping rows. Empty spacer cells in a
+ledger sheet are ignored.
+
+The generic ledger also accepts UTF-16LE and UTF-16BE with a BOM. A malformed
+signed file is refused. The workbook evidence viewer can label an unsigned
+file as assumed Windows-1252. For booking, verify the encoding and save a
+UTF-8 copy first.
+
+Generic CSV, JSON and ledger dates accept ISO dates, RFC3339 timestamps and
+day.month.year (for example `31.12.2025`). A date alone keeps day precision
+for exchange transfer matching. A clock without an offset uses UTC.
+Use an explicit offset for local times, especially around daylight saving
+changes. Convert ambiguous slash dates and Unix times to ISO before import.
+Provider fields have their own units. Wasabi history uses seconds and
+Binance dividend `divTime` uses milliseconds. Both reject epoch conversions
+before 3 January 2009, including seconds supplied as Binance milliseconds.
+
 ## Generic transaction imports
 
 The [extension SDK](extensions.md#produce-a-crypto-draft) can prepare generic
@@ -1067,11 +1091,35 @@ Bitcoin.de statement rows and Coinbase API fallbacks) likewise stay per-wallet.
   refused (`conflict`) until their scopes match. An API sync compares the
   scope it read the rows for.
 
-Wasabi bundle and document OCR imports currently return before recording a run
-and therefore have no batch rollback token; the
-[Rust parity checkpoint](rust-shell.md#wasabi-core-and-cli-ingestion-r5-continuation)
-and [document checkpoint](rust-shell.md#reviewed-document-core-r5-partial)
-record these retained reference behaviors.
+Wasabi bundle files record runs. Inline Wasabi responses and document OCR
+imports have no batch rollback token.
+
+### Checking older files
+
+Open the connection's Imports panel or run `kassiber imports list --wallet W`.
+The list and rollback preview include `import_review` for suspect runs. Its
+`rows` count covers active transactions created by the run, once each.
+`csv_bom` means an older reader kept a BOM on a top-level source column.
+`dividend_time` means a Binance supplemental row with a dividend timestamp
+was booked before Bitcoin existed. The check is local. It cannot find
+discarded columns, missing raw evidence or runs that only enriched other rows.
+An alert alone does not establish that the booking is wrong.
+
+1. Compare the original first column with the stored direction, asset, fee
+   and transaction ID, or check the dividend date. If you already repeated the
+   import, compare both runs. Multiple movements can share an ID.
+2. Back up the book and preview the **whole** run with
+   `kassiber imports rollback --batch <id>`. Review the dependent data below.
+   The suspect count can be smaller than the number that would be deleted.
+3. If the run can safely be undone, confirm the rollback, correct the source
+   if needed and import once. Otherwise preserve the original evidence and
+   review the affected transactions individually before excluding or replacing
+   any. Recheck balances and journals.
+
+While candidates are active, another file import of that format into the
+same wallet stops with `conflict`, including file sync. This prevents a lost
+identifier, direction or asset from creating a second booking. Listing runs
+and previewing a rollback leave historical transactions unchanged.
 
 For importers that record a run:
 
@@ -1857,6 +1905,11 @@ Behavior:
 
 - `gethistory` rows become wallet transactions using Wasabi's signed net wallet
   effect, timestamp/block height, label, txid, and `islikelycoinjoin` evidence
+- Wasabi 2.8 `datetime` accepts a JSON integer in Unix seconds or ISO text.
+  For example, `1576568069` becomes `2019-12-17T07:34:29Z`. The time also
+  supplies `confirmed_at` for a positive block height, excluding the mempool
+  and unknown height markers. Fractional block heights are rejected in both
+  history and coin lists. Each pasted RPC response may start with a BOM.
 - JSON numeric amounts must be integer tokens in satoshis. Decimal or exponent
   tokens, including `1.0` and `1e0`, are refused rather than guessed to be BTC or sats. Legacy
   decimal strings explicitly retain BTC units, while integer strings are sats.

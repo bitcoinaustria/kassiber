@@ -1267,6 +1267,14 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             &[("file", &file)],
         ),
     )];
+    let batch = r
+        .plan
+        .as_ref()
+        .and_then(|p| p.get("batch"))
+        .unwrap_or(&r.batch);
+    if let Some(warning) = super::info::import_warning(batch, tk) {
+        items.push(warning);
+    }
     if let Some(also) = r
         .plan
         .as_ref()

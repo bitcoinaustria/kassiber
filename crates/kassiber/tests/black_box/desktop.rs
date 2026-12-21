@@ -9,6 +9,109 @@ use serde_json::{json, Value};
 
 use crate::support::{Sandbox, Transcript};
 
+#[test]
+fn legacy_csv_recovery_requires_review_and_explicit_rollback() {
+    let book = book();
+    book.sql(r#"UPDATE wallets SET config_json='{}' WHERE id='custom';
+        INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted,rows_updated,rows_skipped)
+        VALUES('legacy','w','p','custom','csv','source.csv','2025',1,0,0);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('legacy','e');
+        UPDATE transactions SET raw_json='{"\ufeffdirection":"outbound"}' WHERE id='e';"#);
+    let path = book.path("source.csv");
+    std::fs::write(
+        &path,
+        "\u{feff}direction,date,txid,amount\noutbound,2025-01-01,external-e,0.00000100001\n",
+    )
+    .unwrap();
+    let import = [
+        "wallets",
+        "import-csv",
+        "--wallet",
+        "custom",
+        "--file",
+        path.to_str().unwrap(),
+    ];
+    let stored =
+        || book.query_strings("SELECT direction FROM transactions WHERE wallet_id='custom'");
+    let blocked = book.machine(&import);
+    assert_ne!(blocked.code, 0);
+    assert!(blocked.text().contains("conflict"), "{}", blocked.text());
+    let plan = book.machine(&["imports", "rollback", "--batch", "legacy"]);
+    assert_eq!(plan.code, 0, "{}", plan.text());
+    assert!(plan.text().contains("csv_bom"), "{}", plan.text());
+    assert_eq!(stored(), ["inbound"]);
+    let undo = book.machine(&["imports", "rollback", "--batch", "legacy", "--confirm"]);
+    assert_eq!(undo.code, 0, "{}", undo.text());
+    assert!(stored().is_empty());
+    for _ in 0..2 {
+        let out = book.machine(&import);
+        assert_eq!(out.code, 0, "{}", out.text());
+        assert_eq!(stored(), ["outbound"]);
+    }
+}
+
+#[test]
+fn wasabi_file_sync_and_inline_history_share_one_transaction() {
+    let book = book();
+    book.sql(
+        "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at)
+          VALUES('treasury','w','p','treasury','Treasury','asset','2025')",
+    );
+    let path = book.path("history.json");
+    let txid = "ab".repeat(32);
+    let bundle = json!({"gethistory": {"result": [
+        {"tx": txid, "datetime": 1576568069, "height": 608500, "amount": 12345}
+    ]}});
+    std::fs::write(&path, format!("\u{feff}{bundle}")).unwrap();
+    for args in [
+        vec![
+            "wallets",
+            "create",
+            "--label",
+            "History",
+            "--kind",
+            "wasabi",
+            "--source-file",
+            path.to_str().unwrap(),
+            "--source-format",
+            "wasabi_bundle",
+        ],
+        vec![
+            "wallets",
+            "import-wasabi",
+            "--wallet",
+            "History",
+            "--file",
+            path.to_str().unwrap(),
+        ],
+        vec!["wallets", "sync", "--wallet", "History"],
+    ] {
+        let out = book.machine(&args);
+        assert_eq!(out.code, 0, "{}", out.text());
+    }
+    // A successful import ends the daemon session.
+    let mut daemon = crate::support::Live::start(&book);
+    daemon.write(
+        &json!({"request_id":"paste","kind":"ui.wallets.import_file","args":{
+            "wallet":"History","source_format":"wasabi_bundle","source_bundle":bundle
+        }}),
+    );
+    let response: Value = serde_json::from_str(&daemon.read()).unwrap();
+    daemon.finish();
+    assert_eq!(response["data"]["unchanged"], 1);
+    assert_eq!(
+        response["data"]["source"], "inline:wasabi_bundle",
+        "{response}"
+    );
+    assert_eq!(
+        book.query_strings(
+            "SELECT t.occurred_at || '/' || t.confirmed_at || '/' || t.amount
+        FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.label='History'"
+        ),
+        ["2019-12-17T07:34:29Z/2019-12-17T07:34:29Z/12345000"]
+    );
+}
+
 pub const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");
 pub const ACTIVITY: &str = include_str!("sql/activity.sql");
 pub const DECADE: &str = include_str!("sql/decade.sql");
