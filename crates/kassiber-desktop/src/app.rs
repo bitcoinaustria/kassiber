@@ -1706,7 +1706,7 @@ impl App {
             (None, None, None)
         };
         *self.wallets = Default::default();
-        self.review = Default::default();
+        *self.review = Default::default();
         *self.custody = Default::default();
         // Registries outside the app state go with it: plans still running and revealed wallet
         // material waiting for the clipboard.
