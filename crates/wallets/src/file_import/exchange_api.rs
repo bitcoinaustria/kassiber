@@ -73,6 +73,8 @@ impl Route {
 
     /// An owner keeping a grant for cancellation also takes this handle
     /// before the first read. Inline reads need no duplicate socket.
+    /// Revoke the grant's consent before cancelling the socket. Only the
+    /// consent check also stops later requests and publication of results.
     pub fn cancellation(&self, progress: ExchangeProgress) -> kassiber_net::Cancel {
         self.control
             .get_or_init(|| (kassiber_net::Cancel::new(), progress))

@@ -810,6 +810,16 @@ opens it and reads the repaired flag as this build does, but would import
 these exports with the old reading again, like every correction since its
 release.
 
+## Ledger Live movements in multiple accounts
+
+When a Ledger Live import first stores two movements in one wallet with the
+same operation ID, direction, asset, amount and fee, the import records the
+`ledger-account-legs-v1` audit in the same transaction. Older Rust builds
+refuse to open that database because their re-import lookup could update
+the other account's fingerprint. Use the current build for these databases.
+The audit persists after a batch rollback. A single movement or its replay
+does not add it. The marker changes no amounts or journal semantics.
+
 ## Remembered re-import answers
 
 A `--changed-rows skip` answer ([re-importing a newer export](imports.md#re-importing-a-newer-export))

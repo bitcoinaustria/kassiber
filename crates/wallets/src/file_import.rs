@@ -3752,6 +3752,10 @@ fn apply_records(
                 add.execute(params![batch, id, position])
                     .map_err(database_error)?;
             }
+            if request.format == Format::LedgerLive {
+                kassiber_store::semantics::mark_ledger_account_legs(conn, &batch)
+                    .map_err(database_error)?;
+            }
             result.push(("import_batch_id", s(batch.as_str())));
             Some(batch)
         } else {
@@ -3760,7 +3764,7 @@ fn apply_records(
     } else {
         None
     };
-    // A `skip` answer stands while the run that recorded it is in the book.
+    // Only runs with rollback members bind answers to a batch.
     for (owner, items) in &answered {
         changed::remember(conn, owner, items, batch.as_deref())?;
     }
