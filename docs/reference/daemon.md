@@ -499,11 +499,15 @@ figures unavailable. The comparison can still use the local observations.
 Pass `next_offset` as `offset` until it is null. The CLI uses `--limit` and `--offset`.
 Compare the opaque `snapshot` on every page, including the first annual
 drilldown. It binds the active workspace and profile, `input_version`,
-`wallet_search.graph_revision`, journal freshness and the last publication
-(processed input version and exact timestamp). Republishing the same inputs
-can change routes and booked amounts. If the snapshot changes, discard the
+`wallet_search.graph_revision`, journal freshness, the last publication
+(processed input version and exact timestamp) and the benchmark quotes used
+across the full result. A corrected quote in a foreign currency can change
+a comparison even when the journal stays current. Republishing the same
+inputs can change routes and booked amounts. If the snapshot changes, discard the
 page, restart at offset zero without a group, and reselect the annual group
-from the new summary. The snapshot is a result field only.
+from the new summary. An unavailable annual index returns a validation
+error with `details.unknown_annual_group` set to true. Restart from the
+summary in that case too. The snapshot is a result field only.
 
 The desktop requests `group_routes: true` with `economics: true` for its
 Matches list. The default, CLI and assistant views still page individual

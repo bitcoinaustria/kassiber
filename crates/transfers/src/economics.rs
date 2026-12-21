@@ -373,9 +373,10 @@ fn read(
         (0..events.len()).collect()
     };
     if let Some(i) = index {
-        let group = annual
-            .get(i)
-            .ok_or_else(|| AppError::new("validation", "Unknown annual group"))?;
+        let group = annual.get(i).ok_or_else(|| {
+            AppError::new("validation", "Unknown annual group")
+                .with_details(super::dict([("unknown_annual_group", Value::Bool(true))]))
+        })?;
         selected.retain(|&i| {
             let e = &events[i];
             ["provider", "kind", "asset", "currency"]
@@ -403,7 +404,19 @@ fn read(
         processed,
         processed_version
     ]);
-    let snapshot = sha256::Hash::hash(binding.to_string().as_bytes()).to_string();
+    // A foreign quote can change without invalidating this book's journals.
+    // Use all events, including both swap legs, regardless of the requested page or group.
+    let mut digest = sha256::Hash::engine();
+    serde_json::to_writer(&mut digest, &binding).expect("JSON snapshot binding");
+    for event in &events {
+        let body = &event.body;
+        let quotes = (&body["benchmark"], &body["in_benchmark"]);
+        if !quotes.0.is_null() || !quotes.1.is_null() {
+            serde_json::to_writer(&mut digest, &(&body["id"], quotes))
+                .expect("JSON benchmark binding");
+        }
+    }
+    let snapshot = sha256::Hash::from_engine(digest).to_string();
     codec::from_json(&json!({"input_version":version,"snapshot":snapshot,"currency":currency,"journal_current":fresh,
         "events":page,"routes":routes,"wallet_search":coverage,"annual":annual,"total":total,"skipped":skipped,"next_offset":(next<total).then_some(next)}))
         .map_err(|_|AppError::new("internal_error","Invalid economic projection"))

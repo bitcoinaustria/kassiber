@@ -1064,8 +1064,9 @@ comparison. Trades without comparable rates are excluded
 from the average.
 Only current, unambiguous journal entries supply booked basis or gain.
 Missing prices or stale journals leave the remaining observations visible.
-If the book, local graph or journal publication changes between pages,
-Matches reloads the first page and clears the annual selection.
+If the book, local graph, journal publication or a benchmark quote used in
+the comparison changes between pages, Matches reloads the first page and
+clears the annual selection.
 
 Expand a row to follow the amounts from left to right, or from top to bottom
 in a narrow window. Select a station backed by a transaction to open it.

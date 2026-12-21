@@ -2627,12 +2627,12 @@
      "offset": {
       "type": "integer",
       "minimum": 0,
-      "description": "Only with economics=true. Continue with next_offset. Restart if input_version or wallet_search.graph_revision changes."
+      "description": "Only with economics=true. Continue with next_offset. Compare snapshot on every page. If it changes, discard the page and restart at offset zero without annual_index."
      },
      "annual_index": {
       "type": "integer",
       "minimum": 0,
-      "description": "Only with economics=true. Filter events by the zero-based index of a returned annual group. Keep this index while paging and verify the group still matches. All annual summaries remain visible."
+      "description": "Only with economics=true. Use the zero-based index of a returned annual group. Check snapshot against the summary even on the first drilldown page. Keep the index while paging. If snapshot changes or the group disappears, restart without annual_index at offset zero and reselect from the new summary."
      }
     }
    },

@@ -172,6 +172,82 @@ fn liquid_swap_legs_share_bitcoin_quotes_but_stablecoins_require_their_own() {
 }
 
 #[test]
+fn snapshot_tracks_used_foreign_quotes_across_pages_even_at_the_same_fetch_time() {
+    let (_d, b) = book();
+    let c = b.connection();
+    pair(c, json!({}));
+    c.execute_batch(
+        "UPDATE transactions SET fiat_currency='USD' WHERE id='buy';
+         INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at)
+         VALUES ('BTC-USD','2025-02-01T10:00:00Z',120000,'120000','manual','2025-02-01')",
+    )
+    .unwrap();
+    let first = read(c, json!({"limit":1}));
+    assert_eq!(first["events"][0]["transaction_id"], "send");
+    let next = || read(c, json!({"offset":1,"limit":1}));
+    let second = next();
+    assert_eq!(second["snapshot"], first["snapshot"]);
+    assert_eq!(second["events"][0]["benchmark"]["rate"], "120000");
+
+    c.execute_batch("UPDATE rates_cache SET rate=1,rate_exact='1' WHERE pair='BTC-EUR'")
+        .unwrap();
+    assert_eq!(next()["snapshot"], first["snapshot"]);
+    c.execute_batch("UPDATE rates_cache SET rate=123456,rate_exact='123456' WHERE pair='BTC-USD'")
+        .unwrap();
+    let revised = next();
+    assert_eq!(revised["events"][0]["benchmark"]["rate"], "123456");
+    assert_eq!(revised["input_version"], first["input_version"]);
+    assert_ne!(revised["snapshot"], first["snapshot"]);
+    for args in [
+        json!({"limit":1}),
+        json!({"annual_index":0}),
+        json!({"group_routes":true}),
+    ] {
+        assert_eq!(read(c, args)["snapshot"], revised["snapshot"]);
+    }
+    c.execute_batch("DELETE FROM rates_cache WHERE pair='BTC-USD'")
+        .unwrap();
+    let missing = next();
+    assert!(missing["events"][0]["benchmark"].is_null());
+    assert_ne!(missing["snapshot"], revised["snapshot"]);
+}
+
+#[test]
+fn an_incoming_swap_quote_changes_the_snapshot_even_outside_the_annual_group() {
+    let (_d, b) = book();
+    let c = b.connection();
+    c.execute_batch("UPDATE transactions SET asset='USDT' WHERE id='recv'")
+        .unwrap();
+    pair(c, json!({}));
+    let before = read(c, json!({}));
+    assert!(before["events"][0]["in_benchmark"].is_null());
+    c.execute_batch(
+        "INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at)
+         VALUES ('USDT-EUR','2025-02-01T10:00:00Z',1,'0.8','manual','2025-02-01')",
+    )
+    .unwrap();
+    let after = read(c, json!({}));
+    assert_eq!(after["events"][0]["in_benchmark"]["rate"], "0.8");
+    assert_ne!(before["snapshot"], after["snapshot"]);
+    assert_eq!(
+        read(c, json!({"annual_index":0}))["snapshot"],
+        after["snapshot"]
+    );
+}
+
+#[test]
+fn unavailable_annual_group_is_distinguishable_from_other_validation_errors() {
+    let (_d, b) = book();
+    let args = from_json(&json!({"annual_index":1})).unwrap();
+    let error = execute(b.connection(), &SCOPE, "transfers.economics", &args).unwrap_err();
+    assert_eq!(error.code, "validation");
+    assert_eq!(
+        to_json(&error.details.unwrap())["unknown_annual_group"],
+        true
+    );
+}
+
+#[test]
 fn publication_binds_offsets_and_annual_rows_even_with_identical_inputs_and_graph() {
     let (_d, b) = book();
     let c = b.connection();

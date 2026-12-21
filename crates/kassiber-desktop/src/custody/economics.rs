@@ -108,6 +108,14 @@ pub(super) fn on_reply(a: &mut App, _: &str, r: &Reply) {
     }
     let p = &mut a.custody.economics;
     p.pending = None;
+    if p.group.is_some()
+        && r.error.is_some()
+        && r.error_detail["details"]["unknown_annual_group"] == true
+    {
+        // The group disappeared between the summary and the drilldown.
+        *p = State::default();
+        return;
+    }
     if r.error.is_some() || !r.data["events"].is_array() {
         p.failed = true;
         return;
@@ -1127,6 +1135,41 @@ mod tests {
         assert!(a.custody.economics.data.is_none());
         assert!(a.custody.economics.group.is_none());
     }
+    #[test]
+    fn only_a_vanished_annual_group_restarts_after_a_failed_drilldown() {
+        for missing in [true, false] {
+            let mut a = book();
+            assert!(poll(&mut a));
+            respond(&mut a, json!({"annual":[{"count":1}],"events":[]}));
+            move_to(&mut a, 0, Some(0));
+            assert!(poll(&mut a));
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (_, k, _))| k == "ui.transfers.list")
+                .unwrap()
+                .0
+                .clone();
+            drop_answers(&mut a);
+            crate::app::tests::answer_error(
+                &mut a,
+                &id,
+                json!({
+                    "code":"validation","message":"Unavailable","details":{"unknown_annual_group":missing}
+                }),
+            );
+            a.pump();
+            assert_eq!(poll(&mut a), missing);
+            if missing {
+                let args = &a.sent.last().unwrap().1;
+                assert_eq!(args["offset"], 0);
+                assert!(args.get("annual_index").is_none());
+            } else {
+                assert!(a.custody.economics.failed);
+            }
+        }
+    }
+
     #[test]
     fn publication_restarts_list_and_annual_navigation_before_showing_mixed_rows() {
         for (offset, group) in [(25, None), (0, Some(0)), (25, Some(0))] {
