@@ -13,6 +13,16 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::ic;
 
+/// A lock replaces the bottom right corner of an encrypted folder.
+pub(crate) fn folder(encrypted: bool) -> &'static rune::Icon {
+    static LOCKED: rune::Icon = rune::Icon {
+        name: "kassiber-folder-lock",
+        view: 24.,
+        body: r##"<path d="M9 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l3 3h9a2 2 0 0 1 2 2v1M15 15v-2a2.5 2.5 0 0 1 5 0v2M14 15h7a1 1 0 0 1 1 1v5H13v-5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"##,
+    };
+    if encrypted { &LOCKED } else { &I::FOLDER }
+}
+
 #[derive(Clone, Debug)]
 pub struct BookRow {
     pub workspace_id: String,
@@ -346,8 +356,13 @@ fn popover(app: &App, tk: &Tk) -> El {
         for p in projects {
             let Some(id) = p["id"].as_str() else { continue };
             let name = p["name"].as_str().unwrap_or(id);
-            let mut item =
-                super::menu_row_spaced(tk, format!("sh-project-{id}"), &I::DATABASE, name, None);
+            let mut item = super::menu_row_spaced(
+                tk,
+                format!("sh-project-{id}"),
+                folder(p["encrypted"] == true),
+                name,
+                None,
+            );
             if crate::onboarding::current_project(p, app.daemon.data_root()) {
                 item = item
                     .role("group")

@@ -1,8 +1,5 @@
 //! Managed database sets and the books in the open set. Workspaces group books inside it.
 
-#[cfg(feature = "tooling")]
-pub(crate) mod preview;
-
 use rune::{El, col, el, row, text};
 use rune_kit::{Placement, TextInput};
 use serde_json::json;
@@ -158,26 +155,12 @@ pub fn skeleton(app: &App, tk: &Tk, metrics: usize, title_w: f32) -> El {
         )
 }
 
-pub fn view(app: &App, _cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let Some(raw) = app.read("ui.profiles.snapshot") else {
         return skeleton(app, tk, 3, tk.r(7.0));
     };
     let p = model::parse(raw);
     let b = &app.reports.books;
-    let mut actions = row().gap(tk.r(0.75)).center_y();
-    if p.profile_count() > model::BOOK_FILTER_THRESHOLD {
-        let input = TextInput::new(&b.query)
-            .placeholder(t("onboarding:books.filter.placeholder"))
-            .label(t("onboarding:books.filter.placeholder"))
-            .leading_icon(&I::SEARCH)
-            .height(tk.r(2.0))
-            .text_style(tk.tsm(400.0))
-            .on_edit(|a: &mut App| &mut a.reports.books.query)
-            .build(&form_kit(tk))
-            .key("books-filter")
-            .w(tk.r(14.0));
-        actions = actions.child(crate::txdetail::widgets::field(tk, input));
-    }
     let mut out = page(tk);
     if let Some(e) = &b.switch_error {
         out = out.child(
@@ -198,7 +181,6 @@ pub fn view(app: &App, _cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El 
                 ),
         );
     }
-    let visible = model::filter_workspaces(&p.workspaces, &b.query.text);
     let managed = !app.onboarding.seed_explicit && app.demo.active.is_none();
     let projects = app
         .read("ui.projects.list")
@@ -214,201 +196,205 @@ pub fn view(app: &App, _cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El 
         .and_then(|p| p["name"].as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| t("onboarding:books.sets.local"));
-    #[cfg(feature = "tooling")]
-    if let Some(layout) = app.book_preview {
-        let catalog = preview::Catalog {
-            current: &name,
-            managed,
-            others: projects
-                .iter()
-                .filter(|v| !selected(v))
-                .filter_map(|v| {
-                    Some(preview::Set {
-                        id: v["id"].as_str()?,
-                        name: v["name"].as_str()?,
-                        encrypted: v["encrypted"] == true,
-                    })
-                })
-                .collect(),
-        };
-        let page = preview::Page {
-            app,
-            tk,
-            layout,
-            catalog,
-            width: crate::shell::content_width(app, _cx, tk),
-            profiles: &p,
-        };
-        let content = page.render(&visible, actions, layer);
-        dialogs::mount(app, tk, &p, layer);
-        return out.child(content);
-    }
-    let compact = app.shell.window_w > 0. && app.shell.window_w < 960.;
-    let mut rail = col().gap(tk.r(0.25)).child(
-        text(t("onboarding:books.sets.title"))
-            .font(tk.txs(600.))
-            .color(tk.muted_fg)
-            .role("heading"),
-    );
-    rail = rail.child(set_row(tk, &name, None, app.encrypted));
-    for project in projects.iter().filter(|p| !selected(p)) {
-        if let (Some(id), Some(label)) = (project["id"].as_str(), project["name"].as_str()) {
-            rail = rail.child(set_row(tk, label, Some(id), project["encrypted"] == true));
+    let needle = b.query.text.trim().to_lowercase();
+    let mut content = col()
+        .w_full()
+        .max_w(tk.r(54.))
+        .gap(tk.r(1.))
+        .pt(tk.r(0.625));
+    let mut top = row().w_full().center_y().gap(tk.r(0.75));
+    if p.profile_count() + projects.len().saturating_sub(1) >= 5 || !b.query.text.is_empty() {
+        let label = t("onboarding:books.filter.placeholder");
+        let mut field = TextInput::new(&b.query)
+            .placeholder(label.clone())
+            .label(label)
+            .leading_icon(&I::SEARCH)
+            .height(tk.r(2.125))
+            .text_style(tk.tsm(400.));
+        if !b.query.text.is_empty() {
+            field = field.clear_button();
         }
+        let input = field
+            .on_edit(|a: &mut App| &mut a.reports.books.query)
+            .build(&form_kit(tk))
+            .key("books-filter")
+            .w_full();
+        top = top.child(col().grow(1.).min_w(0.).child(
+            crate::txdetail::widgets::field(tk, input).help(t("onboarding:books.searchScope")),
+        ));
+    } else {
+        top = top.child(
+            text(t("onboarding:books.sets.title"))
+                .font(tk.txl(600.))
+                .color(tk.fg)
+                .grow(1.)
+                .role("heading"),
+        );
     }
     if managed {
-        rail = rail.child(el().h(tk.r(0.25))).child(
+        top = top.child(
             button(
                 tk,
                 "books-new-set",
                 Variant::Outline,
                 Size::Sm,
-                Some(&I::PLUS),
+                Some(&I::FOLDER_PLUS),
                 &t("onboarding:books.newBookSet"),
                 true,
             )
-            .w_full()
+            .help(t("onboarding:books.sets.hint"))
             .on_press(crate::onboarding::begin_new_set),
         );
     }
-    rail = rail.child(el().h(tk.r(0.125))).child(
-        text(t(if managed {
-            "onboarding:books.sets.hint"
-        } else {
-            "onboarding:books.sets.fixed"
-        }))
-        .font(tk.txs(400.))
-        .color(tk.muted_fg)
+    content = content.child(top);
+    let query = if name.to_lowercase().contains(&needle) {
+        ""
+    } else {
+        &needle
+    };
+    let mut groups = col()
         .w_full()
-        .wrap(),
-    );
-    let encrypted = app.encrypted;
-    let head = col()
-        .grow(1.)
-        .min_w(0.)
-        .gap(tk.r(0.25))
-        .child(
-            text(name)
-                .font(tk.tlg(600.))
-                .color(tk.fg)
-                .truncate()
-                .role("heading"),
-        )
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(tk.r(0.375))
-                .child(ic(
-                    if encrypted {
-                        &I::LOCK_KEYHOLE
-                    } else {
-                        &I::LOCK_OPEN
-                    },
-                    tk.r(0.875),
-                    tk.muted_fg,
-                ))
-                .child(
-                    text(t(if encrypted {
-                        "onboarding:books.sets.encrypted"
-                    } else {
-                        "onboarding:books.sets.plain"
-                    }))
-                    .font(tk.txs(400.))
-                    .color(tk.muted_fg)
-                    .grow(1.)
-                    .min_w(0.)
-                    .wrap(),
-                ),
-        );
-    let mut sections = col().gap(tk.r(0.875)).child(
-        row()
-            .w_full()
-            .gap(tk.r(0.5))
-            .center_y()
-            .child(head)
-            .child(actions),
-    );
-    for w in &visible {
-        sections = sections.child(workspace_section(
+        .pl(tk.r(0.875))
+        .gap(tk.r(0.75))
+        .border_sides([0., 0., 0., 2.], tk.chart_btc.alpha(0.4));
+    let mut matched = query.is_empty();
+    for w in &p.workspaces {
+        let books = model::matching_books(w, query);
+        if books.is_empty() && !query.is_empty() && !w.name.to_lowercase().contains(query) {
+            continue;
+        }
+        matched = true;
+        groups = groups.child(workspace_section(
             app,
             tk,
             &p.active_profile,
             w,
             layer,
             p.workspaces.len() > 1,
+            &books,
         ));
     }
-    if visible.is_empty() {
-        sections = sections.child(
-            row().w_full().py(tk.r(1.5)).justify_center().child(
-                text(t("onboarding:books.filter.noMatches"))
-                    .font(tk.tsm(400.0))
-                    .color(tk.muted_fg),
-            ),
+    if matched {
+        let hint = t(if app.encrypted {
+            "onboarding:books.sets.encrypted"
+        } else {
+            "onboarding:books.sets.plain"
+        });
+        let header = row()
+            .w_full()
+            .gap(tk.r(0.75))
+            .center_y()
+            .child(
+                row()
+                    .size(tk.r(2.5), tk.r(2.5))
+                    .center()
+                    .radius(tk.r(0.625))
+                    .fill(tk.chart_btc.alpha(0.12))
+                    .help(hint.clone())
+                    .role("img")
+                    .label(hint)
+                    .child(ic(
+                        if app.encrypted {
+                            crate::shell::books::folder(true)
+                        } else {
+                            &I::FOLDER_OPEN
+                        },
+                        tk.r(1.5),
+                        if tk.dark { tk.chart_btc } else { tk.warn.text },
+                    )),
+            )
+            .child(
+                text(name)
+                    .font(tk.tlg(600.))
+                    .color(tk.fg)
+                    .role("heading")
+                    .truncate()
+                    .shrink(),
+            );
+        content = content.child(
+            surface(tk)
+                .w_full()
+                .padding(tk.r(1.))
+                .gap(tk.r(0.625))
+                .child(header)
+                .child(groups),
         );
     }
-    out = if compact {
-        out.child(rail.w_full()).child(sections.w_full())
-    } else {
-        out.child(
+    let mut rest = col().w_full();
+    let mut others = false;
+    for project in projects.iter().filter(|p| !selected(p)) {
+        let (Some(id), Some(label), Some(encrypted)) = (
+            project["id"].as_str(),
+            project["name"].as_str(),
+            project["encrypted"].as_bool(),
+        ) else {
+            continue;
+        };
+        if !label.to_lowercase().contains(&needle) {
+            continue;
+        }
+        others = true;
+        let id = id.to_owned();
+        let state = t(if encrypted {
+            "onboarding:import.encrypted"
+        } else {
+            "onboarding:import.plaintext"
+        });
+        rest = rest.child(
             row()
                 .w_full()
-                .gap(tk.r(2.))
-                .child(rail.w(tk.r(13.5)))
-                .child(sections.grow(1.).min_w(0.)),
-        )
-    };
-    dialogs::mount(app, tk, &p, layer);
-    out
-}
-
-/// Only public catalog aliases belong here. Load profiles after the user opens a set.
-fn set_row(tk: &Tk, name: &str, target: Option<&str>, encrypted: bool) -> El {
-    let mut line = row()
-        .w_full()
-        .center_y()
-        .gap(tk.r(0.625))
-        .radius(tk.r(0.375))
-        .px(tk.r(0.625))
-        .py(tk.r(0.625))
-        .label(name.to_owned())
-        .child(ic(
-            &I::DATABASE,
-            tk.r(1.),
-            if target.is_none() {
-                if tk.dark { tk.chart_btc } else { tk.fg }
-            } else {
-                tk.muted_fg
-            },
-        ))
-        .child(
-            text(name.to_owned())
-                .font(tk.tsm(500.))
-                .color(tk.fg)
-                .truncate()
-                .grow(1.)
-                .min_w(0.),
+                .center_y()
+                .gap(tk.r(0.75))
+                .px(tk.r(1.))
+                .py(tk.r(1.))
+                .border_sides([0., 0., 1., 0.], tk.border)
+                .key(format!("books-project-{id}"))
+                .role("button")
+                .label(format!("{label} · {state}"))
+                .help(state)
+                .focusable(true)
+                .hover(tk.row_hover)
+                .focus_highlight(tk.accent)
+                .on_press(move |a: &mut App| crate::shell::books::select_project(a, &id))
+                .child(ic(
+                    crate::shell::books::folder(encrypted),
+                    tk.r(1.25),
+                    tk.muted_fg,
+                ))
+                .child(
+                    text(label.to_owned())
+                        .font(tk.tsm(500.))
+                        .color(tk.fg)
+                        .grow(1.)
+                        .min_w(0.)
+                        .truncate(),
+                )
+                .child(ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.muted_fg)),
         );
-    if let Some(id) = target {
-        let id = id.to_owned();
-        line = line
-            .key(format!("books-project-{id}"))
-            .role("button")
-            .focusable(true)
-            .hover(tk.muted.alpha(0.6))
-            .on_press(move |a: &mut App| crate::shell::books::select_project(a, &id));
-        if encrypted {
-            line = line.child(ic(&I::LOCK, tk.r(0.875), tk.muted_fg));
-        }
-        line
-    } else {
-        line.role("group").fill(tk.muted.alpha(0.65)).child(
-            el().size(tk.r(0.4375), tk.r(0.4375))
-                .radius(tk.r(0.25))
-                .fill(tk.chart_btc),
-        )
     }
+    if others {
+        content = content.child(rest);
+    }
+    if !matched && !others {
+        content = content.child(
+            text(t("onboarding:books.filter.noMatches"))
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .wrap()
+                .w_full(),
+        );
+    }
+    if !managed {
+        content = content.child(
+            text(t("onboarding:books.sets.fixed"))
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .wrap()
+                .w_full(),
+        );
+    }
+    dialogs::mount(app, tk, &p, layer);
+    out.items_center().child(content)
 }
 
 fn set_meta(w: &Workspace) -> String {
@@ -457,7 +443,7 @@ fn workspace_heading(
             };
         },
     );
-    if app.reports.books.popup.as_deref() == Some(&format!("ws:{}", w.id)) {
+    if ws_open {
         let bw = w.clone();
         let mut items = vec![(
             kit::menu_item(
@@ -508,8 +494,8 @@ fn workspace_heading(
         );
     }
     let id = w.id.clone();
-    let group = w.clone();
     row()
+        .hover_group()
         .w_full()
         .center_y()
         .gap(tk.r(0.5))
@@ -545,19 +531,7 @@ fn workspace_heading(
                 )
                 .child(ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.muted_fg)),
         )
-        .child(
-            button(
-                tk,
-                format!("books-new-in-{}", w.id),
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::PLUS),
-                &t("onboarding:books.sets.add"),
-                true,
-            )
-            .on_press(move |s: &mut App| dialogs::request_create_profile(s, &group, None)),
-        )
-        .child(more)
+        .child(context_action(more, ws_open))
 }
 
 fn workspace_section(
@@ -567,6 +541,7 @@ fn workspace_section(
     w: &Workspace,
     layer: &mut Vec<El>,
     grouped: bool,
+    books: &[&Profile],
 ) -> El {
     let header = workspace_heading(app, tk, active, w, layer, grouped);
     let mut card = col()
@@ -589,8 +564,8 @@ fn workspace_section(
             .w_full()
             .role("list")
             .label(tr("onboarding:books.table.label", &[("name", &w.name)]));
-        let n = w.profiles.len();
-        for (i, p) in w.profiles.iter().enumerate() {
+        let n = books.len();
+        for (i, p) in books.iter().enumerate() {
             list = list.child(book_row(
                 app,
                 tk,
@@ -605,7 +580,32 @@ fn workspace_section(
         }
         card = card.child(list);
     }
-    card
+    let group = w.clone();
+    card.child(
+        row().w_full().pt(tk.r(0.375)).child(
+            button(
+                tk,
+                format!("books-new-in-{}", w.id),
+                Variant::Ghost,
+                Size::Sm,
+                Some(&I::PLUS),
+                &t("onboarding:books.sets.add"),
+                true,
+            )
+            .on_press(move |s: &mut App| dialogs::request_create_profile(s, &group, None)),
+        ),
+    )
+}
+
+/// Reserve space so a row doesn't shift when the pointer or keyboard focus enters it.
+/// Keep the trigger visible while focus is in the popup.
+fn context_action(trigger: El, open: bool) -> El {
+    let slot = row().child(trigger);
+    if open {
+        slot
+    } else {
+        slot.group_opacity(0., 1.)
+    }
 }
 
 /// What a book needs, in a few words: only when there is something to do (signal, not
@@ -729,6 +729,7 @@ fn book_row(
         );
     let mut r = row()
         .key(format!("books-row-{}", p.id))
+        .hover_group()
         .w_full()
         .px(tk.r(0.625))
         .py(tk.r(0.75))
@@ -759,14 +760,8 @@ fn book_row(
             .focusable(!locked)
             .disabled(locked)
             .hover(tk.muted.alpha(0.4))
-            .on_press(move |a: &mut App| open_book(a, &id))
-            .child(
-                text(t("onboarding:books.row.open"))
-                    .font(tk.txs(500.0))
-                    .color(tk.muted_fg)
-                    .a11y_hidden(),
-            )
-            .child(ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden());
+            .focus_highlight(tk.accent)
+            .on_press(move |a: &mut App| open_book(a, &id));
     }
     r.child(row_menu(app, tk, layer, p, w))
 }
@@ -804,7 +799,7 @@ fn row_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Profile, w: &Workspace)
         let (ws1, p1, ws2, p2) = (w.clone(), p.clone(), w.clone(), p.clone());
         let settings_label = t("onboarding:books.row.settings");
         let copy_label = t("onboarding:books.row.copy");
-        let items = vec![
+        let mut items = vec![
             (
                 kit::menu_item(
                     tk,
@@ -828,14 +823,29 @@ fn row_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Profile, w: &Workspace)
                 copy_label,
             ),
         ];
+        if !app.onboarding.seed_explicit
+            && app.demo.active.is_none()
+            && let Some(data) = app.read("ui.profiles.snapshot")
+            && data["activeProfileId"] == p.id
+            && model::parse(data).profile_count() > 1
+        {
+            let label = t("onboarding:books.move.action");
+            let id = p.id.clone();
+            items.push((
+                kit::menu_item(tk, "books-row-move", &I::FOLDER_PLUS, &label)
+                    .on_press(move |a: &mut App| super::separate::request(a, &id)),
+                "books-row-move".to_owned(),
+                label,
+            ));
+        }
         kit::dropdown(
             tk,
             layer,
             &menu_key,
-            tk.r(15.0),
+            tk.r(17.0),
             Placement::BottomEnd,
             items,
         );
     }
-    more
+    context_action(more, is_open)
 }

@@ -90,6 +90,7 @@ pub fn close(app: &mut App) {
         return;
     }
     b.dialog = None;
+    b.separate = Default::default();
     b.popup = None;
     b.error = None;
     b.name = TextEdit::new("");
@@ -148,6 +149,7 @@ pub fn submit(app: &mut App) {
         return;
     };
     match d {
+        Dialog::Separate => {}
         Dialog::CreateProfile {
             ws,
             source,
@@ -467,6 +469,7 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
     let busy = b.submitting;
     let mut inner: Vec<El> = Vec::new();
     let (key, title, desc, body) = match d {
+        Dialog::Separate => return super::separate::mount(app, tk, layer),
         Dialog::CreateProfile {
             ws,
             source,

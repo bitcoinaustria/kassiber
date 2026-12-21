@@ -368,8 +368,6 @@ pub struct App {
     pub wallets: Box<crate::wallets::Ui>,
     pub review: crate::review::Ui,
     pub reports: Box<crate::reports::Ui>,
-    #[cfg(feature = "tooling")]
-    pub book_preview: Option<crate::reports::books::list::preview::Layout>,
     pub assistant: Box<crate::assistant::Ui>,
     pub custody: Box<crate::custody::Ui>,
     pub provenance: Box<crate::provenance::Ui>,
@@ -687,8 +685,6 @@ impl App {
             wallets: Default::default(),
             review: Default::default(),
             reports: Default::default(),
-            #[cfg(feature = "tooling")]
-            book_preview: crate::reports::books::list::preview::Layout::requested(),
             assistant: Default::default(),
             custody: Default::default(),
             provenance: Default::default(),
@@ -1463,8 +1459,10 @@ impl App {
         // `mutationAdvancesDaemonSession`: another book is open, whoever switched (the title
         // bar's switcher, the Books page, a book set's overview). Welcome's own switch enters
         // the app afresh already.
-        if reply.kind == "ui.profiles.switch"
-            && reply.error.is_none()
+        if matches!(
+            reply.kind.as_str(),
+            "ui.profiles.switch" | "ui.profiles.separate"
+        ) && reply.error.is_none()
             && tag != "onboarding.import_switch"
         {
             self.begin_book_session();
@@ -1517,10 +1515,7 @@ impl App {
         self.session += 1;
         self.locked = true;
         self.lock = Default::default();
-        #[cfg(feature = "tooling")]
-        if self.book_preview.is_some() {
-            self.lock.sets = crate::shell::overlays::sets::catalog(self);
-        }
+        self.lock.sets = crate::shell::overlays::sets::catalog(self);
         if let Some(id) = self.onboarding.identity.as_mut() {
             let alias = id.project_alias.take();
             *id = id.launch_book().resume();

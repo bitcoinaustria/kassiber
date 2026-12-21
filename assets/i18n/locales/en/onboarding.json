@@ -32,8 +32,8 @@
       "actions": "More actions for {{name}}"
     },
     "filter": {
-      "placeholder": "Filter books",
-      "noMatches": "No books match."
+      "placeholder": "Search books and sets",
+      "noMatches": "No matches. Open another set to search its books."
     },
     "profileCard": {
       "settings": "Book settings for {{name}}",
@@ -358,6 +358,7 @@
       }
     },
     "sets": {
+      "choose": "Switch book set",
       "add": "Add book",
       "title": "Book sets",
       "local": "Local database",
@@ -367,14 +368,49 @@
       "fixed": "To create a set, launch Kassiber outside a demo or a fixed data folder.",
       "group": "New group"
     },
-    "preview": {
-      "folder": "A · Folders",
-      "shelf": "B · Shelf",
-      "table": "C · Table",
-      "others": "Other book sets",
-      "choose": "Switch book set",
-      "switch": "Preview"
-    }
+    "move": {
+      "action": "Move to a new set…",
+      "title": "Move book to a new set",
+      "description": "This book will have its own encrypted database and a new passphrase.",
+      "heading": "Move “{{name}}”",
+      "wallets_one": "{{count}} source",
+      "wallets_other": "{{count}} sources",
+      "transactions_one": "{{count}} transaction",
+      "transactions_other": "{{count}} transactions",
+      "attachments_one": "{{count}} attachment",
+      "attachments_other": "{{count}} attachments",
+      "name": "New set name",
+      "public": "This name is visible on the lock screen.",
+      "pass": "New passphrase",
+      "minimum": "At least 12 characters",
+      "repeat": "Confirm passphrase",
+      "excluded": "Set up servers again in the new set. Credentials, AI settings and cached rates stay in the original set.",
+      "review": "Continue",
+      "from": "Current set",
+      "to": "New set",
+      "effects": "Kassiber verifies the copy before removal. Existing backups stay unchanged.",
+      "share": "Share only the required report with your accountant or auditor. This set also contains private data.",
+      "oldPass": "Current set passphrase",
+      "ack": "Remove the book from the current set once the copy is verified.",
+      "submit": "Move book",
+      "running": "Moving…",
+      "loading": "Checking book…",
+      "invalid": "Choose a set name and enter the same passphrase of at least 12 characters twice.",
+      "done": "Book moved to the new set",
+      "chats": "Saved chats may include content from other books. This book stays in its current set.",
+      "files": "An attachment is missing, changed or shared. The book stays in its current set.",
+      "cleanup": "Some files may remain in the original attachments folder. Check it before the next backup.",
+      "localFiles": "File attachments remain outside the encrypted database as unencrypted files.",
+      "config": "A source has connection settings that cannot be transferred safely. The book stays in the original set.",
+      "grants": "This book has chain analysis permissions bound to the database and cannot be moved.",
+      "failed": "Kassiber could not safely move the book. The original is unchanged.",
+      "interrupted": "The move was interrupted. Check both sets before trying again.",
+      "exists": "That set name is taken. Choose another.",
+      "stale": "The book changed. Reopen this dialog and review the changes.",
+      "authFailed": "The original set did not accept that passphrase.",
+      "authMissing": "Confirm removal from the original set."
+    },
+    "searchScope": "Searches set names and books in the open set."
   },
   "frame": {
     "setup": "Setup",

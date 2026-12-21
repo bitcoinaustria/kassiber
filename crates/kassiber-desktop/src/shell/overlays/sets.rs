@@ -1,4 +1,4 @@
-//! Tooling comparison: choose a database on the lock card, before unlocking it.
+//! Choose a database on the lock card, before unlocking it.
 use super::*;
 use crate::ui::popup::{Popup, TriggerExt};
 
@@ -90,11 +90,30 @@ fn choose(app: &mut App, id: &str) {
 
 pub(super) fn selector(app: &App, tk: &Tk, layer: &mut Vec<El>, title: El) -> El {
     const KEY: &str = "sh-lock-sets";
+    let encrypted = app.passphrase_required();
+    let state = t(if encrypted {
+        "chrome:lock.encrypted"
+    } else {
+        "onboarding:stepper.summary.plaintext"
+    });
+    let folder = ic(
+        crate::shell::books::folder(encrypted),
+        tk.r(1.25),
+        tk.muted_fg,
+    )
+    .key("sh-lock-book")
+    .role("img")
+    .label(state.clone())
+    .help(state.clone());
     let catalog = &app.lock.sets;
     if !catalog.available() {
-        return title;
+        return row()
+            .center_y()
+            .gap(tk.r(0.625))
+            .child(folder)
+            .child(title.max_w(250.));
     }
-    let label = t("onboarding:books.preview.choose");
+    let label = t("onboarding:books.sets.choose");
     let enabled = !app.lock.submitting && !app.lock.touch_submitting && !app.demo.busy();
     let open = catalog.open && enabled;
     if open {
@@ -118,11 +137,7 @@ pub(super) fn selector(app: &App, tk: &Tk, layer: &mut Vec<El>, title: El) -> El
                 .role("menuitem")
                 .label(format!("{} · {state}", c.alias))
                 .child(ic(
-                    if c.encrypted {
-                        &I::LOCK
-                    } else {
-                        &I::SHIELD_OFF
-                    },
+                    crate::shell::books::folder(c.encrypted),
                     tk.r(1.),
                     tk.muted_fg,
                 ))
@@ -156,7 +171,10 @@ pub(super) fn selector(app: &App, tk: &Tk, layer: &mut Vec<El>, title: El) -> El
     row()
         .key(KEY)
         .role("button")
-        .label(format!("{label} · {}", book_name(app).unwrap_or_default()))
+        .label(format!(
+            "{label} · {} · {state}",
+            book_name(app).unwrap_or_default()
+        ))
         .help(label)
         .focusable(enabled)
         .disabled(!enabled)
@@ -166,7 +184,8 @@ pub(super) fn selector(app: &App, tk: &Tk, layer: &mut Vec<El>, title: El) -> El
         .px(tk.r(0.625))
         .hover(tk.accent)
         .focus_highlight(tk.accent)
-        .child(title.max_w(250.))
+        .child(folder)
+        .child(title.max_w(220.))
         .child(ic(&I::CHEVRONS_UP_DOWN, tk.r(1.125), tk.muted_fg))
         .menu_trigger(open, move |a: &mut App| a.lock.sets.open = !open)
 }
@@ -179,7 +198,6 @@ mod tests {
 
     fn locked() -> App {
         let mut a = quiet_app();
-        a.book_preview = Some(crate::reports::books::list::preview::Layout::Folders);
         a.onboarding.seed_explicit = false;
         a.onboarding.identity = Some(Default::default());
         let id = inject(&mut a, "ui.projects.list", "app.projects");

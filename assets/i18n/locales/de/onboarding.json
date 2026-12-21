@@ -32,8 +32,8 @@
       "actions": "Weitere Aktionen für {{name}}"
     },
     "filter": {
-      "placeholder": "Bücher filtern",
-      "noMatches": "Keine passenden Bücher."
+      "placeholder": "Bücher und Sets suchen",
+      "noMatches": "Keine Treffer. Öffne ein anderes Set, um dessen Bücher zu durchsuchen."
     },
     "profileCard": {
       "settings": "Bucheinstellungen für {{name}}",
@@ -358,6 +358,7 @@
       }
     },
     "sets": {
+      "choose": "Buchset wechseln",
       "add": "Buch hinzufügen",
       "title": "Buchsets",
       "local": "Lokale Datenbank",
@@ -367,14 +368,49 @@
       "fixed": "Für ein neues Set starte Kassiber ohne festen Datenordner oder Demo.",
       "group": "Neue Gruppe"
     },
-    "preview": {
-      "folder": "A · Ordner",
-      "shelf": "B · Regal",
-      "table": "C · Tabelle",
-      "others": "Weitere Buchsets",
-      "choose": "Buchset wechseln",
-      "switch": "Vorschau"
-    }
+    "move": {
+      "action": "In eigenes Set verschieben…",
+      "title": "Buch in ein eigenes Set verschieben",
+      "description": "Dieses Buch erhält eine eigene verschlüsselte Datenbank mit neuer Passphrase.",
+      "heading": "„{{name}}“ verschieben",
+      "wallets_one": "{{count}} Quelle",
+      "wallets_other": "{{count}} Quellen",
+      "transactions_one": "{{count}} Transaktion",
+      "transactions_other": "{{count}} Transaktionen",
+      "attachments_one": "{{count}} Anhang",
+      "attachments_other": "{{count}} Anhänge",
+      "name": "Name des neuen Sets",
+      "public": "Dieser Name ist auf dem Sperrbildschirm sichtbar.",
+      "pass": "Neue Passphrase",
+      "minimum": "Mind. 12 Zeichen",
+      "repeat": "Passphrase bestätigen",
+      "excluded": "Server im neuen Set neu einrichten. Zugangsdaten, KI-Einstellungen und Kurs-Cache bleiben im bisherigen Set.",
+      "review": "Weiter",
+      "from": "Bisheriges Set",
+      "to": "Neues Set",
+      "effects": "Kassiber prüft die Kopie vor dem Entfernen. Bestehende Backups bleiben unverändert.",
+      "share": "Für Steuerberatung oder Prüfung nur den benötigten Bericht teilen. Das Set enthält auch private Daten.",
+      "oldPass": "Passphrase des bisherigen Sets",
+      "ack": "Buch nach erfolgreicher Prüfung aus dem bisherigen Set entfernen.",
+      "submit": "Buch verschieben",
+      "running": "Wird verschoben…",
+      "loading": "Buch wird geprüft…",
+      "invalid": "Wähle einen Setnamen und gib dieselbe Passphrase mit mindestens 12 Zeichen zweimal ein.",
+      "done": "Buch ins neue Set verschoben",
+      "chats": "Das Buch enthält gespeicherte Chats. Sie können Inhalte anderer Bücher enthalten. Das Buch bleibt im bisherigen Set.",
+      "files": "Ein Anhang fehlt, wurde verändert oder ist mehrfach zugeordnet. Das Buch bleibt im bisherigen Set.",
+      "cleanup": "Im alten Anhangsordner können noch Dateikopien liegen. Prüfe ihn vor dem nächsten Backup.",
+      "localFiles": "Dateianhänge liegen auch im neuen Set unverschlüsselt außerhalb der Datenbank.",
+      "config": "Eine Quelle hat Verbindungseinstellungen, die sich nicht sicher übertragen lassen. Das Buch bleibt im bisherigen Set.",
+      "grants": "Dieses Buch enthält an die Datenbank gebundene Freigaben für die Chain-Analyse und kann nicht verschoben werden.",
+      "failed": "Kassiber konnte das Buch nicht sicher verschieben. Das Original bleibt erhalten.",
+      "interrupted": "Der Vorgang wurde unterbrochen. Prüfe beide Sets, bevor du es erneut versuchst.",
+      "exists": "Der Setname ist schon vergeben. Wähle einen anderen.",
+      "stale": "Das Buch hat sich geändert. Öffne den Dialog erneut und prüfe die Änderungen.",
+      "authFailed": "Die Passphrase des bisherigen Sets wurde nicht akzeptiert.",
+      "authMissing": "Bestätige die Entfernung aus dem bisherigen Set."
+    },
+    "searchScope": "Durchsucht Setnamen und Bücher im geöffneten Set."
   },
   "frame": {
     "setup": "Setup",

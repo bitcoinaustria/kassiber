@@ -607,10 +607,7 @@
       "submit": "Delete source",
       "changed": "The source or book has changed. Check your selection again.",
       "removeTitle": "Delete “{{label}}”?",
-      "removeBody": "The source and its imported transactions will be permanently deleted from this book.",
-      "removeEffect": "Also deletes every transaction imported from this source. This cannot be undone.",
-      "source": "Source",
-      "removeQuestion": "Delete source from book?"
+      "removeBody": "The source and its imported transactions will be permanently deleted from this book."
     },
     "auth": {
       "enterPassphrase": "Enter the database passphrase."

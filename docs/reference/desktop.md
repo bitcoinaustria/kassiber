@@ -195,6 +195,21 @@ for a separate database. Choose the set name, first book and encryption.
 books in different groups (workspaces). A group organizes books within a set.
 Selecting another encrypted set asks for that set’s passphrase before listing
 its books. A demo or a launch pinned to a data folder omits **New set**.
+A padlock on a folder means its database is encrypted. With five or more
+books and other sets combined, search filters open groups and books by
+name, tax policy, country or currency. Closed sets match only their public
+names. Selecting a book row opens it. Hover or tab into a row for actions.
+
+To split a managed set with at least two books, open the book to move,
+then choose **Move to a new set** in its row menu. Review the counts,
+choose a public set name and a new passphrase, then confirm removal with
+the old set’s passphrase or the confirmation checkbox for a plaintext set.
+Kassiber verifies the new encrypted database and its referenced files
+before committing removal. The original set stays open on another book.
+Open the new set with its own passphrase and configure its servers again.
+Previous backups still hold the original data. If interrupted, check both
+sets before retrying. [Storage and sharing limits](privacy-and-security.md#local-storage)
+apply even to a set with a single book.
 
 In a narrow window the sidebar opens temporarily without changing its saved
 collapsed or expanded state.
@@ -209,14 +224,16 @@ buttons at its trailing edge. Linux keeps its native decorated frame, and the
 row is an in-app toolbar. Welcome, setup and the lock screen extend the
 background behind the drag region. The lock screen shows a glass card about
 the book it opens. The card sits just above centre and shows a small wordmark,
-the project catalog name or a generic heading, and the book’s encryption
-status. A book saved for Touch ID leads with an Unlock with Touch ID
+the public catalog name or a generic heading, and a folder icon showing
+encryption status. When multiple managed sets are available, choose one
+from the heading. Changing the selection clears any passphrase draft
+and waits for an explicit unlock. A book saved for Touch ID leads with an Unlock with Touch ID
 button and a "Use passphrase instead" link; typing anything switches to the
 passphrase too. Otherwise the passphrase field (only the reveal button inside)
 sits over a full-width Unlock button, with "Use Touch ID instead" under it when
 Touch ID can be used; a plaintext book gets an Open books button. One reserved
 line under the button shows a refusal, or a Caps Lock note while the passphrase
-is typed. Open other books and Try the demo sit in a tray along the card's foot,
+is typed. Back to setup (Open other books for a single set) and Try the demo sit in a tray along the card’s foot,
 the app version at the foot of the panel; the alpha chip sits at the title bar's right end, as on the start
 screen and in setup. Open other books only clears the UI session and returns to
 the start screen; it deletes no books. While the native Touch ID prompt is open,

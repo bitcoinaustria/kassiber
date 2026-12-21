@@ -1202,9 +1202,11 @@
       "failedLocked": "Die Wiederherstellung ist fehlgeschlagen, nachdem deine Bücher geschlossen wurden. Prüfe den Datenordner und die Wiederherstellungskopie, bevor du entsperrst."
     },
     "recoverySaved": "Deine Sicherung vor der Wiederherstellung liegt unter {{path}}.",
-    "scope": "Ein Backup enthält alles in diesem Datenordner: alle Bücher-Sets und Bücher, Anhänge und Einstellungen. Exportierte Berichte und Schlüsselbund-Einträge sind nicht enthalten.",
+    "scope": "Das Backup umfasst alle Bücher dieses Sets, den gesamten Anhangsordner und die Einstellungen. Exportierte Berichte und Schlüsselbund-Einträge sind ausgenommen.",
     "exportLabel": "Verschlüsseltes Backup",
-    "exportDescription": "Eine verschlüsselte Kopie von allem, geschützt durch eine eigene Passphrase.",
+    "exportDescription": "Sichere das gesamte Set mit einer eigenen Backup-Passphrase.",
+    "exportScope": "Alle Bücher dieses Sets",
+    "exportWarning": "Das Backup enthält auch Anhänge und kann gespeicherte Zugangsdaten enthalten. Gib für die Steuerberatung oder Prüfung nur den benötigten Bericht weiter.",
     "restoreLabel": "Aus einem Backup wiederherstellen",
     "restoreDescription": "Ersetzt alles hier. Braucht die Backup-Passphrase und die Datenbank-Passphrase von damals.",
     "export": "Verschlüsseltes Backup exportieren",

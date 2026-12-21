@@ -1202,9 +1202,11 @@
       "failedLocked": "Restore failed after your books were closed. Check the data folder and the recovery copy before unlocking."
     },
     "recoverySaved": "Your pre-restore recovery copy is at {{path}}.",
-    "scope": "A backup holds everything in this data folder: all book sets and books, attachments and settings. Exported reports and keychain entries are not included.",
+    "scope": "The backup includes all books in this set, the entire attachments folder and settings. It excludes exported reports and keychain entries.",
     "exportLabel": "Encrypted backup",
-    "exportDescription": "An encrypted copy of everything, protected by its own passphrase.",
+    "exportDescription": "Back up the entire set with a separate backup passphrase.",
+    "exportScope": "All books in this set",
+    "exportWarning": "This backup includes attachments and may contain saved credentials. Share only the required report with your accountant or auditor.",
     "restoreLabel": "Restore from a backup",
     "restoreDescription": "Replaces everything here. Needs the backup passphrase and the database passphrase it was made with.",
     "export": "Export encrypted backup",

@@ -607,10 +607,7 @@
       "submit": "Quelle löschen",
       "changed": "Die Quelle oder das Buch hat sich geändert. Prüfe die Auswahl erneut.",
       "removeTitle": "„{{label}}“ löschen?",
-      "removeBody": "Die Quelle und ihre importierten Transaktionen werden dauerhaft aus diesem Buch gelöscht.",
-      "removeEffect": "Entfernt auch alle über diese Quelle importierten Transaktionen. Das lässt sich nicht rückgängig machen.",
-      "source": "Quelle",
-      "removeQuestion": "Quelle aus dem Buch löschen?"
+      "removeBody": "Die Quelle und ihre importierten Transaktionen werden dauerhaft aus diesem Buch gelöscht."
     },
     "auth": {
       "enterPassphrase": "Gib die Datenbank-Passphrase ein."

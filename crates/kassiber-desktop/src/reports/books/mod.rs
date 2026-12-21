@@ -11,11 +11,8 @@
 //!   recent activity).
 //! - `kit`: the shadcn pieces they draw with.
 //!
-//! The book-management calls (`ui.profiles.*`, `ui.workspace.*`) carry no `expected_scope`:
-//! the web sends them outside any book boundary (they choose or create the book), and this
-//! keeps the same contract. The exception is `ui.profiles.update` on the open book, which
-//! passes it (the daemon refuses a scope naming another book than `profile_id`, so other books'
-//! changes go without). Request tags are `reports.books.*`.
+//! Switching and creating books select their own context. Updating the open book
+//! and both phases of a move pass expected_scope. Request tags are reports.books.*.
 //!
 //! On mount `/books` reads `ui.profiles.snapshot`, then `ui.profiles.settings` for each book (all
 //! local): the rows show a tax year that doesn't start on the country's default day.
@@ -25,6 +22,7 @@ pub mod dialogs;
 pub mod kit;
 pub mod list;
 pub mod model;
+mod separate;
 pub mod settings;
 pub mod settings_model;
 
@@ -40,6 +38,7 @@ use crate::theme::Tk;
 /// The open dialog of the Books page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dialog {
+    Separate,
     /// New book in a set, optionally copying another book's settings.
     CreateProfile {
         ws: String,
@@ -62,11 +61,12 @@ pub enum Dialog {
 /// This part's UI state (`app.reports.books`).
 #[derive(Default)]
 pub struct Ui {
-    /// The book filter (shown above `BOOK_FILTER_THRESHOLD` books).
+    /// Local search across open books and public set names.
     pub query: TextEdit,
     /// The open select or menu: `ws:<id>` (set actions), `sel:<field>` (a dialog select).
     pub popup: Option<String>,
     pub dialog: Option<Dialog>,
+    separate: separate::Form,
     /// The name field of whichever dialog is open.
     pub name: TextEdit,
     pub error: Option<String>,
@@ -107,7 +107,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let path = app.route.path();
     match birds_eye_id(path) {
         Some(id) => birds_eye::view(app, cx, tk, id, layer),
-        None if path == "/books" => list::view(app, cx, tk, layer),
+        None if path == "/books" => list::view(app, tk, layer),
         // `/books/<anything else>`: the router's not-found page.
         None => crate::ui::not_found_page(app, tk),
     }
@@ -188,6 +188,7 @@ pub fn leave(app: &mut App) {
     ui.switch_error = None;
     if !ui.submitting {
         ui.dialog = None;
+        ui.separate = Default::default();
         ui.name = TextEdit::new("");
         ui.error = None;
     }
@@ -198,6 +199,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     match tag {
+        "reports.books.move_plan" | "reports.books.move" => separate::reply(app, tag, r),
         "reports.books.switch" => list::on_switched(app, r),
         "reports.books.settings_read" => {
             if let (None, Some(s)) = (&r.error, settings_model::Settings::parse(&r.data)) {

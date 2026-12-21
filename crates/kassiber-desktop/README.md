@@ -91,10 +91,6 @@ $bin --data-root … --script scripts/txs-sort.json --out frames/ --trace run.js
 $bin --data-root … --lang de --snap de.png --scene transactions
 ```
 
-- **Book layout comparison** — Set `KASSIBER_BOOKS_PREVIEW=folders`, `shelf` or `table` in a
-  tooling build and switch layouts at the bottom of Manage Books. The selection also changes
-  the source removal dialog for this session. With multiple managed sets the lock card offers
-  a set picker on its public alias. Use disposable books since actions are live.
 - **Scenes** are named states for snapshots and the parity harness. Each area lists its own in
   a `SCENES` table (`crate::app::Scene`); `all_scenes` in `src/main.rs` collects them. Scenes
   marked `SYNTHETIC` inject sample state the demo book can't reach; nothing they inject is

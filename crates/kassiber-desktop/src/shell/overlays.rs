@@ -14,12 +14,10 @@ use crate::txdetail::widgets::{field, form_kit};
 use crate::ui::button::{self, Size, Variant};
 use crate::ui::ic;
 
-#[cfg(feature = "tooling")]
 pub(crate) mod sets;
 
 /// The lock screen's state (LockScreen.tsx); reset by every lock and unlock.
 pub struct LockUi {
-    #[cfg(feature = "tooling")]
     pub sets: sets::Catalog,
     pub passphrase: TextEdit,
     pub revealed: bool,
@@ -46,7 +44,6 @@ impl Default for LockUi {
         let mut passphrase = TextEdit::new("");
         passphrase.focused = true;
         LockUi {
-            #[cfg(feature = "tooling")]
             sets: Default::default(),
             passphrase,
             revealed: false,
@@ -246,37 +243,15 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .wrap_anywhere()
         .max_w(FORM_W)
         .align(rune::Align::Center);
-    #[cfg(feature = "tooling")]
     let title = sets::selector(app, tk, layer, title);
-    let mut identity = col()
+    let identity = col()
         .key("sh-lock-identity")
         .w_full()
         .items_center()
         .child(word.mb(tk.r(1.25)))
         .child(title);
-    let state = if required {
-        Some((&I::LOCK_KEYHOLE, t("chrome:lock.encrypted")))
-    } else {
-        // Without a name the heading already says the books are locked; with one, a plaintext
-        // book says so under it.
-        name.is_some()
-            .then(|| (&I::SHIELD_OFF, t("onboarding:stepper.summary.plaintext")))
-    };
-    if let Some((glyph, words)) = state {
-        identity = identity.child(
-            row()
-                .key("sh-lock-book")
-                .mt(tk.r(0.375))
-                .gap(tk.r(0.375))
-                .center_y()
-                .child(ic(glyph, tk.r(0.875), tk.muted_fg))
-                .child(text(words).font(tk.tsm(400.0)).color(tk.muted_fg)),
-        );
-    }
-
     // The card's tray: the ways out, in a quieter band attached under the form.
     let other_label = "chrome:lock.openOtherBooks";
-    #[cfg(feature = "tooling")]
     let other_label = if l.sets.available() {
         "chrome:importRoot.backToSetup"
     } else {
