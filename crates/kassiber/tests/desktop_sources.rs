@@ -243,6 +243,34 @@ fn exchange_desk() -> Desk {
     desk
 }
 
+const PREVIOUS_SYNC: &str = "2024-01-01T00:00:00Z";
+
+fn seed_success(desk: &Desk, wallet: &str) {
+    assert_eq!(
+        desk.connection()
+            .execute(
+                "UPDATE wallets SET config_json=json_set(config_json,
+             '$.exchange_sync', json_object('status','ok','at',?1),
+             '$.last_synced_at', ?1) WHERE id=?2",
+                [PREVIOUS_SYNC, wallet],
+            )
+            .unwrap(),
+        1
+    );
+}
+
+fn sync_config(desk: &Desk, wallet: &str) -> serde_json::Value {
+    let config: String = desk
+        .connection()
+        .query_row(
+            "SELECT config_json FROM wallets WHERE id=?",
+            [wallet],
+            |r| r.get(0),
+        )
+        .unwrap();
+    serde_json::from_str(&config).unwrap()
+}
+
 /// Hold an actual signed response until a local request has been served.
 /// A synchronous service loop cannot reach the local request in time.
 #[test]
@@ -272,6 +300,7 @@ fn exchange_reads_leave_the_daemon_responsive_and_recheck_the_saved_source() {
     let wallet = path(data(&created), &["wallet", "id"])
         .and_then(text)
         .unwrap();
+    seed_success(&desk, wallet);
     let args = json!({"wallet":wallet}).to_string();
     for (id, kind, query) in [
         ("probe", "ui.connections.exchange.test", &key),
@@ -313,6 +342,12 @@ fn exchange_reads_leave_the_daemon_responsive_and_recheck_the_saved_source() {
                 path(&answer, &["error", "code"]).and_then(text),
                 Some("exchange_source_changed")
             );
+            let config = sync_config(&desk, wallet);
+            assert_eq!(
+                config["exchange_sync"],
+                json!({"status":"ok","at":PREVIOUS_SYNC})
+            );
+            assert_eq!(config["last_synced_at"], PREVIOUS_SYNC);
         } else {
             data(&answer);
         }
@@ -513,11 +548,14 @@ fn closing_setup_and_switching_offline_interrupt_the_active_socket_and_stop_pagi
         .unwrap();
         let mut daemon = support::Daemon::spawn(&desk, &[]);
         let key = kraken_key(&server).to_string();
+        let mut saved_wallet = None;
         let (kind, args) = if offline {
             let saved = daemon.step("save", "ui.connections.exchange.create", Some(&key));
             let wallet = path(data(&saved), &["wallet", "id"])
                 .and_then(text)
                 .unwrap();
+            seed_success(&desk, wallet);
+            saved_wallet = Some(wallet.to_owned());
             (
                 "ui.connections.exchange.sync",
                 json!({"wallet":wallet}).to_string(),
@@ -556,6 +594,12 @@ fn closing_setup_and_switching_offline_interrupt_the_active_socket_and_stop_pagi
         drop(server);
         reader.join().unwrap();
         let response = result.expect("interruption must not wait for the provider");
+        if let Some(wallet) = saved_wallet {
+            let config = sync_config(&desk, &wallet);
+            assert_eq!(config["exchange_sync"]["status"], "error");
+            assert_eq!(config["exchange_sync"]["error"]["class"], "offline");
+            assert_eq!(config["last_synced_at"], PREVIOUS_SYNC);
+        }
         assert_eq!(
             path(&response, &["error", "code"]).and_then(text),
             Some(if offline {
