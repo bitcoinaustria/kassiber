@@ -85,6 +85,9 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 - [x] **A3–A4** — Suggest one covering export or complementary whole files,
   infer mixed crypto scope and preselect an unambiguous returning wallet.
   Exercise all six file orders, conflicting terms and repeated ID-less rows.
+- [x] **A3–A4** — Group overlapping versions of one format, count shared
+  occurrences once and retain each file's run. Match returning wallets by
+  complete records and confirm any scope expansion before importing.
 - [x] **A3** — Simulate eligible whole exports against the active book,
   select across pages and confirm once. Recheck sources and book state,
   commit wallets and imports together and retain individual run IDs.
@@ -948,9 +951,8 @@ projections stay Python. Progress and remaining work for this slice:
   Every sync reports `assets` (other coins as `unread` from a BTC-only
   reader) and `swap_pairs`, and an exchange that states its BTC balance
   reports both `provider_balance` and `reported_balance`.
-- [ ] Binance fiat paging: refuse rows > total (a server that ignores `page`
-  would answer every page with the same rows, which Kassiber would then store
-  as duplicates instead of refusing the sync).
+- [x] Refuse incomplete or repeated Binance fiat pages, changing totals
+  and responses that exceed the announced total.
 - [x] Add the Rust-only Bitvavo API sync (`wallets sync-bitvavo`, View-only
   key, `/v2/account/history` plus the BTC spot balance as
   `reported_balance`) and transaction-history CSV import
@@ -1171,15 +1173,10 @@ projections stay Python. Progress and remaining work for this slice:
   transport's `parse_proxy` call (today the guard mirrors the `HOST:PORT` →
   `socks5h://` rule and tests pin the agreement), and run the allowed routes
   through the sync `run` as well as the desktop check (PR #990 review).
-- [ ] Exchange connection create: the shared desktop create commits the
-  backend (with its key or token) before it creates or attaches the wallet,
-  and a failed wallet step only tries to delete the backend; an interrupted
-  create can leave the backend without its wallet, and a retry picks a new
-  backend name. Write both in one transaction (CodeRabbit on #968).
-- [ ] Exchange HTTP errors: the shared client quotes up to 200 characters of
-  a non-2xx body (credentials withheld) for every exchange; decide whether
-  exchange errors should show only the status, since a self-hosted server's
-  diagnostic text could carry payment data (Coinos review, 2026-12-05).
+- [x] Save the exchange backend and create or attach its wallet in one
+  transaction. A failed first sync can resume from the saved wallet.
+- [x] Keep provider response bodies out of shared exchange HTTP errors.
+  Return the status and classify known failures in the adapter.
 - [ ] Exchange contract follow-ups: bring Bull Bitcoin, Coinfinity, Pocket,
   River, Strike and 21bitcoin onto the [exchange contract](docs/reference/exchange-contract.md)
   where they are exchange-shaped (they keep their Python-pinned identities and
@@ -1188,8 +1185,7 @@ projections stay Python. Progress and remaining work for this slice:
   shaping into one shared trade shaper with Bitvavo's; replace the legacy
   underscore keys (`_tax_platform_row_identity`, `_match_existing_ignore_fee`,
   `_exchange_evidence_match_by_economics`) with typed fields where no stored
-  identity moves; name the Binance Transaction History import in the
-  assistant's `wallets-backends` reference.
+  identity moves.
 - [ ] Move the sync's recognition of Binance rows stored under their txid
   (`exchange_api::stored_ids`, the one caller that matches an exchange's
   name) into a `Descriptor` hook, so the exchange contract holds it
@@ -2750,6 +2746,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   and CSV; see their pages for which assets each reads). Then further sources
   from the Rotki survey: Bison, Trade Republic and Crypto.com App (CSV; need
   real samples), Revolut, Nexo, KuCoin, Bybit and OKX.
+- [x] Match ID-less export versions across changes to decimal padding,
+  row order and equivalent timestamp offsets. Preserve the observed number
+  of payments, the correct price per payment and complete swap groups.
 - [ ] Re-importing newer exports ([imports](docs/reference/imports.md#re-importing-a-newer-export)).
   Done: re-identified rows (an id column or date format changed) and
   same-id corrections refuse until the user answers `--changed-rows
@@ -2759,9 +2758,8 @@ See [tax countries](docs/reference/tax-countries.md) and
   sync` of a file wallet and for the assistant's attachment import (both
   refuse), taking the export's values without a rollback, the asset choice for
   the exchange-evidence imports (Coinfinity, Binance supplemental), and a
-  desktop link from Bitcoin.de's partial-statement refusal to the import runs,
-  ID-less rows whose amount is spelled differently between exports (`0.1` vs
-  `0.10`, pre-existing), and a cancel button for the asset preview.
+  desktop link from Bitcoin.de's partial-statement refusal to the import
+  runs and a cancel button for the file asset preview.
 - [ ] Bisq and `--changed-rows` (owner decision pending): `wallets import-bisq`
   has no `--changed-rows`, so a Bisq import that the re-import check refuses
   (`import_changed_rows`) can be answered only from the desktop, which sends
@@ -2787,15 +2785,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   later `ln-receive` at 10:04) falls outside the new export's date range,
   so the earlier receipt is kept beside the replacement and books twice
   without a hold (Codex review on #969).
-- [ ] Coinbase API keys: Coinbase expired the legacy HMAC keys the sync
-  signs with in February 2025 and accepts only CDP keys, which sign a
-  short-lived JWT per request (ES256 or Ed25519), so `wallets sync-coinbase`
-  cannot authenticate against real Coinbase today, BTC-only included. Add CDP
-  key auth (likely a signing dependency, with a license review) and update
-  the desktop key guide. See [Coinbase](docs/exchanges/coinbase.md).
+- [x] Authenticate Coinbase App requests with CDP ECDSA keys and a fresh
+  ES256 JWT per attempt. Check settlement before booking trades and income.
+  See [Coinbase](docs/exchanges/coinbase.md).
 - [ ] Coinbase follow-ups (2026-12-01, [Coinbase](docs/exchanges/coinbase.md#known-gaps)):
-  admit Coinbase to the exact txid rule's platform kinds; check the status
-  of buys, sells and converts as well as movements; share one predicate for
+  admit Coinbase to the exact txid rule's platform kinds; share one predicate for
   "inside Coinbase" between the importer and custody (both read
   `off_blockchain` and the user/account/email counterparty today, review
   R1-STD-07); index the re-sync's stored-id lookup (`json_extract(raw_json,
@@ -3023,8 +3017,9 @@ Remaining:
   `ready`) once it takes a period; goldens pin today's payload. The assistant reads `ui_sources_coverage` meanwhile.
 - [ ] Fill `api_history_limit` per exchange module where its API stops
   returning history, so hybrid sources say "CSV covers history before …".
-- [ ] Say "this file matches an earlier import" by hash: identical re-imports
-  record no run, so the desktop only reports "nothing new" today.
+- [ ] Distinguish an identical file from a newer file with no new rows in
+  the desktop receipt. Both record a run, and Smart Import can already use
+  the file hash to preselect a matching wallet.
 - [ ] Publish the Rust-only coverage tools to the MCP registry and AI vectors
   on the test-data branch; the tests compare them in-tree for now.
 - [ ] Give the generic exchanges (Kraken, Coinbase, Bitpanda) a dedicated CSV

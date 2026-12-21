@@ -104,6 +104,8 @@ pub enum Rerun {
     Sync,
     Import,
     PickFile,
+    /// Leave the reviewed Smart Import open for its own confirmation.
+    Inbox,
 }
 
 impl Rerun {
@@ -113,6 +115,7 @@ impl Rerun {
             Rerun::Sync => "sync",
             Rerun::Import => "import",
             Rerun::PickFile => "pick_file",
+            Rerun::Inbox => "inbox",
         }
     }
 }

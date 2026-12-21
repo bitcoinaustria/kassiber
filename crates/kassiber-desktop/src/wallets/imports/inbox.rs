@@ -61,6 +61,8 @@ struct Item {
     suggested_source: Option<usize>,
     #[serde(default)]
     suggested_sources: Vec<usize>,
+    #[serde(default)]
+    export_group: Vec<usize>,
     rows: Option<usize>,
     coverage: Option<Coverage>,
     digest: Option<String>,
@@ -306,27 +308,70 @@ fn selected(app: &mut App, index: usize, r: &Reply) -> Option<()> {
     }
     let token = r.data["preview_token"].as_str().filter(|s| !s.is_empty())?;
     let crypto_history = item.reason == "crypto_history";
-    // A match is a preselection in the normal confirmation dialog.
-    // Unknown or incomplete signals must never pick a destination.
-    let matched = r.data["suggested_wallet"].as_str().filter(|id| {
-        !app.prefs.hide_sensitive()
-            && !id.is_empty()
-            && *id != "__new__"
-            && matches!(
-                r.data["match_reason"].as_str(),
-                Some("same_file" | "provider_id")
-            )
+    use crate::wallets::{add::InboxTarget, assets::model::Scope};
+    let hidden = app.prefs.hide_sensitive();
+    if crypto_history && hidden {
+        return None;
+    }
+    // A narrow match needs its own wallet change. Ambiguity must never
+    // turn into an offer to create a new wallet by default.
+    let id = |name: &str| {
+        r.data[name]
+            .as_str()
+            .filter(|id| !hidden && !id.is_empty() && *id != "__new__")
+    };
+    let matched = id("suggested_wallet").filter(|_| {
+        matches!(
+            r.data["match_reason"].as_str(),
+            Some("same_file" | "provider_id" | "same_export_row")
+        )
     });
-    if crypto_history && matched.is_none() {
-        // An existing wallet may have a narrower scope. Never change it implicitly.
+    let narrow = id("scope_wallet").filter(|_| crypto_history);
+    let mut target = InboxTarget::default();
+    if let Some(candidates) = r.data.get("scope_candidates") {
+        if !crypto_history {
+            return None;
+        }
+        for item in candidates.as_array()? {
+            let id = item["id"]
+                .as_str()
+                .filter(|s| !s.is_empty() && *s != "__new__")?;
+            let scope = if item["needs_scope"].as_bool()? {
+                Scope::Bitcoin
+            } else {
+                Scope::Crypto
+            };
+            if target.scopes.insert(id.to_owned(), scope).is_some() {
+                return None;
+            }
+        }
+        if narrow.is_some_and(|id| target.scopes.get(id) != Some(&Scope::Bitcoin))
+            || matched.is_some_and(|id| target.scopes.get(id) != Some(&Scope::Crypto))
+        {
+            return None;
+        }
+    } else if crypto_history {
+        if let Some(id) = narrow {
+            target.scopes.insert(id.into(), Scope::Bitcoin);
+        } else if let Some(id) = matched {
+            target.scopes.insert(id.into(), Scope::Crypto);
+        }
+    }
+    target.review = r.data.get("review_target").is_some()
+        || (r.data.get("suggested_wallet").is_some()
+            && (matched.is_none() || r.data.get("scope_wallet").is_some()))
+        || (r.data.get("scope_wallet").is_some() && narrow.is_none())
+        || (matched.is_none() && narrow.is_none() && !target.scopes.is_empty());
+    let destination = if target.review {
+        ""
+    } else {
+        narrow.or(matched).unwrap_or_default()
+    };
+    if crypto_history && destination.is_empty() && !target.review {
         super::select(app, src.id);
     } else {
         app.wallets.imports.category = Some(src.category);
-        crate::wallets::add::open_history_on(
-            app,
-            matched.unwrap_or_default().to_owned(),
-            Some(src),
-        );
+        crate::wallets::add::open_history_on(app, destination.to_owned(), Some(src));
     }
     let form = &mut app.wallets.add.form;
     form.source_file = rune::TextEdit::new(path);
@@ -334,6 +379,7 @@ fn selected(app: &mut App, index: usize, r: &Reply) -> Option<()> {
         index,
         crypto_history,
         token: token.to_owned(),
+        target,
     });
     Some(())
 }
@@ -475,7 +521,11 @@ impl Item {
         if hidden {
             return None;
         }
-        let mut sources = self.suggested_sources.clone();
+        let mut sources = if self.export_group.is_empty() {
+            self.suggested_sources.clone()
+        } else {
+            self.export_group.clone()
+        };
         if sources.is_empty() {
             sources.push(self.suggested_source?);
         }
@@ -542,6 +592,19 @@ fn period(tk: &Tk, c: &Coverage, bounds: (i64, i64), color: rune::Color) -> El {
     )
 }
 
+fn file_numbers(files: &[usize]) -> String {
+    let mut indices = files
+        .iter()
+        .take(5)
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if files.len() > 5 {
+        indices.push_str(" …");
+    }
+    indices
+}
+
 fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64, i64)>) -> El {
     let inbox = &app.wallets.imports.inbox;
     let hidden = app.prefs.hide_sensitive();
@@ -549,7 +612,8 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
     let alternative = !hidden && item.alternative();
     let proposed = !hidden
         && (item.suggested_source == Some(item.index)
-            || item.suggested_sources.contains(&item.index));
+            || item.suggested_sources.contains(&item.index)
+            || item.export_group.contains(&item.index));
     let (label, glyph, ink) = match item.status.as_str() {
         "ready" if done => ("connections:inbox.imported", &I::CIRCLE_CHECK, tk.good.text),
         "ready" if alternative => ("connections:inbox.alternative", &I::COPY, tk.muted_fg),
@@ -647,17 +711,13 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
         .child(tag(tk, ink, Some(glyph), t(label)));
     let note = if done {
         None
+    } else if !hidden && !item.export_group.is_empty() {
+        Some(tr(
+            "connections:inbox.exportGroup",
+            &[("indices", &file_numbers(&item.export_group))],
+        ))
     } else if !hidden && !item.suggested_sources.is_empty() {
-        let mut indices = item
-            .suggested_sources
-            .iter()
-            .take(5)
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        if item.suggested_sources.len() > 5 {
-            indices.push_str(" …");
-        }
+        let indices = file_numbers(&item.suggested_sources);
         Some(tr(
             if alternative {
                 "connections:inbox.coveredTogether"
@@ -733,7 +793,7 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
         .padding(tk.r(1.))
         .gap(tk.r(0.5))
         .child(line);
-    if !hidden && !done && item.suggested_source.is_none() && item.suggested_sources.is_empty() {
+    if !hidden && !done && !proposed && !alternative {
         for other in item.overlaps.iter().take(3) {
             let mut summary = tr(
                 "connections:inbox.overlapDetail",
@@ -745,6 +805,7 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
             );
             for reason in &other.reasons {
                 let key = match reason.as_str() {
+                    "time" => "connections:inbox.timeConflict",
                     "source" => "connections:inbox.sourceConflict",
                     "reference" => "connections:inbox.referenceConflict",
                     "amount" => "connections:inbox.amountConflict",
@@ -1309,6 +1370,42 @@ mod tests {
     }
 
     #[test]
+    fn rolling_exports_are_selected_together_only_for_the_reviewed_group() {
+        for missing in [true, false] {
+            let mut a = start();
+            inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+            let rows = [1, 2].map(|i| {
+                json!({"index":i,"format":"bitstamp_csv",
+                "status":"ready","reason":"recognized","rows":3,"digest":"test-hash",
+                "export_group":[1,2],"overlaps":[{"index":3-i,"matches":2,"conflicts":0}]})
+            });
+            deliver(&mut a, KIND, json!({"files":rows,"truncated":false}));
+            batch::request(&mut a);
+            let mut items = [1, 2]
+                .map(|i| {
+                    json!({"index":i,"format":"bitstamp_csv",
+                "label":"Bitstamp","new_wallet":true,"crypto":false,"export_group":[1,2],
+                "imported":if i == 1 {3} else {1},"updated":0,"skipped":if i==1 {0} else {2}})
+                })
+                .to_vec();
+            if missing {
+                items.pop();
+            }
+            deliver(&mut a, PLAN, json!({"items":items,"token":"bound"}));
+            if missing {
+                assert!(a.wallets.imports.inbox.plan.is_none());
+                continue;
+            }
+            batch::toggle(&mut a, Some(2));
+            batch::apply(&mut a);
+            assert!(a.sent.iter().all(|(kind, _)| kind != APPLY));
+            batch::toggle(&mut a, Some(1));
+            batch::apply(&mut a);
+            assert_eq!(a.sent.last().unwrap().1["selected"], json!([1, 2]));
+        }
+    }
+
+    #[test]
     fn folder_sends_hidden_alternatives_but_only_approved_files_once() {
         let mut a = folder();
         batch::request(&mut a);
@@ -1475,6 +1572,8 @@ mod tests {
         for (reason, hidden, expected) in [
             ("same_file", false, "existing"),
             ("provider_id", false, "existing"),
+            ("same_export_row", false, "existing"),
+            ("same_export_row", true, ""),
             ("guessed", false, ""),
             ("same_file", true, ""),
         ] {
@@ -1542,6 +1641,73 @@ mod tests {
         assert!(!a.ov.add_open);
         assert!(!a.wallets.imports.inbox.has_selection());
         assert!(a.wallets.imports.inbox.paths.is_empty());
+    }
+
+    #[test]
+    fn a_narrow_or_uncertain_match_never_defaults_to_a_second_wallet() {
+        for (signal, hidden, expected) in [
+            (json!({"scope_wallet":"w"}), false, Some(("w", false))),
+            (json!({"review_target":true}), false, Some(("", true))),
+            (
+                json!({"suggested_wallet":"w","match_reason":"unrecognized"}),
+                false,
+                Some(("", true)),
+            ),
+            (
+                json!({"scope_wallet":"w","scope_candidates":[{"id":"w","needs_scope":false}]}),
+                false,
+                None,
+            ),
+            (
+                json!({"review_target":true,"scope_candidates":[{"id":"w","needs_scope":true},{"id":"w","needs_scope":false}]}),
+                false,
+                None,
+            ),
+            (json!({"scope_wallet":"w"}), true, None),
+            (
+                json!({"suggested_wallet":"w","match_reason":"same_export_row"}),
+                true,
+                None,
+            ),
+        ] {
+            let mut a = start();
+            inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+            deliver(
+                &mut a,
+                KIND,
+                json!({"files":[{"index":1,"format":"blockpit_csv","status":"ready","reason":"crypto_history","digest":"mixed"}],"truncated":false}),
+            );
+            setup(&mut a, 1);
+            if hidden {
+                a.prefs.privacy = Privacy::HideAmounts;
+            }
+            let mut data = json!({"source_file":std::env::temp_dir().join("picked.csv"),"source_format":"blockpit_csv","preview_token":"bound"});
+            data.as_object_mut()
+                .unwrap()
+                .extend(signal.as_object().unwrap().clone());
+            deliver(&mut a, SELECT, data);
+            if let Some((id, target)) = expected {
+                assert_eq!(a.wallets.add.history.as_ref().unwrap().target, id);
+                assert_eq!(
+                    a.wallets
+                        .add
+                        .form
+                        .inbox_file
+                        .as_ref()
+                        .unwrap()
+                        .target
+                        .review,
+                    target
+                );
+            } else {
+                assert!(!a.ov.add_open);
+                assert!(a.wallets.add.form.inbox_file.is_none());
+            }
+            assert!(a.sent.iter().all(|(k, _)| !matches!(
+                k.as_str(),
+                "ui.wallets.create" | "ui.wallets.import_file" | "ui.wallets.update"
+            )));
+        }
     }
 
     #[test]
@@ -1677,6 +1843,82 @@ mod tests {
         assert!(
             !tree.contains(&note) && !tree.contains(&alternative) && !tree.contains("2019-01-03")
         );
+    }
+
+    #[test]
+    #[cfg(feature = "tooling")]
+    fn a_mixed_export_can_target_either_scope_and_an_open_menu_respects_privacy() {
+        use crate::wallets::add;
+        let spec = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            on_key: Some(crate::on_key),
+            ..rune::AppSpec::new("Kassiber", (1440., 900.), start, crate::view)
+        });
+        let mut rt = spec.headless_runtime((1440., 900.), rune::Env::new(true, 1.));
+        let a = &mut rt.state;
+        inspect(a, &[PathBuf::from("chosen-directory")]);
+        deliver(
+            a,
+            KIND,
+            json!({"files":[{"index":1,"format":"blockpit_csv","status":"ready","reason":"crypto_history","digest":"mixed"}],"truncated":false}),
+        );
+        setup(a, 1);
+        deliver(
+            a,
+            SELECT,
+            json!({
+                "source_file":std::env::temp_dir().join("picked.csv"),
+                "source_format":"blockpit_csv","preview_token":"bound","review_target":true,
+                "scope_candidates":[{"id":"a","needs_scope":true},{"id":"b","needs_scope":false}]
+            }),
+        );
+        // As in the daemon's ui.wallets.list, no wallet exposes its config.
+        a.reads.insert(
+            "ui.wallets.list".into(),
+            Reply {
+                kind: "ui.wallets.list".into(),
+                data: json!({"wallets":[
+                    {"id":"a","label":"Original Wallet","kind":"blockpit"},
+                    {"id":"b","label":"Other Wallet","kind":"blockpit"},
+                    {"id":"c","label":"Unrelated Wallet","kind":"address"}
+                ]}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+        assert!(add::history_target(a).is_none());
+        for (id, eligible, narrow) in [
+            ("c", false, None),
+            ("b", true, None),
+            ("a", true, Some("a")),
+        ] {
+            a.wallets.add.history.as_mut().unwrap().target = id.into();
+            assert_eq!(add::history_target(a).is_some(), eligible);
+            assert_eq!(add::inbox_scope_wallet(a), narrow);
+        }
+        let render = |rt: &mut rune::Runtime<App>| {
+            rt.invalidate();
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            rt.accessibility_json().to_string()
+        };
+        assert!(render(&mut rt).contains("Original Wallet"));
+        rt.click("review-history-target");
+        let menu = render(&mut rt);
+        assert!(menu.contains("Other Wallet") && !menu.contains("Unrelated Wallet"));
+        rt.state.prefs.privacy = Privacy::HideAmounts;
+        let private = render(&mut rt);
+        assert!(private.contains(&t("connections:inbox.targetHidden")));
+        assert!(!private.contains("Original Wallet") && !private.contains("Other Wallet"));
+        add::submit_setup(&mut rt.state);
+        assert!(!rt.state.sent.iter().any(|(k, _)| matches!(
+            k.as_str(),
+            "ui.wallets.create" | "ui.wallets.import_file" | "ui.wallets.update"
+        )));
     }
 
     #[test]

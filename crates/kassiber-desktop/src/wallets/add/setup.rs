@@ -2561,6 +2561,20 @@ fn file_wallet_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
 pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let name = t("assistant:evidence.importTarget");
     let inbox = st(app).form.inbox_file.as_ref();
+    if inbox.is_some() && app.prefs.hide_sensitive() {
+        // Do not mount the selector or an already open menu with real labels.
+        return col()
+            .key("review-history-target-block")
+            .w_full()
+            .px(tk.r(1.25))
+            .py(tk.r(1.0))
+            .child(
+                text(t("connections:inbox.targetHidden"))
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            );
+    }
     let matched = st(app)
         .history
         .as_ref()
@@ -2578,9 +2592,7 @@ pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
-        // Only the rechecked mixed-history destination or a new wallet
-        // can take every asset. The core checks scope again on import.
-        if inbox.is_some_and(|f| f.crypto_history) && Some(id.as_str()) != matched {
+        if inbox.is_some_and(|file| !file.accepts(&id)) {
             continue;
         }
         opts.push((id, label, true));
@@ -2595,7 +2607,9 @@ pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .as_ref()
         .map(|h| h.target.clone())
         .unwrap_or_default();
-    let enabled = !super::submitting(app);
+    let enabled = !super::submitting(app)
+        && (inbox.is_none()
+            || (!app.prefs.hide_sensitive() && app.wallets.assets.inbox.pending.is_none()));
     let sel = native_select(
         app,
         tk,
@@ -2606,6 +2620,7 @@ pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         &current,
         enabled,
         |a: &mut App, v: &str| {
+            crate::wallets::assets::clear_inbox(a);
             if let Some(h) = stm(a).history.as_mut() {
                 h.target = v.to_owned();
             }
@@ -2623,18 +2638,20 @@ pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(text(name).font(tk.tsm(500.0)).color(tk.fg))
         .child(sel)
         .child(
-            text(t(
-                if matched == Some(current.as_str()) && !app.prefs.hide_sensitive() {
-                    "connections:inbox.matchedWallet"
-                } else {
-                    "assistant:evidence.importTargetHint"
-                },
-            ))
+            text(t(if inbox.is_some_and(|f| f.target.review) {
+                "connections:inbox.reviewTarget"
+            } else if matched == Some(current.as_str()) && !app.prefs.hide_sensitive() {
+                "connections:inbox.matchedWallet"
+            } else {
+                "assistant:evidence.importTargetHint"
+            }))
             .font(tk.txs(400.0))
             .color(tk.muted_fg)
             .wrap(),
         );
-    if let Some(e) = err(app, "targetWallet") {
+    if let Some(scope) = crate::wallets::assets::inbox_view(app, tk) {
+        block = block.child(scope);
+    } else if let Some(e) = err(app, "targetWallet") {
         block = block.child(
             text(e)
                 .font(tk.txs(400.0))
@@ -4457,16 +4474,15 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, width: f3
         form = form.child(super::exchange::error_notice(tk, provider, e));
     }
     // A refusal answers only for the inputs it was refused for.
-    if let Some(r) = s
-        .refused
-        .as_ref()
-        .filter(|r| r.inputs == super::submit::current_inputs(app))
-    {
+    if let Some(r) = s.refused.as_ref().filter(|r| {
+        !super::submit::inbox_blocked(app) && r.inputs == super::submit::current_inputs(app)
+    }) {
         form = form.child(crate::wallets::reimport::refusal_view(
+            app,
             tk,
             "import-refusal",
             &r.refusal,
-            r.is_sync(),
+            false,
             s.job.is_some(),
             |a: &mut App, answer| super::submit::answer_refusal(a, answer),
         ));
@@ -4566,6 +4582,7 @@ fn source_mode_choice(app: &App, tk: &Tk) -> Option<El> {
         return None;
     }
     let (api, file) = super::meta::paired_sources(src.id)?;
+    let enabled = super::submit::can_change_source_mode(app);
     let provider = super::exchange::provider_name(meta(api).exchange?);
     let option = |id: &'static str, title: String, detail: String, recommended: bool| {
         let checked = src.id == id;
@@ -4599,7 +4616,8 @@ fn source_mode_choice(app: &App, tk: &Tk) -> Option<El> {
             .role("radio")
             .checked(checked)
             .label(title)
-            .focusable(true)
+            .disabled(!enabled)
+            .focusable(enabled)
             .on_press(move |a: &mut App| {
                 if selected(a).id != id {
                     super::choose_source_mode(a, id);
@@ -4630,7 +4648,7 @@ fn source_mode_choice(app: &App, tk: &Tk) -> Option<El> {
                     .child(head)
                     .child(text(detail).font(tk.txs(400.0)).color(tk.muted_fg).wrap()),
             );
-        if !checked {
+        if !checked && enabled {
             c = c.hover(tk.muted.alpha(0.4));
         }
         c

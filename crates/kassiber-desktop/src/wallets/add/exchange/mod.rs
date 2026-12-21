@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use super::btcpay::form::{self, input, setup_field, xs};
 use super::btcpay::model::Tone;
-use crate::app::{App, Reply, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -35,6 +35,33 @@ use crate::ui::field_error;
 use crate::ui::ic;
 use crate::wallets::conn::Conn;
 use model::{Credentials, ErrorInfo};
+
+/// An unsaved setup's read belongs to one set of inputs. Its id lets the
+/// daemon stop paging as soon as the user edits or closes the form.
+pub(super) struct SetupRead<T> {
+    pub(super) id: String,
+    pub(super) ticket: Ticket,
+    pub(super) inputs: T,
+}
+
+pub(super) fn cancel_setup(app: &mut App, id: &str) {
+    // Drop the acknowledgement ticket. A race with the last reply is harmless.
+    let args = super::scoped(app, json!({"target_request_id": id}));
+    app.send_ticket(
+        "ui.connections.exchange.cancel",
+        args,
+        "wallets.exchange.cancel",
+    );
+}
+
+/// A manual sync outlives the detail page. Each reply names its own wallet
+/// through this ticket, even when a later sync finishes first.
+pub(super) struct SyncRequest {
+    pub(super) wallet: String,
+    label: String,
+    exchange: String,
+    ticket: Ticket,
+}
 
 /// A Test connection result, for the credentials it was run with.
 #[derive(Clone, Debug)]
@@ -52,15 +79,9 @@ pub struct State {
     pub api_secret: TextEdit,
     pub outcome: Option<Outcome>,
     pub link_error: Option<String>,
-    pub test_pending: bool,
-    /// Each test in flight, oldest first: the form it was sent from (`form`) and the
-    /// credentials it sent. Kept across a reset, so a closed form's answer is recognized.
-    pub tests: std::collections::VecDeque<(u64, Credentials)>,
-    /// Counts form resets (each open of Add connection starts a new form).
-    pub form: u64,
-    /// Each exchange sync in flight, oldest first: (wallet, label, exchange). Kept outside
-    /// the page's `SyncState`, which another wallet's page replaces.
-    pub syncs: std::collections::VecDeque<(String, String, String)>,
+    /// Resetting the form drops both the ticket and the submitted credentials.
+    test: Option<SetupRead<Credentials>>,
+    pub(super) syncs: Vec<SyncRequest>,
     /// The wallet of each status read in flight, oldest first.
     pub statuses: std::collections::VecDeque<String>,
     pub show_errors: bool,
@@ -124,23 +145,35 @@ fn tested(s: &State) -> bool {
     })
 }
 
+fn stop_test(app: &mut App) {
+    if let Some(test) = stm(app).test.take() {
+        cancel_setup(app, &test.id);
+    }
+}
+
+fn credentials_changed(app: &mut App) {
+    stop_test(app);
+    super::submit::dismiss_asset_preview(app);
+    let s = &mut app.wallets.add;
+    s.asset_ask = None;
+    s.asset_error = None;
+    s.asset_notice = None;
+}
+
 pub fn reset(app: &mut App, exchange: &str) {
+    stop_test(app);
     let s = stm(app);
     let sync = std::mem::take(&mut s.sync);
-    let tests = std::mem::take(&mut s.tests);
     let syncs = std::mem::take(&mut s.syncs);
     let statuses = std::mem::take(&mut s.statuses);
     // A title-bar run outlives the form (Codex 4660319610).
     let refresh = std::mem::take(&mut s.refresh);
-    let form = s.form + 1;
     app.wallets.add.exchange = State {
         exchange: exchange.to_owned(),
         sync,
-        tests,
         syncs,
         statuses,
         refresh,
-        form,
         ..State::default()
     };
 }
@@ -233,21 +266,21 @@ pub fn attach_offer(app: &App, tk: &Tk, provider: &str) -> Option<El> {
 fn run_test(a: &mut App) {
     let s = st(a);
     let c = credentials(s);
-    if model::credential_issue(&c).is_some() || s.test_pending {
+    if model::credential_issue(&c).is_some() || s.test.is_some() {
         return;
     }
-    if a.send(
+    let (id, ticket) = a.send_independent(
         "ui.connections.exchange.test",
         Value::Object(model::credential_args(&c)),
         "wallets.exchange.test",
-    )
-    .is_some()
-    {
-        let s = stm(a);
-        s.test_pending = true;
-        let form = s.form;
-        s.tests.push_back((form, c));
-    }
+    );
+    let s = stm(a);
+    s.outcome = None;
+    s.test = Some(SetupRead {
+        id,
+        ticket,
+        inputs: c,
+    });
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -256,15 +289,17 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             refresh::on_reply(app, tag, r)
         }
         "wallets.exchange.test" => {
-            let s = stm(app);
-            let Some((form, sent)) = s.tests.pop_front() else {
-                return;
-            };
-            // A test from a form since closed: not this form's result.
-            if form != s.form {
+            if !st(app)
+                .test
+                .as_ref()
+                .is_some_and(|test| test.ticket.answers(app))
+            {
                 return;
             }
-            s.test_pending = false;
+            let s = stm(app);
+            let Some(SetupRead { inputs: sent, .. }) = s.test.take() else {
+                return;
+            };
             s.outcome = Some(match &r.error {
                 None => Outcome {
                     credentials: sent,
@@ -301,9 +336,19 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "wallets.exchange.sync" => {
             // The wallet this sync was for, whichever wallet's page is open now.
-            let Some((wallet, label, exchange)) = stm(app).syncs.pop_front() else {
+            let Some(index) = st(app)
+                .syncs
+                .iter()
+                .position(|sync| sync.ticket.answers(app))
+            else {
                 return;
             };
+            let SyncRequest {
+                wallet,
+                label,
+                exchange,
+                ..
+            } = stm(app).syncs.remove(index);
             match &r.error {
                 None => {
                     // New rows, rows already in the book, updated rows, and the values it kept
@@ -323,25 +368,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 // Rows that look like rows the book has: nothing failed, the card asks (from the
                 // session's last sync); a short note says where.
                 Some(_) if crate::wallets::reimport::Refusal::of(&r.error_detail).is_some() => {
-                    app.toast(
-                        ToastTone::Info,
-                        &t("connections:reimport.refusal.syncToastTitle"),
-                        Some(tr(
-                            "connections:reimport.refusal.syncToastBody",
-                            &[("label", &label)],
-                        )),
-                        Some("exchange-sync"),
-                    );
+                    sync_paused(app, &label);
                 }
                 Some(m) => {
                     let info = ErrorInfo::from_reply(&r.error_detail, Some(m));
                     let provider = provider_name(&exchange);
-                    let msg = info.message.clone().unwrap_or_else(|| {
-                        tr(
-                            "connections:exchange.error.unknown",
-                            &[("provider", provider)],
-                        )
-                    });
+                    let msg = error_text(provider, &info);
                     let title = tr(
                         "chrome:notifications.condition.connectionSyncFailed.titleNamed",
                         &[("name", &label)],
@@ -366,6 +398,19 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         _ => {}
     }
+}
+
+/// A later wallet's success can replace the toast during a refresh. Keep the
+/// decision in the notification center as well.
+pub(in crate::wallets) fn sync_paused(app: &mut App, label: &str) {
+    let title = t("connections:reimport.refusal.syncToastTitle");
+    let body = tr(
+        "connections:reimport.refusal.syncToastBody",
+        &[("label", label)],
+    );
+    app.shell
+        .note(&title, Some(body.clone()), ToastTone::Info, app.clock);
+    app.toast(ToastTone::Info, &title, Some(body), Some("exchange-sync"));
 }
 
 /// The exchange of wallet `c` (`exchangeApiKind(walletDetail)`): the wallets list's row, which
@@ -424,21 +469,73 @@ pub fn sync_wallet(app: &mut App, c: &Conn) {
     }
 }
 
-/// Whether the shown wallet has a sync in flight.
-pub fn sync_pending(app: &App) -> bool {
-    let s = st(app);
-    s.sync
-        .wallet
-        .as_ref()
-        .is_some_and(|w| s.syncs.iter().any(|(x, _, _)| x == w))
+/// Card, wallet menu and first sync all cover their wallet during a refresh.
+fn manual_wallets(app: &App) -> impl Iterator<Item = &str> {
+    st(app)
+        .syncs
+        .iter()
+        .map(|sync| sync.wallet.as_str())
+        .chain(crate::wallets::bulk::pending_exchange(app))
+        .chain(super::submit::syncing_exchanges(app))
 }
 
-/// `status.refetch()` for the wallet on screen (after its asset scope changed).
+pub(in crate::wallets) fn manual_started(app: &mut App, wallet: &str) {
+    stm(app).refresh.manual_started(wallet);
+}
+
+pub(in crate::wallets) fn pending_for(app: &App, wallet: &str) -> bool {
+    let refresh = &st(app).refresh;
+    manual_wallets(app).any(|id| id == wallet)
+        || (shown_wallet(app) == Some(wallet)
+            && st(app)
+                .sync
+                .row
+                .as_ref()
+                .is_some_and(|row| row["syncing"] == true)
+            && super::submit::creating_exchange(app))
+        || (refresh.session == app.session
+            && refresh.running.as_ref().is_some_and(|(id, _)| id == wallet))
+}
+
+/// Whether the shown wallet has a sync in flight.
+pub fn sync_pending(app: &App) -> bool {
+    shown_wallet(app).is_some_and(|wallet| pending_for(app, wallet))
+}
+
 /// The wallet the exchange card shows.
 pub fn shown_wallet(app: &App) -> Option<&str> {
     st(app).sync.wallet.as_deref()
 }
 
+/// A sync can finish while the user is already looking at the saved wallet.
+pub(super) fn card_result(app: &mut App, wallet: Option<&str>, error: Option<ErrorInfo>) {
+    if wallet.is_some_and(|id| !id.is_empty() && shown_wallet(app) == Some(id)) {
+        stm(app).sync.last_error = error;
+        refresh_status(app);
+    }
+}
+
+/// Saving succeeded. Retry or answer the paused import on the saved wallet.
+pub(super) fn show_saved_wallet(
+    app: &mut App,
+    wallet: &str,
+    label: String,
+    exchange: &str,
+    error: Option<ErrorInfo>,
+) {
+    app.navigate(&format!("/connections/{wallet}"));
+    stm(app).sync = SyncState {
+        wallet: Some(wallet.to_owned()),
+        label,
+        exchange: exchange.to_owned(),
+        last_error: error,
+        focus_sync: true,
+        ..SyncState::default()
+    };
+    refresh_status(app);
+}
+
+/// Read the shown wallet's local status again after a sync or scope change.
 pub fn refresh_status(app: &mut App) {
     let Some(wallet) = st(app).sync.wallet.clone() else {
         return;
@@ -458,12 +555,29 @@ pub fn run_sync(a: &mut App) {
 }
 
 /// Sync now with the user's answer to rows that look like rows the book has.
-pub fn run_sync_answered(a: &mut App, answer: crate::wallets::reimport::Answer) {
+pub fn run_sync_answered(
+    a: &mut App,
+    question: &crate::wallets::reimport::Refusal,
+    answer: crate::wallets::reimport::Answer,
+) {
+    let Some(row) = &st(a).sync.row else { return };
+    let current = crate::wallets::reimport::Refusal::of(&row["last_sync"]["error"]);
+    if current.as_ref() != Some(question)
+        || row["wallet_id"].as_str() != st(a).sync.wallet.as_deref()
+    {
+        return;
+    }
     stm(a).sync.focus_sync = true;
-    sync_with(a, Some(answer));
+    sync_with(a, Some((question, answer)));
 }
 
-fn sync_with(a: &mut App, answer: Option<crate::wallets::reimport::Answer>) {
+fn sync_with(
+    a: &mut App,
+    answer: Option<(
+        &crate::wallets::reimport::Refusal,
+        crate::wallets::reimport::Answer,
+    )>,
+) {
     let s = &st(a).sync;
     let Some(wallet) = s.wallet.clone() else {
         return;
@@ -474,41 +588,47 @@ fn sync_with(a: &mut App, answer: Option<crate::wallets::reimport::Answer>) {
     let (label, exchange) = (s.label.clone(), s.exchange.clone());
     stm(a).sync.last_error = None;
     let mut args = json!({"wallet": wallet});
-    if let Some(answer) = answer {
-        args = crate::wallets::reimport::Refusal::answered(&args, answer);
+    if let Some((question, answer)) = answer {
+        args = question.answered(&args, answer);
     }
-    if a.send(
+    let (_, ticket) = a.send_independent(
         "ui.connections.exchange.sync",
         args,
         "wallets.exchange.sync",
-    )
-    .is_some()
-    {
-        stm(a).syncs.push_back((wallet, label, exchange));
-    }
+    );
+    manual_started(a, &wallet);
+    stm(a).syncs.push(SyncRequest {
+        wallet,
+        label,
+        exchange,
+        ticket,
+    });
 }
 
 // ---- view ---------------------------------------------------------------------------------
 
+pub(in crate::wallets) fn error_text(provider: &str, e: &ErrorInfo) -> String {
+    let (kind, wait) = model::explanation(e);
+    let key = format!("connections:exchange.error.{kind}");
+    let args = [("provider", provider)];
+    match wait {
+        Some(seconds) => tc(&key, seconds, &args),
+        None => tr(&key, &args),
+    }
+}
+
 /// `ExchangeErrorNotice`: the code's meaning, permissions still on, the daemon's message and
 /// hint (`role="alert"`, destructive tint).
 pub fn error_notice(tk: &Tk, provider: &str, e: &ErrorInfo) -> El {
-    let kind = model::error_kind(e.code.as_deref());
+    let (kind, _) = model::explanation(e);
+    let explanation = error_text(provider, e);
     let perms = model::refused_permissions(e);
     let ink = tk.destructive;
     let (fill, border) = crate::ui::destructive_tint(tk);
     let mut c = crate::ui::tinted_box(tk, fill, border)
         .gap(tk.r(0.25))
         .role("alert")
-        .child(
-            text(tr(
-                &format!("connections:exchange.error.{kind}"),
-                &[("provider", provider)],
-            ))
-            .font(tk.txs(500.0))
-            .color(ink)
-            .wrap(),
-        );
+        .child(text(explanation).font(tk.txs(500.0)).color(ink).wrap());
     if !perms.is_empty() {
         c = c.child(xs(
             tk,
@@ -519,7 +639,27 @@ pub fn error_notice(tk: &Tk, provider: &str, e: &ErrorInfo) -> El {
             ink,
         ));
     }
-    if kind != "needsRust" {
+    if !matches!(
+        kind,
+        "needsRust"
+            | "rateLimited"
+            | "retryAfter"
+            | "blocked"
+            | "unavailable"
+            | "credentialEcho"
+            | "sourceChanged"
+            | "readBusy"
+            | "fullHistory"
+            | "coinbaseKey"
+            | "krakenSecret"
+            | "bitpandaWrite"
+            | "bitpandaRead"
+            | "clock"
+            | "ipDenied"
+            | "inactive"
+            | "writeAccess"
+            | "locked"
+    ) {
         if let Some(m) = e.message.as_deref().filter(|m| !m.is_empty()) {
             c = c.child(xs(
                 tk,
@@ -541,6 +681,28 @@ fn code(tk: &Tk, s: &str) -> El {
         .font(tk.txs(400.0).mono())
         .color(tk.fg)
         .wrap()
+}
+
+fn read_status(tk: &Tk, (number, wait): (usize, usize)) -> El {
+    let line = tr(
+        if wait > 0 {
+            "connections:exchange.progress.pause"
+        } else {
+            "connections:exchange.progress.request"
+        },
+        &[
+            ("number", &number.to_string()),
+            ("seconds", &wait.to_string()),
+        ],
+    );
+    xs(tk, line, tk.muted_fg).key("exchange-read-progress")
+}
+
+/// A setup progress record lives only as long as that exact input's
+/// request. A dismissed job or another wallet must not update this form.
+pub(super) fn setup_progress(app: &App, tk: &Tk, checking: Option<&str>) -> Option<El> {
+    let id = checking.or_else(|| super::st(app).job.as_ref()?.request_id.as_deref())?;
+    Some(read_status(tk, app.exchange_progress(id)?))
 }
 
 /// `ExchangeApiSetupPanel`.
@@ -658,6 +820,11 @@ pub fn panel(
         guide_box = guide_box.child(field_error(tk, e.clone(), false));
     }
 
+    let key_label = t(if exchange == "coinbase" {
+        "connections:exchange.field.coinbaseName"
+    } else {
+        "connections:exchange.field.apiKey"
+    });
     let mut out = col()
         .key("exchange-setup")
         .w_full()
@@ -673,16 +840,16 @@ pub fn panel(
         .child(guide_box)
         .child(setup_field(
             tk,
-            &t("connections:exchange.field.apiKey"),
+            &key_label,
             input(
                 tk,
                 "exchange-api-key",
                 &s.api_key,
                 |a: &mut App| &mut a.wallets.add.exchange.api_key,
-                &t("connections:exchange.field.apiKey"),
+                &key_label,
                 None,
                 true,
-                |_| {},
+                credentials_changed,
             ),
             field_err("api_key"),
             None,
@@ -700,7 +867,7 @@ pub fn panel(
                 &lbl,
                 None,
                 true,
-                |_| {},
+                credentials_changed,
             ),
             field_err("api_secret"),
             None,
@@ -708,7 +875,7 @@ pub fn panel(
     }
     out = out.child(xs(tk, t("connections:exchange.field.stored"), tk.muted_fg));
 
-    let pending = s.test_pending;
+    let pending = s.test.is_some();
     let mut test_btn = button_busy(
         tk,
         "exchange-test",
@@ -809,7 +976,13 @@ pub fn panel(
             false,
         ));
     }
-    out.child(test).child(footer)
+    out.child(test)
+        .children(setup_progress(
+            app,
+            tk,
+            s.test.as_ref().map(|test| test.id.as_str()),
+        ))
+        .child(footer)
 }
 
 /// `ExchangeSyncCard` for wallet `c` (nothing when it isn't an exchange wallet).
@@ -838,10 +1011,6 @@ pub fn sync_card(app: &App, _cx: &mut Cx<App>, tk: &Tk, c: &Conn, disabled: bool
         r["backend_configured"].as_bool().unwrap_or(false)
             && r["has_api_key"].as_bool().unwrap_or(false)
     });
-    let skipped: u64 = last
-        .and_then(|l| l["skipped"].as_object())
-        .map(|m| m.values().filter_map(Value::as_u64).sum())
-        .unwrap_or(0);
     let ok_last = last.filter(|l| l["status"] == "ok");
     let balance = ok_last
         .and_then(|l| l.get("provider_balance"))
@@ -908,6 +1077,9 @@ pub fn sync_card(app: &App, _cx: &mut Cx<App>, tk: &Tk, c: &Conn, disabled: bool
         .role("region")
         .label(title)
         .child(head);
+    if pending && let Some(progress) = app.wallet_progress(&c.id) {
+        card = card.child(read_status(tk, progress));
+    }
 
     if let (true, Some(e)) = (needs_rust, status_error) {
         card = card.child(error_notice(tk, provider, e));
@@ -1020,12 +1192,16 @@ pub fn sync_card(app: &App, _cx: &mut Cx<App>, tk: &Tk, c: &Conn, disabled: bool
             form::amber_ink(tk),
         ));
     }
-    if last.is_some_and(|l| l["status"] == "ok") && skipped > 0 {
-        card = card.child(xs(
-            tk,
-            tc("connections:exchange.sync.skipped", skipped as usize, &[]),
-            tk.muted_fg,
-        ));
+    if let Some(last) = ok_last {
+        let (skipped, unsettled) = model::skipped_counts(&last["skipped"]);
+        for (key, count) in [
+            ("connections:exchange.sync.skipped", skipped),
+            ("connections:exchange.sync.unsettled", unsettled),
+        ] {
+            if count > 0 {
+                card = card.child(xs(tk, tc(key, count, &[]), tk.muted_fg));
+            }
+        }
     }
     if let (Some(r), false) = (row_v, needs_rust)
         && let Some(wallet) = r["wallet_id"].as_str()
@@ -1053,13 +1229,15 @@ pub fn sync_card(app: &App, _cx: &mut Cx<App>, tk: &Tk, c: &Conn, disabled: bool
         .filter(|l| l["status"] == "error")
         .and_then(|l| crate::wallets::reimport::Refusal::of(&l["error"]));
     if let (Some(r), false) = (refusal, needs_rust) {
+        let question = r.clone();
         card = card.child(crate::wallets::reimport::refusal_view(
+            app,
             tk,
             "exchange-refusal",
             &r,
             true,
             !enabled,
-            run_sync_answered,
+            move |a, answer| run_sync_answered(a, &question, answer),
         ));
     } else if let (Some(e), false) = (&error, needs_rust) {
         card = card.child(error_notice(tk, provider, e));
@@ -1193,6 +1371,25 @@ pub fn card_scene_view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     ))
 }
 
+/// SYNTHETIC: an unresolved correction during this session. The two
+/// versions exercise both the visible and masked comparison.
+fn review_scene(a: &mut App, privacy: crate::app::Privacy) {
+    a.navigate("/connections");
+    a.wallets.add.exchange.card_scene = true;
+    synthetic_sync(a);
+    a.prefs.privacy = privacy;
+    let last = &mut stm(a).sync.row.as_mut().unwrap()["last_sync"];
+    *last = json!({
+        "status": "error", "at": "2026-11-13T12:34:00Z",
+        "error": {"code":"import_changed_rows", "details":{
+            "changed_rows_digest":"a".repeat(43), "corrected":1,
+            "rows":[{"kind":"corrected", "occurred_at":"2025-01-02T10:00:00Z", "asset":"BTC",
+                "stored_amount":"0.12345678901", "file_amount":"0.12345678902",
+                "stored_fee":"0.0001", "file_fee":"0.0002"}]
+        }}
+    });
+}
+
 pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-add-exchange-kraken", |a| scene_open(a, "kraken")),
     ("wallets-add-exchange-coinbase", |a| {
@@ -1238,6 +1435,12 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.navigate("/connections");
         a.wallets.add.exchange.card_scene = true;
         synthetic_sync(a);
+    }),
+    ("wallets-detail-exchange-card-review", |a| {
+        review_scene(a, crate::app::Privacy::Normal)
+    }),
+    ("wallets-detail-exchange-card-review-masked", |a| {
+        review_scene(a, crate::app::Privacy::HideAmounts)
     }),
     ("wallets-add-exchange-bitvavo", |a| scene_open(a, "bitvavo")),
     ("wallets-add-exchange-bitstamp", |a| {
@@ -1303,6 +1506,115 @@ fn synthetic_assets_sync(a: &mut App, scope: &str) {
 #[cfg(test)]
 mod test_reply_tests {
     use super::*;
+    use crate::app::tests::{answer, answer_error, drop_answers, quiet_app};
+
+    fn request(app: &App, tag: &str, value: &str) -> String {
+        app.pending
+            .iter()
+            .find(|(id, (t, _, _))| {
+                let args = &app.sent_args[*id];
+                *t == tag && (args["api_key"] == value || args["wallet"] == value)
+            })
+            .unwrap()
+            .0
+            .clone()
+    }
+
+    #[test]
+    fn reopening_a_form_does_not_wait_for_or_accept_the_last_keys_answer() {
+        let mut app = quiet_app();
+        for key in ["earlier", "current"] {
+            reset(&mut app, "kraken");
+            let s = stm(&mut app);
+            s.api_key.text = key.into();
+            s.api_secret.text = "synthetic".into();
+            run_test(&mut app);
+        }
+        let old = request(&app, "wallets.exchange.test", "earlier");
+        let new = request(&app, "wallets.exchange.test", "current");
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ui.connections.exchange.cancel"
+                    && args["target_request_id"] == old
+                    && args.get("api_key").is_none())
+        );
+        drop_answers(&mut app);
+        answer(
+            &mut app,
+            &new,
+            "ui.connections.exchange.test",
+            json!({"ok":true}),
+        );
+        app.pump();
+        assert!(tested(st(&app)));
+        assert!(st(&app).test.is_none());
+        assert!(app.read("ui.connections.exchange.test").is_none());
+        answer_error(
+            &mut app,
+            &old,
+            json!({"code":"auth_error","message":"old key"}),
+        );
+        app.pump();
+        assert!(tested(st(&app)));
+    }
+
+    #[test]
+    fn a_faster_wallet_gets_its_own_sync_result_while_the_first_is_still_waiting() {
+        let mut app = quiet_app();
+        for wallet in ["slow", "fast"] {
+            let s = &mut stm(&mut app).sync;
+            s.wallet = Some(wallet.into());
+            s.label = wallet.into();
+            s.exchange = "kraken".into();
+            run_sync(&mut app);
+        }
+        let first = request(&app, "wallets.exchange.sync", "slow");
+        let second = request(&app, "wallets.exchange.sync", "fast");
+        drop_answers(&mut app);
+        answer(
+            &mut app,
+            &first,
+            "ui.connections.exchange.sync.progress",
+            json!({"requests":8,"wait_seconds":12}),
+        );
+        answer(
+            &mut app,
+            &second,
+            "ui.connections.exchange.sync.progress",
+            json!({"requests":2,"wait_seconds":0}),
+        );
+        app.pump();
+        assert_eq!(app.wallet_progress("slow"), Some((8, 12)));
+        assert_eq!(app.exchange_progress(&second), Some((2, 0)));
+        assert_eq!(app.wallet_progress("fast"), Some((2, 0)));
+        assert_eq!(st(&app).syncs.len(), 2);
+        answer_error(
+            &mut app,
+            &second,
+            json!({"code":"rate_limited","message":"busy"}),
+        );
+        app.pump();
+        assert!(!sync_pending(&app));
+        assert_eq!(app.wallet_progress("fast"), None);
+        assert_eq!(app.wallet_progress("slow"), Some((8, 12)));
+        assert_eq!(st(&app).syncs.len(), 1);
+        assert_eq!(st(&app).syncs[0].wallet, "slow");
+        assert_eq!(st(&app).statuses.back().unwrap(), "fast");
+        let detail = |app: &App| st(app).sync.last_error.as_ref().unwrap().code.clone();
+        assert_eq!(detail(&app).as_deref(), Some("rate_limited"));
+        drop_answers(&mut app);
+        answer_error(
+            &mut app,
+            &first,
+            json!({"code":"auth_error","message":"earlier"}),
+        );
+        app.pump();
+        assert!(st(&app).syncs.is_empty());
+        assert_eq!(app.wallet_progress("slow"), None);
+        assert_eq!(st(&app).statuses.back().unwrap(), "slow");
+        assert_eq!(detail(&app).as_deref(), Some("rate_limited"));
+    }
 
     /// Codex 4682769616: "Add key to …" with Sync after sends the key for the existing wallet
     /// alone. The daemon refuses a new label, a preview token or an asset scope beside the

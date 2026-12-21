@@ -981,6 +981,17 @@ committing.
 for wallet-scoped CSV/JSON imports, and `changed_rows` (`skip` or `import`),
 the answer to an `import_changed_rows` refusal
 ([re-importing a newer export](imports.md#re-importing-a-newer-export)).
+For both this request and `ui.connections.exchange.sync`,
+`error.details.rows` contains up to 20 examples. The desktop uses
+`occurred_at`, `asset`, `stored_amount`, `file_amount`, `stored_fee` and
+`file_fee` to show the differences. Both values in a pair are exact decimal
+strings in the indicated asset. For a sync the file fields hold the exchange's
+values. The desktop returns `error.details.changed_rows_digest` as `args.changed_rows_digest`
+with its answer. The daemon checks the wallet, source format and all
+unresolved differences again before writing. A changed set produces a new
+question. If the differences disappeared, the old answer is invalid.
+A saved error code alone cannot authorize an answer. Older clients that
+pass a choice without the digest retain the CLI's explicit option.
 `source_format="bisq_csv"` also requires `companion_file` and `timezone`, and
 imports the [Bisq](../exchanges/bisq.md) escrow ledger in full mode, with
 `wallet` optional. Wallet CSV import results include `inserted_records`,
@@ -1200,14 +1211,45 @@ defaults `all` for read-only and `single` for wallet history), and either
 steps, and a pre-filled `/api-keys/authorize` link the user opens in their own
 browser.
 
-`ui.connections.btcpay.test` makes a single Greenfield request against
+`ui.connections.btcpay.test` sends a Greenfield GET using
 the saved-backend or inline instance credentials plus `store_id` (and optional
 `payment_method_id`, defaulting to `BTC-CHAIN`) to confirm that wallet history
 is readable. It returns `{backend, store_id, payment_method_id, ok: true}` on
 success, and otherwise propagates the structured error codes (`auth_error`
 with `details.missing_permission`, `not_found`, `network_error`) the sync path
-uses. `ui.backends.btcpay.test` stays a one-request store-list probe for
-connection health. Nothing is persisted.
+uses. `ui.backends.btcpay.test` checks connection health by listing stores.
+Both checks can [retry the same GET](backends.md#btcpay-server-greenfield-api)
+within the original grant and deadline. Neither saves a result.
+
+### Exchange and Coinos reads
+
+[Exchange setup and sync](exchange-desktop.md#daemon-kinds) and Coinos
+account reads can finish out of order. Match replies by `request_id`. The
+daemon accepts up to eight simultaneous provider reads and one sync per
+wallet. Exceeding either limit returns the retryable
+`project_operation_in_progress`. Local status stays available during
+provider requests and backoff. Each read has a single terminal response.
+A finite JSONL input ending at EOF drains accepted requests. Explicit
+shutdown, lock and book replacement cancel outstanding reads.
+
+Live JSONL clients can include `report_progress: true` alongside a nonempty
+string `request_id` at the top level. This applies to exchange test, preview,
+create and sync and to Coinos test, discovery and create. During a read the
+daemon may send `<request kind>.progress` with that ID before the terminal
+response. It samples changes at most once per second. The data contains
+only `requests` (HTTP attempts started, including retries) and
+`wait_seconds` (the current provider pause rounded up, otherwise zero).
+Total read time depends on how much history remains and any further
+pauses. Clients that omit the flag receive only the terminal response.
+
+`ui.connections.exchange.cancel` is a local operator action. Pass only
+`target_request_id`, a nonempty string naming a pending exchange test or
+preview or a Coinos test or discovery. A unique match returns
+`cancelled: true` and the original read ends with `cancelled`. A missing,
+ambiguous or ineligible target returns `cancelled: false`. There is no
+standing cancellation for a future request. The desktop uses this on
+dismissal and input changes. The assistant and MCP have no access to
+these requests.
 
 `ui.connections.coinos.key_guide`, `.test`, `.discover` and `.create` are the
 desktop's one Coinos setup (Rust only, never AI tools;
@@ -1220,8 +1262,10 @@ of the payment list) and `create` with `sync: true` (the account's first
 sync) contact Coinos, each under a consent for that request. `discover`
 returns the plan (wallets with free labels, counts, held and Savings rows,
 the on-chain and Liquid counterparts no owned wallet observes, prompts) and
-writes nothing; `create` checks every input and label before its first write
-and removes what it created when a later step fails.
+writes nothing. `create` checks the inputs and labels, reserves the writer
+and commits the local bundle together. A local failure rolls back the
+bundle. If the optional first account sync fails after that commit, the
+connection stays saved and the result includes `sync_error`.
 
 `ui.connections.bullbitcoin_wallet.create` configures Bull's unified mobile
 wallet CSV in one of two modes. The default `wallet_sources` mode accepts
@@ -1800,7 +1844,9 @@ The [Smart Import inbox](smart-import.md) starts with local desktop reads.
 folders, and returns numbered results. A `suggested_source` index identifies
 one export covering the other files in its group. Alternatively,
 `suggested_sources` lists the nonoverlapping whole files that together
-cover it. Neither grants authority to merge rows. A ready export with reason
+cover it. An `export_group` lists the indices of overlapping versions that
+must be simulated together for one wallet. Suggestions grant no authority
+to merge rows. A ready export with reason
 `crypto_history` uses all supported crypto in new wallet setup.
 `ui.wallets.inbox_select` accepts the same list, a one-based `index` and an
 eligible item's `digest`. For a validated descriptor export or a supported
@@ -1814,8 +1860,13 @@ and up to 20 `payment_rows` with position, booking date, amount and currency
 only. A parse refusal sets `payment_rows` to null. For a ready export it
 returns a `source_file`, `source_format` and `preview_token` to the native form.
 Only a unique compatible destination in the active profile adds a
-`suggested_wallet` ID with `match_reason` of `same_file` or `provider_id`.
-Treat this as a form default. Confirm the chosen wallet separately and
+`suggested_wallet` ID with `match_reason` of `same_file`, `provider_id` or
+`same_export_row`. Treat this as a form default. `review_target` requires
+explicit selection. For a mixed export, `scope_wallet` points to a single
+matching Bitcoin-only wallet. `scope_candidates` gives only eligible
+wallet IDs and a `needs_scope` flag each. No wallet configuration is
+returned. Changing scope requires its own confirmed `ui.wallets.update`.
+Confirm the chosen wallet separately and
 retain the import token. Neither response belongs in the shared cache or
 the agent tool catalog.
 Keep that token through `ui.wallets.import_preview`, `ui.wallets.create` and
@@ -1828,6 +1879,9 @@ For whole-file selection, `ui.wallets.inbox_plan` accepts `expected_scope`,
 `digest`, including folded alternatives. It returns a private `token`,
 `items` with file index, format, destination label, new-wallet and crypto
 flags and transaction counts, plus the excluded indices in `review`.
+Linked items include the same `export_group`. All its indices must be
+selected together or omitted together. The plan processes the files in
+index order against one destination and keeps an import run per file.
 The desktop mutation `ui.wallets.inbox_apply` takes the same inputs, the
 token, a nonempty `selected` array of distinct proposed indices and
 `confirm: true`. The daemon rebuilds the plan, verifies scope, source
@@ -1975,7 +2029,17 @@ before the kind's handler runs, the daemon compares it with the open book
 and refuses a mismatch with `stale_context`, so nothing in that request
 reaches a handler, a provider or a tool. Desktop dialogs that span an
 asynchronous step use it, and every desktop `ai.chat` turn carries the book
-it was asked in (see [AI](ai.md)).
+it was asked in (see [AI](ai.md)). The exchange and Coinos handlers
+retain the checked book context. They check it again when preparing a
+read, under the write lock when saving a connection and before publishing
+a sync. A change of active book during a request cannot redirect the save.
+
+Successful `ui.wallets.import_file`, `ui.wallets.import_samourai` and
+`ui.wallets.inbox_apply` requests normally end the desktop daemon session.
+If an exchange read is pending, the session stays open. The file receives
+its own receipt immediately after import. A sync checks the current book
+again when it publishes, including any rows just imported. Lock, shutdown,
+offline mode and a book switch still interrupt outstanding reads.
 
 `status.data.database_encrypted` reflects the live database file, so desktop
 views should prefer it over persisted UI identity when deciding whether a

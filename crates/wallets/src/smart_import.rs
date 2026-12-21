@@ -95,9 +95,38 @@ pub fn select(
             s(crate::inbox::token(profile, format, &file.bytes)),
         ),
     ]);
-    if let Some((wallet, reason)) = file.suggested_wallet(conn, profile, format, digest)? {
-        kassiber_envelope::set(&mut result, "suggested_wallet", s(wallet));
-        kassiber_envelope::set(&mut result, "match_reason", s(reason));
+    use crate::inbox::Destination;
+    let mut destination = file.destination(conn, profile, format, digest)?;
+    if let Some(candidates) = file.scope_candidates(conn, profile, format)? {
+        let review = match &destination {
+            Destination::Matched(id, _) => candidates.get(id) != Some(&false),
+            Destination::Narrow(id) => candidates.get(id) != Some(&true),
+            Destination::New => !candidates.is_empty(),
+            Destination::Review => true,
+        };
+        if review {
+            destination = Destination::Review;
+        }
+        if !matches!(destination, Destination::New) {
+            let flags = candidates
+                .into_iter()
+                .map(|(id, narrow)| dict([("id", s(id)), ("needs_scope", Value::Bool(narrow))]))
+                .collect();
+            kassiber_envelope::set(&mut result, "scope_candidates", Value::List(flags));
+        }
+    }
+    match destination {
+        Destination::Matched(wallet, reason) => {
+            kassiber_envelope::set(&mut result, "suggested_wallet", s(wallet));
+            kassiber_envelope::set(&mut result, "match_reason", s(reason));
+        }
+        Destination::Narrow(wallet) => {
+            kassiber_envelope::set(&mut result, "scope_wallet", s(wallet))
+        }
+        Destination::Review => {
+            kassiber_envelope::set(&mut result, "review_target", Value::Bool(true))
+        }
+        Destination::New => {}
     }
     Ok(result)
 }

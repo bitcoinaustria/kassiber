@@ -493,6 +493,29 @@ fn scenes_are_accessible_and_translated() {
                     "{label}: missing {expected}"
                 );
             }
+            if !default_book && name.starts_with("wallets-detail-exchange-card-review") {
+                assert!(
+                    elements
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("exchange-refusal-skip")),
+                    "{label}: missing review"
+                );
+                let masked = name.ends_with("-masked");
+                for digits in ["12345678901", "12345678902"] {
+                    let shown = elements.iter().any(|e| {
+                        e.text.as_deref().is_some_and(|s| s.contains(digits))
+                            || e.label.as_deref().is_some_and(|s| s.contains(digits))
+                    });
+                    assert_eq!(shown, !masked, "{label}: review amount visibility");
+                    if masked {
+                        assert!(
+                            !format!("{tree:?}").contains(digits),
+                            "{label}: amount in accessibility tree"
+                        );
+                    }
+                }
+            }
+
             // Not vacuous: every render has a real tree. (A modal dialog or open menu takes the
             // page out of the tree, so a single render can be small; the totals are checked below.)
             let (nodes, named) = tree_size(&tree);

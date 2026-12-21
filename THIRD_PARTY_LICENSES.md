@@ -154,7 +154,8 @@ third-party package or runtime requirement is added.
 | `url` / `idna` / `idna_adapter` | `2.5` / locked transitive / `~1.0`, default features off | URL and redirect-origin parsing without DNS; the adapter's ASCII-only mode enforces reviewed A-label host identities without pulling in ICU4X | MIT OR Apache-2.0 |
 | `form_urlencoded` / `percent-encoding` / `utf8_iter` / `smallvec` | locked transitive | URL query/escape parsing and IDNA ASCII validation support | MIT OR Apache-2.0 |
 | `mail-parser` / `encodify` / `hashify` / `simdutf8` | `1.0.5` / `1.0.3` / `0.3.2` / `0.1.5` | Offline MIME parsing and transfer decoding of selected purchase emails | MIT OR Apache-2.0 |
-| `base64` | `0.22` | Explicit HTTP proxy Basic authentication, separately from target headers | MIT OR Apache-2.0 |
+| `base64` | `0.22` | Explicit HTTP proxy Basic authentication, Kraken secret decoding and Coinbase API key and JWT encoding | MIT OR Apache-2.0 |
+| `p256` | `0.13.2` (already locked) | Coinbase App requires ES256 JWTs for read-only API requests. Rust's standard library and the Bitcoin libraries do not provide P-256 signing. Uses RustCrypto's ECDSA and key decoders. | Apache-2.0 OR MIT |
 
 | `rusqlite` / `libsqlite3-sys` | `0.40.1` (exact) / locked transitive | Existing-book Rust runtime; SQLite's backup/transaction APIs and bundled SQLCipher are unavailable in the standard library | MIT / MIT (bindings); public domain (SQLite), BSD-style (SQLCipher community) |
 | `openssl-src` / `openssl-sys` | locked transitive | Vendored SQLCipher crypto on Linux/Windows avoids an undeclared system OpenSSL runtime; macOS selects CommonCrypto | Apache-2.0 / MIT |

@@ -27,16 +27,34 @@ line shows the file number, asset scope, proposed new or existing wallet
 and how many transactions would be added, updated or skipped. Review the
 destinations. Select all across pages or clear individual files, then
 confirm the selection once. You can go back to set up a file individually.
-On a repeat, the provider can refresh existing prices or metadata. Those
-rows count as updated even when the price stays the same.
+A repeated row counts as skipped when it brings no new information.
+A new price, a change in its source or new payment details can update
+an existing row without creating another transaction.
 
-The plan uses the covering export or complementary whole files when the
-comparison supports that choice. It leaves out competing versions, uncertain
-wallet matches, incompatible fiat prices, corrections and possible overlaps
-with another wallet in the book. Separate files from the same provider can
-propose separate wallets.
-Use individual setup if they belong to the same account. Bank statements,
-wallet policies and files that need more input keep their own review steps.
+If the bank or exchange offers a fresh export every month, you can leave
+the overlapping rows in place. Use the same wallet for the same account.
+For example, a January–March export and a February–April export with matching
+records for February and March can go into one wallet. On a new book, the
+plan counts January through April once. If January through March are already
+in that wallet, it adds only April. There is no need to remove individual
+rows before importing. If both files contain two equal payments made at
+the same time, both payments remain in the book. A third matching payment
+in the newer file adds one.
+
+Ledger Live can show two accounts receiving the same amount in one
+transaction. Keep the **Account Name** column and both rows. Each account
+gets its own booking under the original operation hash. For a later export
+that adds another account to the same operation, include the original rows
+so the plan can verify the destination. A hash alone cannot choose a wallet.
+
+The plan can suggest the most complete file, complementary whole files or
+a group of overlapping versions. Select or clear the whole group together.
+Check the account and destination on the plan. Unrelated files from the
+same provider can propose separate wallets. If they belong to the same
+account, choose that wallet in individual setup. Competing versions,
+uncertain matches, incompatible prices, corrections and possible overlaps
+with another wallet stay out of automatic selection. Bank statements,
+wallet policies and files that need input keep their own review steps.
 
 Kassiber checks the files and book again when you confirm. If a selected
 import fails or its effect changes, the entire selection rolls back,
@@ -141,19 +159,25 @@ as a possible match. Known venues and original references must also agree.
 Differences in those terms or multiple records in that
 group count as a conflict. For each file pair, `reasons` lists the differences
 found across its conflicting groups. These can be `source`, `reference`,
-`kind`, `amount`, `fee`
+`time`, `kind`, `amount`, `fee`
 (including how it was applied), `currency`, `execution_value` or
-`multiple_records`. Repeated entries
-at the same time require review before comparing individual values.
-Two legitimate purchases can look identical. No suggestion merges,
-excludes or changes a row. Check the original records and account identities.
+`multiple_records`. Repeated entries at the same time can be legitimate.
+This summary cannot tell which entries to keep.
 
-When one file has strictly more normalized entries and matches every entry
-in every other file in its overlap group, `suggested_source` identifies that
-file by number. A tie, conflicting or repeated movements, or an incomplete
-scan prevents this recommendation. The desktop initially folds the smaller
-exports together. Expand them to inspect each alternative. These comparisons
-cover the current selection only. Matching terms cannot prove identity.
+For versions from the same reader, Smart Import also compares the complete
+original records, including accounts, times, references and fees. It counts
+identical occurrences separately. If one file covers every occurrence,
+`suggested_source` identifies that file. For equal complete versions the
+first one suffices. Otherwise `export_group` can link overlapping files
+when each shared instant has the same set of receipts and at least one
+version shows every occurrence at that instant. Two copies of a payment
+in one version and three in the next count as three. A partially matching
+swap or a shifted reference requires review.
+
+For different sources, a single covering file must be strictly larger and
+match each other file in full. An incomplete scan prevents recommendations.
+Expand folded files to inspect alternatives. A suggestion never changes
+the book.
 
 Sometimes two exports cover different years and a third overlaps both.
 If unique movements require several files, the inbox can suggest them
@@ -185,11 +209,13 @@ contents. The provider reader uses the verified in-memory bytes. A stale
 selection needs a new inspection. A digest alone authorizes no book change.
 Both individual selection and the folder plan look for a destination in
 the active profile.
-It can preselect the one wallet with a still-active import of these exact
-bytes or matching exchange transaction IDs and compatible movement details.
-A tie, a conflicting movement, an incomplete lookup or a narrower asset
-scope leaves the target unset. Verify the destination before confirming.
-A matching amount or a tax export's exchange label alone cannot pick a wallet.
+A single eligible wallet can match by a previous import of those exact
+bytes, compatible provider transaction IDs, or the same original export
+records. A renamed or reordered file can therefore lead back to the same
+wallet. Excluded transactions and rolled-back runs cannot establish a
+destination. A matching amount or a tax export's exchange label alone is
+insufficient. Conflicting records, multiple destinations or an incomplete
+lookup leave the decision to you. Verify the destination before confirming.
 The path-based routes are unavailable to AI tools.
 
 ## Reader inventory
@@ -220,11 +246,14 @@ stored decimal values, ignores display formatting and uses date cells only
 in date columns. It never recalculates a formula. Unclear layouts stay in
 review. Koinly has no verified transaction reader yet.
 
-A ready `crypto_history` export opens setup for a new wallet or a matching
-wallet that already covers those assets. Confirming the source
-automatically includes supported crypto assets after a fresh check of the
-same bytes. Both sides of a swap stay together. The asset question remains
-available in manual provider setup. Existing wallets keep their own scope.
+New wallets for a ready `crypto_history` export include supported crypto
+after a fresh check of the same bytes. Both sides of a swap stay together.
+If the matching wallet tracks only Bitcoin, individual setup offers to
+expand it. Confirm the scope change with the book passphrase or the
+plaintext acknowledgement, then confirm the import separately. You can
+cancel without changing scope. A scope change that you already confirmed
+remains in effect if you cancel the import. Manual provider setup still
+offers the asset question.
 The reader checks amounts at 10⁻¹¹ precision, preserves exact values and
 leaves missing prices for review.
 An import creates no new blockchain observer for those assets.

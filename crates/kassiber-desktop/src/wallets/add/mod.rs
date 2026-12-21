@@ -56,6 +56,30 @@ pub struct InboxFile {
     pub index: usize,
     pub crypto_history: bool,
     pub token: String,
+    pub target: InboxTarget,
+}
+
+#[derive(Clone, Default)]
+pub struct InboxTarget {
+    pub review: bool,
+    /// Only the private Smart Import handoff supplies eligible destinations
+    /// and scopes. A wallet list snapshot does not contain configuration.
+    pub scopes: HashMap<String, super::assets::model::Scope>,
+}
+
+impl InboxFile {
+    fn accepts(&self, id: &str) -> bool {
+        !self.crypto_history || self.target.scopes.contains_key(id)
+    }
+}
+
+pub fn inbox_scope_wallet(app: &App) -> Option<&str> {
+    let state = st(app);
+    let id = &state.history.as_ref()?.target;
+    let file = state.form.inbox_file.as_ref()?;
+    (file.crypto_history
+        && file.target.scopes.get(id) == Some(&super::assets::model::Scope::Bitcoin))
+    .then_some(id.as_str())
 }
 
 /// `SetupFormState`.
@@ -448,6 +472,14 @@ pub fn history_uses_existing(app: &App) -> bool {
 /// `historyTarget`: the chosen wallet in `ui.wallets.list`.
 pub fn history_target(app: &App) -> Option<Value> {
     let id = st(app).history.as_ref()?.target.clone();
+    if st(app)
+        .form
+        .inbox_file
+        .as_ref()
+        .is_some_and(|file| !file.accepts(&id))
+    {
+        return None;
+    }
     submit::wallets(app)
         .into_iter()
         .find(|w| w.get("id").and_then(Value::as_str) == Some(id.as_str()))
@@ -475,6 +507,9 @@ pub fn source_for_category(category: &str, history: bool) -> Option<&'static Sou
 /// the CSV format among the file formats, and once the wallet list is in, a wallet whose kind
 /// names one parser opens straight on that format's setup.
 pub fn open_history(app: &mut App, wallet: Option<String>) {
+    if submitting(app) {
+        return;
+    }
     open(app, None);
     let csv = source("csv").unwrap_or(&crate::overview::catalog::SOURCES[0]);
     app.ov.add_category = Some("files");
@@ -501,6 +536,9 @@ pub fn open_files(app: &mut App) {
 /// The Coverage card's Import newer export: the history import into `wallet`, opened straight on
 /// `src` when the card knows the parser (`initialSourceId`), else seeded from the wallet's kind.
 pub fn open_history_on(app: &mut App, wallet: String, src: Option<&'static Source>) {
+    if submitting(app) {
+        return;
+    }
     open_history(app, Some(wallet));
     if let Some(src) = src.filter(|s| is_history_source(s)) {
         mark_history_chosen(app);
@@ -585,6 +623,7 @@ fn open_dialog(app: &mut App, initial_source: Option<&str>, preferred_core: Opti
         return;
     }
     crate::overview::open_add_connection(app);
+    coinos::clear(app);
     let btcpay = std::mem::take(&mut app.wallets.add.btcpay);
     let exchange = std::mem::take(&mut app.wallets.add.exchange);
     let ledger = ledger_preview::restart(std::mem::take(&mut app.wallets.add.ledger));
@@ -635,6 +674,8 @@ fn load_reads(app: &mut App) {
 
 /// The web's `useEffect([selected])`: a fresh form and cleared results for `src`.
 pub fn reset_form(app: &mut App, src: &'static Source) {
+    crate::wallets::assets::clear_inbox(app);
+    submit::dismiss_asset_preview(app);
     let s = stm(app);
     s.form = Form::defaults(src);
     s.origin = None;
@@ -647,6 +688,7 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
     s.last_import = None;
     s.refused = None;
     s.asset_ask = None;
+    s.asset_ask_pending = None;
     s.asset_error = None;
     s.asset_notice = None;
     s.bip329_preview = None;
@@ -677,10 +719,11 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
     s.focus_required = None;
     ledger_preview::set_source(app, None);
     btcpay::reset(app);
+    exchange::reset(app, meta(src.id).exchange.unwrap_or_default());
     if meta(src.id).kind() == SetupKind::Coinos {
         coinos::reset(app);
-    } else if let Some(ex) = meta(src.id).exchange {
-        exchange::reset(app, ex);
+    } else {
+        coinos::clear(app);
     }
     submit::apply_default_backend(app);
 }
@@ -699,7 +742,9 @@ pub fn close(app: &mut App) {
         submit::dismiss_job(app);
     }
     app.ov.add_open = false;
+    crate::wallets::assets::clear_inbox(app);
     hardware::back(app);
+    clear_api_setup(app);
     let s = stm(app);
     s.accounts.clear();
     s.accounts_request = None;
@@ -824,6 +869,9 @@ pub fn submit_setup(app: &mut App) {
 /// A paired provider's "connect with a key or import a file" choice: the setup moves to that
 /// source (`selectSourceForSetup`).
 pub fn choose_source_mode(app: &mut App, id: &'static str) {
+    if !submit::can_change_source_mode(app) {
+        return;
+    }
     let Some(src) = source(id) else {
         return;
     };
@@ -861,7 +909,24 @@ pub(super) fn back(a: &mut App) {
     }
 }
 
+/// Submitted saves own their tickets. Pasted credentials and outstanding
+/// checks or previews belong only to the open form.
+fn clear_api_setup(app: &mut App) {
+    let coinos = meta(st(app).form_for).kind() == SetupKind::Coinos;
+    coinos::clear(app);
+    if coinos || !st(app).exchange.exchange.is_empty() {
+        exchange::reset(app, "");
+        let s = stm(app);
+        // Re-selecting this source needs a fresh provider and its key guide.
+        s.form_for = "";
+        s.asset_ask = None;
+        s.asset_ask_pending = None;
+        s.asset_error = None;
+    }
+}
+
 fn setup_back(a: &mut App) {
+    clear_api_setup(a);
     let review = reviewing_wallet(a);
     let s = stm(a);
     s.select = None;
@@ -1098,6 +1163,8 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             && can_continue(app, src)
             && m.kind() != SetupKind::Planned
             && (!btcpay_setup || btcpay::can_submit(app))
+            && !submit::inbox_blocked(app)
+            && inbox_scope_wallet(app).is_none()
             && !submit::missing_backend(app)
             && !(m.source_format == Some("generic_ledger") && ledger_preview::blocks_submit(app))
             && !(m.source_format == Some("generic_ledger")
@@ -1250,10 +1317,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if !app.ov.add_open && st(app).opened && !submitting(app) {
         stm(app).opened = false;
         btcpay::reset(app);
-        // The dialog's content unmounts with it: typed exchange keys, the test outcome and the
-        // link error go (the sync status the connection page shows stays).
-        let ex = std::mem::take(&mut stm(app).exchange.exchange);
-        exchange::reset(app, &ex);
+        clear_api_setup(app);
     }
     if !app.ov.add_open && scanner::is_open(app) {
         // The dialog went away under the scanner: its camera stops with it.
@@ -1674,6 +1738,27 @@ pub fn scoped(app: &App, mut args: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn returning_to_the_same_api_setup_keeps_the_provider_and_forgets_the_old_key() {
+        for (source, provider) in [
+            ("kraken", "kraken"),
+            ("bitpanda", "bitpanda"),
+            ("bitstamp-api", "bitstamp"),
+        ] {
+            let mut app = crate::app::tests::quiet_app();
+            open(&mut app, Some(source));
+            stm(&mut app).exchange.api_key = TextEdit::new("earlier");
+            back(&mut app);
+            assert!(st(&app).exchange.api_key.text.is_empty());
+            app.ov.add_selected = Some(source);
+            continue_to_setup(&mut app);
+            assert_eq!(st(&app).step, Step::Setup, "{source}");
+            let current = exchange::current_credentials(&app);
+            assert_eq!(current.exchange, provider);
+            assert!(current.api_key.is_empty());
+        }
+    }
 
     #[test]
     fn node_add_wallet_does_not_inherit_the_folders_public_default() {

@@ -106,7 +106,10 @@ impl Funding {
 /// so none is known to be the only one of its `refid`) but keeps the
 /// Lightning entries it read: those rows never moved on chain whatever the
 /// rest says.
-pub(super) fn read(client: &Client<'_>, pages: &mut usize) -> (Funding, Vec<(bool, AppError)>) {
+pub(super) fn read(
+    client: &Session<'_, '_>,
+    pages: &mut usize,
+) -> (Funding, Vec<(bool, AppError)>) {
     let mut funding = Funding::default();
     let mut failed = vec![];
     for (path, inbound, form) in READS {
@@ -125,7 +128,7 @@ pub(super) fn read(client: &Client<'_>, pages: &mut usize) -> (Funding, Vec<(boo
 
 /// Every page of one status read, into `found` as they arrive.
 fn direction(
-    client: &Client<'_>,
+    client: &Session<'_, '_>,
     (path, inbound, form): (&str, bool, &[Field]),
     pages: &mut usize,
     found: &mut Vec<(String, Entry)>,

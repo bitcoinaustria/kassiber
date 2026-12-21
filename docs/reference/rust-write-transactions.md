@@ -210,7 +210,8 @@ connection can reach). Each row lists the opener as it now stands.
 | `wallets/src/sync.rs` | `sync_local` | `write_savepoint` (was `savepoint()`; merged with connections) | write |
 | `wallets/src/sync/btcpay.rs` | `nested` | `begin_write_savepoint` (was `SAVEPOINT`; merged with connections) | write |
 | `wallets/src/analysis_ops/watches.rs` | `acknowledge` | `BEGIN IMMEDIATE` (was `BEGIN`) | write |
-| `wallets/src/file_import.rs` | `run` | `WriteLock` (was `SAVEPOINT`, then `begin_write_savepoint`) | write |
+| `wallets/src/file_import.rs` | `run` | `WriteLock` for one file, or borrow the folder's writer for the complete selection | write |
+| `wallets/src/inbox/batch.rs` | `execute` | `WriteLock` per trial on the disposable copy and one for the entire confirmed selection on the live book | write |
 | `wallets/src/file_import/samourai.rs` | `execute` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `wallets/src/file_import/document/coordinator.rs` | `import_draft` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `wallets/src/freshness/execution.rs` | `begin` | `BEGIN IMMEDIATE` (was `BEGIN DEFERRED`) | write |

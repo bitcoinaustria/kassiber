@@ -4063,6 +4063,7 @@ dependencies = [
 name = "kassiber-wallets"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bdk_chain",
  "bdk_core",
  "bdk_wallet",
@@ -4093,6 +4094,7 @@ dependencies = [
  "lwk_common",
  "lwk_wollet",
  "miniscript",
+ "p256",
  "regex",
  "serde",
  "serde_json",

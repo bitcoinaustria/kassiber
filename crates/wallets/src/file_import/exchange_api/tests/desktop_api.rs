@@ -111,6 +111,193 @@ fn kraken_check_signs_the_first_page_of_both_histories() {
 }
 
 #[test]
+fn kraken_preview_recovers_on_the_throttled_page_without_restarting() {
+    let fake = serve("kraken", |n, _, target| {
+        if n == 1 {
+            return (
+                200,
+                json!({"error":["EAPI:Rate limit exceeded"]}).to_string(),
+            );
+        }
+        kraken_page(n, target)
+    });
+    let conn = book();
+    let before = tables(&conn);
+    let preview = desktop::preview(
+        &conn,
+        &backend("kraken", &fake.url),
+        &gate(online()),
+        "test",
+        &mut |route| Some(Consent::explicit_trigger(route.request())),
+    )
+    .unwrap();
+    assert!(truthy(at(&preview, "preview_token")));
+    assert_eq!(tables(&conn), before);
+    let seen = fake.seen.lock().unwrap();
+    let requests: Vec<_> = seen
+        .iter()
+        .map(|r| {
+            assert!(r.signed);
+            let (path, body) = r.target.split_once('?').unwrap();
+            let (nonce, form) = body.split_once('&').unwrap();
+            (path, nonce, form)
+        })
+        .collect();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[1].0, "/0/private/Ledgers");
+    assert_eq!(
+        (requests[1].0, requests[1].2),
+        (requests[2].0, requests[2].2)
+    );
+    assert!(requests.windows(2).all(|pair| pair[0].1 < pair[1].1));
+}
+
+/// An ETH amount finer than the book can hold rules out crypto. The
+/// preview must still be able to offer Bitcoin using the same snapshot,
+/// even if record construction (rather than the parser) found the issue.
+#[test]
+fn exchange_preview_reuses_the_history_for_bitcoin_after_a_precision_refusal() {
+    let fine = "0.000000000001";
+    let time = "2024-02-01T10:00:00.000Z";
+    let coinbase = vec![
+        (
+            "/v2/accounts",
+            json!({"data":[{"id":"eth","currency":{"code":"ETH","type":"crypto"}}],"pagination":{"next_uri":null}}),
+        ),
+        (
+            "/v2/accounts/eth/transactions",
+            json!({"data":[{
+            "id":"a","type":"receive","created_at":time,"status":"completed",
+            "amount":{"amount":fine,"currency":"ETH"}
+        }],"pagination":{"next_uri":null}}),
+        ),
+    ];
+    let bitpanda = vec![
+        (
+            "/v1/api-keys/current",
+            json!({"data":{"scopes":["trading","transaction"]}}),
+        ),
+        (
+            "/v1/assets",
+            json!({"has_next_page":false, "data":[
+                {"id":"b","symbol":"BTC","type":"crypto"},{"id":"e","symbol":"ETH","type":"crypto"}
+            ]}),
+        ),
+        (
+            "/v1/currencies",
+            json!({"data":[{"id":"eur","symbol":"EUR"}]}),
+        ),
+        (
+            "/v1/operations",
+            json!({"has_next_page":false,"data":[{
+                "operation_id":"op","operation_type":"DEPOSIT","transactions":[{
+                    "transaction_id":"tx","asset_amount":{"asset_id":"e","value":fine},
+                    "flow":"INCOMING","credited_at":time,"status":"BOOKED_BALANCE_CHANGED"
+                }]
+            }]}),
+        ),
+    ];
+    let bitstamp = vec![(
+        "/api/v2/user_transactions/",
+        json!([{
+            "id":1, "type":"0","datetime":"2024-02-01 10:00:00","eth":fine,"fee":"0.00"
+        }]),
+    )];
+    let bitvavo = vec![(
+        "/v2/account/history",
+        json!({"currentPage":1,"totalPages":1,"items":[{
+            "transactionId":"tx","type":"deposit","executedAt":time,"receivedCurrency":"ETH","receivedAmount":fine
+        }]}),
+    )];
+    for (kind, pages) in [
+        ("coinbase", coinbase),
+        ("bitpanda", bitpanda),
+        ("bitstamp", bitstamp),
+        ("bitvavo", bitvavo),
+    ] {
+        let expected = pages.iter().map(|(path, _)| *path).collect::<Vec<_>>();
+        let fake = serve(kind, move |_, _, target| {
+            let path = target.split('?').next().unwrap();
+            match pages.iter().find(|(p, _)| *p == path) {
+                Some((_, body)) => (200, body.to_string()),
+                None => (404, "{}".to_owned()),
+            }
+        });
+        let conn = book();
+        let before = tables(&conn);
+        let preview = |consent: bool, offline| {
+            desktop::preview(
+                &conn,
+                &backend(kind, &fake.url),
+                &gate(Arc::new(AtomicBool::new(offline))),
+                "test",
+                &mut |route| consent.then(|| Consent::explicit_trigger(route.request())),
+            )
+        };
+        assert_eq!(
+            preview(false, false).unwrap_err().code,
+            "interaction_required",
+            "{kind}"
+        );
+        assert_eq!(
+            preview(true, true).unwrap_err().code,
+            "network_egress_disabled",
+            "{kind}"
+        );
+        assert!(targets(&fake).is_empty(), "{kind}");
+        let result = preview(true, false).unwrap_or_else(|e| panic!("{kind}: {e:?}"));
+        assert_eq!(
+            at(&result, "bitcoin_only"),
+            &Py::Bool(true),
+            "{kind}: {result:?}"
+        );
+        assert_eq!(
+            at(&result, "choice"),
+            &Py::Bool(false),
+            "{kind}: {result:?}"
+        );
+        assert!(truthy(at(&result, "crypto_error")), "{kind}: {result:?}");
+        assert!(truthy(at(&result, "preview_token")), "{kind}: {result:?}");
+        assert_eq!(targets(&fake), expected, "{kind}");
+        assert_eq!(tables(&conn), before);
+    }
+}
+
+#[test]
+fn binance_rebuilds_signed_queries_and_respects_bans_and_clock_errors() {
+    let fake = serve("binance", |n, _, _| match n {
+        0 => (503, "{}".into()),
+        1 => (400, r#"{"code":-1003,"msg":"slow down"}"#.into()),
+        _ => (200, BINANCE_READ_ONLY.into()),
+    });
+    check(&backend("binance", &fake.url), true, false)
+        .0
+        .unwrap();
+    let seen = fake.seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert!(seen.iter().all(|r| r.signed));
+    assert!(seen.windows(2).all(|rs| rs[0].target != rs[1].target));
+    for (status, code, kind) in [
+        (418, -1003, "rate_limited"),
+        (400, -1021, "auth_error"),
+        (200, -2015, "auth_error"),
+    ] {
+        let fake = serve("binance", move |_, _, _| {
+            (
+                status,
+                json!({"code":code,"msg":"private reason"}).to_string(),
+            )
+        });
+        let error = check(&backend("binance", &fake.url), true, false)
+            .0
+            .unwrap_err();
+        assert_eq!(error.code, kind);
+        assert!(!format!("{error:?}").contains("private reason"));
+        assert_eq!(fake.seen.lock().unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn binance_check_accepts_only_read_only_keys() {
     let fake = binance(BINANCE_READ_ONLY);
     let result = check(&backend("binance", &fake.url), true, false)
@@ -166,10 +353,10 @@ fn binance_check_accepts_only_read_only_keys() {
 }
 
 /// Bitpanda's documented shapes: one BTC crypto asset, EUR, one operation.
-fn bitpanda(limits: (u16, &'static str)) -> loopback::Fake {
+fn bitpanda(key: (u16, &'static str)) -> loopback::Fake {
     serve("bitpanda", move |_, _, target| {
         match target.split('?').next().unwrap() {
-            "/v1/trading-limits" => (limits.0, limits.1.to_owned()),
+            "/v1/api-keys/current" => (key.0, key.1.to_owned()),
             "/v1/currencies" => (
                 200,
                 r#"{"data":[{"id":"b88b8466-efe3-11eb-b56f-0691764446a7","symbol":"EUR"}]}"#.into(),
@@ -185,7 +372,10 @@ fn bitpanda(limits: (u16, &'static str)) -> loopback::Fake {
 
 #[test]
 fn bitpanda_check_refuses_trading_keys_then_reads_with_both_scopes() {
-    let fake = bitpanda((401, r#"{"error":{"code":"insufficient_scope"}}"#));
+    let fake = bitpanda((
+        200,
+        r#"{"data":{"scopes":["TRADING","TRANSACTION","balance"]}}"#,
+    ));
     let result = check(&backend("bitpanda", &fake.url), true, false)
         .0
         .unwrap();
@@ -200,21 +390,24 @@ fn bitpanda_check_refuses_trading_keys_then_reads_with_both_scopes() {
     assert_eq!(
         seen,
         [
-            "/v1/trading-limits",
+            "/v1/api-keys/current",
             "/v1/currencies",
             "/v1/operations?page_size=1"
         ]
     );
-    for limits in [
-        (200, r#"{"data":[]}"#),
-        (404, r#"{"error":{"code":"not_found"}}"#),
+    for key in [
+        (
+            200,
+            r#"{"data":{"scopes":["trading","transaction","trading-write"]}}"#,
+        ),
+        (401, r#"{"error":{"code":"invalid_api_key"}}"#),
     ] {
-        let fake = bitpanda(limits);
+        let fake = bitpanda(key);
         let error = check(&backend("bitpanda", &fake.url), true, false)
             .0
             .unwrap_err();
         assert_eq!(error.code, "auth_error");
-        assert_eq!(targets(&fake), ["/v1/trading-limits"]);
+        assert_eq!(targets(&fake), ["/v1/api-keys/current"]);
     }
 }
 
@@ -269,6 +462,8 @@ fn checks_need_consent_an_open_gate_and_credentials() {
         "binance",
         "bitpanda",
         "bitvavo",
+        "bitstamp",
+        "bitfinex",
         "bitcoinde",
         "coinos",
     ] {
@@ -302,6 +497,8 @@ fn checks_withhold_an_echoed_key_and_secret() {
         "binance",
         "bitpanda",
         "bitvavo",
+        "bitstamp",
+        "bitfinex",
         "bitcoinde",
         "coinos",
     ] {
@@ -331,13 +528,31 @@ fn checks_withhold_an_echoed_key_and_secret() {
         let shown = kassiber_pyjson::dumps(&error.envelope(None), &Default::default()).unwrap();
         assert!(!shown.contains(loopback::KEY), "{kind}: {shown}");
         assert!(!shown.contains(&secret), "{kind}: {shown}");
-        // Bitpanda, Bitvavo and Bitcoin.de keep only a known error code, and
-        // Coinos only the status, so their free text (and the echo in it) is
-        // dropped rather than shown redacted.
-        if !matches!(kind, "bitpanda" | "bitvavo" | "bitcoinde" | "coinos") {
-            assert!(shown.contains("<redacted>"), "{kind}: {shown}");
-        }
+        assert!(!shown.contains("bad "), "{kind}: {shown}");
+        assert!(!error.retryable, "{kind}: {shown}");
     }
+
+    // Kraken also returns errors with HTTP 200. Its details keep the
+    // reason while withholding the secret, which is never sent on the wire.
+    let secret = backend("kraken", "")["auth_header"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let echoed = secret.clone();
+    let fake = serve("kraken", move |_, _, _| {
+        (
+            200,
+            json!({"error":[format!("EAPI:Invalid signature {echoed}")]}).to_string(),
+        )
+    });
+    let error = check(&backend("kraken", &fake.url), true, false)
+        .0
+        .unwrap_err();
+    assert_eq!(error.code, "auth_error");
+    assert_eq!(
+        at(error.details.as_ref().unwrap(), "kraken_errors"),
+        &Py::List(vec![s("EAPI:Invalid signature <redacted>")])
+    );
 }
 
 #[test]

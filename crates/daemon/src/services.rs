@@ -15,6 +15,18 @@ pub fn kinds() -> impl Iterator<Item = &'static str> {
         .chain(crate::connections::KINDS.iter().copied())
         .chain(crate::sources::KINDS.iter().copied())
 }
+pub(crate) fn arguments<'a>(
+    args: Option<&'a Value>,
+    empty: &'a Value,
+) -> Result<&'a Value, AppError> {
+    match args {
+        None | Some(Value::Null) => Ok(empty),
+        Some(v @ Value::Dict(_)) => Ok(v),
+        Some(v) => Err(AppError::new("validation", "daemon args must be an object")
+            .with_details(dict([("type", kassiber_envelope::s(type_name(v)))]))),
+    }
+}
+
 pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<Value, AppError> {
     let empty = dict::<&str>([]);
     // These reads ignore their arguments, as Python's handlers do.
@@ -24,14 +36,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
     if kind == "ui.connections.sources" {
         return crate::connections::execute(book, kind, &empty);
     }
-    let args = match args {
-        None | Some(Value::Null) => &empty,
-        Some(v @ Value::Dict(_)) => v,
-        Some(v) => {
-            return Err(AppError::new("validation", "daemon args must be an object")
-                .with_details(dict([("type", kassiber_envelope::s(type_name(v)))])))
-        }
-    };
+    let args = arguments(args, &empty)?;
     if crate::backends::KINDS.contains(&kind) {
         return crate::backends::execute(book, kind, args);
     }

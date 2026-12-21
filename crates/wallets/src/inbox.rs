@@ -21,6 +21,7 @@ pub use reader::{serve_wallet_reader, WORKER_FLAG};
 mod overlap;
 #[path = "inbox/target.rs"]
 mod target;
+pub(crate) use target::Destination;
 #[cfg(test)]
 #[path = "inbox/tests.rs"]
 mod tests;
@@ -79,7 +80,7 @@ pub(crate) struct SelectedFile {
     pub path: PathBuf,
     pub bytes: Vec<u8>,
     tax_table: Option<Vec<Vec<String>>>,
-    parsed: Vec<csv::Row>,
+    checked: Vec<target::Checked>,
     crypto: bool,
 }
 
@@ -290,11 +291,17 @@ impl<'a> Scan<'a> {
                 };
             } else {
                 self.seen.insert(key, index);
+                let selected = self.review == Some((index, hash.as_str()))
+                    || (self.batch.is_some() && item.status == "ready");
+                let mut checked = Vec::new();
                 if item.status == "ready" {
-                    let Some(coverage) =
-                        self.overlap
-                            .include(index, item.format, &item.parsed, self.deadline)
-                    else {
+                    let Some(coverage) = self.overlap.include(
+                        index,
+                        item.format,
+                        &item.parsed,
+                        self.deadline,
+                        selected.then_some(&mut checked),
+                    ) else {
                         row["status"] = json!("needs_input");
                         row["reason"] = json!("review_rows");
                         if self.overlap.limited(self.deadline) {
@@ -318,15 +325,13 @@ impl<'a> Scan<'a> {
                     }
                     row["digest"] = json!(hash);
                 } else if item.status == "ready" || matches!(item.format, "bank_csv" | "camt053") {
-                    if self.review == Some((index, hash.as_str()))
-                        || (self.batch.is_some() && item.status == "ready")
-                    {
+                    if selected {
                         let file = SelectedFile {
                             format: item.format.to_string(),
                             path: path.to_path_buf(),
                             bytes: bytes.to_vec(),
                             tax_table: item.tax_table,
-                            parsed: item.parsed,
+                            checked,
                             crypto: item.reason == "crypto_history",
                         };
                         if let Some(batch) = &mut self.batch {

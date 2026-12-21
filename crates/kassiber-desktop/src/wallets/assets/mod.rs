@@ -11,8 +11,8 @@
 //! after storing `crypto` the exchange card runs its own Sync now, and the import result
 //! imports the same file again only when this dialog kept the path the user chose.
 //!
-//! Two surfaces keep their own state: the wallet detail's exchange card and the Add connection
-//! dialog's import result. Tags `"wallets.assets.…"`.
+//! The exchange card, import result and Smart Import selection each keep
+//! their own confirmation state. A pending selection never starts an import.
 
 pub mod model;
 
@@ -36,6 +36,8 @@ pub enum Surface {
     Card,
     /// The Add connection dialog's import result.
     Import,
+    /// The Smart Import target before import.
+    Inbox,
 }
 
 /// One notice's `useState`s.
@@ -71,12 +73,14 @@ pub struct Submitted {
 pub struct State {
     pub card: Notice,
     pub import: Notice,
+    pub inbox: Notice,
 }
 
 fn notice(app: &App, s: Surface) -> &Notice {
     match s {
         Surface::Card => &app.wallets.assets.card,
         Surface::Import => &app.wallets.assets.import,
+        Surface::Inbox => &app.wallets.assets.inbox,
     }
 }
 
@@ -84,6 +88,7 @@ fn notice_mut(app: &mut App, s: Surface) -> &mut Notice {
     match s {
         Surface::Card => &mut app.wallets.assets.card,
         Surface::Import => &mut app.wallets.assets.import,
+        Surface::Inbox => &mut app.wallets.assets.inbox,
     }
 }
 
@@ -96,6 +101,19 @@ fn for_wallet<'a>(app: &'a App, s: Surface, wallet: &str) -> Option<&'a Notice> 
 /// Starts over (a new import result, another wallet).
 pub fn reset(app: &mut App, s: Surface) {
     *notice_mut(app, s) = Notice::default();
+}
+
+/// Forget the confirmation and its secret when switching files or closing.
+/// Any request already sent keeps its own reply until it returns.
+pub fn clear_inbox(app: &mut App) {
+    let n = notice_mut(app, Surface::Inbox);
+    if let Some(sent) = n.pending.as_mut() {
+        sent.follow_up = false;
+    }
+    *n = Notice {
+        pending: n.pending.take(),
+        ..Notice::default()
+    };
 }
 
 fn begin(app: &mut App, s: Surface, wallet: &str, next: Scope) {
@@ -122,6 +140,7 @@ pub fn scene_confirm(app: &mut App, s: Surface, wallet: &str) {
 fn cancel(app: &mut App, s: Surface) {
     let n = notice_mut(app, s);
     n.confirming = None;
+    n.secret = TextEdit::default();
     n.error = None;
     let wallet = n.wallet.clone();
     if let Some(sent) = n.pending.as_mut().filter(|p| p.wallet == wallet) {
@@ -133,6 +152,15 @@ fn confirm(app: &mut App, s: Surface) {
     let encrypted = app.encrypted;
     let n = notice(app, s);
     let Some(next) = n.confirming else { return };
+    if s == Surface::Inbox
+        && (app.prefs.hide_sensitive()
+            || app.locked
+            || !app.ov.add_open
+            || next != Scope::Crypto
+            || crate::wallets::add::inbox_scope_wallet(app) != Some(n.wallet.as_str()))
+    {
+        return;
+    }
     if n.pending.is_some() {
         return;
     }
@@ -148,6 +176,7 @@ fn confirm(app: &mut App, s: Surface) {
     let tag = match s {
         Surface::Card => "wallets.assets.card.update",
         Surface::Import => "wallets.assets.import.update",
+        Surface::Inbox => "wallets.assets.inbox.update",
     };
     if app.send("ui.wallets.update", args, tag).is_some() {
         let n = notice_mut(app, s);
@@ -175,6 +204,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let (s, step) = match tag {
         "wallets.assets.card.update" => (Surface::Card, "update"),
         "wallets.assets.import.update" => (Surface::Import, "update"),
+        "wallets.assets.inbox.update" => (Surface::Inbox, "update"),
         "wallets.assets.import.reimport" => (Surface::Import, "reimport"),
         _ => return,
     };
@@ -215,6 +245,15 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     let (next, confirmed) = (sent.scope, sent.wallet);
     match s {
+        Surface::Inbox => {
+            if next == Scope::Crypto
+                && crate::wallets::add::inbox_scope_wallet(app) == Some(confirmed.as_str())
+                && let Some(file) = app.wallets.add.form.inbox_file.as_mut()
+            {
+                file.target.scopes.insert(confirmed, Scope::Crypto);
+                app.wallets.add.errors.remove("targetWallet");
+            }
+        }
         Surface::Card => {
             // The follow-up requests belong to the wallet whose scope changed: once the card shows
             // another wallet, nothing is sent for either (its provider was not asked).
@@ -300,13 +339,33 @@ pub struct Input<'a> {
     pub disabled: bool,
 }
 
+pub fn inbox_view(app: &App, tk: &Tk) -> Option<El> {
+    let wallet = crate::wallets::add::inbox_scope_wallet(app)?;
+    if app.prefs.hide_sensitive() || crate::wallets::add::history_target(app).is_none() {
+        return None;
+    }
+    view(
+        app,
+        tk,
+        Input {
+            surface: Surface::Inbox,
+            wallet,
+            scope: Scope::Bitcoin,
+            assets: None,
+            swap_pairs: None,
+            rerun: Rerun::Inbox,
+            disabled: crate::wallets::add::submitting(app),
+        },
+    )
+}
+
 /// `AssetScopeNotice`; `None` when there is nothing to say.
 pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
     let st = for_wallet(app, i.surface, i.wallet);
     let shown = Shown::of(i.scope, i.assets, i.swap_pairs);
     let error = st.and_then(|n| n.error.clone());
     let pick_again = st.is_some_and(|n| n.pick_again);
-    if shown.is_empty(i.scope) && !pick_again && error.is_none() {
+    if i.surface != Surface::Inbox && shown.is_empty(i.scope) && !pick_again && error.is_none() {
         return None;
     }
     let confirming = st.and_then(|n| n.confirming);
@@ -326,6 +385,7 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
         .key(match surface {
             Surface::Card => "asset-scope-card",
             Surface::Import => "asset-scope-import",
+            Surface::Inbox => "asset-scope-inbox",
         })
         .w_full()
         .min_w(0.0)
@@ -336,7 +396,9 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
         .border_layout()
         .role("group")
         .label(t("connections:assets.track"));
-    if shown.offer_tracking {
+    if surface == Surface::Inbox {
+        c = c.child(muted(t("connections:inbox.scopeRequired")));
+    } else if shown.offer_tracking {
         c = c.child(
             col()
                 .w_full()
@@ -468,7 +530,7 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
     if let Some(e) = error {
         c = c.child(field_error(tk, e, true));
     }
-    let action = if shown.offer_tracking {
+    let action = if surface == Surface::Inbox || shown.offer_tracking {
         Some((
             Scope::Crypto,
             Variant::Outline,
@@ -505,6 +567,7 @@ fn surface_key(s: Surface) -> &'static str {
     match s {
         Surface::Card => "card",
         Surface::Import => "import",
+        Surface::Inbox => "inbox",
     }
 }
 
@@ -570,6 +633,74 @@ mod tests {
 
     fn sent(app: &App, kind: &str) -> usize {
         app.pending.values().filter(|(_, k, _)| k == kind).count()
+    }
+
+    #[test]
+    fn expanding_a_smart_import_destination_requires_confirmation_and_keeps_the_file_bound() {
+        use crate::wallets::add::{self, InboxFile, InboxTarget};
+        for closed in [false, true] {
+            let mut app = crate::app::tests::quiet_app();
+            app.encrypted = false;
+            app.locked = false;
+            add::open_history_on(&mut app, "a".into(), add::meta::source("cointracking"));
+            let mut list = reply(
+                json!({"wallets":[{"id":"a","label":"A","kind":"cointracking"}]}),
+                None,
+                None,
+            );
+            list.kind = "ui.wallets.list".into();
+            app.reads.insert(list.kind.clone(), list);
+            app.wallets.add.form.source_file = TextEdit::new("/synthetic.csv");
+            app.wallets.add.form.inbox_file = Some(InboxFile {
+                index: 1,
+                crypto_history: true,
+                token: "bound".into(),
+                target: InboxTarget {
+                    review: false,
+                    scopes: [("a".into(), Scope::Bitcoin)].into(),
+                },
+            });
+            add::submit_setup(&mut app);
+            assert_eq!(sent(&app, "ui.wallets.import_file"), 0);
+            begin(&mut app, Surface::Inbox, "a", Scope::Crypto);
+            confirm(&mut app, Surface::Inbox);
+            assert_eq!(sent(&app, "ui.wallets.update"), 0);
+            app.wallets.assets.inbox.secret = TextEdit::new(PLAINTEXT_CHANGE_ACK);
+            confirm(&mut app, Surface::Inbox);
+            assert_eq!(sent(&app, "ui.wallets.update"), 1);
+            let (_, args) = app
+                .sent
+                .iter()
+                .find(|(k, _)| k == "ui.wallets.update")
+                .unwrap();
+            assert_eq!(args["wallet"], "a");
+            assert_eq!(args["asset_scope"], "crypto");
+            if closed {
+                add::close(&mut app);
+                assert!(app.wallets.assets.inbox.secret.text.is_empty());
+            }
+            on_reply(
+                &mut app,
+                "wallets.assets.inbox.update",
+                &reply(json!({}), None, None),
+            );
+            assert_eq!(sent(&app, "ui.wallets.import_file"), 0);
+            assert_eq!(sent(&app, "ui.connections.exchange.sync"), 0);
+            assert_eq!(sent(&app, "ui.wallets.create"), 0);
+            if closed {
+                assert!(app.wallets.add.form.inbox_file.is_none());
+                continue;
+            }
+            assert_eq!(add::inbox_scope_wallet(&app), None);
+            add::submit_setup(&mut app);
+            let (_, args) = app
+                .sent
+                .iter()
+                .find(|(k, _)| k == "ui.wallets.import_file")
+                .unwrap();
+            assert_eq!(args["preview_token"], "bound");
+            assert_eq!(args["wallet"], "a");
+        }
     }
 
     /// Tracking other assets confirmed for wallet A syncs A, and nothing once the card shows

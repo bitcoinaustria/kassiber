@@ -1,5 +1,255 @@
 [
   {
+    "id": "kraken-cursor-total",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "                Py::Null => rows.len() != total,",
+    "replace": "                Py::Null => false,",
+    "expect_failing": [
+      "kraken_cursor_checks_positive_totals_even_when_another_page_omits_them"
+    ],
+    "rule": "The last cursor page must account for every row in an announced positive total."
+  },
+  {
+    "id": "kraken-legacy-boundary-needs-next-page",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "(!marker && count == seen)",
+    "replace": "(count == seen)",
+    "expect_failing": [
+      "kraken_full_boundary_pages_need_one_more_offset"
+    ],
+    "rule": "A full page at the legacy count threshold can have earlier records."
+  },
+  {
+    "id": "binance-needs-transfer-status",
+    "file": "crates/wallets/src/file_import/exchange_api/binance.rs",
+    "find": "if page.iter().any(|row| match at(row, \"status\") {",
+    "replace": "if false && page.iter().any(|row| match at(row, \"status\") {",
+    "expect_failing": [
+      "binance_books_only_settled_deposits_and_withdrawals"
+    ],
+    "rule": "An absent transfer status provides no settlement evidence."
+  },
+  {
+    "id": "bitpanda-consistent-booking-status",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
+    "find": ".is_some_and(|earlier| earlier != changes)",
+    "replace": ".is_some_and(|_| false)",
+    "expect_failing": [
+      "bitpanda_refuses_one_transaction_that_is_both_booked_and_cancelled"
+    ],
+    "rule": "A provider transaction cannot change the balance and be cancelled in the same response."
+  },
+  {
+    "id": "exchange-cancellations-include-earlier-wallets",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "            if wallet != named {",
+    "replace": "            if wallet != named { return Ok(()); }\n            if wallet != named {",
+    "expect_failing": [
+      "coinbase_resync_flags_stored_cancelled_amounts_and_fees_even_if_the_fee_disappears"
+    ],
+    "rule": "Inactive transactions still count in a previous wallet even if no live rows match it."
+  },
+  {
+    "id": "coinbase-stored-cancelled-order",
+    "file": "crates/wallets/src/file_import/exchange_api/coinbase.rs",
+    "find": "        mapper.void(id);\n",
+    "replace": "        let _ = id;\n",
+    "expect_failing": [
+      "coinbase_resync_flags_stored_cancelled_amounts_and_fees_even_if_the_fee_disappears"
+    ],
+    "rule": "A later cancellation must stop the sync while the wallet still counts the earlier order."
+  },
+  {
+    "id": "coinbase-stored-cancelled-fee",
+    "file": "crates/wallets/src/file_import/exchange_api/coinbase.rs",
+    "find": "            consider(id, wallet, counterparty)?;",
+    "replace": "            if false { consider(id, wallet, counterparty)?; }",
+    "expect_failing": [
+      "coinbase_resync_flags_stored_cancelled_amounts_and_fees_even_if_the_fee_disappears"
+    ],
+    "rule": "A cancelled order cannot leave an older fee active when the provider drops its buy or sell details."
+  },
+  {
+    "id": "bitpanda-guard-previously-booked-leg",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
+    "find": "mapper.void(concat(&[\"bitpanda:\".into(), id.clone()]));\n",
+    "replace": "",
+    "expect_failing": [
+      "bitpanda_resync_stops_if_an_old_booking_did_not_change_the_balance"
+    ],
+    "rule": "A stored transaction that Bitpanda marks as having no balance effect must be reviewed before publishing further rows."
+  },
+  {
+    "id": "kraken-legacy-complete-history",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "if announced.is_some_and(|total| total != count) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "kraken_refuses_broken_continuations_and_malformed_rows"
+    ],
+    "rule": "A legacy Kraken server cannot retract promised history by shrinking its actual count."
+  },
+  {
+    "id": "kraken-legacy-page-count-is-marker",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "if !marker {",
+    "replace": "if true {",
+    "expect_failing": [
+      "kraken_offset_counts_on_full_pages_are_markers_until_the_last_page"
+    ],
+    "rule": "A full Kraken offset page can report a placeholder instead of its actual total."
+  },
+  {
+    "id": "coinbase-only-completed-orders",
+    "file": "crates/wallets/src/file_import/exchange_api/coinbase.rs",
+    "find": "        if skipped_orders.contains(&index) {",
+    "replace": "        if skipped_orders.contains(&index) && false {",
+    "expect_failing": [
+      "coinbase_waits_for_completed_orders_and_their_fees"
+    ],
+    "rule": "Orders Coinbase has not completed contribute neither an amount nor a fee."
+  },
+  {
+    "id": "coinbase-consistent-convert-settlement",
+    "file": "crates/wallets/src/file_import/exchange_api/coinbase.rs",
+    "find": ".is_some_and(|other| other != complete)",
+    "replace": ".is_some_and(|other| other == complete)",
+    "expect_failing": [
+      "coinbase_does_not_book_one_side_of_a_pending_convert"
+    ],
+    "rule": "Both legs of a Coinbase convert must agree on settlement before pairing."
+  },
+  {
+    "id": "exchange-preview-tries-bitcoin-locally",
+    "file": "crates/wallets/src/file_import/exchange_api/contract.rs",
+    "find": "if !self.enriches && self.scope == Scope::Crypto && error.code == \"validation\"",
+    "replace": "if !self.enriches && self.scope == Scope::Bitcoin && error.code == \"validation\"",
+    "expect_failing": [
+      "exchange_preview_reuses_the_history_for_bitcoin_after_a_precision_refusal"
+    ],
+    "rule": "An unrepresentable altcoin does not cost the preview a second history download."
+  },
+  {
+    "id": "kraken-use-throttle-timestamp",
+    "file": "crates/wallets/src/file_import/exchange_api/retry.rs",
+    "find": ".and_then(|d| get(d, \"retry_after_seconds\"))",
+    "replace": ".and_then(|d| get(d, \"missing\"))",
+    "expect_failing": [
+      "kraken_observes_server_time_and_stops_before_an_unbounded_wait"
+    ],
+    "rule": "When a Kraken throttle names the next allowed time, respect it within the original action budget."
+  },
+  {
+    "id": "kraken-rejects-repeat-cursor",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "page.is_empty() || !cursors.insert(value.to_owned())",
+    "replace": "page.is_empty() && !cursors.insert(value.to_owned())",
+    "expect_failing": [
+      "kraken_refuses_broken_continuations_and_malformed_rows"
+    ],
+    "rule": "A repeated Kraken continuation cannot publish partial history."
+  },
+  {
+    "id": "bitpanda-no-empty-continuation",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
+    "find": "Py::Bool(false) if cursor.is_some() && data.is_empty()",
+    "replace": "Py::Bool(false) if false && cursor.is_some() && data.is_empty()",
+    "expect_failing": [
+      "bitpanda_malformed_pages_fail_closed"
+    ],
+    "rule": "When Bitpanda announces a continuation an empty reply cannot complete the import."
+  },
+  {
+    "id": "binance-rechecks-permissions",
+    "file": "crates/wallets/src/file_import/exchange_api/binance.rs",
+    "find": "    check_key(client)?;\n    let (start, end) = span()?;",
+    "replace": "    let (start, end) = span()?;",
+    "rule": "A Binance sync must recheck the key's current permissions before reading history.",
+    "expect_failing": [
+      "binance_rechecks_permissions_before_sync"
+    ]
+  },
+  {
+    "id": "binance-no-repeat-payments",
+    "file": "crates/wallets/src/file_import/exchange_api/binance.rs",
+    "find": "if !truthy(key) || !orders.insert(text(key)) {",
+    "replace": "if !truthy(key) && !orders.insert(text(key)) {",
+    "rule": "A repeated order cannot fill a missing page of card buys.",
+    "expect_failing": [
+      "binance_refuses_repeated_or_malformed_history_pages"
+    ]
+  },
+  {
+    "id": "bitfinex-read-permissions",
+    "file": "crates/wallets/src/file_import/exchange_api/bitfinex.rs",
+    "find": "if !history || !wallets {",
+    "replace": "if !history && !wallets {",
+    "rule": "Both History and Wallets read grants are necessary for Bitfinex.",
+    "expect_failing": [
+      "bitfinex_requires_history_and_wallets_read_access"
+    ]
+  },
+  {
+    "id": "http-exchange-status-only",
+    "file": "crates/chain/src/http.rs",
+    "find": "format!(\"Backend refused the request (HTTP {})\", response.status)",
+    "replace": "format!(\"Backend refused the request (HTTP {}): {}\", response.status, String::from_utf8_lossy(&response.body))",
+    "expect_failing": [
+      "exchange_http_errors_disclose_only_the_status"
+    ],
+    "rule": "An unexpected exchange error must never publish an upstream response body."
+  },
+  {
+    "id": "bitpanda-ignores-cancelled",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
+    "find": "\"booked_balance_changed\" => Some(true),",
+    "replace": "\"booked_balance_changed\" | \"cancelled\" => Some(true),",
+    "expect_failing": [
+      "bitpanda_counts_only_booked_transactions_in_history_and_balance"
+    ],
+    "rule": "Cancelled legs affect neither imports nor the balance."
+  },
+  {
+    "id": "bitpanda-delisted-lookup",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
+    "find": "    delisted(client, &mut budget, &mut assets, &operations)?;",
+    "replace": "    let _ = delisted;",
+    "expect_failing": [
+      "bitpanda_resolves_delisted_holdings_and_fees_only_by_their_missing_ids"
+    ],
+    "rule": "Try to resolve missing assets from the account's booked history before deciding their scope."
+  },
+  {
+    "id": "kraken-preview-retries-json-throttle",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "        client.limited()\n    } else if unavailable",
+    "replace": "        client.limited().retryable(false)\n    } else if unavailable",
+    "expect_failing": [
+      "kraken_preview_recovers_on_the_throttled_page_without_restarting"
+    ],
+    "rule": "An HTTP 200 Kraken throttle retries the current page in the preview."
+  },
+  {
+    "id": "kraken-cursor-next-page",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "Some(next) => (\"cursor\", next),",
+    "replace": "Some(next) => (\"ofs\", next),",
+    "expect_failing": [
+      "kraken_cursor_survives_http_and_json_limits_on_both_histories"
+    ],
+    "rule": "Each Kraken cursor is opaque and belongs to the continuation of its own history."
+  },
+  {
+    "id": "coinbase-cdp-binds-path",
+    "file": "crates/wallets/src/file_import/exchange_api/coinbase/auth.rs",
+    "find": "let uri = format!(\"GET {host}{port}{}\", uri.path());",
+    "replace": "let uri = format!(\"GET {host}{port}/v2/accounts\");",
+    "expect_failing": [
+      "coinbase_cdp_signs_each_page_and_retry_without_sending_the_pem"
+    ],
+    "rule": "A Coinbase CDP token binds the exact account or transaction path on each attempt."
+  },
+  {
     "id": "exchange-consent-from-caller",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
     "find": "let consent = consent(&route);",
@@ -12,8 +262,8 @@
   {
     "id": "exchange-publication-recheck",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
-    "find": ".and_then(|result| client.authorize().map(|()| result));",
-    "replace": ".and_then(Ok);",
+    "find": "    client.authorize()?;\n    lock.commit().map_err(database_error)?;",
+    "replace": "    lock.commit().map_err(database_error)?;",
     "expect_failing": [
       "going_offline_after_the_reads_publishes_nothing"
     ],
@@ -92,8 +342,8 @@
   {
     "id": "kraken-offset",
     "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
-    "find": "offset += BigInt::from(page.len());",
-    "replace": "offset += BigInt::from(1);",
+    "find": "offset = rows.len();",
+    "replace": "offset = rows.len() + 1;",
     "expect_failing": [
       "kraken_signs_every_page_and_imports_through_the_coordinator"
     ],
@@ -153,8 +403,8 @@
   {
     "id": "binance-status-undocumented-refuses",
     "file": "crates/wallets/src/file_import/exchange_api/binance.rs",
-    "find": "Some(false),\n        _ => None,",
-    "replace": "Some(false),\n        _ => Some(true),",
+    "find": "            Some(false)\n        }\n        _ => None,",
+    "replace": "            Some(false)\n        }\n        _ => Some(true),",
     "expect_failing": [
       "normalizers_match_python_reference_vectors",
       "binance_books_only_settled_deposits_and_withdrawals"
@@ -164,7 +414,7 @@
   {
     "id": "binance-fiat-payments-read-every-page",
     "file": "crates/wallets/src/file_import/exchange_api/binance.rs",
-    "find": "            if rows.len() >= total {",
+    "find": "            if rows.len() == total {",
     "replace": "            if true {",
     "rule": "Binance fiat payments are read until the answer's total.",
     "expect_failing": [
@@ -174,8 +424,8 @@
   {
     "id": "binance-dividend-window-splits-past-total",
     "file": "crates/wallets/src/file_import/exchange_api/binance.rs",
-    "find": "                        > page.len()",
-    "replace": "                        > usize::MAX",
+    "find": "                    total > page.len()",
+    "replace": "                    false",
     "rule": "A dividend window whose total is more than it returned is split.",
     "expect_failing": [
       "binance_reads_every_fiat_payment_and_dividend_past_a_short_page"
@@ -273,14 +523,14 @@
     "rule": "A Kraken error string is one item."
   },
   {
-    "id": "http-withhold-before-truncation",
+    "id": "http-withhold-stored-secret",
     "file": "crates/chain/src/http.rs",
     "find": "        found.extend(self.withheld.iter().cloned());\n",
     "replace": "",
     "expect_failing": [
-      "http_error_bodies_withhold_credentials_before_truncation"
+      "every_exchange_refuses_a_page_that_echoes_a_credential"
     ],
-    "rule": "Echoed credentials are withheld before the body is cut to 200 characters."
+    "rule": "A successful page must not echo the stored secret even when only a signature was sent."
   },
   {
     "id": "credential-forms-escaped-slash",
@@ -305,32 +555,32 @@
   {
     "id": "bitpanda-write-scope-check",
     "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
-    "find": "fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {\n    refuse_trading_keys(client)?;\n",
-    "replace": "fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {\n    let _ = refuse_trading_keys;\n",
+    "find": "fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {\n    check_key(client)?;\n",
+    "replace": "fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {\n    let _ = check_key;\n",
     "expect_failing": [
       "bitpanda_refuses_keys_that_can_trade"
     ],
     "rule": "A key that can trade is refused before any history is read."
   },
   {
-    "id": "bitpanda-limits-404-can-trade",
+    "id": "bitpanda-write-scopes-refused",
     "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
-    "find": "const LIMITS: &[u16] = &[401, 403, 404];",
-    "replace": "const LIMITS: &[u16] = &[401, 403];",
+    "find": "\"trading\" | \"transaction\" | \"balance\" | \"earn\"",
+    "replace": "\"trading\" | \"transaction\" | \"balance\" | \"earn\" | \"card-write\"",
     "expect_failing": [
       "bitpanda_refuses_keys_that_can_trade"
     ],
-    "rule": "Bitpanda's documented 404 on /v1/trading-limits means the key holds Trade (Write)."
+    "rule": "Only known read scopes are allowed, even when a write grant does not allow trading."
   },
   {
-    "id": "bitpanda-limits-only-refusals-pass",
+    "id": "bitpanda-needs-both-read-scopes",
     "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
-    "find": "    if REFUSED.contains(&response.status) {\n        return Ok(());",
-    "replace": "    if response.status != 200 {\n        return Ok(());",
+    "find": "if !scopes.contains(\"trading\") || !scopes.contains(\"transaction\") {",
+    "replace": "if !scopes.contains(\"trading\") && !scopes.contains(\"transaction\") {",
     "expect_failing": [
       "bitpanda_refuses_keys_that_can_trade"
     ],
-    "rule": "Only 401 and 403 prove the key lacks the write scope."
+    "rule": "Both read grants are required before reading the account."
   },
   {
     "id": "bitpanda-shared-accept-policy",
@@ -338,9 +588,9 @@
     "find": "                    if accepted.contains(&response.status) {\n",
     "replace": "                    if false {\n",
     "expect_failing": [
-      "bitpanda_reads_only_and_maps_every_btc_event"
+      "bitpanda_never_treats_throttling_as_proof_of_read_only_access"
     ],
-    "rule": "Accepted statuses reach the caller; every other non-2xx keeps the shared error."
+    "rule": "An accepted 403 reaches the Bitpanda classifier so it can distinguish a temporary limit from a permission refusal."
   },
   {
     "id": "bitpanda-auth-code-from-table",
@@ -395,7 +645,7 @@
   {
     "id": "bitpanda-duplicate-operation",
     "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
-    "find": "            Some((_, seen)) if *seen == operation => {}",
+    "find": "            Some(seen) if seen == operation => {}",
     "replace": "            Some(_) => {}",
     "expect_failing": [
       "bitpanda_malformed_pages_fail_closed"
@@ -405,7 +655,7 @@
   {
     "id": "bitpanda-btc-asset-narrowing",
     "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
-    "find": "folded(at(row, \"type\")) == \"crypto\" || folded(at(row, \"group\")) == \"cryptocoin\"",
+    "find": "kind.is_none_or(|v| folded(v) == \"crypto\")\n            && group.is_none_or(|v| folded(v) == \"cryptocoin\")",
     "replace": "true",
     "expect_failing": [
       "bitpanda_reads_only_and_maps_every_btc_event",
@@ -620,7 +870,7 @@
     "find": "            Holding::Asset(_, Class::Crypto) => self.scope == assets::Scope::Crypto,",
     "replace": "            Holding::Asset(_, Class::Crypto) => true,",
     "expect_failing": [
-      "bitpanda_reads_only_and_maps_every_btc_event",
+      "bitpanda_bitcoin_scope_refuses_an_eth_trade_with_a_btc_fee",
       "bitpanda_bitcoin_scope_points_swaps_at_the_asset_scope"
     ],
     "rule": "Other crypto assets are imported only in the wallet's crypto asset scope."
@@ -719,7 +969,7 @@
   {
     "id": "desktop-bitpanda-trading-check",
     "file": "crates/wallets/src/file_import/exchange_api/bitpanda.rs",
-    "find": "    refuse_trading_keys(client)?;\n    currencies(&read(client, \"/v1/currencies\")?)?;",
+    "find": "    check_key(client)?;\n    currencies(&read(client, \"/v1/currencies\")?)?;",
     "replace": "    currencies(&read(client, \"/v1/currencies\")?)?;",
     "rule": "The Bitpanda key check refuses a key that can trade.",
     "expect_failing": [
@@ -1343,12 +1593,13 @@
   {
     "id": "coinbase-crypto-scope-names-each-account",
     "file": "crates/wallets/src/file_import/exchange_api/coinbase.rs",
-    "find": "            if mapper.scope() == Scope::Crypto {\n                return Err(",
-    "replace": "            if false {\n                return Err(",
+    "find": "        if canonical.is_empty() {\n            return Err(AppError::new(\n                \"protocol_error\",\n                \"Coinbase listed an account without a currency\",\n            ));\n        }",
+    "replace": "        if canonical.is_empty() {\n            continue;\n        }",
     "expect_failing": [
-      "coinbase_crypto_scope_refuses_accounts_it_cannot_name"
+      "coinbase_crypto_scope_refuses_accounts_it_cannot_name",
+      "coinbase_bitcoin_scope_never_silently_skips_an_unreadable_account"
     ],
-    "rule": "The crypto scope refuses an account Coinbase lists without a currency rather than skip it."
+    "rule": "Both scopes refuse to skip an account Coinbase lists without a currency."
   },
   {
     "id": "assets-third-asset-fee-is-fee-only",
@@ -1631,8 +1882,8 @@
   {
     "id": "exchange-errors-withhold-request-credentials",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
-    "find": "        (exchange.fetch)(&client, &mut mapper).map_err(|error| leaving(error, &client))?;\n    let contract::Mapped {",
-    "replace": "        (exchange.fetch)(&client, &mut mapper)?;\n    let contract::Mapped {",
+    "find": "(self.exchange.fetch)(&client, &mut mapper).map_err(|error| leaving(error, &client))?;",
+    "replace": "(self.exchange.fetch)(&client, &mut mapper)?;",
     "expect_failing": [
       "a_kraken_error_echoing_its_signature_withholds_it"
     ],
@@ -2065,8 +2316,8 @@
   {
     "id": "bitfinex-page-ends-at-oldest",
     "file": "crates/wallets/src/file_import/exchange_api/bitfinex.rs",
-    "find": "oldest.into_iter().min()",
-    "replace": "oldest.into_iter().max()",
+    "find": "*times.last().ok_or_else(limit)?",
+    "replace": "*times.first().ok_or_else(limit)?",
     "expect_failing": [
       "bitfinex_pages_by_end_time_and_rereads_the_boundary"
     ],
@@ -2135,12 +2386,13 @@
   {
     "id": "bitfinex-csv-spot-proof",
     "file": "crates/wallets/src/file_import/exchange_api/bitfinex/mapping.rs",
-    "find": "if sources.spot_proof_required && t.entry[0].is_none() {",
+    "find": "if t.row.order_type.is_none() && t.entry[0].is_none() {",
     "replace": "if false {",
     "expect_failing": [
-      "bitfinex_csv_needs_the_exports_that_prove_its_rows"
+      "bitfinex_csv_needs_the_exports_that_prove_its_rows",
+      "bitfinex_old_trades_without_an_order_type_need_spot_evidence"
     ],
-    "rule": "A CSV trade imports only with its exchange-wallet ledger entry."
+    "rule": "Trades without an order type require matching spot ledger evidence, in both the API and CSV."
   },
   {
     "id": "bitfinex-btc-fee-entry-required",
@@ -2295,12 +2547,13 @@
   {
     "id": "bitfinex-transfer-window",
     "file": "crates/wallets/src/file_import/exchange_api/bitfinex/mapping.rs",
-    "find": "let near = (seconds(&e.at) - seconds(&entry.at)).abs() <= TRADE_WINDOW;",
-    "replace": "let near = true;",
+    "find": "const TRADE_WINDOW: i64 = 60;",
+    "replace": "const TRADE_WINDOW: i64 = 61;",
     "expect_failing": [
-      "bitfinex_refuses_what_it_cannot_book_by_name"
+      "bitfinex_refuses_what_it_cannot_book_by_name",
+      "bitfinex_ledger_trade_and_fee_windows_include_both_endpoints"
     ],
-    "rule": "Transfer legs pair only within 60 s."
+    "rule": "Trades, fees and transfer legs only pair within 60 seconds."
   },
   {
     "id": "bitfinex-transfers-counted",
@@ -2325,8 +2578,8 @@
   {
     "id": "bitfinex-ledger-dates-upper-bound",
     "file": "crates/wallets/src/file_import/exchange_api/bitfinex/mapping.rs",
-    "find": "let after = sources.spot_proof_required && last.is_some_and(|last| requested > last);",
-    "replace": "let after = false;",
+    "find": "sources.ledger_ends_at_last_row && last.is_some_and(|last| requested > last)",
+    "replace": "false",
     "expect_failing": [
       "bitfinex_csv_withdrawal_fees_come_from_movements_only_before_the_ledgers_export"
     ],
@@ -2365,8 +2618,8 @@
   {
     "id": "bitcoinde-nonce-rises",
     "file": "crates/wallets/src/file_import/exchange_api/bitcoinde.rs",
-    "find": "nonce.set(next.max(nonce.get().saturating_add(1)));",
-    "replace": "nonce.set(next.min(1));",
+    "find": "*last.0 = next.max(last.0.checked_add(1).ok_or_else(limit)?);",
+    "replace": "*last.0 = next.min(1);",
     "expect_failing": [
       "bitcoinde_reads_only_and_maps_every_btc_booking",
       "bitcoinde_throttling_is_retried_with_a_fresh_nonce"
@@ -2386,7 +2639,7 @@
   {
     "id": "bitcoinde-page-is-the-one-asked-for",
     "file": "crates/wallets/src/file_import/exchange_api/bitcoinde.rs",
-    "find": "if current != page && !(data.is_empty() && last < page) {",
+    "find": "if current != page {",
     "replace": "if false {",
     "expect_failing": [
       "bitcoinde_malformed_pages_fail_closed"
@@ -2878,8 +3131,8 @@
   {
     "id": "bitcoinde-wait-before-nonce-lock",
     "file": "crates/wallets/src/file_import/exchange_api/bitcoinde.rs",
-    "find": "        self.wait_for(cost)?;\n        let mut last = Nonce::lock();\n",
-    "replace": "        let mut last = Nonce::lock();\n        self.wait_for(cost)?;\n",
+    "find": "                self.wait_for(cost)?;\n                client.ordered(&url, ANSWERED, || {\n                    let mut last = Nonce::lock();",
+    "replace": "                client.ordered(&url, ANSWERED, || {\n                    let mut last = Nonce::lock();\n                    self.wait_for(cost)?;",
     "expect_failing": [
       "bitcoinde_waits_for_credits_without_holding_the_nonce_lock"
     ],
@@ -3089,8 +3342,8 @@
   {
     "id": "exchange-preview-token-binds-history",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
-    "find": "        check_history(&book, &kind, &normalized, scope, token)?;",
-    "replace": "        let _ = token;",
+    "find": "            check_history(&self.book, kind, &normalized, self.scope, token)?;",
+    "replace": "            let _ = token;",
     "rule": "A sync after the asset question imports only the previewed history.",
     "expect_failing": [
       "bitvavo_sync_with_a_preview_token_refuses_a_changed_history"
@@ -3316,8 +3569,8 @@
   {
     "id": "exchange-preview-reads-no-funding",
     "file": "crates/wallets/src/file_import/exchange_api/desktop.rs",
-    "find": "let mut mapper = Mapper::new(exchange, scope, \"\").previewing();",
-    "replace": "let mut mapper = Mapper::new(exchange, scope, \"\");",
+    "find": "let mut mapper = Mapper::new(exchange, assets::Scope::Crypto, \"\").previewing();",
+    "replace": "let mut mapper = Mapper::new(exchange, assets::Scope::Crypto, \"\");",
     "expect_failing": [
       "kraken_setup_preview_reads_no_funding_status",
       "bitstamp_setup_preview_reads_no_crypto_transactions"
@@ -3683,8 +3936,8 @@
   {
     "id": "coinos-sync-fills-wallet-network",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
-    "find": "            if kind == \"coinos\" && crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {\n",
-    "replace": "            if false && crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {\n",
+    "find": "            if kind == \"coinos\" && crate::network::fill_scope(conn, profile, &wallet.id, kind)? {\n",
+    "replace": "            if false && crate::network::fill_scope(conn, profile, &wallet.id, kind)? {\n",
     "expect_failing": [
       "the_coinos_wallet_takes_the_books_network"
     ],
@@ -3809,12 +4062,12 @@
   {
     "id": "coinos-errors-status-only",
     "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
-    "find": "    let response = client.response(&url, &headers(&bearer), &ANY_STATUS)?;",
-    "replace": "    let response = client.response(&url, &headers(&bearer), REFUSED)?;",
+    "find": "                error.message = format!(\"Coinos answered HTTP {status} for {route}\");",
+    "replace": "                error.message = format!(\"Coinos answered HTTP {status}\");",
     "expect_failing": [
       "coinos_errors_quote_no_part_of_the_body"
     ],
-    "rule": "A Coinos error answer on /payments or /invoices is reported by its status only, never by its body."
+    "rule": "A Coinos error answer identifies the affected route and HTTP status without quoting its body."
   },
   {
     "id": "coinos-malformed-invoice-skipped",

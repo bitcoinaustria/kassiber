@@ -585,6 +585,84 @@ fn complementary_files_cover_a_bridge_in_any_order_but_never_hide_conflicts() {
 }
 
 #[test]
+fn covering_exports_do_not_hide_different_instants_in_the_same_second() {
+    let dir = Folder::new();
+    let (_, line) = CT.split_once('\n').unwrap();
+    for (a, b) in [
+        ("2023-04-04T10:00:00.100Z", "2023-04-04T10:00:00.900Z"),
+        ("2023-04-04", "2023-04-04T00:00:00Z"),
+    ] {
+        let first = dir.put("first", CT.replace("2023-04-04", a));
+        let more = dir.put(
+            "second",
+            format!(
+                "{}{}",
+                CT.replace("2023-04-04", b),
+                line.replace("2023-04-04", "2023-04-05")
+            ),
+        );
+        let result = preview(&[first, more]);
+        for item in result["files"].as_array().unwrap() {
+            assert_eq!(item["overlaps"][0]["reasons"], json!(["time"]), "{result}");
+            assert!(item.get("suggested_source").is_none());
+            assert!(item.get("export_group").is_none());
+        }
+    }
+}
+
+#[test]
+fn rolling_exports_require_the_same_complete_receipts_and_unshifted_references() {
+    let dir = Folder::new();
+    let (header, row) = CT.split_once('\n').unwrap();
+    let source = |name: &str, days: &[&str]| {
+        dir.put(
+            name,
+            format!(
+                "{header}\n{}",
+                days.iter()
+                    .map(|d| row.replace("2023-04-04", d))
+                    .collect::<String>()
+            ),
+        )
+    };
+    let first = source("first", &["2023-04-01", "2023-04-02"]);
+    let second = source("second", &["2023-04-02", "2023-04-03"]);
+    let both = preview(&[first.clone(), second.clone()]);
+    assert_eq!(both["files"][0]["export_group"], json!([1, 2]), "{both}");
+    assert_eq!(both["files"][1]["export_group"], json!([1, 2]));
+    assert!(!both.to_string().contains("private-comment"));
+    let x = row.replace(",,private-comment", ",id-x,private-comment");
+    let y = x.replace("id-x", "id-y").replace("0.01,", "0.02,");
+    std::fs::write(&first, format!("{header}\n{x}{y}")).unwrap();
+    std::fs::write(
+        &second,
+        format!(
+            "{header}\n{x}{y}{}",
+            x.replace("id-x", "id-z").replace("0.01,", "0.03,")
+        ),
+    )
+    .unwrap();
+    let superset = preview(&[first.clone(), second.clone()]);
+    assert_eq!(superset["files"][0]["suggested_source"], 2, "{superset}");
+    // Both rows in the first export share a slot. The shifted ID in the
+    // second still has to be checked, even if it is not the first row.
+    std::fs::write(
+        &second,
+        format!("{header}\n{x}{y}{}", y.replace("2023-04-04", "2023-04-05")),
+    )
+    .unwrap();
+    let shifted = preview(&[first, second]);
+    assert!(
+        shifted["files"][0].get("suggested_source").is_none(),
+        "{shifted}"
+    );
+    assert!(
+        shifted["files"][0].get("export_group").is_none(),
+        "{shifted}"
+    );
+}
+
+#[test]
 fn known_venues_and_original_ids_can_rule_out_identical_economics() {
     let dir = Folder::new();
     let stamp = dir.put("stamp", STAMP);

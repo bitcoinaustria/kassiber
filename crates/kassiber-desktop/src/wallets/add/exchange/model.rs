@@ -63,14 +63,9 @@ pub struct KeyGuide {
 pub fn key_guide(kind: &str) -> KeyGuide {
     match kind {
         "coinbase" => KeyGuide {
-            key_page_url: "https://www.coinbase.com/settings/api",
-            grant: &["wallet:accounts:read", "wallet:transactions:read"],
-            deny: &[
-                "wallet:transactions:send",
-                "wallet:buys:create",
-                "wallet:sells:create",
-                "wallet:withdrawals:create",
-            ],
+            key_page_url: "https://portal.cdp.coinbase.com/api-keys/secret",
+            grant: &["View"],
+            deny: &["Trade", "Transfer"],
         },
         "binance" => KeyGuide {
             key_page_url: "https://www.binance.com/en/my/settings/api-management",
@@ -84,8 +79,14 @@ pub fn key_guide(kind: &str) -> KeyGuide {
         },
         "bitpanda" => KeyGuide {
             key_page_url: "https://app.bitpanda.com/my-account/apikey",
-            grant: &["Transaction", "Trade (Read)"],
-            deny: &["Trade (Write)", "Earn (Write)", "Balances"],
+            grant: &["transaction", "trading"],
+            deny: &[
+                "trading-write",
+                "earn-write",
+                "card-write",
+                "balance",
+                "earn",
+            ],
         },
         "bitvavo" => KeyGuide {
             key_page_url: "https://account.bitvavo.com/user/api",
@@ -155,8 +156,6 @@ pub fn key_guide(kind: &str) -> KeyGuide {
     }
 }
 
-/// `SECRET_LABEL_KEYS` (Bitpanda reuses Coinbase's label but never shows a secret field;
-/// Bitvavo's secret is Coinbase's "API secret" too).
 /// A standing note on an exchange's sync card: what its API never returns.
 pub fn card_note(kind: &str) -> Option<&'static str> {
     match kind {
@@ -168,11 +167,12 @@ pub fn card_note(kind: &str) -> Option<&'static str> {
 pub fn secret_label_key(kind: &str) -> &'static str {
     match kind {
         "kraken" => "connections:exchange.field.secret.kraken",
+        "coinbase" => "connections:exchange.field.secret.coinbase",
         "binance" => "connections:exchange.field.secret.binance",
         "bitstamp" => "connections:exchange.field.secret.bitstamp",
         "bitfinex" => "connections:exchange.field.secret.bitfinex",
         "bitcoinde" => "connections:exchange.field.secret.bitcoinde",
-        _ => "connections:exchange.field.secret.coinbase",
+        _ => "connections:exchange.field.secret.bitvavo",
     }
 }
 
@@ -251,6 +251,11 @@ pub fn error_kind(code: Option<&str>) -> &'static str {
     match code.unwrap_or("") {
         "auth_error" => "auth",
         "rate_limited" => "rateLimited",
+        "upstream_error" => "unavailable",
+        "credential_echo" => "credentialEcho",
+        "exchange_source_changed" => "sourceChanged",
+        "project_operation_in_progress" => "readBusy",
+        "import_changed_rows" => "checkAgain",
         "network_egress_disabled" => "offline",
         "interaction_required" => "consent",
         "protocol_error" => "protocol",
@@ -270,15 +275,85 @@ pub fn error_kind(code: Option<&str>) -> &'static str {
     }
 }
 
-/// Permissions a refused Binance key still holds, when the daemon named them.
+/// Render only typed, local reasons and bounded numeric waits. A provider's
+/// arbitrary error list must never become text in the dialog.
+pub fn explanation(error: &ErrorInfo) -> (&'static str, Option<usize>) {
+    let details = error.details.as_ref().unwrap_or(&Value::Null);
+    let kind = error_kind(error.code.as_deref());
+    match kind {
+        "refused" if details["reason"] == "exchange_export_conflict" => ("fullHistory", None),
+        "refused" if details["reason"] == "inactive_exchange_rows" => ("reviewBookings", None),
+        "config" if details["reason"] == "coinbase_cdp_key" => ("coinbaseKey", None),
+        "config" if details["reason"] == "kraken_secret" => ("krakenSecret", None),
+        "auth" if details["reason"] == "bitpanda_write_scope" => ("bitpandaWrite", None),
+        "auth" if details["reason"] == "bitpanda_read_scope" => ("bitpandaRead", None),
+        "auth"
+            if details["reason"] == "invalid_nonce"
+                || details["binance_code"] == -1021
+                || details["bitfinex_code"] == 10114
+                || details["bitcoinde_error_code"] == 4
+                || matches!(details["bitvavo_error_code"].as_u64(), Some(302 | 304))
+                || matches!(
+                    details["bitstamp_code"].as_str(),
+                    Some("API0004" | "API0017" | "API0018")
+                ) =>
+        {
+            ("clock", None)
+        }
+        "auth" if details["bitvavo_error_code"] == 307 || details["bitstamp_code"] == "API0002" => {
+            ("ipDenied", None)
+        }
+        "auth" if matches!(details["bitvavo_error_code"].as_u64(), Some(305 | 306)) => {
+            ("inactive", None)
+        }
+        "auth" if details["permissions"].is_array() || details["write_permissions"].is_array() => {
+            ("writeAccess", None)
+        }
+        "auth" if details["reason"] == "temporary_lockout" => ("locked", None),
+        "rateLimited" => match details["retry_after_seconds"].as_u64() {
+            Some(wait @ 1..=86400) => ("retryAfter", Some(wait as usize)),
+            _ if details["http_status"] == 418 => ("blocked", None),
+            _ => (kind, None),
+        },
+        _ => (kind, None),
+    }
+}
+
+/// Stored syncs can report a single count or one per category. Only the
+/// settlement categories tell us whether the provider completed an entry.
+pub fn skipped_counts(skipped: &Value) -> (usize, usize) {
+    let count = |v: &Value| v.as_u64().unwrap_or(0) as usize;
+    let Some(counts) = skipped.as_object() else {
+        return (count(skipped), 0);
+    };
+    let (mut other, mut unsettled) = (0usize, 0usize);
+    for (key, n) in counts {
+        if matches!(key.as_str(), "unsettled_orders" | "unsettled_movements") {
+            unsettled = unsettled.saturating_add(count(n));
+        } else {
+            other = other.saturating_add(count(n));
+        }
+    }
+    (other, unsettled)
+}
+
+/// Extra permissions the daemon identified on a refused key.
 pub fn refused_permissions(info: &ErrorInfo) -> Vec<String> {
     info.details
         .as_ref()
-        .and_then(|d| d.get("permissions"))
+        .and_then(|d| d.get("permissions").or_else(|| d.get("write_permissions")))
         .and_then(Value::as_array)
         .map(|a| {
             a.iter()
-                .filter_map(|x| x.as_str().map(str::to_owned))
+                .filter_map(Value::as_str)
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.len() <= 80
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b':'))
+                })
+                .take(32)
+                .map(str::to_owned)
                 .collect()
         })
         .unwrap_or_default()
@@ -295,6 +370,17 @@ mod tests {
             api_key: k.into(),
             api_secret: s.into(),
         }
+    }
+
+    #[test]
+    fn uncompleted_orders_and_transfers_are_distinct_from_filtered_rows() {
+        assert_eq!(
+            skipped_counts(&json!({
+                "unsettled_movements":1, "unsettled_orders":2, "internal_moves":4
+            })),
+            (4, 3)
+        );
+        assert_eq!(skipped_counts(&json!(5)), (5, 0));
     }
 
     #[test]
@@ -315,6 +401,83 @@ mod tests {
         assert_eq!(format_msat_as_btc(1_000), "0.00000001");
         assert_eq!(format_msat_as_btc(1), "0.00000000001");
         assert_eq!(format_msat_as_btc(-2_500_000_000), "-0.02500000");
+    }
+
+    #[test]
+    fn setup_distinguishes_time_limits_and_coinbase_credentials() {
+        let explain = |code: &str, details: Value| {
+            explanation(&ErrorInfo::from_reply(
+                &json!({"code":code, "details":details}),
+                None,
+            ))
+        };
+        assert_eq!(
+            explain("rate_limited", json!({"retry_after_seconds":17})),
+            ("retryAfter", Some(17))
+        );
+        assert_eq!(
+            explain(
+                "rate_limited",
+                json!({"retry_after_seconds":"17", "kraken_errors":["private"]})
+            ),
+            ("rateLimited", None)
+        );
+        assert_eq!(
+            explain("rate_limited", json!({"http_status":418})),
+            ("blocked", None)
+        );
+        assert_eq!(
+            explain("validation", json!({"reason":"inactive_exchange_rows"})),
+            ("reviewBookings", None)
+        );
+        assert_eq!(
+            explain("validation", json!({"reason":"exchange_export_conflict"})),
+            ("fullHistory", None)
+        );
+        assert_eq!(
+            explain("config_error", json!({"reason":"coinbase_cdp_key"})),
+            ("coinbaseKey", None)
+        );
+        assert_eq!(
+            explain("config_error", json!({"reason":"kraken_secret"})),
+            ("krakenSecret", None)
+        );
+        assert_eq!(
+            explain("upstream_error", Value::Null),
+            ("unavailable", None)
+        );
+        assert_eq!(
+            explain("credential_echo", Value::Null),
+            ("credentialEcho", None)
+        );
+        assert_eq!(
+            explain("exchange_source_changed", Value::Null),
+            ("sourceChanged", None)
+        );
+        assert_eq!(
+            explain("project_operation_in_progress", Value::Null),
+            ("readBusy", None)
+        );
+        for details in [
+            json!({"reason":"invalid_nonce"}),
+            json!({"binance_code":-1021}),
+            json!({"bitfinex_code":10114}),
+            json!({"bitcoinde_error_code":4}),
+            json!({"bitstamp_code":"API0017"}),
+            json!({"bitvavo_error_code":304}),
+        ] {
+            assert_eq!(explain("auth_error", details), ("clock", None));
+        }
+        let bitfinex = ErrorInfo::from_reply(
+            &json!({
+                "code":"auth_error", "details":{"write_permissions":["wallets","private text"]}
+            }),
+            None,
+        );
+        assert_eq!(explanation(&bitfinex), ("writeAccess", None));
+        assert_eq!(refused_permissions(&bitfinex), ["wallets"]);
+        assert_eq!(key_guide("coinbase").grant, ["View"]);
+        assert_ne!(secret_label_key("coinbase"), secret_label_key("bitvavo"));
     }
 
     #[test]

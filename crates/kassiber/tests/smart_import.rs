@@ -266,6 +266,320 @@ fn folder_approval_covers_only_selected_sources_and_reopens_without_duplicates()
     assert!(plan["review"].as_array().unwrap().contains(&json!(5)));
 }
 
+fn selected_file(desk: &Desk, path: &std::path::Path) -> Value {
+    let preview = ask(desk, PREVIEW, &json!({"paths":[path]}));
+    let digest = &preview["data"]["files"][0]["digest"];
+    assert!(digest.is_string(), "{preview}");
+    let result = ask(
+        desk,
+        SELECT,
+        &json!({"paths":[path],"index":1,"digest":digest}),
+    );
+    assert_eq!(result["kind"], SELECT, "{result}");
+    result["data"].clone()
+}
+
+#[test]
+fn newer_exports_reuse_the_importing_wallet_after_a_rename_and_reordering() {
+    for (before, extra, old_count) in [
+        (COINTRACKING, "Trade,0.02,BTC,410,EUR,,,Cash,,,2023-02-02T10:00:00Z,", 1),
+        (BLOCKPIT, "2024-01-03T10:00:00Z,Bitstamp,Trade,EUR,620,BTC,0.02,,,,3", 2),
+        (include_str!("fixtures/smart_providers/ledger.csv"), "2024-01-05T02:00:00Z,BTC,IN,0.023,0,sample-added", 2),
+        (include_str!("fixtures/smart_providers/binance.csv"), "100,2025-01-09 10:00:00,Spot,Deposit,BTC,0.03,", 2),
+        (BITSTAMP, "3,Main Account,Market,Buy,2024-01-04T10:00:00Z,0.02000000,BTC,600.00,EUR,30000.00,EUR,0.00,EUR,9002", 1),
+        (include_str!("fixtures/smart_providers/bitvavo.csv"), "Europe/Amsterdam,2024-07-12,02:00:00,buy,BTC,0.01,EUR,40000,EUR,-401.00,EUR,1.00,Completed,sample-added", 2),
+        (include_str!("fixtures/smart_providers/bitfinex.csv"), "302,2024-12-31 23:50:00,2025-01-01 00:00:00,BTC,COMPLETED,0.05,0,bc1qsyntheticdestination,BB00000000000000000000000000000000000000000000000000000000000002,", 1),
+        (include_str!("fixtures/smart_providers/bitcoinde.csv"), "2024-02-02 10:00:00;Kauf;BTC;TRADE2;;40000.00;BTC / EUR;0.01000000;400.00;EUR;0.00990000;398.00;EUR;0.00990000;0.01980000", 1),
+    ] {
+        let desk = fresh_book();
+        let path = folder(&desk, &[before]);
+        let (_, args) = folder_plan(&desk, &path);
+        let receipt = apply_folder(&desk, &args);
+        assert_eq!(receipt["data"]["imported"], old_count, "{receipt}");
+        let wallet: String = desk.connection().query_row("SELECT id FROM wallets", [], |row| row.get(0)).unwrap();
+        let (header, rows) = before.split_once('\n').unwrap();
+        fs::rename(path.join("1"), path.join("more")).unwrap();
+        fs::write(path.join("more"), format!("{header}\n{extra}\n{rows}")).unwrap();
+        let selected = selected_file(&desk, &path);
+        assert_eq!(selected["suggested_wallet"], wallet, "{header}: {selected}");
+        let (plan, args) = folder_plan(&desk, &path);
+        let item = &plan["items"][0];
+        assert_eq!(item["new_wallet"], false, "{header}: {plan}");
+        assert_eq!(item["imported"], 1, "{plan}");
+        assert_eq!(item["updated"], 0, "{header}: {plan}");
+        assert_eq!(item["skipped"], old_count, "{header}: {plan}");
+        let result = apply_folder(&desk, &args);
+        assert_eq!(result["data"]["imported"], 1, "{header}: {result}");
+        assert_eq!(desk.tables()["wallets"].len(), 1);
+        assert_eq!(desk.tables()["transactions"].len(), old_count as usize + 1);
+    }
+}
+
+fn stamp_history(ids: &[usize]) -> String {
+    let (header, row) = BITSTAMP.split_once('\n').unwrap();
+    let mut out = format!("{header}\n");
+    for id in ids {
+        out.push_str(
+            &row.replace("2,Main", &format!("{id},Main"))
+                .replace("01-02T", &format!("01-{id:02}T"))
+                .replace("9001", &format!("91{id}")),
+        );
+    }
+    out
+}
+
+#[test]
+fn two_partial_versions_in_one_selection_offer_a_single_wallet_and_count_the_intersection_once() {
+    for order in [
+        [&[1, 2, 3][..], &[4, 3, 2][..]],
+        [&[4, 3, 2][..], &[1, 2, 3][..]],
+    ] {
+        let desk = fresh_book();
+        let path = folder(&desk, &[&stamp_history(order[0]), &stamp_history(order[1])]);
+        let (plan, args) = folder_plan(&desk, &path);
+        assert_eq!(plan["review"], json!([]), "{plan}");
+        assert_eq!(args["selected"], json!([1, 2]), "{plan}");
+        assert_eq!(plan["items"][0]["imported"], 3);
+        assert_eq!(plan["items"][1]["imported"], 1);
+        assert_eq!(plan["items"][0]["label"], plan["items"][1]["label"]);
+        assert_eq!(plan["items"][0]["export_group"], json!([1, 2]));
+        let before = desk.tables();
+        let mut partial = args.clone();
+        partial["selected"] = json!([2]);
+        assert_eq!(apply_folder(&desk, &partial)["kind"], "error");
+        assert_eq!(desk.tables(), before);
+        let receipt = apply_folder(&desk, &args);
+        assert_eq!(receipt["data"]["imported"], 4, "{receipt}");
+        assert_eq!(receipt["data"]["skipped"], 2, "{receipt}");
+        let after = desk.tables();
+        assert_eq!(after["import_batches"].len(), 2);
+        assert_eq!(after["wallets"].len(), 1);
+        assert_eq!(after["transactions"].len(), 4);
+        let (again, args) = folder_plan(&desk, &path);
+        assert_eq!(again["review"], json!([]), "{again}");
+        let repeated = apply_folder(&desk, &args);
+        assert_eq!(repeated["data"]["imported"], 0);
+        assert_eq!(repeated["data"]["updated"], 0);
+        assert_eq!(repeated["data"]["skipped"], 6);
+        assert_eq!(desk.tables()["transactions"], after["transactions"]);
+    }
+}
+
+#[test]
+fn ambiguous_tax_tool_purchases_in_one_export_stay_out_of_bulk_import() {
+    let (header, row) = COINTRACKING.split_once('\n').unwrap();
+    let a = format!("{header}\n{row}{}", row.replace("02-01T", "01-01T"));
+    let b = format!("{header}\n{row}{row}{}", row.replace("02-01T", "03-01T"));
+    let desk = fresh_book();
+    let path = folder(&desk, &[&a, &b]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    assert_eq!(args["selected"], json!([]));
+}
+
+#[test]
+fn returning_idless_windows_keep_repeated_movements_and_skip_only_the_shared_occurrences() {
+    let header = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash";
+    let row = "2023-02-01T10:00:00Z,BTC,IN,0.01,0,\n";
+    let older = row.replace("02-01T", "01-01T");
+    let later = row.replace("02-01T", "03-01T");
+    let a = format!("{header}\n{row}{older}");
+    let b = format!("{header}\n{later}{row}{row}");
+    for files in [[&a[..], &b[..]], [&b[..], &a[..]]] {
+        let desk = fresh_book();
+        let path = folder(&desk, &files);
+        let (plan, args) = folder_plan(&desk, &path);
+        assert_eq!(plan["review"], json!([]), "{plan}");
+        let result = apply_folder(&desk, &args);
+        assert_eq!(result["data"]["imported"], 4, "{result}");
+        assert_eq!(desk.tables()["wallets"].len(), 1);
+        let n: i64 = desk.connection().query_row(
+            "SELECT count(*) FROM transactions WHERE occurred_at LIKE '2023-02-01%' AND excluded=0",
+            [],|r|r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        // Later a single rolling export drops the oldest purchase.
+        fs::write(
+            path.join("1"),
+            format!(
+                "{header}\n{later}{row}{row}{}",
+                row.replace("02-01T", "04-01T")
+            )
+            .replace("0.01,", "0.010000,"),
+        )
+        .unwrap();
+        fs::rename(path.join("2"), desk.base_path().join("archive")).unwrap();
+        let (plan, args) = folder_plan(&desk, &path);
+        assert_eq!(plan["items"][0]["new_wallet"], false, "{plan}");
+        assert_eq!(plan["items"][0]["updated"], 0, "{plan}");
+        assert_eq!(plan["items"][0]["skipped"], 3, "{plan}");
+        let applied = apply_folder(&desk, &args);
+        assert_eq!(applied["data"]["imported"], 1);
+        assert_eq!(applied["data"]["updated"], 0);
+        assert_eq!(applied["data"]["skipped"], 3);
+        assert_eq!(desk.tables()["transactions"].len(), 5);
+    }
+}
+
+#[test]
+fn a_mixed_version_of_a_bitcoin_export_needs_the_existing_wallet_scope_reviewed() {
+    let desk = fresh_book();
+    let ledger = include_str!("fixtures/smart_providers/ledger.csv");
+    let bitcoin = ledger.lines().take(2).collect::<Vec<_>>().join("\n");
+    let path = folder(&desk, &[&bitcoin]);
+    let (_, args) = folder_plan(&desk, &path);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+    let id: String = desk
+        .connection()
+        .query_row("SELECT id FROM wallets", [], |r| r.get(0))
+        .unwrap();
+    desk.change("UPDATE transactions SET description='local note'");
+    fs::write(path.join("1"), ledger.replace("0.023,0,", "0.02300,0.00,")).unwrap();
+    let selected = selected_file(&desk, &path);
+    assert_eq!(selected["scope_wallet"], id, "{selected}");
+    assert!(selected.get("suggested_wallet").is_none());
+    assert_eq!(folder_plan(&desk, &path).0["review"], json!([1]));
+    // Another real operation in the same second must not discredit the old receipt.
+    fs::write(
+        path.join("1"),
+        format!("{ledger}2024-01-03T02:00:00Z,BTC,IN,0.02,0,different-operation\n"),
+    )
+    .unwrap();
+    let another = selected_file(&desk, &path);
+    assert_eq!(another["scope_wallet"], id, "{another}");
+    assert_eq!(desk.tables()["transactions"].len(), 1);
+}
+
+#[test]
+fn a_shifted_swap_in_a_later_statement_cannot_create_new_legs_or_a_second_wallet() {
+    let source = include_str!("fixtures/smart_import/mixed.csv");
+    let desk = fresh_book();
+    let path = folder(&desk, &[source]);
+    let (_, args) = folder_plan(&desk, &path);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 6);
+    let before = desk.tables();
+    fs::write(path.join("1"), source.replace("2021-02-02", "2021-02-03")).unwrap();
+    let selected = selected_file(&desk, &path);
+    assert_eq!(selected["review_target"], true, "{selected}");
+    assert!(selected.get("suggested_wallet").is_none());
+    assert_eq!(folder_plan(&desk, &path).0["review"], json!([1]));
+    assert_eq!(desk.tables(), before);
+}
+
+#[test]
+fn an_uncertain_mixed_export_offers_only_eligible_wallet_ids_and_scope_flags() {
+    let ledger = include_str!("fixtures/smart_providers/ledger.csv");
+    let bitcoin = ledger.lines().take(2).collect::<Vec<_>>().join("\n");
+    let desk = fresh_book();
+    let path = folder(&desk, &[&bitcoin]);
+    let (_, args) = folder_plan(&desk, &path);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+    let id: String = desk
+        .connection()
+        .query_row("SELECT id FROM wallets", [], |r| r.get(0))
+        .unwrap();
+    fs::write(path.join("1"), ledger.replace("0.023,0,", "0.025,0,")).unwrap();
+    for narrow in [true, false] {
+        let selected = selected_file(&desk, &path);
+        assert_eq!(selected["review_target"], true, "{selected}");
+        assert_eq!(
+            selected["scope_candidates"],
+            json!([{"id":id,"needs_scope":narrow}])
+        );
+        assert!(selected.get("suggested_wallet").is_none());
+        assert!(!selected.to_string().contains("config_json"));
+        desk.change(
+            "UPDATE wallets SET config_json=json_set(config_json,'$.asset_scope','crypto')",
+        );
+    }
+    desk.change("UPDATE wallets SET config_json=json_set(config_json,'$.deprecated',1)");
+    assert_eq!(selected_file(&desk, &path)["scope_candidates"], json!([]));
+}
+
+#[test]
+fn alternate_decimal_spelling_matches_but_a_second_changed_purchase_stops_the_plan() {
+    for original in [COINTRACKING, BLOCKPIT] {
+        let desk = fresh_book();
+        let (_, row) = COINTRACKING.split_once('\n').unwrap();
+        let second = if original == COINTRACKING {
+            row.replace("02-01T", "02-02T")
+        } else {
+            String::new()
+        };
+        let first = format!("{original}{second}");
+        let path = folder(&desk, &[&first]);
+        let (_, args) = folder_plan(&desk, &path);
+        assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 2);
+        let id: String = desk
+            .connection()
+            .query_row("SELECT id FROM wallets", [], |r| r.get(0))
+            .unwrap();
+        let padded = first
+            .replace("0.01,", "0.01000,")
+            .replace("0.02,", "0.020,")
+            .replace(",200,", ",200.00,")
+            .replace(",600,", ",600.0,");
+        fs::write(path.join("1"), &padded).unwrap();
+        let selected = selected_file(&desk, &path);
+        assert_eq!(selected["suggested_wallet"], id, "{selected}");
+        let (plan, args) = folder_plan(&desk, &path);
+        assert_eq!(plan["items"][0]["imported"], 0, "{plan}");
+        assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 0);
+        let before = desk.tables();
+        for change in [
+            first.replacen(",Cash,", ",Elsewhere,", 1),
+            first.replacen(",200,", ",510,", 1),
+        ] {
+            fs::write(path.join("1"), &change).unwrap();
+            let selected = selected_file(&desk, &path);
+            assert!(selected.get("suggested_wallet").is_none(), "{selected}");
+            assert_eq!(selected["review_target"], true, "{selected}");
+            assert_eq!(folder_plan(&desk, &path).0["review"], json!([1]));
+            assert_eq!(desk.tables(), before);
+        }
+    }
+}
+
+#[test]
+fn the_same_movement_in_another_binance_account_is_not_an_export_version() {
+    let desk = fresh_book();
+    let original = include_str!("fixtures/smart_providers/binance.csv");
+    let second = format!(
+        "{}200,2025-01-09 10:00:00,Spot,Deposit,BTC,0.03,\n",
+        original.replace("100,2025-", "200,2025-")
+    );
+    let path = folder(&desk, &[original, &second]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    assert_eq!(args["selected"], json!([]));
+    fs::rename(path.join("2"), desk.base_path().join("second")).unwrap();
+    let (_, args) = folder_plan(&desk, &path);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 2);
+    fs::write(path.join("1"), &second).unwrap();
+    assert!(selected_file(&desk, &path)
+        .get("suggested_wallet")
+        .is_none());
+    assert_eq!(folder_plan(&desk, &path).0["review"], json!([1]));
+}
+
+#[test]
+fn a_later_version_cannot_hide_a_changed_leg_or_an_excluded_match() {
+    let desk = fresh_book();
+    let original = stamp_history(&[1, 2, 3]);
+    let changed = stamp_history(&[2, 3, 4]).replacen("0.00,EUR,912", "1.00,EUR,912", 1);
+    let path = folder(&desk, &[&original, &changed]);
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    fs::rename(path.join("2"), desk.base_path().join("later")).unwrap();
+    let (_, args) = folder_plan(&desk, &path);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 3);
+    desk.change("UPDATE transactions SET excluded=1");
+    fs::write(path.join("1"), stamp_history(&[3, 4])).unwrap();
+    assert!(selected_file(&desk, &path)
+        .get("suggested_wallet")
+        .is_none());
+    assert_eq!(folder_plan(&desk, &path).0["review"], json!([1]));
+}
+
 #[test]
 fn folder_conflicts_stay_out_of_bulk_selection_and_stale_or_invalid_requests_do_not_write() {
     let desk = fresh_book();
@@ -323,14 +637,18 @@ fn folder_leaves_reused_provider_references_with_different_times_for_review() {
 
 #[test]
 fn folder_import_rolls_back_the_first_run_and_new_wallets_if_the_last_run_fails() {
+    // Independent wallets and two versions sharing a single destination
+    // must both fall back to the exact original book.
+    check_late_failure(&[
+        BITSTAMP,
+        include_str!("fixtures/smart_providers/ledger.csv"),
+    ]);
+    check_late_failure(&[&stamp_history(&[1, 2, 3]), &stamp_history(&[3, 4])]);
+}
+
+fn check_late_failure(sources: &[&str]) {
     let desk = fresh_book();
-    let path = folder(
-        &desk,
-        &[
-            BITSTAMP,
-            include_str!("fixtures/smart_providers/ledger.csv"),
-        ],
-    );
+    let path = folder(&desk, sources);
     let (_, args) = folder_plan(&desk, &path);
     assert_eq!(args["selected"], json!([1, 2]));
     // Fail only on the live writer, after a successful simulation. A TEMP
@@ -789,4 +1107,35 @@ fn exchange_account_matching_uses_provider_ids_and_refuses_competing_wallets() {
     daemon.exit_cleanly();
     assert_eq!(result["data"]["imported"], 1, "{result}");
     assert!(inspect(&more).get("suggested_wallet").is_none());
+}
+
+#[test]
+fn ledger_live_smart_import_preserves_equal_outputs_to_two_accounts() {
+    let head = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash,Account Name";
+    let a = format!(
+        "2025-01-02T10:00:00Z,BTC,IN,0.10,0,{},Main Account\n",
+        "a".repeat(64)
+    );
+    let b = a.replace("Main Account", "Second Account");
+    for initial in [false, true] {
+        let desk = fresh_book();
+        let path = folder(&desk, &[&format!("{head}\n{a}")]);
+        if initial {
+            let (_, args) = folder_plan(&desk, &path);
+            assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+        }
+        for (export, added) in [
+            (format!("{b}{a}"), if initial { 1 } else { 2 }),
+            (format!("{a}{b}"), 0),
+            (b.clone(), 0),
+        ] {
+            fs::write(path.join("1"), format!("{head}\n{export}")).unwrap();
+            let (plan, args) = folder_plan(&desk, &path);
+            assert_eq!(plan["review"], json!([]), "{plan}");
+            assert_eq!(plan["items"][0]["imported"], added, "{plan}");
+            assert_eq!(apply_folder(&desk, &args)["data"]["imported"], added);
+            assert_eq!(desk.tables()["wallets"].len(), 1);
+            assert_eq!(desk.tables()["transactions"].len(), 2);
+        }
+    }
 }

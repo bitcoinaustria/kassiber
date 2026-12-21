@@ -82,11 +82,20 @@ Daemon kinds (Rust only, never AI tools; desktop allowlist only):
   [file wallet's asset preview](imports.md#choosing-the-assets-before-the-first-import)
   refuses one), then creates the wallets (the account through
   `ui.connections.exchange.create`, the others through the wallet lifecycle).
-  A failure removes the wallets and backend it created. `sync: true` runs the
-  account's first sync (`ui.connections.exchange.sync`, its one request
-  besides the user's checks) and answers `sync` or `sync_error`; `refresh`
-  names the file and Savings wallets, which the desktop refreshes when
-  "Import the history right after adding" is ticked.
+  All local wallet, key and backend changes commit together. If a step
+  fails, existing settings stay intact, including any previously hidden
+  bootstrap backend. Once the save commits, `sync: true` starts the account's
+  first sync (`ui.connections.exchange.sync`) and answers `sync` or
+  `sync_error`. The `refresh` list names the file and Savings wallets, which
+  the desktop refreshes when "Import the history right after adding" is ticked.
+
+Editing the token or file, leaving setup or closing the dialog discards
+the current plan and stops a pending account check through
+[`ui.connections.exchange.cancel`](exchange-desktop.md#daemon-kinds).
+A save already submitted can finish. If its account sync fails, the
+desktop names the saved account in the notification list even if setup
+has closed or other wallets in the bundle still need a refresh. Retry
+**Sync now** from the account wallet.
 
 **Counterparts** are the on-chain (`txid`) and Liquid (`liquid_txid`)
 transactions of the planned rows that no wallet of the book observes: no
@@ -127,11 +136,15 @@ part of it is quoted.
 | Sync, after the payments | `GET /invoices` | The account's invoices, stored as [merchant evidence](#merchant-invoices). Never in the key check. |
 | Key check | `GET /payments?limit=1`, then `GET /me` | `/me` must answer 401 or 403: a token that reads it can spend and is refused. Answers `read_only: true`. |
 
-A 401 or 403 is `auth_error` with the status only; Coinos's text is never
-shown. Any other error answer of `/payments` or `/invoices` is reported by
-its status and route alone (`Coinos answered HTTP 500 for /invoices`),
-never by its body, which could name a webhook or other payment data; the
-shared transport still retries a 429 or 503 first. There is no provider balance: the read-only token cannot read `/me`.
+On `/payments` and `/invoices`, a 401 or 403 stops the sync with
+`auth_error`. HTTP errors report the status and omit the response body,
+which could name a webhook or other payment data. The
+[shared transport](rust-exchange-sync.md#retrying-a-page) can retry a
+disconnect, HTTP 429 or HTTP 500, 502, 503 or 504. After retries a 429
+yields `rate_limited` and those server errors yield `upstream_error`.
+A failed invoice read with one of those statuses skips the optional
+evidence with a warning. A failed payments read stops the import.
+The read-only token cannot read `/me`, so there is no provider balance.
 
 ## Mapping
 
@@ -338,7 +351,7 @@ A token echoed in a response refuses the sync (`credential_echo`).
 `crates/kassiber/tests/desktop_coinos.rs` (the desktop setup through the
 daemon: recognition, the main token refused without a request, the plan and
 its counterparts, the wallets `create` makes, a Savings key of another
-network refused before any write, the undo after a failed step through the
+network refused before any write, rollback of the full setup after a failure via the
 test-harness hook `KASSIBER_RUST_TEST_COINOS_FAIL_AFTER`), the desktop's
 `a_coinos_v3_wallet_keeps_its_file_source`,
 `crates/wallets/src/coinos_setup.rs` (counterparts, the Savings key, the

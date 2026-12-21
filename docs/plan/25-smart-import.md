@@ -4,10 +4,12 @@
 [parallel backlog](../../TODO.md#smart-import-and-history) to pick up work.
 These plans describe intended behavior. The [Smart Import reference](../reference/smart-import.md)
 lists the supported routes. Eight provider formats have direct handoffs.
-The inbox suggests whole files that cover alternatives, keeps mixed crypto
-history together and can preselect a returning account. The desktop can
-simulate eligible whole exports and import a selection atomically with
-one confirmation. Row-level combination and grouped recovery remain open.
+The inbox suggests covering files and groups overlapping versions of the
+same export. It can identify a returning account from complete prior records.
+The desktop simulates the selection in order and imports it atomically with
+one confirmation. Expanding a Bitcoin-only wallet to accept a mixed history
+takes its own confirmation. Explicit row selection and grouped recovery
+remain open.
 
 A new user should be able to drop a folder, recognize their accounts, answer
 a few meaningful questions and understand what is missing. A returning user

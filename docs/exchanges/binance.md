@@ -14,6 +14,18 @@ Binance is a custodial exchange. Kassiber keeps Binance exchange/order evidence
 in a Binance provider wallet and leaves later self-custody descriptor sync as
 separate reconciliation evidence.
 
+## Reading the history
+
+Both the test and every sync check `GET /sapi/v1/account/apiRestrictions`
+before reading history. Enable Reading is required. Write permissions or
+unknown enabled grants refuse the key. Reading all time windows can take
+several minutes. A rate limit retries the current page with a fresh signed
+query. A temporary IP ban (HTTP 418) stops the sync immediately.
+Fiat purchases must supply a stable total and distinct IDs across pages.
+Deposits and withdrawals must supply a status. Missing, null or blank
+statuses stop the sync before any entry is saved. A withdrawal awaiting
+top-up (status 7) remains unbooked.
+
 ## Implemented rows
 
 - API fiat-payment BTC buys: exact `exchange_execution` pricing.
@@ -41,9 +53,10 @@ separate reconciliation evidence.
   second and account, deposits, withdrawals, rewards, and matched moves
   between Binance wallets, filtered by the wallet's asset scope; a BTC
   deposit or withdrawal's remark marks a fee-included withdrawal or an
-  off-chain rail. Never in the
-  same wallet as the API sync or the supplemental CSV, since the export has
-  no ids. See
+  off-chain rail. Use the complete export on its own for this account.
+  It lacks the transaction IDs needed to match the API or supplemental
+  CSV. Kassiber refuses to attach an API key to a wallet set up for
+  Transaction History, even before its first import. See
   [imports](../reference/imports.md#binance-transaction-history-csv).
 - Supplemental CSV autoinvest BTC rows funded by fiat: exact
   `exchange_execution` pricing.

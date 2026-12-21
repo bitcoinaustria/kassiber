@@ -352,12 +352,12 @@
   {
     "id": "coinos-create-undoes-written-wallets",
     "file": "crates/kassiber/src/real_store/coinos.rs",
-    "find": "                let undone = self.coinos_undo(&created);\n",
-    "replace": "                let undone: Result<(), AppError> = Ok(());\n",
+    "find": "            injected_failure(role)?;",
+    "replace": "            if let Err(failure) = injected_failure(role) { lock.commit().unwrap(); return Err(failure); }",
     "expect_failing": [
       "a_failure_after_a_write_leaves_nothing_behind"
     ],
-    "rule": "A Coinos setup step that fails after earlier writes removes the wallets and backend it created."
+    "rule": "An interrupted Coinos setup rolls back the wallets, key and backend settings together."
   },
   {
     "id": "coinos-create-checks-savings-network-first",

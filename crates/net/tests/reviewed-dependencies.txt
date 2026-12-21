@@ -56,6 +56,9 @@ serde_yaml
 sha2
 # Book history signatures only. No transport features.
 ed25519-dalek std zeroize
+# Local Coinbase App JWT signing and key decoding. Test keys use alloc.
+# None of these features provides a transport.
+p256 ecdsa pkcs8 alloc
 # In-process OpenSSH release-signature verification (Ed25519 via
 # ed25519-dalek); no I/O, no transport. `signature` is ssh-key's own trait crate.
 ssh-key std ed25519
