@@ -1121,6 +1121,7 @@ mod tests {
         let mut open = Open::new("row", Tab::Classify, vec![]);
         open.record = Some(serde_json::json!({"id":"row"}));
         open.draft.label = "Income".into();
+        super::super::sync_edits(&mut rt.state, &open.draft);
         rt.state.detail.open = Some(Box::new(open));
         rt.frame(1. / 60.);
         rt
@@ -1146,6 +1147,7 @@ mod tests {
         enter(&mut rt, rune::Mods::NONE);
         assert!(rt.state.sent.is_empty());
         assert_eq!(rt.state.detail.note.text, "\n");
+        assert!(!rt.state.detail.open.as_ref().unwrap().dirty().pricing);
         enter(
             &mut rt,
             rune::Mods {
