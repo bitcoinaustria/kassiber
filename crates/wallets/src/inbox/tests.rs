@@ -114,6 +114,27 @@ fn import_run_records_the_screened_bytes_even_if_the_path_disappears() {
 }
 
 #[test]
+fn malformed_signatures_and_colliding_columns_never_enter_a_smart_import_batch() {
+    let dir = Folder::new();
+    for original in [CT, STAMP, BP] {
+        let (header, rows) = original.split_once('\n').unwrap();
+        let first = header.split(',').next().unwrap().to_lowercase();
+        let mut duplicate = format!("{header}, {first} \n");
+        for row in rows.lines() {
+            duplicate.push_str(&format!("{row},other\n"));
+        }
+        let paths = [
+            dir.put("bad-signature", format!("\u{feff}\u{feff}{original}")),
+            dir.put("duplicate-column", duplicate),
+        ];
+        let scan = Scan::run(&paths, true);
+        assert_eq!(scan.files[0]["status"], "blocked");
+        assert_ne!(scan.files[1]["status"], "ready");
+        assert!(scan.batch.unwrap().is_empty());
+    }
+}
+
+#[test]
 fn identical_validated_tables_ignore_transport_differences_but_keep_the_original_binding() {
     let dir = Folder::new();
     for original in [CT, STAMP, BP] {

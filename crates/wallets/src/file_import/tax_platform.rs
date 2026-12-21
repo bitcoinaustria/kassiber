@@ -277,34 +277,7 @@ pub(super) fn date(value: Option<String>, index: usize) -> Result<String, AppErr
                 "Use an ISO date such as 2026-01-15, a full timestamp, or DD.MM.YYYY.",
             )
         })?;
-    let mut candidate = text.to_owned();
-    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let re = RE.get_or_init(|| {
-        regex::Regex::new(&format!(
-            r"^({d}{{1,2}})\.({d}{{1,2}})\.({d}{{4}})(?:[ T](.+))?$",
-            d = kassiber_pytext::REGEX_DIGIT
-        ))
-        .unwrap()
-    });
-    if let Some(c) = re.captures(text) {
-        let digits = |s: &str| -> String {
-            s.chars()
-                .map(|c| {
-                    char::from(b'0' + kassiber_pytext::decimal_value(u32::from(c)).unwrap() as u8)
-                })
-                .collect()
-        };
-        candidate = format!(
-            "{}-{:02}-{:02}",
-            &c[3],
-            digits(&c[2]).parse::<u32>().unwrap(),
-            digits(&c[1]).parse::<u32>().unwrap()
-        );
-        if let Some(rest) = c.get(4) {
-            candidate.push('T');
-            candidate.push_str(kassiber_pytext::strip(rest.as_str()));
-        }
-    }
+    let candidate = crate::time::table_date(text);
     crate::time::timestamp(&candidate).map_err(|_| {
         fail(
             format!("Ledger row {index}: Date '{text}' is not a recognized date"),

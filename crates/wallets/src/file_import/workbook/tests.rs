@@ -1900,12 +1900,15 @@ fn shared_formulas_hidden_rows_and_other_encodings_are_reported_as_they_stand() 
         .into_iter()
         .chain("Übertrag;1,5".encode_utf16().flat_map(u16::to_le_bytes))
         .collect();
-    assert_eq!(decoded(&utf16), ("Übertrag;1,5".to_owned(), "utf-16"));
     assert_eq!(
-        decoded(b"\x80 1,50"),
+        decoded(&utf16).unwrap(),
+        ("Übertrag;1,5".to_owned(), "utf-16")
+    );
+    assert_eq!(
+        decoded(b"\x80 1,50").unwrap(),
         ("€ 1,50".to_owned(), "windows-1252 (assumed)")
     );
-    assert_eq!(decoded("€".as_bytes()), ("€".to_owned(), "utf-8"));
+    assert_eq!(decoded("€".as_bytes()).unwrap(), ("€".to_owned(), "utf-8"));
 }
 
 mod ledger_tables;

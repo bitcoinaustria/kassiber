@@ -360,7 +360,7 @@ impl Workbook {
             return Self::spreadsheet_bytes(bytes, extension);
         }
         let bytes = delimited_bytes(path)?;
-        let (text, encoding) = decoded(&bytes);
+        let (text, encoding) = decoded(&bytes)?;
         let mut sheet = Sheet::new("data", 1);
         let mut budget = Budget::default();
         let mut row = 0;
@@ -488,33 +488,45 @@ fn delimited_bytes(path: &str) -> Result<Vec<u8>, AppError> {
     Ok(bytes)
 }
 
-/// UTF-8 (with or without a signature), UTF-16 with a byte order mark, and
-/// otherwise Windows-1252, which is what a German Excel writes for "CSV".
-fn decoded(bytes: &[u8]) -> (String, &'static str) {
-    if let Some(rest) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
-        if let Ok(text) = std::str::from_utf8(rest) {
-            return (text.to_owned(), "utf-8");
-        }
-    }
+/// A BOM is an encoding declaration. Never retry a malformed signed file
+/// as an unsigned spreadsheet or discard a partial code unit.
+pub(super) fn table_text(bytes: &[u8]) -> Result<(String, &'static str), AppError> {
     for (mark, little) in [([0xff, 0xfe], true), ([0xfe, 0xff], false)] {
         if let Some(rest) = bytes.strip_prefix(&mark) {
-            let units: Vec<u16> = rest
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| {
-                    if little {
-                        u16::from_le_bytes(*pair)
-                    } else {
-                        u16::from_be_bytes(*pair)
-                    }
-                })
-                .collect();
-            return (String::from_utf16_lossy(&units), "utf-16");
+            let invalid = || {
+                AppError::new("validation", "Invalid UTF-16 table")
+                    .with_hint("Save the table as UTF-8 or UTF-16 with a byte order mark.")
+            };
+            let (pairs, tail) = rest.as_chunks::<2>();
+            if !tail.is_empty() {
+                return Err(invalid());
+            }
+            let units = pairs.iter().map(|pair| {
+                if little {
+                    u16::from_le_bytes(*pair)
+                } else {
+                    u16::from_be_bytes(*pair)
+                }
+            });
+            let text = char::decode_utf16(units)
+                .collect::<Result<String, _>>()
+                .map_err(|_| invalid())?;
+            csv::check_text(&text)?;
+            return Ok((text, "utf-16"));
         }
     }
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return (text.to_owned(), "utf-8");
+    Ok((csv::utf8(bytes)?.to_owned(), "utf-8"))
+}
+
+/// Only the evidence viewer can label an unsigned workbook as an assumed
+/// encoding. A ledger never books rows on that assumption.
+fn decoded(bytes: &[u8]) -> Result<(String, &'static str), AppError> {
+    if bytes.starts_with(b"\xef\xbb\xbf")
+        || bytes.starts_with(b"\xff\xfe")
+        || bytes.starts_with(b"\xfe\xff")
+        || std::str::from_utf8(bytes).is_ok()
+    {
+        return table_text(bytes);
     }
     const HIGH: [char; 32] = [
         '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}',
@@ -523,14 +535,15 @@ fn decoded(bytes: &[u8]) -> (String, &'static str) {
         '\u{2014}', '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\u{9d}', '\u{17e}',
         '\u{178}',
     ];
-    let text = bytes
+    let text: String = bytes
         .iter()
         .map(|b| match b {
             0x80..=0x9f => HIGH[(b - 0x80) as usize],
             _ => char::from(*b),
         })
         .collect();
-    (text, "windows-1252 (assumed)")
+    csv::check_text(&text)?;
+    Ok((text, "windows-1252 (assumed)"))
 }
 
 struct Relations {

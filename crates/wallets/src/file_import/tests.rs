@@ -1,5 +1,7 @@
 use super::*;
 
+mod text_import;
+
 pub(super) fn fixture() -> Connection {
     fixture_codec(false)
 }
@@ -545,10 +547,84 @@ fn python_river_import_vectors() {
     .unwrap();
     assert_import_vectors(&cases);
 }
+fn fractional_wasabi_height(name: &str) -> bool {
+    matches!(
+        name,
+        "wasabi:height-'-1.9'" | "wasabi:height-1.9" | "wasabi:coin-height-1.9"
+    )
+}
+
 fn assert_import_vectors(cases: &Json) {
     for case in cases.as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let outcome = import_vector_outcome(case);
+        if fractional_wasabi_height(name) {
+            // Both the transaction and the inventory must refuse a fabricated block.
+            assert_eq!(outcome["error"]["code"], "validation", "{name}: {outcome}");
+            continue;
+        }
+        // Keep checking the legacy decimal conversion, including negative
+        // fractional rounding, while refusing to book pre-Bitcoin dividends.
+        if let Some(value) = name.strip_prefix("binance:epoch-") {
+            if let Some(old) = case["records"][0]["fields"]["occurred_at"]
+                .as_str()
+                .filter(|v| *v < "2009-01-03")
+            {
+                assert_eq!(
+                    binance::epoch(Some(value.into())).unwrap().as_deref(),
+                    Some(old)
+                );
+                assert_eq!(outcome["error"]["code"], "validation", "{name}");
+                continue;
+            }
+        }
+        // Deliberate departures from DictReader's last-column-wins and
+        // per-format BOM policies. Retain the frozen inputs and compare all
+        // fields and fingerprints with the unsigned export.
+        if (name == "bom" || name.ends_with(":bom")) && case["text"].is_string() {
+            let mut plain = case.clone();
+            plain["text"] = json!(case["text"]
+                .as_str()
+                .unwrap()
+                .strip_prefix('\u{feff}')
+                .unwrap());
+            assert!(outcome["records"].is_array(), "{name}: {outcome}");
+            assert_eq!(outcome, import_vector_outcome(&plain), "{name}");
+            if let Some(base) = cases
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["text"] == plain["text"])
+            {
+                assert_eq!(outcome["records"], base["records"], "{name}");
+            }
+            continue;
+        }
+        if name.ends_with(":double-bom")
+            || name.contains(":collision-[")
+            || name.starts_with("binance:collision-")
+            || name.starts_with("number-amount-")
+            || matches!(
+                name,
+                "duplicates"
+                    | "strike:fiat-BTC"
+                    | "bull-wallet:preimage-duplicate"
+                    | "pocket:pair-header-collision-order"
+            )
+        {
+            assert_eq!(outcome["error"]["code"], "validation", "{name}");
+            assert!(
+                outcome["error"]["message"].as_str().unwrap().contains(
+                    if name.ends_with(":double-bom") {
+                        "byte order mark"
+                    } else {
+                        "Duplicate column"
+                    }
+                ),
+                "{name}"
+            );
+            continue;
+        }
         match outcome.get("records") {
             Some(records) => assert_eq!(
                 kassiber_pytext::loads(&records.to_string()).unwrap(),
@@ -1118,6 +1194,11 @@ fn python_bull_wallet_import_vectors() {
     // The wallet's network filter reads each row's normalized network, and
     // enrichment matches descriptor rows whatever fee Bull reports.
     for case in cases.as_array().unwrap() {
+        // A duplicate preimage column is refused before network routing.
+        if case["name"] == "bull-wallet:preimage-duplicate" {
+            assert!(csv::rows(case["text"].as_str().unwrap()).is_err());
+            continue;
+        }
         let Some(networks) = case.get("networks") else {
             continue;
         };
@@ -4451,6 +4532,19 @@ fn python_wasabi_import_vectors() {
     ))
     .unwrap();
     assert_import_vectors(&cases);
+
+    // Fractional heights now fail before the old rounding witness can
+    // distinguish truncation from flooring. Preserve that distinction for
+    // legacy coin metadata independently of the block-height check.
+    let payload = kassiber_pytext::loads(
+        r#"{"listcoins":[{"vout":0,"amount":12345,"confirmations":"-1.9"}]}"#,
+    )
+    .unwrap();
+    let bundle = wasabi::load_payload(payload).unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&bundle.coins[0], "confirmations"),
+        Some(&Py::from(-1))
+    );
 }
 
 #[test]
@@ -4582,8 +4676,13 @@ fn wasabi_bundle_metadata_vectors() {
         };
         let file = std::env::temp_dir().join(format!("wasabi-bundle-{}.json", std::process::id()));
         std::fs::write(&file, case["text"].as_str().unwrap()).unwrap();
-        let bundle = wasabi::load(file.to_str().unwrap()).unwrap();
+        let bundle = wasabi::load(file.to_str().unwrap());
         std::fs::remove_file(file).unwrap();
+        if fractional_wasabi_height(case["name"].as_str().unwrap()) {
+            assert!(matches!(bundle, Err(e) if e.code == "validation"));
+            continue;
+        }
+        let bundle = bundle.unwrap();
         let actual = dict([
             ("coins", Py::List(bundle.coins)),
             ("metadata", bundle.metadata),
@@ -4635,7 +4734,7 @@ fn json_formats_refuse_a_non_json_file_as_validation() {
         b"date,txid,direction,asset,amount\n2025-01-02,ab,inbound,BTC,0.1\n",
     );
     let latin = write("latin.json", b"[{\"description\": \"caf\xe9\"}]");
-    let bom = write("bom.json", b"\xef\xbb\xbf[]");
+    let bom = write("bad-bom.json", b"\xef\xbb\xbf[\xff]");
     let refusals = [
         ("json", "JSON import"),
         ("btcpay_json", "BTCPay JSON export"),

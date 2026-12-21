@@ -1,6 +1,6 @@
 //! CPython's default, non-strict csv.reader dialect, with newline="".
-//! In particular BOM is data, CR/LF inside quotes are retained, short rows
-//! get None, duplicate headings overwrite, and blank physical rows are skipped.
+//! Quoted CR/LF are retained and short rows get None. Validate the header
+//! before constructing any dictionary, including for a header-only file.
 use super::*;
 
 #[derive(Clone, Debug)]
@@ -81,6 +81,7 @@ pub(super) fn rows_delimited(text: &str, delimiter: char) -> Result<Vec<Row>, Ap
     let Some(header) = records.next() else {
         return Ok(vec![]);
     };
+    validate_headers(&header)?;
     records
         .map(|row| {
             let rest = (row.len() > header.len()).then(|| row[header.len()..].to_vec());
@@ -103,14 +104,8 @@ pub(super) fn load(file: &str) -> Result<Vec<Row>, AppError> {
 }
 
 pub(super) fn read_text(file: &str) -> Result<String, AppError> {
-    read_encoded(file, false)
-}
-pub(super) fn read_sig(file: &str) -> Result<String, AppError> {
-    read_encoded(file, true)
-}
-fn read_encoded(file: &str, sig: bool) -> Result<String, AppError> {
     exists(file)?;
-    read_encoded_direct(file, sig)
+    read_text_direct(file)
 }
 fn exists(file: &str) -> Result<(), AppError> {
     if !std::path::Path::new(file).exists() {
@@ -123,7 +118,7 @@ fn exists(file: &str) -> Result<(), AppError> {
 }
 
 pub(super) fn read_text_direct(file: &str) -> Result<String, AppError> {
-    read_encoded_direct(file, false)
+    utf8(&read_bytes(file)?).map(str::to_owned)
 }
 
 /// `_read_json_file(file_path, label)`: parse a JSON import file, refusing
@@ -141,7 +136,7 @@ pub(super) fn read_json(file: &str, label: &str, checked: bool) -> Result<Py, Ap
     };
     let bytes = read_bytes(file)?;
     // open(..., encoding="utf-8") uses universal newlines.
-    let text = std::str::from_utf8(&bytes)
+    let text = utf8(&bytes)
         .map_err(|_| refuse())?
         .replace("\r\n", "\n")
         .replace('\r', "\n");
@@ -154,7 +149,7 @@ pub(super) fn read_json(file: &str, label: &str, checked: bool) -> Result<Py, Ap
     })
 }
 
-fn read_bytes(file: &str) -> Result<Vec<u8>, AppError> {
+pub(super) fn read_bytes(file: &str) -> Result<Vec<u8>, AppError> {
     std::fs::read(file).map_err(|e| {
         let reason = e
             .raw_os_error()
@@ -176,13 +171,10 @@ fn read_bytes(file: &str) -> Result<Vec<u8>, AppError> {
     })
 }
 
-fn read_encoded_direct(file: &str, sig: bool) -> Result<String, AppError> {
-    let bytes = read_bytes(file)?;
-    let bytes = if sig {
-        bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes)
-    } else {
-        &bytes
-    };
+/// UTF-8 is the file contract unless the format explicitly allows more.
+/// Remove one signature before parsing (even before a quoted first field).
+pub(super) fn utf8(bytes: &[u8]) -> Result<&str, AppError> {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let text = std::str::from_utf8(bytes).map_err(|e| {
         let at = e.valid_up_to();
         let n = e.error_len().unwrap_or(bytes.len() - at);
@@ -203,5 +195,41 @@ fn read_encoded_direct(file: &str, sig: bool) -> Result<String, AppError> {
             format!("'utf-8' codec can't decode {position}: {reason}"),
         )
     })?;
-    Ok(text.to_owned())
+    check_text(text)?;
+    Ok(text)
+}
+
+pub(super) fn check_text(text: &str) -> Result<(), AppError> {
+    if text.starts_with('\u{feff}') || text.contains('\0') {
+        return Err(AppError::new(
+            "validation",
+            "Unexpected byte order mark or NUL in import text",
+        )
+        .with_hint("Save the file as UTF-8 with at most one leading signature."));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_headers(headers: &[String]) -> Result<(), AppError> {
+    validate_columns(headers.iter().enumerate())
+}
+
+pub(super) fn validate_columns<'a>(
+    columns: impl Iterator<Item = (usize, &'a String)>,
+) -> Result<(), AppError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, name) in columns {
+        let key = ledger::key(name);
+        if name.contains('\u{feff}') || !seen.insert(key) {
+            return Err(AppError::new(
+                "validation",
+                format!(
+                    "Duplicate column or misplaced byte order mark in column {}",
+                    index + 1
+                ),
+            )
+            .with_hint("Give each column a unique heading and remove embedded byte order marks."));
+        }
+    }
+    Ok(())
 }

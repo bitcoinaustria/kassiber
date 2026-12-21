@@ -1138,6 +1138,9 @@ fn dividend(row: &Py, mapper: &mut Mapper) -> Result<Option<Event>, AppError> {
     }
     let reference = text(either(row, &["id", "tranId", "time", "divTime"]));
     let occurred_at = epoch(either(row, &["divTime", "time"]), true)?;
+    if let Some(utc) = &occurred_at {
+        crate::time::check_crypto_epoch(&lossy(utc), "Binance divTime (milliseconds)")?;
+    }
     let info = str_or_none(either(row, &["enInfo", "type"]));
     let mining = info
         .as_ref()

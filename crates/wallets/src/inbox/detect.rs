@@ -126,13 +126,9 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     {
         return Candidate::ask("document", "review_evidence");
     }
-    let Ok(text) = std::str::from_utf8(bytes) else {
+    let Ok(text) = csv::utf8(bytes) else {
         return Candidate::blocked("opaque_backup");
     };
-    if text.contains('\0') {
-        return Candidate::blocked("opaque_backup");
-    }
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return unknown();

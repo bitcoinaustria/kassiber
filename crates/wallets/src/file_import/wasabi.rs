@@ -325,6 +325,30 @@ fn path_hint(v: &Py) -> Py {
         _ => account_prefix(&p),
     }
 }
+fn block_height(row: &Py) -> Result<Py, AppError> {
+    // Zero means no known height, even when an alternate is also present.
+    let value = pick(row, &["height", "blockHeight"]);
+    if !truthy(&value) {
+        return Ok(Py::Null);
+    }
+    let height = integral(&value, "height", false)?;
+    // The legacy metadata reader truncates fractions. A truncated height
+    // would invent a block and could give a transaction a confirmation.
+    let fractional = match &value {
+        Py::Float(n) => n.fract() != 0.0,
+        Py::Str(text) if text.as_str().is_some_and(|s| s.contains('.')) => {
+            dec(&py_str(&value))? != dec(&py_str(&height))?
+        }
+        _ => false,
+    };
+    if fractional {
+        return Err(AppError::new(
+            "validation",
+            "Wasabi block height must be a whole number",
+        ));
+    }
+    Ok(height)
+}
 fn history(v: &Py) -> Result<Py, AppError> {
     let tx = txid(&first(v, &["tx", "txid", "transactionId", "transactionid"]));
     let amount = integral(&pick(v, &["amount", "amountSats"]), "amount", true)?;
@@ -338,7 +362,36 @@ fn history(v: &Py) -> Result<Py, AppError> {
             .unwrap_or(field(v, "isLikelyCoinjoin")),
     );
     let label = text(&first(v, &["label", "labels"]));
-    let height = integral(&first(v, &["height", "blockHeight"]), "height", false)?;
+    let height = block_height(v)?;
+    // Wasabi 2.8 emits a JSON integer in seconds. Never infer units for
+    // strings or coerce floats, booleans or alternate fields to seconds.
+    let datetime = match field(v, "datetime") {
+        Py::Int(seconds) if *seconds != 0.into() => {
+            let utc = crate::time::from_unix(seconds).ok_or_else(|| {
+                AppError::new(
+                    "validation",
+                    "Wasabi datetime must be Unix seconds in range",
+                )
+            })?;
+            crate::time::check_crypto_epoch(&utc, "Wasabi datetime (Unix seconds)")?;
+            s(utc)
+        }
+        Py::Float(_) | Py::Bool(true) => {
+            return Err(AppError::new(
+                "validation",
+                "Wasabi datetime must be ISO text or integer Unix seconds",
+            ))
+        }
+        other => other.clone(),
+    };
+    let occurred = if blank(&datetime) {
+        first(v, &["date", "time"])
+    } else {
+        datetime.clone()
+    };
+    // Wasabi reserves the two highest signed 32-bit heights for mempool
+    // and unknown transactions. Neither is a mined block.
+    let confirmed = matches!(&height, Py::Int(n) if *n > 0.into() && *n < (i32::MAX - 1).into());
     let outbound = n.is_negative() || n.is_zero() && cj;
     let kind = if cj {
         "coinjoin"
@@ -361,15 +414,8 @@ fn history(v: &Py) -> Result<Py, AppError> {
     );
     Ok(dict([
         ("txid", tx),
-        ("occurred_at", first(v, &["datetime", "date", "time"])),
-        (
-            "confirmed_at",
-            if truthy(&height) {
-                field(v, "datetime").clone()
-            } else {
-                Py::Null
-            },
-        ),
+        ("occurred_at", occurred),
+        ("confirmed_at", if confirmed { datetime } else { Py::Null }),
         (
             "direction",
             s(if outbound { "outbound" } else { "inbound" }),
@@ -469,10 +515,7 @@ fn coin(v: &Py) -> Result<Py, AppError> {
                 confirmations
             },
         ),
-        (
-            "block_height",
-            integral(&first(v, &["height", "blockHeight"]), "height", false)?,
-        ),
+        ("block_height", block_height(v)?),
         ("address", text(field(v, "address"))),
         ("address_label", text(field(v, "label"))),
         ("branch_label", label),

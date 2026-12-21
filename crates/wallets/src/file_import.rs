@@ -28,6 +28,7 @@ mod generic_json;
 pub(crate) use generic_json::BARK_SYNC;
 pub mod ledger;
 mod ledgerlive;
+pub mod legacy;
 mod markers;
 mod phoenix;
 pub(crate) mod platform_csv;
@@ -198,11 +199,7 @@ impl Format {
             Self::Json => generic_json::load(file),
             Self::BtcpayCsv | Self::BtcpayJson => btcpay::load(file, self == Self::BtcpayJson),
             Self::Csv => csv::load(file),
-            Self::Binance => binance::parse(
-                csv::rows(&csv::read_sig(file)?)?,
-                None,
-                &mut Default::default(),
-            ),
+            Self::Binance => binance::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Bisq => Err(AppError::new(
                 "internal_error",
                 "Bisq imports read the book for their escrow timeline",
@@ -212,19 +209,11 @@ impl Format {
             Self::River => river::parse(csv::load(file)?),
             Self::Bull => bull::parse(csv::load(file)?, None, &mut Default::default()),
             Self::BullWallet => bull_wallet::parse(csv::load(file)?),
-            Self::Coinfinity => coinfinity::parse(
-                csv::rows(&csv::read_sig(file)?)?,
-                None,
-                &mut Default::default(),
-            ),
+            Self::Coinfinity => coinfinity::parse(csv::load(file)?, None, &mut Default::default()),
             Self::TwentyOne => twentyone::parse(csv::load(file)?),
-            Self::Strike => strike::parse(csv::rows(&csv::read_sig(file)?)?),
+            Self::Strike => strike::parse(csv::load(file)?),
             Self::Pocket => pocket::parse(csv::load(file)?),
-            Self::LedgerLive => ledgerlive::parse(
-                csv::rows(&csv::read_sig(file)?)?,
-                None,
-                &mut Default::default(),
-            ),
+            Self::LedgerLive => ledgerlive::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Ledger => ledger::load(file, None),
         }
     }
@@ -270,11 +259,7 @@ impl Format {
                     _ => ledgerlive::parse,
                 };
                 let mut tally = assets::Tally::default();
-                let rows = parse(
-                    csv::rows(&csv::read_sig(file)?)?,
-                    Some(target.scope),
-                    &mut tally,
-                )?;
+                let rows = parse(csv::load(file)?, Some(target.scope), &mut tally)?;
                 Ok((rows, Some(tally)))
             }
             Self::Bull => {
@@ -595,13 +580,31 @@ fn asset(value: &str) -> String {
         value.to_uppercase()
     }
 }
-fn timestamp(row: &Json, keys: &[&str], required: bool) -> Result<Option<String>, AppError> {
+fn timestamp(
+    row: &Json,
+    keys: &[&str],
+    required: bool,
+    generic: bool,
+) -> Result<Option<String>, AppError> {
     let value = keys
         .iter()
         .map(|key| text(row, key))
         .find(|v| !v.is_empty());
     match value {
-        Some(v) => crate::time::timestamp(&v).map(Some),
+        Some(v) => {
+            let text = kassiber_pytext::strip(&v);
+            // The ISO parser accepts arbitrary separators, including a digit.
+            // A run of digits can only be the declared compact calendar day.
+            if text.len() > 10 && text.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(AppError::new("validation", "Ambiguous numeric date")
+                    .with_hint("Use an ISO date or RFC3339 with an explicit UTC offset."));
+            }
+            if generic && text.contains('.') {
+                crate::time::timestamp(&crate::time::table_date(text)).map(Some)
+            } else {
+                crate::time::timestamp(&v).map(Some)
+            }
+        }
         None if required
             || keys
                 .iter()
@@ -751,11 +754,11 @@ impl Record {
     }
 }
 fn normalize(input: &csv::Row) -> Result<Record, AppError> {
-    normalize_labeled(input, "")
+    normalize_labeled(input, "", false)
 }
 /// `normalize_import_record(record, source_label)`: an unpriced kind is
 /// inferred from the source label when the row names none.
-fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> {
+fn normalize_labeled(input: &csv::Row, label: &str, generic: bool) -> Result<Record, AppError> {
     if let Some(original) = &input.original {
         let mut prepared = generic_json::prepare(original)?;
         if let (Some(stated), Some(object)) = (
@@ -764,7 +767,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         ) {
             object.insert(fee_convention::FILE_STATEMENT.into(), stated.clone());
         }
-        let mut record = normalize_labeled(&prepared, label)?;
+        let mut record = normalize_labeled(&prepared, label, generic)?;
         for key in ["kind", "description", "counterparty"] {
             match generic_json::metadata(original, key) {
                 Ok(value) => {
@@ -951,9 +954,9 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         (Ok(None), Some(stated)) => fee_convention::stamp(raw_json, raw, stated)?,
         _ => (raw_json, raw),
     };
-    let occurred = timestamp(row, &["occurred_at", "timestamp", "date"], true)?.unwrap();
-    let confirmed = timestamp(row, &["confirmed_at"], false)?;
-    let pricing_timestamp = timestamp(row, &["pricing_timestamp"], false)?
+    let occurred = timestamp(row, &["occurred_at", "timestamp", "date"], true, generic)?.unwrap();
+    let confirmed = timestamp(row, &["confirmed_at"], false, generic)?;
+    let pricing_timestamp = timestamp(row, &["pricing_timestamp"], false, generic)?
         .or_else(|| priced.then(|| confirmed.clone().unwrap_or_else(|| occurred.clone())));
     let kind = if priced {
         let label = kassiber_pytext::lower(kassiber_pytext::strip(label));
@@ -1045,7 +1048,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
     if let Some(v) = &amount_special {
         return Err(integer_error(v));
     }
-    let fetched_at = timestamp(row, &["pricing_fetched_at"], false)?;
+    let fetched_at = timestamp(row, &["pricing_fetched_at"], false, generic)?;
     // `pricing_payload(amount_msat=...)` bounds the valuation each price
     // implies for the row's quantity before anything is stored.
     let exact = |v: &Option<PriceNumber>| v.as_ref().map(PriceNumber::exact).transpose();
@@ -2442,7 +2445,10 @@ fn run(
     let mut records = if mode == Some("relevant") {
         Vec::new()
     } else {
-        rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?
+        let generic = matches!(request.format, Format::Csv | Format::Json);
+        rows.iter()
+            .map(|row| normalize_labeled(row, "", generic))
+            .collect::<Result<Vec<_>, _>>()?
     };
     fee_convention::settle(request.format, &mut records)?;
     own_hash_sources(request.format, &mut records);
@@ -2527,6 +2533,7 @@ fn run(
     // Under the lock: the book's network the addresses are checked against
     // cannot change before the rows are stored.
     if let Some(destination) = destination {
+        legacy::guard(&lock, &request, &destination.id)?;
         markers::apply(
             &lock,
             &request.profile_id,
@@ -3962,7 +3969,7 @@ pub(crate) fn import_records(
     };
     let records = rows
         .iter()
-        .map(|row| normalize_labeled(row, spec.label))
+        .map(|row| normalize_labeled(row, spec.label, false))
         .collect::<Result<Vec<_>, _>>()?;
     let configuration = serde_json::from_str(&configuration).unwrap_or(Json::Null);
     for r in &records {
