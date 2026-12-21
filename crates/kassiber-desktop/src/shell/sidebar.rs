@@ -513,7 +513,21 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
         if item.href == "/assistant" && !app.prefs.ai_features {
             continue;
         }
-        nav = nav.child(main_row(app, tk, item, folded));
+        if item.href == "/transfers" && !folded {
+            nav = nav.child(sub_list(
+                tk,
+                vec![sub_row(
+                    app,
+                    tk,
+                    "sh-nav/transfers".into(),
+                    item.icon,
+                    &item.text(),
+                    Some(item.href),
+                )],
+            ));
+        } else {
+            nav = nav.child(main_row(app, tk, item, folded));
+        }
     }
     // SidebarGroup `gap-1.5 px-2 py-1.5`; the label `mb-1 text-xs font-medium`. Folded, the label
     // stays in layout at `-mt-8` and opacity 0: with its line, margin and the group's gap that nets

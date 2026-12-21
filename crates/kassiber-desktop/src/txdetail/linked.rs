@@ -97,8 +97,20 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 .filter(|v| *v != 0.0)
                 .map(|v| draft::btc_amount((v / 1e8).abs()));
             let (out_w, in_w) = (
-                opt_s(p, "outWallet").unwrap_or_else(|| t("transactions:linked.unknown")),
-                opt_s(p, "inWallet").unwrap_or_else(|| t("transactions:linked.unknown")),
+                opt_s(p, "outWallet").filter(|_| !hide).unwrap_or_else(|| {
+                    t(if hide {
+                        "transactions:graph.hidden"
+                    } else {
+                        "transactions:linked.unknown"
+                    })
+                }),
+                opt_s(p, "inWallet").filter(|_| !hide).unwrap_or_else(|| {
+                    t(if hide {
+                        "transactions:graph.hidden"
+                    } else {
+                        "transactions:linked.unknown"
+                    })
+                }),
             );
             let shown = |v: String| {
                 if hide {
@@ -129,18 +141,29 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                     shown(fee)
                 ));
             }
-            let kind = opt_s(p, "kind");
+            let kind = opt_s(p, "kind").map(|raw| {
+                let key = crate::custody::link_model::kind_key(Some(&raw));
+                if key == "manual" && raw != "manual" {
+                    raw
+                } else {
+                    t(&format!("review:transfersPage.kind.{key}"))
+                }
+            });
+            let policy = opt_s(p, "policy").map(|raw| {
+                let key = format!("transactions:graph.policy.{raw}");
+                if crate::i18n::has(&key) { t(&key) } else { raw }
+            });
             if let Some(k) = &kind {
                 details.push(format!("{}: {k}", t("transactions:linked.pairKind")));
             }
             let route = format!("{out_w} → {in_w}");
-            let c = ledger_table(tk)
+            let mut c = ledger_table(tk)
                 .key("txd-pair")
                 .child(ledger_header(
                     tk,
                     &I::REPEAT_2,
                     &t("transactions:linked.pairedMovement"),
-                    opt_s(p, "policy").map(|pol| outline_badge_2xs(tk, &pol.to_uppercase())),
+                    None,
                     action,
                 ))
                 .child(
@@ -172,6 +195,16 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                             tk.muted_fg,
                         )),
                 );
+            if let Some(policy) = policy {
+                c = c.child(ledger_row(
+                    tk,
+                    &t("transactions:linked.pairPolicy"),
+                    None,
+                    text(policy).font(tk.tsm(500.)).color(tk.fg).wrap(),
+                    false,
+                    true,
+                ));
+            }
             body = body.child(c);
         }
         None => {

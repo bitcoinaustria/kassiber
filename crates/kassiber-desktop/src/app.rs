@@ -1427,13 +1427,18 @@ impl App {
             && !matches!(
                 tag,
                 "app.revision"
+                    | "custody.economics.list"
+                    | "txs.timeline"
+                    | "txs.timeline.paths"
                     | "shell.resolve"
                     | "wallets.detail.history"
                     | "wallets.detail.addresses.exposure"
                     | "wallets.detail.txs"
                     | "wallets.detail.txs_more"
             )
+            && !kind.starts_with("ui.wallets.inbox_")
             && kind != "ui.reports.preview_layout"
+            && kind != "ui.wallets.read_public_export"
             && kind != "ui.reports.private_origins"
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"

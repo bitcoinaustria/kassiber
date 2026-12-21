@@ -44,6 +44,7 @@ pub(crate) fn elements_secp(
 }
 
 mod output;
+pub(crate) use output::encode as encode_public;
 pub use output::output_descriptor;
 
 mod view;
@@ -208,6 +209,11 @@ pub fn assert_standalone_watch_only(input: &str) -> Result<()> {
         .find('/')
         .map_or(input.len(), |i| i + key_start);
     let encoded = &input[key_start..end];
+    // A standalone WIF or extended key is at most 112 base58 characters.
+    // Avoid trying to base58-decode an entire wallet export.
+    if encoded.len() > 112 {
+        return Ok(());
+    }
     let mut normalized = None;
     if let Ok(mut raw) = bitcoin::base58::decode_check(encoded) {
         if raw.len() == 78
@@ -217,6 +223,10 @@ pub fn assert_standalone_watch_only(input: &str) -> Result<()> {
                 [0x04, 0xb2, 0x43, 0x0c],
                 [0x04, 0x4a, 0x4e, 0x28],
                 [0x04, 0x5f, 0x18, 0xbc],
+                [0x02, 0x95, 0xb0, 0x05],
+                [0x02, 0xaa, 0x7a, 0x99],
+                [0x02, 0x42, 0x85, 0xb5],
+                [0x02, 0x57, 0x50, 0x48],
             ]
             .contains(&raw[..4].try_into().expect("four bytes"))
         {
@@ -665,7 +675,7 @@ pub fn load(config: &Value) -> Result<Option<Plan>> {
         return Ok(None);
     }
     let mut synthesize = config.get("synthesize_change") != Some(&Value::Bool(false));
-    if let Some(record) = crate::material::bsms(&descriptor)? {
+    if let Some(record) = crate::material::bsms_for(&descriptor, config)? {
         descriptor = field(&record, "descriptor");
         if change.is_empty() {
             change = field(&record, "change_descriptor");
@@ -1400,8 +1410,13 @@ mod tests {
             serde_json::from_str(include_str!("../tests/vectors/python_descriptors.json")).unwrap();
         let mut failures = vec![];
         for case in vectors["plans"].as_array().unwrap() {
-            let actual = match load(&case["config"])
-                .and_then(|p| p.map(|p| p.projection(0, 5)).transpose())
+            let mut config = case["config"].clone();
+            if let Some(record) = config.get_mut("descriptor") {
+                crate::material::bsms_vector(&vectors, case, record, || {
+                    load(&case["config"]).err().unwrap().into_app()
+                });
+            }
+            let actual = match load(&config).and_then(|p| p.map(|p| p.projection(0, 5)).transpose())
             {
                 Ok(v) => json!({"ok":v}),
                 Err(e) => e.projection(),

@@ -74,7 +74,7 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         ledger: Some(&read(&ledger, "ledger", 9, mapping::read_ledger)?),
         trades: Some(&read(&trades, "trade", 11, mapping::read_trade)?),
         movements: Some(&read(&movements, "movement", 21, mapping::read_movement)?),
-        spot_proof_required: false,
+        ledger_ends_at_last_row: false,
     };
     map(&sources, mapper)?;
     // Read last, so the balance is never older than the history.
@@ -112,30 +112,32 @@ pub(super) fn signature(secret: &str, path: &str, nonce: &str, body: &str) -> St
 /// microseconds since the epoch at least.
 fn post(client: &Client<'_>, path: &str, body: &str) -> Result<Py, AppError> {
     let url = format!("{}/{path}", client.base);
-    let mut last = NONCE.lock().unwrap_or_else(|e| e.into_inner());
-    let sent = std::cell::Cell::new(*last);
-    let (http, consent, deadline) = (&client.http, client.consent, client.deadline);
-    let response =
-        http.authenticated_response(&url, consent, deadline, client.source, ERRORS, || {
-            let micros = u64::try_from(now()?.as_micros()).unwrap_or(u64::MAX);
-            sent.set(micros.max(sent.get().saturating_add(1)));
-            let nonce = sent.get().to_string();
-            let signed = signature(client.secret, path, &nonce, body);
-            let mut request = HttpRequest::new("POST", &url).map_err(|e| e.app_error())?;
-            for (name, value) in [
-                ("Accept", "application/json"),
-                ("Content-Type", "application/json"),
-                ("bfx-nonce", &nonce),
-                ("bfx-apikey", client.key),
-                ("bfx-signature", &signed),
-            ] {
-                request = request.header(name, value).map_err(|e| e.app_error())?;
-            }
-            Ok(request.body(body.as_bytes().to_vec()))
-        });
-    *last = sent.get();
-    drop(last);
-    let response = response?;
+    client.page(
+        || {
+            client.ordered(&url, ERRORS, || {
+                let mut last = NONCE.lock().unwrap_or_else(|e| e.into_inner());
+                let micros = u64::try_from(now()?.as_micros()).map_err(|_| limit())?;
+                *last = micros.max(last.checked_add(1).ok_or_else(limit)?);
+                let nonce = last.to_string();
+                let signed = signature(client.secret, path, &nonce, body);
+                let mut request = HttpRequest::new("POST", &url).map_err(|e| e.app_error())?;
+                for (name, value) in [
+                    ("Accept", "application/json"),
+                    ("Content-Type", "application/json"),
+                    ("bfx-nonce", &nonce),
+                    ("bfx-apikey", client.key),
+                    ("bfx-signature", &signed),
+                ] {
+                    request = request.header(name, value).map_err(|e| e.app_error())?;
+                }
+                Ok((request.body(body.as_bytes().to_vec()), last))
+            })
+        },
+        decode,
+    )
+}
+
+fn decode(response: kassiber_net::HttpResponse) -> Result<Py, AppError> {
     let payload = serde_json::from_slice::<Json>(&response.body)
         .ok()
         .map(|json| exact(&json));
@@ -161,7 +163,19 @@ fn post(client: &Client<'_>, path: &str, body: &str) -> Result<Py, AppError> {
             "Bitfinex rate limited the request",
         )
         .with_hint("Bitfinex blocks requests for a minute after its limit; sync again in a minute.")
-        .retryable(true),
+        .retryable(true)
+        .with_details(dict([("retry_after_seconds", Py::from(60))])),
+        _ if matches!(response.status, 401 | 403) => {
+            AppError::new("auth_error", "Bitfinex refused the API key")
+                .with_details(details(Py::Null))
+        }
+        // HTTP 500 is also used for the structured errors above. Retry
+        // only a server failure without a specific API refusal.
+        _ if response.status == 500 => {
+            AppError::new("upstream_error", "Bitfinex is temporarily unavailable")
+                .retryable(true)
+                .with_details(details(Py::Null))
+        }
         _ if !(200..300).contains(&response.status) => {
             let message = format!("HTTP {} from Bitfinex", response.status);
             AppError::new("protocol_error", message).with_details(details(Py::Null))
@@ -200,17 +214,21 @@ fn refuse_write_keys(client: &Client<'_>) -> Result<(), AppError> {
         return Err(protocol("Bitfinex permissions were not a JSON array"));
     };
     let (mut writable, mut unnamed) = (vec![], 0i64);
+    let (mut history, mut wallets) = (false, false);
     for row in &rows {
         let flag = |at: usize| match field(row, at).and_then(integer) {
             Some(n @ 0..=1) => Some(n == 1),
             _ => None,
         };
-        let (Some(scope), Some(_), Some(write)) = (field(row, 0).and_then(text), flag(1), flag(2))
+        let (Some(scope), Some(read), Some(write)) =
+            (field(row, 0).and_then(text), flag(1), flag(2))
         else {
             return Err(protocol(
                 "Bitfinex permission entry is not [scope, read, write]",
             ));
         };
+        history |= scope == "history" && read;
+        wallets |= scope == "wallets" && read;
         if write {
             if scope_name(scope) {
                 writable.push(s(scope));
@@ -227,6 +245,15 @@ fn refuse_write_keys(client: &Client<'_>) -> Result<(), AppError> {
         return Err(AppError::new("auth_error", "This Bitfinex API key has write permissions; Kassiber only accepts read-only keys")
             .with_hint("Create a Bitfinex API key with only read permissions (nothing to create, cancel, offer, transfer, withdraw or edit), store it in this backend, and delete the old key.")
             .with_details(dict(details)));
+    }
+    if !history || !wallets {
+        return Err(AppError::new(
+            "auth_error",
+            "This Bitfinex API key lacks a required read permission",
+        )
+        .with_hint(
+            "Enable only the Account History and Wallets read permissions on a dedicated key.",
+        ));
     }
     Ok(())
 }
@@ -250,16 +277,24 @@ fn history(client: &Client<'_>, path: &str, size: usize, at: usize, extra: &str)
             .iter()
             .map(|e| field(e, at).and_then(integer))
             .collect();
-        let oldest = times.ok_or_else(|| protocol("Bitfinex history entry has no time"))?;
-        let oldest = oldest.into_iter().min().filter(|_| page.len() >= size);
+        let times = times.ok_or_else(|| protocol("Bitfinex history entry has no time"))?;
+        // The end is inclusive. Even a short final page must start at
+        // the millisecond we asked to read again.
+        if page.len() > size
+            || times.windows(2).any(|pair| pair[0] < pair[1])
+            || end.is_some_and(|end| times.first() != Some(&end))
+        {
+            return Err(protocol("Bitfinex returned an inconsistent history page"));
+        }
+        if rows.len() + page.len() > MAX_ROWS {
+            return Err(limit());
+        }
+        let full = page.len() == size;
         rows.extend(page);
-        let Some(next) = oldest.filter(|_| rows.len() <= MAX_ROWS) else {
-            return if rows.len() > MAX_ROWS {
-                Err(limit())
-            } else {
-                Ok(rows)
-            };
-        };
+        if !full {
+            return Ok(rows);
+        }
+        let next = *times.last().ok_or_else(limit)?;
         if end.is_some_and(|end| next >= end) {
             return Err(protocol("Bitfinex has a full page in one millisecond"));
         }

@@ -225,6 +225,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.review.apply",
     "ui.review.request_input",
     "ui.wallets.utxos",
+    "ui.wallets.groups.activity",
     "ui.wallets.groups.list",
     "ui.wallets.groups.options",
     "ui.wallets.groups.save",
@@ -255,9 +256,13 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.extensions.erase",
     "ui.extensions.recover",
     "ui.wallets.import_preview",
+    "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
     "ui.imports.list",
     "ui.imports.rollback",
     "ui.wallets.preview_descriptor",
+    "ui.wallets.read_public_export",
     "ui.wallets.output_descriptor",
     "ui.wallets.detect_script_types",
     "ui.wallets.identify",
@@ -479,6 +484,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.workspace.health"
             | "ui.workspace.overview.snapshot"
             | "ui.wallets.utxos"
+            | "ui.wallets.groups.activity"
             | "ui.wallets.groups.options"
             | "ui.wallets.addresses"
     ) || kind.ends_with(".list")

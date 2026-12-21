@@ -213,6 +213,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             "source",
             "reason",
             "check_pricing_revision",
+            "require_current_exclusion",
         ],
         "ui.transactions.history" => &[
             "transaction",
@@ -332,12 +333,34 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                     "A complete pricing revision check is required.",
                 ));
             }
-            Command::Revert {
-                transaction: required(args, "transaction", "transaction id")?,
-                event: required(args, "event", "event id")?,
-                field: optional(args, "field")?,
-                source: optional(args, "source")?.unwrap_or_else(|| "gui".into()),
-                reason: optional(args, "reason")?,
+            let transaction = required(args, "transaction", "transaction id")?;
+            let event = required(args, "event", "event id")?;
+            let field = optional(args, "field")?;
+            let source = optional(args, "source")?.unwrap_or_else(|| "gui".into());
+            let reason = optional(args, "reason")?;
+            if get(args, "require_current_exclusion").is_some() {
+                if !flag(args, "require_current_exclusion", false)?
+                    || field.as_deref() != Some("excluded")
+                {
+                    return Err(AppError::new(
+                        "validation",
+                        "Exclusion undo requires require_current_exclusion=true and field=excluded.",
+                    ));
+                }
+                Command::UndoExclusion {
+                    transaction,
+                    event,
+                    source,
+                    reason,
+                }
+            } else {
+                Command::Revert {
+                    transaction,
+                    event,
+                    field,
+                    source,
+                    reason,
+                }
             }
         }
         _ => Command::History(HistoryOptions {

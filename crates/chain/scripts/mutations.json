@@ -1,5 +1,45 @@
 [
   {
+    "id": "http-greenfield-gateway",
+    "file": "crates/chain/src/http.rs",
+    "find": "provider && matches!(response.status, 502 | 504)",
+    "replace": "exchange.is_some() && matches!(response.status, 502 | 504)",
+    "expect_failing": [
+      "greenfield_repeats_only_the_failed_wallet_page_within_the_original_grant"
+    ],
+    "rule": "A transient gateway failure on a BTCPay wallet read retries that page within the original action."
+  },
+  {
+    "id": "http-exchange-no-wire-replay",
+    "file": "crates/chain/src/http.rs",
+    "find": "request.without_replay()",
+    "replace": "request",
+    "expect_failing": [
+      "an_interrupted_exchange_page_is_signed_again_but_cannot_extend_the_deadline"
+    ],
+    "rule": "A pooled socket cannot transparently replay a signed exchange request outside the retry budget."
+  },
+  {
+    "id": "http-exchange-check-earlier-page-signatures",
+    "file": "crates/chain/src/http.rs",
+    "find": "self.forms_by_suffix.get(suffix).is_some_and(|forms|",
+    "replace": "self.forms_by_suffix.get(suffix).is_some_and(|forms| false &&",
+    "expect_failing": [
+      "late_exchange_responses_are_checked_against_every_earlier_signature"
+    ],
+    "rule": "History with many pages still checks decoded fields for every earlier request signature."
+  },
+  {
+    "id": "http-exchange-retry-interrupted-read",
+    "file": "crates/chain/src/http.rs",
+    "find": "if exchange.is_some() && error.is_disconnect() && attempt < 2",
+    "replace": "if exchange.is_none() && error.is_disconnect() && attempt < 2",
+    "expect_failing": [
+      "an_interrupted_exchange_page_is_signed_again_but_cannot_extend_the_deadline"
+    ],
+    "rule": "After a premature disconnect only the exchange reader rebuilds and signs a fresh request here."
+  },
+  {
     "id": "electrum-wire-version",
     "file": "crates/chain/src/electrum.rs",
     "find": "\\\"jsonrpc\\\":\\\"2.0\\\"",
@@ -92,8 +132,8 @@
   {
     "id": "http-retry-status",
     "file": "crates/chain/src/http.rs",
-    "find": "if !matches!(response.status, 429 | 503) {",
-    "replace": "if !matches!(response.status, 429) {",
+    "find": "let retry = matches!(response.status, 429 | 503)",
+    "replace": "let retry = matches!(response.status, 429)",
     "expect_failing": [
       "retry_status_attempt_limit_and_nonretryable_errors_match_python"
     ],
@@ -303,7 +343,7 @@
     "id": "chain-lnd-report-private-alias",
     "file": "crates/chain/src/lightning.rs",
     "find": "\"private peer\".into()",
-    "replace": "c.peer.clone().unwrap_or_else(|| \"private peer\".into())",
+    "replace": "optional_text(remote).unwrap_or_else(|| \"private peer\".into())",
     "expect_failing": [
       "lnd_report_python_vectors_pin_projection_and_exact_requests"
     ],
@@ -784,7 +824,7 @@
     "id": "chain-lnd-report-ancillary-fees",
     "file": "crates/chain/src/lightning.rs",
     "find": "integer(field(row, \"base_fee_msat\"))?;",
-    "replace": "let _ = field(row, \"base_fee_msat\");",
+    "replace": "integer(field(row, \"base_fee_msat\")).unwrap_or_default();",
     "expect_failing": [
       "lnd_report_python_vectors_pin_projection_and_exact_requests"
     ],
@@ -794,7 +834,7 @@
     "id": "chain-lnd-report-ancillary-balances",
     "file": "crates/chain/src/lightning.rs",
     "find": "integer(field(row, \"local_balance\"))?;",
-    "replace": "let _ = field(row, \"local_balance\");",
+    "replace": "integer(field(row, \"local_balance\")).unwrap_or_default();",
     "expect_failing": [
       "lnd_report_python_vectors_pin_projection_and_exact_requests"
     ],
@@ -834,7 +874,7 @@
     "id": "chain-lnd-report-ancillary-onchain",
     "file": "crates/chain/src/lightning.rs",
     "find": "integer(field(&onchain, \"confirmed_balance\"))?;",
-    "replace": "let _ = field(&onchain, \"confirmed_balance\");",
+    "replace": "integer(field(&onchain, \"confirmed_balance\")).unwrap_or_default();",
     "expect_failing": [
       "lnd_report_python_vectors_pin_projection_and_exact_requests"
     ],
@@ -873,8 +913,8 @@
   {
     "id": "http-interruptible-backoff",
     "file": "crates/chain/src/http.rs",
-    "find": "                        .min(Duration::from_millis(100)),",
-    "replace": "                        .min(Duration::from_secs(20)),",
+    "find": "std::thread::sleep(left.min(Duration::from_millis(100)));",
+    "replace": "std::thread::sleep(left.min(Duration::from_secs(20)));",
     "expect_failing": [
       "checked_http_cancellation_interrupts_retry_backoff"
     ],
@@ -1275,8 +1315,8 @@
   {
     "id": "http-successful-exchange-echoes-noted",
     "file": "crates/chain/src/http.rs",
-    "find": "self.met.lock().unwrap_or_else(|e| e.into_inner()).echoed = true;",
-    "replace": "let _ = &self.met;",
+    "find": "met.echoed |= echoes(&response.body, &met);",
+    "replace": "met.echoed = false;",
     "expect_failing": [
       "successful_exchange_bodies_are_kept_and_echoes_noted"
     ],
@@ -1295,7 +1335,7 @@
   {
     "id": "http-exchange-credentials-remembered",
     "file": "crates/chain/src/http.rs",
-    "find": "                        met.seen.push(value.clone());\n",
+    "find": "        self.seen.insert(value);\n",
     "replace": "",
     "expect_failing": [
       "exchange_reads_keep_every_request_credential_for_display"

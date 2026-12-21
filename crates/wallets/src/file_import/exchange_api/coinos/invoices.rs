@@ -79,7 +79,7 @@ pub(super) fn read_all(client: &Client<'_>, paid: &Paid) -> Result<Batch, AppErr
 pub(super) fn unreadable(error: &AppError) -> bool {
     match error.code.as_str() {
         "protocol_error" | "rate_limited" => true,
-        "app_error" => error
+        "upstream_error" => error
             .details
             .as_ref()
             .is_some_and(|details| at(details, "http_status") != &Py::Null),

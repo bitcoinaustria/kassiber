@@ -19,7 +19,7 @@ fn list<'a>(v: &'a Value, k: &str) -> &'a [Value] {
 fn number(v: &Value, k: &str) -> Result<BigInt> {
     integer(get(v, k).filter(|v| truthy(v)).unwrap_or(&0.into()))
 }
-fn latest(c: &Connection, scope: &Scope<'_>) -> Result<BTreeMap<String, Value>> {
+pub(super) fn latest(c: &Connection, scope: &Scope<'_>) -> Result<BTreeMap<String, Value>> {
     let rows=rows(c,"SELECT r.* FROM custody_gap_reviews r JOIN (SELECT gap_id,MAX(revision) AS revision FROM custody_gap_reviews WHERE profile_id=? GROUP BY gap_id) latest ON latest.gap_id=r.gap_id AND latest.revision=r.revision WHERE r.profile_id=? ORDER BY r.gap_id,r.created_at,r.id",[scope.profile_id,scope.profile_id])?;
     let mut result: BTreeMap<String, Value> = BTreeMap::new();
     let signature = |v: &Value| {
@@ -89,7 +89,7 @@ fn materialized_status(component: &Value) -> (bool, String, String) {
     }
     (true, String::new(), native)
 }
-fn state(
+pub(super) fn state(
     c: &Connection,
     scope: &Scope<'_>,
     candidate: &Value,

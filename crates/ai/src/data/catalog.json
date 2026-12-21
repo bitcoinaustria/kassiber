@@ -35,7 +35,7 @@
   {
    "name": "ui.transactions.list",
    "wire_name": "ui_transactions_list",
-   "description": "Read a bounded list of recent transactions for the active profile.",
+   "description": "Read a bounded list of transactions or aggregate the filtered history by UTC period. Timeline buckets count observations and documented gaps, not balances or wallet coverage.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -44,7 +44,22 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 500,
-      "description": "Maximum number of transactions to return."
+      "description": "Maximum number of transactions or timeline records to return."
+     },
+     "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "scale": {"type": "string", "enum": ["year", "month", "day"]},
+       "snapshot": {"type": "string", "description": "Copy from the overview with the same scale and filters."},
+       "slots": {"type": "array", "items": {"type": "string"}, "maxItems": 20, "description": "Overview slot keys to inspect. Omit for aggregate counts."},
+       "wallet": {"type": "string", "description": "Exact lane label from a cell. Requires a single slot and returns its chronological events."},
+       "offset": {"type": "integer", "minimum": 0, "description": "Start at this event position within the requested lane. Omit when using cursor."}
+      }
+     },
+     "cursor": {
+      "type": "string",
+      "description": "Exact nextCursor for the same selection and filters."
      },
      "direction": {
       "type": "string",
@@ -310,6 +325,11 @@
      "wallet": {
       "type": "string",
       "description": "Wallet id or label to read coin inventory for."
+     },
+     "inventory_page": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Zero-based page of the local inventory. Omit for the first page. Check freshness and totals again before combining pages."
      }
     }
    },
@@ -2594,11 +2614,31 @@
   {
    "name": "ui.transfers.list",
    "wire_name": "ui_transfers_list",
-   "description": "Read active reviewed transfer/swap pairs (soft-deleted excluded) with their computed swap_fee_msat, kind, policy, pair_source, and confidence.",
+   "description": "Read active reviewed transfer/swap pairs (soft-deleted excluded) with their computed swap_fee_msat, kind, policy, pair_source, and confidence. For purchases, sales and swaps compared with market prices and fees, set economics=true.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
+     "economics": {
+      "type": "boolean",
+      "description": "Compare execution and effective rates using local quotes. Distinguish recorded fees from price differences, mark estimates and leave missing prices unknown. Use each event’s route_index in routes for possible steps and branches. Treat wallet_path as a local lead only. Check wallet_search.limited. Keep gaps open. Never count steps twice, assign ownership or book differences as fees. Never infer taxable gains from premiums. Annual averages cover comparable purchases and sales across all pages, so use them once."
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 250,
+      "description": "Only with economics=true. Events per page, default 50."
+     },
+     "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Only with economics=true. Continue with next_offset. Compare snapshot on every page. If it changes, discard the page and restart at offset zero without annual_index."
+     },
+     "annual_index": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Only with economics=true. Use the zero-based index of a returned annual group. Check snapshot against the summary even on the first drilldown page. Keep the index while paging. If snapshot changes or the group disappears, restart without annual_index at offset zero and reselect from the new summary."
+     }
     }
    },
    "kind_class": "read_only",
@@ -10113,6 +10153,37 @@
    "kind_class": "mutating",
    "daemon_kind": "ui.chat_files.reference.apply",
    "summary_template": "Save a private document link",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.activity",
+   "wire_name": "ui_wallets_groups_activity",
+   "description": "Read 25 local Bitcoin payments per page across a display group. Use the group and version from ui_wallets_groups_list. Start at page 0. Reload groups after a change. One transaction can have multiple account observations. A null delta means the movement is ambiguous. Grouping establishes no ownership or tax treatment.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "group": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "group",
+     "version",
+     "page"
+    ]
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.groups.activity",
+   "summary_template": "Read Bitcoin account group activity",
    "egresses": false,
    "reversible": false
   },

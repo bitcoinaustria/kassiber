@@ -15,7 +15,7 @@ const PROBE_BUDGET: Duration = Duration::from_secs(120);
 /// mints for exactly that route.
 #[allow(clippy::too_many_arguments)]
 fn with_client<T>(
-    conn: &Connection,
+    book: &str,
     backend: &Py,
     (name, exchange): (&PyStr, &'static Descriptor),
     action: &str,
@@ -28,18 +28,20 @@ fn with_client<T>(
     let prepared = prepare(backend, exchange, name)?;
     let kind = exchange.kind;
     let binding: [u8; 32] = Sha256::digest(
-        serde_json::to_vec(&json!([action, book_id(conn)?, kind, prepared.transport]))
-            .expect("JSON binding"),
+        serde_json::to_vec(&json!([action, book, kind, prepared.transport])).expect("JSON binding"),
     )
     .into();
     let transport = Backend::new(&prepared.transport, false)?.with_action_binding(binding);
     let route = Route {
         request: transport.request().clone(),
+        control: Default::default(),
     };
     let consent = consent(&route);
     let (key, secret, base) = (&prepared.key, &prepared.secret, &prepared.base);
     let client = Client {
-        http: HttpClient::new(transport, gate.clone(), version).withholding(&[key, secret]),
+        http: &HttpClient::new(transport, gate.clone(), version)
+            .with_exchange_control(route.control.get())
+            .withholding(&[key, secret]),
         gate,
         request: &route.request,
         consent: consent.as_ref(),
@@ -51,7 +53,37 @@ fn with_client<T>(
         sync: false,
     };
     // An echoed request credential (a signature, say) leaves every error.
-    read(&client).map_err(|error| leaving(error, &client))
+    let result = read(&client).map_err(|error| leaving(error, &client))?;
+    if client.http.echoed() {
+        return Err(echo_refusal(exchange.provider));
+    }
+    client.authorize()?;
+    Ok(result)
+}
+
+/// Capture the book identity and the exact backend before leaving the
+/// request loop. Probe, preview and Coinos discovery never need SQLite.
+pub struct Read {
+    book: String,
+    backend: Json,
+    gate: Gate,
+    version: String,
+}
+
+impl Read {
+    pub fn new(
+        conn: &Connection,
+        backend: Json,
+        gate: &Gate,
+        version: &str,
+    ) -> Result<Self, AppError> {
+        Ok(Self {
+            book: book_id(conn)?,
+            backend,
+            gate: gate.clone(),
+            version: version.to_owned(),
+        })
+    }
 }
 
 /// `ui.connections.exchange.test`: the fewest signed reads that prove the
@@ -64,26 +96,35 @@ pub fn probe(
     version: &str,
     consent: &mut dyn FnMut(&Route) -> Option<Consent>,
 ) -> Result<Py, AppError> {
-    let backend = to_py(backend)?;
-    let (name, kind) = backend_kind(&backend, "")?;
-    let exchange = exchange(&kind)?;
-    let read_only = with_client(
-        conn,
-        &backend,
-        (&name, exchange),
-        "ui.connections.exchange.test",
-        gate,
-        version,
-        consent,
-        PROBE_BUDGET,
-        exchange.probe,
-    )?;
-    Ok(dict([
-        ("exchange", s(kind.as_str())),
-        ("ok", Py::Bool(true)),
-        // Kraken, Coinbase and Bitvavo do not say what else a key may do.
-        ("read_only", read_only.map_or(Py::Null, Py::Bool)),
-    ]))
+    Read::new(conn, backend.clone(), gate, version)?.probe(consent)
+}
+
+impl Read {
+    pub fn probe(
+        &self,
+        consent: &mut dyn FnMut(&Route) -> Option<Consent>,
+    ) -> Result<Py, AppError> {
+        let backend = to_py(&self.backend)?;
+        let (name, kind) = backend_kind(&backend, "")?;
+        let exchange = exchange(&kind)?;
+        let read_only = with_client(
+            &self.book,
+            &backend,
+            (&name, exchange),
+            "ui.connections.exchange.test",
+            &self.gate,
+            &self.version,
+            consent,
+            PROBE_BUDGET,
+            exchange.probe,
+        )?;
+        Ok(dict([
+            ("exchange", s(kind.as_str())),
+            ("ok", Py::Bool(true)),
+            // A successful history read alone cannot establish read-only access.
+            ("read_only", read_only.map_or(Py::Null, Py::Bool)),
+        ]))
+    }
 }
 
 /// `ui.connections.exchange.preview`: the history a pasted key reads, under
@@ -91,7 +132,7 @@ pub fn probe(
 /// user chooses the new wallet's scope before its one sync
 /// (docs/reference/exchange-desktop.md#other-crypto-assets). The same signed
 /// reads as the sync, under a consent for this route; nothing is written.
-/// Bitfinex and Bitcoin.de read only BTC: no request, no choice.
+/// Bitcoin-only APIs have no choice to offer and make no preview request.
 pub fn preview(
     conn: &Connection,
     backend: &Json,
@@ -99,78 +140,82 @@ pub fn preview(
     version: &str,
     consent: &mut dyn FnMut(&Route) -> Option<Consent>,
 ) -> Result<Py, AppError> {
-    let backend = to_py(backend)?;
-    let (name, kind) = backend_kind(&backend, "")?;
-    let exchange = exchange(&kind)?;
-    let source = ("exchange", kind.as_str());
-    // An exchange whose API reads only BTC has no other asset to offer.
-    if exchange.reads == contract::Reads::BitcoinOnly {
-        return Ok(assets::Preview::default().envelope(source));
-    }
-    let mut read = |scope: assets::Scope| {
-        with_client(
-            conn,
+    Read::new(conn, backend.clone(), gate, version)?.preview(consent)
+}
+
+impl Read {
+    pub fn preview(
+        &self,
+        consent: &mut dyn FnMut(&Route) -> Option<Consent>,
+    ) -> Result<Py, AppError> {
+        let backend = to_py(&self.backend)?;
+        let (name, kind) = backend_kind(&backend, "")?;
+        let exchange = exchange(&kind)?;
+        let source = ("exchange", kind.as_str());
+        // An exchange whose API reads only BTC has no other asset to offer.
+        if exchange.reads == contract::Reads::BitcoinOnly {
+            return Ok(assets::Preview::default().envelope(source));
+        }
+        let (mapped, crypto_error) = with_client(
+            &self.book,
             &backend,
             (&name, exchange),
             "ui.connections.exchange.preview",
-            gate,
-            version,
-            &mut *consent,
+            &self.gate,
+            &self.version,
+            consent,
             BUDGET,
             |client| {
-                let mut mapper = Mapper::new(exchange, scope, "").previewing();
+                let mut mapper = Mapper::new(exchange, assets::Scope::Crypto, "").previewing();
                 (exchange.fetch)(client, &mut mapper)?;
-                if client.http.echoed() {
-                    return Err(echo_refusal(exchange.provider));
-                }
-                Ok(mapper.finish())
+                let refused = mapper
+                    .crypto_refused
+                    .take()
+                    .map(|error| leaving(error, client).message);
+                Ok((mapper.finish(), refused))
             },
-        )
-    };
-    // The `crypto` scope's read: every event the sync could keep.
-    let mapped = match read(assets::Scope::Crypto) {
-        Ok(mapped) => mapped,
-        // Only the crypto mapping refused (an event of another asset it
-        // cannot book): the Bitcoin history may still import, so the preview
-        // reads that scope and names why other assets cannot be tracked,
-        // as the file preview does.
-        Err(error) if error.code == "validation" => {
-            let mapped = read(assets::Scope::Bitcoin)?;
-            let mut preview = assets::Preview::from_tally(&mapped.tally);
-            preview.crypto_refused = Some(error.message.clone());
-            let (_, normalized) = normalized_rows(mapped.records.clone(), exchange.kind)?;
-            let token = history_token(&book_id(conn)?, &kind, &normalized);
-            let mut envelope = preview.envelope(source);
-            kassiber_envelope::set(&mut envelope, "preview_token", s(token));
-            return Ok(envelope);
-        }
-        Err(error) => return Err(error),
-    };
-    let mut preview = assets::Preview::from_tally(&mapped.tally);
-    // The sync after the answer imports only this history (`check_history`).
-    let (_, normalized) = normalized_rows(mapped.records.clone(), exchange.kind)?;
-    let token = history_token(&book_id(conn)?, &kind, &normalized);
-    let field = |record: &Py, key: &str| {
-        kassiber_envelope::get(record, key)
-            .map(kassiber_envelope::py_str)
-            .unwrap_or_default()
-    };
-    let assets: Vec<String> = mapped.records.iter().map(|r| field(r, "asset")).collect();
-    preview.count_rows(assets.iter().map(String::as_str));
-    // The `bitcoin` scope refuses a trade of BTC against another crypto
-    // asset; in the `crypto` scope it is a pair of swap legs.
-    if mapped.records.iter().any(|r| {
-        field(r, "kind") == "swap" && assets::class(&field(r, "asset")) == assets::Class::Bitcoin
-    }) {
-        preview.bitcoin_refused = Some(format!(
+        )?;
+        let mut preview = assets::Preview::from_tally(&mapped.tally);
+        preview.crypto_refused = crypto_error;
+        if preview.crypto_refused.is_none() {
+            let field = |record: &Py, key: &str| {
+                kassiber_envelope::get(record, key)
+                    .map(kassiber_envelope::py_str)
+                    .unwrap_or_default()
+            };
+            let assets: Vec<String> = mapped.records.iter().map(|r| field(r, "asset")).collect();
+            preview.count_rows(assets.iter().map(String::as_str));
+            // The `bitcoin` scope refuses a trade of BTC against another crypto
+            // asset; in the `crypto` scope it is a pair of swap legs.
+            if mapped.records.iter().any(|r| {
+                field(r, "kind") == "swap"
+                    && assets::class(&field(r, "asset")) == assets::Class::Bitcoin
+            }) {
+                preview.bitcoin_refused = Some(format!(
             "{} trades Bitcoin against other crypto assets in this history, which a Bitcoin-only wallet cannot import",
             exchange.provider
         ));
+            }
+            preview.crypto = true;
+        }
+        // A sync is a new read. Bind the answer to the history previewed here.
+        let (_, normalized) = normalized_rows(mapped.records, exchange.kind)?;
+        let token = history_token(&self.book, &kind, &normalized);
+        let mut envelope = preview.envelope(source);
+        kassiber_envelope::set(&mut envelope, "preview_token", s(token));
+        Ok(envelope)
     }
-    preview.crypto = true;
-    let mut envelope = preview.envelope(source);
-    kassiber_envelope::set(&mut envelope, "preview_token", s(token));
-    Ok(envelope)
+}
+
+/// Check locally verifiable credentials before storing the connection.
+/// Only an explicit probe or sync can verify the key with the provider.
+pub fn validate_key(kind: &str, url: &str, key: &str, secret: &str) -> Result<(), AppError> {
+    match kind {
+        "coinbase" => coinbase::validate_key(url, key, secret),
+        "kraken" => kraken::decode_secret(secret).map(drop),
+        "coinos" => coinos_read_only(key),
+        _ => Ok(()),
+    }
 }
 
 /// Refuses, locally, anything but a current Coinos read-only token: the
@@ -190,28 +235,35 @@ pub fn history(
     version: &str,
     consent: &mut dyn FnMut(&Route) -> Option<Consent>,
 ) -> Result<(Vec<Py>, Option<Py>), AppError> {
-    let backend = to_py(backend)?;
-    let (name, kind) = backend_kind(&backend, "")?;
-    let exchange = exchange(&kind)?;
-    with_client(
-        conn,
-        &backend,
-        (&name, exchange),
-        action,
-        gate,
-        version,
-        consent,
-        BUDGET,
-        |client| {
-            let mut mapper = Mapper::new(exchange, assets::Scope::Bitcoin, "").previewing();
-            (exchange.fetch)(client, &mut mapper)?;
-            if client.http.echoed() {
-                return Err(echo_refusal(exchange.provider));
-            }
-            let mapped = mapper.finish();
-            Ok((mapped.records, mapped.skipped))
-        },
-    )
+    Read::new(conn, backend.clone(), gate, version)?.history(action, consent)
+}
+
+impl Read {
+    pub fn history(
+        &self,
+        action: &str,
+        consent: &mut dyn FnMut(&Route) -> Option<Consent>,
+    ) -> Result<(Vec<Py>, Option<Py>), AppError> {
+        let backend = to_py(&self.backend)?;
+        let (name, kind) = backend_kind(&backend, "")?;
+        let exchange = exchange(&kind)?;
+        with_client(
+            &self.book,
+            &backend,
+            (&name, exchange),
+            action,
+            &self.gate,
+            &self.version,
+            consent,
+            BUDGET,
+            |client| {
+                let mut mapper = Mapper::new(exchange, assets::Scope::Bitcoin, "").previewing();
+                (exchange.fetch)(client, &mut mapper)?;
+                let mapped = mapper.finish();
+                Ok((mapped.records, mapped.skipped))
+            },
+        )
+    }
 }
 
 /// The provider wallet for a new connection: `label`, `kind` and
@@ -355,6 +407,11 @@ pub fn key_only(kind: &str) -> bool {
     contract::registry::by_kind(kind).is_some_and(|exchange| exchange.key_only)
 }
 
+/// The desktop must only offer keys that the same wallet can then sync.
+pub fn check_api_source(conn: &Connection, kind: &str, wallet: &str) -> Result<(), AppError> {
+    guard_api_wallet(conn, exchange(kind)?, wallet)
+}
+
 /// Attaches backend `backend` to an existing wallet of exchange `kind` that
 /// has none yet, such as a CSV-imported Bitvavo wallet, keeping its file
 /// source. The sync then imports into it and deduplicates against the file.
@@ -394,6 +451,7 @@ pub fn attach_backend(
             ),
         ));
     }
+    check_api_source(conn, kind, &wallet.id)?;
     lifecycle::execute(
         conn,
         lifecycle::Operation::Update {

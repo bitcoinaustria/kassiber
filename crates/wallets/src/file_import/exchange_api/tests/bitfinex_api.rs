@@ -128,6 +128,21 @@ fn serve_script(script: Script) -> Served {
     });
     Served { fake, nonces }
 }
+#[test]
+fn bitfinex_ledger_trade_and_fee_windows_include_both_endpoints() {
+    let mut script = Script::new();
+    script.ledger[1][3] = json!(JAN1 + DAY - 60_000);
+    script.ledger[2][3] = json!(JAN1 + DAY + 60_000);
+    let (_, run) = sync(script.clone());
+    run.result.unwrap();
+    for (row, delta) in [(1, -61_000), (2, 61_000)] {
+        let mut outside = script.clone();
+        outside.ledger[row][3] = json!(JAN1 + DAY + delta);
+        let error = refusal(outside);
+        assert!(error.message.contains("fits no BTC trade or trade fee"), "{}", error.message);
+    }
+}
+
 fn usd(conn: &Connection) {
     conn.execute_batch("UPDATE profiles SET fiat_currency='USD'").unwrap();
 }
@@ -260,6 +275,28 @@ fn bitfinex_csv_and_api_deduplicate_in_one_wallet() {
 }
 
 #[test]
+fn bitfinex_requires_history_and_wallets_read_access() {
+    for grants in [json!([]), json!([["history",1,0]]), json!([["history",0,0],["wallets",1,0]])] {
+        let (served, run) = sync(Script { permissions: grants, ..Script::new() });
+        assert_eq!(run.result.unwrap_err().code, "auth_error");
+        assert_eq!(served.targets().len(), 1);
+    }
+}
+
+#[test]
+fn bitfinex_old_trades_without_an_order_type_need_spot_evidence() {
+    let mut script = Script::new();
+    script.trades[1][6] = J::Null;
+    let (_, run) = sync(script.clone());
+    run.result.unwrap();
+    assert_eq!(rows(&run.conn), expected());
+    script.ledger.remove(3);
+    let (_, run) = sync(script);
+    assert!(run.result.unwrap_err().message.contains("spot trade"));
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+}
+
+#[test]
 fn bitfinex_refuses_keys_with_write_permissions_before_any_history() {
     let mut script = Script::new();
     script.permissions = permissions(&["withdraw", "orders"]);
@@ -302,7 +339,20 @@ fn bitfinex_errors_keep_only_documented_codes() {
         assert!(!shown.contains("synthetic-exchange-key") && !shown.contains("nonce: small"), "{shown}");
     }
     let mut script = Script::new();
+    script.faults = vec![(1, 500, "service unavailable".into())];
+    let (served, run) = sync(script);
+    run.result.unwrap();
+    assert_eq!(served.targets()[1], served.targets()[2]);
+    let mut script = Script::new();
     script.faults = vec![(1, 200, r#"{"error":"ERR_RATE_LIMIT"}"#.into())];
+    retry::WAITS.take();
+    let (served, run) = sync(script);
+    run.result.unwrap();
+    assert_eq!(retry::WAITS.take(), [Duration::from_secs(60)]);
+    assert_eq!(served.targets()[1], served.targets()[2]);
+    assert!(served.nonces.lock().unwrap().windows(2).all(|n| n[0] < n[1]));
+    let mut script = Script::new();
+    script.faults = (1..=5).map(|n| (n, 200, r#"{"error":"ERR_RATE_LIMIT"}"#.into())).collect();
     let error = refusal(script);
     assert_eq!((error.code.as_str(), error.retryable), ("rate_limited", true));
 }
@@ -319,6 +369,11 @@ fn bitfinex_pages_by_end_time_and_rereads_the_boundary() {
     // 2501 trades without BTC, two of them in the last page's millisecond.
     let mut script = Script::new();
     script.trades.extend((0..2501).map(|i| trade(1000 + i, "tETHUSD", JAN1 - 1000 * (i / 2), "1", "2300", "EXCHANGE LIMIT", "0", "USD")));
+    let mut truncated = script.clone();
+    truncated.faults = vec![(3, 200, "[]".into())];
+    let (_, run) = sync(truncated);
+    assert_eq!(run.result.unwrap_err().code, "protocol_error");
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
     let (served, run) = sync(script);
     let result = run.result.unwrap();
     let skipped = at(at(&result, "skipped"), "non_btc_entries");

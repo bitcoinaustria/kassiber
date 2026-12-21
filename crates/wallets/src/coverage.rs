@@ -977,7 +977,9 @@ fn update_config<T>(
     wallet_id: &str,
     change: impl FnOnce(&mut Value) -> T,
 ) -> Result<T, AppError> {
-    let tx = kassiber_store::write_transaction(conn).map_err(database_error)?;
+    // An exchange receipt shares the import's outer write reservation.
+    // Standalone updates still reserve the writer before reading the config.
+    let tx = kassiber_store::WriteLock::begin(conn, "wallet_coverage").map_err(database_error)?;
     let raw: Option<String> = tx
         .query_row(
             "SELECT config_json FROM wallets WHERE id = ?",
@@ -1004,11 +1006,18 @@ fn update_config<T>(
     let result = change(&mut config);
     let stored = kassiber_pyjson::dumps(&config, &kassiber_pyjson::Options::new().sort_keys(true))
         .map_err(|_| AppError::new("internal_error", "Invalid wallet configuration JSON"))?;
-    tx.execute(
-        "UPDATE wallets SET config_json = ? WHERE id = ?",
-        params![stored, wallet_id],
-    )
-    .map_err(database_error)?;
+    let updated = tx
+        .execute(
+            "UPDATE wallets SET config_json = ? WHERE id = ?",
+            params![stored, wallet_id],
+        )
+        .map_err(database_error)?;
+    if updated != 1 {
+        return Err(AppError::new(
+            "internal_error",
+            "Could not store wallet coverage",
+        ));
+    }
     tx.commit().map_err(database_error)?;
     Ok(result)
 }

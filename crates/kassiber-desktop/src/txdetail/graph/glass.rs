@@ -4,11 +4,10 @@
 //! The layout is the web's exactly (1500 × span virtual canvas, 1 scene unit = 100 px,
 //! mempool's band of 100 px). The scene is orthographic and nearly planar (ribbons are
 //! 0.07 deep, coins at most 0.5), so it is drawn by rotating every vertex with the same
-//! pitch/yaw pivot and projecting orthographically: ribbons as per-segment quads with a
-//! translucent tone fill, an attenuation-coloured core, a rim highlight and satin edge lines;
-//! coins as shaded boxes (visible faces only, painter-sorted); the collar as a tube loop split
-//! into a back half (behind the ribbons) and a front half. What it cannot do: transmission,
-//! refraction, clearcoat reflections of the room environment and tone mapping.
+//! pitch/yaw pivot and projecting orthographically. Smoked glass ribbons have static
+//! silver edges. Coins are shaded boxes (visible faces only, painter-sorted). The collar
+//! is a tube loop split into a back half (behind the ribbons) and a front half. The CPU
+//! drawing omits transmission, refraction, clearcoat reflections and tone mapping.
 
 use std::collections::HashMap;
 
@@ -28,14 +27,16 @@ const ZERO_STUB: f64 = 60.0;
 const ZERO_TH: f64 = 4.0;
 const SAMPLES: usize = 40;
 pub const RIBBON_DEPTH: f64 = 0.07;
+pub(super) const OWN: &str = "#f7931a";
+pub(super) const OTHER: &str = "#848587";
 const BLOCK_W: f64 = 0.42;
 const BLOCK_D: f64 = 0.5;
 const MIN_BLOCK_H: f64 = 0.03;
 const EDGED: f64 = 0.08;
 
-/// The one angle the piece is seen from (yaw, pitch): the upper left, as in the lab renders,
-/// so block tops and inner faces show. The view does not turn (`stage.ts` `DEFAULT_VIEW`).
-pub const REST: (f32, f32) = (0.5, 0.3);
+/// A shallow angle shows the coin faces without forcing the ends of the graph
+/// into opposite corners of the viewport.
+pub const REST: (f32, f32) = (0.44, 0.22);
 
 /// `GLASS_LINE_LIMIT`: the glass piece keeps mempool's shape only while its legs fit the canvas
 /// height at minimum spacing, so a side shows this many legs and folds the rest into one
@@ -199,23 +200,36 @@ fn strand_points(l: &Line) -> Vec<[f64; 2]> {
     pts
 }
 
+type CachedLayout = (std::rc::Weak<Payload>, bool, std::rc::Rc<Scene>);
 thread_local! {
-    static CACHE: std::cell::RefCell<Option<(usize, bool, std::rc::Rc<Scene>)>> = const { std::cell::RefCell::new(None) };
+    static CACHE: std::cell::RefCell<Option<CachedLayout>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The layout for a payload, kept while the same payload is drawn (views re-run on every
-/// hover and drag step; the payload is shared by `Rc`, so its address identifies it).
+/// hover and drag step). A weak identity prevents a later allocation reusing a freed address.
 pub fn layout_cached(g: &std::rc::Rc<Payload>, hide: bool) -> std::rc::Rc<Scene> {
-    let id = std::rc::Rc::as_ptr(g) as usize;
+    let id = std::rc::Rc::downgrade(g);
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if let Some((i, h, s)) = c.as_ref()
-            && *i == id
+            && i.ptr_eq(&id)
             && *h == hide
         {
             return s.clone();
         }
-        let s = std::rc::Rc::new(layout(g, hide));
+        let mut scene = layout(g, hide);
+        // Give the bowtie room across the detail pane without stretching the
+        // actual coin blocks, ribbon widths or the central collar.
+        const EXTRA_WIDTH: f64 = 0.28;
+        for r in &mut scene.ribbons {
+            for p in &mut r.points {
+                p[0] *= 1. + EXTRA_WIDTH;
+            }
+        }
+        for b in &mut scene.blocks {
+            b.x += b.x.signum() * (CANVAS_W / 2. - OUTER_EDGE) * UNIT * EXTRA_WIDTH;
+        }
+        let s = std::rc::Rc::new(scene);
         *c = Some((id, hide, s.clone()));
         s
     })
@@ -424,62 +438,26 @@ impl Cam {
     }
 }
 
-/// One glass tone (the material tables in kb/glass3d/materials.ts, approximated as
-/// translucent fills).
-#[derive(Clone, Copy, Debug)]
-struct Tone {
-    fill: Color,
-    core: Color,
-    rim: Color,
-}
-
 fn h(s: &str) -> Color {
     hex(s).expect("colour")
 }
 
-fn tone(dark: bool, fee: bool, estimated: bool) -> Tone {
-    match (dark, fee, estimated) {
-        (false, false, false) => Tone {
-            fill: h("#d6e6ff").alpha(0.82),
-            core: h("#2f7cf6").alpha(0.26),
-            rim: h("#ffffff").alpha(0.95),
-        },
-        (false, false, true) => Tone {
-            fill: h("#f5f7fa").alpha(0.86),
-            core: h("#b8c2d0").alpha(0.30),
-            rim: h("#ffffff").alpha(0.95),
-        },
-        (false, true, false) => Tone {
-            fill: h("#ffe9a8").alpha(0.86),
-            core: h("#f59e0b").alpha(0.34),
-            rim: h("#fff7d6").alpha(0.95),
-        },
-        (false, true, true) => Tone {
-            fill: h("#fbf3dc").alpha(0.86),
-            core: h("#e7c77e").alpha(0.32),
-            rim: h("#fffaf0").alpha(0.95),
-        },
-        (true, false, false) => Tone {
-            fill: h("#9cc4ff").mix(h("#1d4ed8"), 0.35).alpha(0.62),
-            core: h("#3b82f6").alpha(0.42),
-            rim: h("#cfe1ff").alpha(0.75),
-        },
-        (true, false, true) => Tone {
-            fill: h("#cbd3de").mix(h("#334155"), 0.35).alpha(0.46),
-            core: h("#94a3b8").alpha(0.28),
-            rim: h("#e2e8f0").alpha(0.55),
-        },
-        (true, true, false) => Tone {
-            fill: h("#ffd466").mix(h("#b45309"), 0.35).alpha(0.64),
-            core: h("#f59e0b").alpha(0.45),
-            rim: h("#fff1c2").alpha(0.75),
-        },
-        (true, true, true) => Tone {
-            fill: h("#e9dcb8").mix(h("#57451f"), 0.35).alpha(0.46),
-            core: h("#c9a860").alpha(0.30),
-            rim: h("#f6ecd2").alpha(0.55),
-        },
-    }
+/// The legend uses the same face colours as the CPU drawing.
+pub(super) fn ribbon_face(dark: bool, estimated: bool) -> Color {
+    h(match (dark, estimated) {
+        (true, false) => "#25282c",
+        (false, false) => "#535558",
+        (true, true) => "#9b9da1",
+        (false, true) => "#b9bbbe",
+    })
+}
+
+/// Inset a stroke by half its width, measured as a fraction of the ribbon width.
+fn inner_edge(edge: &[[f32; 2]], opposite: &[[f32; 2]], inset: f32) -> Vec<[f32; 2]> {
+    edge.iter()
+        .zip(opposite)
+        .map(|(a, b)| [a[0] + (b[0] - a[0]) * inset, a[1] + (b[1] - a[1]) * inset])
+        .collect()
 }
 
 fn shade(c: Color, light: f64) -> Color {
@@ -622,7 +600,7 @@ fn collar_loop(half_h: f64, half_d: f64, corner: f64) -> Vec<[f64; 3]> {
     pts
 }
 
-/// The collar's front or back half (by rotated depth) as tube strokes with a lighter core.
+/// The collar's front or back half as tube strokes with a lighter core.
 fn collar_half(
     mut shape: Shape,
     projected: &[([f32; 2], f64)],
@@ -768,27 +746,25 @@ impl Draw<'_> {
         let tube = (2.0 * 0.05 * ppu).max(2.0) as f32;
         let (collar_c, collar_core) = if self.dark {
             (
-                h("#dbe5f3").mix(h("#1e293b"), 0.4).alpha(0.55),
-                h("#60a5fa").alpha(0.55),
+                h("#ededed").mix(h("#363738"), 0.4).alpha(0.55),
+                h("#e7e7e7").alpha(0.55),
             )
         } else {
-            (h("#f3f7fc").alpha(0.9), h("#8fb8f5").alpha(0.7))
+            (h("#f3f7fc").alpha(0.9), h("#7c7d7e").alpha(0.7))
         };
-        let projected: Vec<([f32; 2], f64)> = collar.iter().map(|p| cam.project(*p)).collect();
+        // Split at the ribbon plane. Camera pitch can put the ends of the same
+        // straight section on opposite sides of the scene centre in view space.
+        let normal_z = cam.normal_z([0.0, 0.0, 1.0]);
+        let projected: Vec<_> = collar
+            .iter()
+            .map(|p| (cam.project(*p).0, p[2] * normal_z))
+            .collect();
         shape = collar_half(shape, &projected, false, tube, collar_c, collar_core);
 
-        // Ribbons: back faces, then front faces painter-sorted.
+        // Ribbons: painter-sort the visible faces.
         let d = RIBBON_DEPTH / 2.0;
-        let front_n = [0.0, 0.0, 1.0];
-        let facing = cam.normal_z(front_n) >= 0.0;
-        let face_z = if facing { d } else { -d };
-        let _ = d;
-        let light = cam.light(if facing { front_n } else { [0.0, 0.0, -1.0] });
-        let edge_c = if self.dark {
-            h("#0b1220").alpha(0.85)
-        } else {
-            h("#3f4a5c").alpha(0.85)
-        };
+        let face_z = if normal_z >= 0.0 { d } else { -d };
+        let rim = h("#dce4ef");
         let depths: Vec<f64> = sc
             .ribbons
             .iter()
@@ -804,35 +780,71 @@ impl Draw<'_> {
         order.sort_by(|&a, &b| depths[a].total_cmp(&depths[b]));
         for &i in &order {
             let r = &sc.ribbons[i];
-            let t = tone(self.dark, r.fee, r.estimated);
             let (l, rr) = edges(&r.points, r.thickness / 2.0);
-            let (lc, rc) = edges(&r.points, r.thickness / 4.0);
             let proj = |pts: &[[f64; 2]], z: f64| {
                 pts.iter()
                     .map(|p| cam.project([p[0], p[1], z]).0)
                     .collect::<Vec<_>>()
             };
             let (lf, rf) = (proj(&l, face_z), proj(&rr, face_z));
-            let (lcf, rcf) = (proj(&lc, face_z), proj(&rc, face_z));
-            // The front face and its attenuation-tinted core, each one polygon so antialiasing
-            // stays on the outline (no seams). Fills use every other curve sample: Rune
-            // ear-clips fills in O(n²), and 21 segments per curve still read smooth; the edge
-            // and rim strokes keep every sample. The back face sits 0.07 behind and shows as at
-            // most a sub-point sliver at these angles, so the darker core stands in for it.
+            // Keep every sample for the strokes and decimate the fill for ear clipping.
             let outline = |a: &[[f32; 2]], b: &[[f32; 2]]| {
                 decimate(a).chain(decimate(b).rev()).collect::<Vec<_>>()
             };
-            shape = shape.fill(outline(&lf, &rf), shade(t.fill, light));
-            shape = shape.fill(outline(&lcf, &rcf), t.core);
             let px = (r.thickness * ppu) as f32;
-            if !r.fee && r.thickness >= EDGED {
-                let w = (2.0 * 0.014 * ppu).max(1.0) as f32;
+            let face = outline(&lf, &rf);
+            if r.fee {
+                let gold = if self.dark {
+                    h("#ffd466")
+                } else {
+                    h("#f59e0b")
+                };
+                shape = shape.fill(face, gold.alpha(if r.estimated { 0.55 } else { 0.88 }));
+            } else if px < 3.0 || r.thickness < EDGED || r.points.len() <= 2 {
+                // Skip edge strokes on hairlines and large fans even when maximized.
+                let ink = if r.estimated {
+                    h("#acadb0")
+                } else if self.dark {
+                    h("#76777a")
+                } else {
+                    h("#555658")
+                };
+                shape = shape.fill(face, ink);
+            } else {
+                // A flat face avoids the visible steps of CPU gradient tessellation.
+                shape = shape.fill(face, ribbon_face(self.dark, r.estimated));
+                // Both paths start at the coin. The upper edge swaps sides at the collar.
+                let (top, bottom) = if lf[0][1] <= rf[0][1] {
+                    (lf, rf)
+                } else {
+                    (rf, lf)
+                };
+                let width = (px * 0.055).clamp(0.65, 2.2);
+                let strength = if self.dark { 1.0 } else { 0.55 };
+                if px >= 10.0 {
+                    for (edge, opposite, inset, opacity) in [
+                        (&top, &bottom, 0.11, 0.045),
+                        (&top, &bottom, 0.05, 0.115),
+                        (&bottom, &top, 0.05, 0.065),
+                    ] {
+                        shape = shape.stroke_with(
+                            inner_edge(edge, opposite, inset),
+                            false,
+                            px * inset * 2.0,
+                            LineCap::Butt,
+                            rim.alpha(opacity * strength),
+                        );
+                    }
+                }
                 shape = shape
-                    .stroke_with(lf.clone(), false, w, LineCap::Butt, edge_c)
-                    .stroke_with(rf.clone(), false, w, LineCap::Butt, edge_c);
-            }
-            if px >= 3.0 {
-                shape = shape.stroke_with(lf.clone(), false, 1.0, LineCap::Butt, t.rim);
+                    .stroke_with(top, false, width, LineCap::Butt, rim.alpha(0.70 * strength))
+                    .stroke_with(
+                        bottom,
+                        false,
+                        width,
+                        LineCap::Butt,
+                        rim.alpha(0.32 * strength),
+                    );
             }
             if self.highlight == Some(r.part.as_str()) {
                 let sleeve = if r.fee {
@@ -842,9 +854,9 @@ impl Draw<'_> {
                         h("#f59e0b")
                     }
                 } else if self.dark {
-                    h("#67e8f9")
+                    h("#fdfbf8")
                 } else {
-                    h("#06b6d4")
+                    h("#333436")
                 };
                 let (sl, sr) = edges(&r.points, r.thickness / 2.0 + 0.0175);
                 let (slf, srf) = (proj(&sl, face_z + 0.0175), proj(&sr, face_z + 0.0175));
@@ -859,14 +871,11 @@ impl Draw<'_> {
         }
 
         // Coins: visible faces of each box, nearest faces last.
-        let satin = |owned: bool, hover: bool| match (self.dark, owned, hover) {
-            (_, true, false) => h("#2563eb"),
-            (false, false, false) => h("#7b8798"),
-            (true, false, false) => h("#64748b"),
-            (false, true, true) => h("#3b82f6"),
-            (true, true, true) => h("#60a5fa"),
-            (false, false, true) => h("#a3adbb"),
-            (true, false, true) => h("#94a3b8"),
+        let satin = |owned: bool, hover: bool| match (owned, hover) {
+            (true, false) => h(OWN),
+            (false, false) => h(OTHER),
+            (true, true) => h("#ffb85d"),
+            (false, true) => h("#bcbdbf"),
         };
         let mut faces: Vec<(f64, Vec<[f32; 2]>, Color, usize)> = Vec::new();
         for (bi, b) in sc.blocks.iter().enumerate() {
@@ -955,5 +964,86 @@ impl Draw<'_> {
 
         shape = collar_half(shape, &projected, true, tube, collar_c, collar_core);
         (shape, picks.with_boxes())
+    }
+}
+
+#[test]
+fn compact_and_expanded_coin_hits_match_the_cpu_and_gpu_ribbons() {
+    let payload = std::rc::Rc::new(
+        Payload::parse(&serde_json::json!({
+            "inputs": [{"id":"a", "valueSats":100}, {"id":"b", "valueSats":200}],
+            "outputs": [{"id":"c", "valueSats":200}, {"id":"d", "valueSats":100}]
+        }))
+        .unwrap(),
+    );
+    for hide in [false, true] {
+        let scene = layout_cached(&payload, hide);
+        assert_eq!(scene.blocks.len(), 4);
+        for (w, h) in [(400., 190.), (1350., 560.)] {
+            let cam = Cam::new(scene.frame(), REST.0, REST.1, w, h);
+            let gpu = picks(&scene, cam);
+            let (_, cpu) = Draw {
+                scene: &scene,
+                cam,
+                dark: true,
+                highlight: None,
+            }
+            .render();
+            for block in &scene.blocks {
+                let ribbon = scene.ribbons.iter().find(|r| r.part == block.part).unwrap();
+                let [x, y] = ribbon.points[ribbon.points.len() / 4];
+                for point in [[block.x, block.y, 0.], [x, y, 0.]] {
+                    let hit = cam.project(point).0;
+                    assert!((0.0..w).contains(&hit[0]) && (0.0..h).contains(&hit[1]));
+                    assert_eq!(gpu.pick(hit).as_ref(), Some(&block.part));
+                    assert_eq!(cpu.pick(hit).as_ref(), Some(&block.part));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn both_sides_catch_more_light_on_the_upper_edge() {
+    use rune::shape::Op;
+
+    // One straight ribbon each way, with opposite winding at the collar.
+    let payload = Payload::parse(&serde_json::json!({
+        "inputs": [{"id":"a", "valueSats":100}],
+        "outputs": [{"id":"b", "valueSats":100}]
+    }))
+    .unwrap();
+    let scene = layout(&payload, false);
+    let cam = Cam::new(scene.frame(), REST.0, REST.1, 900.0, 360.0);
+    let [cx, cy] = cam.project([0.0, 0.0, RIBBON_DEPTH / 2.0]).0;
+    for dark in [false, true] {
+        let (shape, _) = Draw {
+            scene: &scene,
+            cam,
+            dark,
+            highlight: None,
+        }
+        .render();
+        let mut edges = [[0.0_f32; 2]; 2];
+        for op in shape.ops {
+            if let Op::Stroke {
+                points,
+                color,
+                closed: false,
+                cap: LineCap::Butt,
+                ..
+            } = op
+            {
+                // The camera tilts the two coins to different heights. Compare
+                // edge heights at the shared collar, where the centres meet.
+                let output = points[0][0] > cx;
+                let lower = points.last().unwrap()[1] > cy;
+                let peak = &mut edges[usize::from(output)][usize::from(lower)];
+                *peak = peak.max(color.a);
+            }
+        }
+        for [upper, lower] in edges {
+            assert!(upper > lower && lower > 0.0);
+        }
     }
 }

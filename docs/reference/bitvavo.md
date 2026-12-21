@@ -30,7 +30,8 @@ it never sends a write request. Store the key in `token` and the secret in
 
 ```bash
 kassiber backends create bitvavo-main --kind bitvavo \
-  --url https://api.bitvavo.com --token-stdin --auth-header-stdin
+  --url https://api.bitvavo.com \
+  --token-fd 3 --auth-header-stdin 3<bitvavo-key.txt <bitvavo-secret.txt
 kassiber wallets sync-bitvavo --backend bitvavo-main
 kassiber wallets import-bitvavo --file bitvavo-transactions.csv
 ```
@@ -44,7 +45,11 @@ URL's own path, `/v2` and the query; re-signed on every retry):
 1. `/v2/account/history?fromDate=0&toDate=<now>&page=<n>&maxItems=100` for
    `n = 1 … totalPages`. Each page must be the one asked for, hold at most
    100 rows and repeat the first page's `totalPages`; otherwise
-   `protocol_error`. A repeated transaction must be identical.
+   `protocol_error`. A repeated transaction must be identical. Empty
+   continuation pages or rows with zero reported pages fail closed.
+   The setup preview stops after reading the history. HTTP 429 and
+   `errorCode: 105` retry the affected page, taking the millisecond
+   reset header into account ([retry policy](rust-exchange-sync.md#retrying-a-page)).
 2. `/v2/balance?symbol=BTC`: the envelope's `reported_balance`, scope
    `spot_available_plus_in_order` (`available` + `inOrder`, each whole msat
    by its own digits). Staking and other products are not in it. The sync
@@ -134,7 +139,8 @@ import already stored the cancelled withdrawal, the sync or import refuses,
 naming Kassiber's own transaction id and the `metadata records excluded set`
 command, until the user excludes that row: it would otherwise stay a payment
 or an automatic transfer link, and an import never rewrites a stored row.
-The check runs under the import's write lock.
+The check runs under the import's write lock and includes matching active
+Bitvavo bookings in other wallets of the same book.
 
 A fee in a third crypto asset (`crypto` scope) is its own fee-only row
 `bitvavo:<id>:fee`. A swap's fee in a traded asset is placed only from the

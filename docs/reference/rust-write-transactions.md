@@ -184,6 +184,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `store/src/retired.rs` | `drop_device_sync_with_observer` | `TransactionBehavior::Immediate` | open (already) |
 | `store/src/semantics.rs` | `migrate_selected`, `partial_payout` | `TransactionBehavior::Immediate` | open (already) |
 | `store/src/stored_errors.rs` | `migrate` | `TransactionBehavior::Immediate` | open (already) |
+| `transactions/src/desktop.rs` | `execute` | `unchecked_transaction` for timeline grouping and display rows, rolled back | read |
 | `transactions/src/metadata/grouped.rs` | `update` | `WriteLock` before transaction lookup, validation, audit and journal invalidation | write |
 | `transactions/src/metadata.rs` | `Command::Revert` | One `WriteLock` covers transaction and event lookup, pricing revision checks, forward edit and invalidation | write |
 | `transactions/src/sql.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; metadata, notes, tags, documents, loans) | write |
@@ -191,6 +192,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `transfers/src/legacy_refresh.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `transfers/src/pairing_commands.rs` | `execute` | `begin_write_savepoint` (was `SAVEPOINT`; dry run) | write |
 | `transfers/src/pairing/service.rs` | `pending` | `BEGIN IMMEDIATE` (was `BEGIN`) | write |
+| `transfers/src/economics.rs` | `list` | `unchecked_transaction` for transfers, trade history and cached prices, rolled back | read |
 | `transfers/src/review_cases.rs` | `inspect_with_error` | `unchecked_transaction` | read |
 | `wallets/src/analysis_index/reads.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; the durable index may publish) | write |
 | `wallets/src/analysis_index/views.rs` | `with_read` | `SAVEPOINT` | read |

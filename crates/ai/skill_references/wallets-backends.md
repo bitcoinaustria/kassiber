@@ -2,6 +2,13 @@
 
 Use this reference for wallet onboarding, descriptor setup, backend selection, wallet imports, and wallet sync.
 
+## Smart Import
+
+For mixed exports, direct the user to **Wallets & sources → Smart Import**.
+They choose local files or a folder, check overlapping records and review
+the proposed wallets before confirming. The assistant and MCP have no
+access to these paths or plans. Never request keys or wallet backups.
+
 ## Local extensions
 
 The CLI can run offline WebAssembly extensions. Settings → Extensions can
@@ -97,6 +104,12 @@ commands. Backend-backed connections should select an already configured
 backend; if none exists, route to Settings/backends. For CLI-only handoff, use
 placeholders or `--*-stdin` / `--*-fd FD` forms for secrets; do not ask users
 to paste descriptors, tokens, or credentials into chat.
+
+For a public Bitcoin export, direct the user to Add wallet in the desktop.
+They can select Hardware wallet, open an export or scan a QR code, then
+compare the first addresses on the original wallet before saving. A bare
+account key requires choosing the address type. Never request an account
+key, QR image, descriptor or backup in chat. The local review is desktop-only.
 
 The Connections modal should ask for one wallet export / descriptor field, not
 separate receive and change descriptors. The daemon normalizes common formats
@@ -282,6 +295,13 @@ kassiber wallets identify --txid <64-hex> --verify-on-chain --verify-backend mem
 ## Imports
 
 Import into an existing wallet when the file represents the same real wallet.
+Use the same reader and leave overlapping rows intact. A repeated amount alone cannot identify a
+payment. Keep Ledger Live account names and all rows sharing an operation
+hash. Generic CSV and JSON payments without a transaction ID can match by
+payment hash across timestamp changes. A different amount or fee requires
+review. A prior skip covers only the specific correction, including its
+source price and payment hash. Let the user resolve conflicting account or transaction evidence
+and confirm any expansion of a Bitcoin-only wallet in the desktop.
 
 BTCPay (Greenfield API) requires HTTPS for remote servers, including LAN
 servers. HTTP is allowed for loopback and onion services through local Tor.
@@ -440,6 +460,27 @@ are paired automatically, others wait for `transfers suggest`. Read
 observed trades are held, write nothing, and quarantine the transactions they
 name (`bisq_trade_review_required`) until a custody review covers them.
 Altcoin and BSQ markets refuse the import by name.
+
+Only the user can test, save and sync an exchange API connection.
+Keep keys and tokens out of chat. Direct the user to the desktop's
+read-only connection form for Kraken, Coinbase, Binance, Bitpanda,
+Bitvavo, Bitstamp, Bitfinex, Bitcoin.de or Coinos. Coinbase needs a
+CDP Secret API Key with ECDSA (ES256), View only, the full key name and
+the private PEM. Bitpanda needs `trading` and `transaction` read scopes.
+Testing samples the API. A full history can still hit a provider limit.
+If the wallet was saved, wait for the indicated delay and use **Sync
+now** on that wallet to resume.
+
+The Binance API reads BTC activity and omits spot trades. For spot trades
+use the complete Transaction History export as the account's source in a
+Binance wallet with `source_format` set to `binance_history_csv` and no
+backend. Never combine it with API history for the same account and period,
+even across wallets. Their IDs cannot be matched and would duplicate
+activity. The user can import the unchanged CSV with the CLI.
+
+```bash
+kassiber wallets import-binance-history --wallet Binance --file /path/to/binance-transaction-history.csv
+```
 
 Bitvavo transaction-history export (custodial ledger):
 

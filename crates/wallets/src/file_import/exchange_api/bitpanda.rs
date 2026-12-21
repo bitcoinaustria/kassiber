@@ -1,5 +1,5 @@
 //! Bitpanda's public API (`api.public.bitpanda.com`), Rust only: Python has
-//! no reference importer. Reads only: a key that can trade is refused, then
+//! no reference importer. Only documented read scopes are allowed. Then
 //! the asset list, the fiat currencies and every `/v1/operations` page are
 //! read and mapped. BTC is always imported; other crypto assets only in the
 //! wallet's `crypto` asset scope (docs/plan/24-crypto-assets.md), and
@@ -11,12 +11,9 @@ use super::assets::Class;
 use super::*;
 use std::collections::BTreeSet;
 
-const PAGE_SIZE: &str = "100";
+const PAGE_SIZE: usize = 100;
 /// A key the API refuses, or a scope the key lacks.
 const REFUSED: &[u16] = &[401, 403];
-/// `GET /v1/trading-limits` needs `Trade (Write)`: 200 and its documented
-/// 404 ("no limits configured for this API key") both mean the key can trade.
-const LIMITS: &[u16] = &[401, 403, 404];
 /// Operation types (lowercased) a single BTC leg without a trade may carry.
 /// Taken from Bitpanda's export vocabulary; the API leaves them undocumented.
 const MOVEMENTS: [&str; 3] = ["deposit", "withdrawal", "reward"];
@@ -51,23 +48,26 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
 const BALANCE_SCOPE: &str = "wallets_balance_after_latest_transaction";
 
 fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {
-    refuse_trading_keys(client)?;
+    check_key(client)?;
     let mut budget = Budget::default();
     // Every listed asset, so other assets are named by their own ticker (and
     // imported in crypto scope); BTC is the one crypto asset `BTC`.
-    let assets = pages(client, "/v1/assets", &[], &mut budget)?;
-    let btc = btc_asset(&assets)?;
-    let listed = listing(&assets);
+    let mut assets = pages(client, "/v1/assets", &[], &mut budget)?;
     let currencies = currencies(&read(client, "/v1/currencies")?)?;
     let operations = pages(client, "/v1/operations", &[], &mut budget)?;
-    let context = Context {
-        btc: &btc,
-        listed: &listed,
-        currencies: &currencies,
-        secrets: &[client.key, client.secret],
-        scope: mapper.scope(),
-    };
-    let msat = normalize(&operations, &context, mapper)?;
+    delisted(client, &mut budget, &mut assets, &operations)?;
+    let btc = btc_asset(&assets)?;
+    let listed = listing(&assets);
+    let msat = mapper.map_history(|mapper| {
+        let context = Context {
+            btc: &btc,
+            listed: &listed,
+            currencies: &currencies,
+            secrets: &[client.key, client.secret],
+            scope: mapper.scope(),
+        };
+        normalize(&operations, &context, mapper)
+    })?;
     let as_of = utc_iso(now()?.as_secs() as f64)?;
     Ok(Some(Balance {
         msat,
@@ -76,11 +76,9 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
     }))
 }
 
-/// The desktop key check: the write-scope refusal, then one read each with
-/// the two scopes the sync needs (`Trade (Read)` for currencies,
-/// `Transaction` for operations).
+/// The desktop key check verifies the scopes, then exercises both reads.
 fn probe(client: &Client<'_>) -> Result<Option<bool>, AppError> {
-    refuse_trading_keys(client)?;
+    check_key(client)?;
     currencies(&read(client, "/v1/currencies")?)?;
     let page = read(client, "/v1/operations?page_size=1")?;
     if !matches!(at(&page, "data"), Py::List(_)) {
@@ -92,39 +90,71 @@ fn probe(client: &Client<'_>) -> Result<Option<bool>, AppError> {
     Ok(Some(true))
 }
 
-/// The one request that tells whether this key may trade. Kassiber never
-/// writes to Bitpanda and refuses a key that could.
-fn refuse_trading_keys(client: &Client<'_>) -> Result<(), AppError> {
-    let url = format!("{}/v1/trading-limits", client.base);
-    let response = client.response(&url, &headers(client), LIMITS)?;
-    if REFUSED.contains(&response.status) {
-        return Ok(());
+/// The key metadata includes its label, IP allowlist and shortened key.
+/// Only inspect the scope names. Never retain or display the response.
+fn check_key(client: &Client<'_>) -> Result<(), AppError> {
+    let payload = read(client, "/v1/api-keys/current")?;
+    let Py::List(scopes) = at(at(&payload, "data"), "scopes") else {
+        return Err(AppError::new(
+            "protocol_error",
+            "Bitpanda did not list the key's scopes",
+        ));
+    };
+    let grant = "Create a Bitpanda API key with only the trading and transaction read scopes.";
+    let scopes: BTreeSet<_> = scopes.iter().map(folded).collect();
+    if scopes.iter().any(|scope| {
+        !matches!(
+            scope.as_str(),
+            "trading" | "transaction" | "balance" | "earn"
+        )
+    }) {
+        return Err(AppError::new(
+            "auth_error",
+            "Bitpanda reported a write or unknown scope on this API key",
+        )
+        .with_hint(grant)
+        .with_details(dict([("reason", s("bitpanda_write_scope"))])));
     }
-    Err(AppError::new(
-        "auth_error",
-        "This Bitpanda API key can trade; Kassiber only accepts read-only keys",
-    )
-    .with_hint(
-        "Create a Bitpanda API key with only the Transaction and Trade (Read) scopes, store it in this backend, and delete the old key.",
-    )
-    .with_details(dict([("http_status", Py::from(i64::from(response.status)))])))
+    if !scopes.contains("trading") || !scopes.contains("transaction") {
+        return Err(AppError::new(
+            "auth_error",
+            "Bitpanda requires both trading and transaction read scopes",
+        )
+        .with_hint(grant)
+        .with_details(dict([("reason", s("bitpanda_read_scope"))])));
+    }
+    Ok(())
 }
 
 fn headers<'a>(client: &'a Client<'_>) -> [(&'static str, &'a str); 2] {
     [("Accept", "application/json"), ("x-api-key", client.key)]
 }
 
-/// One authenticated read of `path` (with its query), as JSON.
+/// One authenticated read. A JSON throttle may share the HTTP status
+/// of a permission refusal. Neither can establish the key's scopes.
 fn read(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
     let url = format!("{}{path}", client.base);
-    let response = client.response(&url, &headers(client), REFUSED)?;
-    let payload = std::str::from_utf8(&response.body)
-        .ok()
-        .and_then(|text| kassiber_pytext::loads(text).ok());
-    if REFUSED.contains(&response.status) {
-        return Err(refused(response.status, payload.unwrap_or(Py::Null)));
-    }
-    payload.ok_or_else(|| AppError::new("protocol_error", "Bitpanda response was not JSON"))
+    client.page(
+        || client.response(&url, &headers(client), REFUSED),
+        |response| {
+            let payload = json_body(&response);
+            let status = response.status;
+            if payload
+                .as_ref()
+                .is_some_and(|p| at(at(p, "error"), "code") == &s("rate_limit_exceeded"))
+            {
+                return Err(client.limited().with_details(dict([
+                    ("http_status", Py::from(i64::from(status))),
+                    ("bitpanda_error", s("rate_limit_exceeded")),
+                ])));
+            }
+            if REFUSED.contains(&status) || payload.as_ref().is_some_and(|p| truthy(at(p, "error")))
+            {
+                return Err(refused(status, payload.unwrap_or(Py::Null)));
+            }
+            payload.ok_or_else(|| AppError::new("protocol_error", "Bitpanda response was not JSON"))
+        },
+    )
 }
 
 /// Error keys Kassiber reports by name. Bitpanda does not document its keys;
@@ -156,7 +186,7 @@ fn refused(status: u16, payload: Py) -> AppError {
         format!("Bitpanda refused the API key (HTTP {status})"),
     )
     .with_hint(
-        "Check that the key is current, allowed from this IP address, and has the Transaction and Trade (Read) scopes.",
+        "Check that the key is current, allowed from this IP address, and has the transaction and trading read scopes.",
     )
     .with_details(dict([
         ("http_status", Py::from(i64::from(status))),
@@ -182,13 +212,14 @@ fn pages(
     let mut rows = vec![];
     let mut cursors = BTreeSet::new();
     let mut cursor: Option<String> = None;
+    let size = PAGE_SIZE.to_string();
     loop {
         budget.pages += 1;
         if budget.pages > MAX_PAGES {
             return Err(limit());
         }
         let mut params: Vec<(&str, &str)> = query.to_vec();
-        params.push(("page_size", PAGE_SIZE));
+        params.push(("page_size", &size));
         if let Some(cursor) = &cursor {
             params.push(("cursor", cursor));
         }
@@ -204,12 +235,18 @@ fn pages(
         let Py::List(data) = at(&payload, "data") else {
             return Err(protocol("Bitpanda response data was not a JSON array"));
         };
+        if data.len() > PAGE_SIZE {
+            return Err(protocol("Bitpanda returned more rows than requested"));
+        }
         budget.rows += data.len();
         if budget.rows > MAX_ROWS {
             return Err(limit());
         }
         rows.extend(data.iter().cloned());
         match at(&payload, "has_next_page") {
+            Py::Bool(false) if cursor.is_some() && data.is_empty() => {
+                return Err(protocol("Bitpanda returned an empty continuation page"))
+            }
             Py::Bool(false) => return Ok(rows),
             Py::Bool(true) => {}
             _ => {
@@ -219,7 +256,13 @@ fn pages(
             }
         }
         let next = match at(&payload, "next_cursor") {
-            Py::Str(next) if next.code_points().next().is_some() => lossy(next),
+            Py::Str(next)
+                if next
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty() && s.len() <= 4096) =>
+            {
+                lossy(next)
+            }
             _ => {
                 return Err(protocol(
                     "Bitpanda page announced another page without a cursor",
@@ -228,6 +271,11 @@ fn pages(
         };
         if !cursors.insert(next.clone()) {
             return Err(protocol("Bitpanda paging repeated a cursor"));
+        }
+        if data.is_empty() {
+            return Err(protocol(
+                "Bitpanda returned an empty page with a continuation",
+            ));
         }
         cursor = Some(next);
     }
@@ -263,26 +311,27 @@ fn folded(value: &Py) -> String {
     }
 }
 
-/// BTC's asset id. Another asset may share the ticker (a stock or ETF), so
-/// several matches narrow to the crypto one; anything but one id fails.
+/// A stock or ETF can be the only asset with the BTC ticker. A legacy row
+/// without classification is usable only when the ticker is unique.
 pub(super) fn btc_asset(rows: &[Py]) -> Result<String, AppError> {
     let matches: Vec<&Py> = rows
         .iter()
         .filter(|row| folded(at(row, "symbol")) == "btc")
         .collect();
-    let crypto: Vec<&Py> = if matches.len() > 1 {
-        matches
-            .into_iter()
-            .filter(|row| {
-                folded(at(row, "type")) == "crypto" || folded(at(row, "group")) == "cryptocoin"
-            })
-            .collect()
-    } else {
-        matches
-    };
-    let ids: BTreeSet<String> = crypto.iter().filter_map(|row| id(at(row, "id"))).collect();
-    match (crypto.len(), ids.into_iter().next()) {
-        (1, Some(id)) => Ok(id),
+    let mut crypto = matches.iter().filter(|row| {
+        let kind = get(row, "type");
+        let group = get(row, "group");
+        if kind.is_none() && group.is_none() {
+            return matches.len() == 1;
+        }
+        kind.is_none_or(|v| folded(v) == "crypto")
+            && group.is_none_or(|v| folded(v) == "cryptocoin")
+    });
+    match (
+        crypto.next().and_then(|row| id(at(row, "id"))),
+        crypto.next(),
+    ) {
+        (Some(id), None) => Ok(id),
         _ => Err(AppError::new(
             "protocol_error",
             "Bitpanda did not list exactly one BTC crypto asset",
@@ -573,21 +622,87 @@ fn leg<'a>(raw: &'a Py, refuse: &Refusal<'_>) -> Result<Leg<'a>, AppError> {
     })
 }
 
-/// The assets an operation names anywhere: a leg, its own asset or a fee.
-fn named_assets(transactions: &[Py], context: &Context<'_>) -> Vec<Holding> {
-    let mut named = vec![];
-    for tx in transactions {
-        for value in [
-            at(tx, "asset_id"),
-            at(at(tx, "asset_amount"), "asset_id"),
-            at(at(tx, "fee_amount"), "asset_id"),
-        ] {
-            if let Some(asset) = id(value) {
-                let holding = context.asset(&asset);
-                if !named.contains(&holding) {
-                    named.push(holding);
+/// Only settled balance changes are ledger legs. Bitpanda also lists card
+/// authorizations, cancellations and refunds that did not touch a wallet.
+fn changes_balance(tx: &Py) -> Option<bool> {
+    match folded(at(tx, "status")).as_str() {
+        "booked_balance_changed" => Some(true),
+        "booked_balance_unchanged" | "cancelled" | "rejected" | "refunded" | "other" => Some(false),
+        _ => None,
+    }
+}
+
+fn asset_ids(tx: &Py) -> impl Iterator<Item = String> + '_ {
+    [
+        at(tx, "asset_id"),
+        at(at(tx, "asset_amount"), "asset_id"),
+        at(at(tx, "fee_amount"), "asset_id"),
+    ]
+    .into_iter()
+    .filter_map(id)
+}
+
+/// The ordinary list excludes delisted assets. Bitpanda still resolves
+/// them by UUID. Ask only for missing IDs from this same account's booked
+/// history, in small batches under the original consent and page budget.
+fn delisted(
+    client: &Client<'_>,
+    budget: &mut Budget,
+    assets: &mut Vec<Py>,
+    operations: &[Py],
+) -> Result<(), AppError> {
+    let known: BTreeSet<_> = assets.iter().filter_map(|row| id(at(row, "id"))).collect();
+    let mut missing = BTreeSet::new();
+    for operation in operations {
+        if let Py::List(transactions) = at(operation, "transactions") {
+            for tx in transactions
+                .iter()
+                .filter(|tx| changes_balance(tx) == Some(true))
+            {
+                for asset in asset_ids(tx) {
+                    if !known.contains(&asset)
+                        && asset.len() == 36
+                        && asset.bytes().enumerate().all(|(i, b)| {
+                            if matches!(i, 8 | 13 | 18 | 23) {
+                                b == b'-'
+                            } else {
+                                b.is_ascii_hexdigit()
+                            }
+                        })
+                    {
+                        missing.insert(asset);
+                    }
                 }
             }
+        }
+    }
+    for ids in missing.into_iter().collect::<Vec<_>>().chunks(25) {
+        let query = ids.join(",");
+        let extra = pages(client, "/v1/assets", &[("id", &query)], budget)?;
+        let mut expected: BTreeSet<_> = ids.iter().collect();
+        for row in extra {
+            if !id(at(&row, "id")).is_some_and(|id| expected.remove(&id)) {
+                return Err(AppError::new(
+                    "protocol_error",
+                    "Bitpanda returned an unexpected asset id",
+                ));
+            }
+            assets.push(row);
+        }
+    }
+    Ok(())
+}
+
+/// The assets an operation names anywhere: a leg, its own asset or a fee.
+fn named_assets<'a>(
+    transactions: impl Iterator<Item = &'a Py>,
+    context: &Context<'_>,
+) -> Vec<Holding> {
+    let mut named = vec![];
+    for asset in transactions.flat_map(asset_ids) {
+        let holding = context.asset(&asset);
+        if !named.contains(&holding) {
+            named.push(holding);
         }
     }
     named
@@ -635,6 +750,7 @@ pub(super) fn normalize(
 ) -> Result<Result<i64, &'static str>, AppError> {
     // A page boundary may repeat an operation; a repeat must be identical.
     let mut unique: Vec<(&PyStr, &Py)> = vec![];
+    let mut by_id = BTreeMap::new();
     for operation in operations {
         let id = match at(operation, "operation_id") {
             Py::Str(id) if id.code_points().next().is_some() => id,
@@ -645,8 +761,8 @@ pub(super) fn normalize(
                 ))
             }
         };
-        match unique.iter().find(|(seen, _)| *seen == id) {
-            Some((_, seen)) if *seen == operation => {}
+        match by_id.insert(id, operation) {
+            Some(seen) if seen == operation => {}
             Some(_) => {
                 return Err(AppError::new(
                     "protocol_error",
@@ -660,6 +776,7 @@ pub(super) fn normalize(
         }
     }
     let mut relevant = vec![];
+    let mut effects = BTreeMap::new();
     for (id, operation) in unique {
         let refuse = Refusal {
             operation: id,
@@ -668,7 +785,36 @@ pub(super) fn normalize(
         let Py::List(transactions) = at(operation, "transactions") else {
             return Err(refuse.malformed("no transaction list"));
         };
-        let named = named_assets(transactions, context);
+        // The API also returns cancelled, refunded and informational legs.
+        // Their amounts and the old "-1" balance placeholder are not bookings.
+        let mut booked = Vec::with_capacity(transactions.len());
+        for tx in transactions {
+            let changes = changes_balance(tx)
+                .ok_or_else(|| refuse.malformed("a transaction without a known booking status"))?;
+            if let Py::Str(id) = at(tx, "transaction_id") {
+                if effects
+                    .insert(id, changes)
+                    .is_some_and(|earlier| earlier != changes)
+                {
+                    return Err(AppError::new(
+                        "protocol_error",
+                        "Bitpanda reported conflicting booking statuses for a transaction",
+                    ));
+                }
+                if !changes {
+                    mapper.void(concat(&["bitpanda:".into(), id.clone()]));
+                    mapper.void(concat(&["bitpanda:".into(), id.clone(), ":fee".into()]));
+                }
+            }
+            if changes {
+                booked.push(tx);
+            }
+        }
+        if booked.is_empty() {
+            continue;
+        }
+        let transactions = booked;
+        let named = named_assets(transactions.iter().copied(), context);
         // An asset Bitpanda no longer lists cannot be named or classified;
         // in crypto scope it may be crypto the user held, so an operation
         // only in such assets is refused rather than left out unseen.
@@ -883,17 +1029,10 @@ fn classify(
         ));
     }
     if held.is_empty() {
-        let code = named_assets(
-            &operation
-                .legs
-                .iter()
-                .map(|l| l.raw.clone())
-                .collect::<Vec<_>>(),
-            context,
-        )
-        .into_iter()
-        .find(|holding| context.admitted(holding))
-        .map_or_else(|| "BTC".to_owned(), |holding| holding.code().to_owned());
+        let code = named_assets(operation.legs.iter().map(|l| l.raw), context)
+            .into_iter()
+            .find(|holding| context.admitted(holding))
+            .map_or_else(|| "BTC".to_owned(), |holding| holding.code().to_owned());
         return Err(refuse.because(
             format!(
                 "(type '{shown_kind}') involves {code} only as a fee or alongside another asset"

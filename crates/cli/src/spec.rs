@@ -116,6 +116,9 @@ pub const RUST_ONLY_LEAVES: &[&str] = &[
     "wallets.import-bitcoinde",
     "wallets.sync-coinos",
     "wallets.merchant-evidence",
+    "wallets.inbox-preview",
+    "wallets.inbox-plan",
+    "wallets.inbox-apply",
     "wallets.coverage",
     "wallets.attest-coverage",
     "journals.verify",
@@ -207,6 +210,13 @@ pub const ASSUMED_BTC_PRICE_HELP: &str = "What-if price for one BTC in the book'
 pub const WORKBOOK_HELP: &str = "Reconcile a local XLSX, XLSM, CSV or TSV against this book, including watch-only key references. Read-only and offline. Use JSON for the full report.";
 pub const WORKBOOK_OFFSET_HELP: &str =
     "Start the workbook match and key lists at this offset (counting from zero).";
+pub const ECONOMICS_HELP: &str =
+    "Compare purchases, sales and swaps with local market prices and show fees and yearly summaries";
+pub const ECONOMICS_LIMIT_HELP: &str = "Events per --economics page (1 to 250, default 50)";
+pub const ECONOMICS_OFFSET_HELP: &str =
+    "Start the --economics page at this zero-based event offset";
+pub const ECONOMICS_ANNUAL_INDEX_HELP: &str =
+    "Show events for one --economics annual summary by its zero-based index";
 /// The `--changed-rows` help.
 pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under another id, or under its id with another amount or fee: skip keeps the book's rows, import adds them as new transactions. Without it such an import refuses.";
 /// The Rust-only `--parallel-wallets` help of `backends create` and

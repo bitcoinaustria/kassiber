@@ -59,6 +59,9 @@ fn tables_match_python() {
         ("ext.upgrade", "wallets.ledger-template"),
         ("ext.erase", "imports.rollback"),
         ("ext.report", "transactions.list"),
+        ("wallets.inbox-preview", "wallets.analyze-file"),
+        ("wallets.inbox-plan", "wallets.list"),
+        ("wallets.inbox-apply", "wallets.import-bitstamp"),
         ("wallets.sync-bitpanda", "wallets.sync-binance"),
         ("wallets.import-bisq", "wallets.import-strike"),
         ("wallets.import-coinosv3", "wallets.import-phoenix"),
@@ -167,6 +170,7 @@ fn tables_match_python() {
         ),
         // The asset preview of a provider file before its wallet exists.
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
+        ("ui.wallets.read_public_export", "wallets.reveal_descriptor"),
         ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
         ("ui.wallets.sync_checked", "ui.wallets.sync"),
         (
@@ -192,6 +196,9 @@ fn tables_match_python() {
             "ui.connections.coinos.create",
             "ui.connections.btcpay.create",
         ),
+        ("ui.wallets.inbox_preview", "ui.wallets.ledger_preview"),
+        ("ui.wallets.inbox_plan", "ui.wallets.ledger_preview"),
+        ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),
         ("ui.report.blockers.snapshot", "ui.journals.snapshot"),
@@ -264,6 +271,7 @@ fn tables_match_python() {
         // Project-wide recovery requires the same authority as backup preview and apply.
         ("ui.backup.checkpoints", "ui.backup.preview"),
         ("ui.backup.checkpoint_remove", "ui.backup.apply"),
+        ("ui.wallets.groups.activity", "ui.wallets.list"),
         ("ui.wallets.groups.list", "ui.wallets.list"),
         ("ui.wallets.groups.options", "ui.wallets.list"),
         ("ui.wallets.groups.save", "ui.attachments.add"),
