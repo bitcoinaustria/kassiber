@@ -34,6 +34,7 @@
     "confirm": "Remove the group “{{name}}”? All accounts, addresses and transactions will be kept.",
     "nameHint": "Use up to 40 letters, numbers, spaces or punctuation marks such as a hyphen or an apostrophe.",
     "saved": "Accounts saved",
+    "writeUnconfirmed": "Could not confirm the group change. Check the accounts before trying again.",
     "separated": "Wallet ungrouped",
     "missing": "At least one account is missing a complete UTXO inventory.",
     "changedAccount": "An account has changed or was archived. Choose Manage to review it.",

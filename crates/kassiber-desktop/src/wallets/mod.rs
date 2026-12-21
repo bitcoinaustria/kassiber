@@ -52,6 +52,8 @@ pub struct Ui {
     tree: tree::State,
     pub list: list::State,
     account_groups: account_groups::State,
+    // A submitted edit can commit after the editor or the entire list closes.
+    group_write: Option<account_groups::Submitted>,
     pub imports: imports::State,
     pub detail: detail::State,
     pub node: node::State,

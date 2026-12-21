@@ -34,6 +34,7 @@
     "confirm": "Gruppe „{{name}}“ auflösen? Alle Konten, Adressen und Transaktionen bleiben erhalten.",
     "nameHint": "Verwende bis zu 40 Buchstaben, Ziffern, Leerzeichen oder Satzzeichen wie Bindestrich oder Apostroph.",
     "saved": "Konten gespeichert",
+    "writeUnconfirmed": "Die Gruppenänderung konnte nicht bestätigt werden. Prüfe die Konten, bevor du es erneut versuchst.",
     "separated": "Gruppe aufgelöst",
     "missing": "Für mindestens ein Konto fehlt ein vollständiger UTXO-Bestand.",
     "changedAccount": "Ein Konto ist archiviert oder wurde geändert. Prüfe die Zuordnung unter „Verwalten“.",

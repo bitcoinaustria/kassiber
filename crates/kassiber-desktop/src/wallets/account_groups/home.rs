@@ -147,7 +147,7 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
                 Size::Xs,
                 Some(&I::SETTINGS_2),
                 &key("manageShort"),
-                true,
+                a.wallets.group_write.is_none(),
             )
             .help(key("manage"))
             .on_press(move |a: &mut App| manage(a, Some(id.clone()))),

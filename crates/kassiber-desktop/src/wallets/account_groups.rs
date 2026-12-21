@@ -59,6 +59,12 @@ pub(super) struct State {
     editor: Option<editor::Editor>,
 }
 
+pub(super) struct Submitted {
+    ticket: Ticket,
+    scope: Value,
+    group: Option<String>,
+}
+
 #[derive(Default)]
 struct Page {
     group: String,
@@ -300,12 +306,14 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("wallets.groups.") {
         return;
     }
-    // These reads belong only to the requesting page or editor.
+    // Group results belong only to the requesting page, editor or write.
     a.reads.remove_unique(&r.kind);
+    if tag == "wallets.groups.save" {
+        editor::write_reply(a, r);
+        return;
+    }
     let state = &a.wallets.account_groups;
-    // A submitted write still belongs to this editor if a refresh started
-    // before its response. Reads must match the generation as well.
-    if !state.same_book(a) || (tag != "wallets.groups.save" && !state.current(a)) {
+    if !state.current(a) {
         return;
     }
     match tag {
@@ -318,7 +326,7 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
             state.failed = r.error.is_some() || groups.is_err();
             state.groups = groups.unwrap_or_default();
         }
-        "wallets.groups.options" | "wallets.groups.save"
+        "wallets.groups.options"
             if state
                 .editor
                 .as_ref()
@@ -333,6 +341,7 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
 
 fn manage(a: &mut App, group: Option<String>) {
     if !a.wallets.account_groups.current(a)
+        || a.wallets.group_write.is_some()
         || a.route.path() != "/connections"
         || group.as_deref() != route(a)
     {
@@ -540,7 +549,7 @@ pub(super) fn panel(a: &App, tk: &Tk, layer: &mut Vec<El>, conns: &[conn::Conn])
                     Size::Sm,
                     Some(&I::PLUS),
                     &key("organize"),
-                    true,
+                    a.wallets.group_write.is_none(),
                 )
                 .on_press(|a: &mut App| manage(a, None)),
             ),

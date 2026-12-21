@@ -1774,6 +1774,11 @@ If the book refreshes while you edit, choose **Reload**. The editor keeps
 your draft name and the accounts that are still available. Review the
 updated selection before saving.
 
+Going back closes an unsent draft. Once you submit a change, going back
+leaves it in progress. Kassiber waits for the result before allowing another
+group edit and refreshes the accounts on success. If the change cannot be
+confirmed, check the current membership before trying again.
+
 The group shows the last observed Bitcoin balance from the members' local
 UTXO inventories. An out-of-date inventory carries a warning. The group
 section is hidden while sensitive information is masked.
