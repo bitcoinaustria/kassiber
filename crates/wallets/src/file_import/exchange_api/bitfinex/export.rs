@@ -96,7 +96,7 @@ pub(super) fn load(file: &str, mapper: &mut Mapper) -> Result<(), AppError> {
         ledger: ledger.as_deref(),
         trades: trades.as_deref(),
         movements: movements.as_deref(),
-        spot_proof_required: true,
+        ledger_ends_at_last_row: true,
     };
     map(&sources, mapper)
 }

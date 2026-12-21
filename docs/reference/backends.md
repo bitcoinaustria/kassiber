@@ -502,6 +502,11 @@ never creates invoices or payouts, changes a store, or reads payment-method
 configuration (derivation schemes and Lightning connection strings stay in
 BTCPay). Each saved `btcpay` backend is one server URL plus one API key.
 
+On HTTP 429, 502, 503 or 504, Kassiber retries just the failed read up to
+twice. The waits follow a numeric `Retry-After` when present and must fit
+both 20 seconds in total for that read and the original action deadline.
+Permission errors go straight to the store-specific guidance.
+
 #### 1. Create an API key
 
 | Preset | Permission | What Kassiber can do |

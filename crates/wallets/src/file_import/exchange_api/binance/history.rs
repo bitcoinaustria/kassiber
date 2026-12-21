@@ -259,6 +259,47 @@ fn parse(rows: &[csv::Row], mapper: &mut Mapper) -> Result<(), AppError> {
             None => return Err(first.refuse("has an operation Kassiber does not map", REVIEW)),
         }
     }
+    // Account identifies Spot, Earn etc. Only User_ID identifies the
+    // customer. Never publish a trade made of rows from different users.
+    if lines.iter().any(|line| line.user != lines[0].user) {
+        return Err(account_mismatch());
+    }
+    Ok(())
+}
+
+fn account_mismatch() -> AppError {
+    AppError::new(
+        "validation",
+        "Binance Transaction History contains rows from another account",
+    )
+    .with_hint("Use one wallet per Binance user and import that user's original exports there.")
+}
+
+/// Legacy Binance CSV IDs do not contain User_ID. Check the original
+/// import evidence under the writer before relying on any of those IDs.
+pub(in crate::file_import::exchange_api) fn check_user(
+    conn: &Connection,
+    wallet: &str,
+    records: &[Record],
+) -> Result<(), AppError> {
+    let Some(first) = records.first() else {
+        return Ok(());
+    };
+    let user = repeat::account(Format::BinanceHistory, &first.fields);
+    let mismatch:bool=conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transactions t
+          WHERE t.wallet_id=?1 AND substr(t.external_id,1,12)='binance:csv:'
+            AND EXISTS (SELECT 1 FROM import_batch_transactions bt
+              JOIN import_batches b ON b.id=bt.batch_id AND b.wallet_id=t.wallet_id
+              WHERE bt.transaction_id=t.id AND b.source_format=?2)
+            AND CASE WHEN json_valid(t.raw_json) THEN
+              trim(coalesce(json_extract(t.raw_json,'$.User_ID'),json_extract(t.raw_json,'$[0].User_ID')))<>?3
+            END)",
+        kassiber_store::rusqlite::params![wallet,Format::BinanceHistory.name(),user.trim()],|r|r.get(0)
+    ).map_err(database_error)?;
+    if mismatch {
+        return Err(account_mismatch());
+    }
     Ok(())
 }
 

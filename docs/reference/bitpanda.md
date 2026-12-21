@@ -9,9 +9,8 @@ never had a Bitpanda importer.
 
 ## Sources
 
-Retrieved 2026-11-08. Bitpanda's owner link (`share.google/7ypaq8z8GJRQYFZLp`)
-resolves to the developer docs at <https://docs.public.bitpanda.com/>; the
-pages used:
+Checked against the [Bitpanda developer documentation](https://docs.public.bitpanda.com/)
+on 2026-12-20.
 
 | Page | URL |
 | --- | --- |
@@ -23,7 +22,8 @@ pages used:
 | Operation schema | <https://docs.public.bitpanda.com/operationresponse-877253d0> |
 | List assets (`GET /v1/assets`) | <https://docs.public.bitpanda.com/list-available-assets-4375772e0> |
 | List currencies (`GET /v1/currencies`) | <https://docs.public.bitpanda.com/list-available-currencies-4375771e0> |
-| Trading limits (`GET /v1/trading-limits`) | <https://docs.public.bitpanda.com/get-current-trading-limits-and-remaining-budget-4461012e0> |
+| Current key (`GET /v1/api-keys/current`) | <https://docs.public.bitpanda.com/get-current-api-key> |
+| Key scopes, delisted IDs and transaction status changes | <https://docs.public.bitpanda.com/changelog> |
 | MCP tools (scope per endpoint) | <https://docs.public.bitpanda.com/mcp-tools> |
 | Machine index | <https://docs.public.bitpanda.com/llms.txt> |
 
@@ -42,13 +42,11 @@ and is not covered here.
   request signature. Keys are created under Account settings → API Keys
   (<https://app.bitpanda.com/my-account/apikey>), are shown once, expire after
   at most one year, and can be restricted to an IP allow list.
-- **Scopes**: `Trade (Read)` (market data, assets, currencies), `Trade
-  (Write)` (create and accept quotes, set trading limits), `Earn (Read)`,
-  `Earn (Write)` (stake, unstake), `Balances` (portfolio), `Transaction`
-  (operation history). The MCP page names the scope each endpoint needs:
-  `/v1/assets` and `/v1/currencies` need `trading` (Trade Read),
-  `/v1/operations` needs `transaction`, `/v1/trading-limits` needs
-  `trading-write`.
+- Grant `trading` for assets and currencies and `transaction` for
+  operations. The current key endpoint returns `data.scopes`.
+  Kassiber also recognises `earn` and `balance` as read-only but needs
+  neither. A write grant such as `trading-write`, `earn-write` or
+  `card-write`, or any unknown scope, refuses the key.
 - **Rate limits**: per user and group, in one-second windows. The `read`
   group (assets, currencies, portfolio, operations, tickers, earn configs)
   allows 50 requests per second; `trading_write` (quotes, trading limits)
@@ -77,6 +75,7 @@ transactions: [...]}`; each transaction is:
 | Field | Meaning (as documented, or as Kassiber reads it) |
 | --- | --- |
 | `transaction_id` | UUID; Kassiber's external id is `bitpanda:<transaction_id>` |
+| `status` | Only `BOOKED_BALANCE_CHANGED` changes the wallet balance |
 | `asset_id`, `currency_id` | the asset or fiat currency moved |
 | `wallet_id`, `wallet_owner` | the Bitpanda wallet |
 | `asset_amount` | the amount moved (`value` string with its asset or currency id) |
@@ -106,36 +105,47 @@ One `wallets sync-bitpanda` command, after the wallet is resolved and the
 consent for this exact route is minted, sends only these GETs, each with
 `Accept: application/json` and `x-api-key`:
 
-1. `/v1/trading-limits`: the write-scope check. 200 and its documented 404
-   ("no trading limits configured for this API key") both mean the key holds
-   `Trade (Write)`: the sync refuses with `auth_error` before reading any
-   history. 401 and 403 mean it does not. Any other status fails.
+1. `/v1/api-keys/current` checks the scopes above. An HTTP refusal
+   or throttle cannot establish read-only access. The key label, allowed
+   IPs and token fragment are discarded.
 2. `/v1/assets?page_size=100[&cursor=...]` (paged): every listed asset's id,
-   ticker and type. BTC's id is the one `BTC` asset whose `type` is `crypto`
-   or `group` is `cryptocoin` (an ETF or stock may share the ticker); anything
-   but exactly one id fails `protocol_error`. The other assets' tickers name
+   ticker and type. A BTC listing must have `type` equal to `crypto` and
+   `group` equal to `cryptocoin` where supplied. A legacy listing without
+   either field must be the sole BTC match. An ETF or stock can share
+   that ticker and can never supply the BTC id. Anything other than one
+   qualifying id fails with `protocol_error`. The other assets' tickers name
    what the sync skips, and in `crypto` scope what it imports (below).
 3. `/v1/currencies`: fiat currency ids to codes.
 4. `/v1/operations?page_size=100[&cursor=...]` until `has_next_page` is
    false, over the whole history (no `from`/`to`).
+5. If booked legs or fees name asset UUIDs missing from the list, read
+   `/v1/assets?id=<comma-separated UUIDs>&page_size=100` in batches of
+   up to 25 distinct IDs. This resolves delisted holdings. The response
+   can supply only IDs in that batch.
 
-The shared transport rechecks the gate for each request, retries 429 and 503
-up to three attempts within 20 s (honouring `Retry-After`) and then fails
-`rate_limited` (retryable). A 401 or 403 on a read fails `auth_error`
-("Bitpanda refused the API key (HTTP 401)") with `details.http_status` and the
-server's `error.code` (credentials withheld, at most 100 characters). Other
-non-2xx statuses fail with the shared transport's message, whose body prefix
-is withheld before it is cut. Malformed pages fail closed (`protocol_error`):
-a body that is not JSON or not an object, `data` that is not a list,
-`has_next_page` that is not a boolean, a next page without a cursor, a
-repeated cursor, an operation without an id, or the same operation twice with
-different contents. Paging stops at the framework's bounds (10,000 pages,
-1,000,000 rows, one hour).
+The [shared retry policy](rust-exchange-sync.md#retrying-a-page) covers HTTP
+limits, interrupted reads and temporary service errors. A JSON
+`rate_limit_exceeded` can also occur on a refused read. Other 401/403
+responses fail as `auth_error`, with only the HTTP status and a known
+code or `unknown`. Invalid or oversized pages, an empty continuation,
+a missing or repeated cursor, a missing operation ID or conflicting
+repeats refuse the sync. The assets and operations share a budget of
+10,000 pages and 1,000,000 rows.
 
 Kassiber never calls the quote, trading-limit-setting or earn-action
 endpoints, never sends anything but GET, and never sends a body.
 
 ## Event mapping
+
+Only transactions marked `BOOKED_BALANCE_CHANGED` participate in mapping,
+fee allocation and the reported balance. `BOOKED_BALANCE_UNCHANGED`,
+`CANCELLED`, `REJECTED`, `REFUNDED` and `OTHER` contribute no leg,
+including when they carry the deprecated `-1` balance placeholder.
+An absent or unrecognised status stops the import. The same transaction ID
+cannot both affect and leave the balance unchanged during a read. If an
+earlier import booked a transaction or fee now marked as having no balance
+effect, the sync stops before saving new entries. It reports all matching
+active local IDs for review across the book's Bitpanda connections.
 
 **Asset scope** ([plan 24](../plan/24-crypto-assets.md)). BTC is always
 imported. Other crypto assets (an asset whose `type` is `crypto`, or whose
@@ -206,7 +216,7 @@ through the generic ledger after checking it in Bitpanda.
   scope a crypto swap or a BEST-paid fee (the hint names the `crypto` scope),
   in any scope a trade against a metal, stock or index; an imported asset that
   appears only as a fee;
-- in `crypto` scope, an asset id Bitpanda does not list (a delisted asset),
+- in `crypto` scope, an asset ID still unknown after the targeted lookup,
   or a ticker two listed crypto assets share;
 - a trade that is not one asset leg against one fiat leg or one leg of
   another imported asset (crypto index trades), legs flowing the same way, a
@@ -274,9 +284,8 @@ reads compare with the journals; an `unavailable` one stores none.
 
 1. In Bitpanda, open Account settings → API Keys → New API key
    (<https://app.bitpanda.com/my-account/apikey>). Grant only
-   **Transaction** and **Trade (Read)**. Do not grant Trade (Write), Earn
-   (Write) or Balances: Kassiber does not need them, and it refuses a key
-   that can trade. Optionally restrict the key to your IP address.
+   **transaction** and **trading**. Leave every write permission off.
+   Optionally restrict the key to your IP address.
 2. Store the key in a backend (the key goes to `token`; no secret is needed):
 
    ```bash
@@ -292,9 +301,8 @@ reads compare with the journals; an `unavailable` one stores none.
    The command creates (or reuses) a wallet labelled `Bitpanda` of kind
    `bitpanda`, or imports into `--wallet`.
 
-The write-scope check catches `Trade (Write)` only: no read endpoint reveals
-`Earn (Write)`, so leaving that scope off is up to the user. Kassiber never
-calls an Earn or trading endpoint either way.
+The key check rejects all write scopes before reading history, including
+Trade, Earn and Card write access. Kassiber never sends a trading order.
 
 ## Privacy and consent
 
@@ -303,20 +311,17 @@ mints a consent for this exact route (book, profile, wallet, kind, URL,
 timeout, proxy), every request and the publication recheck the gate, and
 offline mode stops it without writing. The key lives in the backend secret
 boundary, is never logged or printed, and is withheld (with its percent- and
-JSON-escaped spellings) from every error: the shared transport's non-2xx
-body prefix and server text quoted in a refusal. The 401/403 `bitpanda_error`
-is never Bitpanda's string: a known code (`expired_api_key`, `forbidden`,
-`insufficient_scope`, `invalid_api_key`, `missing_api_key`,
-`rate_limit_exceeded`, `unauthorized`) or `"unknown"`.
-Saved Bitpanda backends are configuration, not consent: launch, status,
-desktop reads and freshness jobs never contact Bitpanda (exchange API wallets
-stay sourceless for `wallets sync` and `ui.wallets.sync`). Only the desktop's
-explicit Test connection and Sync now do, under their own consent.
+JSON-escaped spellings) from every error. Unexpected HTTP responses
+disclose only the status. The adapter exposes only recognised error
+codes or `unknown`. A saved backend grants no network permission. The
+desktop contacts Bitpanda on an explicit test, preview or sync, including
+the sync requested by a title-bar refresh. Launch, status and background
+freshness remain local.
 
 ## Desktop and assistant
 
 The desktop sets up and syncs Bitpanda like Kraken, Coinbase and Binance:
-a key guide, Test connection (the write-scope check, currencies and one
+a key guide, Test connection (the current key's scopes, currencies and one
 operations row), Create connection and Sync now; see
 [exchange connections in the desktop](exchange-desktop.md). After Sync now,
 the wallet's exchange card shows Bitpanda's balance against the book's

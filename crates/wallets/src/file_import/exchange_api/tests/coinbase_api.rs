@@ -764,6 +764,17 @@ fn coinbase_crypto_scope_refuses_what_it_cannot_map_exactly() {
 }
 
 #[test]
+fn coinbase_bitcoin_scope_never_silently_skips_an_unreadable_account() {
+    for row in [account("", "BTC", "crypto"), json!({"id":"unknown"})] {
+        let fake = serve_accounts(vec![row], vec![]);
+        let conn = book("bitcoin");
+        assert_eq!(sync(&conn, &fake.url).unwrap_err().code, "protocol_error");
+        assert!(rows(&conn).is_empty());
+        assert_eq!(requested(&fake), ["/v2/accounts"]);
+    }
+}
+
+#[test]
 fn coinbase_crypto_scope_refuses_accounts_it_cannot_name() {
     for (listed, message) in [
         (
@@ -1063,9 +1074,201 @@ fn coinbase_send_books_what_it_sent_and_its_network_fee() {
     assert!(raw.get("normalized_network").is_none());
 }
 
-/// Only completed movements are booked; the others are counted, one with a
-/// status Coinbase does not document refuses the sync, and one without any
-/// is read as earlier builds read it.
+#[test]
+fn coinbase_waits_for_completed_orders_and_their_fees() {
+    let at = "2025-02-01T10:00:00Z";
+    let conn = book("crypto");
+    let order = |id, kind, status| {
+        with(
+            tx(id, kind, at, "0.001", "BTC", Some("-100")),
+            "status",
+            json!(status),
+        )
+    };
+    let fake = btc_history(vec![
+        with(
+            order("b", "buy", "pending"),
+            "buy",
+            json!({"fee":money("0.5", "ETH")}),
+        ),
+        order("s", "sell", "canceled"),
+        order("r", "staking_reward", "expired"),
+        order("f", "advanced_trade_fill", "failed"),
+        order("c", "trade", "waiting_for_clearing"),
+    ]);
+    let result = sync(&conn, &fake.url).unwrap();
+    assert_eq!(at_key(&result, "imported"), Py::from(0));
+    assert_eq!(
+        at_key(&result, "skipped"),
+        dict([("unsettled_orders", Py::from(5))])
+    );
+    assert!(rows(&conn).is_empty());
+    let fake = btc_history(vec![order("b", "buy", "completed")]);
+    sync(&conn, &fake.url).unwrap();
+    sync(&conn, &fake.url).unwrap();
+    assert_eq!(rows(&conn).len(), 1);
+    for (status, error) in [
+        (Some("unrecognized"), "validation"),
+        (None, "protocol_error"),
+    ] {
+        let mut row = order("new", "buy", status.unwrap_or_default());
+        if status.is_none() {
+            row.as_object_mut().unwrap().remove("status");
+        }
+        let fake = btc_history(vec![row]);
+        assert_eq!(sync(&conn, &fake.url).unwrap_err().code, error);
+        assert_eq!(rows(&conn).len(), 1);
+    }
+}
+
+#[test]
+fn coinbase_resync_flags_stored_cancelled_amounts_and_fees_even_if_the_fee_disappears() {
+    let at = "2025-02-01T10:00:00Z";
+    let conn = book("crypto");
+    let buy = with(
+        tx("b", "buy", at, "0.001", "BTC", Some("-100")),
+        "buy",
+        json!({"id":"B1","fee":money("0.5","ETH")}),
+    );
+    let reward = tx("r", "staking_reward", at, "0.01", "BTC", None);
+    let fake = btc_history(vec![buy.clone(), reward.clone()]);
+    sync(&conn, &fake.url).unwrap();
+    assert_eq!(rows(&conn).len(), 3);
+    let mut cancelled = with(buy, "status", json!("canceled"));
+    // Neither the fee nor its buy id is present on the final answer.
+    // The earlier fee's raw transaction still carries the Coinbase id.
+    cancelled.as_object_mut().unwrap().remove("buy");
+    let fake = btc_history(vec![
+        cancelled,
+        with(reward, "status", json!("expired")),
+        tx("other", "staking_reward", at, "0.002", "BTC", None),
+    ]);
+    let blocked = |expected| {
+        let error = sync(&conn, &fake.url).unwrap_err();
+        assert_eq!(error.code, "validation");
+        let Py::List(ids) = at_key(error.details.as_ref().unwrap(), "transaction_ids") else {
+            panic!("expected local transaction ids");
+        };
+        assert_eq!(ids.len(), expected);
+        assert_eq!(rows(&conn).len(), 3);
+    };
+    blocked(3);
+    // A replacement connection shares no active rows with the old one.
+    // The cancelled ids must still find the old wallet, including its fee.
+    conn.execute_batch(r#"UPDATE wallets SET label='Earlier' WHERE id='cb';
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+        VALUES('fresh','ws','p','Coinbase','coinbase','{"backend":"fixture","asset_scope":"crypto"}','2025-01-01');"#).unwrap();
+    blocked(3);
+    // Excluding just the old principal and reward still leaves the fee.
+    conn.execute(
+        "UPDATE transactions SET excluded=1 WHERE external_id IN ('coinbase:b','coinbase:r')",
+        [],
+    )
+    .unwrap();
+    blocked(1);
+    conn.execute(
+        "UPDATE transactions SET excluded=1 WHERE external_id='coinbase:buy:B1:fee'",
+        [],
+    )
+    .unwrap();
+    let result = sync(&conn, &fake.url).unwrap();
+    assert_eq!(at_key(&result, "imported"), Py::from(1));
+    let owner: String = conn
+        .query_row(
+            "SELECT wallet_id FROM transactions WHERE external_id='coinbase:other'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        owner, "fresh",
+        "cancelled ids must never redirect a new import"
+    );
+}
+
+#[test]
+fn coinbase_cancellations_do_not_cross_profiles_or_platforms() {
+    let conn = book("crypto");
+    conn.execute_batch(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+         VALUES('outside','ws','q','Elsewhere','coinbase','{}','2025'),
+               ('different','ws','p','Other type','kraken','{}','2025');
+         INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,
+              direction,asset,amount,fee,counterparty,created_at)
+         VALUES('foreign','ws','q','outside','coinbase:x','f1','2025','inbound','BTC',100,0,'Coinbase','2025'),
+               ('other','ws','p','different','coinbase:x','f2','2025','inbound','BTC',100,0,'Coinbase','2025'),
+               ('custom','ws','p','wallet','coinbase:x','f3','2025','inbound','BTC',100,0,NULL,'2025');",
+    ).unwrap();
+    let time = "2025-02-01T10:00:00Z";
+    let fake = btc_history(vec![
+        with(
+            tx("x", "staking_reward", time, "0.001", "BTC", None),
+            "status",
+            json!("canceled"),
+        ),
+        tx("fresh", "staking_reward", time, "0.001", "BTC", None),
+    ]);
+    let result = sync(&conn, &fake.url).unwrap();
+    assert_eq!(at_key(&result, "imported"), Py::from(1));
+    conn.execute(
+        "UPDATE transactions SET counterparty='Coinbase' WHERE id='custom'",
+        [],
+    )
+    .unwrap();
+    let error = sync(&conn, &fake.url).unwrap_err();
+    assert_eq!(
+        at_key(error.details.as_ref().unwrap(), "transaction_ids"),
+        Py::List(vec![s("custom")])
+    );
+}
+
+#[test]
+fn coinbase_does_not_book_one_side_of_a_pending_convert() {
+    let convert = |id, asset, amount, status| {
+        let tx = tx(
+            id,
+            "trade",
+            "2025-02-01T10:00:00Z",
+            amount,
+            asset,
+            Some("100"),
+        );
+        with(
+            with(tx, "trade", json!({"id":"T"})),
+            "status",
+            json!(status),
+        )
+    };
+    for scope in ["bitcoin", "crypto"] {
+        let conn = book(scope);
+        for (from, to) in [
+            ("completed", "pending"),
+            ("pending", "completed"),
+            ("pending", "pending"),
+        ] {
+            let fake = serve_accounts(
+                vec![
+                    account("btc", "BTC", "crypto"),
+                    account("eth", "ETH", "crypto"),
+                ],
+                vec![
+                    ("btc", vec![convert("left", "BTC", "-0.01", from)]),
+                    ("eth", vec![convert("right", "ETH", "0.1", to)]),
+                ],
+            );
+            let result = sync(&conn, &fake.url);
+            if from == to {
+                assert_eq!(at_key(&result.unwrap(), "imported"), Py::from(0));
+            } else {
+                assert_eq!(result.unwrap_err().code, "validation");
+            }
+            assert!(rows(&conn).is_empty());
+        }
+    }
+}
+
+/// Only completed movements are booked. An unknown status refuses the sync.
+/// A missing one is read as earlier builds read it.
 #[test]
 fn coinbase_books_only_completed_movements() {
     let mut receive = tx("r-1", "receive", "2025-03-02T10:00:00Z", "0.1", "BTC", None);
@@ -1278,13 +1481,17 @@ fn coinbase_resync_finds_movements_stored_under_their_hash() {
 
     let fake = btc_history(vec![receive, old_send]);
     let error = sync(&conn, &fake.url).unwrap_err();
-    assert_eq!(
-        error.message,
-        format!(
-            "1 row has the id of a stored row with another amount or fee; first '{}': amount 0.00133 in the book, 0.001 in the file",
-            "cd".repeat(32)
-        )
-    );
+    assert_eq!(error.code, "import_changed_rows");
+    let details = error.details.as_ref().unwrap();
+    assert_eq!(at_key(details, "corrected"), Py::from(1));
+    let Py::List(rows) = at_key(details, "rows") else {
+        panic!("missing changed rows");
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(at_key(&rows[0], "stored_external_id"), s("cd".repeat(32)));
+    assert_eq!(at_key(&rows[0], "stored_amount"), s("0.00133"));
+    assert_eq!(at_key(&rows[0], "file_amount"), s("0.001"));
+    assert!(error.message.contains("0.001 at the exchange"));
     assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 2);
 }
 

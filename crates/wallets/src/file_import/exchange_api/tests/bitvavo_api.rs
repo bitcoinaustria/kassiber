@@ -151,6 +151,18 @@ fn expected(method: &str) -> Vec<Row> {
 }
 
 #[test]
+fn bitvavo_rate_limit_retries_the_current_history_page_with_the_same_end() {
+    let mut script = Script::new();
+    script.faults = vec![(1, 200, r#"{"errorCode":105,"error":"limit"}"#.into())];
+    let (fake, run) = sync(script);
+    assert_eq!(at(&run.result.unwrap(), "imported"), &Py::from(6));
+    let sent = targets(&fake);
+    assert_eq!(sent[1], sent[2]);
+    assert!(sent[1].contains("page=2&"));
+    assert!(fake.seen.lock().unwrap().iter().all(|r| r.signed));
+}
+
+#[test]
 fn bitvavo_reads_only_and_maps_every_btc_event() {
     let (fake, run) = sync(Script::new());
     let result = run.result.unwrap();
@@ -243,7 +255,7 @@ fn bitvavo_preview_counts_other_assets_before_a_wallet_exists() {
     assert!(fake.seen.lock().unwrap().iter().all(|r| r.signed));
     // The preview needs no txid: it never reads the funding histories, which
     // only the user's sync does (the script holds a BTC deposit and withdrawal).
-    assert!(targets(&fake).iter().all(|t| !t.contains("History")), "{:?}", targets(&fake));
+    assert!(targets(&fake).iter().all(|t| t.starts_with("/v2/account/history?")), "{:?}", targets(&fake));
     assert_eq!(count(&conn, "SELECT count(*) FROM wallets") + count(&conn, "SELECT count(*) FROM transactions"), before);
     let quiet = serve_script(Script::new());
     let bitfinex = desktop::preview(&conn, &backend("bitfinex", &quiet.url), &gate, "test", consent).unwrap();
@@ -324,7 +336,7 @@ fn bitvavo_refuses_btc_rows_it_cannot_book_by_name() {
         let id = row["transactionId"].as_str().unwrap();
         let events = with_item(row.clone()).history.iter().map(|row| bitvavo::event(&kassiber_pytext::loads(&row.to_string()).unwrap())).collect::<Result<Vec<_>, _>>();
         let mut mapper = Mapper::new(&bitvavo::EXCHANGE, assets::Scope::Bitcoin, "Bitvavo");
-        let error = events.and_then(|events| bitvavo::map(events, "bitvavo_api", bitvavo::FeeReading::Unknown, &mut mapper).map(drop)).unwrap_err();
+        let error = events.and_then(bitvavo::unique).and_then(|events| bitvavo::map(&events, "bitvavo_api", bitvavo::FeeReading::Unknown, &mut mapper).map(drop)).unwrap_err();
         assert_eq!(error.code, "validation");
         assert_eq!(error.message, format!("Bitvavo transaction '{id}' {message}"));
     }
@@ -383,6 +395,10 @@ fn bitvavo_malformed_pages_fail_closed() {
         (0, r#"{"items":[],"currentPage":2,"totalPages":3}"#.to_owned(), "Bitvavo returned a different history page"),
         (0, r#"{"items":[],"currentPage":1}"#.to_owned(), "Bitvavo history page has no page count"),
         (1, r#"{"items":[],"currentPage":2,"totalPages":4}"#.to_owned(), "Bitvavo history changed while it was read; sync again"),
+        (0, r#"{"items":[{}],"currentPage":1,"totalPages":0}"#.to_owned(), "Bitvavo history items contradict the page count"),
+        (0, r#"{"items":[],"currentPage":1,"totalPages":2}"#.to_owned(), "Bitvavo history items contradict the page count"),
+        (1, r#"{"items":[],"currentPage":2,"totalPages":3}"#.to_owned(), "Bitvavo history items contradict the page count"),
+        (2, r#"{"items":[],"currentPage":3,"totalPages":3}"#.to_owned(), "Bitvavo history items contradict the page count"),
         (0, page(&full), "Bitvavo history page holds more rows than requested"),
         (0, page(r#"{"type":"buy"}"#), "Bitvavo history row without a transactionId"),
         (0, deposit(r#""executedAt":"2024-01-01T00:00:00","receivedCurrency":"BTC","receivedAmount":"1""#),
@@ -737,7 +753,7 @@ fn bitvavo_cancelled_withdrawal_already_stored_waits_for_its_exclusion() {
     let error = execute(&conn, "p", "", &backend, "bitvavo", &gate, "test", consent, None).unwrap_err();
     let id: String = conn.query_row("SELECT id FROM transactions WHERE external_id='bitvavo:wd-later'", [], |r| r.get(0)).unwrap();
     // Kassiber's own id only: no provider text after the credential scrub.
-    assert_eq!(error.message, format!("This wallet stores 1 transaction(s) the exchange has since cancelled (first: {id})"));
+    assert_eq!(at(error.details.as_ref().unwrap(), "transaction_ids"), &Py::List(vec![s(id.as_str())]));
     assert!(!format!("{error:?}").contains("wd-later"));
     assert!(error.hint.as_deref().unwrap().contains(&format!("--transaction {id} ")), "{:?}", error.hint);
     conn.execute("UPDATE transactions SET excluded=1 WHERE id=?", [&id]).unwrap();
@@ -754,14 +770,14 @@ fn bitvavo_redirected_import_guards_both_wallets_cancelled_rows() {
     let debit = "Europe/Amsterdam,2024-08-01,10:00:00,withdrawal,BTC,-0.0031,,,,,BTC,0.0001,Completed,wd-x,bc1qx";
     let back = "Europe/Amsterdam,2024-08-02,10:00:00,withdrawal_cancelled,BTC,0.0031,,,,,,,Completed,back-x,";
     let second = "INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('w2','ws','p','treasury','Bitvavo 2023','bitvavo','{}','fixed');";
-    let cancelled = |message: &str| message.starts_with("This wallet stores 1 transaction(s) the exchange has since cancelled");
+    let cancelled = |error: &AppError| at(error.details.as_ref().unwrap(), "reason") == &s("inactive_exchange_rows");
     // The wallet holding the account stores the withdrawal.
     let conn = book();
     conn.execute_batch(second).unwrap();
     import_into(&conn, &format!("{CSV}{debit}\n"), crate::file_import::Format::Bitvavo, "Bitvavo 2023").unwrap();
     let before = rows(&conn);
     let error = import_into(&conn, &format!("{CSV}{debit}\n{back}\n"), crate::file_import::Format::Bitvavo, "").unwrap_err();
-    assert!(cancelled(&error.message), "{}", error.message);
+    assert!(cancelled(&error), "{}", error.message);
     assert_eq!(rows(&conn), before);
     conn.execute("UPDATE transactions SET excluded=1 WHERE external_id='bitvavo:wd-x'", []).unwrap();
     let result = import_into(&conn, &format!("{CSV}{debit}\n{back}\n"), crate::file_import::Format::Bitvavo, "").unwrap();
@@ -780,7 +796,7 @@ fn bitvavo_redirected_import_guards_both_wallets_cancelled_rows() {
     let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
     let backend = backend("bitvavo", &fake.url);
     let error = execute(&conn, "p", "", &backend, "bitvavo", &gate, "test", consent, None).unwrap_err();
-    assert!(cancelled(&error.message), "{}", error.message);
+    assert!(cancelled(&error), "{}", error.message);
     conn.execute("UPDATE transactions SET excluded=1 WHERE external_id='bitvavo:wd-later'", []).unwrap();
     let result = execute(&conn, "p", "", &backend, "bitvavo", &gate, "test", consent, None).unwrap();
     assert_eq!(at(at(&result, "merged_into"), "wallet"), &Py::from("Bitvavo 2023"));
@@ -963,7 +979,7 @@ fn bitvavo_csv_pairs_reversals_and_guards_stored_withdrawals() {
     let conn = book();
     import_into(&conn, &format!("{header}\n{debit}\n"), crate::file_import::Format::Bitvavo, "").unwrap();
     let error = import_into(&conn, &format!("{header}\n{debit}\n{back}\n"), crate::file_import::Format::Bitvavo, "").unwrap_err();
-    assert!(error.message.starts_with("This wallet stores 1 transaction(s) the exchange has since cancelled"), "{}", error.message);
+    assert_eq!(at(error.details.as_ref().unwrap(), "reason"), &s("inactive_exchange_rows"));
     conn.execute("UPDATE transactions SET excluded=1 WHERE external_id='bitvavo:wd-x'", []).unwrap();
     import_into(&conn, &format!("{header}\n{debit}\n{back}\n"), crate::file_import::Format::Bitvavo, "").unwrap();
 }

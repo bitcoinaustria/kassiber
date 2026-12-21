@@ -9,13 +9,62 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 pub(crate) enum StatusPolicy {
     Backend,
     Core,
-    Return,
+    /// Read-only BTCPay GET. Leave store-specific errors to Greenfield.
+    Greenfield,
     /// An exchange read: as `Backend`, but these statuses are answered
     /// rather than raised. The request's credentials are remembered for
     /// error display, a successful body that echoes one is noted (never
     /// rewritten), and error bodies are scrubbed after their JSON escapes
     /// are decoded. docs/reference/credential-echo.md.
     Exchange(&'static [u16]),
+}
+
+/// Keep transport failures typed until the retry decision. The public
+/// network_error also covers TLS and proxy failures, which must not retry.
+enum SendFailure {
+    Refused(AppError),
+    Transport(kassiber_net::Error),
+}
+
+impl SendFailure {
+    fn into_error(self) -> AppError {
+        match self {
+            Self::Refused(error) => error,
+            Self::Transport(error) => error.app_error(),
+        }
+    }
+}
+
+/// Counters shared only with the owner of this read. No request URLs,
+/// identifiers, credentials, response fields or book data cross here.
+#[derive(Clone, Default)]
+pub struct ExchangeProgress(Arc<Mutex<ReadState>>);
+
+#[derive(Default)]
+struct ReadState {
+    attempts: u64,
+    wake: Option<Instant>,
+}
+
+impl ExchangeProgress {
+    /// Requests started so far and the rounded-up remaining pause in seconds.
+    pub fn snapshot(&self) -> (u64, u64) {
+        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let remaining = state
+            .wake
+            .map(|when| when.saturating_duration_since(Instant::now()))
+            .unwrap_or_default();
+        (
+            state.attempts,
+            remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0),
+        )
+    }
+
+    fn started(&self) {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.attempts += 1;
+        state.wake = None;
+    }
 }
 
 pub struct HttpClient {
@@ -27,52 +76,67 @@ pub struct HttpClient {
     pub(crate) pool: Arc<HttpPool>,
     auth_header: Option<String>,
     limiter: Option<Arc<Limiter>>,
+    exchange_control: Option<(kassiber_net::Cancel, ExchangeProgress)>,
 }
 /// What this client's exchange reads met.
 #[derive(Default)]
 pub(crate) struct Met {
     /// Every credential the requests carried, at any length (URL and proxy
     /// userinfo, credential headers, computed signatures).
-    seen: Vec<String>,
+    seen: std::collections::BTreeSet<String>,
+    /// Signatures and tokens change on each page. Index their distinct
+    /// spellings once, so checking an entire history does not require
+    /// scanning each new page once per earlier signature.
+    forms_by_suffix: HashMap<Vec<u8>, Vec<String>>,
     /// A successful body carried one of at least
     /// [`kassiber_credentials::MIN_EXACT_CREDENTIAL_CHARS`] characters.
     echoed: bool,
 }
-impl HttpClient {
-    /// `request_with_retry(url, opener, source_label=source, withheld=...)`
-    /// around one signed `json.loads(body.decode("utf-8"))` read: the host
-    /// limiter, bounded 429/503 retries and the exact-route gate. `build` must
-    /// rebuild the same signed request on a retry.
-    pub fn authenticated_json(
-        &self,
-        url: &str,
-        consent: Option<&Consent>,
-        deadline: Instant,
-        source: &str,
-        build: impl Fn() -> Result<HttpRequest>,
-    ) -> Result<kassiber_pyjson::Value> {
-        let response = self
-            .retry(
-                url,
-                consent,
-                deadline,
-                StatusPolicy::Exchange(&[]),
-                build,
-                RESPONSE_LIMIT,
-            )
-            .map_err(|mut error| {
-                if error.code == "rate_limited" {
-                    error.message = error.message.replacen("Backend", source, 1);
-                }
-                error
-            })?;
-        let text = std::str::from_utf8(&response.body)
-            .map_err(|e| AppError::new("internal_error", utf8_error(&response.body, &e)))?;
-        kassiber_pytext::loads(text).map_err(|e| AppError::new("internal_error", e.to_string()))
+
+impl Met {
+    // A long enough suffix is available even for multibyte credentials.
+    // JWTs share long prefixes, but have different signatures at the end.
+    const SUFFIX: usize = kassiber_credentials::MIN_EXACT_CREDENTIAL_CHARS;
+
+    fn remember(&mut self, value: String) {
+        if value.is_empty() || self.seen.contains(&value) {
+            return;
+        }
+        for form in kassiber_credentials::exact_forms(&value) {
+            let suffix = &form.as_bytes()[form.len() - Self::SUFFIX..];
+            self.forms_by_suffix
+                .entry(suffix.to_vec())
+                .or_default()
+                .push(form);
+        }
+        self.seen.insert(value);
     }
-    /// [`Self::authenticated_json`]'s retries, gate and error bodies, but the
-    /// response itself: a 2xx status or one of `accepted` is the caller's to
-    /// read, every other status fails with the withheld body prefix.
+
+    fn contains_credential(&self, text: &str) -> bool {
+        if self.forms_by_suffix.len() <= 8 {
+            return self
+                .forms_by_suffix
+                .values()
+                .flatten()
+                .any(|form| text.contains(form));
+        }
+        let bytes = text.as_bytes();
+        bytes
+            .windows(Self::SUFFIX)
+            .enumerate()
+            .any(|(start, suffix)| {
+                self.forms_by_suffix.get(suffix).is_some_and(|forms| {
+                    forms
+                        .iter()
+                        .any(|form| bytes[..start + Self::SUFFIX].ends_with(form.as_bytes()))
+                })
+            })
+    }
+}
+impl HttpClient {
+    /// A signed exchange read. The caller handles successful responses
+    /// and explicitly accepted error statuses. Other errors disclose no
+    /// response text. Every attempt rechecks consent and signs afresh.
     pub fn authenticated_response(
         &self,
         url: &str,
@@ -82,16 +146,36 @@ impl HttpClient {
         accepted: &'static [u16],
         build: impl Fn() -> Result<HttpRequest>,
     ) -> Result<HttpResponse> {
-        self.retry(
+        self.authenticated_response_holding(url, consent, deadline, source, accepted, || {
+            Ok((build()?, ()))
+        })
+    }
+
+    /// Keep a guard (e.g. a provider's nonce lock) from signing until
+    /// the response. Waiting for the host or backing off never holds it.
+    pub fn authenticated_response_holding<G>(
+        &self,
+        url: &str,
+        consent: Option<&Consent>,
+        deadline: Instant,
+        source: &str,
+        accepted: &'static [u16],
+        build: impl Fn() -> Result<(HttpRequest, G)>,
+    ) -> Result<HttpResponse> {
+        self.retry_holding(
             url,
             consent,
             deadline,
             StatusPolicy::Exchange(accepted),
             build,
             RESPONSE_LIMIT,
+            &|| Ok(()),
         )
         .map_err(|mut error| {
-            if error.code == "rate_limited" {
+            if matches!(
+                error.code.as_str(),
+                "rate_limited" | "upstream_error" | "auth_error" | "protocol_error"
+            ) {
                 error.message = error.message.replacen("Backend", source, 1);
             }
             error
@@ -118,8 +202,28 @@ impl HttpClient {
             pool: Arc::new(HttpPool::new()),
             auth_header,
             limiter,
+            exchange_control: None,
         }
     }
+    /// One desktop read issues its pages in sequence. Closing the book
+    /// interrupts the active socket as well as revoking the route.
+    pub fn with_exchange_control(
+        mut self,
+        control: Option<&(kassiber_net::Cancel, ExchangeProgress)>,
+    ) -> Self {
+        self.exchange_control = control.cloned();
+        self
+    }
+
+    /// Show HTTP retries, provider-level backoff and mandatory pacing
+    /// through the same local counter. Recording a pause never schedules it.
+    pub fn exchange_pause(&self, delay: Duration) {
+        if let Some((_, progress)) = &self.exchange_control {
+            progress.0.lock().unwrap_or_else(|e| e.into_inner()).wake =
+                Instant::now().checked_add(delay);
+        }
+    }
+
     /// Reuse a caller-scoped keep-alive pool across phases of the same wallet
     /// fetch action. Both phase grants use the same underlying transport consent.
     pub fn with_pool(mut self, pool: Arc<HttpPool>) -> Self {
@@ -331,6 +435,7 @@ impl HttpClient {
         cap: usize,
     ) -> Result<HttpResponse> {
         self.send_checked(request, consent, deadline, cap, &|| Ok(()))
+            .map_err(SendFailure::into_error)
     }
     fn send_checked(
         &self,
@@ -339,12 +444,12 @@ impl HttpClient {
         deadline: Instant,
         cap: usize,
         check: &dyn Fn() -> Result<()>,
-    ) -> Result<HttpResponse> {
+    ) -> std::result::Result<HttpResponse, SendFailure> {
         let route = self
             .gate
             .authorize(self.backend.request.clone(), consent.cloned())
-            .map_err(|e| e.app_error())?;
-        remaining(deadline)?;
+            .map_err(SendFailure::Transport)?;
+        remaining(deadline).map_err(SendFailure::Refused)?;
         let refusal = std::cell::Cell::new(None);
         request
             .send_pooled_checked(
@@ -363,7 +468,10 @@ impl HttpClient {
                     })
                 },
             )
-            .map_err(|e| refusal.take().unwrap_or_else(|| e.app_error()))
+            .map_err(|e| match refusal.take() {
+                Some(error) => SendFailure::Refused(error),
+                None => SendFailure::Transport(e),
+            })
     }
     fn request_limiter(&self, url: &str) -> Result<Arc<Limiter>> {
         if let Some(limiter) = &self.limiter {
@@ -401,71 +509,137 @@ impl HttpClient {
         cap: usize,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<HttpResponse> {
-        check()?;
-        // Check before waiting for a host slot, building auth, or sleeping.
-        self.gate
-            .authorize(self.backend.request.clone(), consent.cloned())
-            .map_err(|e| e.app_error())?;
+        self.retry_holding(
+            url,
+            consent,
+            deadline,
+            policy,
+            || Ok((build()?, ())),
+            cap,
+            check,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn retry_holding<G>(
+        &self,
+        url: &str,
+        consent: Option<&Consent>,
+        deadline: Instant,
+        policy: StatusPolicy,
+        build: impl Fn() -> Result<(HttpRequest, G)>,
+        cap: usize,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<HttpResponse> {
+        let check_access = || {
+            check()?;
+            self.gate
+                .authorize(self.backend.request.clone(), consent.cloned())
+                .map(drop)
+                .map_err(|e| e.app_error())
+        };
+        check_access()?;
         let limiter = self.request_limiter(url)?;
+        let exchange = match policy {
+            StatusPolicy::Exchange(accepted) => Some(accepted),
+            _ => None,
+        };
+        let provider = exchange.is_some() || matches!(policy, StatusPolicy::Greenfield);
+        let max_wait = Duration::from_secs(if exchange.is_some() { 120 } else { 20 });
         let mut cumulative = Duration::ZERO;
         for attempt in 0..3 {
-            check()?;
-            let slot = limiter.acquire(deadline, check)?;
-            check()?;
-            let request = build()?;
-            let exchange = match policy {
-                StatusPolicy::Exchange(accepted) => Some(accepted),
-                _ => None,
-            };
-            let mut cached_credentials = None;
-            if exchange.is_some() {
-                let credentials = self.credentials(url, request.headers());
+            let slot = limiter.acquire(deadline, &check_access)?;
+            check_access()?;
+            let (request, guard) = build()?;
+            let headers_for_error = exchange.is_none().then(|| request.headers().to_vec());
+            let request = if exchange.is_some() {
+                // The limiter URL is stable. Binance signs the query anew
+                // inside `build`, so withhold the URL actually sent.
+                let credentials = self.credentials(request.url(), request.headers());
                 let mut met = self.met.lock().unwrap_or_else(|e| e.into_inner());
-                for value in &credentials {
-                    if !value.is_empty() && !met.seen.contains(value) {
-                        met.seen.push(value.clone());
-                    }
+                for value in credentials {
+                    met.remember(value);
                 }
-                cached_credentials = Some(credentials);
-            }
-            let headers_for_error = if cached_credentials.is_none() {
-                Some(request.headers().to_vec())
+                // A stale pooled socket must return here for a new
+                // signature, consent check and attempt budget.
+                let request = request.without_replay();
+                match &self.exchange_control {
+                    Some((cancel, progress)) => {
+                        progress.started();
+                        request.cancellable(cancel)
+                    }
+                    None => request,
+                }
             } else {
-                None
+                request
             };
-            let mut response = self.send_checked(request, consent, deadline, cap, check)?;
+            let response = self.send_checked(request, consent, deadline, cap, check);
+            drop(guard);
             drop(slot);
-            if !matches!(response.status, 429 | 503) {
+            let mut response = match response {
+                Ok(response) => response,
+                // Only exchange history reads are reissued here, including
+                // read-only POSTs. Sign again after releasing the nonce lock.
+                Err(SendFailure::Transport(error))
+                    if exchange.is_some() && error.is_disconnect() && attempt < 2 =>
+                {
+                    let delay = Duration::from_secs(1 << attempt);
+                    if cumulative.saturating_add(delay) > max_wait
+                        || delay >= deadline.saturating_duration_since(Instant::now())
+                    {
+                        return Err(error.app_error());
+                    }
+                    self.exchange_pause(delay);
+                    wait_retry(delay, deadline, &check_access)?;
+                    cumulative += delay;
+                    continue;
+                }
+                Err(failure) => return Err(failure.into_error()),
+            };
+            let retry = matches!(response.status, 429 | 503)
+                || (provider && matches!(response.status, 502 | 504))
+                // Bitfinex and Greenfield decode their own HTTP 500 errors.
+                || (response.status == 500 && exchange.is_some_and(|accepted| !accepted.contains(&500)));
+            if !retry {
                 if let Some(accepted) = exchange {
-                    let credentials = cached_credentials.as_deref().unwrap_or(&[]);
                     if (200..300).contains(&response.status) {
-                        if echoes(&response.body, credentials) {
-                            self.met.lock().unwrap_or_else(|e| e.into_inner()).echoed = true;
-                        }
+                        let mut met = self.met.lock().unwrap_or_else(|e| e.into_inner());
+                        met.echoed |= echoes(&response.body, &met);
                         return Ok(response);
                     }
-                    let withheld = kassiber_credentials::credential_forms(credentials);
-                    response.body = scrub_error_body(&response.body, &withheld);
                     if accepted.contains(&response.status) {
+                        let withheld =
+                            kassiber_credentials::credential_forms(self.display_credentials());
+                        response.body = scrub_error_body(&response.body, &withheld);
                         return Ok(response);
                     }
+                    if matches!(response.status, 401 | 403) {
+                        return Err(AppError::new(
+                            "auth_error",
+                            format!("Backend refused the API key (HTTP {})", response.status),
+                        )
+                        .with_hint(
+                            "Check the key, read permissions, IP restrictions and system clock.",
+                        )
+                        .with_details(details(json!({"http_status":response.status}))));
+                    }
+                    return Err(AppError::new(
+                        "protocol_error",
+                        format!("Backend refused the request (HTTP {})", response.status),
+                    )
+                    .with_details(details(json!({"http_status":response.status}))));
                 } else if (200..300).contains(&response.status)
                     || (matches!(policy, StatusPolicy::Core)
                         && matches!(response.status, 400 | 404 | 500))
-                    || matches!(policy, StatusPolicy::Return)
+                    || matches!(policy, StatusPolicy::Greenfield)
                 {
                     return Ok(response);
                 }
-                let withheld = if let Some(credentials) = cached_credentials {
-                    kassiber_credentials::credential_forms(&credentials)
-                } else {
-                    let headers = headers_for_error.unwrap_or_default();
-                    let credentials = self.credentials(url, &headers);
-                    kassiber_credentials::credential_forms(&credentials)
-                };
+                let headers = headers_for_error.unwrap_or_default();
+                let credentials = self.credentials(url, &headers);
+                let withheld = kassiber_credentials::credential_forms(&credentials);
                 // The body is the server's text: withhold every credential
-                // the request carried, and the client's own (an exchange key
-                // and secret), before the cut, as Python does.
+                // the request carried before the cut, as Python does.
                 let detail = kassiber_credentials::withhold(
                     &String::from_utf8_lossy(&response.body),
                     &withheld,
@@ -477,7 +651,10 @@ impl HttpClient {
                     redacted(&detail.chars().take(200).collect::<String>())
                 )));
             }
-            let retry_after = response.header("Retry-After").and_then(retry_seconds);
+            let mut retry_after = response.header("Retry-After").and_then(retry_seconds);
+            if exchange.is_some() && response.status == 429 {
+                retry_after = retry_after.max(Self::exchange_reset_seconds(&response));
+            }
             let delay = retry_after.map(Duration::from_secs).unwrap_or_else(|| {
                 use std::hash::{BuildHasher, Hasher};
                 let jitter = std::collections::hash_map::RandomState::new()
@@ -489,7 +666,10 @@ impl HttpClient {
             if response.status == 429 {
                 limiter.note_cooldown(delay.min(Duration::from_secs(5)));
             }
-            if attempt == 2 || cumulative.saturating_add(delay) > Duration::from_secs(20) {
+            if attempt == 2
+                || cumulative.saturating_add(delay) > max_wait
+                || (provider && delay >= deadline.saturating_duration_since(Instant::now()))
+            {
                 let message = if response.status == 429 {
                     format!(
                         "Backend rate limited the request for {} (HTTP 429)",
@@ -502,35 +682,61 @@ impl HttpClient {
                         response.status
                     )
                 };
-                return Err(AppError::new("rate_limited", message)
-                    .retryable(true)
-                    .with_details(details(json!({"retry_after_seconds":retry_after}))));
+                let code = if provider && response.status != 429 {
+                    "upstream_error"
+                } else {
+                    "rate_limited"
+                };
+                let mut error = AppError::new(code, message).retryable(true);
+                let mut context = json!({"retry_after_seconds":retry_after});
+                if provider {
+                    context["http_status"] = response.status.into();
+                    error = error.with_hint("Wait for the service to recover, then try again.");
+                }
+                return Err(error.with_details(details(context)));
             }
             if delay >= remaining(deadline)? {
                 return Err(kassiber_net::Error::InvalidTimeout.app_error());
             }
-            check()?;
-            self.gate
-                .authorize(self.backend.request.clone(), consent.cloned())
-                .map_err(|e| e.app_error())?;
-            let wake = Instant::now() + delay;
-            while Instant::now() < wake {
-                check()?;
-                self.gate
-                    .authorize(self.backend.request.clone(), consent.cloned())
-                    .map_err(|e| e.app_error())?;
-                remaining(deadline)?;
-                std::thread::sleep(
-                    wake.saturating_duration_since(Instant::now())
-                        .min(Duration::from_millis(100)),
-                );
-            }
-            check()?;
+            self.exchange_pause(delay);
+            wait_retry(delay, deadline, &check_access)?;
             cumulative += delay;
         }
         unreachable!()
     }
+
+    /// Bitvavo supplies an absolute millisecond reset time. Round the
+    /// remaining wait up and respect the longer of this and Retry-After.
+    pub fn exchange_reset_seconds(response: &HttpResponse) -> Option<u64> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        reset_seconds(
+            response.header("bitvavo-ratelimit-resetat")?,
+            u64::try_from(now.as_millis()).ok()?,
+        )
+    }
 }
+
+fn wait_retry(
+    delay: Duration,
+    deadline: Instant,
+    check_access: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    let wake = Instant::now() + delay;
+    while let Some(left) = wake.checked_duration_since(Instant::now()) {
+        check_access()?;
+        remaining(deadline)?;
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
+    check_access()
+}
+
+fn reset_seconds(raw: &str, now_ms: u64) -> Option<u64> {
+    let reset = raw.trim().parse::<u64>().ok()?;
+    Some(reset.saturating_sub(now_ms).div_ceil(1000))
+}
+
 /// Authentication codecs use the transport's existing reviewed dependency.
 pub fn encode_base64(bytes: &[u8]) -> String {
     use base64::Engine;
@@ -585,12 +791,8 @@ pub fn withhold_credentials(text: &str, credentials: &[&str]) -> String {
 /// Whether a successful exchange body carries a request credential of at
 /// least the exact-match length, as written or in its decoded JSON strings
 /// and keys. Shorter values are ordinary data and never match.
-fn echoes(body: &[u8], credentials: &[String]) -> bool {
-    let forms: Vec<String> = credentials
-        .iter()
-        .flat_map(|c| kassiber_credentials::exact_forms(c))
-        .collect();
-    let found = |text: &str| forms.iter().any(|form| text.contains(form.as_str()));
+fn echoes(body: &[u8], met: &Met) -> bool {
+    let found = |text: &str| met.contains_credential(text);
     fn any(value: &kassiber_pyjson::Value, found: &dyn Fn(&str) -> bool) -> bool {
         use kassiber_pyjson::{Key, Value as Py};
         match value {
@@ -697,6 +899,10 @@ fn retry_seconds(raw: &str) -> Option<u64> {
     // Numeric Retry-After is the common backend form. Date form is parsed in
     // UTC without locale or network access (email.utils semantics).
     let raw = raw.trim();
+    if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
+        // An out-of-range server delay must not turn into an immediate retry.
+        return Some(raw.parse::<u64>().unwrap_or(u64::MAX));
+    }
     if let Ok(n) = raw.parse::<i64>() {
         return Some(n.max(0) as u64);
     }
@@ -787,10 +993,21 @@ fn retry_seconds(raw: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::retry_seconds;
+    use super::{reset_seconds, retry_seconds};
+
+    #[test]
+    fn bitvavo_reset_rounds_up_the_remaining_milliseconds() {
+        let now = 1_798_000_000_000;
+        assert_eq!(reset_seconds("1798000001001", now), Some(2));
+        assert_eq!(reset_seconds(" 1798000001000 ", now), Some(1));
+        assert_eq!(reset_seconds("1797999999999", now), Some(0));
+        assert_eq!(reset_seconds("bad", now), None);
+        assert!(reset_seconds(&u64::MAX.to_string(), now).unwrap() > 120);
+    }
 
     #[test]
     fn retry_after_dates_refuse_overflow_invalid_calendar_and_unicode_zone() {
+        assert_eq!(retry_seconds("18446744073709551616"), Some(u64::MAX));
         assert_eq!(retry_seconds("-1"), Some(0));
         assert_eq!(retry_seconds("Thu, 29 Feb 2024 00:00:00 GMT"), Some(0));
         for raw in [
@@ -1048,7 +1265,119 @@ mod exchange_tests {
         (client, response)
     }
 
-    /// Accepted and raised error bodies withhold every request credential at
+    #[test]
+    fn an_interrupted_exchange_page_is_signed_again_but_cannot_extend_the_deadline() {
+        use kassiber_net::test_support::{FakeService, Reply};
+        use std::cell::Cell;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let index = AtomicUsize::new(0);
+        let server = FakeService::start_keep_alive(move |_| {
+            let mut answer = Reply::json(200, "{}");
+            answer.interrupted = matches!(index.fetch_add(1, Ordering::SeqCst), 1 | 3);
+            answer
+        })
+        .unwrap();
+        let url = server.origin();
+        let config = json!({"name":"fixture","url":url,"timeout":5});
+        let backend = Backend::new(&config, false).unwrap();
+        let consent = kassiber_net::Consent::explicit_trigger(backend.request());
+        let gate = Gate::new(
+            || kassiber_net::Offline::Online,
+            kassiber_net::Ledger::default(),
+        );
+        let client = HttpClient::new(backend, gate, "test");
+        let attempts = Cell::new(0);
+        let lock = Mutex::new(());
+        let read = |budget| {
+            client.authenticated_response_holding(
+                &url,
+                Some(&consent),
+                Instant::now() + budget,
+                "Fixture",
+                &[],
+                || {
+                    let guard = lock
+                        .try_lock()
+                        .expect("previous attempt still holds the nonce lock");
+                    attempts.set(attempts.get() + 1);
+                    let request = HttpRequest::new("GET", &url)
+                        .unwrap()
+                        .header("API-Sign", &format!("signed-request-{:04}", attempts.get()))
+                        .unwrap();
+                    Ok((request, guard))
+                },
+            )
+        };
+        // The second read uses the warm socket. A transparent HTTP replay
+        // would send the second signature twice and bypass the deadline.
+        assert_eq!(read(Duration::from_secs(10)).unwrap().body, b"{}");
+        assert_eq!(read(Duration::from_secs(10)).unwrap().body, b"{}");
+        let requests = server.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(server.connection_count(), 2);
+        assert_eq!(requests[1].header("API-Sign"), Some("signed-request-0002"));
+        assert_eq!(requests[2].header("API-Sign"), Some("signed-request-0003"));
+        let error = read(Duration::from_millis(900)).err().unwrap();
+        assert_eq!(error.code, "network_error");
+        assert_eq!(server.requests().len(), 4);
+    }
+
+    #[test]
+    fn late_exchange_responses_are_checked_against_every_earlier_signature() {
+        let server = HandledProvider::start(|request| match request.target.as_str() {
+            "/denied" => (
+                403,
+                r#"{"detail":"old signature-0001-abcdefghijklmnop"}"#.into(),
+            ),
+            "/history" => (
+                200,
+                r#"{"memo":"old sign\u0061ture-0001-abcdefghijklmnop"}"#.into(),
+            ),
+            // Same suffix as an actual signature, but a different value.
+            _ => (200, r#"{"memo":"unknown-abcdefghijklmnop"}"#.into()),
+        })
+        .unwrap();
+        let config = json!({"name":"fixture","url":server.base(),"timeout":5});
+        let backend = Backend::new(&config, false).unwrap();
+        let consent = kassiber_net::Consent::explicit_trigger(backend.request());
+        let gate = Gate::new(
+            || kassiber_net::Offline::Online,
+            kassiber_net::Ledger::default(),
+        );
+        let client = HttpClient::new(backend, gate, "test");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let read = |route: &str, n: usize| {
+            let url = format!("{}{route}", server.base());
+            client
+                .authenticated_response(&url, Some(&consent), deadline, "Fixture", &[403], || {
+                    let signature = if n < 3 {
+                        format!("signature-{n:04}-abcdefghijklmnop")
+                    } else {
+                        format!("signature-{n:016}")
+                    };
+                    Ok(HttpRequest::new("GET", &url)
+                        .unwrap()
+                        .header("API-Sign", &signature)
+                        .unwrap())
+                })
+                .unwrap()
+        };
+        for n in 1..=12 {
+            assert_eq!(read("/early", n).status, 200);
+        }
+        let denied = read("/denied", 13);
+        assert_eq!(denied.status, 403);
+        assert_eq!(
+            decode_json(&denied.body).unwrap()["detail"],
+            "old <redacted>"
+        );
+        assert!(!client.echoed());
+        assert_eq!(read("/history", 14).status, 200);
+        assert!(client.echoed());
+    }
+
+    /// Accepted error bodies withhold every request credential at
     /// any length (the client's short `pw7` too), after JSON escapes are
     /// decoded, so another hex case behind `\u0041` cannot pass. Numbers stay.
     #[test]
@@ -1066,18 +1395,16 @@ mod exchange_tests {
             String::from_utf8(accepted.unwrap().body).unwrap(),
             r#"{"errorCode": 305, "error": "bad <redacted> <redacted> <redacted> <redacted>"}"#
         );
-        let (_, raised) = read(500, &[], &withheld, None, echo);
-        let message = raised.err().unwrap().message;
-        assert!(
-            message.ends_with(r#"bad <redacted> <redacted> <redacted> <redacted>"}"#),
-            "{message}"
+        let (_, raised) = read(403, &[], &withheld, None, echo);
+        assert_eq!(
+            raised.err().unwrap().message,
+            "Fixture refused the API key (HTTP 403)"
         );
-        let (_, raised) = read(500, &[], &["pw7"], None, |_| "proxy says pw7".into());
-        assert!(raised
-            .err()
-            .unwrap()
-            .message
-            .ends_with("proxy says <redacted>"));
+        let (_, raised) = read(400, &[], &["pw7"], None, |_| "proxy says pw7".into());
+        assert_eq!(
+            raised.err().unwrap().message,
+            "Fixture refused the request (HTTP 400)"
+        );
     }
 
     /// A successful body is data: it comes back byte for byte. An echoed
