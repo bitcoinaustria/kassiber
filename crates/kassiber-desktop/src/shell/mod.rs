@@ -280,14 +280,14 @@ pub const MAIN_NAV: &[NavItem] = &[
         href: "/transactions",
     },
     NavItem {
-        label: "nav:book.wallets",
-        icon: &I::WALLET_CARDS,
-        href: "/connections",
-    },
-    NavItem {
         label: "nav:book.swaps",
         icon: &I::ARROW_LEFT_RIGHT,
         href: "/transfers",
+    },
+    NavItem {
+        label: "nav:book.wallets",
+        icon: &I::WALLET_CARDS,
+        href: "/connections",
     },
     NavItem {
         label: "nav:book.review",
@@ -417,6 +417,15 @@ pub fn page_title(path: &str) -> &'static str {
         })
         .unwrap_or("chrome:shell.fallbackTitle");
     intern(t(key))
+}
+
+/// Matches and its transfer tools share a sidebar entry but have distinct headings.
+fn current_page_title(app: &App) -> String {
+    if crate::custody::owns(app.route.path()) && app.route.0 != crate::custody::route::HOME {
+        t("review:transfersPage.title")
+    } else {
+        page_title(app.route.path()).to_owned()
+    }
 }
 
 fn intern(s: String) -> &'static str {
@@ -1061,7 +1070,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
                 .label(if app.locked {
                     t("chrome:shell.lockKassiber")
                 } else {
-                    page_title(app.route.path()).to_owned()
+                    current_page_title(app)
                 })
                 .grow(1.0)
                 .min_w(0.0)
@@ -1307,6 +1316,64 @@ mod tests {
             mods: Default::default(),
         });
         rt.frame(1. / 60.);
+    }
+
+    #[test]
+    fn matches_and_transfer_tools_keep_distinct_titles_through_history_navigation() {
+        use crate::i18n::Lang;
+        for (lang, matches, tools) in [
+            (Lang::En, "Matches", "Transfers"),
+            (Lang::De, "Zuordnungen", "Übertragungen"),
+        ] {
+            for width in [760., 1440.] {
+                let mut rt = overview((width, 900.));
+                rt.update(|a, _| {
+                    a.prefs.lang = lang;
+                    a.prefs.scale = 1.;
+                    a.demo.active = Some(crate::demo::Session {
+                        example: crate::demo::Example::Private,
+                        data_root: Default::default(),
+                        state_root: Default::default(),
+                        env: vec![],
+                        providers_lost: false,
+                    });
+                });
+                rt.frame(1. / 60.);
+                for (action, expected) in [
+                    ("sh-nav/transfers", matches),
+                    ("tools", tools),
+                    ("sh-back", matches),
+                    ("sh-forward", tools),
+                ] {
+                    if action == "tools" {
+                        rt.update(|a, _| crate::custody::open_tools(a));
+                    } else {
+                        rt.click(action);
+                    }
+                    rt.frame(1. / 60.);
+                    let elements = rt.elements();
+                    let element = |key| {
+                        elements
+                            .iter()
+                            .find(|e| e.key.as_deref() == Some(key))
+                            .unwrap()
+                    };
+                    let title = element("sh-page-title");
+                    assert_eq!(title.role, "heading");
+                    assert_eq!(title.text.as_deref(), Some(expected));
+                    assert_eq!(element("app-main").label.as_deref(), Some(expected));
+                    assert_eq!(element("sh-nav/transfers").label.as_deref(), Some(matches));
+                    assert!(rt.find("sh-crumbs").is_none());
+                    let [x, _, w, _] = rt.presented("sh-page-title").unwrap().0;
+                    let [tag, _, tag_w, _] = rt.presented("demo-tag").unwrap().0;
+                    assert!(
+                        w > 0.
+                            && x + w <= tag
+                            && tag + tag_w <= rt.presented("sh-right").unwrap().0[0]
+                    );
+                }
+            }
+        }
     }
 
     #[test]

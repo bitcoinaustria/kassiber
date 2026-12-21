@@ -2234,6 +2234,29 @@ descriptor wallets, then retire or delete the earlier Bull CSV source wallets
 before relying on portfolio totals. Kassiber does not automatically migrate
 transactions from the CSV source wallets into descriptor wallets.
 
+## Fiat fees in trade comparisons
+
+The [trade comparison](daemon.md#transfer-pairs-and-exchange-economics)
+reads saved execution details locally. For a purchase of EUR 100 with a
+EUR 1 charge it can show EUR 100 before fees, a EUR 1 fee and EUR 101 paid.
+For a sale at the same price the seller receives EUR 99. A difference from
+the market price alone never establishes a fee.
+
+The comparison checks the saved cash amount against the exact imported
+value in the same currency. It can split fees on Coinfinity, Pocket Bitcoin,
+River, 21bitcoin, Strike, CoinTracking and Blockpit exports, Binance
+Transaction History and autoinvest CSVs, and Kraken API records.
+21bitcoin sale proceeds already include the deduction. Strike can report
+either amount. A Strike price or cost basis without a cash amount leaves
+the payment unknown. For a Kraken order-book purchase, the quoted cost
+alone establishes only the amount before fees. A separate fiat ledger leg
+can establish the charge and payment.
+
+Missing or conflicting evidence leaves the split unavailable. This includes
+wallet entries that retained only the chain record after a broker supplied
+pricing. A fee in another asset stays separate. This read leaves the
+imported values, journal entries and tax calculations unchanged.
+
 ## Coinfinity
 
 Kassiber supports Coinfinity order CSV exports as exchange evidence. Coinfinity

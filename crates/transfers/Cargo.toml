@@ -21,6 +21,8 @@ kassiber-envelope = { path = "../envelope" }
 kassiber-pyjson = { path = "../pyjson" }
 kassiber-pytext = { path = "../pytext" }
 kassiber-store = { path = "../store" }
+# Apply the book's existing network and chain-instance binding to local references.
+kassiber-setup = { path = "../setup" }
 # Transaction references resolve through the one shared lookup.
 kassiber-transactions = { path = "../transactions" }
 # Reuse the ported custody validator and exact decimal/JSON boundaries. UUIDv5

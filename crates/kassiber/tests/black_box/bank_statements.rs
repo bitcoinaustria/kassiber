@@ -208,3 +208,6 @@ fn every_tool_that_can_carry_bank_evidence_projects_it() {
         }
     }
 }
+
+#[path = "bank_statements/history.rs"]
+mod history;

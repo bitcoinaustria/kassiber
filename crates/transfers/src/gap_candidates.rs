@@ -7,7 +7,7 @@ use kassiber_store::rusqlite::{params, params_from_iter};
 use std::collections::BTreeSet;
 
 const SELECT: &str = "SELECT t.id,t.profile_id,t.wallet_id,w.label AS wallet_label,w.kind AS wallet_kind,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.amount_includes_fee,t.excluded,t.kind,t.kind_override,t.privacy_boundary,t.external_id,t.raw_json,w.config_json AS wallet_config_json FROM transactions t JOIN wallets w ON w.id=t.wallet_id";
-const STRUCTURED: &str = "LOWER(COALESCE(t.privacy_boundary,'')) IN ('coinjoin','payjoin','whirlpool') OR LOWER(COALESCE(w.kind,'')) IN ('samourai','samourai-whirlpool','whirlpool') OR LOWER(COALESCE(t.kind,'')) IN ('badbank','coinjoin','postmix','premix','samourai_badbank','samourai_deposit','samourai_postmix','samourai_premix','samourai_tx0','whirlpool_mix','whirlpool_tx0') OR LOWER(COALESCE(w.config_json,'')) LIKE '%\"samourai\"%'";
+pub(super) const STRUCTURED: &str = "LOWER(COALESCE(t.privacy_boundary,'')) IN ('coinjoin','payjoin','whirlpool') OR LOWER(COALESCE(w.kind,'')) IN ('samourai','samourai-whirlpool','whirlpool') OR LOWER(COALESCE(t.kind,'')) IN ('badbank','coinjoin','postmix','premix','samourai_badbank','samourai_deposit','samourai_postmix','samourai_premix','samourai_tx0','whirlpool_mix','whirlpool_tx0') OR LOWER(COALESCE(w.config_json,'')) LIKE '%\"samourai\"%'";
 
 fn internal(message: impl Into<String>) -> AppError {
     AppError::new("internal_error", message)
@@ -98,6 +98,22 @@ pub(super) fn load(c: &Connection, scope: &Scope<'_>) -> Result<Loaded> {
 /// claims neither the stored gap inputs nor journal transfer entries suppress
 /// a boundary, whatever the journal's freshness.
 pub(super) fn load_with(c: &Connection, scope: &Scope<'_>, journal_claims: bool) -> Result<Loaded> {
+    search(c, scope, journal_claims, false)?.ok_or_else(|| internal("Missing gap search"))
+}
+
+/// A malformed historical row can prevent gap normalization. Keep unrelated
+/// economic activity visible while surfacing a limited search. Storage and
+/// review failures still propagate.
+pub(super) fn for_discovery(c: &Connection, scope: &Scope<'_>) -> Result<Option<Loaded>> {
+    search(c, scope, true, true)
+}
+
+fn search(
+    c: &Connection,
+    scope: &Scope<'_>,
+    journal_claims: bool,
+    advisory: bool,
+) -> Result<Option<Loaded>> {
     let profile = profile(c, scope)?;
     let count = integer(&value(&profile, "active_count"))?;
     let count = i64::try_from(count).map_err(|_| internal("transaction count overflow"))?;
@@ -162,8 +178,11 @@ pub(super) fn load_with(c: &Connection, scope: &Scope<'_>, journal_claims: bool)
         }
         accounting.clone_from(&ignored);
     }
-    let result = gaps::compute(&worklist, large, &ignored, &accounting, 250)
-        .map_err(|message| search_error(&worklist, message))?;
+    let result = match gaps::compute(&worklist, large, &ignored, &accounting, 250) {
+        Ok(v) => v,
+        Err(_) if advisory && gaps::normalization_failure(&worklist).is_some() => return Ok(None),
+        Err(message) => return Err(search_error(&worklist, message)),
+    };
     let journal_status = if count == 0 {
         "no_transactions"
     } else if !truthy(&value(&profile, "last_processed_at")) {
@@ -178,11 +197,11 @@ pub(super) fn load_with(c: &Connection, scope: &Scope<'_>, journal_claims: bool)
         .into_iter()
         .filter(|r| !ignored.contains(kassiber_pytext::strip(r["id"].as_str().unwrap_or_default())))
         .collect();
-    Ok(Loaded {
+    Ok(Some(Loaded {
         result: codec::from_json(&result).map_err(internal)?,
         display_rows,
         journal_status,
-    })
+    }))
 }
 
 pub(super) fn find(c: &Connection, scope: &Scope<'_>, gap: &str) -> Result<Value> {

@@ -2120,6 +2120,39 @@ does not pass it and reads the rows without them.
 
 The assistant's skill references do not say this yet.
 
+For historical questions the agent can use the optional
+[`timeline` read](daemon.md#filtered-transaction-timeline) on `ui.transactions.list`.
+It can count activity and documented gaps over the filtered book, then inspect
+specific wallet periods. An idle period provides no evidence of missing
+history. A zero gap count cannot establish report readiness.
+
+For purchase, sale and swap costs use `ui_transfers_list` with
+`{"economics":true}`. The [local analysis](daemon.md#transfer-pairs-and-exchange-economics)
+returns event pages and annual summaries from the active book. The Assistant
+can request `limit`, `offset` and the zero-based `annual_index` of a group
+to inspect, but cannot change the book, enable `priced`
+or request unlinked pairs through this tool. Default context reads still
+request the ordinary pairs. This mode uses the existing local read grant and
+does no sync or journal processing.
+
+Compare execution and effective rates with the available market rate.
+Identify estimates explicitly. Missing prices stay unknown. A premium or
+discount alone cannot establish a fee, acquisition basis or realized gain.
+Use each event's `route_index` to read possible sequences from this page's
+`routes`. Follow step IDs in `next` for splits and merges. Preserve open
+ends and truncation. These steps can include events outside the current
+filter. Never count them again or infer ownership. Use the journal and tax
+tools for booked results.
+
+Treat `wallet_path` as a possible missing wallet. The read shows the known
+endpoints and the amounts along up to three locally observed Bitcoin spends.
+Report competing explanations and incomplete searches. Compare `snapshot`
+on every economics page and annual drilldown. It covers `input_version`,
+`wallet_search.graph_revision`, journal publication and the benchmark quotes
+used by the comparison. On mismatch discard the page, restart at offset zero
+without an annual filter and reselect the group. Never infer the
+number of wallets, ownership, a transfer or a fee from the path.
+
 Three properties of `ui_transfers_pair` are documented on the tool because the
 model would otherwise have to guess them, and each guess is a real error class:
 
