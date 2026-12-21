@@ -605,7 +605,6 @@ const ROLLBACK_TO_CEILINGS: &[(&str, usize)] = &[
     ("crates/wallets/src/file_import/attachment.rs", 1),
     ("crates/wallets/src/file_import/document/coordinator.rs", 1),
     ("crates/wallets/src/file_import/document_chat.rs", 2),
-    ("crates/wallets/src/file_import/exchange_api.rs", 1),
     ("crates/wallets/src/file_import/samourai.rs", 1),
 ];
 

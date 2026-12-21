@@ -6,6 +6,7 @@
 //! main token is refused locally. `key_guide` and the file are local; only
 //! `test`, a token `discover` and `create` with `sync` contact Coinos, each
 //! for one explicit press under a consent minted for exactly that route.
+use super::exchange_read::{Grant, Source, Step};
 use super::*;
 use kassiber_envelope::get;
 use kassiber_wallets::coinos_setup::{self as setup, ChainRef};
@@ -124,69 +125,39 @@ fn need_source() -> AppError {
 }
 
 impl RealBook {
-    pub(super) fn coinos_service(
+    pub(super) fn coinos_request(
         &mut self,
         operation: &str,
         args: &Value,
-    ) -> Result<Value, AppError> {
+        expected: Option<&BookContext>,
+    ) -> Result<Step, AppError> {
         let input = inputs(operation, args)?;
         match operation {
-            "ui.connections.coinos.key_guide" => setup::key_guide(&input.url),
+            "ui.connections.coinos.key_guide" => setup::key_guide(&input.url).map(Step::Ready),
             "ui.connections.coinos.test" => {
                 let token = input.token.ok_or_else(need_source)?;
-                self.coinos_check(&token, &input.url)
+                let read = self.coinos_reader(&token, &input.url)?;
+                Ok(Step::read(
+                    Source::setup(self, expected)?,
+                    Grant::default(),
+                    move |grant| read.probe(&mut |route| grant.mint(route)),
+                    |_, answer| answer,
+                ))
             }
-            "ui.connections.coinos.discover" => self.coinos_discover(input),
-            _ => self.coinos_create(input, args),
+            "ui.connections.coinos.discover" => self.coinos_discover(input, expected),
+            _ => self.coinos_create(input, args, expected),
         }
     }
 
-    fn coinos_scope(&self) -> Result<(String, String), AppError> {
-        let (workspace, profile) =
-            kassiber_setup::references::scope(self.conn()?, &dict::<&str>([]))?;
-        let id = |v: &Value| kassiber_envelope::py_str(get(v, "id").unwrap_or(&Value::Null));
-        Ok((id(&workspace), id(&profile)))
-    }
-
-    /// The exchange key check: one payment, then the refused `/me`.
-    fn coinos_check(&mut self, token: &str, url: &str) -> Result<Value, AppError> {
-        self.exchange_service(
-            "ui.connections.exchange.test",
-            &dict([
-                ("exchange", s("coinos")),
-                ("api_key", s(token)),
-                ("url", s(url)),
-            ]),
-        )
-    }
-
-    /// The whole payment list, read as the sync reads it; nothing written.
-    fn coinos_history(
-        &mut self,
-        token: &str,
-        url: &str,
-    ) -> Result<(Vec<Value>, Option<Value>), AppError> {
+    fn coinos_reader(&self, token: &str, url: &str) -> Result<desktop::Read, AppError> {
         let backend =
             serde_json::json!({"name": "coinos", "kind": "coinos", "url": url, "token": token});
-        let mut minted = None;
-        // Only the user's explicit discover press reaches this; the grant
-        // ends with the request.
-        let result = desktop::history(
+        desktop::Read::new(
             self.conn()?,
-            &backend,
-            "ui.connections.coinos.discover",
+            backend,
             &self.lightning_gate,
             crate::version::current(),
-            &mut |route| {
-                let consent = kassiber_net::Consent::explicit_trigger(route.request());
-                minted = Some(consent.clone());
-                Some(consent)
-            },
-        );
-        if let Some(consent) = minted {
-            consent.revoke();
-        }
-        result
+        )
     }
 
     /// Free default labels for the wallets this setup would create.
@@ -194,34 +165,74 @@ impl RealBook {
         let conn = self.conn()?;
         let mut picked: Vec<String> = Vec::new();
         for (_, _, base) in ROLES {
-            let label = std::iter::once(base.to_owned())
-                .chain((2..).map(|n| format!("{base} {n}")))
-                .find(|label| {
-                    !picked.iter().any(|p| p.eq_ignore_ascii_case(label))
-                        && !label_taken(conn, profile, label).unwrap_or(true)
-                })
-                .expect("a free label");
-            picked.push(label);
+            for label in
+                std::iter::once(base.to_owned()).chain((2..).map(|n| format!("{base} {n}")))
+            {
+                if !picked.iter().any(|p| p.eq_ignore_ascii_case(&label))
+                    && !label_taken(conn, profile, &label)?
+                {
+                    picked.push(label);
+                    break;
+                }
+            }
         }
         Ok(picked)
     }
 
-    fn coinos_discover(&mut self, input: Inputs) -> Result<Value, AppError> {
+    fn coinos_discover(
+        &mut self,
+        input: Inputs,
+        expected: Option<&BookContext>,
+    ) -> Result<Step, AppError> {
         if input.token.is_none() && input.file.is_none() {
             return Err(need_source());
         }
-        let (_, profile) = self.coinos_scope()?;
+        let (_, profile) = exchange_read::selected_scope(self.conn()?, expected)?;
         // The local parts first: a file Kassiber cannot read stops the plan
         // before Coinos is asked anything.
-        let plan = match &input.file {
-            Some(file) => Some(file_import::coinosv3_plan(self.conn()?, &profile, file)?),
+        let file = match input.file.as_deref() {
+            Some(path) => {
+                let token = file_import::file_preview_token(&profile, Format::CoinosV3, path)?;
+                let plan = file_import::coinosv3_plan(self.conn()?, &profile, path)?;
+                Some((plan, token))
+            }
             None => None,
         };
-        let mut refs: Vec<ChainRef> = plan.as_ref().map(setup::file_refs).unwrap_or_default();
+        let Some(token) = input.token else {
+            return self
+                .coinos_choices(&profile, input.file, file, None)
+                .map(Step::Ready);
+        };
+        let read = self.coinos_reader(&token, &input.url)?;
+        let source = Source {
+            profile: Some(profile.clone()),
+            ..Source::default()
+        };
+        Ok(Step::read(
+            source,
+            Grant::default(),
+            move |grant| {
+                read.probe(&mut |route| grant.mint(route))?;
+                read.history("ui.connections.coinos.discover", &mut |route| {
+                    grant.mint(route)
+                })
+            },
+            move |book, records| book.coinos_choices(&profile, input.file, file, Some(records?)),
+        ))
+    }
+
+    fn coinos_choices(
+        &self,
+        profile: &str,
+        path: Option<String>,
+        file: Option<(CoinosV3Plan, String)>,
+        history: Option<(Vec<Value>, Option<Value>)>,
+    ) -> Result<Value, AppError> {
+        let plan = file.as_ref().map(|(plan, _)| plan);
+        let mut refs: Vec<ChainRef> = plan.map(setup::file_refs).unwrap_or_default();
+        let given = [history.is_some(), path.is_some(), true];
         let mut account = Value::Null;
-        if let Some(token) = &input.token {
-            self.coinos_check(token, &input.url)?;
-            let (records, skipped) = self.coinos_history(token, &input.url)?;
+        if let Some((records, skipped)) = history {
             refs.extend(setup::api_refs(&records));
             account = dict([
                 ("read_only", Value::Bool(true)),
@@ -229,9 +240,8 @@ impl RealBook {
                 ("skipped", skipped.unwrap_or_else(|| dict::<&str>([]))),
             ]);
         }
-        let counterparts = setup::unexplained(self.conn()?, &profile, refs)?;
-        let labels = self.coinos_labels(&profile)?;
-        let given = [input.token.is_some(), input.file.is_some(), true];
+        let counterparts = setup::unexplained(self.conn()?, profile, refs)?;
+        let labels = self.coinos_labels(profile)?;
         let wallets = ROLES
             .iter()
             .zip(&labels)
@@ -249,12 +259,11 @@ impl RealBook {
                 dict(wallet)
             })
             .collect();
-        let file = match (&plan, &input.file) {
-            (Some(plan), Some(path)) => {
+        let file = match (&file, &path) {
+            (Some((plan, token)), Some(path)) => {
+                file_import::check_file_preview(profile, Format::CoinosV3, path, token)?;
                 let mut summary = file_summary(plan);
-                // The create carries it back and refuses an export that changed since.
-                let token = file_import::file_preview_token(&profile, Format::CoinosV3, path)?;
-                kassiber_envelope::set(&mut summary, "preview_token", s(token));
+                kassiber_envelope::set(&mut summary, "preview_token", s(token.as_str()));
                 summary
             }
             _ => Value::Null,
@@ -264,15 +273,24 @@ impl RealBook {
             ("file", file),
             ("wallets", Value::List(wallets)),
             ("counterparts", setup::counterparts(&counterparts)),
-            ("prompts", prompts(plan.as_ref(), &counterparts)),
+            ("prompts", prompts(plan, &counterparts)),
         ]))
     }
 
-    fn coinos_create(&mut self, input: Inputs, args: &Value) -> Result<Value, AppError> {
+    fn coinos_create(
+        &mut self,
+        input: Inputs,
+        args: &Value,
+        expected: Option<&BookContext>,
+    ) -> Result<Step, AppError> {
         if input.token.is_none() && input.file.is_none() {
             return Err(need_source());
         }
-        let (workspace, profile) = self.coinos_scope()?;
+        // One local transaction covers name and network checks, keys, hidden
+        // bootstrap backends and every wallet. No network read holds the lock.
+        let lock = kassiber_store::WriteLock::begin(self.conn()?, "coinos_setup")
+            .map_err(|e| error(map_sqlite_error(e)))?;
+        let (workspace, profile) = exchange_read::save_scope(&lock, expected)?;
         // Everything is checked before the first write, and the export must
         // still be the one Check planned (docs/reference/coinos.md#desktop-setup).
         if let Some(file) = &input.file {
@@ -321,7 +339,7 @@ impl RealBook {
                 }
             };
             if plan.iter().any(|(_, _, l)| l.eq_ignore_ascii_case(&label))
-                || label_taken(self.conn()?, &profile, &label)?
+                || label_taken(lock.conn(), &profile, &label)?
             {
                 return Err(AppError::new(
                     "conflict",
@@ -332,61 +350,50 @@ impl RealBook {
             }
             plan.push((role, kind, label));
         }
-        let backends = self.backends.clone();
-        let mut created: Vec<(String, &str, String, &str)> = Vec::new();
+        let mut merged = None;
+        let mut created = Vec::new();
         let mut account_wallet = None;
         for (role, kind, label) in &plan {
-            let made = match *role {
-                "coinos" => self
-                    .exchange_service(
-                        "ui.connections.exchange.create",
-                        &dict([
-                            ("exchange", s("coinos")),
-                            ("label", s(label.as_str())),
-                            ("api_key", s(input.token.as_deref().unwrap_or_default())),
-                            ("url", s(input.url.as_str())),
-                        ]),
-                    )
-                    .map(|reply| get(&reply, "wallet").cloned().unwrap_or(Value::Null)),
-                _ => {
-                    let config = match *role {
-                        "savings" => savings.clone().unwrap_or_default(),
-                        _ => serde_json::json!({
-                            "source_format": "coinosv3_csv",
-                            "source_file": input.file.as_deref().unwrap_or_default(),
-                        }),
-                    };
-                    self.wallets(kassiber_wallets::Operation::Create {
-                        workspace_id: workspace.clone(),
-                        profile_id: profile.clone(),
-                        label: label.clone(),
-                        kind: (*kind).to_owned(),
-                        account: None,
-                        config,
-                    })
-                }
+            let wallet = if *role == "coinos" {
+                let (reply, config) = self.exchange_create_in_lock(
+                    &lock,
+                    &profile,
+                    &dict([
+                        ("exchange", s("coinos")),
+                        ("label", s(label.as_str())),
+                        ("api_key", s(input.token.as_deref().unwrap_or_default())),
+                        ("url", s(input.url.as_str())),
+                    ]),
+                )?;
+                merged = Some(config);
+                get(&reply, "wallet").cloned().unwrap_or(Value::Null)
+            } else {
+                let config = match *role {
+                    "savings" => savings.clone().unwrap_or_default(),
+                    _ => serde_json::json!({
+                        "source_format": "coinosv3_csv",
+                        "source_file": input.file.as_deref().unwrap_or_default(),
+                    }),
+                };
+                self.execute_wallet(kassiber_wallets::Operation::Create {
+                    workspace_id: workspace.clone(),
+                    profile_id: profile.clone(),
+                    label: label.clone(),
+                    kind: (*kind).to_owned(),
+                    account: None,
+                    config,
+                })?
             };
-            let made = made.and_then(|wallet| {
-                let id = kassiber_envelope::py_str(get(&wallet, "id").unwrap_or(&Value::Null));
-                if *role == "coinos" {
-                    account_wallet = Some(id.clone());
-                }
-                created.push((id, *role, label.clone(), *kind));
-                injected_failure(role)
-            });
-            if let Err(error) = made {
-                // Leave no part of a setup that did not complete, and answer with
-                // the step's own error even when the undo fails too.
-                let undone = self.coinos_undo(&created);
-                self.backends = backends;
-                return Err(match undone {
-                    Ok(()) => error,
-                    Err(undo) => error.with_hint(format!(
-                        "Kassiber could not remove the wallets this setup created ({}); delete them in Connections.",
-                        undo.message
-                    )),
-                });
+            let id = kassiber_envelope::py_str(get(&wallet, "id").unwrap_or(&Value::Null));
+            if *role == "coinos" {
+                account_wallet = Some(id.clone());
             }
+            created.push((id, *role, label.clone(), *kind));
+            injected_failure(role)?;
+        }
+        lock.commit().map_err(|e| error(map_sqlite_error(e)))?;
+        if let Some(config) = merged {
+            self.backends = config;
         }
         let wallets = created
             .iter()
@@ -410,50 +417,26 @@ impl RealBook {
             ("refresh", Value::List(refresh)),
         ];
         if let (true, Some(wallet)) = (sync, account_wallet) {
-            match self.exchange_service(
-                "ui.connections.exchange.sync",
-                &dict([("wallet", s(wallet))]),
-            ) {
-                Ok(sync) => result.push(("sync", sync)),
-                Err(error) => result.push((
-                    "sync_error",
-                    get(&error.envelope(None), "error")
-                        .cloned()
-                        .unwrap_or(Value::Null),
-                )),
-            }
-        }
-        Ok(dict(result))
-    }
-
-    /// Removes the wallets (and the account's key) of a setup that failed.
-    fn coinos_undo(&self, created: &[(String, &str, String, &str)]) -> Result<(), AppError> {
-        let conn = self.conn()?;
-        for (id, role, _, _) in created {
-            if *role == "coinos" {
-                let backend: Option<String> = conn
-                    .query_row(
-                        "SELECT json_extract(config_json,'$.backend') FROM wallets WHERE id=?",
-                        [id],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .map_err(|e| error(map_sqlite_error(e)))?
-                    .flatten();
-                if let Some(name) = backend {
-                    conn.execute("DELETE FROM backends WHERE name=?", [&name])
-                        .map_err(|e| error(map_sqlite_error(e)))?;
+            let step = self.exchange_sync_wallet(&profile, &wallet, None, None);
+            return Step::after_save(self, step, move |_, answer, _| {
+                match answer {
+                    Ok(sync) => result.push(("sync", sync)),
+                    Err(error) => result.push((
+                        "sync_error",
+                        get(&error.envelope(None), "error")
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                    )),
                 }
-            }
-            conn.execute("DELETE FROM wallets WHERE id=?", [id])
-                .map_err(|e| error(map_sqlite_error(e)))?;
+                Ok(dict(result))
+            });
         }
-        Ok(())
+        Ok(Step::Ready(dict(result)))
     }
 }
 
 /// Test-harness only: fail the setup right after `role`'s wallet is written
-/// (`KASSIBER_RUST_TEST_COINOS_FAIL_AFTER`), so a test can run the undo.
+/// (`KASSIBER_RUST_TEST_COINOS_FAIL_AFTER`), so a test can check the rollback.
 #[cfg(feature = "test-harness")]
 fn injected_failure(role: &str) -> Result<(), AppError> {
     match std::env::var("KASSIBER_RUST_TEST_COINOS_FAIL_AFTER") {

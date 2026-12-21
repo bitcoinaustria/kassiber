@@ -32,8 +32,8 @@ const GRANT: &str = "Create a Bitcoin.de API key with only showPermissions, show
 const KEY_HINT: &str = "Check that the key and secret are current, the key is active, and it is allowed from this IP address.";
 const REVIEW: &str = "Kassiber imports only plain BTC/EUR trades, BTC deposits, payouts with their network fees, and affiliate, kickback and welcome credits from Bitcoin.de; record this booking yourself (generic ledger import, with its fiat value) after checking it in Bitcoin.de.";
 const GAP: &str = "Download the BTC statement with type all for the whole period, or sync again; a running balance that does not follow means bookings are missing.";
-/// The last nonce this process sent, held while a request is signed, sent
-/// and retried, so nonces reach Bitcoin.de in order. Taken only through
+/// The last nonce this process sent, held from signing to the reply,
+/// so nonces reach Bitcoin.de in order. Taken only through
 /// [`Nonce::lock`], so a thread knows whether it holds it.
 static NONCE: Mutex<u64> = Mutex::new(0);
 thread_local! {
@@ -176,43 +176,47 @@ impl Api<'_, '_> {
             let separator = if at == 0 { '?' } else { '&' };
             url.push_str(&format!("{separator}{key}={}", bitpanda::escape(value)));
         }
-        self.wait_for(cost)?;
-        let mut last = Nonce::lock();
-        let nonce = Cell::new(*last.0);
-        let response = client.signed_response(&url, ANSWERED, || {
-            let next = u64::try_from(now()?.as_millis()).unwrap_or(u64::MAX);
-            nonce.set(next.max(nonce.get().saturating_add(1)));
-            let sent = nonce.get().to_string();
-            let signed = format!("GET#{url}#{}#{sent}#{EMPTY_MD5}", client.key);
-            let signature = hmac_sha256_hex(client.secret.as_bytes(), signed.as_bytes());
-            Ok(vec![
-                ("Accept", "application/json".to_owned()),
-                ("X-API-KEY", client.key.to_owned()),
-                ("X-API-SIGNATURE", signature),
-                ("X-API-NONCE", sent),
-            ])
-        });
-        *last.0 = nonce.get();
-        drop(last);
-        let response = response?;
-        let payload = std::str::from_utf8(&response.body)
-            .ok()
-            .and_then(exact_json);
-        if let Some(credits) = payload.as_ref().and_then(|p| whole(at(p, "credits"))) {
-            self.1.set(Some((credits, Instant::now())));
-        }
-        if ANSWERED.contains(&response.status) {
-            return Err(refused(response.status, &payload.unwrap_or(Py::Null)));
-        }
-        let payload = payload.ok_or_else(|| protocol("Bitcoin.de response was not JSON"))?;
-        if !matches!(payload, Py::Dict(_)) {
-            return Err(protocol("Bitcoin.de response was not a JSON object"));
-        }
-        match at(&payload, "errors") {
-            Py::Null => Ok(payload),
-            errors if *errors == Py::List(vec![]) => Ok(payload),
-            _ => Err(refused(response.status, &payload)),
-        }
+        client.page(
+            || {
+                self.wait_for(cost)?;
+                client.ordered(&url, ANSWERED, || {
+                    let mut last = Nonce::lock();
+                    let next = u64::try_from(now()?.as_millis()).map_err(|_| limit())?;
+                    *last.0 = next.max(last.0.checked_add(1).ok_or_else(limit)?);
+                    let sent = last.0.to_string();
+                    let signed = format!("GET#{url}#{}#{sent}#{EMPTY_MD5}", client.key);
+                    let signature = hmac_sha256_hex(client.secret.as_bytes(), signed.as_bytes());
+                    let request = HttpRequest::new("GET", &url)
+                        .and_then(|r| r.header("Accept", "application/json"))
+                        .and_then(|r| r.header("X-API-KEY", client.key))
+                        .and_then(|r| r.header("X-API-SIGNATURE", &signature))
+                        .and_then(|r| r.header("X-API-NONCE", &sent))
+                        .map_err(|e| e.app_error())?;
+                    Ok((request, last))
+                })
+            },
+            |response| {
+                let payload = std::str::from_utf8(&response.body)
+                    .ok()
+                    .and_then(exact_json);
+                if let Some(credits) = payload.as_ref().and_then(|p| whole(at(p, "credits"))) {
+                    self.1.set(Some((credits, Instant::now())));
+                }
+                if ANSWERED.contains(&response.status) {
+                    return Err(refused(response.status, &payload.unwrap_or(Py::Null)));
+                }
+                let payload =
+                    payload.ok_or_else(|| protocol("Bitcoin.de response was not JSON"))?;
+                if !matches!(payload, Py::Dict(_)) {
+                    return Err(protocol("Bitcoin.de response was not a JSON object"));
+                }
+                match at(&payload, "errors") {
+                    Py::Null => Ok(payload),
+                    errors if *errors == Py::List(vec![]) => Ok(payload),
+                    _ => Err(refused(response.status, &payload)),
+                }
+            },
+        )
     }
 
     /// Waits until the last reported credits, plus one per second since,
@@ -235,15 +239,13 @@ impl Api<'_, '_> {
         debug_assert!(!HOLDS_NONCE.get(), "a credit wait holds the nonce lock");
         #[cfg(test)]
         CREDIT_WAITS.with_borrow_mut(|waits| waits.push((wait, HOLDS_NONCE.get())));
-        // Tests check the recorded waits instead of sleeping through them.
-        #[cfg(not(test))]
-        std::thread::sleep(Duration::from_secs(wait));
-        Ok(())
+        self.0.wait(Duration::from_secs(wait), self.0.limited())
     }
 
     /// Every `field` row from page 1 until the page says it is the last.
     fn pages(&self, path: &str, query: &[(&str, &str)], field: &str) -> Result<Vec<Py>, AppError> {
         let mut rows = vec![];
+        let mut expected_last = None;
         for page in 1..=MAX_PAGES as i64 {
             let number = page.to_string();
             let payload = self.get(path, &[query, &[("page", &number)]].concat(), 3)?;
@@ -252,23 +254,34 @@ impl Api<'_, '_> {
                     "Bitcoin.de response has no {field} list"
                 )));
             };
-            rows.extend(data.iter().cloned());
-            if rows.len() > MAX_ROWS {
-                return Err(limit());
-            }
             let paging = at(&payload, "page");
             let (Some(current), Some(last)) =
                 (whole(at(paging, "current")), whole(at(paging, "last")))
             else {
                 return Err(protocol("Bitcoin.de page did not say which page it is"));
             };
-            // An empty collection may say it has no pages at all.
-            if current != page && !(data.is_empty() && last < page) {
+            // Only the first answer can establish an empty collection.
+            if page == 1 && data.is_empty() && last == 0 && matches!(current, 0 | 1) {
+                return Ok(rows);
+            }
+            if current != page {
                 return Err(protocol(
                     "Bitcoin.de returned a different page than requested",
                 ));
             }
-            if current >= last {
+            if *expected_last.get_or_insert(last) != last
+                || last < page
+                || (data.is_empty() && last > 1)
+            {
+                return Err(protocol(
+                    "Bitcoin.de returned inconsistent pages; sync again",
+                ));
+            }
+            rows.extend(data.iter().cloned());
+            if rows.len() > MAX_ROWS {
+                return Err(limit());
+            }
+            if page == last {
                 return Ok(rows);
             }
         }

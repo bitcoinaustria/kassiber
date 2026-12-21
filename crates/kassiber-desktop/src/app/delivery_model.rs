@@ -1,6 +1,7 @@
 //! Bounded model check of daemon-answer delivery: every answer reaches only
-//! the screen that still wants it, at most once, in the order its requests
-//! were sent. It drives the real `App`, not a copy of its rules, through every
+//! the screen that still wants it, at most once, in send order within a
+//! queue. A ticket for a different wallet can finish independently.
+//! It drives the real `App`, not a copy of its rules, through every
 //! sequence of up to `DEPTH` steps over `REQUESTS` requests, two tags and one
 //! book reset, and reports the shortest sequence that breaks the promise.
 //!
@@ -32,6 +33,7 @@ const KEPT_TAG: &str = "reports.diag.model";
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Send(&'static str),
+    Independent,
     Drop(usize),
     Answer(usize),
     Reset,
@@ -42,6 +44,7 @@ struct Run {
     tickets: Vec<Option<Ticket>>,
     ids: Vec<String>,
     tags: Vec<&'static str>,
+    independent: BTreeSet<usize>,
     answered: Vec<bool>,
     dropped_at: HashMap<usize, usize>,
     orphaned: BTreeSet<usize>,
@@ -55,6 +58,7 @@ impl Run {
             tickets: Vec::new(),
             ids: Vec::new(),
             tags: Vec::new(),
+            independent: BTreeSet::new(),
             answered: Vec::new(),
             dropped_at: HashMap::new(),
             orphaned: BTreeSet::new(),
@@ -64,9 +68,18 @@ impl Run {
 
     fn apply(&mut self, step: Step, at: usize) -> Result<(), String> {
         match step {
-            Step::Send(tag) => {
+            Step::Send(_) | Step::Independent => {
                 let kind = format!("model.{}", self.ids.len());
+                let tag = if let Step::Send(tag) = step {
+                    tag
+                } else {
+                    BOOK_TAG
+                };
                 let (id, ticket) = inject_ticket(&mut self.app, &kind, tag);
+                if matches!(step, Step::Independent) {
+                    self.independent.insert(self.ids.len());
+                    self.app.meta.get_mut(&id).unwrap().independent = true;
+                }
                 self.ids.push(id);
                 self.tickets.push(Some(ticket));
                 self.tags.push(tag);
@@ -113,16 +126,31 @@ impl Run {
             if self.orphaned.contains(&i) {
                 return Err(format!("request {i} was delivered after a book reset"));
             }
-            if let Some(&later) = self
-                .delivered
-                .iter()
-                .find(|&&d| self.tags[d] == self.tags[i] && d > i)
-            {
+            if let Some(&later) = self.delivered.iter().find(|&&d| {
+                self.tags[d] == self.tags[i]
+                    && d > i
+                    && !self.independent.contains(&i)
+                    && !self.independent.contains(&d)
+            }) {
                 return Err(format!(
                     "request {i} was delivered after the later request {later}"
                 ));
             }
             self.delivered.push(i);
+        }
+        for (i, &answered) in self.answered.iter().enumerate() {
+            if answered
+                && self.tickets[i].is_some()
+                && !self.orphaned.contains(&i)
+                && !self.delivered.contains(&i)
+                && (self.independent.contains(&i)
+                    || (0..i)
+                        .all(|j| self.tags[j] != self.tags[i] || self.independent.contains(&j)))
+            {
+                return Err(format!(
+                    "request {i} was parked behind an independent ticket"
+                ));
+            }
         }
         if self.answered.iter().all(|a| *a) {
             let wanted: Vec<usize> = (0..self.ids.len())
@@ -138,11 +166,19 @@ impl Run {
 }
 
 fn enabled(prefix: &[Step]) -> Vec<Step> {
-    let sent = prefix.iter().filter(|s| matches!(s, Step::Send(_))).count();
+    let sent = prefix
+        .iter()
+        .filter(|s| matches!(s, Step::Send(_) | Step::Independent))
+        .count();
     let done = |f: &dyn Fn(&Step) -> bool| prefix.iter().any(f);
     let mut steps = Vec::new();
-    if sent < REQUESTS {
+    // Keep the full three-request search for ordered tags. Add the
+    // independent/ordered and independent/independent pairs in both orders.
+    if sent < REQUESTS && (sent < 2 || !done(&|s| matches!(s, Step::Independent))) {
         steps.extend([BOOK_TAG, KEPT_TAG].map(Step::Send));
+    }
+    if sent < 2 {
+        steps.push(Step::Independent);
     }
     for i in 0..sent {
         if !done(&|s| matches!(s, Step::Drop(d) if *d == i)) {

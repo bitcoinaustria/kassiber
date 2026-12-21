@@ -328,6 +328,19 @@ fn a_failure_after_a_write_leaves_nothing_behind() {
     let checked = checked(&desk, &file);
     let token = jwt(r#"{"id":"0wner-ro"}"#);
     let before = wallets(&desk);
+    desk.change(
+        r#"INSERT OR REPLACE INTO settings VALUES('bootstrap_backend_tombstones','["coinos"]')"#,
+    );
+    let hidden = |desk: &Desk| {
+        desk.connection()
+            .query_row(
+                "SELECT count(*) FROM settings, json_each(settings.value) AS names
+         WHERE settings.key='bootstrap_backend_tombstones' AND names.value='coinos'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
     for after in ["coinosv3", "savings"] {
         desk.env
             .insert("KASSIBER_RUST_TEST_COINOS_FAIL_AFTER".into(), after.into());
@@ -342,6 +355,11 @@ fn a_failure_after_a_write_leaves_nothing_behind() {
         );
         assert_eq!(wallets(&desk), before, "{after}");
         assert_eq!(backends(&desk), 0, "{after}");
+        assert_eq!(
+            hidden(&desk),
+            1,
+            "failed setup unhid an old backend after {after}"
+        );
     }
     desk.env.remove("KASSIBER_RUST_TEST_COINOS_FAIL_AFTER");
     let created = desk.ask(
@@ -350,4 +368,5 @@ fn a_failure_after_a_write_leaves_nothing_behind() {
     );
     assert_eq!(list(data(&created), "wallets").len(), 3);
     assert_eq!(backends(&desk), 1);
+    assert_eq!(hidden(&desk), 0);
 }

@@ -175,39 +175,44 @@ const EXCHANGE_RECORDED_COUNTERPART: &str = "exchange-recorded-counterpart-v1";
 /// transaction), never a CoinTracking or Blockpit row. Since 2026-12-01 custody links such a record as the platform row's
 /// counterpart (`exchange_recorded_counterpart`) where earlier builds
 /// booked a disposal and a new acquisition. The selection is wider than the
-/// matcher (txids, amounts and times are not compared).
+/// matcher (the actual txids and times are not compared).
+///
+/// A correlated scan of the other wallets for every row is quadratic even
+/// on a book with just one imported wallet. Count candidates of matching
+/// principal once per partition. Subtract the same direction and the same
+/// wallet, adding their intersection back since we subtracted it twice.
+/// Keep all rows until after the windows, including non-platform receipts.
 const EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: &str = concat!(
-    "(EXISTS (SELECT 1 FROM transactions t \
-    JOIN wallets w ON w.id = t.wallet_id \
-    WHERE t.profile_id = ?1 \
-      AND t.excluded = 0 \
-      AND lower(trim(coalesce(w.kind, ''))) IN ",
+    "EXISTS (WITH active AS (\
+       SELECT t.wallet_id, lower(trim(coalesce(t.direction, ''))) AS direction, \
+              CASE WHEN lower(trim(coalesce(t.direction, ''))) = 'outbound' \
+                  AND coalesce(t.amount_includes_fee, 0) != 0 \
+                THEN t.amount - coalesce(t.fee, 0) ELSE t.amount END AS principal, \
+              lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
-    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
-      AND lower(trim(coalesce(t.kind, ''))) IN ",
+    " AND lower(trim(coalesce(t.kind, ''))) IN ",
     movement_kinds!(),
-    " AND EXISTS (SELECT 1 FROM transactions o \
-      JOIN wallets ow ON ow.id = o.wallet_id \
-      WHERE o.profile_id = ?1 \
-        AND o.wallet_id != t.wallet_id \
-        AND o.excluded = 0 \
-        AND upper(trim(coalesce(o.asset, ''))) = 'BTC' \
-        AND lower(trim(coalesce(ow.kind, ''))) NOT IN ('cointracking', 'blockpit') \
-        AND lower(trim(coalesce(o.direction, ''))) != lower(trim(coalesce(t.direction, ''))) \
-        AND (CASE WHEN lower(trim(coalesce(o.direction, ''))) = 'outbound' \
-              AND coalesce(o.amount_includes_fee, 0) != 0 \
-              THEN o.amount - coalesce(o.fee, 0) ELSE o.amount END) \
-          = (CASE WHEN lower(trim(coalesce(t.direction, ''))) = 'outbound' \
-              AND coalesce(t.amount_includes_fee, 0) != 0 \
-              THEN t.amount - coalesce(t.fee, 0) ELSE t.amount END) \
-        AND (lower(trim(coalesce(ow.kind, ''))) IN ",
+    " AS movement, \
+       CASE WHEN lower(trim(coalesce(w.kind, ''))) NOT IN ('cointracking', 'blockpit') \
+         AND (lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
-    " OR lower(trim(coalesce(o.external_id_kind, ''))) = 'txid' \
-          OR instr(lower(coalesce(o.raw_json, '')), 'tx') > 0 \
-          OR instr(lower(coalesce(o.raw_json, '')), 'transaction') > 0 \
-          OR instr(lower(coalesce(o.raw_json, '')), 'hash') > 0) \
-        AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance c \
-          WHERE c.transaction_id = o.id))))"
+    " OR lower(trim(coalesce(t.external_id_kind, ''))) = 'txid' \
+           OR instr(lower(coalesce(t.raw_json, '')), 'tx') > 0 \
+           OR instr(lower(coalesce(t.raw_json, '')), 'transaction') > 0 \
+           OR instr(lower(coalesce(t.raw_json, '')), 'hash') > 0) \
+         AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance c \
+           WHERE c.transaction_id = t.id) THEN 1 ELSE 0 END AS candidate \
+       FROM transactions t JOIN wallets w ON w.id = t.wallet_id \
+       WHERE t.profile_id = ?1 AND t.excluded = 0 \
+         AND upper(trim(coalesce(t.asset, ''))) = 'BTC'\
+     ), paired AS (\
+       SELECT movement, \
+           sum(candidate) OVER (PARTITION BY principal) \
+         - sum(candidate) OVER (PARTITION BY principal, direction) \
+         - sum(candidate) OVER (PARTITION BY principal, wallet_id) \
+         + sum(candidate) OVER (PARTITION BY principal, direction, wallet_id) AS others \
+       FROM active WHERE principal IS NOT NULL\
+     ) SELECT 1 FROM paired WHERE movement AND others > 0)"
 );
 const EXCHANGE_LIGHTNING_HASH: &str = "exchange-lightning-hash-v1";
 /// Since 2026-12-05 the Bark sync's on-chain rows link under the exchange
@@ -2534,10 +2539,48 @@ mod tests {
         assert!(!mark_bark_custody_parity_current(&book.connection, "affected").unwrap());
     }
 
-    /// `exchange-link-hardening-v1` invalidates, once, every processed book
-    /// holding an active platform BTC row (any kind, with or without a txid)
-    /// beside another wallet's observed BTC row, also when the book already
-    /// carries the `exchange-amount-time-v1` audit an earlier build wrote.
+    #[test]
+    fn checking_an_import_for_recorded_counterparts_does_not_scan_each_pair() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        seed(conn);
+        // A single wallet cannot have a recorded counterpart. Repeated
+        // equal amounts and distinct amounts both occur in long exports.
+        conn.execute_batch(
+            "UPDATE wallets SET kind='kraken' WHERE id='wal';
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at)
+             VALUES('other','ws','at','Other','ledgerlive','fixed');",
+        )
+        .unwrap();
+        let steps = |first: usize, last: usize| {
+            conn.execute_batch(&format!(
+                "WITH RECURSIVE seq(i) AS (SELECT {first} UNION ALL SELECT i+1 FROM seq WHERE i<{last})
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,kind,created_at)
+                 SELECT 'x'||i,'ws','at','wal','x'||i,'fixed',
+                 CASE WHEN i%2=0 THEN 'inbound' ELSE 'outbound' END,'BTC',
+                 CASE WHEN i%3=0 THEN i ELSE 10 END,'deposit','fixed' FROM seq;"
+            ))
+            .unwrap();
+            let probe = |sql: String| {
+                let mut statement = conn.prepare(&sql).unwrap();
+                assert!(!statement
+                    .query_row(["at"], |r| r.get::<_, bool>(0))
+                    .unwrap());
+                statement.get_status(rusqlite::StatementStatus::VmStep)
+            };
+            let at_open = EXCHANGE_RECORDED_COUNTERPART_ROW_SQL.replace("?1", "profiles.id");
+            [
+                probe(format!("SELECT {EXCHANGE_RECORDED_COUNTERPART_ROW_SQL}")),
+                probe(format!("SELECT {at_open} FROM profiles WHERE id=?1")),
+            ]
+        };
+        let small = steps(1, 200);
+        let large = steps(201, 800);
+        for (before, after) in small.into_iter().zip(large) {
+            assert!(after < before * 8, "200 rows: {before}, 800 rows: {after}");
+        }
+    }
+
     /// `exchange-recorded-counterpart-v1` selects a processed book whose
     /// platform movement row sits beside another wallet's BTC row no backend
     /// observed: a file import, or a second platform account.
@@ -2637,6 +2680,10 @@ mod tests {
         assert!(!mark_exchange_recorded_counterpart_current(&book.connection, "file").unwrap());
     }
 
+    /// `exchange-link-hardening-v1` invalidates, once, every processed book
+    /// holding an active platform BTC row (any kind, with or without a txid)
+    /// beside another wallet's observed BTC row, also when the book already
+    /// carries the `exchange-amount-time-v1` audit an earlier build wrote.
     #[test]
     fn exchange_link_hardening_invalidates_books_the_amount_time_audit_covered() {
         let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;

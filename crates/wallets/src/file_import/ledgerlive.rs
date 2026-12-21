@@ -11,6 +11,97 @@ const REQUIRED: &[&str] = &[
     "Operation Hash",
 ];
 
+/// Ledger aggregates each operation per account. Keep the public chain
+/// reference intact and disambiguate equal legs only inside this wallet.
+pub(super) type Leg = (String, String, String, i64, i64);
+
+pub(super) fn leg(fields: &Fields) -> Leg {
+    (
+        string(fields, "external_id"),
+        string(fields, "direction"),
+        string(fields, "asset"),
+        integer_or_zero(fields.get("amount")),
+        integer_or_zero(fields.get("fee")),
+    )
+}
+
+pub(super) fn align_accounts(
+    conn: &Connection,
+    wallet: &str,
+    records: &[Record],
+    matched: &mut [Option<Option<String>>],
+    positions: &mut BTreeMap<usize, String>,
+) -> Result<(), AppError> {
+    let mut groups = BTreeMap::<Leg, BTreeMap<String, Vec<usize>>>::new();
+    for (i, r) in records.iter().enumerate() {
+        if !repeat::precise(r)
+            || synthetic_csv_identity(
+                &string(&r.fields, "external_id"),
+                &string(&r.fields, "raw_json"),
+            )
+            .is_some()
+        {
+            continue;
+        }
+        groups
+            .entry(leg(&r.fields))
+            .or_default()
+            .entry(repeat::account(Format::LedgerLive, &r.fields))
+            .or_default()
+            .push(i);
+    }
+    for (key, accounts) in groups {
+        // The preliminary lookup already found any stored leg with these
+        // economics. Avoid a second read for new operations.
+        let mut prior = BTreeMap::new();
+        if accounts.values().flatten().any(|&i| matched[i].is_some()) {
+            for row in query_fields(conn,
+                "SELECT id, fingerprint, raw_json FROM transactions WHERE wallet_id=? AND external_id=? AND direction=? AND asset=? AND amount=? AND fee=?",
+                params![wallet, key.0, key.1, key.2, key.3, key.4])? {
+                let name = repeat::account(Format::LedgerLive, &row);
+                if prior.insert(name, (string(&row,"id"), string(&row,"fingerprint"))).is_some() {
+                    return Err(repeat::conflicting_export());
+                }
+            }
+        }
+        if accounts.len() == 1 && prior.len() <= 1 {
+            // A lone debit still supports a renamed account. A credit to a
+            // different named account needs both receipts to rule out a rename.
+            if key.1 == "inbound"
+                && !prior.is_empty()
+                && !prior.contains_key("")
+                && !accounts.contains_key("")
+                && !accounts.keys().any(|name| prior.contains_key(name))
+            {
+                return Err(repeat::conflicting_export());
+            }
+            if prior.is_empty() || !accounts.keys().any(|name| prior.contains_key(name)) {
+                continue;
+            }
+        } else if accounts.contains_key("")
+            || prior.contains_key("")
+            || (!prior.is_empty() && !accounts.keys().any(|name| prior.contains_key(name)))
+        {
+            return Err(repeat::conflicting_export());
+        }
+        for (name, indices) in accounts {
+            let existing = prior.get(&name);
+            let fp = existing.map(|(_, fp)| fp.clone()).unwrap_or_else(|| {
+                let identity = json!(["ledger-account-v1", wallet, key, name]);
+                Sha256::digest(identity.to_string().as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect()
+            });
+            for i in indices {
+                matched[i] = existing.map(|(id, _)| Some(id.clone()));
+                positions.insert(i, fp.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The rows a wallet import keeps. Without a `scope` (no target wallet),
 /// the reference's reading: BTC/LBTC rows only, others left out uncounted.
 /// With one, another crypto asset's row is kept in the `crypto` scope as a

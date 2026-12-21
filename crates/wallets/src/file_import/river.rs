@@ -13,15 +13,20 @@ const REQUIRED: &[&str] = &[
 // Rust's lowercase covers ordinary case mappings; Python casefold also folds
 // long-s and the Latin presentation ligatures into ASCII sequences.
 pub(super) fn column(key: &str) -> String {
-    kassiber_pytext::lower(key)
-        .replace('ſ', "s")
-        .replace('ß', "ss")
-        .replace('ﬀ', "ff")
-        .replace('ﬁ', "fi")
-        .replace('ﬂ', "fl")
-        .replace('ﬃ', "ffi")
-        .replace('ﬄ', "ffl")
-        .replace(['ﬅ', 'ﬆ'], "st")
+    let folded = if key.is_ascii() {
+        key.to_ascii_lowercase()
+    } else {
+        kassiber_pytext::lower(key)
+            .replace('ſ', "s")
+            .replace('ß', "ss")
+            .replace('ﬀ', "ff")
+            .replace('ﬁ', "fi")
+            .replace('ﬂ', "fl")
+            .replace('ﬃ', "ffi")
+            .replace('ﬄ', "ffl")
+            .replace(['ﬅ', 'ﬆ'], "st")
+    };
+    folded
         .split(|c: char| kassiber_pytext::is_space(u32::from(c)))
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -204,10 +209,11 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
     }
     let get = |names: &[&str]| -> Option<String> {
         names.iter().find_map(|name| {
+            let name = column(name);
             entries
                 .iter()
                 .rev()
-                .find(|(k, _)| column(k) == column(name))
+                .find(|(k, _)| column(k) == name)
                 .and_then(|(_, v)| v.as_str())
                 .filter(|v| !v.is_empty())
                 .map(str::to_owned)

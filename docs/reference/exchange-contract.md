@@ -46,6 +46,18 @@ read, whether the event is mapped:
 So a row type Kassiber does not map in another coin never stops a Bitcoin
 wallet's import, and turning the scope on never changes a Bitcoin row.
 
+For a new multi-asset API connection, the desktop preview first maps the
+history in `crypto` scope. On a validation error, `Mapper::map_history`
+can retry that same history locally with a fresh `bitcoin` mapper.
+The preview writes nothing. A sync or file import always uses the
+wallet's chosen scope and propagates any mapping failure.
+
+Bitvavo, Coinbase and Bitpanda can identify earlier bookings that no
+longer represent a balance change. A sync checks those IDs in the same
+write transaction as the import, including both wallets if it redirects.
+Active amounts or fees stop the import with the local transaction IDs
+for review. Only the owner can exclude those rows.
+
 A trade is filtered by the assets it trades, never by a fee row in a third
 asset. Where a parser books such a fee as its own `Fee` row (Kraken, the
 Binance Transaction History CSV), another asset's trade that pays its fee in

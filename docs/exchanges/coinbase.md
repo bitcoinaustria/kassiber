@@ -12,6 +12,31 @@
 Coinbase is a custodial exchange/wallet. Kassiber imports account rows into a
 Coinbase provider wallet and keeps self-custody sync separate.
 
+## API key
+
+Create a [Secret API Key](https://portal.cdp.coinbase.com/api-keys/secret)
+for the required portfolios with **View** only and **ECDSA (ES256)**.
+Leave Trade and Transfer off. The
+[Coinbase App API](https://docs.cdp.coinbase.com/coinbase-app/authentication-authorization/api-key-authentication)
+requires ECDSA here. Ed25519 keys and retired Coinbase HMAC keys will fail.
+Paste the full name `organizations/<org>/apiKeys/<id>` and the private PEM
+including its BEGIN and END lines. The key can be SEC1 or PKCS#8. The
+desktop accepts normal line breaks, escaped `\n` or a flattened paste.
+
+For the CLI, supply the key name and PEM through separate inputs.
+The following shell example uses two files readable only by the owner.
+
+```bash
+kassiber backends create coinbase-main --kind coinbase --url https://api.coinbase.com \
+  --token-fd 3 --auth-header-stdin 3<coinbase-key-name.txt <coinbase-private.pem
+kassiber wallets sync-coinbase --backend coinbase-main
+```
+
+The client signs a fresh bearer JWT for each read and retry, valid for
+120 seconds and bound to the GET method, authority and path. The private
+key stays local. Only a separately configured compatible service outside
+Coinbase can still use the old HMAC pair.
+
 ## Accounts and asset scope
 
 `GET /v2/accounts` names each account's currency and Coinbase's own type for
@@ -25,14 +50,28 @@ accounts never are, and an excluded account is counted once in
 ([exchange contract](../reference/exchange-contract.md)):
 
 - **`bitcoin` scope (default):** BTC rows are imported, and every other
-  crypto asset's rows are counted in `assets.skipped`. An account listed
-  without a currency is skipped.
-- **`crypto` scope:** every crypto asset's rows are imported. An account
-  listed without a currency is refused.
+  crypto asset's rows are counted in `assets.skipped`.
+- **`crypto` scope** imports every supported crypto asset.
 
-An account in another crypto asset without an id is refused in either scope.
+An account without a currency or a crypto account without an ID refuses
+either scope. A continuation must stay on the same origin and collection.
+Malformed and repeated transaction IDs stop the read. The list includes
+only accounts available to the key. Kassiber leaves `fetch_all` off.
 
 ## Implemented rows
+
+Only completed buys, sells, converts, Advanced Trade fills and rewards
+are booked. Pending, cancelled, expired, failed and waiting entries
+contribute no fees or amounts and count in `skipped.unsettled_orders`.
+An unknown status or an omitted status field on these rows stops the
+import. If the two crypto sides of a conversion disagree on settlement,
+wait for both legs before syncing again. Earlier imports are never
+silently rewritten. If Coinbase now reports an order or reward as
+`canceled`, `expired` or `failed` and an earlier import still counts
+its amount or fee, the sync stops and lists the local transaction IDs
+across the book's matching Coinbase wallets. This includes a separately
+booked fee even if the latest response omits the original trade details.
+Review and exclude the cancelled bookings before syncing again.
 
 - `buy`, `sell`, `trade` and `advanced_trade_fill` against fiat: exact
   `exchange_execution` pricing from Coinbase's fiat `native_amount`; a buy's
@@ -147,10 +186,6 @@ wait. What clears it:
 
 ## Known gaps
 
-- **Authentication.** Kassiber signs with Coinbase's legacy HMAC API keys.
-  Coinbase expired those in February 2025 and accepts only CDP API keys,
-  which sign a short-lived ES256 or Ed25519 JWT per request. Until Kassiber
-  supports CDP keys, a sync against Coinbase's API fails authentication.
 - **Books synced before 2026-12-01.** Earlier builds booked every
   movement whatever its status, stored a send's whole debit with no fee,
   and keyed a movement naming `network.hash` by that hash. Custody reads
@@ -166,8 +201,10 @@ wait. What clears it:
   alone lets the next sync store the movement under `coinbase:<id>`. A
   stored movement Coinbase never completed stays held until excluded; one
   it completed since is refreshed by the re-sync (above).
-- Only deposits and withdrawals are checked for their status; a buy, sell
-  or convert is booked whatever its status.
+- Earlier builds could have booked an incomplete buy, sell or conversion.
+  The check for cancelled rows needs the provider to return their IDs.
+  Review older pending orders or entries no longer in the history against
+  the account statement.
 - A wallet synced before the `bitcoin` scope refused converts may hold a
   convert's BTC leg as a `sell`. Turning on the `crypto` scope pairs that
   stored row with the new swap leg; the stored row keeps its kind.

@@ -7,6 +7,7 @@ mod coinos;
 mod connections;
 mod demo;
 mod exchange;
+mod exchange_read;
 mod journals;
 mod lightning;
 mod onboarding;
@@ -847,6 +848,7 @@ impl BookStore for RealStore {
             backend_kinds,
             report_read_attempts: Default::default(),
             exchange_syncs: Default::default(),
+            connection_reads: Default::default(),
             opened: OPENED_BOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }))
     }
@@ -1095,6 +1097,7 @@ struct RealBook {
     /// desktop sync besides the counts stored on the wallet, by wallet id.
     /// Never stored.
     exchange_syncs: std::collections::HashMap<String, Value>,
+    connection_reads: std::collections::HashMap<std::thread::ThreadId, exchange_read::Active>,
 }
 
 struct NativeJournalReply<'a> {
@@ -1535,6 +1538,20 @@ impl RealBook {
             })
         })())
     }
+    fn execute_wallet(&self, operation: kassiber_wallets::Operation) -> Result<Value, AppError> {
+        #[cfg(feature = "test-harness")]
+        if let (Ok(id), Ok(created_at)) = (
+            std::env::var("KASSIBER_RUST_TEST_WALLET_ID"),
+            std::env::var("KASSIBER_RUST_TEST_WALLET_TIME"),
+        ) {
+            return kassiber_wallets::execute_with_creation_identity(
+                self.conn()?,
+                operation,
+                Some(&kassiber_wallets::CreationIdentity { id, created_at }),
+            );
+        }
+        kassiber_wallets::execute(self.conn()?, operation)
+    }
     fn conn(&self) -> Result<&Connection, AppError> {
         self.book
             .as_ref()
@@ -1826,6 +1843,36 @@ impl Book for RealBook {
     fn current_default_backend(&self) -> Option<String> {
         Some(self.backends.default_backend.clone())
     }
+    fn connection_request(
+        &mut self,
+        kind: &str,
+        args: &Value,
+        expected: Option<&BookContext>,
+    ) -> Result<ConnectionReply, AppError> {
+        let step = if exchange::COMMANDS.contains(&kind) {
+            self.exchange_request(kind, args, expected)?
+        } else if coinos::COMMANDS.contains(&kind) {
+            self.coinos_request(kind, args, expected)?
+        } else {
+            return self.service(kind, args).map(ConnectionReply::Ready);
+        };
+        step.start(self)
+    }
+
+    fn interrupt_connection(&mut self, id: std::thread::ThreadId, reason: AppError) {
+        if let Some(read) = self.connection_reads.get_mut(&id) {
+            read.interrupt(reason);
+        }
+    }
+
+    fn finish_connection(
+        &mut self,
+        id: std::thread::ThreadId,
+        mode: FinishRead,
+    ) -> Option<Result<Value, AppError>> {
+        self.end_read(id, mode)
+    }
+
     fn service(&mut self, operation: &str, args: &Value) -> Result<Value, AppError> {
         let variant = match operation {
             "profiles.settings" | "ui.profiles.settings" => Some("compare"),
@@ -1854,10 +1901,10 @@ impl Book for RealBook {
             return self.connection_service(operation, args);
         }
         if exchange::COMMANDS.contains(&operation) {
-            return self.exchange_service(operation, args);
+            return self.exchange_request(operation, args, None)?.run(self);
         }
         if coinos::COMMANDS.contains(&operation) {
-            return self.coinos_service(operation, args);
+            return self.coinos_request(operation, args, None)?.run(self);
         }
         if sources::COMMANDS.contains(&operation) {
             return self.sources_service(operation, args);
@@ -3331,7 +3378,7 @@ impl Book for RealBook {
         kind: &str,
         changed_rows: Option<kassiber_wallets::file_import::ChangedRows>,
     ) -> Result<Value, AppError> {
-        self.exchange_import(profile, wallet, backend, kind, changed_rows, None)
+        self.exchange_import(profile, wallet, backend, kind, changed_rows)
     }
     fn import_ledger_file(
         &mut self,
@@ -3547,18 +3594,7 @@ impl Book for RealBook {
         self.finish_import(payload, &profile_id)
     }
     fn wallets(&mut self, operation: kassiber_wallets::Operation) -> Result<Value, AppError> {
-        #[cfg(feature = "test-harness")]
-        if let (Ok(id), Ok(created_at)) = (
-            std::env::var("KASSIBER_RUST_TEST_WALLET_ID"),
-            std::env::var("KASSIBER_RUST_TEST_WALLET_TIME"),
-        ) {
-            return kassiber_wallets::execute_with_creation_identity(
-                self.conn()?,
-                operation,
-                Some(&kassiber_wallets::CreationIdentity { id, created_at }),
-            );
-        }
-        kassiber_wallets::execute(self.conn()?, operation)
+        self.execute_wallet(operation)
     }
     fn freshness_plan(
         &self,
@@ -4053,31 +4089,15 @@ mod selected_data_root_tests {
 }
 
 impl RealBook {
-    /// `wallets sync-<kind>`, and the desktop's sync after the asset question
-    /// (`preview_token`: only the history the user answered for imports).
-    /// Every sync, CLI or desktop, leaves its outcome on the wallet it ran
-    /// for (the importer names it, also when no `--wallet` did) so source
-    /// coverage and the desktop sync card survive a restart
-    /// (docs/reference/desktop.md#sources-live-sync-and-file-snapshots).
-    pub(crate) fn exchange_import(
-        &mut self,
+    /// Persist only the outcome's counts or error class. An unresolved
+    /// command can still name an existing wallet by label.
+    fn record_exchange_sync(
+        &self,
         profile: &str,
         wallet: &str,
-        backend: &str,
-        kind: &str,
-        changed_rows: Option<kassiber_wallets::file_import::ChangedRows>,
-        preview_token: Option<&str>,
-    ) -> Result<Value, AppError> {
-        let mut resolved = None;
-        let result = self.run_exchange_api(
-            profile,
-            wallet,
-            backend,
-            kind,
-            changed_rows,
-            preview_token,
-            &mut resolved,
-        );
+        resolved: Option<String>,
+        result: &Result<Value, AppError>,
+    ) -> Result<(), AppError> {
         // A run that failed before it had a wallet has nothing to record, nor
         // has one refused for the wallet's kind: that wallet belongs to
         // another provider and keeps its own last sync result.
@@ -4086,7 +4106,7 @@ impl RealBook {
             .as_ref()
             .is_err_and(|e| e.code == kassiber_wallets::file_import::WALLET_KIND_MISMATCH)
         {
-            return result;
+            return Ok(());
         }
         let target = match resolved {
             Some(id) => Some(id),
@@ -4097,7 +4117,7 @@ impl RealBook {
         };
         if let Some(target) = target {
             let at = kassiber_setup::Sources::now(&SetupSources, conn)?;
-            let outcome = match &result {
+            let outcome = match result {
                 Ok(payload) => {
                     let mut record = vec![("status", s("ok"))];
                     for key in ["imported", "updated", "fetched", "skipped"] {
@@ -4120,28 +4140,11 @@ impl RealBook {
             };
             kassiber_wallets::coverage::record_exchange_sync(conn, &target, &at, &outcome)?;
         }
-        result
+        Ok(())
     }
 
-    /// One exchange API sync under the user's explicit grant for this route.
-    #[allow(clippy::too_many_arguments)]
-    fn run_exchange_api(
-        &mut self,
-        profile: &str,
-        wallet: &str,
-        backend: &str,
-        kind: &str,
-        changed_rows: Option<kassiber_wallets::file_import::ChangedRows>,
-        preview_token: Option<&str>,
-        resolved: &mut Option<String>,
-    ) -> Result<Value, AppError> {
-        use kassiber_net::{Consent, Gate, Ledger};
-        use kassiber_wallets::file_import::{exchange_api, Identity};
-        // backends.resolve_backend(runtime_config, name) over the merged view.
-        let mut backends = self.backends.clone();
-        backends.merge(self.conn()?)?;
-        let config = backends.resolve_configured(self.conn()?, Some(backend))?;
-        let gate = Gate::new(live_offline_state, Ledger::process());
+    fn import_identity() -> Option<kassiber_wallets::file_import::Identity> {
+        use kassiber_wallets::file_import::Identity;
         #[cfg(feature = "test-harness")]
         let identity = std::env::var("KASSIBER_RUST_TEST_IMPORT_IDS")
             .ok()
@@ -4153,21 +4156,6 @@ impl RealBook {
             });
         #[cfg(not(feature = "test-harness"))]
         let identity: Option<Identity> = None;
-        // This command is the user's explicit request for exactly this
-        // backend's signed history; the grant covers only the reported route.
-        exchange_api::execute_recording(
-            self.conn()?,
-            profile,
-            wallet,
-            &config,
-            kind,
-            &gate,
-            crate::version::current(),
-            &mut |route| Some(Consent::explicit_trigger(route.request())),
-            identity.as_ref(),
-            changed_rows,
-            preview_token,
-            resolved,
-        )
+        identity
     }
 }

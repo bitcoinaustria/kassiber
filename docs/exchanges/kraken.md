@@ -14,6 +14,31 @@ provider wallet while self-custody wallet sync remains separate. The wallet's
 event that moves BTC/LBTC and counts every other asset it leaves out; `crypto`
 imports every crypto asset ([plan 24](../plan/24-crypto-assets.md)).
 
+## Reading the history
+
+A key needs **Query closed orders & trades** and **Query ledger entries**.
+Add **Query funds** for funding details. Use a separate key and paste the
+entire base64 secret. The connection test reads only the first page of
+each history. A longer preview may encounter a rate limit later.
+
+Kassiber pages [trades](https://docs.kraken.com/api/docs/rest-api/get-trade-history/)
+and [ledgers](https://docs.kraken.com/api/docs/rest-api/get-ledgers-info/)
+using `with_cursor=true` and `cursor.next`. A cursor page may omit the
+count or return zero or null. A positive total must agree across pages
+and match the number of records at the end of that history. Inconsistent
+counts stop the read with `protocol_error` before any rows are stored.
+The client accepts legacy offset
+counts if the first page has no continuation token. On full offset pages
+Kraken can report a placeholder count of 150,000 trades or 250,000 ledger
+entries, then one beyond the current row count past that threshold.
+A full page ending exactly at either threshold requires one more request
+to establish whether any rows remain.
+Changing actual totals, repeated IDs or cursors and incomplete continuation
+pages refuse the import. HTTP 200 responses
+with a [rate limit](../reference/rust-exchange-sync.md#retrying-a-page)
+retry the same page with a fresh nonce and signature. A preview can reuse
+those pages locally if only Bitcoin can be imported.
+
 ## Implemented rows
 
 - Private `Ledgers` deposit/withdrawal rows: wallet movement. A BTC row

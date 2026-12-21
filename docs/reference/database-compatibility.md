@@ -453,7 +453,13 @@ recorded counterpart: of the other direction and the same principal,
 another platform's row, or a row naming a txid (a
 typed txid, or a raw field mentioning a txid, hash or transaction), never a
 CoinTracking or Blockpit row. The selection does not compare txids or
-times, so some books merely rebuild to the same figures. The audit row, the cleared processing markers, the
+times, so some books merely rebuild to the same figures. Opening a book
+and finishing journal processing use the same test. It counts candidates
+by principal and subtracts rows with the same direction or wallet, counting
+their intersection only once. This avoids scanning all pairs in large
+imports and changes no stored fields or audit criteria.
+
+The audit row, the cleared processing markers, the
 processing-time audit (`mark_exchange_recorded_counterpart_current`), the
 refusal by older Rust builds and the unbumped semantics version behave as
 for `exchange-link-hardening-v1`
@@ -808,9 +814,12 @@ release.
 
 A `--changed-rows skip` answer ([re-importing a newer export](imports.md#re-importing-a-newer-export))
 is remembered in the wallet's `config_json` under `changed_rows_kept`:
-`{stored transaction id: [{"key": digest of the incoming row's id, date,
-direction, asset, amount and fee, "batch": the import run that recorded it},
-...]}`, at most 16 per stored row. Rolling that run back (`imports rollback`)
+`{stored transaction id: [{"key": digest, "batch": import run}, ...]}`,
+at most 16 per stored row. The versioned digest covers the incoming ID,
+date, direction, asset, amount, fee, fee convention, kind, payment hash,
+source account where available, fiat currency and exact rate and value.
+Equivalent decimal spellings agree. Older digests lack those extra fields,
+so the next occurrence needs one fresh decision. Rolling the run back (`imports rollback`)
 retires the answer, so the same difference asks again; `batch` is null when
 the run stored no row and so left nothing to roll back. It uses no new
 table, so no schema group, migration or semantics bump: the answer changes no

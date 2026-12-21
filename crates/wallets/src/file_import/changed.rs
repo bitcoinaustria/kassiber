@@ -6,7 +6,8 @@
 //! - **re-identified**: the same date, direction, asset, amount and fee as a
 //!   row an earlier run of the same file format stored in this wallet, under
 //!   another id. An optional id column that appeared or disappeared, or a
-//!   changed date format behind a synthetic id, re-identifies every row.
+//!   changed date format can do this when the original receipt is insufficient
+//!   to prove it is the same row (see `repeat`).
 //! - **corrected**: the id, direction and asset of a stored row, with another
 //!   amount or fee: the provider corrected the row, or it is a second row
 //!   under that id.
@@ -27,6 +28,7 @@
 //! reported in `corrections_ignored`, as is the amount and fee of a corrected
 //! row the user chose to skip.
 use super::*;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use std::collections::BTreeSet;
 
 /// The user's answer to rows that match no stored row but look like one.
@@ -36,6 +38,9 @@ pub enum ChangedRows {
     Skip,
     /// The rows are separate transactions; import them.
     Import,
+    /// Interactive answers name the unresolved differences the user saw.
+    ReviewedSkip([u8; 32]),
+    ReviewedImport([u8; 32]),
 }
 
 impl ChangedRows {
@@ -52,8 +57,44 @@ impl ChangedRows {
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Skip => "skip",
-            Self::Import => "import",
+            Self::Skip | Self::ReviewedSkip(_) => "skip",
+            Self::Import | Self::ReviewedImport(_) => "import",
+        }
+    }
+
+    /// The paired desktop sends both fields. Keep an unbound explicit
+    /// choice available to older JSONL clients and the CLI.
+    pub fn desktop(args: &Py) -> Result<Option<Self>, AppError> {
+        use kassiber_envelope::get;
+        let invalid = || AppError::new("validation", "Invalid answer to the import review");
+        let value = match get(args, "changed_rows") {
+            None | Some(Py::Null) => None,
+            Some(Py::Str(s)) => Some(Self::parse(s.as_str().ok_or_else(invalid)?)?),
+            _ => return Err(AppError::new("validation", "changed_rows must be a string")),
+        };
+        let Some(token) = get(args, "changed_rows_digest") else {
+            return Ok(value);
+        };
+        let Py::Str(text) = token else {
+            return Err(invalid());
+        };
+        let token = text
+            .as_str()
+            .filter(|s| s.len() == 43)
+            .and_then(|s| URL_SAFE_NO_PAD.decode(s).ok())
+            .and_then(|bytes| bytes.try_into().ok())
+            .ok_or_else(invalid)?;
+        match value {
+            Some(Self::Skip) => Ok(Some(Self::ReviewedSkip(token))),
+            Some(Self::Import) => Ok(Some(Self::ReviewedImport(token))),
+            _ => Err(invalid()),
+        }
+    }
+
+    fn token(self) -> Option<[u8; 32]> {
+        match self {
+            Self::ReviewedImport(token) | Self::ReviewedSkip(token) => Some(token),
+            Self::Skip | Self::Import => None,
         }
     }
 }
@@ -99,20 +140,36 @@ pub const KEPT: &str = "changed_rows_kept";
 /// Remembered answers per stored row; older ones are dropped first.
 const KEPT_PER_ROW: usize = 16;
 
-/// The incoming row's identity and values, as one digest.
-pub(super) fn incoming_key(r: &Record) -> String {
-    let value = json!([
+/// The incoming row's identity and values, shared by saved and interactive
+/// answers. A legacy digest cannot attest to the price or payment identity.
+fn incoming_key(r: &Record, format: Option<&str>) -> (String, String) {
+    let identity = json!([
         string(&r.fields, "external_id"),
         string(&r.fields, "occurred_at"),
         string(&r.fields, "direction"),
         string(&r.fields, "asset"),
         integer_or_zero(r.fields.get("amount")),
         integer_or_zero(r.fields.get("fee")),
+        format
+            .and_then(Format::from_source_format)
+            .map(|f| repeat::account(f, &r.fields))
+            .unwrap_or_default(),
     ]);
-    Sha256::digest(value.to_string().as_bytes())
+    let value = json!([
+        "incoming-v2",
+        identity,
+        string(&r.fields, "kind"),
+        string(&r.fields, "payment_hash"),
+        integer_or_zero(r.fields.get("amount_includes_fee")),
+        string(&r.fields, "fiat_currency"),
+        repeat::decimal(&string(&r.fields, "fiat_rate_exact")),
+        repeat::decimal(&string(&r.fields, "fiat_value_exact")),
+    ]);
+    let digest = Sha256::digest(value.to_string().as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
-        .collect()
+        .collect();
+    (identity.to_string(), digest)
 }
 
 fn wallet_config(conn: &Connection, wallet: &str) -> Result<Json, AppError> {
@@ -214,36 +271,11 @@ fn kept_key<'k>(entry: &'k Json, live: &BTreeSet<String>) -> Option<&'k str> {
 /// The refusal's hint, shared by the CLI and the desktop.
 pub const HINT: &str = "Nothing was imported. Run the import again with --changed-rows skip to keep what the book has and import only the other rows, or with --changed-rows import if they are separate transactions. To take the export's values instead, roll back the earlier import (kassiber imports list, then imports rollback) and import this file again.";
 /// [`HINT`] for an exchange API sync (`wallets sync-<kind>`).
-pub const SYNC_HINT: &str = "Nothing was imported. Run the sync again with --changed-rows skip to keep what the book has and import only the other rows, or with --changed-rows import if they are separate transactions. To take the exchange's values instead, roll back the earlier sync (kassiber imports list, then imports rollback) and sync again.";
-
-fn rows(
-    conn: &Connection,
-    sql: &str,
-    params: impl kassiber_store::rusqlite::Params,
-) -> Result<Vec<Fields>, AppError> {
-    let mut statement = conn.prepare(sql).map_err(database_error)?;
-    let columns = statement
-        .column_names()
-        .iter()
-        .map(|v| v.to_string())
-        .collect::<Vec<_>>();
-    let found = statement
-        .query_map(params, |row| {
-            columns
-                .iter()
-                .enumerate()
-                .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
-                .collect::<Result<Fields, _>>()
-        })
-        .map_err(database_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(database_error)?;
-    Ok(found)
-}
+pub const SYNC_HINT: &str = "Nothing was imported. Compare these amounts with the exchange. Run the sync again with --changed-rows skip to keep the stored rows. Use --changed-rows import only for separate transactions. An API sync has no file import to roll back.";
 
 /// Stored rows of this wallet under the row's id, direction and asset.
 fn same_id(conn: &Connection, wallet: &str, r: &Record) -> Result<Vec<Fields>, AppError> {
-    rows(
+    query_fields(
         conn,
         "SELECT * FROM transactions WHERE wallet_id=? AND external_id=? AND direction=? AND asset=? ORDER BY created_at, id",
         params![
@@ -263,12 +295,13 @@ fn same_economics(
     format: &str,
     r: &Record,
 ) -> Result<Vec<Fields>, AppError> {
-    rows(
+    query_fields(
         conn,
         "SELECT DISTINCT t.* FROM transactions t \
          JOIN import_batch_transactions bt ON bt.transaction_id=t.id \
          JOIN import_batches b ON b.id=bt.batch_id \
-         WHERE t.wallet_id=? AND b.source_format=? AND t.occurred_at=? AND t.direction=? \
+         WHERE t.wallet_id=?1 AND t.profile_id=(SELECT profile_id FROM wallets WHERE id=?1) \
+           AND b.source_format=? AND t.occurred_at=? AND t.direction=? \
            AND t.asset=? AND t.amount=? AND t.fee=? AND COALESCE(t.external_id,'')!=? \
          ORDER BY t.created_at, t.id",
         params![
@@ -294,6 +327,7 @@ pub(super) fn conflicts(
     records: &[Record],
     matched: &[Option<Option<String>>],
     screen: &Screen<'_>,
+    mut payment_corrections: BTreeMap<usize, Fields>,
 ) -> Result<BTreeMap<usize, Found>, AppError> {
     let mut claimed: BTreeSet<String> = matched.iter().flatten().flatten().cloned().collect();
     let kept = wallet_config(conn, wallet)?
@@ -314,20 +348,30 @@ pub(super) fn conflicts(
         if matched[index].is_some() {
             continue;
         }
-        let key = incoming_key(r);
+        let (key, digest) = incoming_key(r, screen.format);
         if let Some(first) = by_key.get(&key) {
+            // The first revision already claimed its stored row. A second,
+            // contradictory revision must not slip through as a new payment.
+            if first.key != digest {
+                return Err(repeat::conflicting_export());
+            }
             found.insert(index, first.clone());
             continue;
         }
         let mut record = |index: usize, conflict: Conflict| {
             let item = Found {
-                remembered: remembered(&conflict, &key),
+                remembered: remembered(&conflict, &digest),
                 conflict,
-                key: key.clone(),
+                key: digest.clone(),
             };
             by_key.insert(key.clone(), item.clone());
             found.insert(index, item);
         };
+        if let Some(row) = payment_corrections.remove(&index) {
+            claimed.insert(string(&row, "id"));
+            record(index, Conflict::Corrected(row));
+            continue;
+        }
         let mut free = |candidates: Vec<Fields>| {
             let row = candidates
                 .into_iter()
@@ -374,7 +418,14 @@ pub(super) fn ignored(stored: &Fields, r: &Record, changes: Option<&Fields>) -> 
     let incoming = &r.fields;
     let written = |key: &str| changes.is_some_and(|c| c.contains_key(key));
     let external = string(incoming, "external_id");
-    if changes.is_some() && (external.is_empty() || external != string(stored, "external_id")) {
+    if changes.is_some() && external.is_empty() && !truthy(incoming.get("payment_hash")) {
+        return if written("amount_includes_fee") {
+            vec![]
+        } else {
+            fee_flag_kept(stored, r).into_iter().collect()
+        };
+    }
+    if changes.is_some() && external != string(stored, "external_id") {
         return vec![];
     }
     let mut out = vec![];
@@ -419,8 +470,71 @@ pub(super) fn fee_flag_kept(stored: &Fields, r: &Record) -> Option<Py> {
         .then(|| entry(stored, "amount_includes_fee", "false".into(), "true".into()))
 }
 
+/// Bind a desktop answer to every unresolved difference, including those
+/// beyond the examples in the error. A retry may reorder provider pages.
+/// Count repeated rows and bind both the stored and incoming economics.
+fn review_token(wallet: &str, screen: &Screen<'_>, found: &BTreeMap<usize, Found>) -> [u8; 32] {
+    let mut entries = Vec::new();
+    for item in found.values().filter(|item| !item.remembered) {
+        let stored = item.conflict.stored();
+        let row = json!([
+            string(stored, "profile_id"),
+            string(stored, "wallet_id"),
+            string(stored, "id"),
+            string(stored, "external_id"),
+            string(stored, "occurred_at"),
+            integer_or_zero(stored.get("amount")),
+            integer_or_zero(stored.get("fee")),
+            integer_or_zero(stored.get("amount_includes_fee")),
+            matches!(item.conflict, Conflict::Corrected(_)),
+            item.key,
+        ]);
+        entries.push(Sha256::digest(row.to_string().as_bytes()));
+    }
+    entries.sort_unstable();
+    let mut digest = Sha256::new();
+    digest.update(json!(["changed-rows-v1", wallet, screen.format, screen.sync]).to_string());
+    for entry in entries {
+        digest.update(entry);
+    }
+    digest.finalize().into()
+}
+
+/// A saved skip does not appear in a later question. Only an explicit
+/// unbound import with no open question can override it.
+pub(super) fn review(
+    wallet: &str,
+    screen: &Screen<'_>,
+    records: &[Record],
+    found: &BTreeMap<usize, Found>,
+) -> Result<(), AppError> {
+    let expected = screen.changed_rows.and_then(ChangedRows::token);
+    if !found.values().any(|item| !item.remembered) {
+        if expected.is_some() {
+            return Err(AppError::new(
+                "validation",
+                "The rows awaiting review have changed. Start the import again.",
+            ));
+        }
+        return Ok(());
+    }
+    if screen.changed_rows.is_some() && expected.is_none() {
+        return Ok(());
+    }
+    let token = review_token(wallet, screen, found);
+    if expected != Some(token) {
+        return Err(refusal(records, found, screen.sync, token));
+    }
+    Ok(())
+}
+
 /// The refusal for rows the user has not decided on.
-pub(super) fn refusal(records: &[Record], found: &BTreeMap<usize, Found>, sync: bool) -> AppError {
+fn refusal(
+    records: &[Record],
+    found: &BTreeMap<usize, Found>,
+    sync: bool,
+    token: [u8; 32],
+) -> AppError {
     // Rows an earlier answer covers do not ask again.
     let found: BTreeMap<usize, Conflict> = found
         .iter()
@@ -462,11 +576,20 @@ pub(super) fn refusal(records: &[Record], found: &BTreeMap<usize, Found>, sync: 
                     "fee"
                 };
                 format!(
-                    "; first '{}': {} {} in the book, {} in the file",
-                    string(stored, "external_id"),
+                    "; first '{}': {} {} in the book, {} {}",
+                    if truthy(stored.get("external_id")) {
+                        string(stored, "external_id")
+                    } else {
+                        "payment".to_owned()
+                    },
                     field,
                     btc(stored.get(field)),
                     btc(r.fields.get(field)),
+                    if sync {
+                        "at the exchange"
+                    } else {
+                        "in the file"
+                    },
                 )
             })
             .unwrap_or_default();
@@ -494,6 +617,7 @@ pub(super) fn refusal(records: &[Record], found: &BTreeMap<usize, Found>, sync: 
                 ("external_id", s(string(&r.fields, "external_id"))),
                 ("transaction_id", s(string(stored, "id"))),
                 ("stored_external_id", s(string(stored, "external_id"))),
+                ("asset", s(string(&r.fields, "asset"))),
                 ("occurred_at", s(string(&r.fields, "occurred_at"))),
                 ("stored_amount", s(btc(stored.get("amount")))),
                 ("file_amount", s(btc(r.fields.get("amount")))),
@@ -508,6 +632,9 @@ pub(super) fn refusal(records: &[Record], found: &BTreeMap<usize, Found>, sync: 
             ("reidentified", Py::from(reidentified as i64)),
             ("corrected", Py::from(corrected as i64)),
             ("rows", Py::List(shown)),
+            // Use an opaque local digest. Hex digests resemble chain
+            // transaction IDs in the daemon's private error projection.
+            ("changed_rows_digest", s(URL_SAFE_NO_PAD.encode(token))),
         ]))
 }
 

@@ -1,5 +1,46 @@
 [
   {
+    "id": "IM-confirm-differences",
+    "file": "crates/wallets/src/file_import/changed.rs",
+    "find": "    if expected != Some(token) {",
+    "replace": "    if expected.is_none() {",
+    "expect_failing": [
+      "kassiber/desktop_sources:the_answer_to_a_file_conflict_covers_only_the_rows_in_that_question",
+      "kassiber/desktop_sources:the_answer_to_a_sync_conflict_cannot_accept_a_later_revision"
+    ],
+    "rule": "A confirmation covers the displayed differences even if another export or sync now reports the same number of differences."
+  },
+  {
+    "id": "IM-keep-earlier-answer",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "            let remembered = item.remembered && !override_kept;",
+    "replace": "            let remembered = item.remembered && !add_separate;",
+    "expect_failing": [
+      "kassiber/desktop_sources:the_answer_to_a_file_conflict_covers_only_the_rows_in_that_question"
+    ],
+    "rule": "An import as separate transactions keeps earlier decisions omitted from its question."
+  },
+  {
+    "id": "IM-exchange-progress",
+    "file": "crates/daemon/src/connections.rs",
+    "find": "progress: report.then_some(Progress {",
+    "replace": "progress: (report && false).then_some(Progress {",
+    "expect_failing": [
+      "kassiber/desktop_sources:an_opted_in_preview_reports_its_wait_and_can_stop_before_the_retry"
+    ],
+    "rule": "An opted-in preview reports the provider pause and can stop before the retry."
+  },
+  {
+    "id": "IM-exchange-file",
+    "file": "crates/daemon/src/onboarding.rs",
+    "find": "            daemon.connection_reads.is_empty(),",
+    "replace": "            true,",
+    "expect_failing": [
+      "kassiber/desktop_sources:a_csv_can_finish_during_an_exchange_sync"
+    ],
+    "rule": "A direct file import keeps an outstanding exchange read alive."
+  },
+  {
     "id": "ID-match-source-order",
     "file": "crates/wallets/src/identify.rs",
     "find": "            \"derived\" => 0,",
@@ -442,12 +483,12 @@
   {
     "id": "IM-session-end",
     "file": "crates/daemon/src/onboarding.rs",
-    "find": "            Some(with_request_id(success(kind, payload), request_id)),\n            true,",
+    "find": "            Some(with_request_id(success(kind, payload), request_id)),\n            daemon.connection_reads.is_empty(),",
     "replace": "            Some(with_request_id(success(kind, payload), request_id)),\n            false,",
     "expect_failing": [
       "kassiber/desktop_onboarding:onboarding_import_json_runs_the_journal_step"
     ],
-    "rule": "A committed desktop import ends the daemon session like Python."
+    "rule": "A committed file import with no pending exchange reads ends the desktop session."
   },
   {
     "id": "IM-wallet-required",

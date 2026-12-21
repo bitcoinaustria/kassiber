@@ -267,7 +267,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.wallets.document_import.import ui.wallets.import_samourai
     ui.connections.btcpay.create ui.connections.btcpay.attach ui.connections.btcpay.detach ui.connections.bullbitcoin_wallet.create
     ui.connections.btcpay.discover ui.connections.btcpay.test
-    ui.connections.exchange.test ui.connections.exchange.preview ui.connections.exchange.create ui.connections.exchange.sync
+    ui.connections.exchange.test ui.connections.exchange.preview ui.connections.exchange.cancel ui.connections.exchange.create ui.connections.exchange.sync
     ui.connections.coinos.test ui.connections.coinos.discover ui.connections.coinos.create
     ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update
     ui.wallets.sync ui.wallets.sync_checked

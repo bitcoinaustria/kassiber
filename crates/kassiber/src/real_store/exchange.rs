@@ -1,12 +1,13 @@
 //! Desktop exchange API connections (Rust only; docs/reference/exchange-desktop.md).
 //!
-//! `status` and `create` are local. `test` and `sync` are the only kinds that
-//! contact an exchange, each for one explicit user action under a consent
-//! minted for exactly that route. `create` stores the backend and wallet rows
+//! Status and saving a key are local. Testing, previewing and syncing
+//! (including the first sync with a preview token) each need explicit
+//! consent for exactly that route. `create` stores the backend and wallet rows
 //! `backends create` and `wallets sync-<kind>` store, and `sync` runs that
 //! very command, so the book holds the CLI's bytes. Every sync, CLI or desktop,
 //! leaves its outcome on the wallet (`config_json.exchange_sync`), which
 //! `status` reads, so it survives a restart.
+use super::exchange_read::{Grant, Source, Step};
 use super::*;
 use kassiber_envelope::get;
 use kassiber_wallets::file_import::assets::Scope;
@@ -36,7 +37,7 @@ fn allowed(operation: &str) -> &'static [&'static str] {
             "asset_scope",
             "preview_token",
         ],
-        _ => &["wallet", "changed_rows"],
+        _ => &["wallet", "changed_rows", "changed_rows_digest"],
     }
 }
 
@@ -144,26 +145,99 @@ fn url(kind: &str, args: &Value) -> Result<String, AppError> {
     Ok(text(args, "url")?.unwrap_or_else(|| desktop::default_api_url(kind).to_owned()))
 }
 
-impl RealBook {
-    fn exchange_profile(&self) -> Result<String, AppError> {
-        let (_, profile) = kassiber_setup::references::scope(self.conn()?, &dict::<&str>([]))?;
-        Ok(kassiber_envelope::py_str(
-            get(&profile, "id").unwrap_or(&Value::Null),
-        ))
+/// An initial sync must release the writer while reading the exchange. If
+/// another connection committed in that interval, leave the saved connection
+/// in place and surface the failed sync instead of undoing somebody's edits.
+struct BeforePreviewSave {
+    version: i64,
+    tombstones: Option<String>,
+}
+
+impl BeforePreviewSave {
+    fn version(conn: &Connection) -> Result<i64, AppError> {
+        conn.query_row("PRAGMA data_version", [], |row| row.get(0))
+            .map_err(|e| error(map_sqlite_error(e)))
     }
 
-    pub(super) fn exchange_service(
+    fn read(conn: &Connection) -> Result<Self, AppError> {
+        Ok(Self {
+            version: Self::version(conn)?,
+            tombstones: conn
+                .query_row(
+                    "SELECT value FROM settings WHERE key='bootstrap_backend_tombstones'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| error(map_sqlite_error(e)))?,
+        })
+    }
+
+    fn discard_if_unchanged(
+        self,
+        conn: &Connection,
+        wallet: &str,
+        backend: &str,
+    ) -> Result<bool, AppError> {
+        let lock = kassiber_store::WriteLock::begin(conn, "discard_stale_connection")
+            .map_err(|e| error(map_sqlite_error(e)))?;
+        if Self::version(conn)? != self.version {
+            return Ok(false);
+        }
+        let removed = conn
+            .execute(
+                "DELETE FROM wallets WHERE id=? AND json_extract(config_json,'$.backend')=?
+                AND NOT EXISTS(SELECT 1 FROM transactions WHERE wallet_id=wallets.id)",
+                [wallet, backend],
+            )
+            .map_err(|e| error(map_sqlite_error(e)))?;
+        if removed != 1
+            || conn
+                .execute("DELETE FROM backends WHERE name=?", [backend])
+                .map_err(|e| error(map_sqlite_error(e)))?
+                != 1
+        {
+            return Ok(false);
+        }
+        // Creating a backend also clears any prior deletion of that name.
+        if let Some(tombstones) = self.tombstones {
+            conn.execute(
+                "UPDATE settings SET value=? WHERE key='bootstrap_backend_tombstones'",
+                [tombstones],
+            )
+            .map_err(|e| error(map_sqlite_error(e)))?;
+        }
+        lock.commit().map_err(|e| error(map_sqlite_error(e)))?;
+        Ok(true)
+    }
+}
+
+/// CLI requests can name a different profile or create their target by label.
+/// The desktop uses an existing wallet in the active profile and can also bind
+/// a first sync to the history previewed by its setup dialog.
+enum Caller {
+    Cli,
+    Desktop { preview_token: Option<String> },
+}
+
+impl RealBook {
+    pub(super) fn exchange_profile(&self) -> Result<String, AppError> {
+        Ok(exchange_read::selected_scope(self.conn()?, None)?.1)
+    }
+
+    pub(super) fn exchange_request(
         &mut self,
         operation: &str,
         args: &Value,
-    ) -> Result<Value, AppError> {
+        expected: Option<&BookContext>,
+    ) -> Result<Step, AppError> {
         check_fields(operation, args)?;
         match operation {
-            "ui.connections.exchange.status" => self.exchange_status(args),
-            "ui.connections.exchange.test" => self.exchange_test(args),
-            "ui.connections.exchange.preview" => self.exchange_preview(args),
-            "ui.connections.exchange.create" => self.exchange_create_after_preview(args),
-            _ => self.exchange_sync(args),
+            "ui.connections.exchange.status" => self.exchange_status(args).map(Step::Ready),
+            "ui.connections.exchange.test" => self.exchange_check(args, false, expected),
+            "ui.connections.exchange.preview" => self.exchange_check(args, true, expected),
+            "ui.connections.exchange.create" => self.exchange_create(args, expected),
+            _ => self.exchange_sync(args, expected),
         }
     }
 
@@ -225,6 +299,11 @@ impl RealBook {
             if let Some(scope) = scope {
                 row.push(("asset_scope", s(scope.as_str())));
             }
+            // A create with a preview or a Coinos bundle can have saved
+            // this wallet before the desktop learns its id.
+            if self.reading_wallet(&target.id) {
+                row.push(("syncing", Value::Bool(true)));
+            }
             rows.push(dict(row));
         }
         Ok(dict([("connections", Value::List(rows))]))
@@ -232,9 +311,15 @@ impl RealBook {
 
     /// `ui.connections.exchange.test`: one explicit check of a saved backend
     /// or of a pasted key that is not stored.
-    fn exchange_test(&mut self, args: &Value) -> Result<Value, AppError> {
+    fn exchange_check(
+        &self,
+        args: &Value,
+        preview: bool,
+        expected: Option<&BookContext>,
+    ) -> Result<Step, AppError> {
         let conn = self.conn()?;
-        let backend = match text(args, "backend")? {
+        let saved = text(args, "backend")?;
+        let backend = match &saved {
             Some(name) => {
                 if ["exchange", "api_key", "api_secret", "url"]
                     .iter()
@@ -245,9 +330,7 @@ impl RealBook {
                         "Test either a saved exchange backend or a pasted key, not both",
                     ));
                 }
-                let mut config = self.backends.clone();
-                config.merge(conn)?;
-                config.resolve_configured(conn, Some(&name))?
+                self.exchange_backend(name)?
             }
             None => {
                 let kind = exchange(args)?;
@@ -264,68 +347,48 @@ impl RealBook {
                 backend
             }
         };
-        // This branch runs only for the user's explicit Test connection
-        // request, after scope and unlock checks; the grant ends with it.
-        let mut minted = None;
-        let result = desktop::probe(
+        let source = Source {
+            backend: saved.map(|name| (name, backend.clone())),
+            ..Source::setup(self, expected)?
+        };
+        let request = desktop::Read::new(
             conn,
-            &backend,
+            backend,
             &self.lightning_gate,
             crate::version::current(),
-            &mut |route| {
-                let consent = kassiber_net::Consent::explicit_trigger(route.request());
-                minted = Some(consent.clone());
-                Some(consent)
+        )?;
+        Ok(Step::read(
+            source,
+            Grant::default(),
+            move |grant| {
+                if preview {
+                    request.preview(&mut |route| grant.mint(route))
+                } else {
+                    request.probe(&mut |route| grant.mint(route))
+                }
             },
-        );
-        if let Some(consent) = minted {
-            consent.revoke();
-        }
-        result
+            |_, answer| answer,
+        ))
     }
 
-    /// `ui.connections.exchange.preview`: the history a pasted key reads,
-    /// counted by asset before the connection exists (one explicit request
-    /// of the Add connection dialog, under a consent for exactly this route).
-    fn exchange_preview(&mut self, args: &Value) -> Result<Value, AppError> {
-        let conn = self.conn()?;
-        let kind = exchange(args)?;
-        let credentials = credentials(&kind, args)?;
-        let mut backend = serde_json::json!({
-            "name": kind,
-            "kind": kind,
-            "url": url(&kind, args)?,
-            "token": credentials.key,
-        });
-        if let Some(secret) = credentials.secret {
-            backend["auth_header"] = serde_json::json!(secret);
-        }
-        let mut minted = None;
-        let result = desktop::preview(
-            conn,
-            &backend,
-            &self.lightning_gate,
-            crate::version::current(),
-            &mut |route| {
-                let consent = kassiber_net::Consent::explicit_trigger(route.request());
-                minted = Some(consent.clone());
-                Some(consent)
-            },
-        );
-        if let Some(consent) = minted {
-            consent.revoke();
-        }
-        result
-    }
-
-    /// `ui.connections.exchange.create`: the backend `backends create` stores
-    /// and the provider wallet `wallets sync-<kind>` creates. No network.
-    /// With `wallet`, the backend is attached to that existing wallet of the
-    /// same exchange instead (a CSV-imported one), which keeps its file source.
-    fn exchange_create(&mut self, args: &Value) -> Result<Value, AppError> {
+    /// Save a new wallet or attach its backend to a CSV wallet of the same exchange.
+    /// The caller reserves names before checking them and only publishes the
+    /// merged configuration once the entire setup (including a bundle) commits.
+    pub(super) fn exchange_create_in_lock(
+        &self,
+        lock: &kassiber_store::WriteLock<'_>,
+        profile: &str,
+        args: &Value,
+    ) -> Result<(Value, backends::Config), AppError> {
         let kind = exchange(args)?;
         let credentials = credentials(&kind, args)?;
         let url = url(&kind, args)?;
+        desktop::validate_key(
+            &kind,
+            &url,
+            &credentials.key,
+            credentials.secret.as_deref().unwrap_or_default(),
+        )?;
         let attach = text(args, "wallet")?;
         if attach.is_some() && text(args, "label")?.is_some() {
             return Err(AppError::new(
@@ -346,18 +409,13 @@ impl RealBook {
         }
         let label =
             text(args, "label")?.unwrap_or_else(|| desktop::provider_name(&kind).to_owned());
-        let profile = self.exchange_profile()?;
-        let conn = self
-            .book
-            .as_ref()
-            .ok_or_else(|| AppError::new("internal_error", "book is closed"))?
-            .connection();
+        let conn = lock.conn();
         // The sync imports into any wallet already carrying the label, so a
         // new connection must not share one.
         let taken: Option<(String, String, String, Option<String>)> = conn
             .query_row(
                 "SELECT id,lower(trim(kind)),label,config_json FROM wallets WHERE profile_id=? AND lower(label)=lower(?) LIMIT 1",
-                [profile.as_str(), label.as_str()],
+                [profile, label.as_str()],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()
@@ -366,6 +424,7 @@ impl RealBook {
             let mut details = vec![("wallet", s(label.as_str()))];
             // The same exchange's CSV wallet can take the key instead.
             if *existing_kind == kind && backend_of(config.as_deref()).is_none() {
+                desktop::check_api_source(conn, &kind, id)?;
                 details.push(("attachable_wallet_id", s(id.as_str())));
                 details.push(("attachable_wallet", s(existing_label.as_str())));
             }
@@ -378,7 +437,6 @@ impl RealBook {
             )
             .with_details(dict(details)));
         }
-        let before = self.backends.clone();
         let mut merged = self.backends.clone();
         merged.merge(conn)?;
         let names = merged.names();
@@ -395,9 +453,8 @@ impl RealBook {
         if let Some(secret) = &credentials.secret {
             fields.push(("auth_header", s(secret.as_str())));
         }
-        self.backends
-            .execute(conn, "backends.create", &dict(fields), &SetupSources)?;
-        self.backends.merge(conn)?;
+        kassiber_setup::backends::create_in_lock(lock, &dict(fields), &SetupSources)?;
+        merged.merge(conn)?;
         #[cfg(feature = "test-harness")]
         let identity = std::env::var("KASSIBER_RUST_TEST_WALLET_ID")
             .ok()
@@ -409,28 +466,20 @@ impl RealBook {
             });
         #[cfg(not(feature = "test-harness"))]
         let identity = None;
-        let created = match &attach {
-            Some(reference) => desktop::attach_backend(conn, &profile, reference, &kind, &name),
+        let wallet = match &attach {
+            Some(reference) => desktop::attach_backend(conn, profile, reference, &kind, &name),
             None => desktop::create_scoped_wallet(
                 conn,
-                &profile,
+                profile,
                 &label,
                 &kind,
                 &name,
                 scope,
                 identity.as_ref(),
             ),
-        };
-        let wallet = match created {
-            Ok(wallet) => wallet,
-            Err(error) => {
-                // Leave no key behind for a connection that does not exist.
-                let _ = conn.execute("DELETE FROM backends WHERE name=?", [&name]);
-                self.backends = before;
-                return Err(error);
-            }
-        };
-        Ok(dict([
+        }?;
+        let backend = merged.details(conn, &name)?;
+        let created = dict([
             ("exchange", s(kind.as_str())),
             ("attached", Value::Bool(attach.is_some())),
             (
@@ -441,24 +490,28 @@ impl RealBook {
                     ("kind", s(kind.as_str())),
                 ]),
             ),
-            ("backend", self.backends.details(conn, &name)?),
-        ]))
+            ("backend", backend),
+        ]);
+        Ok((created, merged))
     }
 
     /// `ui.connections.exchange.sync`: `wallets sync-<kind> --backend B
     /// --wallet W` for the wallet's own backend, on the user's explicit
     /// request. Its result, or its error, is stored as the wallet's last sync.
-    fn exchange_sync(&mut self, args: &Value) -> Result<Value, AppError> {
+    fn exchange_sync(
+        &mut self,
+        args: &Value,
+        expected: Option<&BookContext>,
+    ) -> Result<Step, AppError> {
         let reference = text(args, "wallet")?.ok_or_else(|| {
             AppError::new(
                 "validation",
                 "ui.connections.exchange.sync requires args.wallet",
             )
         })?;
-        let changed_rows = text(args, "changed_rows")?
-            .map(|value| kassiber_wallets::file_import::ChangedRows::parse(&value))
-            .transpose()?;
-        self.exchange_sync_wallet(&reference, changed_rows, None)
+        let changed_rows = kassiber_wallets::file_import::ChangedRows::desktop(args)?;
+        let (_, profile) = exchange_read::selected_scope(self.conn()?, expected)?;
+        self.exchange_sync_wallet(&profile, &reference, changed_rows, None)
     }
 
     /// `ui.connections.exchange.create` with `preview_token`: the new
@@ -466,18 +519,30 @@ impl RealBook {
     /// history that changed since leaves no connection behind
     /// (`import_preview_stale`), so the dialog asks again; another sync
     /// failure keeps the connection, as a separate Sync now would.
-    fn exchange_create_after_preview(&mut self, args: &Value) -> Result<Value, AppError> {
-        let Some(token) = text(args, "preview_token")? else {
-            return self.exchange_create(args);
-        };
-        if text(args, "wallet")?.is_some() {
+    fn exchange_create(
+        &mut self,
+        args: &Value,
+        expected: Option<&BookContext>,
+    ) -> Result<Step, AppError> {
+        let token = text(args, "preview_token")?;
+        if token.is_some() && text(args, "wallet")?.is_some() {
             return Err(AppError::new(
                 "validation",
                 "preview_token is for a new connection, not an attached wallet",
             ));
         }
-        let before = self.backends.clone();
-        let created = self.exchange_create(args)?;
+        let lock = kassiber_store::WriteLock::begin(self.conn()?, "exchange_create")
+            .map_err(|e| error(map_sqlite_error(e)))?;
+        let (_, profile) = exchange_read::save_scope(&lock, expected)?;
+        let preview = token
+            .map(|token| BeforePreviewSave::read(lock.conn()).map(|snapshot| (token, snapshot)))
+            .transpose()?;
+        let (created, merged) = self.exchange_create_in_lock(&lock, &profile, args)?;
+        lock.commit().map_err(|e| error(map_sqlite_error(e)))?;
+        let before = std::mem::replace(&mut self.backends, merged);
+        let Some((token, snapshot)) = preview else {
+            return Ok(Step::Ready(created));
+        };
         let field = |path: &[&str]| {
             path.iter()
                 .try_fold(&created, |v, k| get(v, k))
@@ -485,23 +550,25 @@ impl RealBook {
                 .unwrap_or_default()
         };
         let (wallet, backend) = (field(&["wallet", "id"]), field(&["backend", "name"]));
-        match self.exchange_sync_wallet(&wallet, None, Some(&token)) {
+        let sync = self.exchange_sync_wallet(&profile, &wallet, None, Some(token));
+        Step::after_save(self, sync, move |book, result, unchanged| match result {
             Ok(sync) => {
                 let mut created = created;
                 kassiber_envelope::set(&mut created, "sync", sync);
                 Ok(created)
             }
-            Err(error) if error.code == kassiber_wallets::file_import::PREVIEW_STALE => {
-                let conn = self.conn()?;
-                conn.execute("DELETE FROM wallets WHERE id=?", [&wallet])
-                    .map_err(|e| crate::real_store::error(map_sqlite_error(e)))?;
-                conn.execute("DELETE FROM backends WHERE name=?", [&backend])
-                    .map_err(|e| crate::real_store::error(map_sqlite_error(e)))?;
-                self.backends = before;
-                self.exchange_syncs.remove(&wallet);
-                Err(error)
-            }
-            Err(error) => {
+            Err(mut error) => {
+                if unchanged && error.code == kassiber_wallets::file_import::PREVIEW_STALE {
+                    match snapshot.discard_if_unchanged(book.conn()?, &wallet, &backend) {
+                        Ok(true) => {
+                            book.backends = before;
+                            book.exchange_syncs.remove(&wallet);
+                            return Err(error);
+                        }
+                        Ok(false) => {}
+                        Err(cleanup) => error = cleanup,
+                    }
+                }
                 let mut created = created;
                 kassiber_envelope::set(
                     &mut created,
@@ -512,19 +579,19 @@ impl RealBook {
                 );
                 Ok(created)
             }
-        }
+        })
     }
 
-    /// One exchange wallet's sync on the user's request; its result, or its
-    /// error, is this session's last sync.
-    fn exchange_sync_wallet(
+    /// One exchange wallet's sync on the user's request. Only the signed
+    /// history read leaves the book thread, never the publication.
+    pub(super) fn exchange_sync_wallet(
         &mut self,
+        profile: &str,
         reference: &str,
         changed_rows: Option<kassiber_wallets::file_import::ChangedRows>,
-        preview_token: Option<&str>,
-    ) -> Result<Value, AppError> {
-        let profile = self.exchange_profile()?;
-        let target = desktop::sync_target(self.conn()?, &profile, reference)?;
+        preview_token: Option<String>,
+    ) -> Result<Step, AppError> {
+        let target = desktop::sync_target(self.conn()?, profile, reference)?;
         let Some(backend) = target.backend.clone() else {
             return Err(AppError::new(
                 "config_error",
@@ -535,14 +602,141 @@ impl RealBook {
             )
             .with_hint("Add the exchange again with a read-only API key."));
         };
-        let result = self.exchange_import(
-            &profile,
+        if self.reading_wallet(&target.id) {
+            return Err(AppError::new(
+                "project_operation_in_progress",
+                "This wallet is already syncing",
+            )
+            .retryable(true));
+        }
+        self.plan_exchange_sync(
+            profile,
             &target.id,
             &backend,
             &target.kind,
             changed_rows,
-            preview_token,
-        );
+            Caller::Desktop { preview_token },
+        )
+    }
+
+    pub(super) fn exchange_import(
+        &mut self,
+        profile: &str,
+        wallet: &str,
+        backend: &str,
+        kind: &str,
+        changed_rows: Option<kassiber_wallets::file_import::ChangedRows>,
+    ) -> Result<Value, AppError> {
+        self.plan_exchange_sync(profile, wallet, backend, kind, changed_rows, Caller::Cli)?
+            .run(self)
+    }
+
+    fn plan_exchange_sync(
+        &mut self,
+        profile: &str,
+        wallet: &str,
+        backend: &str,
+        kind: &str,
+        changed_rows: Option<kassiber_wallets::file_import::ChangedRows>,
+        caller: Caller,
+    ) -> Result<Step, AppError> {
+        let grant = Grant::default();
+        let identity = Self::import_identity();
+        let desktop = matches!(caller, Caller::Desktop { .. });
+        let mut resolved = None;
+        let prepared = (|| {
+            let config = self.exchange_backend(backend)?;
+            let read = exchange_api::plan(
+                self.conn()?,
+                profile,
+                wallet,
+                &config,
+                kind,
+                &self.lightning_gate,
+                crate::version::current(),
+                &mut |route| match &caller {
+                    Caller::Cli => Some(kassiber_net::Consent::explicit_trigger(route.request())),
+                    Caller::Desktop { .. } => grant.mint(route),
+                },
+                identity.as_ref(),
+                &mut resolved,
+            )?;
+            let source = Source {
+                profile: desktop.then(|| profile.to_owned()),
+                backend: Some((backend.to_owned(), config)),
+                wallet: if desktop {
+                    Some((wallet.to_owned(), Scope::of_wallet(self.conn()?, wallet)?))
+                } else {
+                    None
+                },
+            };
+            Ok::<_, AppError>((source, read))
+        })();
+        let (source, read) = match prepared {
+            Ok(plan) => plan,
+            Err(error) => {
+                let result = Err(error);
+                self.record_exchange_sync(profile, wallet, resolved, &result)?;
+                return if desktop {
+                    self.exchange_outcome(wallet, result).map(Step::Ready)
+                } else {
+                    result.map(Step::Ready)
+                };
+            }
+        };
+        let check = source.clone();
+        let profile = profile.to_owned();
+        let wallet = wallet.to_owned();
+        Ok(Step::read(
+            source,
+            grant,
+            move |_| {
+                let token = match &caller {
+                    Caller::Cli => None,
+                    Caller::Desktop { preview_token } => preview_token.as_deref(),
+                };
+                read.fetch(token)
+            },
+            move |book, history| {
+                // Publication and the card's receipt are one commit. A failed
+                // receipt cannot leave rows behind or report the wrong source.
+                let conn = book.conn()?;
+                let lock = kassiber_store::WriteLock::begin(conn, "exchange_sync_outcome")
+                    .map_err(|e| error(map_sqlite_error(e)))?;
+                if !check.current(book).unwrap_or(false) {
+                    return Err(exchange_api::source_changed());
+                }
+                let result = history.and_then(|history| {
+                    exchange_api::publish(
+                        conn,
+                        history,
+                        identity.as_ref(),
+                        changed_rows,
+                        &mut resolved,
+                    )
+                });
+                if result
+                    .as_ref()
+                    .is_err_and(|e| e.code == "exchange_source_changed")
+                {
+                    return result;
+                }
+                book.record_exchange_sync(&profile, &wallet, resolved, &result)?;
+                lock.commit().map_err(|e| error(map_sqlite_error(e)))?;
+                if desktop {
+                    book.exchange_outcome(&wallet, result)
+                } else {
+                    result
+                }
+            },
+        ))
+    }
+
+    fn exchange_outcome(
+        &mut self,
+        wallet: &str,
+        result: Result<Value, AppError>,
+    ) -> Result<Value, AppError> {
         // `exchange_import` stores the outcome's counts on the wallet; what
         // the card shows besides them stays in this open book's memory, for
         // that stored sync only (`last_sync`). A sync whose key moved to the
@@ -557,7 +751,7 @@ impl RealBook {
                 Value::Str(id) => id.as_str().map(str::to_owned),
                 _ => None,
             })
-            .unwrap_or_else(|| target.id.clone());
+            .unwrap_or_else(|| wallet.to_owned());
         let at = stored_sync(self.conn()?, &synced)?
             .and_then(|record| get(&record, "at").cloned())
             .unwrap_or(Value::Null);
