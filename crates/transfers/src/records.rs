@@ -17,7 +17,7 @@ const TERM_SELECT: &str = "SELECT term.*, c.superseded_at,
         JOIN custody_component_legs source ON source.id=term.source_leg_id
         JOIN custody_component_legs target ON target.id=term.target_leg_id
         ";
-fn terms(conn: &Connection, scope: &Scope<'_>, kind: &str) -> Result<Vec<Value>> {
+pub(super) fn terms(conn: &Connection, scope: &Scope<'_>, kind: &str) -> Result<Vec<Value>> {
     terms_with_deleted(conn, scope, kind, false)
 }
 fn terms_with_deleted(

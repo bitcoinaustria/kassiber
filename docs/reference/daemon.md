@@ -329,6 +329,32 @@ total as a `node` balance checkpoint. It accepts `wallet`, an optional
 answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
 [checking against a backend](balance-checkpoints.md#checking-against-a-backend).
 
+### Filtered transaction timeline
+
+The optional `timeline` object on `ui.transactions.list` uses the list's
+filters and chronological UTC periods. Omit it for ordinary list results.
+
+- Set `scale` to `year`, `month` (default) or `day`. The response includes
+  a `snapshot`, empty `txs` and `buckets` with `slot`, `count`, `gaps` and
+  `reviews`. Slots are active years, months, dates or `?` for undated rows.
+  A reviewed pair counts once. Its representative prioritizes documented
+  gaps, then review, then the most recent matching leg.
+- Repeat the filters and scale, put the returned snapshot in
+  `timeline.snapshot` and request up to 20 keys in `timeline.slots`.
+  Each wallet-period cell in `cells` references one preview in `txs`.
+  A movement can appear in both lanes. Use bucket totals for overall counts.
+- With one slot and its exact `timeline.wallet` lane label, `events` links
+  chronological positions to `txs`. Use a zero-based `timeline.offset` to
+  jump directly. `nextGap` and `nextReview` locate subsequent affected
+  events in that lane and period.
+
+All modes honor the top-level `limit` (maximum 500). For further records
+pass `nextCursor` as `cursor` on the same request, omitting `timeline.offset`.
+Restart from the overview on `stale_timeline` after a change of journal
+inputs, processing state, scale or filters.
+
+### Transaction search and detail
+
 The command palette calls `ui.transactions.list` with `match_all_terms: true`
 and a nonempty `query` of up to 160 bytes. Each whitespace-separated term
 must occur literally in a field or tag on the same transaction. Both the
@@ -443,6 +469,8 @@ the same class of data as `ui.transfers.list`. `ui.transfers.suggest` and
 (`excluded_by_active_pair`, `excluded_by_dismissal`,
 `excluded_already_journaled`), so an empty candidate list is explained.
 
+## Transfer pairs and exchange economics
+
 `ui.transfers.list` is the desktop's pair list: the CLI's `transfers list`
 rows. With `priced: true` (the Transfers screen) it adds each leg's
 `fiat_value` and, for linking a transfer part by part,
@@ -453,9 +481,123 @@ pairs whose transactions may take further pairs). Both are read-only
 projections of the stored allocations and say nothing about tax or
 ownership: an uncovered amount is not a disposal, a fee or income, and how
 the journals treat it is read from the quarantine. Without `priced` the rows
-keep the shape the assistant reads; `docs/reference/ai.md`
-describes the fields until the skill references change. A further pair is
-still planned and validated in full. `ui.transfers.pair_options` (`tx_out`, `tx_in`; Rust only,
+keep the shape the assistant reads. [Assistant access](ai.md) describes
+the projections available to agents. A further pair is
+still planned and validated in full.
+
+With `{"economics":true}`, `ui.transfers.list` returns the same local analysis
+as `kassiber --machine transfers list --economics`. It cannot be combined with
+`priced: true` or `include_unlinked: true`. The response data contains
+`input_version`, `currency`, `journal_current`, `events`, `routes`, `wallet_search`, `annual`, `total`,
+`skipped` and `next_offset`. The skipped count covers unusable observations or links. Missing or stale journals leave the booked
+figures unavailable. The comparison can still use the local observations.
+`limit` (1–250, default 50) and `offset` (default 0) page through events.
+Pass `next_offset` as `offset` until it is null. Restart if `input_version`
+or `wallet_search.graph_revision` changes. The CLI uses `--limit` and `--offset`.
+
+The desktop requests `group_routes: true` with `economics: true` for its
+Matches list. The default, CLI and assistant views still page individual
+events. In the grouped view, each complete possible sequence of 2–12 events
+occupies one row at its newest event's position. `total`, `offset`, `limit`
+and `next_offset` count those rows. Keep the same mode while paging.
+For a route with `grouped: true`, the event in the list is its newest
+member. Its prices and fees apply only to that member. The route's
+`steps` contain the full public events with `next` links, including every
+branch. Open and truncated paths keep their individual rows. Annual
+statistics always use individual purchases and sales. An `annual_index`
+filter restores individual rows even when grouping was requested.
+
+For purchases and sales, `execution_rate` divides consideration by principal,
+while `effective_rate` uses the payment and wallet movement. A positive
+`effective_premium_pct` means the buyer paid above market or the seller
+received above market. A reported value without a known cash split may
+leave either rate unavailable. When two different assets are compared,
+`effective_rate` gives units received per unit sent. The premium compares
+the legs' market values in the book currency at the outgoing time.
+
+The comparison uses exact positive local quotes at or before the observation
+within 24 hours. It never assumes a stablecoin peg. `execution_delta` subtracts
+the principal's market value from the trade consideration. For buys and
+sales, `effective_delta` subtracts the wallet movement's market value from
+the unsigned fiat payment. For conversions it is incoming market value
+minus outgoing market value. Both fields use the displayed currency.
+The differences may reflect timing or spread. Only independently supported
+fees appear in `fees`. On complete same-unit links, `difference_msat` is the
+remaining signed shortfall after known charges. Partial and shared links
+omit the full transfer fee and residual.
+
+Annual summaries cover purchases and sales across all pages. Each group
+distinguishes the year, provider, side, asset and currency. The average of
+the individual effective premiums excludes events without a
+comparable price. To inspect one group, pass its zero-based position in
+`annual` as `annual_index` (CLI `--annual-index`). Keep that filter when
+continuing. The event page, total and next offset follow the filter.
+The annual summaries remain complete.
+
+**Possible sequences.** An event's zero-based `route_index` selects an entry
+in this response's `routes`. The read constructs paths before filtering and
+paging, so a step may come from another page or annual group. Use the
+default ungrouped `events` for activity totals. Each route has `status: "possible"`, chronological
+`steps`, and `branched` and `truncated` flags. A step's `next` lists the IDs
+of its direct successors in this view. Follow those links when a path
+branches. A branch can split into several payments or combine several credits.
+The read shares complete paths across rows and limits longer paths to a
+neighborhood of 12 events around the selected row. Inspect other events
+for the rest. Route indices are local to one response.
+
+For example, a EUR purchase of USDT may precede a USDT to BTC conversion
+and a transfer to Lightning. Existing matched events supply each conversion
+or wallet change. The read compares a credit with a strictly later debit
+within 24 hours of that credit, including the observed outgoing fee once.
+The wallet, asset and applicable Bitcoin rail and network must agree.
+One-to-one matches require a unique equal amount in both directions. These
+also populate `possible_previous` and `possible_next`. A split or merge
+requires the entire opposite window of 2–11 movements to balance exactly.
+Each child must see only that parent. An equally balanced alternative
+blocks a direct match. The read never searches arbitrary subsets.
+
+Other observed movements can rule out a match without becoming steps.
+Shared or partial allocations, undated or reversed movements,
+privacy boundaries, repeated payment hashes and known Bisq escrow legs
+cannot bridge events. A step can have `open_before` or `open_after`, or a
+standalone event can have `route_open`. Values are `competing` for competing
+matches, `unordered` for ambiguous order and `unavailable` for an ineligible
+counterpart. Missing evidence can also leave a path with no neighbor.
+
+On a complete linear view with no open match, `effective_rate` divides a
+known fiat payment by the crypto quantity at the opposite end. The object
+includes `currency`, `asset`, decimal `amount` and `display_amount` rounded
+to two places for rates of one or more. This comparison uses the observed
+endpoints. It establishes no fee, ownership, lot allocation or taxable gain.
+The read leaves review decisions, journals and report readiness unchanged.
+
+**Possible missing wallets.** A `wallet_path` event links a known BTC
+outflow to a later receipt through one to three locally observed spends.
+Each spend must consume the exact previous output. There is no 24-hour
+cutoff for these paths. A hop counts one spend, so three hops do not imply
+three wallets. For example, a payment to a merchant followed by a refund
+could also explain the same path.
+
+The event has `status: "possible"`, the current custody `gap_id`, local
+transaction IDs in `out` and `in`, `occurred_at`, `received_at`, `hops`
+and an ordered list of `hops + 1` integer strings in `balances_msat`.
+`difference_msat` is the first amount minus the last. It assigns no fees.
+`competing` flags competing gap candidates. The event appears in the activity
+count only. It cannot supply an economic route, annual group or journal entry.
+
+`wallet_search` gives the whole search's `found`, `max_hops`, local graph
+revision and `limited` flag. The [local search](local-chain-analysis.md#missing-wallets-in-matches)
+uses existing gap candidates and existing observations. A limited search
+may return no paths even when other economic activity is available.
+
+For the desktop timeline, `ui.transfers.list` accepts `economics: true`
+with `timeline_paths: true` and no paging, grouping or annual filter.
+This read returns `input_version`, `limited` and a bounded `paths` array
+with only `out_id`, `in_id`, `hops` and `competing`. It reuses the same
+local search and skips price comparisons and journal projections. The
+assistant continues to use the ordinary economics read.
+
+`ui.transfers.pair_options` (`tx_out`, `tx_in`; Rust only,
 desktop allowlisted, capability `read`) says which ways the book lets two
 transactions be paired before anything is planned: `policies` lists
 `carrying-value` and `taxable`, each with `allowed`, and for a refusal a

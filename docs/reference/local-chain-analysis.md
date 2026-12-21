@@ -322,6 +322,29 @@ This report registration does not port the workspace's separate comparison,
 Payjoin or conditional-entropy transports. See the
 [native checkpoint](rust-shell.md#registered-psbt-privacy-reads-r5-privacy-psbt).
 
+## Missing wallets in Matches
+
+[Matches](daemon.md#transfer-pairs-and-exchange-economics) checks open
+one-to-one custody gaps for Bitcoin. The ordinary candidate search keeps
+up to 250 candidates and requires at least 80% of the principal to return.
+The receipt must be later and cannot exceed the amount sent. The source
+must have exactly one output of that amount. Each of up to three subsequent
+transactions must have a single input and output and preserve or decrease
+the amount. The read walks backwards by transaction hash and output number.
+It checks known previous amounts and scripts, spending conflicts, network
+and book binding, observed wallet outputs, prior dismissals and privacy
+boundaries. It stops at another imported transaction.
+
+The read uses a temporary index over local wallet transactions and outputs,
+acquired observations, active reference assertions and version 2 graph cache
+entries. It performs no acquisition or persistent index rebuild. Its budgets
+are 12,000 transactions, 12,000 wallet outputs, 12,000 references and 32 MiB
+of payloads and associated evidence. Exceeding a budget withholds paths
+because a missing record could conceal a competing spend. A truncated
+candidate search can still return paths from the candidates it examined.
+Both situations set `wallet_search.limited`. Even a complete local search
+cannot establish ownership or rule out a missing wallet.
+
 ## Expanding local observations
 
 The acquisition panel first computes a plan using an explicitly selected

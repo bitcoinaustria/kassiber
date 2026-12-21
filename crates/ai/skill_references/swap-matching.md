@@ -20,6 +20,7 @@ the real outflow.
 
 | User asks for... | First command |
 |---|---|
+| Compare execution prices, market prices and fees | `kassiber --machine transfers list --economics --limit 25` |
 | Find swap candidates | `kassiber --machine transfers suggest` |
 | Preview exact auto-pairs without writing | `kassiber --machine transfers bulk-pair --confidence exact --dry-run` |
 | Auto-pair all exact, non-conflicted matches | `kassiber --machine transfers bulk-pair --confidence exact` |
@@ -199,6 +200,33 @@ wallet is missing evidence, not a network reset: known main/test/regtest/signet
 domains must agree across the complete route, including separately authored
 components that reuse the same placeholder. Source allocations must not occur
 after their sinks.
+
+## Comparing purchases, sales and swaps
+
+Use `ui_transfers_list` with `{"economics":true,"limit":25}`. Continue with
+`offset` equal to the returned `next_offset` until null. Restart on a changed
+`input_version` or `wallet_search.graph_revision`. To inspect one group, pass its zero-based position in
+`annual` as `annual_index` (CLI `--annual-index`). Keep that index while
+paging and check that the group still matches. Read `annual` once for all
+pages. Use each event's `route_index` to select a possible path from the
+same response's `routes`. Follow `next` IDs for branches. Preserve
+`truncated`, `open_before`, `open_after` and `route_open` when explaining
+gaps. Treat the steps as leads. They can span pages and filters. Never
+count them as extra trades or allocate lots from a proposed path.
+
+A `wallet_path` event suggests a missing wallet between two local Bitcoin
+movements. Read `balances_msat` in order. Each hop is an observed spend.
+Mention competing explanations and incomplete coverage (`wallet_search.limited`).
+Do not infer ownership, the number of wallets, fees or basis. Ask for
+evidence before proposing a custody bridge.
+
+Preserve the asset and currency of each comparison. Distinguish the
+execution rate from the effective rate after fees. A positive premium
+means paying more for a purchase or receiving more for a sale. For an
+exchange of unlike assets, compare the market values of the two legs in
+book currency. Mark estimates and leave missing prices unknown. Price
+differences can include timing and spread. Never book them as fees or
+use them to infer realized gains or ownership.
 
 ## Swap fees as the real outflow
 
