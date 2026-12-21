@@ -341,6 +341,13 @@ pub fn source_kind_label(kind: &str) -> String {
 
 // ---- Draft -----------------------------------------------------------------------------------
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ManualInput {
+    Display,
+    StoredRate,
+    Authored,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
     pub label: String,
@@ -351,6 +358,7 @@ pub struct Draft {
     pub pricing_source_kind: Option<String>,
     pub pricing_quality: String,
     pub pricing_revision: Option<String>,
+    pub manual_input: ManualInput,
     pub manual_currency: String,
     pub manual_price: String,
     pub manual_value: String,
@@ -419,6 +427,7 @@ pub fn baseline(r: &Value) -> Draft {
         pricing_source_kind: opt_s(r, "pricingSourceKind")
             .or_else(|| rate.map(|_| "generic_import".into())),
         pricing_revision: opt_s(r, "pricingRevision"),
+        manual_input: ManualInput::Display,
         pricing_quality: opt_s(r, "pricingQuality").unwrap_or_else(|| {
             if rate.is_some() {
                 "exact".into()
@@ -503,6 +512,7 @@ pub fn rebase(old: &Draft, fresh: &Draft, draft: &Draft) -> Draft {
     // to change a newer valuation, even when both display identically.
     if !diff(draft, old).pricing {
         out.pricing_revision = fresh.pricing_revision.clone();
+        out.manual_input = fresh.manual_input;
     }
     macro_rules! take {
         ($($f:ident),*) => {$(
@@ -528,7 +538,10 @@ pub fn rebase(old: &Draft, fresh: &Draft, draft: &Draft) -> Draft {
     );
     // A blank counterpart on an edited price is intentional. Refresh
     // both fields together so the next save cannot submit a stale rate.
-    if draft.manual_price == old.manual_price && draft.manual_value == old.manual_value {
+    if out.manual_input == ManualInput::Display
+        && draft.manual_price == old.manual_price
+        && draft.manual_value == old.manual_value
+    {
         out.manual_price = fresh.manual_price.clone();
         out.manual_value = fresh.manual_value.clone();
     }
@@ -620,7 +633,12 @@ pub fn save_args(id: &str, d: &Draft, base: &Draft, source_tags: &[String], scop
     }
     if reprice {
         args["pricing_quality"] = json!(d.pricing_quality);
-        if !numbers_changed && d.pricing_source_kind.as_deref() == Some("manual_override") {
+        let inherit = match d.manual_input {
+            ManualInput::StoredRate => true,
+            ManualInput::Authored => false,
+            ManualInput::Display => !numbers_changed,
+        };
+        if inherit && d.pricing_source_kind.as_deref() == Some("manual_override") {
             args["inherit_stored_rate"] = json!(true);
         } else {
             args["fiat_rate"] = decimal_text(&d.manual_price).map_or(Value::Null, |v| json!(v));
@@ -647,6 +665,9 @@ pub fn save_args(id: &str, d: &Draft, base: &Draft, source_tags: &[String], scop
 
 /// Fee-only debits can have a reviewed rate without a sale total.
 pub fn pricing_missing(d: &Draft, r: &Value) -> bool {
+    if d.manual_input == ManualInput::StoredRate {
+        return d.manual_price.is_empty();
+    }
     d.pricing_source_kind.is_none()
         || d.pricing_quality == "missing"
         || (f(r, "eur").is_none() && f(r, "rate").is_none_or(|rate| rate <= 0.0))

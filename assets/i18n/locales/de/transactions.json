@@ -1084,6 +1084,7 @@
     "manualOverride": "Manuelle Bewertung",
     "stale": "Öffne die Transaktion erneut und prüfe die aktuelle Bewertung, bevor du die Änderung speicherst.",
     "unavailable": "Aktualisiere den Kassiber-Dienst, um Preisänderungen zu speichern.",
+    "noStoredRate": "Es ist kein exakter Kurs gespeichert. Gib einen Kurs oder den belegten Erlös ohne Netzwerkgebühr ein. Bei einer reinen Gebühr oder einer unbekannten enthaltenen Gebühr gib einen Kurs ein.",
     "manualOverrideHint": "Überschreibt den automatischen Marktkurs für diese Transaktion. Verarbeite die Journale nach dem Speichern erneut.",
     "manualBasis": "Gib den Kurs oder den Gesamtwert ein. Beim Verkauf zählt der Erlös ohne Netzwerkgebühr. Gib nur den Kurs ein, wenn die Abbuchung eine reine Gebühr ist oder die enthaltene Gebühr unbekannt ist.",
     "automatic": "Automatisch",

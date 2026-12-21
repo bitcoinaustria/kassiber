@@ -727,6 +727,37 @@ fn choose_pricing(a: &mut App, value: &str) {
         o.draft.pricing_source_kind = kind.map(str::to_owned);
         o.draft.pricing_quality = quality.to_string();
     }
+    show_manual_inputs(a);
+}
+
+// Changing source or quality reuses the service's exact rate and recalculates
+// proceeds. A displayed gross or fee total is never the pending manual total.
+fn show_manual_inputs(a: &mut App) {
+    let Some(o) = a.detail.open.as_mut() else {
+        return;
+    };
+    if o.draft.manual_input == draft::ManualInput::Authored {
+        return;
+    }
+    let manual = o.draft.pricing_source_kind.as_deref() == Some("manual_override");
+    if manual
+        && (o.draft.pricing_source_kind != o.base.pricing_source_kind
+            || o.draft.pricing_quality != o.base.pricing_quality)
+    {
+        o.draft.manual_input = draft::ManualInput::StoredRate;
+        o.draft.manual_price = o
+            .record
+            .as_ref()
+            .and_then(|r| opt_s(r, "storedRateExact"))
+            .unwrap_or_default();
+        o.draft.manual_value.clear();
+    } else {
+        o.draft.manual_input = draft::ManualInput::Display;
+        o.draft.manual_price.clone_from(&o.base.manual_price);
+        o.draft.manual_value.clone_from(&o.base.manual_value);
+    }
+    a.detail.price = rune::TextEdit::new(o.draft.manual_price.clone());
+    a.detail.value = rune::TextEdit::new(o.draft.manual_value.clone());
 }
 
 pub fn set_manual_exact(a: &mut App) {
@@ -735,6 +766,7 @@ pub fn set_manual_exact(a: &mut App) {
         o.draft.pricing_quality = "exact".into();
         o.tab = Tab::Pricing;
     }
+    show_manual_inputs(a);
     a.detail.price.focused = true;
 }
 
@@ -743,6 +775,7 @@ fn on_price(a: &mut App, _tx: &mut Tx) {
     // amount includes a fee and derives the other side in exact decimals.
     a.detail.value = rune::TextEdit::new("");
     if let Some(o) = a.detail.open.as_mut() {
+        o.draft.manual_input = draft::ManualInput::Authored;
         o.draft.pricing_source_kind = Some("manual_override".into());
         o.draft.pricing_quality = "exact".into();
     }
@@ -752,6 +785,7 @@ fn on_price(a: &mut App, _tx: &mut Tx) {
 fn on_value(a: &mut App, _tx: &mut Tx) {
     a.detail.price = rune::TextEdit::new("");
     if let Some(o) = a.detail.open.as_mut() {
+        o.draft.manual_input = draft::ManualInput::Authored;
         o.draft.pricing_source_kind = Some("manual_override".into());
         o.draft.pricing_quality = "exact".into();
     }
@@ -966,10 +1000,18 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                                     )),
                             )
                             .child(
-                                text(t("transactions:pricing.manualBasis"))
-                                    .font(tk.txs(400.0))
-                                    .color(tk.muted_fg)
-                                    .wrap(),
+                                text(t(
+                                    if o.draft.manual_input == draft::ManualInput::StoredRate
+                                        && o.draft.manual_price.is_empty()
+                                    {
+                                        "transactions:pricing.noStoredRate"
+                                    } else {
+                                        "transactions:pricing.manualBasis"
+                                    },
+                                ))
+                                .font(tk.txs(400.0))
+                                .color(tk.muted_fg)
+                                .wrap(),
                             ),
                     )
                     .child(super::widgets::badge(
@@ -1353,4 +1395,55 @@ fn price_moment(r: &Value) -> (String, String) {
         t("transactions:pricePoint.timestamp"),
         format::short_date(ts.as_deref()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn manual_editor_replaces_gross_and_fee_totals_and_keeps_authored_numbers() {
+        for (kind, source, exact) in [
+            ("Sell", "generic_import", Some("100000.00000000000001")),
+            ("Fee", "manual_override", Some("100000")),
+            ("Sell", "generic_import", None),
+        ] {
+            let mut app = crate::app::tests::quiet_app();
+            let record = json!({"id":"a", "type":kind, "rate":100000.0, "eur":-400.0,
+                "pricingQuality":"provider_sample", "pricingSourceKind":source,
+                "storedRateExact":exact,"pricingRevision":"reviewed"});
+            let mut panel = Open::new("a", Tab::Pricing, vec![]);
+            panel.base = draft::baseline(&record);
+            panel.draft = panel.base.clone();
+            panel.record = Some(record);
+            super::super::sync_edits(&mut app, &panel.draft);
+            app.detail.open = Some(Box::new(panel));
+            if source == "manual_override" {
+                set_manual_exact(&mut app);
+            } else {
+                choose_pricing(&mut app, "manual_override");
+                choose_pricing(&mut app, "generic_import");
+                assert_eq!(app.detail.value.text, "400");
+                choose_pricing(&mut app, "manual_override");
+            }
+            assert!(app.detail.value.text.is_empty());
+            assert_eq!(app.detail.price.text, exact.unwrap_or_default());
+            let o = app.detail.open.as_ref().unwrap();
+            assert_eq!(
+                draft::pricing_missing(&o.draft, o.record.as_ref().unwrap()),
+                exact.is_none()
+            );
+            let request = draft::save_args("a", &o.draft, &o.base, &[], Value::Null);
+            assert_eq!(request["inherit_stored_rate"], true);
+            assert!(request.get("fiat_value").is_none() && request.get("fiat_rate").is_none());
+            app.detail.value = rune::TextEdit::new("300,01");
+            on_value(&mut app, &mut Tx::default());
+            set_manual_exact(&mut app);
+            let o = app.detail.open.as_ref().unwrap();
+            let request = draft::save_args("a", &o.draft, &o.base, &[], Value::Null);
+            assert_eq!(request["fiat_value"], "300.01");
+            assert!(request["fiat_rate"].is_null() && request.get("inherit_stored_rate").is_none());
+        }
+    }
 }
