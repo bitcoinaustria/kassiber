@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::Value;
 use kassiber_store::rusqlite::{self, Connection, OptionalExtension, Row};
+use kassiber_store::WriteLock;
 use kassiber_wallets::{database_error, invalidate_journals};
+use sha2::{Digest, Sha256};
 
 /// Python's `max(1,min(int(limit or 50),200))`, including string zero (1)
 /// versus numeric zero (50), Unicode decimal digits and arbitrary integers.
@@ -70,12 +72,6 @@ pub enum Operation {
         profile_id: String,
         batch: String,
     },
-    /// The plan with the book's `journal_input_version` appended, the facts
-    /// `review_rollback` binds a consented rollback to (#682).
-    Review {
-        profile_id: String,
-        batch: String,
-    },
     /// `input_version(conn, profile_id)`: the profile's journal input
     /// version, which assistant plans and handoffs are bound to.
     InputVersion {
@@ -84,6 +80,7 @@ pub enum Operation {
     Rollback {
         profile_id: String,
         batch: String,
+        plan_digest: String,
     },
 }
 
@@ -107,19 +104,14 @@ pub fn execute(conn: &Connection, operation: Operation) -> Result<Value, AppErro
             )
         }
         Operation::Plan { profile_id, batch } => plan(conn, &profile_id, &batch),
-        Operation::Review { profile_id, batch } => {
-            let mut reviewed = plan(conn, &profile_id, &batch)?;
-            kassiber_envelope::set(
-                &mut reviewed,
-                "input_version",
-                Value::from(input_version(conn, &profile_id)?),
-            );
-            Ok(reviewed)
-        }
         Operation::InputVersion { profile_id } => {
             Ok(Value::from(input_version(conn, &profile_id)?))
         }
-        Operation::Rollback { profile_id, batch } => rollback(conn, &profile_id, &batch),
+        Operation::Rollback {
+            profile_id,
+            batch,
+            plan_digest,
+        } => rollback(conn, &profile_id, &batch, &plan_digest),
     }
 }
 
@@ -365,23 +357,101 @@ fn cascade_predicates(conn: &Connection) -> Result<Vec<(String, String)>, AppErr
         .collect())
 }
 
-fn collateral(conn: &Connection, staged: i64) -> Result<Value, AppError> {
+/// Include the actual records, so replacing or editing an attachment with
+/// the same count invalidates the plan too. Only fixed-size hashes are
+/// sorted in memory. No row contents are returned to the caller.
+fn bind_rows(
+    conn: &WriteLock<'_>,
+    scope: &mut Sha256,
+    table: &str,
+    predicate: &str,
+    params: impl rusqlite::Params,
+) -> Result<i64, AppError> {
+    use rusqlite::types::ValueRef;
+    let mut statement = conn
+        .prepare(&format!("SELECT * FROM {} WHERE {predicate}", quote(table)))
+        .map_err(database_error)?;
+    let columns = statement.column_count();
+    let mut rows = statement.query(params).map_err(database_error)?;
+    let mut hashes = Vec::new();
+    while let Some(row) = rows.next().map_err(database_error)? {
+        let mut hash = Sha256::new();
+        for i in 0..columns {
+            match row.get_ref(i).map_err(database_error)? {
+                ValueRef::Null => hash.update([0]),
+                ValueRef::Integer(n) => {
+                    hash.update([1]);
+                    hash.update(n.to_le_bytes());
+                }
+                ValueRef::Real(n) => {
+                    hash.update([2]);
+                    hash.update(n.to_le_bytes());
+                }
+                value @ (ValueRef::Text(bytes) | ValueRef::Blob(bytes)) => {
+                    hash.update([if matches!(value, ValueRef::Text(_)) {
+                        3
+                    } else {
+                        4
+                    }]);
+                    hash.update((bytes.len() as u64).to_le_bytes());
+                    hash.update(bytes);
+                }
+            }
+        }
+        hashes.push(hash.finalize());
+    }
+    let count = hashes.len() as i64;
+    if count > 0 {
+        hashes.sort_unstable();
+        scope.update((table.len() as u64).to_le_bytes());
+        scope.update(table.as_bytes());
+        scope.update(count.to_le_bytes());
+        for hash in hashes {
+            scope.update(hash);
+        }
+    }
+    Ok(count)
+}
+
+fn deletion_scope(
+    conn: &WriteLock<'_>,
+    batch: &str,
+    staged: i64,
+    version: i64,
+) -> Result<(Value, String), AppError> {
+    let mut scope = Sha256::new();
+    scope.update(b"import-rollback-v1");
+    scope.update(version.to_le_bytes());
+    bind_rows(conn, &mut scope, "import_batches", "id=?", [batch])?;
+    bind_rows(
+        conn,
+        &mut scope,
+        "import_batch_transactions",
+        "batch_id=?",
+        [batch],
+    )?;
     let mut counts = Vec::new();
     if staged != 0 {
+        bind_rows(
+            conn,
+            &mut scope,
+            "transactions",
+            "id IN (SELECT id FROM temp._import_rollback_ids)",
+            [],
+        )?;
         for (table, predicate) in cascade_predicates(conn)? {
-            let count: i64 = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM {} WHERE {predicate}", quote(&table)),
-                    [],
-                    |r| r.get(0),
-                )
-                .map_err(database_error)?;
+            let count = bind_rows(conn, &mut scope, &table, &predicate, [])?;
             if count != 0 {
                 counts.push((table, Value::from(count)));
             }
         }
     }
-    Ok(dict(counts))
+    let digest = scope
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok((dict(counts), digest))
 }
 
 fn with_staged<T>(
@@ -408,23 +478,46 @@ fn with_staged<T>(
 }
 
 fn plan(conn: &Connection, profile: &str, reference: &str) -> Result<Value, AppError> {
-    let row = batch(conn, profile, reference)?;
-    with_staged(conn, &row.id, |staged| {
+    let lock = WriteLock::begin(conn, "import_run_plan").map_err(database_error)?;
+    let row = batch(&lock, profile, reference)?;
+    let version = input_version(&lock, profile)?;
+    let result = with_staged(&lock, &row.id, |staged| {
+        let (counts, digest) = deletion_scope(&lock, &row.id, staged, version)?;
         Ok(dict([
-            ("batch", row.payload(conn, profile, staged)?),
+            ("batch", row.payload(&lock, profile, staged)?),
             ("transactions_to_delete", Value::from(staged)),
-            ("also_removed", collateral(conn, staged)?),
+            ("also_removed", counts),
             ("journals_invalidated", Value::Bool(staged != 0)),
+            ("input_version", Value::from(version)),
+            ("plan_digest", s(digest)),
         ]))
-    })
+    })?;
+    lock.commit().map_err(database_error)?;
+    Ok(result)
 }
 
-fn rollback(conn: &Connection, profile: &str, reference: &str) -> Result<Value, AppError> {
-    kassiber_store::begin_write_savepoint(conn, "import_run_rollback").map_err(database_error)?;
-    let result = (|| {
+fn rollback(
+    conn: &Connection,
+    profile: &str,
+    reference: &str,
+    expected: &str,
+) -> Result<Value, AppError> {
+    let lock = WriteLock::begin(conn, "import_run_rollback").map_err(database_error)?;
+    let result = {
+        let conn = lock.conn();
         let row = batch(conn, profile, reference)?;
         let (staged, counts) = with_staged(conn, &row.id, |staged| {
-            let counts = collateral(conn, staged)?;
+            let (counts, digest) =
+                deletion_scope(&lock, &row.id, staged, input_version(conn, profile)?)?;
+            if digest != expected {
+                return Err(AppError::new(
+                    "rollback_plan_stale",
+                    "The import run or its dependent data changed since the preview.",
+                )
+                .with_hint(
+                    "Preview the rollback again and review all deletions before confirming.",
+                ));
+            }
             conn.execute(
                 "DELETE FROM transactions WHERE id IN (SELECT id FROM temp._import_rollback_ids)",
                 [],
@@ -456,7 +549,7 @@ fn rollback(conn: &Connection, profile: &str, reference: &str) -> Result<Value, 
         if staged != 0 {
             invalidate_journals(conn, profile)?;
         }
-        Ok(dict([
+        dict([
             ("id", s(row.id)),
             ("source_format", s(row.source_format)),
             (
@@ -468,18 +561,10 @@ fn rollback(conn: &Connection, profile: &str, reference: &str) -> Result<Value, 
             ("transactions_deleted", Value::from(staged)),
             ("also_removed", counts),
             ("journals_invalidated", Value::Bool(staged != 0)),
-        ]))
-    })();
-    let result = result.and_then(|payload| {
-        conn.execute_batch("RELEASE import_run_rollback")
-            .map_err(database_error)?;
-        Ok(payload)
-    });
-    if result.is_err() {
-        conn.execute_batch("ROLLBACK TO import_run_rollback;RELEASE import_run_rollback")
-            .map_err(database_error)?;
-    }
-    result
+        ])
+    };
+    lock.commit().map_err(database_error)?;
+    Ok(result)
 }
 
 #[cfg(test)]

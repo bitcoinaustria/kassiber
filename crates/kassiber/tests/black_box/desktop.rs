@@ -40,7 +40,27 @@ fn legacy_csv_recovery_requires_review_and_explicit_rollback() {
     assert_eq!(plan.code, 0, "{}", plan.text());
     assert!(plan.text().contains("csv_bom"), "{}", plan.text());
     assert_eq!(stored(), ["inbound"]);
-    let undo = book.machine(&["imports", "rollback", "--batch", "legacy", "--confirm"]);
+    let preview: Value = serde_json::from_str(&plan.text()).unwrap();
+    let digest = preview["data"]["plan_digest"].as_str().unwrap();
+    let confirm = ["imports", "rollback", "--batch", "legacy", "--confirm"];
+    assert_ne!(book.machine(&confirm).code, 0);
+    let apply = |digest: &str| {
+        let mut args = confirm.to_vec();
+        args.extend(["--plan-digest", digest]);
+        book.machine(&args)
+    };
+    book.sql("UPDATE transactions SET note='reviewed after preview' WHERE id='e'");
+    let stale = apply(digest);
+    assert_ne!(stale.code, 0);
+    assert!(
+        stale.text().contains("rollback_plan_stale"),
+        "{}",
+        stale.text()
+    );
+    assert_eq!(stored(), ["inbound"]);
+    let plan = book.machine(&["imports", "rollback", "--batch", "legacy"]);
+    let preview: Value = serde_json::from_str(&plan.text()).unwrap();
+    let undo = apply(preview["data"]["plan_digest"].as_str().unwrap());
     assert_eq!(undo.code, 0, "{}", undo.text());
     assert!(stored().is_empty());
     for _ in 0..2 {
@@ -48,6 +68,41 @@ fn legacy_csv_recovery_requires_review_and_explicit_rollback() {
         assert_eq!(out.code, 0, "{}", out.text());
         assert_eq!(stored(), ["outbound"]);
     }
+}
+
+#[test]
+fn desktop_rollback_rechecks_the_reviewed_scope() {
+    let book = book();
+    book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted,rows_updated,rows_skipped)
+        VALUES('reviewed','w','p','custom','csv','source.csv','2025',1,0,0);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('reviewed','e');");
+    let send = |args: Value| -> Value {
+        let mut daemon = crate::support::Live::start(&book);
+        daemon.write(&json!({"request_id":"r","kind":"ui.imports.rollback","args":args}));
+        let response = serde_json::from_str(&daemon.read()).unwrap();
+        daemon.finish();
+        response
+    };
+    let preview = || send(json!({"batch":"reviewed","dry_run":true}));
+    let apply = |plan: &Value| {
+        send(json!({"batch":"reviewed","confirm":"DELETE",
+        "expected_scope":{"workspace_id":"w","profile_id":"p"},
+        "plan_digest":plan["data"]["plan_digest"]}))
+    };
+    let first = preview();
+    assert!(first["data"]["plan_digest"].is_string(), "{first}");
+    book.sql("UPDATE transactions SET note='new note' WHERE id='e'");
+    let rejected = apply(&first);
+    assert_eq!(
+        rejected["error"]["code"], "rollback_plan_stale",
+        "{rejected}"
+    );
+    assert_eq!(
+        book.query_strings("SELECT note FROM transactions WHERE id='e'"),
+        ["new note"]
+    );
+    let accepted = apply(&preview());
+    assert_eq!(accepted["data"]["transactions_deleted"], 1, "{accepted}");
 }
 
 #[test]

@@ -1,6 +1,30 @@
 use super::*;
 use kassiber_envelope::get;
 
+fn digest(plan: &Value) -> String {
+    kassiber_envelope::py_str(get(plan, "plan_digest").unwrap())
+}
+
+#[test]
+fn rollback_refuses_new_and_replaced_attachments_and_stale_inputs() {
+    let conn = fixture(2);
+    for edit in [
+        "UPDATE pair_attachments SET filename='changed.pdf'",
+        "INSERT INTO pair_attachments SELECT id,'new.pdf' FROM transaction_pairs",
+        "UPDATE transactions SET raw_json='{}' WHERE id='tx-0'",
+        "UPDATE profiles SET journal_input_version=journal_input_version+1 WHERE id='p'",
+    ] {
+        let reviewed = plan(&conn, "p", "b").unwrap();
+        conn.execute_batch(edit).unwrap();
+        let err = rollback(&conn, "p", "b", &digest(&reviewed)).unwrap_err();
+        assert_eq!(err.code, "rollback_plan_stale", "{edit}");
+        assert_eq!(count(&conn, "transactions"), 4);
+        assert_eq!(count(&conn, "import_batches"), 2);
+        assert!(conn.is_autocommit());
+    }
+    assert_eq!(count(&conn, "pair_attachments"), 2);
+}
+
 // Rust replacements for tests/test_import_batches.py::RollbackScaleTests and
 // core.import_batches.demo. CLI subprocess cases remain hybrid boundary tests.
 fn fixture(rows: usize) -> Connection {
@@ -122,7 +146,7 @@ fn rollback_large_run_uses_staged_ids_and_preserves_enriched_rows() {
         Some(&Value::from(33_000))
     );
     assert_eq!(count(&conn, "transactions"), 33_002);
-    let result = rollback(&conn, "p", "b").unwrap();
+    let result = rollback(&conn, "p", "b", &digest(&plan)).unwrap();
     assert_eq!(
         get(&result, "transactions_deleted"),
         Some(&Value::from(33_000))
@@ -168,7 +192,7 @@ fn collateral_counts_once_and_follows_transitive_cascades() {
             ("pair_attachments", Value::from(3)),
         ]))
     );
-    let result = rollback(&conn, "p", "b").unwrap();
+    let result = rollback(&conn, "p", "b", &digest(&plan)).unwrap();
     assert_eq!(get(&result, "also_removed"), get(&plan, "also_removed"));
     assert_eq!(count(&conn, "loose_notes"), 1);
     assert!(conn
@@ -182,13 +206,17 @@ fn collateral_counts_once_and_follows_transitive_cascades() {
 fn rollback_is_profile_bound_and_failures_are_atomic() {
     let conn = fixture(2);
     assert_eq!(plan(&conn, "q", "b").unwrap_err().code, "not_found");
-    assert_eq!(rollback(&conn, "q", "b").unwrap_err().code, "not_found");
+    let reviewed = digest(&plan(&conn, "p", "b").unwrap());
+    assert_eq!(
+        rollback(&conn, "q", "b", &reviewed).unwrap_err().code,
+        "not_found"
+    );
     assert_eq!(
         plan(&conn, "p", "missing").unwrap_err().message,
         "Import batch not found: missing"
     );
     conn.execute_batch("CREATE TRIGGER refuse_invalidation BEFORE UPDATE ON profiles BEGIN SELECT RAISE(ABORT,'failure');END;").unwrap();
-    assert!(rollback(&conn, "p", "b").is_err());
+    assert!(rollback(&conn, "p", "b", &reviewed).is_err());
     assert!(conn.is_autocommit());
     assert_eq!(count(&conn, "transactions"), 4);
     assert_eq!(count(&conn, "transaction_tags"), 2);
@@ -198,7 +226,7 @@ fn rollback_is_profile_bound_and_failures_are_atomic() {
     assert_eq!(count(&conn, "import_batch_transactions"), 3);
     conn.execute_batch("DROP TRIGGER refuse_invalidation")
         .unwrap();
-    rollback(&conn, "p", "b").unwrap();
+    rollback(&conn, "p", "b", &reviewed).unwrap();
     assert_eq!(count(&conn, "transactions"), 2);
 }
 
@@ -218,7 +246,7 @@ fn empty_run_does_not_invalidate_and_lists_actual_remaining_rows() {
         get(get(&plan, "batch").unwrap(), "rolled_back"),
         Some(&Value::Bool(true))
     );
-    let result = rollback(&conn, "p", "b").unwrap();
+    let result = rollback(&conn, "p", "b", &digest(&plan)).unwrap();
     assert_eq!(
         get(&result, "journals_invalidated"),
         Some(&Value::Bool(false))
@@ -353,7 +381,8 @@ fn rollback_clears_the_ranges_of_re_imports_of_the_same_file() {
                  ('other-wallet','p','v','csv','2025-02-03',0,0,1,'2025-01-01','2025-12-31',1,'aa');",
     )
     .unwrap();
-    rollback(&conn, "p", "b").unwrap();
+    let reviewed = digest(&plan(&conn, "p", "b").unwrap());
+    rollback(&conn, "p", "b", &reviewed).unwrap();
     let range = |id: &str| -> (Option<String>, Option<i64>) {
         conn.query_row(
             "SELECT last_row_at, rows_read FROM import_batches WHERE id=?",

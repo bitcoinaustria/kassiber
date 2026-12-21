@@ -54,6 +54,8 @@ code change.
   Check `kassiber imports list` for `import_review` before repeating an
   import. Compare the first column or dividend time against the book.
   Preview `kassiber imports rollback --batch <id>` before any confirmation.
+  Confirmation needs `--confirm --plan-digest <plan_digest>` from that
+  preview. Review the new plan if the previous one is stale.
   Rollback deletes every row the run created and its dependent data.
 
   `wallets import-csv` / `import-json` remain the path for data the user is

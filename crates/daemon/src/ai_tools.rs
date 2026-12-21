@@ -373,29 +373,24 @@ impl AiBook for HostBook<'_> {
     ) -> Result<Value, ToolError> {
         use kassiber_ai::import_runs::ImportRuns;
         let book = self.daemon.book_mut().map_err(tool_error)?;
-        let run = |book: &mut Box<dyn kassiber_runtime::store::Book>,
-                   operation: fn(String, String) -> kassiber_imports::Operation,
-                   batch: &str| {
-            let (_, profile_id) = book.resolve_scope(None, None)?;
-            book.import_runs(operation(profile_id, batch.to_owned()))
-        };
         match request {
             ImportRuns::List(arguments) => crate::imports::list(book.as_mut(), arguments),
-            ImportRuns::Review(batch) => run(
-                book,
-                |profile_id, batch| kassiber_imports::Operation::Review { profile_id, batch },
-                batch,
-            ),
-            ImportRuns::Rollback(batch) => run(
-                book,
-                |profile_id, batch| kassiber_imports::Operation::Rollback { profile_id, batch },
-                batch,
-            ),
-            ImportRuns::InputVersion => {
-                book.resolve_scope(None, None).and_then(|(_, profile_id)| {
-                    book.import_runs(kassiber_imports::Operation::InputVersion { profile_id })
+            request => book.resolve_scope(None, None).and_then(|(_, profile_id)| {
+                use kassiber_imports::Operation;
+                book.import_runs(match request {
+                    ImportRuns::Review(batch) => Operation::Plan {
+                        profile_id,
+                        batch: batch.to_owned(),
+                    },
+                    ImportRuns::Rollback(batch, digest) => Operation::Rollback {
+                        profile_id,
+                        batch: batch.to_owned(),
+                        plan_digest: digest.to_owned(),
+                    },
+                    ImportRuns::InputVersion => Operation::InputVersion { profile_id },
+                    ImportRuns::List(_) => unreachable!(),
                 })
-            }
+            }),
         }
         .map_err(tool_error)
     }

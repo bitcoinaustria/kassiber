@@ -109,15 +109,10 @@ pub(super) fn handle(
         let batch = optional_string(args, "batch")?.ok_or_else(|| {
             AppError::new("validation", "Import run is required.").with_hint("Enter import run.")
         })?;
-        let mut plan = book.import_runs(Operation::Plan {
-            profile_id: profile_id.clone(),
-            batch: batch.clone(),
-        })?;
-        if get(args, "dry_run").is_some_and(truthy) {
-            set(&mut plan, "applied", Value::Bool(false));
-            plan
-        } else {
-            if get(args, "confirm") != Some(&s("DELETE")) {
+        let dry_run = get(args, "dry_run").is_some_and(truthy);
+        if dry_run || get(args, "confirm") != Some(&s("DELETE")) {
+            let mut plan = book.import_runs(Operation::Plan { profile_id, batch })?;
+            if !dry_run {
                 return Err(AppError::new(
                     "validation",
                     "ui.imports.rollback requires confirm='DELETE'",
@@ -131,7 +126,20 @@ pub(super) fn handle(
                 )]))
                 .into());
             }
-            let mut payload = book.import_runs(Operation::Rollback { profile_id, batch })?;
+            set(&mut plan, "applied", Value::Bool(false));
+            plan
+        } else {
+            let plan_digest = optional_string(args, "plan_digest")?.ok_or_else(|| {
+                AppError::new(
+                    "validation",
+                    "Preview this rollback and supply its plan_digest.",
+                )
+            })?;
+            let mut payload = book.import_runs(Operation::Rollback {
+                profile_id,
+                batch,
+                plan_digest,
+            })?;
             set(&mut payload, "applied", Value::Bool(true));
             payload
         }

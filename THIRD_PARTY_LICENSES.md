@@ -84,6 +84,8 @@ The Rust backup service reuses those same locked `age` and `tar` crates for
 Python-compatible `.kassiber` archives. In-process passphrase encryption avoids
 passing secrets to a child process; recipient mode retains Python's fixed
 `age`/`rage` invocation. No registry version or checksum changes.
+Import rollback reuses the locked `sha2` 0.11 to bind confirmation to
+the reviewed rows. Rust's standard library has no stable cryptographic digest.
 Desktop backup previews also reuse the locked `sha2` 0.11 staging digest and
 `getrandom` 0.4.3 preview capabilities; the standard library provides neither
 SHA-256 nor a portable cryptographic random-byte API.

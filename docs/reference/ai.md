@@ -2326,7 +2326,9 @@ are ordinary import runs. The list and rollback plan can flag
 reason and row count. The warning exposes no source keys or cell values.
 `ui_imports_list`, `ui_imports_rollback_plan` and the
 consented, plan-bound `ui_imports_rollback` undo them, except when a rollback
-would delete reviewed work, which stays in the desktop. No tool takes a path,
+would delete reviewed work, which stays in the desktop. The consent digest
+includes the core rollback scope, which the writer checks again before deleting.
+No tool takes a path,
 and results never carry one. A restricted provider gets counts and the column
 plan, without dates, amounts or the filename. Descriptor, xpub, address and
 credential-backed connections are never created by the assistant:

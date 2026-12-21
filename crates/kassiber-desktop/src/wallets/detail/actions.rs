@@ -887,11 +887,14 @@ pub fn confirm_rollback(app: &mut App) {
     let Some(r) = app.wallets.detail.rollback.as_ref() else {
         return;
     };
-    if r.pending || r.plan_pending || r.plan.is_none() {
+    let Some(digest) = r.plan.as_ref().and_then(|p| s(p, "plan_digest")) else {
+        return;
+    };
+    if r.pending || r.plan_pending {
         return;
     }
     let id = s(&r.batch, "id").unwrap_or("").to_owned();
-    let args = json!({"batch": id, "confirm": "DELETE", "expected_scope": app.expected_scope()});
+    let args = json!({"batch": id, "confirm": "DELETE", "plan_digest":digest, "expected_scope": app.expected_scope()});
     if app
         .send("ui.imports.rollback", args, "wallets.detail.rollback")
         .is_some()

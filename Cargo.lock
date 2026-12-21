@@ -2782,6 +2782,7 @@ dependencies = [
  "kassiber-pytext",
  "kassiber-store",
  "kassiber-wallets",
+ "sha2 0.11.1",
 ]
 
 [[package]]

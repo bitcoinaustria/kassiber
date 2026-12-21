@@ -24,7 +24,7 @@ pub enum ImportRuns<'a> {
     /// `plan_rollback` with the book's `input_version` appended.
     Review(&'a str),
     /// `rollback_batch`: delete what the run created, then the run.
-    Rollback(&'a str),
+    Rollback(&'a str, &'a str),
     /// The profile's journal input version.
     InputVersion,
 }
@@ -152,7 +152,17 @@ pub fn list_for_ai(
 /// `review_rollback(conn, profile, batch_ref)`: `plan_rollback` bound to the
 /// book version, for a caller that needs consent.
 pub fn review(book: &mut dyn Book, batch: &str) -> Result<Value, ToolError> {
+    reviewed_scope(book, batch).map(|(plan, _)| plan)
+}
+
+fn reviewed_scope(book: &mut dyn Book, batch: &str) -> Result<(Value, String), ToolError> {
     let mut reviewed = book.import_runs(ImportRuns::Review(batch))?;
+    // Include the core's deletion scope in the consent digest and retain it
+    // locally for the check under the writer lock.
+    let scope = match get(&reviewed, "plan_digest") {
+        Some(Value::Str(d)) => crate::pyval::lossy(d),
+        _ => return Err(AppError::new("rollback_plan_stale", "Missing rollback preview").into()),
+    };
     let mut blockers = Vec::new();
     let to_delete = get(&reviewed, "transactions_to_delete").is_some_and(kassiber_envelope::truthy);
     if !to_delete {
@@ -195,8 +205,13 @@ pub fn review(book: &mut dyn Book, batch: &str) -> Result<Value, ToolError> {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
+    // The AI projection ends with the consent digest and never exposes
+    // the local confirmation argument as a separate field.
+    if let Value::Dict(items) = &mut reviewed {
+        items.retain(|(k, _)| *k != Key::from("plan_digest"));
+    }
     kassiber_envelope::set(&mut reviewed, "plan_digest", s(digest));
-    Ok(reviewed)
+    Ok((reviewed, scope))
 }
 
 /// `apply_reviewed_rollback(...)`: roll back only if the reviewed plan still
@@ -207,7 +222,7 @@ fn apply(
     plan_digest: &Value,
     expected_input_version: &Value,
 ) -> Result<Value, ToolError> {
-    let current = review(book, batch)?;
+    let (current, scope) = reviewed_scope(book, batch)?;
     let field = |key: &str| get(&current, key).cloned().unwrap_or(Value::Null);
     if !py_eq(&field("input_version"), expected_input_version)
         || !py_eq(&field("plan_digest"), plan_digest)
@@ -235,7 +250,7 @@ fn apply(
                 .into(),
         );
     }
-    book.import_runs(ImportRuns::Rollback(batch))
+    book.import_runs(ImportRuns::Rollback(batch, &scope))
 }
 
 /// `_imports_rollback_ai_payload(conn, runtime, arguments, apply=...)`.
@@ -306,7 +321,8 @@ mod tests {
         fn import_runs(&mut self, request: ImportRuns<'_>) -> Result<Value, ToolError> {
             match request {
                 ImportRuns::Review(_) => Ok(self.plan.clone()),
-                ImportRuns::Rollback(_) => {
+                ImportRuns::Rollback(_, scope) => {
+                    assert_eq!(scope, "reviewed-scope");
                     self.rolled_back = true;
                     Ok(dict([
                         ("source_filename", s("Kraken_max.csv")),
@@ -338,6 +354,7 @@ mod tests {
             ("also_removed", also_removed),
             ("journals_invalidated", Value::Bool(true)),
             ("input_version", Value::from(7)),
+            ("plan_digest", s("reviewed-scope")),
         ])
     }
 

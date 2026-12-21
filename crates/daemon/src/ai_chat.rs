@@ -242,20 +242,22 @@ impl AiBook for ProxyBook<'_> {
         enum Owned {
             List(Value),
             Review(String),
-            Rollback(String),
+            Rollback(String, String),
             InputVersion,
         }
         let owned = match request {
             ImportRuns::List(arguments) => Owned::List(arguments.clone()),
             ImportRuns::Review(batch) => Owned::Review(batch.to_owned()),
-            ImportRuns::Rollback(batch) => Owned::Rollback(batch.to_owned()),
+            ImportRuns::Rollback(batch, digest) => {
+                Owned::Rollback(batch.to_owned(), digest.to_owned())
+            }
             ImportRuns::InputVersion => Owned::InputVersion,
         };
         answer!(self, Value, |book: &mut HostBook<'_>| book.import_runs(
             match &owned {
                 Owned::List(arguments) => ImportRuns::List(arguments),
                 Owned::Review(batch) => ImportRuns::Review(batch),
-                Owned::Rollback(batch) => ImportRuns::Rollback(batch),
+                Owned::Rollback(batch, digest) => ImportRuns::Rollback(batch, digest),
                 Owned::InputVersion => ImportRuns::InputVersion,
             }
         ))

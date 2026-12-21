@@ -169,8 +169,9 @@ The assistant's attachment import uses AI-only kinds that are not in
 `ui.wallets.import_attachment.plan` / `.apply`, `ui.imports.rollback.plan`,
 `ui.attachments.add_from_chat` and `ui.wallets.request_input`. Each names a
 chat file by its id (`file-1` …), never a path. Its `ui.imports.list` and `ui.imports.rollback`
-calls go through the AI executor with plan-digest binding, not the desktop's
-`dry_run` / `confirm` arguments. See
+calls go through the AI executor with a separate consent digest. Desktop
+rollback uses `dry_run: true`, then `confirm: "DELETE"` and the returned
+`plan_digest`. Both paths recheck the deletion scope before writing. See
 [onboarding with the assistant](imports.md#onboarding-an-unsupported-exchange-with-the-assistant).
 
 `supported_kinds` describes daemon capabilities, not renderer authority. The

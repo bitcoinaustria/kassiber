@@ -490,7 +490,11 @@ or access to wallet configuration or material.
 The CLI preserves implicit planning without `--confirm`, the distinct
 `imports.rollback.plan` envelope and `--dry-run` precedence. The daemon kinds
 `ui.imports.list` and `ui.imports.rollback` preserve active-book scope checks,
-`confirm='DELETE'` and `applied`. Like Python, a successfully applied daemon
+`confirm='DELETE'` and `applied`. Since this checkpoint a confirmation
+also requires the preview's `plan_digest` (`--plan-digest` on the CLI).
+The writer checks the reviewed rows and input version again before
+[deleting the run](imports.md#import-runs-and-rolling-one-back).
+Like Python, a successfully applied daemon
 rollback writes its final response and closes the daemon; planning and errors
 leave it running. Python-only internal-error traceback text is not fabricated
 by Rust; expected application errors and successful records compare as bytes.

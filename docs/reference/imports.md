@@ -1126,13 +1126,19 @@ For importers that record a run:
 ```bash
 kassiber imports list --workspace W --profile P
 kassiber imports rollback --batch <id>            # reports the plan, deletes nothing
-kassiber imports rollback --batch <id> --confirm   # deletes
+kassiber imports rollback --batch <id> --confirm --plan-digest <plan_digest>
 ```
 
-Daemon kinds are `ui.imports.list` and `ui.imports.rollback` (`dry_run` for the
-plan, then `confirm: "DELETE"`); the desktop shows the runs on the connection's
-detail screen with a rollback action. The assistant's rollback is plan-bound
-instead; see [onboarding with the assistant](#onboarding-an-unsupported-exchange-with-the-assistant).
+Use the `plan_digest` from the preview you reviewed. The desktop carries it
+automatically from the rollback dialog on the connection's detail screen.
+The daemon uses `ui.imports.list` and `ui.imports.rollback` (`dry_run` for
+the plan, then `confirm: "DELETE"` with that plan's `plan_digest`).
+Before deleting, the service checks the book input version, run, membership,
+transactions and dependent rows under the writer lock. Even replacing one
+attachment with another can invalidate the plan without changing the counts.
+On `rollback_plan_stale`, open the preview again and review all deletions.
+The assistant also requires consent and blocks removal of reviewed work.
+See [onboarding with the assistant](#onboarding-an-unsupported-exchange-with-the-assistant).
 
 What a rollback does and does not remove:
 
@@ -1361,7 +1367,7 @@ wallet to its platform (`wallets update --wallet <wallet> --config
 [custody resolution](custody-resolution.md#platform-bindings)). Books that
 hold API-synced rows in a wallet of another kind keep them as they are. To
 move rows into the provider's wallet instead, roll the file import back
-(`imports rollback --batch <id> --confirm`, see
+(`imports rollback --batch <id> --confirm --plan-digest <plan_digest>`, see
 [import runs](#import-runs-and-rolling-one-back)) or, for API-synced rows,
 delete that wallet (`wallets delete --wallet <wallet> --cascade`), then import
 or sync again into the provider's wallet. Notes, tags and attachments on the
@@ -1906,6 +1912,8 @@ Behavior:
 - `gethistory` rows become wallet transactions using Wasabi's signed net wallet
   effect, timestamp/block height, label, txid, and `islikelycoinjoin` evidence
 - Wasabi 2.8 `datetime` accepts a JSON integer in Unix seconds or ISO text.
+  When `datetime` is missing, zero or false, a valid `date` or `time` can
+  supply the event date. The fallback supplies no confirmation time.
   For example, `1576568069` becomes `2019-12-17T07:34:29Z`. The time also
   supplies `confirmed_at` for a positive block height, excluding the mempool
   and unknown height markers. Fractional block heights are rejected in both
