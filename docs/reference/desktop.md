@@ -547,6 +547,10 @@ default-root migration moves it (`src/persist/file.rs`).
 The lock screen uses the project name from the local catalog when
 available and a generic heading otherwise. Choose a neutral project name if
 you share your screen or allow other software to read your local files.
+Unlock failures use localized messages without raw daemon text. When the
+daemon reports a retry delay, the lock screen counts down in seconds. You
+can edit the field or choose another set during the wait. Unlocking always
+requires a new action after the countdown.
 After unlock, the switcher gets workspace and profile names from the open
 database. Preferences remember the launch target without caching those names.
 See [local metadata](privacy-and-security.md#local-storage) for what remains visible.

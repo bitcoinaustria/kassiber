@@ -355,6 +355,71 @@ mod tests {
         a
     }
 
+    fn refused(a: &mut App, code: &str, seconds: Value) {
+        let id = inject(a, "daemon.unlock", "app.unlock");
+        crate::app::tests::answer_error(
+            a,
+            &id,
+            json!({
+                "code":code, "message":"sensitive path", "hint":"private hint",
+                "details":{"retry_after_seconds":seconds}
+            }),
+        );
+        a.pump();
+    }
+
+    #[test]
+    fn retry_wait_blocks_both_unlock_methods_and_never_resubmits() {
+        let mut a = locked();
+        a.clock = 10.25;
+        refused(&mut a, "local_auth_rate_limited", json!(5));
+        assert_eq!(a.lock.retry_seconds, 5);
+        assert!(a.lock.error.is_none());
+        let sent = a.sent.len();
+        a.lock.passphrase = TextEdit::new("edited");
+        super::super::unlock(&mut a);
+        a.submit_unlock();
+        crate::secrets::start_touch_unlock(&mut a);
+        assert!(!a.lock.submitting && !a.lock.touch_submitting);
+        let mut tx = rune::Tx::default();
+        assert!(!a.lock.poll_retry(11.0, &mut tx));
+        assert!(a.lock.poll_retry(14.75, &mut tx));
+        assert_eq!(a.lock.retry_seconds, 1);
+        assert!(a.lock.poll_retry(15.25, &mut tx));
+        assert_eq!(a.lock.retry_seconds, 0);
+        assert_eq!(a.lock.passphrase.text, "edited");
+        assert_eq!(a.sent.len(), sent);
+        a.submit_unlock();
+        assert!(a.lock.submitting);
+    }
+
+    #[test]
+    fn retry_wait_belongs_to_the_selected_set() {
+        let mut a = locked();
+        refused(&mut a, "local_auth_rate_limited", json!(30));
+        assert_eq!(a.lock.retry_seconds, 30);
+        choose(&mut a, "b");
+        assert_eq!(a.lock.retry_seconds, 0);
+        assert!(a.locked && a.lock.error.is_none());
+    }
+
+    #[test]
+    fn unlock_messages_use_local_copy_and_only_trust_valid_delays() {
+        let mut a = locked();
+        for (code, seconds, key) in [
+            ("local_auth_rate_limited", Value::Null, "retryLater"),
+            ("local_auth_rate_limited", json!(900), "retryLater"),
+            ("local_auth_denied", json!(5), "passphraseFailed"),
+            ("project_in_use", Value::Null, "setInUse"),
+            ("missing_database", Value::Null, "setMissing"),
+            ("unknown", Value::Null, "unlockFailed"),
+        ] {
+            refused(&mut a, code, seconds);
+            assert_eq!(a.lock.error, Some(t(&format!("chrome:lock.{key}"))));
+            assert_eq!(a.lock.retry_seconds, 0);
+        }
+    }
+
     #[test]
     fn large_catalog_searches_only_aliases_and_forgets_the_query() {
         let mut a = quiet_app();

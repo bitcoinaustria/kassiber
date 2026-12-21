@@ -76,12 +76,17 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
             "move_interrupted" => "interrupted",
             "project_exists" => "exists",
             "stale_context" => "stale",
+            "local_auth_rate_limited" => "retryLater",
             "local_auth_denied" | "auth_required" => "authFailed",
             _ => "failed",
         };
         b.separate.confirmed = false;
-        b.error = Some(t(&format!("onboarding:books.move.{key}")));
-        if key == "authFailed" {
+        b.error = Some(if key == "retryLater" {
+            crate::app::unlock_failure(r)
+        } else {
+            t(&format!("onboarding:books.move.{key}"))
+        });
+        if matches!(key, "authFailed" | "retryLater") {
             b.separate.auth = TextEdit::new("");
         } else if key == "exists" {
             b.separate.review = false;

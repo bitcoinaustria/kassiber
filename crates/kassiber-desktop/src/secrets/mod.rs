@@ -1324,7 +1324,7 @@ pub fn before_passphrase_unlock(app: &mut App) {
 /// "Unlock with Touch ID" (`submitTouchId` → `unlockWithTouchId`): read the saved passphrase
 /// behind Touch ID, then unlock with it.
 pub fn start_touch_unlock(app: &mut App) {
-    if app.lock.touch_submitting || app.lock.submitting {
+    if app.lock.touch_submitting || app.lock.submitting || app.lock.retry_seconds > 0 {
         return;
     }
     app.lock.error = None;
@@ -1478,7 +1478,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
             _ => {}
         }
-        app.lock.error = Some(touch_failure(r));
+        app.lock.error = (app.lock.retry_seconds == 0).then(|| touch_failure(r));
         return;
     }
     let remember = app.secrets.remember.take();

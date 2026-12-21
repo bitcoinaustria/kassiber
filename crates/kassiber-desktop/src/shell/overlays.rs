@@ -23,6 +23,8 @@ pub struct LockUi {
     pub revealed: bool,
     pub error: Option<String>,
     pub submitting: bool,
+    retry_until: f64,
+    pub retry_seconds: u64,
     /// Unlock attempts on this screen.
     pub attempt: u32,
     /// A book whose opening asked for its passphrase (`pendingProjectUnlock`): the unlock opens
@@ -49,6 +51,8 @@ impl Default for LockUi {
             revealed: false,
             error: None,
             submitting: false,
+            retry_until: 0.0,
+            retry_seconds: 0,
             attempt: 0,
             pending_project: None,
             touch_submitting: false,
@@ -56,6 +60,27 @@ impl Default for LockUi {
             use_passphrase: false,
             caps_lock: false,
         }
+    }
+}
+
+impl LockUi {
+    // The daemon enforces the delay per database. This local display is reset on set change.
+    pub fn wait_before_retry(&mut self, now: f64, seconds: u64) {
+        self.retry_until = now + seconds as f64;
+        self.retry_seconds = seconds;
+    }
+
+    pub fn poll_retry(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        if self.retry_seconds == 0 {
+            return false;
+        }
+        let remaining = (self.retry_until - now).max(0.0);
+        let seconds = remaining.ceil() as u64;
+        if seconds > 0 {
+            let next_tick = remaining - (seconds - 1) as f64;
+            tx.wake_after(std::time::Duration::from_secs_f64(next_tick.max(0.01)));
+        }
+        std::mem::replace(&mut self.retry_seconds, seconds) != seconds
     }
 }
 
@@ -115,7 +140,7 @@ pub fn lock(app: &mut App) {
 /// The lock screen's submit: the passphrase (or, for a plaintext book, nothing) to the daemon.
 /// When the unlock should also save it for Touch ID, the passphrase is kept until it succeeds.
 pub fn unlock(app: &mut App) {
-    if app.lock.touch_submitting {
+    if app.lock.touch_submitting || app.lock.retry_seconds > 0 {
         return;
     }
     crate::secrets::before_passphrase_unlock(app);
@@ -159,16 +184,19 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .gap(tk.r(0.75));
     // The way in, the reserved line and the other way in (with Touch ID leading, its way out
     // comes before the line), then the Touch ID notes.
+    let blocked = busy || l.retry_seconds > 0;
     form = form.child(if touch {
-        touch_button(tk, l.touch_submitting, busy)
+        touch_button(tk, l.touch_submitting, blocked)
     } else if required {
         col()
             .w_full()
             .gap(tk.r(0.75))
             .child(passphrase_field(app, tk, busy))
-            .child(unlock_button(tk, l.submitting, &t("chrome:lock.unlock"), busy).on_press(unlock))
+            .child(
+                unlock_button(tk, l.submitting, &t("chrome:lock.unlock"), blocked).on_press(unlock),
+            )
     } else {
-        unlock_button(tk, l.submitting, &t("chrome:lock.openBooks"), busy)
+        unlock_button(tk, l.submitting, &t("chrome:lock.openBooks"), blocked)
             .autofocus()
             .on_press(unlock)
     });
@@ -476,6 +504,16 @@ fn status_line(app: &App, tk: &Tk, width: f32, touch: bool) -> El {
         .gap(tk.r(0.375))
         .justify_center();
     let (key, role, glyph, color, words) = match &l.error {
+        _ if l.retry_seconds > 0 => (
+            "sh-lock-retry",
+            "status",
+            &I::CLOCK,
+            tk.warn.solid,
+            tr(
+                "chrome:lock.retryIn",
+                &[("seconds", &l.retry_seconds.to_string())],
+            ),
+        ),
         Some(e) => (
             "sh-lock-error",
             "alert",
