@@ -1697,6 +1697,20 @@ mod transient_tests {
     }
 
     #[test]
+    fn select_year_from_the_period_below_the_report_title() {
+        let data = json!({"year":2025,"availableYears":[2025,2024]});
+        let period = model::Report::parse(&data).period_of(2025);
+        let mut rt = crate::shell::open_page_menu("rep-year", &period, |app| {
+            app.route = crate::app::Route("/reports".into());
+            app.reports.report.journal_entry_started = true;
+            app.reports.report.reports.insert(0, Load::Ready(data));
+        });
+        rt.click("rep-year-opt-2024");
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.reports.report.year, Some(2024));
+    }
+
+    #[test]
     fn report_details_are_collapsed_on_a_new_visit() {
         let mut ui = Ui::default();
         assert!(!ui.show_rules && !ui.show_journal_breakdown);

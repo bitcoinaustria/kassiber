@@ -20,7 +20,8 @@ pub fn scene_open(app: &mut App, id: &str) {
         json!({"query": id}),
         "graph-dev:resolve",
     );
-    super::ensure(app, id);
+    super::ensure_local(app, id);
+    super::ensure_lookups(app, id);
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         app.pump();

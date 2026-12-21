@@ -372,6 +372,8 @@ pub struct DetailUi {
     pub active_tab: usize,
     /// The tab whose icon shows the close mark (pointer over the tab chip).
     pub tab_hover: Option<usize>,
+    /// Transaction tab targeted by the context menu, which can be in the background.
+    pub tab_menu: Option<usize>,
     /// The `+` (Open in side panel) menu.
     pub add_open: bool,
     /// `sidePanelWidth`: default 600, 480–1680.
@@ -419,6 +421,7 @@ impl Default for DetailUi {
             tabs: vec![],
             active_tab: 0,
             tab_hover: None,
+            tab_menu: None,
             add_open: false,
             width: DEFAULT_WIDTH,
             maximized: false,
@@ -587,13 +590,18 @@ pub fn activate(app: &mut App, i: usize) {
 
 /// "Keep open": the preview keeps its own tab.
 pub fn pin(app: &mut App) {
-    if let Some(t) = app.detail.tabs.get_mut(app.detail.active_tab) {
+    pin_tab(app, app.detail.active_tab);
+}
+
+fn pin_tab(app: &mut App, i: usize) {
+    if let Some(t) = app.detail.tabs.get_mut(i) {
         t.pinned = true;
     }
 }
 
 /// Closes tab `i` (the active one shows the last remaining tab, or the panel closes).
 pub fn close_tab(app: &mut App, i: usize) {
+    app.detail.tab_menu = None;
     if i != app.detail.active_tab {
         if i < app.detail.tabs.len() {
             app.detail.tabs.remove(i);
@@ -603,7 +611,12 @@ pub fn close_tab(app: &mut App, i: usize) {
         }
         return;
     }
+    let in_background = crate::assistant::panel::in_front(app);
     close(app);
+    if in_background && let Some(o) = &app.detail.open {
+        // The next parked record is not a new request to bring Details forward.
+        app.assistant.seen_detail = Some(o.id().unwrap_or_default().to_owned());
+    }
 }
 
 /// The host's row order, for "Save & next" (the Transactions table sets it; empty elsewhere).
@@ -613,6 +626,7 @@ pub fn set_nav_list(app: &mut App, ids: Vec<String>) {
 }
 
 fn open_inner(app: &mut App, id: &str, tab: Tab, trail: Vec<String>, follow_from: Option<String>) {
+    app.detail.tab_menu = None;
     if app.detail.tabs.is_empty()
         || app.detail.open.is_none() && app.detail.active_tab >= app.detail.tabs.len()
     {
@@ -689,6 +703,7 @@ pub fn close(app: &mut App) {
     }
     app.detail.open = None;
     app.detail.tab_hover = None;
+    app.detail.tab_menu = None;
     app.detail.add_open = false;
     if app.detail.tabs.is_empty() {
         app.detail.maximized = false;
@@ -771,6 +786,7 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
             rebind_changed(app, &d);
         }
     }
+    graph::ensure_local(app, &id);
     if !same_row || !keep_draft {
         let to = Target {
             panel,
@@ -779,9 +795,7 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
         };
         side_reads(app, &to);
     }
-    // Every load (a reload after a book refresh too): the graph re-reads its local projection
-    // when the book changed since; otherwise the cached graph is reused.
-    graph::ensure(app, &id);
+    graph::ensure_lookups(app, &id);
 }
 
 /// Rebinds only the text fields whose draft value differs from what they show, so a field being

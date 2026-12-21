@@ -301,7 +301,11 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     card = card.child(header.child(actions));
     if !hide && let Some(chips) = table::chips(app, tk) {
-        card = card.child(chips.w_full());
+        let mut filters = row().w_full().gap(tk.r(0.5)).center_y().child(chips);
+        if ui.filters.active_count() > 1 {
+            filters = filters.child(table::clear_filters(tk));
+        }
+        card = card.child(filters);
     }
     if matches!(ui.list, ListState::Failed(_)) && !ui.refreshing {
         return card.child(

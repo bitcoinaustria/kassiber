@@ -4,8 +4,8 @@
 //! The layout is the web's exactly (1500 × span virtual canvas, 1 scene unit = 100 px,
 //! mempool's band of 100 px). The scene is orthographic and nearly planar (ribbons are
 //! 0.07 deep, coins at most 0.5), so it is drawn by rotating every vertex with the same
-//! pitch/yaw pivot and projecting orthographically: ribbons with a static glass
-//! gradient, a fine pixel pattern at the coin and silver edges;
+//! pitch/yaw pivot and projecting orthographically: smoked glass ribbons with static
+//! silver edges;
 //! coins as shaded boxes (visible faces only, painter-sorted); the collar as a tube loop split
 //! into a back half (behind the ribbons) and a front half. What it cannot do: transmission,
 //! refraction, clearcoat reflections of the room environment and tone mapping.
@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use rune::color::hex;
-use rune::{Color, LineCap, Shape, ShapeGradient};
+use rune::{Color, LineCap, Shape};
 
 use super::data::Payload;
 use super::geometry::{self, Line, Opts};
@@ -443,93 +443,12 @@ fn h(s: &str) -> Color {
     hex(s).expect("colour")
 }
 
-/// One continuous fill per ribbon. Project the span onto a tilted light axis
-/// so the reflection stays between the ring and the coin even on a steep bend.
-fn glass_gradient(ring: [f32; 2], coin: [f32; 2], dark: bool, frosted: bool) -> ShapeGradient {
-    let (base, reflection, end) = match (dark, frosted) {
-        (true, false) => ("#37383a", "#747679", "#242527"),
-        (false, false) => ("#56575a", "#85868a", "#353638"),
-        (true, true) => ("#a2a3a6", "#bcbdbf", "#818285"),
-        (false, true) => ("#bfc1c5", "#e0e1e3", "#9d9fa3"),
-    };
-    let (base, reflection, end) = (h(base), h(reflection), h(end));
-    let tilt = 0.48;
-    let dx = (coin[0] - ring[0] + tilt * (coin[1] - ring[1])) / (1.0 + tilt * tilt);
-    let blur = if frosted { 0.12 } else { 0.012 };
-    ShapeGradient::linear(
-        ring,
-        [ring[0] + dx, ring[1] + tilt * dx],
-        [
-            (0.0, base),
-            (0.23 - blur, base),
-            (0.23 + blur, reflection),
-            (0.32 + blur, reflection.mix(end, 0.15)),
-            (0.60, end),
-            (0.68, end.mix(base, 0.75)),
-            (0.76, end),
-            (1.0, end),
-        ],
-    )
-}
-
-/// Both edges start at the coin. Interpolate between matching samples so
-/// cells follow the bend without crossing the silver rim. Bound the work
-/// independently of the window scale and skip hairlines and zero stubs.
-fn pixel_end(
-    mut shape: Shape,
-    left: &[[f32; 2]],
-    right: &[[f32; 2]],
-    px: f32,
-    frosted: bool,
-) -> Shape {
-    if px < 5.0 || left.len() <= 2 {
-        return shape;
-    }
-    let rows = (px / 3.0).round().clamp(2.0, 8.0) as usize;
-    let cell = px / rows as f32;
-    let mix =
-        |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    let mid = |i| mix(left[i], right[i], 0.5);
-    let start = mid(0);
-    let distance = |i| (mid(i)[0] - start[0]).abs();
-    let span = distance(left.len() - 1) * 0.19;
-    let cols = ((span / cell).round() as usize).clamp(1, 12);
-    let at = |x: f32, y: f32| {
-        let d = x * span / cols as f32;
-        let mut i = 1;
-        while i + 1 < left.len() && distance(i) < d {
-            i += 1;
-        }
-        let t = (d - distance(i - 1)) / (distance(i) - distance(i - 1)).max(0.001);
-        let edge = |j| mix(left[j], right[j], y / rows as f32);
-        mix(edge(i - 1), edge(i), t)
-    };
-    for col in 0..cols {
-        for row in 0..rows {
-            let noise = ((col * 13 + row * 7 + row * col * 3 + col * col) % 29) as f32 / 28.0;
-            let fade = (1.0 - col as f32 / cols as f32 + 0.4 * (noise - 0.5)).clamp(0.0, 1.0);
-            let alpha = fade * fade * (0.17 + 0.23 * noise);
-            if alpha < 0.035 {
-                continue;
-            }
-            let (x, y) = (col as f32, row as f32);
-            let ink = if frosted && noise < 0.5 {
-                Color::BLACK
-            } else {
-                Color::WHITE
-            };
-            shape = shape.fill(
-                [
-                    at(x + 0.1, y + 0.1),
-                    at(x + 0.9, y + 0.1),
-                    at(x + 0.9, y + 0.9),
-                    at(x + 0.1, y + 0.9),
-                ],
-                ink.alpha(alpha),
-            );
-        }
-    }
-    shape
+/// A soft light along the inside of a curved edge. The inset is half the stroke width.
+fn inner_edge(edge: &[[f32; 2]], opposite: &[[f32; 2]], inset: f32) -> Vec<[f32; 2]> {
+    edge.iter()
+        .zip(opposite)
+        .map(|(a, b)| [a[0] + (b[0] - a[0]) * inset, a[1] + (b[1] - a[1]) * inset])
+        .collect()
 }
 
 fn shade(c: Color, light: f64) -> Color {
@@ -832,11 +751,7 @@ impl Draw<'_> {
         let front_n = [0.0, 0.0, 1.0];
         let facing = cam.normal_z(front_n) >= 0.0;
         let face_z = if facing { d } else { -d };
-        let rim = if self.dark {
-            h("#e5e6e8")
-        } else {
-            h("#414245")
-        };
+        let rim = h("#dce4ef");
         let depths: Vec<f64> = sc
             .ribbons
             .iter()
@@ -873,8 +788,7 @@ impl Draw<'_> {
                 };
                 shape = shape.fill(face, gold.alpha(if r.estimated { 0.55 } else { 0.88 }));
             } else if px < 3.0 || r.thickness < EDGED || r.points.len() <= 2 {
-                // Rune slices gradients into triangles. Also gate on scene
-                // thickness to keep a large fan cheap even when maximized.
+                // Skip edge strokes on hairlines and large fans even when maximized.
                 let ink = if r.estimated {
                     h("#acadb0")
                 } else if self.dark {
@@ -884,16 +798,46 @@ impl Draw<'_> {
                 };
                 shape = shape.fill(face, ink);
             } else {
-                let project = |[x, y]: [f64; 2]| cam.project([x, y, face_z]).0;
-                let ring = project(r.points[r.points.len() - 1]);
-                let coin = project(r.points[0]);
-                shape =
-                    shape.fill_gradient(face, glass_gradient(ring, coin, self.dark, r.estimated));
-                shape = pixel_end(shape, &lf, &rf, px, r.estimated);
-                let width = (0.024 * ppu).clamp(0.65, 1.6) as f32;
+                // A flat face avoids the visible steps of CPU gradient tessellation.
+                let ink = match (self.dark, r.estimated) {
+                    (true, false) => "#25282c",
+                    (false, false) => "#535558",
+                    (true, true) => "#9b9da1",
+                    (false, true) => "#b9bbbe",
+                };
+                shape = shape.fill(face, h(ink));
+                // Both paths start at the coin. The upper edge swaps sides at the collar.
+                let (top, bottom) = if lf[0][1] <= rf[0][1] {
+                    (lf, rf)
+                } else {
+                    (rf, lf)
+                };
+                let width = (px * 0.055).clamp(0.65, 2.2);
+                let strength = if self.dark { 1.0 } else { 0.55 };
+                if px >= 10. {
+                    for (edge, opposite, inset, opacity) in [
+                        (&top, &bottom, 0.11, 0.045),
+                        (&top, &bottom, 0.05, 0.115),
+                        (&bottom, &top, 0.05, 0.065),
+                    ] {
+                        shape = shape.stroke_with(
+                            inner_edge(edge, opposite, inset),
+                            false,
+                            px * inset * 2.,
+                            LineCap::Butt,
+                            rim.alpha(opacity * strength),
+                        );
+                    }
+                }
                 shape = shape
-                    .stroke_with(lf, false, width, LineCap::Butt, rim.alpha(0.82))
-                    .stroke_with(rf, false, width, LineCap::Butt, rim.alpha(0.60));
+                    .stroke_with(top, false, width, LineCap::Butt, rim.alpha(0.70 * strength))
+                    .stroke_with(
+                        bottom,
+                        false,
+                        width,
+                        LineCap::Butt,
+                        rim.alpha(0.32 * strength),
+                    );
             }
             if self.highlight == Some(r.part.as_str()) {
                 let sleeve = if r.fee {
@@ -1013,23 +957,5 @@ impl Draw<'_> {
 
         shape = collar_half(shape, &projected, true, tube, collar_c, collar_core);
         (shape, picks.with_boxes())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cpu_pixels_skip_stubs_and_hairlines_and_stay_bounded_at_large_scales() {
-        for direction in [-1.0, 1.0] {
-            let left = [[0., 0.], [direction * 20., 0.], [direction * 4000., 0.]];
-            let right = left.map(|[x, y]| [x, y + 100.]);
-            assert!(pixel_end(Shape::new(), &left[..2], &right[..2], 100., false).is_empty());
-            assert!(pixel_end(Shape::new(), &left, &right, 2., false).is_empty());
-            let pixels = pixel_end(Shape::new(), &left, &right, 100., false);
-            assert!((1..=12 * 8).contains(&pixels.ops.len()));
-            assert_eq!(pixels, pixel_end(Shape::new(), &left, &right, 100., false));
-        }
     }
 }

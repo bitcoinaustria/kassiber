@@ -175,7 +175,7 @@ pub fn header(
     )
     .role("link")
     .on_press(|a: &mut App| a.navigate("/connections"));
-    let named_in_title = !c.is_backend() && crate::wallets::tree::allowed(app);
+    let named_in_title = crate::wallets::named_in_title(app, c);
     let left = row()
         .key("wd-identity")
         .min_w(0.0)

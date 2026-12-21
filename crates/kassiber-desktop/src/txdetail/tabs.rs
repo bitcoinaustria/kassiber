@@ -45,18 +45,10 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
     let hide = app.prefs.hide_sensitive();
     let dirt = o.dirty();
     let id_full = super::toolbar::identifier(r);
-    let copy_full = id_full.clone();
     // Keep identifiers on the same baseline as the text values beside them.
     let identifier = tk.txs(500.0).mono().lh(tk.r(1.25));
     let txid =
         super::widgets::sens(tk, draft::short_txid(&id_full), identifier, tk.fg, hide).truncate();
-    let copy_txid = copy_button(
-        app,
-        tk,
-        "txd-copy-txid",
-        &t("transactions:details.transactionId"),
-        copy_full,
-    );
     let price = if o.draft.pricing_source_kind.as_deref() == Some("manual_override")
         && !o.draft.manual_price.is_empty()
     {
@@ -184,15 +176,21 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
     };
     // Facts that only state a default or an absence (no explorer, no tags, included, no note)
     // are left out; one being edited stays, so the change shows.
-    let mut cells = vec![
-        super::widgets::fact_with(
+    let mut cells = Vec::new();
+    // When the source supplies no public or external ID, the fallback is the
+    // Kassiber row already shown in full below.
+    if id_full != ext_value {
+        let (id_label, id_hint) = super::toolbar::identifier_label(r);
+        cells.push(super::widgets::fact_with(
             tk,
-            &t("transactions:details.transactionId"),
-            Some(t("transactions:details.transactionIdHint")),
+            &id_label,
+            id_hint,
             false,
-            Some(copy_txid),
+            Some(copy_button(app, tk, "txd-copy-txid", &id_label, id_full)),
             txid,
-        ),
+        ));
+    }
+    cells.extend([
         fact(
             tk,
             &t("transactions:details.priceAtTime"),
@@ -210,7 +208,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
                 e.help_when_truncated(source)
             }
         }),
-    ];
+    ]);
     if let Some(explorer) = explorer {
         cells.push(fact(
             tk,

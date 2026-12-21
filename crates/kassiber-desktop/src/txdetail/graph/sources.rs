@@ -189,6 +189,9 @@ pub fn explorer(
 pub fn explorer_for_record(app: &App, r: &Value) -> Result<Explorer, NoExplorer> {
     let chain = r["chain"].as_str().unwrap_or("").trim().to_lowercase();
     let method = r["paymentMethod"].as_str().unwrap_or("");
+    if method == "Lightning" {
+        return Err(NoExplorer::NotOnChain);
+    }
     let network = if chain == "liquid" || (chain.is_empty() && method == "Liquid") {
         "liquid"
     } else if chain == "bitcoin" || (chain.is_empty() && method == "On-chain") {
@@ -280,6 +283,9 @@ pub fn offline(app: &App) -> bool {
 /// `graphLookupChain`: the chain a lookup for this row would ask (None for Lightning, exchange
 /// and manual rows).
 fn lookup_chain(r: &Value) -> Option<&'static str> {
+    if r["paymentMethod"] == "Lightning" {
+        return None;
+    }
     match r["chain"]
         .as_str()
         .unwrap_or("")

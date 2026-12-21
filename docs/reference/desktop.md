@@ -111,9 +111,10 @@ the Activity page's history read) and Logs (a live tail of the redacted
 in-memory log). Changes and Logs open only while developer tools are on,
 like their pages, and close when they are turned off. A surface reads
 nothing until it is opened. A transaction a page opens is that page's
-preview tab (in italics), replaced by the next one the page opens; pinning it
-(the pin button or a double click) keeps it open in a tab of its own, as is
-every transaction opened from a surface, so several stay open side by side.
+preview tab (in italics), replaced by the next one the page opens. Double-click
+the tab or right-click it and choose **Pin tab** to keep it open. Shift+F10
+opens the same menu on a focused tab. Pinning a background tab keeps the
+current tab in front. Transactions opened from a surface are already pinned.
 Closing a detail returns to the tab it was opened from. A tab's icon turns
 into its close mark on hover; a middle click or Delete closes it too, and
 only that tab. `+` in the tab bar adds a surface, and a panel whose last tab
@@ -169,7 +170,15 @@ absolute HTTP or HTTPS URLs with a host and no embedded credentials
 the configured explorer and are HTTP(S) only. Headless runs open no files or
 links.
 
-On Welcome, **Create new books** opens setup for new books. **Try the demo** offers
+On Welcome, **Create new books** uses a separate project if the current
+database is encrypted or already contains books. Choose a file name and a
+new passphrase. The file name appears in the local catalog and on the lock
+screen. The previous file can stay locked. Confirming Review creates the
+new file and opens it. Use the sidebar book switcher to return to the
+previous file with its own passphrase. Adding a book within a set from
+**Manage books** still shares that file's encryption.
+
+**Try the demo** offers
 private and business examples. If a demo fails to open, a message stays
 under the button until you retry or choose another action. A saved assistant
 panel or composer waits until a book opens before reading its providers.
@@ -367,9 +376,12 @@ for all books and the CLI before creating the books. Other choices leave
 that switch alone. In a new folder, Offline skips provider setup and hides
 the assistant. It can be enabled again in Settings → Assistant.
 
-Folders with books keep their servers, providers and storage settings. The
-assistant step offers the desktop-wide **Use the assistant** switch for these
-folders. Offline skips that step and preserves the existing switch.
+A separate file has its own server and assistant setup. If the previous
+file is locked, enter a server manually and test it in Settings after setup.
+An explicit `--data-root` confines setup to that folder. Existing books
+there share servers, providers and encryption. In that case the assistant
+step offers the desktop-wide **Use the assistant** switch and Offline
+skips the step, preserving the existing switch.
 For a new folder, **Set up later** leaves the desktop preference unchanged
 and **No AI** hides the assistant. The shared
 [assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
@@ -427,10 +439,13 @@ the page inset grows from 16 to 20 to 24 points as the frame beside the
 navigation gets wider and taller. Opening, resizing or closing the right
 panel keeps the page inset and title position fixed.
 Gaps stay at 12 points between cards and 16 between
-sections. Table rows and controls keep their size. The toolbar in
-**Transactions** lets you choose a year when available. Use the date range
-in **Reports** to change the tax year or **History** in **Assistant** to
-open saved chats.
+sections. Table rows and controls keep their size. The title bar names the
+current page. In **Reports**, select the displayed period to change the tax
+year. In **Assistant**, open **History** to return to a saved chat.
+In **Transactions**, choose **Year**
+beside the date ranges to see a single calendar year. Both table views
+show active filters next to **Filters**. Remove one with its × or use
+**Clear all** when several are active.
 When the assistant or transaction details dock beside the page, the cards
 use the space left for the page. Widening the dock can move cards onto
 another row. Closing it restores the wider layout. A sheet over the page
@@ -715,14 +730,17 @@ which transaction is being edited.
 
 The pixel link between the two wallets uses their network colours. When
 you switch sides, a highlight travels towards the selected wallet. On the GPU
-a reflection spreads from the centre of the new graph across both sides.
+a brief highlight follows the ribbon edges out from the centre of the new graph.
 Both effects settle in under half a second and respect reduced motion.
 
 Expand the graph to use the page width. Escape or the upper-right restore
 button returns to the previous panel size. The review checklist sits in the
-header's timeline bar. The panel uses `ui.transactions.graph` to draw a local,
-read-only flow view. Valued
-Bitcoin vin/vout become proportional input/output strands with a distinct fee
+header's timeline bar. The panel requests the local, read-only flow view
+(`ui.transactions.graph`) before attachments and history. The first graph
+after opening a book can take longer while Kassiber derives wallet addresses.
+Subsequent graphs can reuse these local derivations until the book closes or locks.
+
+Valued Bitcoin vin/vout become proportional input/output strands with a distinct fee
 leg, reference-only or confidential records can show amountless public
 references, and unsupported imports get an explicit empty state instead of a
 guessed graph. Liquid legs this book's wallets unblinded during sync keep their
@@ -743,9 +761,8 @@ same shape instead of growing into a tall column of hairlines; the list below
 keeps every leg. It is seen from one fixed angle and does not turn. The
 smoked glass ribbons meet in a slim glass ring. A transaction spends all its inputs
 together. Their order does not say which input paid which output. Orange blocks
-mark your wallets. A fine pixel pattern fades into the wider ribbons near
-the blocks. The CPU fallback uses a static reflection in place of the GPU
-lighting effects. Frosted ribbons carry no known amount, and hidden values give every leg an equal share
+mark your wallets. The upper edges of the ribbons catch more light than the lower
+edges. The CPU fallback keeps this lighting static. Frosted ribbons carry no known amount, and hidden values give every leg an equal share
 of the same shape. The info button shows the legend for the current drawing.
 Inputs and outputs are listed below the graph, side by side when space permits. An input whose coin a row in this book
 created, and an output this book later spent, open that row in place: the book's
@@ -802,6 +819,18 @@ selection and the graph title names the wallet, including in graph focus,
 unless privacy mode hides it. Switching wallets here leaves the
 transaction being edited unchanged. Hover the pixel link for the recorded
 fee and link provenance.
+
+When there is no chain graph or linked route, a purchase or sale shows the
+asset and the trade value side by side. Only an exact exchange execution
+with a recorded total supplies the fiat side. A manual price or market quote
+leaves the trade value marked as unreported. Lightning entries show the wallet and
+amount in payment order, including fractional sats and any recorded fee.
+The two sides share the swap selector's pixel strip. It lights up once on
+opening and stays still with reduced motion. The bolt identifies Lightning
+without suggesting a routing path. A Lightning payment hash never opens a
+block explorer from this card. A standalone fee
+appears once. Other amounts are shown as recorded, with no adjustment for
+fees that may already be included. Privacy mode masks both sides and hides the fee.
 
 **Wallets & sources** shows the balance and trend across the book alongside
 transaction counts, the tax-free split where available and any coverage issues.

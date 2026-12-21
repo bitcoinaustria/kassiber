@@ -1140,6 +1140,11 @@ operator lease, and `unattended` opts into the separate CLI remembered-unlock
 credential. Brokered mode never falls through to remembered unlock. Unlocking
 one project does not unlock another.
 
+In the desktop, **Create new books** from Welcome gives additional books
+their own project by default. Its file name is visible in the local
+project catalog and on the lock screen. Choose a neutral name. Books added
+inside an open file share its database passphrase.
+
 Journal processing and review apply temporarily raise the connection's page
 cache to 128 MiB. This can retain more decrypted pages in RAM during the build;
 the prior cache setting is restored on return, including failure. Encryption,

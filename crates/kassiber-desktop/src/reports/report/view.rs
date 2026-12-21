@@ -247,10 +247,10 @@ fn header(
     let locked = app.reports.report.active.is_some();
     let open = app.reports.report.popup == Some(Popup::Year);
     let period = report.period_of(year);
-    let trigger = crate::ui::button::trigger(tk, "rep-year", None, &period, !locked)
+    let trigger = w::trigger(tk, "rep-year", Some(&I::CALENDAR_DAYS), &period, !locked)
         .role("combobox")
         .label(t("reports:page.taxYear"))
-        .a11y_value(period.clone())
+        .a11y_value(period)
         .help(t("reports:page.taxYear"));
     let trigger = if locked {
         trigger

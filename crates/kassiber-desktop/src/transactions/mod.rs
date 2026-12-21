@@ -182,7 +182,7 @@ impl TxUi {
             && !self.refreshing
             && !self.has_more
             && self.rows.is_empty()
-            && !self.filters.any_chip()
+            && self.filters.active_count() == 0
             && self.dash.as_ref().is_some_and(|d| d.buckets.is_empty())
             && !self.dash_failed
     }
@@ -1045,6 +1045,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if ui.export.open {
         export::dialog(app, tk, layer);
     }
+    if crate::wallets::add::showing(app) {
+        crate::overview::add_connection::dialog(app, cx, tk, layer);
+    }
     let timeline = ui.timeline.open && !ui.expanded;
     if !timeline
         && let ListState::Failed(msg) = &ui.list
@@ -1238,6 +1241,57 @@ mod switch_tests {
         let dock = rect("asst-dock");
         assert!(amount[1] > action[1] && amount[0] + amount[2] <= dock[0]);
         assert!(rt.find("txs-filters").is_some());
+    }
+
+    #[test]
+    fn filter_actions_stay_together_in_both_table_views() {
+        let size = (1440., 1000.);
+        let spec = rune::AppSpec::new(
+            "transactions",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity::default());
+            crate::assistant::hide_panel(a);
+            a.route = Route("/transactions".into());
+            page(a, false, json!([{"id":"a","date":"2024-06-11"}]));
+            a.txs.dash_queue.push_back(Some(a.txs.dash_key.clone()));
+            on_dash(
+                a,
+                &reply(json!({"history":{"years":[{"year":2024,"count":1}]}})),
+            );
+            a.txs.filters.chart = Some(ChartSel {
+                bucket_key: Some("2024-Q2".into()),
+                bucket_label: "Q2 24".into(),
+                segment: None,
+                external: false,
+            });
+        });
+        for expanded in [false, true] {
+            for multiple in [false, true] {
+                rt.update(|a, _| {
+                    a.txs.expanded = expanded;
+                    a.txs.filters.with_fees = multiple;
+                });
+                for _ in 0..4 {
+                    rt.frame(1. / 60.);
+                }
+                let (_, y) = rt.find("txs-filters").unwrap();
+                for key in ["txs-chip-chart", "txs-expand"] {
+                    let (_, cy) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+                    assert!((cy - y).abs() < 1., "{key} is on another line");
+                }
+                assert_eq!(rt.find("txs-clear-all").is_some(), multiple);
+                assert!(rt.find("txs-year-trigger").is_some());
+            }
+        }
+        rt.click("txs-year-trigger");
+        rt.frame(1. / 60.);
+        rt.click("txs-year-2024");
+        assert_eq!(rt.state.txs.period, Period::Year(2024));
     }
 
     #[test]

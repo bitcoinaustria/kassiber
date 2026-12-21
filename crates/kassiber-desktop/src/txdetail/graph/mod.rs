@@ -15,6 +15,7 @@
 //! see `auto`), which the daemon confines to that backend and refuses while offline.
 
 pub mod auto;
+mod bridge;
 mod data;
 mod dev;
 mod flat;
@@ -27,11 +28,11 @@ mod model;
 mod proposal;
 #[cfg(feature = "pro")]
 pub(crate) use proposal::Proposal;
+mod receipt;
 pub mod route;
 mod route_strings;
 pub mod sources;
 mod strip;
-mod trade;
 mod view;
 mod warnings;
 
@@ -97,8 +98,9 @@ pub struct GraphUi {
     approved: Option<String>,
     /// The swap leg picked for a transaction (record id, leg).
     selected_leg: Option<(String, LegKey)>,
-    /// Start time and last painted frame of the swap selector's one-shot pulse.
-    swap_pulse: Option<(f64, u8)>,
+    /// One clock shared by the swap selector and graphless receipts.
+    pulse: Option<bridge::Pulse>,
+    presented: Option<(u64, String)>,
     pub views: [ViewState; 3],
     /// Graph focus is on (the dev harness page shows it in the page; the panel only while
     /// `focus_shown` holds).
@@ -136,7 +138,8 @@ impl Default for GraphUi {
             tags: HashMap::new(),
             approved: None,
             selected_leg: None,
-            swap_pulse: None,
+            pulse: None,
+            presented: None,
             views: Default::default(),
             expanded: false,
             flat: false,
@@ -233,32 +236,51 @@ fn request(app: &mut App, reference: &str, public: bool) {
     }
 }
 
-/// Starts (or reuses) the local `ui.transactions.graph` read for a transaction id. The detail
-/// panel calls this whenever it shows a transaction. Never enables the explicit public lookup by
-/// itself; the wallet-backend lookup follows once the local read shows something is missing.
-pub fn ensure(app: &mut App, transaction_id: &str) {
+/// Start or reuse just the local graph ahead of the other local detail reads.
+pub(super) fn ensure_local(app: &mut App, transaction_id: &str) {
     if app.graph.generation != app.book_generation {
         // The book changed: its local projection (the swap route, own wallets) is read again.
         app.graph.generation = app.book_generation;
         app.graph.cache.retain(|k, _| !k.ends_with("|local"));
     }
-    let public = app.graph.public_for(transaction_id);
-    request(app, transaction_id, public);
+    if !app.graph.public_for(transaction_id) {
+        request(app, transaction_id, false);
+    }
+}
+
+/// A cached partial result may already qualify for a wallet lookup. Keep all
+/// optional backend work behind the local reads, including approved retries.
+pub(super) fn ensure_lookups(app: &mut App, transaction_id: &str) {
+    if app.graph.public_for(transaction_id) {
+        request(app, transaction_id, true);
+    }
     maybe_auto(app, transaction_id);
 }
 
-/// The transaction open in the panel.
+fn open_record(app: &App) -> Option<&Value> {
+    app.detail.open.as_ref()?.record.as_ref()
+}
+
 fn open_id(app: &App) -> Option<&str> {
-    app.detail
-        .open
-        .as_ref()
-        .and_then(|o| o.record.as_ref())
+    open_record(app)?["id"].as_str()
+}
+
+/// Lightning payment hashes cannot supply missing chain references, even if
+/// the list row carries Bitcoin as its default chain.
+fn open_lookup_id(app: &App) -> Option<&str> {
+    open_record(app)
+        .filter(|r| r["paymentMethod"] != "Lightning")
         .and_then(|r| r["id"].as_str())
 }
 
 /// Asks the wallet's own backend for `reference`'s missing amounts when `auto::wanted` says so.
 fn maybe_auto(app: &mut App, reference: &str) {
-    if !auto::wanted(&app.graph, reference, open_id(app), auto::allowed_here()) {
+    if !auto::wanted(
+        &app.graph,
+        reference,
+        open_lookup_id(app),
+        auto::allowed_here(),
+    ) {
         return;
     }
     let Some(tag) = app.graph.begin_auto(reference) else {
@@ -321,7 +343,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         app.graph
             .cache
             .retain(|k, e| !(k.ends_with("|wallet") && auto::offline_refusal(e)));
-        if let Some(id) = open_id(app).map(str::to_owned) {
+        if let Some(id) = open_lookup_id(app).map(str::to_owned) {
             maybe_auto(app, &id);
         }
     }
@@ -496,33 +518,16 @@ pub fn collapse(app: &mut App, tx: &mut Tx) {
 /// the page changed, the panel restored or hidden), so it doesn't come back later.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     // The wallet-backend lookup preference follows the daemon's launch (the demo has its own).
-    auto::sync(app) | poll_focus(app, tx) | poll_swap(app, tx)
+    auto::sync(app) | poll_focus(app, tx) | bridge::poll(app, tx)
 }
 
 pub(super) fn swap_frame(app: &App, record_id: &str) -> Option<(LegKey, u8)> {
-    let (_, frame) = app.graph.swap_pulse?;
+    let frame = bridge::frame(app, record_id, bridge::Kind::Swap)?;
     let (id, leg) = app.graph.selected_leg.as_ref()?;
-    (id == record_id && !app.shell.marks.reduced_motion()).then_some((*leg, frame))
+    (id == record_id).then_some((*leg, frame))
 }
 
 const SWAP_FRAMES: u8 = 24;
-fn poll_swap(app: &mut App, tx: &mut Tx) -> bool {
-    const STEP: f64 = 0.020;
-    let Some((start, last)) = app.graph.swap_pulse else {
-        return false;
-    };
-    let frame = ((app.clock - start) / STEP) as u8;
-    if frame >= SWAP_FRAMES || app.shell.marks.reduced_motion() {
-        app.graph.swap_pulse = None;
-        return true;
-    }
-    let next = start + f64::from(frame + 1) * STEP;
-    tx.wake_after(std::time::Duration::from_secs_f64(
-        (next - app.clock).max(0.),
-    ));
-    app.graph.swap_pulse = Some((start, frame));
-    frame != last
-}
 
 fn poll_focus(app: &mut App, tx: &mut Tx) -> bool {
     if let Some(max) = app.graph.focus.resize.take() {
@@ -673,11 +678,11 @@ fn select_leg(app: &mut App, record_id: &str, leg: LegKey) {
     if current.leg == Some(leg) {
         return;
     }
-    app.graph.swap_pulse = (current
+    app.graph.pulse = (current
         .route()
         .is_some_and(|r| route::case(r) == route::Case::Swap)
         && !app.shell.marks.reduced_motion())
-    .then_some((app.clock, 0));
+    .then(|| bridge::Pulse::new(app.clock, record_id, bridge::Kind::Swap));
     app.graph.selected_leg = Some((record_id.to_owned(), leg));
     app.graph.active = None;
 }
@@ -825,6 +830,20 @@ fn graphless_payment_hash_is_not_a_chain_analysis_subject() {
         ("On-chain", true),
     ] {
         let record = json!({"id":"row","chain":"bitcoin","explorerId":hash,"paymentMethod":method});
+        let mut panel = super::Open::new("row", super::Tab::Details, vec![]);
+        panel.record = Some(record.clone());
+        app.detail.open = Some(Box::new(panel));
+        if method == "Lightning" {
+            assert!(open_lookup_id(&app).is_none());
+            assert!(matches!(
+                sources::lookup(&app, &record, &shown(&app, "row")),
+                sources::Lookup::NotOnChain
+            ));
+            assert_eq!(
+                sources::explorer_for_record(&app, &record),
+                Err(sources::NoExplorer::NotOnChain)
+            );
+        }
         assert_eq!(
             analysis_action(&app, &app.tk(), &record).is_some(),
             available,
@@ -886,14 +905,14 @@ pub(super) fn section(
     let route = sh.route();
     let inline = route.filter(|r| route::case(r) != route::Case::Swap);
     let mut swap = None;
-    // The route alone in the card (no drawing, trade receipt or empty state follows it): no
+    let receipt = payload
+        .as_deref()
+        .filter(|_| sh.own && !loading && error.is_none())
+        .and_then(|p| receipt::for_row(record, p));
+    // The route alone in the card (no drawing, receipt or empty state follows it): no
     // divider under it.
     let alone = !drawn
-        && payload
-            .as_ref()
-            .filter(|_| sh.own && !loading && error.is_none())
-            .and_then(|p| trade::kind(record, p))
-            .is_none()
+        && receipt.is_none()
         && !lookup_failed
         && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
     if let Some(route) = route {
@@ -975,13 +994,7 @@ pub(super) fn section(
                 .children(warnings::warnings(&c, Some(p)));
         }
         _ => {
-            // A buy or sell from an exchange import with no chain transaction: the trade receipt
-            // in place of the empty graph (`graphlessContent`), the record's own graph only.
-            let trade = payload
-                .as_ref()
-                .filter(|_| sh.own && !loading && error.is_none())
-                .and_then(|p| trade::kind(record, p).map(|k| (p.clone(), k)));
-            let quiet = trade.is_none()
+            let quiet = receipt.is_none()
                 && !lookup_failed
                 && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
             if quiet {
@@ -990,7 +1003,7 @@ pub(super) fn section(
                 // graph the wallet's backend fills in on open shows nothing either; only when
                 // that can't happen does one line say why: offline mode (no button: it would be
                 // disabled), or no backend of the wallet's own (what "Look up on-chain" would
-                // ask, and the button). Lightning, exchange and manual rows show nothing.
+                // ask, and the button).
                 let offline_now = off || matches!(state, sources::Lookup::WalletOffline);
                 let offer = matches!(state, sources::Lookup::Offer { .. });
                 let notice = if offline_now { None } else { notice };
@@ -1033,11 +1046,16 @@ pub(super) fn section(
             if can_lookup {
                 card = card.child(row().w_full().justify_end().child(lookup()));
             }
-            panel = match trade {
-                Some((p, k)) => panel
+            panel = match receipt {
+                Some(r) => panel
                     .children(notice)
-                    .child(trade::flow(&c, record, k))
-                    .children(warnings::warnings(&c, Some(&p))),
+                    .child(receipt::flow(
+                        &c,
+                        record,
+                        r,
+                        cx.layout_size("graph-panel").map_or(0., |s| s[0]),
+                    ))
+                    .children(warnings::warnings(&c, payload.as_deref())),
                 None => panel.children(notice).child(warnings::empty_state(
                     &c,
                     payload.as_deref(),
@@ -1172,12 +1190,17 @@ pub fn focus_view(
     let content = match &payload {
         Some(p) if p.drawable() => flow_layout(&c, cx, p, View::Expanded),
         _ => {
-            let trade = payload
-                .as_ref()
+            let receipt = payload
+                .as_deref()
                 .filter(|_| sh.own && !loading && error.is_none())
-                .and_then(|p| trade::kind(record, p));
-            match trade {
-                Some(k) => trade::flow(&c, record, k),
+                .and_then(|p| receipt::for_row(record, p));
+            match receipt {
+                Some(r) => receipt::flow(
+                    &c,
+                    record,
+                    r,
+                    cx.layout_size(FOCUS_SCROLL).map_or(0., |s| s[0] - 2. * pad),
+                ),
                 None => warnings::empty_state(&c, payload.as_deref(), loading, error.as_deref()),
             }
         }
@@ -1209,6 +1232,91 @@ pub(crate) const FOCUS_SCROLL: &str = "graph-focus-scroll";
 mod refresh_tests {
     use super::*;
 
+    #[test]
+    fn receipt_waits_for_the_local_result_and_pulses_only_once_per_open() {
+        use crate::txdetail::{Open, Tab, load_record};
+        let size = (480., 720.);
+        let spec = rune::AppSpec::new("receipt", size, crate::app::tests::quiet_app, |_, _| col());
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        let open = |app: &mut App| {
+            let panel = Open::new("row", Tab::Details, vec![]);
+            let serial = panel.serial;
+            app.detail.open = Some(Box::new(panel));
+            load_record(
+                app,
+                serial,
+                json!({"id":"row","paymentMethod":"Lightning"}),
+                false,
+            );
+        };
+        let frame = |app: &App| bridge::frame(app, "row", bridge::Kind::Receipt);
+        rt.update(|app, tx| {
+            app.route = crate::app::Route("/transactions".into());
+            open(app);
+            let at = |kind: &str| app.sent.iter().position(|(k, _)| k == kind).unwrap();
+            assert!(at("ui.transactions.graph") < at("ui.attachments.list"));
+            poll(app, tx);
+            assert_eq!(frame(app), None);
+            let payload = Payload::parse(&json!({
+                "supportLevel":"graphless",
+                "transaction":{"id":"row","direction":"inbound"}
+            }))
+            .unwrap();
+            app.prefs.ai_features = true;
+            app.prefs.right_panel_open = false;
+            assert!(crate::assistant::hosts_panel(app));
+            crate::assistant::set_front(app, crate::assistant::Front::Detail);
+            scene_local(app, "row", Entry::Ready(Rc::new(payload)));
+            poll(app, tx);
+            assert_eq!(frame(app), None);
+            app.prefs.right_panel_open = true;
+            poll(app, tx);
+            assert_eq!(frame(app), Some(0));
+            assert_eq!(bridge::frame(app, "other", bridge::Kind::Receipt), None);
+            assert_eq!(swap_frame(app, "row"), None);
+            app.clock += 0.25;
+            poll(app, tx);
+            assert!(frame(app).is_some_and(|f| f > 0));
+            app.clock += 0.25;
+            poll(app, tx);
+            poll(app, tx);
+            assert_eq!(frame(app), None);
+            open(app);
+            poll(app, tx);
+            assert_eq!(frame(app), Some(0));
+            app.prefs.right_panel_open = false;
+            poll(app, tx);
+            assert_eq!(frame(app), None);
+            app.prefs.right_panel_open = true;
+            app.shell.marks.set_reduced_for_test(true);
+            poll(app, tx);
+            assert_eq!(frame(app), None);
+            open(app);
+            poll(app, tx);
+            assert_eq!(frame(app), None);
+            let requests = app
+                .sent
+                .iter()
+                .filter(|(k, _)| k == "ui.transactions.graph");
+            assert_eq!(requests.count(), 1);
+        });
+    }
+
+    #[test]
+    fn approved_retry_stays_behind_local_detail_reads() {
+        use crate::txdetail::{Open, Tab, load_record};
+        let mut app = crate::app::tests::quiet_app();
+        let panel = Open::new("row", Tab::Details, vec![]);
+        let serial = panel.serial;
+        app.detail.open = Some(Box::new(panel));
+        scene_lookup(&mut app, "row", Entry::Failed("offline".into()));
+        load_record(&mut app, serial, json!({"id":"row"}), false);
+        let last = app.sent.last().unwrap();
+        assert_eq!(last.0, "ui.transactions.graph");
+        assert_eq!(last.1["allowPublicLookup"], true);
+        assert!(app.sent.iter().any(|(k, _)| k == "ui.transactions.history"));
+    }
+
     /// A book refresh re-reads a transaction's local graph (its swap route comes from the
     /// custody projection) but keeps a lookup that asked a server; a pre-refresh local answer
     /// does not land.
@@ -1225,7 +1333,7 @@ mod refresh_tests {
             Entry::Ready(Rc::new(Payload::default())),
         );
         app.book_generation += 1;
-        ensure(&mut app, "t1");
+        ensure_local(&mut app, "t1");
         assert!(matches!(app.graph.entry("t1", false), Some(Entry::Loading)));
         assert!(matches!(app.graph.entry("t1", true), Some(Entry::Ready(_))));
         // An answer sent before another refresh is dropped.
@@ -1244,9 +1352,9 @@ mod refresh_tests {
     #[test]
     fn undo_during_a_refresh_keeps_the_newer_local_graph_request() {
         let mut app = crate::app::tests::quiet_app();
-        ensure(&mut app, "t1");
+        ensure_local(&mut app, "t1");
         app.book_generation += 1;
-        ensure(&mut app, "t1");
+        ensure_local(&mut app, "t1");
         let reply = Reply {
             kind: "ui.transactions.graph".into(),
             data: json!({"supportLevel":"partial","inputs":[],"outputs":[]}),

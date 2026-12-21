@@ -122,17 +122,27 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         segments.push(chip);
     }
-    let mut pill = row().gap(tk.r(0.85)).center_y();
     let years = ui.years();
     if !years.is_empty() || matches!(ui.period, Period::Year(_)) {
         let name = match resolved {
             Period::Year(y) => y.to_string(),
             _ => t("common:period.year"),
         };
-        let trigger = crate::ui::button::trigger(tk, "txs-year-trigger", None, &name, true)
+        let open = ui.popup == Some(Popup::Year);
+        let selected = matches!(resolved, Period::Year(_));
+        let trigger = crate::ui::segment(tk, "txs-year-trigger", name.clone(), selected)
+            .gap(tk.r(0.25))
+            .child(
+                crate::ui::ic(
+                    &I::CHEVRON_DOWN,
+                    tk.r(0.75),
+                    if selected || open { tk.fg } else { tk.muted_fg },
+                )
+                .a11y_hidden(),
+            )
             .help(t("common:period.yearMenuAria"))
             .label(format!("{} · {}", name, t("common:period.yearMenuAria")))
-            .menu_trigger(ui.popup == Some(Popup::Year), |a: &mut App| {
+            .menu_trigger(open, |a: &mut App| {
                 a.txs.popup = if a.txs.popup == Some(Popup::Year) {
                     None
                 } else {
@@ -155,13 +165,11 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 entries,
             );
         }
-        pill = pill.child(trigger);
+        segments.push(trigger);
     }
-    pill = pill.child(
-        crate::ui::segmented(tk, segments)
-            .key("txs-ranges")
-            .focus_group(),
-    );
+    let pill = crate::ui::segmented(tk, segments)
+        .key("txs-ranges")
+        .focus_group();
     row()
         .key("transactions-period-nav")
         .w_full()

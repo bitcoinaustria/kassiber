@@ -138,10 +138,11 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let history = crate::ui::button::trigger(
         tk,
         "asst-menu-history",
-        None,
+        Some(&I::HISTORY),
         &t("assistant:history.trigger"),
         true,
     )
+    .help(t("assistant:history.savedChats"))
     .menu_trigger(history_open, |s: &mut App| {
         if s.assistant.menu == Some(Menu::History) {
             s.assistant.menu = None;
@@ -368,7 +369,7 @@ pub fn destructive_item(tk: &Tk, key: &str, label: &str) -> El {
         )
 }
 
-/// Saved chats open directly from the page title.
+/// Saved chats open from the History button.
 fn history_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let a = &app.assistant;
     let mut pp =

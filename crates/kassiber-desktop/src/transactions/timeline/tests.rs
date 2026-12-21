@@ -365,6 +365,23 @@ fn amounts_keep_leg_units_separate_and_do_not_show_the_pair_fee_as_principal() {
 }
 
 #[test]
+fn timeline_can_clear_multiple_filters_without_leaving_the_view() {
+    let mut rt = scene(520., Lang::De);
+    rt.update(|a, _| {
+        a.txs.filters.payment = Some("Lightning".into());
+        a.txs.filters.with_fees = true;
+        transactions::changed(a);
+    });
+    settle(&mut rt);
+    assert!(rt.state.txs.filtered.is_empty());
+    press(&mut rt, "txs-clear-all");
+    assert_eq!(rt.state.txs.filters.active_count(), 0);
+    assert_eq!(rt.state.txs.filtered.len(), 200);
+    assert!(rt.find("history-toolbar").is_some());
+    assert!(rt.find("txs-clear-all").is_none());
+}
+
+#[test]
 fn timeline_has_one_toolbar_and_shares_the_period_with_the_table() {
     let mut rt = scene(870., Lang::De);
     rt.update(|a, _| {
@@ -516,12 +533,17 @@ fn explicit_history_gaps_jump_to_the_affected_event_and_keep_the_target_open() {
     press(&mut rt, "history-recover-0");
     assert_eq!(rt.state.wallets.add.form_for, "descriptor");
     assert!(!rt.state.wallets.add.form.sync_after);
-    rt.update(|a, _| crate::wallets::add::close(a));
-    settle(&mut rt);
+    assert!(rt.find("add-connection-dialog").is_some());
+    press(&mut rt, "add-close");
+    assert!(rt.find("add-connection-dialog").is_none());
     press(&mut rt, "history-gap-next");
     assert!(rt.find("history-recover-1000").is_some());
     press(&mut rt, "history-recover-1000");
     assert!(crate::wallets::add::history_import(&rt.state));
+    assert!(rt.find("add-connection-dialog").is_some());
+    press(&mut rt, "add-close");
+    assert!(rt.find("history-recover-1000").is_some());
+    assert!(rt.find("add-connection-dialog").is_none());
     assert!(!rt.state.sent.iter().any(|(kind, _)| kind.contains("sync")
         || kind.contains("create")
         || kind.contains("apply")));

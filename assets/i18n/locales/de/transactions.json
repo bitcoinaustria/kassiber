@@ -1412,14 +1412,12 @@
     "copy": "{{label}} kopieren"
   },
   "recordFlow": {
-    "title": "Handel",
-    "sale": "Verkauf",
-    "purchase": "Kauf",
+    "wallet": "Wallet",
+    "amount": "Betrag",
     "sold": "Verkauft",
     "bought": "Gekauft",
-    "reportedValue": "Handelswert laut Quelle",
-    "valueMissing": "Nicht in der Quelle enthalten",
-    "noChainTransaction": "Keine Blockchain-Transaktion verknüpft",
+    "reportedValue": "Handelswert",
+    "valueMissing": "Nicht gemeldet",
     "reportedFee": "Gebühr laut Quelle"
   },
   "exchangeTransfer": {

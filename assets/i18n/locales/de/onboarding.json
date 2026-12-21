@@ -1,5 +1,6 @@
 {
   "shell": {
+    "projectFailed": "Die eigene Buchdatei konnte nicht angelegt werden. Prüfe den Dateinamen und versuche es erneut.",
     "finishError": "Onboarding konnte nicht abgeschlossen werden.",
     "passphraseRequired": "Gib eine Passphrase ein.",
     "errorInitSqlcipher": "Die verschlüsselte Datenbank konnte nicht angelegt werden.",
@@ -610,6 +611,7 @@
     "proxyHost": "Proxy-Host",
     "proxyHostPlaceholder": "127.0.0.1",
     "proxyPortPlaceholder": "9050",
+    "testAfterSetup": "Deine andere Datei bleibt gesperrt. Du kannst diese Verbindung nach der Einrichtung in den Einstellungen testen.",
     "testConnection": "Verbindung testen",
     "testing": "Wird getestet",
     "testHint": "Optional. Verbindet jetzt mit diesem Server.",
@@ -643,6 +645,10 @@
   },
   "essentials": {
     "title": "Richte deine Bücher ein",
+    "fileName": "Dateiname",
+    "fileDescription": "Dieser Name ist auf dem Sperrbildschirm und im lokalen Ordner sichtbar. Dein erstes Buch in dieser Datei heißt „{{profile}}“.",
+    "fileTaken": "Eine Datei mit diesem Namen gibt es bereits.",
+    "fileInvalid": "Verwende im Dateinamen mindestens einen Buchstaben von A bis Z oder eine Ziffer.",
     "booksName": "Name",
     "booksNamePlaceholder": "Meine Bücher",
     "booksNameDescription": "Dein erstes Buch heißt „{{profile}}“. Weitere kannst du später anlegen.",
@@ -673,6 +679,7 @@
       "description": "Alle mit Zugriff auf diesen Computer können sie lesen. Nur zum Testen."
     },
     "passphrase": "Passphrase",
+    "newPassphrase": "Neue Passphrase für diese Datei",
     "passphrasePlaceholder": "Mindestens 12 Zeichen",
     "confirmPassphrase": "Passphrase bestätigen",
     "confirmPassphrasePlaceholder": "Passphrase wiederholen",
