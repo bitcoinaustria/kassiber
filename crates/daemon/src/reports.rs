@@ -67,9 +67,25 @@ pub const KINDS: &[&str] = &[
     "ui.connections.node.snapshot",
     "ui.exports.preview",
     "ui.reports.cross_check",
+    "ui.reports.private_origins",
     CHECKED_FILING,
 ];
 pub fn execute(book: &mut dyn Book, kind: &str, raw: Option<&Value>) -> Result<Value, AppError> {
+    if kind == "ui.reports.private_origins" {
+        let args = cross_check_args(raw)?;
+        let scope = get(&args, "expected_scope");
+        let review = get(&args, "review");
+        if !matches!(scope, Some(Value::Dict(_)))
+            || !matches!(review, None | Some(Value::Dict(_)))
+            || !matches!(&args, Value::Dict(fields) if fields.len() == 1 + usize::from(review.is_some()))
+        {
+            return Err(AppError::new(
+                "validation",
+                "Expected book scope and an optional private review object",
+            ));
+        }
+        return book.reports(kind, &args);
+    }
     if kind == CHECKED_FILING {
         let args = raw.unwrap_or(&Value::Null);
         if !matches!(get(args, "include_snapshot"), Some(Value::Bool(_))) {
@@ -983,6 +999,7 @@ mod tests {
                 "ui.reports.export_wealth_pdf",
                 "ui.reports.export_wealth_xlsx",
                 "ui.reports.export_wealth_csv",
+                "ui.reports.private_origins",
                 CHECKED_FILING,
             ]
         );

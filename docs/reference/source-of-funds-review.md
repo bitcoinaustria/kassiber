@@ -8,6 +8,8 @@ below it once the journals identify the transfer. Under **Filters**,
 **All flows** also shows outgoing payments and rows with no movement. The eye opens
 transaction details. The list uses the space between the filters and
 **Coverage of all incoming payments**. Scroll within it for older entries.
+In the coverage breakdown, **Hide amounts** masks the totals. **Hide all**
+also removes the percentage chart and shares while keeping entry counts.
 A new selection starts with the full amount. Choose
 **Change amount** in the report to explain a portion. **Planned sale or
 exact ID** in the transaction list lets you change the purpose or enter a
@@ -16,6 +18,9 @@ specific reference.
 **Prepare PDF** shows the interactive payment graph below the sharing
 options. Expand the stations there or use **Review payment path** to
 investigate gaps. Both views keep the same zoom and expansion state.
+Hover over a station or move keyboard focus to it to highlight its direct
+connections. Focus a line at its midpoint to follow that connection alone.
+These highlights leave the evidence grades and sharing choices unchanged.
 The graph is private. Select **Show payment path** to include a simplified
 route in the compact PDF. Switching views does not approve an export.
 The app's Back and Forward arrows follow these views and keep edits in the

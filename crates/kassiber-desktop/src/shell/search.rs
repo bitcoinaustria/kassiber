@@ -1427,11 +1427,12 @@ fn hint(app: &App) -> Option<&'static str> {
     }
 }
 
-pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+pub fn mount(app: &App, tk: &Tk, (win_w, win_h): (f32, f32), layer: &mut Vec<El>) {
     if app.shell.popup != Some(Popup::Search) {
         return;
     }
-    let k = tk.kit();
+    let mut k = tk.kit();
+    k.c.text_faint = tk.muted_fg;
     let label = t("search:global");
     let placeholder = t("search:prompt");
     let input = TextInput::new(&app.shell.search)
@@ -1445,6 +1446,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .on_key(on_key)
         .build(&k)
         .key("sh-search-input")
+        .min_w(0.)
         .grow(1.0);
     // `flex h-12 items-center gap-2.5 px-4`: the icon and a `text-base` input, no rule below.
     let head = row()
@@ -1520,19 +1522,9 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     // `--kb-window-top-inset` (the macOS title bar) + `--kb-dialog-top` = max(1 rem, 8 vh);
     // `--kb-dialog-max-h` is what the window leaves.
-    let win_h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
     let top = super::dialog_top(tk, win_h);
     let dialog_max = (win_h - top - tk.r(1.0)).max(tk.r(10.0));
     // `w-full max-w-[36rem]` in the `px-4` column: what the window leaves, at most 36 rem.
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
     let width = (win_w - tk.r(2.0)).min(tk.r(36.0)).max(0.0);
     let dialog = super::glass_dialog(
         tk,

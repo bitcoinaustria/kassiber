@@ -174,6 +174,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.import",
     "ui.wallets.checkpoints.export",
     "ui.reports.key_exposure",
+    "ui.reports.private_origins",
     "ui.backends.query",
     "ui.backup.checkpoints",
     "ui.backup.checkpoint_remove",
@@ -1009,6 +1010,7 @@ impl Daemon {
             kind_text.as_str(),
             "ui.wallets.output_descriptor"
                 | "ui.wallets.addresses"
+                | "ui.reports.private_origins"
                 | freshness::product::CHECKED_SYNC
         ) && args
             .as_ref()
@@ -1039,9 +1041,12 @@ impl Daemon {
                 if let Some(locked) = self.check_expected_scope(args.as_ref(), &request_id)? {
                     return Ok((Some(locked), false));
                 }
-                // The address service rechecks scope in the same SQLite
-                // snapshot as the observer, including for desktop exports.
-                if kind_text != "ui.wallets.addresses" {
+                // These private reads recheck scope in the same SQLite
+                // snapshot as the observer.
+                if !matches!(
+                    kind_text.as_str(),
+                    "ui.wallets.addresses" | "ui.reports.private_origins"
+                ) {
                     args = Some(Value::Dict(
                         pairs
                             .iter()

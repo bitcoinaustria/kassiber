@@ -268,26 +268,18 @@ fn build(
     // A non-chain entry gets a book-local reference. Never emit arbitrary provider IDs.
     let mut references = vec![];
     if let Some(txid) = txid {
-        references.push(Block::Table(Table {
-            id: "disclosed_txids",
-            title: String::new(),
-            columns: vec![Column::new(
-                "txid",
-                tr("Transaction ID", "Transaktions-ID"),
-                Kind::Code,
-                1.,
-            )],
-            rows: vec![vec![Cell::Text(txid.into())]],
-            total: None,
-            note: String::new(),
-        }));
+        references.push(line(
+            "txid",
+            tr("Transaction ID", "Transaktions-ID"),
+            txid.into(),
+        ));
     }
     let digest = Sha256::digest(format!("kassiber/transaction/1/{}", text(entry, "id")));
-    references.push(Block::Facts(vec![line(
+    references.push(line(
         "reference",
         tr("Entry reference", "Buchungsreferenz"),
         format!("KSB-{}", &format!("{digest:X}")[..16]),
-    )]));
+    ));
     let doc = Document {
         kind: "transaction_confirmation",
         title: tr("Transaction confirmation", "Transaktionsbestätigung").into(),
@@ -310,7 +302,11 @@ fn build(
                 tr("Transaction details", "Buchungsdetails"),
                 details,
             ),
-            section("reference", tr("References", "Referenzen"), references),
+            section(
+                "reference",
+                tr("References", "Referenzen"),
+                vec![Block::Facts(references)],
+            ),
         ],
     };
     Ok((doc, eur.is_some()))

@@ -87,6 +87,7 @@ pub struct UiPrefs {
     pub developer_tools: bool,
     pub alpha_visible: bool,
     pub nav_collapsed: bool,
+    pub wallet_key_exposure: bool,
     /// `assistantModelSelection`: (provider row name, model id).
     pub model_selection: Option<(String, String)>,
     /// Rune only (`assistantModelSelection.kind` / `.baseUrl`): the kind and endpoint of the
@@ -164,6 +165,7 @@ impl Default for UiPrefs {
             developer_tools: false,
             alpha_visible: true,
             nav_collapsed: false,
+            wallet_key_exposure: false,
             model_selection: None,
             model_selection_row: None,
             model_favorites: vec![],
@@ -365,6 +367,7 @@ impl UiPrefs {
             developer_tools: bool_or("developerToolsEnabled", d.developer_tools),
             alpha_visible: bool_or("preAlphaBannerVisible", d.alpha_visible),
             nav_collapsed: ui["navCollapsed"].as_bool() == Some(true),
+            wallet_key_exposure: ui["walletKeyExposure"].as_bool() == Some(true),
             model_selection: pair(&ui["assistantModelSelection"]),
             model_selection_row: selection_row(&ui["assistantModelSelection"]),
             model_favorites: favorites,
@@ -487,6 +490,7 @@ impl UiPrefs {
         ui.insert("developerToolsEnabled".into(), self.developer_tools.into());
         ui.insert("preAlphaBannerVisible".into(), self.alpha_visible.into());
         ui.insert("navCollapsed".into(), self.nav_collapsed.into());
+        ui.insert("walletKeyExposure".into(), self.wallet_key_exposure.into());
         ui.insert(
             "assistantModelSelection".into(),
             self.model_selection.as_ref().map_or(Value::Null, |(p, m)| {
@@ -797,6 +801,7 @@ mod tests {
             developer_tools: true,
             alpha_visible: false,
             nav_collapsed: true,
+            wallet_key_exposure: true,
             model_selection: Some(("ollama".into(), "qwen3.6:35b".into())),
             model_selection_row: Some(("local".into(), "http://localhost:11434/v1".into())),
             model_favorites: vec![("claude".into(), "default".into())],
@@ -931,6 +936,7 @@ mod tests {
             "out-of-range scales clamp, as normalizeAppScale does"
         );
         assert!(p.clear_clipboard && !p.desktop_notifications && !p.nav_collapsed);
+        assert!(!p.wallet_key_exposure);
         assert_eq!(p.side_panel_width, SIDE_PANEL_MAX_WIDTH);
         assert_eq!(
             (

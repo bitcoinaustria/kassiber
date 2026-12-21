@@ -316,6 +316,10 @@ pub struct BookStatus {
 }
 
 impl Snapshot {
+    pub fn needs_first_source(&self) -> bool {
+        self.txs.is_empty() && self.connections.is_empty()
+    }
+
     /// Scene edits and freshly parsed snapshots share one revision sequence.
     pub(crate) fn invalidate_derived(&mut self) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -465,8 +469,7 @@ pub fn readiness(s: &Snapshot, blocking_sources: usize) -> Readiness {
         connect_source: false,
         reprocess: false,
     };
-    let total = s.connections.len();
-    if s.txs.is_empty() && total == 0 {
+    if s.needs_first_source() {
         let mut x = r(
             "Connect a source",
             None,

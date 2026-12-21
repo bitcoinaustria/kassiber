@@ -174,6 +174,7 @@ fn apply(app: &mut App, p: &UiPrefs) {
     a.hide_on_unlock = p.hide_on_unlock;
     a.scale = p.scale;
     a.nav_collapsed = p.nav_collapsed;
+    a.wallet_key_exposure = p.wallet_key_exposure;
     a.developer_tools = p.developer_tools;
     a.ai_features = p.ai_features;
     a.alpha_visible = p.alpha_visible;
@@ -399,6 +400,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         developer_tools: a.developer_tools,
         alpha_visible: a.alpha_visible,
         nav_collapsed: a.nav_collapsed,
+        wallet_key_exposure: a.wallet_key_exposure,
         model_selection: selection.clone().map(|(p, m, _)| (p, m)),
         model_selection_row: selection.and_then(|(_, _, row)| {
             let r = row?;

@@ -2,7 +2,7 @@
 //! keeps its fixed layout): a uniform grid of square tiles with equal gutters, each widget at
 //! one of a few fixed sizes ([`model::Size`]), packed in reading order. A click on a tile opens
 //! the widget's destination; a secondary click opens its menu (size, remove, edit). A long
-//! press, the menu or the page's Edit button starts edit mode ([`edit`]): tiles wiggle, drag to
+//! press, the menu or More actions starts edit mode ([`edit`]): tiles wiggle, drag to
 //! reorder, carry a remove badge and a size control, and the gallery ([`gallery`]) adds more.
 //! A widget that is not placed is not mounted.
 
@@ -20,7 +20,7 @@ use std::rc::Rc;
 use rune::{Anim, Color, Cx, El, Icon, KeyEvent, Shadow, Spring, Tx, col, text};
 use rune_kit::Placement;
 
-pub use edit::{Edit, header, poll};
+pub use edit::{Edit, edit_actions, enter as enter_edit, poll};
 use model::{Cell, Layout, Size, WidgetId, pack, rows};
 
 use super::menu::{self, Entry};
@@ -44,7 +44,7 @@ impl Default for MenuTarget {
 }
 
 /// The tile grid at a page width: columns from the width (four at the 1440 pt window, six from
-/// the 1920 pt one, two at the 980 pt minimum), one gutter, and a height per row. A row is as
+/// the 1920 pt one, down to one beside a wide dock), one gutter, and a height per row. A row is as
 /// tall as the tallest content of the one-row tiles that start in it (each widget says what it
 /// needs, [`natural_h`]), never taller than the square-ish base row; a row only taller tiles
 /// cross keeps the base height.
@@ -68,12 +68,13 @@ impl Geo {
     pub fn new(tk: &Tk, width: f32) -> Geo {
         // The app's card gap (`Tk::card_gap`) between tiles, across and down.
         let gap = tk.card_gap();
-        // An even count, so two Medium tiles always fill a row and nothing strands a column.
+        // Use one column when the dock leaves too little room for a pair.
+        // Otherwise use an even count so two Medium tiles always fill a row.
         // Six columns from a 1 510 pt page (the 1 920 pt window, or 1 728 pt with the sidebar
         // collapsed), so the default's right column of Recent transactions over Holdings by
         // Source holds wherever a tile can stay at least 15 rem wide.
         let fit = ((width + gap) / (tk.r(MIN_COL) + gap)).floor() as i32;
-        let cols = (fit / 2 * 2).clamp(2, 6) as u8;
+        let cols = (fit / 2 * 2).clamp(1, 6) as u8;
         let col_w = ((width - f32::from(cols - 1) * gap) / f32::from(cols)).max(1.0);
         // At least 1 pt, the floor the row heights clamp to: a page squeezed behind the maximized
         // side panel is narrower than one column.
@@ -452,6 +453,8 @@ pub fn view(
     let total = geo.total(rows(&cells));
     let mut grid = col()
         .key("ov-grid")
+        // Resize the grid with the dock while keeping tile reorder animations.
+        .frame_motion(Anim::INSTANT)
         .role("group")
         .label(copy::grid_aria())
         .w_full()
@@ -647,10 +650,14 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             (if app.ov.edit.on {
                 "overview-done"
             } else {
-                "overview-edit"
+                "ov-grid"
             })
             .to_owned(),
-            Placement::BottomEnd,
+            if app.ov.edit.on {
+                Placement::BottomEnd
+            } else {
+                Placement::BottomStart
+            },
         ),
     };
     menu::mount(
