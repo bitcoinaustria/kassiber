@@ -1,5 +1,6 @@
 {
   "shell": {
+    "projectFailed": "Die eigene Buchdatei konnte nicht angelegt werden. Prüfe den Dateinamen und versuche es erneut.",
     "finishError": "Onboarding konnte nicht abgeschlossen werden.",
     "passphraseRequired": "Gib eine Passphrase ein.",
     "errorInitSqlcipher": "Die verschlüsselte Datenbank konnte nicht angelegt werden.",
@@ -11,16 +12,16 @@
   },
   "books": {
     "intro": "Nutze getrennte Bücher für private und geschäftliche Zwecke; nutze getrennte Kassiber-Dateien für verschiedene Klient:innen.",
-    "newBookSet": "Neues Bücher-Set",
+    "newBookSet": "Neues Set",
     "meta": {
       "since": "seit {{date}}"
     },
     "workspace": {
-      "overview": "Bücher-Set-Übersicht",
+      "overview": "Gruppenübersicht",
       "newBook": "Neues Buch",
       "actions": "Aktionen für {{name}}",
-      "rename": "Bücher-Set umbenennen",
-      "empty": "In diesem Bücher-Set gibt es noch keine Bücher.",
+      "rename": "Gruppe umbenennen",
+      "empty": "Noch keine Bücher in dieser Gruppe.",
       "newBookIn": "Neues Buch in {{name}}"
     },
     "row": {
@@ -44,7 +45,7 @@
     "create": {
       "title": "Neues Buch",
       "descriptionFromSource": "Lege ein eigenes Buch in {{workspace}} mit den Steuereinstellungen von {{source}} an.",
-      "descriptionInWorkspace": "Lege ein eigenes Buch in {{workspace}} an und wähle Region und Bewertungsmethode.",
+      "descriptionInWorkspace": "Das Buch gehört zu „{{workspace}}“ und nutzt dieselbe Datenbank. Es braucht keine eigene Passphrase.",
       "descriptionDefault": "Lege ein eigenes Buch mit Standardeinstellungen an.",
       "startFrom": "Übernehmen von",
       "defaultSettings": "Standardeinstellungen",
@@ -100,21 +101,21 @@
       "JP_MOVING_AVERAGE": "Gleitender Durchschnittspreis (Japan, 移動平均法)"
     },
     "renameWorkspace": {
-      "title": "Name des Bücher-Sets bearbeiten",
-      "description": "Benenne dieses Bücher-Set um. Bücher, Wallets und Transaktionen bleiben unverändert.",
-      "nameLabel": "Bücher-Set-Name",
+      "title": "Name der Gruppe bearbeiten",
+      "description": "Benenne diese Gruppe um. Bücher, Wallets und Transaktionen bleiben unverändert.",
+      "nameLabel": "Gruppenname",
       "submit": "Namen speichern",
-      "errorEmptyName": "Gib einen Bücher-Set-Namen ein.",
-      "errorGeneric": "Bücher-Set konnte nicht umbenannt werden."
+      "errorEmptyName": "Gib einen Gruppennamen ein.",
+      "errorGeneric": "Gruppe konnte nicht umbenannt werden."
     },
     "createWorkspace": {
-      "title": "Neues Bücher-Set",
-      "description": "Ein eigenes Bücher-Set in diesem Datenordner. Die meisten brauchen nur eines.",
-      "nameLabel": "Bücher-Set-Name",
-      "namePlaceholder": "Bücher-Set-Name",
-      "submit": "Set erstellen",
-      "errorEmptyName": "Gib einen Bücher-Set-Namen ein.",
-      "errorGeneric": "Bücher-Set konnte nicht erstellt werden."
+      "title": "Neue Gruppe",
+      "description": "Gruppen ordnen Bücher innerhalb derselben Datenbank. Die Verschlüsselung bleibt gleich.",
+      "nameLabel": "Gruppenname",
+      "namePlaceholder": "Gruppenname",
+      "submit": "Gruppe erstellen",
+      "errorEmptyName": "Gib einen Gruppennamen ein.",
+      "errorGeneric": "Gruppe konnte nicht erstellt werden."
     },
     "switch": {
       "errorGeneric": "Bücher konnten nicht gewechselt werden."
@@ -355,6 +356,16 @@
           "tax_free_first": "Steuerfreier Bestand zuerst"
         }
       }
+    },
+    "sets": {
+      "add": "Buch hinzufügen",
+      "title": "Buchsets",
+      "local": "Lokale Datenbank",
+      "encrypted": "Verschlüsselt · Eine Passphrase für alle Bücher in diesem Set",
+      "plain": "Unverschlüsselt · Alle Bücher teilen eine Datenbank",
+      "hint": "Jedes Set hat eine eigene Datenbank. Die Passphrase wählst du beim Erstellen.",
+      "fixed": "Für ein neues Set starte Kassiber ohne festen Datenordner oder Demo.",
+      "group": "Neue Gruppe"
     }
   },
   "frame": {
@@ -626,6 +637,7 @@
     "proxyHost": "Proxy-Host",
     "proxyHostPlaceholder": "127.0.0.1",
     "proxyPortPlaceholder": "9050",
+    "testAfterSetup": "Deine andere Datei bleibt gesperrt. Du kannst diese Verbindung nach der Einrichtung in den Einstellungen testen.",
     "testConnection": "Verbindung testen",
     "testing": "Wird getestet",
     "testHint": "Optional. Verbindet jetzt mit diesem Server.",
@@ -659,9 +671,13 @@
   },
   "essentials": {
     "title": "Richte deine Bücher ein",
-    "booksName": "Name",
+    "fileName": "Name des Buchsets",
+    "fileDescription": "Dieses Set bekommt eine eigene Datenbank. Der Name ist auch auf dem Sperrbildschirm und im lokalen Ordner sichtbar.",
+    "fileTaken": "Dieses Buchset gibt es bereits.",
+    "fileInvalid": "Der Name des Buchsets muss mindestens einen Buchstaben von A bis Z oder eine Ziffer enthalten.",
+    "booksName": "Gruppenname",
     "booksNamePlaceholder": "Meine Bücher",
-    "booksNameDescription": "Enthält dein erstes Buch, „{{profile}}“. Weitere Bücher kannst du später anlegen.",
+    "booksNameDescription": "In dieser Gruppe kannst du später weitere Bücher anlegen.",
     "taxHeading": "Steuern",
     "taxJurisdiction": "Land",
     "jurisdictionAustria": "Österreich",
@@ -673,10 +689,11 @@
     "longTermDays": "Langfristige Behaltedauer (Tage)",
     "longTermDaysPlaceholder": "365",
     "defaultProfile": "Privat",
-    "booksNameTaken": "In diesem Datenordner gibt es bereits Bücher mit diesem Namen.",
+    "booksNameTaken": "Diese Gruppe gibt es bereits.",
     "booksNameDefault": "Meine Bücher",
     "booksNamePlaceholderExisting": "z. B. Firma, Familie",
-    "booksNameRequired": "Gib diesen Büchern einen Namen."
+    "booksNameRequired": "Gib diesen Büchern einen Namen.",
+    "firstBook": "Erstes Buch"
   },
   "security": {
     "title": "Schütze deine Bücher",
@@ -689,6 +706,7 @@
       "description": "Alle mit Zugriff auf diesen Computer können sie lesen. Nur zum Testen."
     },
     "passphrase": "Passphrase",
+    "newPassphrase": "Neue Passphrase für dieses Buchset",
     "passphrasePlaceholder": "Mindestens 12 Zeichen",
     "confirmPassphrase": "Passphrase bestätigen",
     "confirmPassphrasePlaceholder": "Passphrase wiederholen",

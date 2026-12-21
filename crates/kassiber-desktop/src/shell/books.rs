@@ -336,7 +336,9 @@ fn popover(app: &App, tk: &Tk) -> El {
         && let Some(projects) = app
             .read("ui.projects.list")
             .and_then(|v| v["projects"].as_array())
-        && projects.iter().any(|p| p["selected"] != true)
+        && projects
+            .iter()
+            .any(|p| !crate::onboarding::current_project(p, app.daemon.data_root()))
     {
         body = body
             .child(super::menu_sep(tk))
@@ -346,7 +348,7 @@ fn popover(app: &App, tk: &Tk) -> El {
             let name = p["name"].as_str().unwrap_or(id);
             let mut item =
                 super::menu_row_spaced(tk, format!("sh-project-{id}"), &I::DATABASE, name, None);
-            if p["selected"] == true {
+            if crate::onboarding::current_project(p, app.daemon.data_root()) {
                 item = item
                     .role("group")
                     .focusable(false)

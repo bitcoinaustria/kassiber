@@ -551,7 +551,7 @@ fn form_body(children: Vec<El>, tk: &Tk) -> El {
 fn actions(app: &App, tk: &Tk) -> El {
     let ui = &app.onboarding;
     let form = &ui.form;
-    let can = form.step_complete(ui.step) && !ui.submitting;
+    let can = !ui.checking_folder() && form.step_complete(ui.step) && !ui.submitting;
     let later =
         ui.step == 2 && !form.keeps_assistant() && !form.ai_off && form.ai_choice().is_none();
     let label = t(match ui.step {
@@ -638,23 +638,48 @@ fn touched(app: &App, key: &'static str) -> bool {
 fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let form = &app.onboarding.form;
     let austrian = form.tax_country == "at";
+    let separate = form.folder == Folder::NewProject;
     let mut ws = Text::new(
         "workspace",
-        t("onboarding:essentials.booksName"),
+        t(if separate {
+            "onboarding:essentials.fileName"
+        } else {
+            "onboarding:essentials.booksName"
+        }),
         &form.workspace,
-        t(if form.folder.has_books() {
+        t(if separate || form.folder.has_books() {
             "onboarding:essentials.booksNamePlaceholderExisting"
         } else {
             "onboarding:essentials.booksNamePlaceholder"
         }),
         |a| &mut a.onboarding.form.workspace,
     );
-    ws.description = Some(tr(
-        "onboarding:essentials.booksNameDescription",
-        &[("profile", &form.profile)],
-    ));
+    ws.disabled = app.onboarding.submitting
+        || app.onboarding.created.is_some()
+        || (!app.onboarding.seed_explicit && app.onboarding.folder_read.is_some());
+    ws.description = Some(t(if separate {
+        "onboarding:essentials.fileDescription"
+    } else {
+        "onboarding:essentials.booksNameDescription"
+    }));
+    let mut profile = Text::new(
+        "profile",
+        t("onboarding:essentials.firstBook"),
+        &form.profile,
+        t("onboarding:essentials.defaultProfile"),
+        |a| &mut a.onboarding.form.profile,
+    );
+    profile.disabled = ws.disabled;
+    if form.profile.text.trim().is_empty() {
+        profile.hint = Some(t("onboarding:books.create.errorEmptyName"));
+        profile.touched = touched(app, "profile");
+    }
     if form.name_taken() {
-        ws.hint = Some(t("onboarding:essentials.booksNameTaken"));
+        ws.hint = Some(t(if separate {
+            "onboarding:essentials.fileTaken"
+        } else {
+            "onboarding:essentials.booksNameTaken"
+        }));
         ws.touched = true;
     } else if form.workspace.text.trim().is_empty() {
         // Shown once the field was left (Sparrow's "Wallet name is required").
@@ -786,6 +811,7 @@ fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let content = form_body(
         vec![
             ws.build(tk),
+            profile.build(tk),
             f::open_section(tk, &t("onboarding:essentials.taxHeading"), tax),
         ],
         tk,
@@ -981,7 +1007,15 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut cc: Vec<El> = vec![];
     let mut test_row = None;
     if custom {
-        cc.push(super::node::detect(app, tk));
+        if ui.previous_locked {
+            cc.push(f::note(
+                tk,
+                &I::INFO,
+                &t("onboarding:connections.testAfterSetup"),
+            ));
+        } else {
+            cc.push(super::node::detect(app, tk));
+        }
         let protocol = t("onboarding:connections.protocolLabel");
         if win(app).0 >= tk.r(40.) {
             let options = BackendKind::ALL
@@ -1241,7 +1275,7 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         ),
                 );
             }
-            test_row = Some(test);
+            test_row = (!ui.previous_locked).then_some(test);
         } else {
             let mut url = Text::new(
                 "backendUrl",
@@ -1511,7 +1545,11 @@ fn security_step(app: &App, tk: &Tk) -> El {
         }
         let mut p = Text::new(
             "database-passphrase",
-            t("onboarding:security.passphrase"),
+            t(if form.folder == Folder::NewProject {
+                "onboarding:security.newPassphrase"
+            } else {
+                "onboarding:security.passphrase"
+            }),
             &form.passphrase,
             t("onboarding:security.passphrasePlaceholder"),
             |a| &mut a.onboarding.form.passphrase,
@@ -1834,7 +1872,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
                 "workspace",
                 m::or(form.workspace.text.trim(), m::DEFAULT_BOOKS_NAME),
             ),
-            ("profile", m::or(form.profile.trim(), "Private")),
+            ("profile", m::or(form.profile.text.trim(), "Private")),
         ],
     );
     let tax = tr(

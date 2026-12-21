@@ -494,67 +494,63 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
                 .w_full()
                 .gap(tk.r(1.0))
                 .child(dialog_header(tk, &title, &desc));
-            if let Some(w) = w {
-                body = body.child(identity_box(tk, &w.name, &model::workspace_meta(w, false)));
-                if !w.profiles.is_empty() {
-                    let mut opts = vec![(
-                        DEFAULT_SOURCE.to_owned(),
-                        t("onboarding:books.create.defaultSettings"),
-                        false,
-                    )];
-                    opts.extend(
-                        w.profiles
-                            .iter()
-                            .map(|p| (p.id.clone(), p.name.clone(), false)),
+            if let Some(w) = w
+                && !w.profiles.is_empty()
+            {
+                let mut opts = vec![(
+                    DEFAULT_SOURCE.to_owned(),
+                    t("onboarding:books.create.defaultSettings"),
+                    false,
+                )];
+                opts.extend(
+                    w.profiles
+                        .iter()
+                        .map(|p| (p.id.clone(), p.name.clone(), false)),
+                );
+                let cur = source.clone().unwrap_or_else(|| DEFAULT_SOURCE.into());
+                let value = src
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| t("onboarding:books.create.defaultSettings"));
+                let mut block = col().w_full().gap(tk.r(0.5)).child(select_field(
+                    app,
+                    tk,
+                    &mut inner,
+                    "source",
+                    &t("onboarding:books.create.startFrom"),
+                    &value,
+                    false,
+                    opts,
+                    &cur,
+                    !busy,
+                    true,
+                    set_source,
+                ));
+                if let Some(s) = src {
+                    block = block.child(
+                        text(t("onboarding:books.create.copyHint"))
+                            .font(tk.txs(400.))
+                            .color(tk.muted_fg)
+                            .wrap()
+                            .w_full(),
                     );
-                    let cur = source.clone().unwrap_or_else(|| DEFAULT_SOURCE.into());
-                    let value = src
-                        .map(|s| s.name.clone())
-                        .unwrap_or_else(|| t("onboarding:books.create.defaultSettings"));
-                    let mut block = col()
-                        .w_full()
-                        .gap(tk.r(0.5))
-                        .child(select_field(
-                            app,
-                            tk,
-                            &mut inner,
-                            "source",
-                            &t("onboarding:books.create.startFrom"),
-                            &value,
-                            false,
-                            opts,
-                            &cur,
-                            !busy,
-                            true,
-                            set_source,
-                        ))
-                        .child(
-                            text(t("onboarding:books.create.copyHint"))
-                                .font(tk.txs(400.0).lh(tk.r(1.25)))
-                                .color(tk.muted_fg)
-                                .wrap()
-                                .w_full(),
-                        );
-                    if let Some(s) = src {
-                        block = block.child(
-                            row()
-                                .w_full()
-                                .px(tk.r(0.5))
-                                .py(tk.r(0.25))
-                                .radius(tk.r(0.375))
-                                .border(1.0, tk.border)
-                                .fill(tk.muted.alpha(0.25))
-                                .child(
-                                    text(s.tax_policy.clone())
-                                        .font(tk.txs(400.0))
-                                        .color(tk.fg)
-                                        .wrap()
-                                        .w_full(),
-                                ),
-                        );
-                    }
-                    body = body.child(block);
+                    block = block.child(
+                        row()
+                            .w_full()
+                            .px(tk.r(0.5))
+                            .py(tk.r(0.25))
+                            .radius(tk.r(0.375))
+                            .border(1.0, tk.border)
+                            .fill(tk.muted.alpha(0.25))
+                            .child(
+                                text(s.tax_policy.clone())
+                                    .font(tk.txs(400.0))
+                                    .color(tk.fg)
+                                    .wrap()
+                                    .w_full(),
+                            ),
+                    );
                 }
+                body = body.child(block);
             }
             body = body.child(labelled(
                 tk,

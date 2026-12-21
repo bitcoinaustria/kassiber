@@ -277,19 +277,19 @@
     }
   },
   "deleteBooks": {
-    "title": "Delete book set",
+    "title": "Delete group",
     "description": "Removes {{workspace}} and its books from the local database.",
-    "passphraseHint": " Enter the database passphrase and the book set name to continue.",
-    "plaintextHint": " These books are not encrypted, so type the confirmation word and the book set name to continue.",
+    "passphraseHint": " Enter the database passphrase and the group name to continue.",
+    "plaintextHint": " These books are not encrypted, so type the confirmation word and the group name to continue.",
     "passphraseLabel": "Passphrase",
     "plaintextLabel": "Confirmation word",
-    "nameLabel": "Book set name",
+    "nameLabel": "Group name",
     "submitPending": "Deleting…",
     "submit": "Delete",
     "errorPassphrase": "Enter the database passphrase.",
     "errorPlaintext": "Type {{challenge}} to confirm.",
     "errorConfirm": "Type {{workspace}} to confirm deletion.",
-    "errorGeneric": "Could not delete the book set."
+    "errorGeneric": "Could not delete the group."
   },
   "changePassphrase": {
     "title": "Change passphrase",
@@ -609,9 +609,9 @@
     "resetBookTitle": "Reset book data",
     "resetBookDescription": "Deletes synced transactions and journals, which the next sync rebuilds. Your decisions, documents and connections are kept.",
     "resetBookButton": "Reset book",
-    "deleteBooksTitle": "Delete book set",
-    "deleteBooksDescription": "Deletes this book set and its books from the local database.",
-    "deleteBooksButton": "Delete book set",
+    "deleteBooksTitle": "Delete group",
+    "deleteBooksDescription": "Deletes this group and its books from the local database.",
+    "deleteBooksButton": "Delete group",
     "resetRegtestTitle": "Reset regtest demo environment",
     "resetRegtestDescription": "Destroy the local regtest Bitcoin node and its chain, then rebuild the full demo book from scratch. Development only; takes a few minutes.",
     "resetRegtestButton": "Reset & rebuild",

@@ -619,17 +619,17 @@ for a model it did not ask. `ai.chat` on it fails before any request with
 `ai_cli_proxy_format_unknown`.
 
 `ui.profiles.switch` accepts `{"profile_id":"..."}` and updates the active
-book set / book (`context_workspace` / `context_profile` internally) after the
+group / book (`context_workspace` / `context_profile` internally) after the
 database is already unlocked. It does not create a per-book passphrase
-boundary; SQLCipher encryption is database-level.
+boundary. SQLCipher encryption is database-level.
 
 `ui.profiles.create` accepts `{"workspace_id":"...","label":"..."}` and creates
-a new book in that book set. `workspace` and `profile` remain the daemon/API
-names for book set and book. It inherits fiat currency, tax country, long-term
-period, and gains algorithm from the active book in that set when available;
-otherwise it uses the first book in the set, then generic EUR/FIFO defaults for
-empty sets. It can also accept `source_profile_id` to copy those settings from a
-specific book in the same set; a book of the same country also keeps the
+a new book in that group. `workspace` and `profile` remain the daemon/API
+names for group and book. It inherits fiat currency, tax country, long-term
+period, and gains algorithm from the active book in that group when available.
+Otherwise it uses the first book in the group, then generic EUR/FIFO defaults for
+empty groups. It can also accept `source_profile_id` to copy those settings from a
+specific book in the same group. A book of the same country also keeps the
 source's own tax calendar. Wallets, accounts/buckets, and transactions are
 not copied. The new book becomes active.
 
@@ -706,19 +706,19 @@ Stale inputs or a changed snapshot require a new comparison.
 The desktop also sends `expected_input_version` on both the preview and
 application of active settings. Changes after preview require fresh review.
 
-`ui.workspace.create` accepts `{"label":"..."}` and creates an empty book set.
-`workspace` remains the daemon/API name. The daemon makes the new book set
-current and clears the active book until the user creates or switches to
-books inside that set.
+`ui.workspace.create` accepts `{"label":"..."}` and creates an empty group
+inside the current database. The daemon makes this workspace current and
+clears the active book until the user creates or switches to a book. A new
+book set uses `ui.projects.create` and has a separate database.
 
 `ui.workspace.delete` accepts
-`{"confirm":"DELETE","confirm_workspace":"..."}` for the current book set. Like
-wallet deletes, encrypted databases require `args.auth_response.passphrase_secret`
-and plaintext databases require `DELETE LOCAL DATA`.
+`{"confirm":"DELETE","confirm_workspace":"..."}` for the current group.
+Encrypted databases require `args.auth_response.passphrase_secret` and
+plaintext databases require `DELETE LOCAL DATA`.
 
 `ui.profiles.reset_data` accepts
 `{"confirm":"RESET","confirm_profile":"...","clear_shared_rates":false,"wipe_everything":false}`
-for the current book. It keeps the current book set, book, bucket/account
+for the current book. It keeps the current group, book, bucket/account
 rows, wallet connection rows, configured backends and every decision and
 document, then deletes synced transactions, journals and observer state. It
 also empties every wallet source's sync checkpoint (keeping its pause and

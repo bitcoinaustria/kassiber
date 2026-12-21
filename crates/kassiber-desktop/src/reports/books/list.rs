@@ -1,5 +1,4 @@
-//! The Books page (BooksView, WorkspaceSection and BookRow in Books.tsx): the intro and the
-//! New book set action, then one card per book set with its books as rows.
+//! Managed database sets and the books in the open set. Workspaces group books inside it.
 
 use rune::{El, col, el, row, text};
 use rune_kit::{Placement, TextInput};
@@ -176,35 +175,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .w(tk.r(14.0));
         actions = actions.child(crate::txdetail::widgets::field(tk, input));
     }
-    actions = actions.child(
-        button(
-            tk,
-            "books-new-set",
-            Variant::Outline,
-            Size::Sm,
-            Some(&I::FOLDER_PLUS),
-            &t("onboarding:books.newBookSet"),
-            true,
-        )
-        .on_press(|a: &mut App| dialogs::request_create_workspace(a)),
-    );
-    // What a book is, on the left; the set actions on the right (they floated alone before).
-    let header = row()
-        .w_full()
-        .gap(tk.r(1.5))
-        .center_y()
-        .child(
-            text(t("onboarding:books.intro"))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0)
-                .max_w(tk.r(44.0)),
-        )
-        .child(el().grow(1.0))
-        .child(actions);
-    let mut out = page(tk).child(header);
+    let mut out = page(tk);
     if let Some(e) = &b.switch_error {
         out = out.child(
             row()
@@ -225,9 +196,116 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     }
     let visible = model::filter_workspaces(&p.workspaces, &b.query.text);
-    let mut sections = col().w_full().gap(tk.r(0.75));
+    let managed = !app.onboarding.seed_explicit && app.demo.active.is_none();
+    let projects = app
+        .read("ui.projects.list")
+        .and_then(|v| v["projects"].as_array())
+        .filter(|_| managed)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let selected =
+        |p: &serde_json::Value| crate::onboarding::current_project(p, app.daemon.data_root());
+    let name = projects
+        .iter()
+        .find(|p| selected(p))
+        .and_then(|p| p["name"].as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| t("onboarding:books.sets.local"));
+    let compact = app.shell.window_w > 0. && app.shell.window_w < 960.;
+    let mut rail = col().gap(tk.r(0.25)).child(
+        text(t("onboarding:books.sets.title"))
+            .font(tk.txs(600.))
+            .color(tk.muted_fg)
+            .role("heading"),
+    );
+    rail = rail.child(set_row(tk, &name, None, app.encrypted));
+    for project in projects.iter().filter(|p| !selected(p)) {
+        if let (Some(id), Some(label)) = (project["id"].as_str(), project["name"].as_str()) {
+            rail = rail.child(set_row(tk, label, Some(id), project["encrypted"] == true));
+        }
+    }
+    if managed {
+        rail = rail.child(el().h(tk.r(0.25))).child(
+            button(
+                tk,
+                "books-new-set",
+                Variant::Outline,
+                Size::Sm,
+                Some(&I::PLUS),
+                &t("onboarding:books.newBookSet"),
+                true,
+            )
+            .w_full()
+            .on_press(crate::onboarding::begin_new_set),
+        );
+    }
+    rail = rail.child(el().h(tk.r(0.125))).child(
+        text(t(if managed {
+            "onboarding:books.sets.hint"
+        } else {
+            "onboarding:books.sets.fixed"
+        }))
+        .font(tk.txs(400.))
+        .color(tk.muted_fg)
+        .w_full()
+        .wrap(),
+    );
+    let encrypted = app.encrypted;
+    let head = col()
+        .grow(1.)
+        .min_w(0.)
+        .gap(tk.r(0.25))
+        .child(
+            text(name)
+                .font(tk.tlg(600.))
+                .color(tk.fg)
+                .truncate()
+                .role("heading"),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.375))
+                .child(ic(
+                    if encrypted {
+                        &I::LOCK_KEYHOLE
+                    } else {
+                        &I::LOCK_OPEN
+                    },
+                    tk.r(0.875),
+                    tk.muted_fg,
+                ))
+                .child(
+                    text(t(if encrypted {
+                        "onboarding:books.sets.encrypted"
+                    } else {
+                        "onboarding:books.sets.plain"
+                    }))
+                    .font(tk.txs(400.))
+                    .color(tk.muted_fg)
+                    .grow(1.)
+                    .min_w(0.)
+                    .wrap(),
+                ),
+        );
+    let mut sections = col().gap(tk.r(0.875)).child(
+        row()
+            .w_full()
+            .gap(tk.r(0.5))
+            .center_y()
+            .child(head)
+            .child(actions),
+    );
     for w in &visible {
-        sections = sections.child(workspace_section(app, tk, &p.active_profile, w, layer));
+        sections = sections.child(workspace_section(
+            app,
+            tk,
+            &p.active_profile,
+            w,
+            layer,
+            p.workspaces.len() > 1,
+        ));
     }
     if visible.is_empty() {
         sections = sections.child(
@@ -238,12 +316,69 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             ),
         );
     }
-    out = out.child(sections);
+    out = if compact {
+        out.child(rail.w_full()).child(sections.w_full())
+    } else {
+        out.child(
+            row()
+                .w_full()
+                .gap(tk.r(2.))
+                .child(rail.w(tk.r(13.5)))
+                .child(sections.grow(1.).min_w(0.)),
+        )
+    };
     dialogs::mount(app, tk, &p, layer);
     out
 }
 
-/// "2 books · since 2026-12-02".
+/// Only public catalog aliases belong here. Load profiles after the user opens a set.
+fn set_row(tk: &Tk, name: &str, target: Option<&str>, encrypted: bool) -> El {
+    let mut line = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.625))
+        .radius(tk.r(0.375))
+        .px(tk.r(0.625))
+        .py(tk.r(0.625))
+        .label(name.to_owned())
+        .child(ic(
+            &I::DATABASE,
+            tk.r(1.),
+            if target.is_none() {
+                if tk.dark { tk.chart_btc } else { tk.fg }
+            } else {
+                tk.muted_fg
+            },
+        ))
+        .child(
+            text(name.to_owned())
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .truncate()
+                .grow(1.)
+                .min_w(0.),
+        );
+    if let Some(id) = target {
+        let id = id.to_owned();
+        line = line
+            .key(format!("books-project-{id}"))
+            .role("button")
+            .focusable(true)
+            .hover(tk.muted.alpha(0.6))
+            .on_press(move |a: &mut App| crate::shell::books::select_project(a, &id));
+        if encrypted {
+            line = line.child(ic(&I::LOCK, tk.r(0.875), tk.muted_fg));
+        }
+        line
+    } else {
+        line.role("group").fill(tk.muted.alpha(0.65)).child(
+            el().size(tk.r(0.4375), tk.r(0.4375))
+                .radius(tk.r(0.25))
+                .fill(tk.chart_btc),
+        )
+    }
+}
+
 fn set_meta(w: &Workspace) -> String {
     let mut out = crate::i18n::tc("onboarding:import.bookCount", w.profiles.len(), &[]);
     if !w.created.is_empty() {
@@ -255,8 +390,15 @@ fn set_meta(w: &Workspace) -> String {
     out
 }
 
-/// One book set: identity and set actions, its books, then "New book in …".
-fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mut Vec<El>) -> El {
+/// One group inside this database. Keep its overview and management actions available.
+fn workspace_section(
+    app: &App,
+    tk: &Tk,
+    active: &str,
+    w: &Workspace,
+    layer: &mut Vec<El>,
+    grouped: bool,
+) -> El {
     let menu_key = format!("books-ws-actions-{}", w.id);
     let ws_id = w.id.clone();
     let actions_label = tr("onboarding:books.workspace.actions", &[("name", &w.name)]);
@@ -296,7 +438,16 @@ fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mu
             "books-ws-rename".to_owned(),
             t("onboarding:books.workspace.rename"),
         )];
-        // Deleting works on the open set, behind Settings › Data's typed confirmation.
+        let group = t("onboarding:books.sets.group");
+        items.push((
+            kit::menu_item(tk, "books-ws-create", &I::PLUS, &group).on_press(|a: &mut App| {
+                a.reports.books.popup = None;
+                dialogs::request_create_workspace(a);
+            }),
+            "books-ws-create".to_owned(),
+            group,
+        ));
+        // Deleting a group retains the typed confirmation in Settings.
         if w.profiles.iter().any(|p| p.id == active) {
             items.push((
                 kit::menu_item(
@@ -324,59 +475,59 @@ fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mu
             items,
         );
     }
+    let id = w.id.clone();
+    let group = w.clone();
     let header = row()
         .w_full()
-        .px(tk.r(1.25))
-        .py(tk.r(0.75))
-        .gap(tk.r(0.75))
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
+        .gap(tk.r(0.5))
+        .py(tk.r(0.5))
+        .border_sides([0., 0., 1., 0.], tk.border)
         .child(
             row()
-                .size(tk.r(2.0), tk.r(2.0))
-                .center()
-                .radius(tk.r(0.5))
-                .fill(tk.muted)
-                .a11y_hidden()
-                .child(ic(&I::LANDMARK, tk.r(1.0), tk.muted_fg)),
-        )
-        .child({
-            // The set's name opens its overview.
-            let id = w.id.clone();
-            col()
                 .key(format!("birds-eye-{}", w.id))
-                .grow(1.0)
-                .min_w(0.0)
+                .grow(1.)
+                .min_w(0.)
                 .role("link")
+                .focusable(true)
                 .label(format!(
                     "{} · {}",
                     w.name,
                     t("onboarding:books.workspace.overview")
                 ))
-                .focusable(true)
                 .hover_group()
+                .center_y()
+                .gap(tk.r(0.5))
                 .on_press(move |a: &mut App| a.navigate(&format!("/books/{id}/birds-eye")))
                 .child(
-                    text(w.name.clone())
-                        .font(tk.tsm(600.0))
-                        .color(tk.fg)
-                        .group_opacity(1.0, 0.75)
-                        .truncate()
-                        .role("heading"),
+                    text(if grouped {
+                        format!("{} · {}", w.name, set_meta(w))
+                    } else {
+                        set_meta(w)
+                    })
+                    .font(tk.tsm(500.))
+                    .color(tk.muted_fg)
+                    .group_opacity(1., 0.7)
+                    .truncate()
+                    .shrink(),
                 )
-                .child(
-                    // The rows say each book's region and currency; the set, how many books it
-                    // holds and since when.
-                    text(set_meta(w))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate(),
-                )
-        })
+                .child(ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.muted_fg)),
+        )
+        .child(
+            button(
+                tk,
+                format!("books-new-in-{}", w.id),
+                Variant::Outline,
+                Size::Sm,
+                Some(&I::PLUS),
+                &t("onboarding:books.sets.add"),
+                true,
+            )
+            .on_press(move |s: &mut App| dialogs::request_create_profile(s, &group, None)),
+        )
         .child(more);
-    let mut card = surface(tk)
+    let mut card = col()
         .w_full()
-        .clip_rounded(tk.r(0.75))
         .role("group")
         .label(w.name.clone())
         .child(header);
@@ -411,34 +562,7 @@ fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mu
         }
         card = card.child(list);
     }
-    let a = w.clone();
-    card.child(
-        row()
-            .key(format!("books-new-in-{}", w.id))
-            .w_full()
-            .px(tk.r(1.25))
-            .py(tk.r(0.625))
-            .gap(tk.r(0.5))
-            .center_y()
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .hover(tk.muted.alpha(0.4))
-            .role("button")
-            .label(tr(
-                "onboarding:books.workspace.newBookIn",
-                &[("name", &w.name)],
-            ))
-            .focusable(true)
-            .on_press(move |s: &mut App| dialogs::request_create_profile(s, &a, None))
-            .child(ic(&I::PLUS, tk.r(1.0), tk.muted_fg))
-            .child(
-                text(tr(
-                    "onboarding:books.workspace.newBookIn",
-                    &[("name", &w.name)],
-                ))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg),
-            ),
-    )
+    card
 }
 
 /// What a book needs, in a few words: only when there is something to do (signal, not
@@ -497,7 +621,10 @@ fn book_row(
     last: bool,
 ) -> El {
     let (tile_bg, tile_fg) = if active {
-        (tk.primary, tk.primary_fg)
+        (
+            tk.chart_btc.alpha(0.12),
+            if tk.dark { tk.chart_btc } else { tk.fg },
+        )
     } else {
         (tk.muted, tk.muted_fg)
     };
@@ -560,7 +687,7 @@ fn book_row(
     let mut r = row()
         .key(format!("books-row-{}", p.id))
         .w_full()
-        .px(tk.r(1.25))
+        .px(tk.r(0.625))
         .py(tk.r(0.75))
         .gap(tk.r(0.75))
         .center_y()

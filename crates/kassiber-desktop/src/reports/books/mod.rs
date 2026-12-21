@@ -137,6 +137,9 @@ fn step(app: &mut App) -> bool {
         // `useDaemon("ui.profiles.snapshot")` on mount.
         if path == "/books" {
             app.send("ui.profiles.snapshot", Value::Null, "app.profiles");
+            if !app.onboarding.seed_explicit && app.demo.active.is_none() {
+                app.send("ui.projects.list", Value::Null, "app.projects");
+            }
             app.reports.books.requested.clear();
         }
         changed = true;

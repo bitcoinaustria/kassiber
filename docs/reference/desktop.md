@@ -155,8 +155,8 @@ links.
 The Welcome screen can open existing local books: the native folder picker
 (Rune's file dialogs) opens near the default state root, accepts either a
 project folder or its `data/` folder, records the approved data root, restarts
-the daemon with that `--data-root`, and then lists local books grouped by
-books set (`src/onboarding/projects.rs`). Only an approved data root is opened
+the daemon with that `--data-root`, and then lists local books by
+workspace group (`src/onboarding/projects.rs`). Only an approved data root is opened
 again. SQLCipher databases must be unlocked before book names can be read
 because the internal workspace/profile rows live inside the encrypted
 database. If the list fails to load after a successful unlock, **Reload books**
@@ -189,6 +189,13 @@ offers layout editing and, for connected books outside the demo, adding a
 connection. Search stays at the top of the sidebar. Support and Extras scroll
 with the page links, keeping Settings and the book switcher at the bottom.
 Use the switcher to find a book, switch book sets, manage books or try a demo.
+In **Manage books**, **New set** locks the current session and starts setup
+for a separate database. Choose the set name, first book and encryption.
+**Add book** uses the open database. Its books share one unlock, including
+books in different groups (workspaces). A group organizes books within a set.
+Selecting another encrypted set asks for that set’s passphrase before listing
+its books. A demo or a launch pinned to a data folder omits **New set**.
+
 In a narrow window the sidebar opens temporarily without changing its saved
 collapsed or expanded state.
 
@@ -217,7 +224,7 @@ the Touch ID button shows a spinner and the waiting status. Cancelling the
 prompt leaves the button ready again; a refusal that asks for the passphrase
 brings the field forward.
 
-Touch ID belongs to a book: each encrypted book has its own saved passphrase,
+Touch ID belongs to the database. Each encrypted set has its own saved passphrase,
 and there is no app-wide Touch ID switch. A book saved for Touch ID shows the
 Touch ID button and prompts by itself at launch and when another book is opened
 from the switcher; cancelling the prompt returns to the button, and Forget

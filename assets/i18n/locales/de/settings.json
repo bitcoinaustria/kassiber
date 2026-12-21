@@ -277,19 +277,19 @@
     }
   },
   "deleteBooks": {
-    "title": "Bücher-Set löschen",
+    "title": "Gruppe löschen",
     "description": "Entfernt {{workspace}} mit seinen Büchern aus der lokalen Datenbank.",
-    "passphraseHint": " Gib die Datenbank-Passphrase und den Namen des Bücher-Sets ein, um fortzufahren.",
-    "plaintextHint": " Diese Bücher sind nicht verschlüsselt. Tippe das Bestätigungswort und den Namen des Bücher-Sets ein, um fortzufahren.",
+    "passphraseHint": " Gib die Datenbank-Passphrase und den Namen der Gruppe ein, um fortzufahren.",
+    "plaintextHint": " Diese Bücher sind nicht verschlüsselt. Tippe das Bestätigungswort und den Namen der Gruppe ein, um fortzufahren.",
     "passphraseLabel": "Passphrase",
     "plaintextLabel": "Bestätigungswort",
-    "nameLabel": "Name des Bücher-Sets",
+    "nameLabel": "Name der Gruppe",
     "submitPending": "Wird gelöscht…",
     "submit": "Löschen",
     "errorPassphrase": "Gib die Datenbank-Passphrase ein.",
     "errorPlaintext": "Tippe {{challenge}} zur Bestätigung.",
     "errorConfirm": "Tippe {{workspace}}, um das Löschen zu bestätigen.",
-    "errorGeneric": "Das Bücher-Set konnte nicht gelöscht werden."
+    "errorGeneric": "Die Gruppe konnte nicht gelöscht werden."
   },
   "changePassphrase": {
     "title": "Passphrase ändern",
@@ -609,9 +609,9 @@
     "resetBookTitle": "Buchdaten zurücksetzen",
     "resetBookDescription": "Löscht synchronisierte Transaktionen und Journale, die der nächste Sync neu aufbaut. Deine Entscheidungen, Dokumente und Verbindungen bleiben.",
     "resetBookButton": "Buch zurücksetzen",
-    "deleteBooksTitle": "Bücher-Set löschen",
-    "deleteBooksDescription": "Löscht dieses Bücher-Set mit seinen Büchern aus der lokalen Datenbank.",
-    "deleteBooksButton": "Bücher-Set löschen",
+    "deleteBooksTitle": "Gruppe löschen",
+    "deleteBooksDescription": "Löscht diese Gruppe mit seinen Büchern aus der lokalen Datenbank.",
+    "deleteBooksButton": "Gruppe löschen",
     "resetRegtestTitle": "Regtest-Demo-Umgebung zurücksetzen",
     "resetRegtestDescription": "Löscht den lokalen Regtest-Bitcoin-Node samt seiner Chain und baut danach das komplette Demo-Buch von Grund auf neu auf. Nur für die Entwicklung; dauert ein paar Minuten.",
     "resetRegtestButton": "Zurücksetzen & neu aufbauen",

@@ -1,5 +1,6 @@
 {
   "shell": {
+    "projectFailed": "Could not create a separate book file. Check the file name and try again.",
     "finishError": "Could not finish onboarding.",
     "passphraseRequired": "Enter a passphrase.",
     "errorInitSqlcipher": "Could not create the encrypted database.",
@@ -11,16 +12,16 @@
   },
   "books": {
     "intro": "Each book has its own tax and currency settings. Use separate books for private and business activity; use separate Kassiber files for different clients.",
-    "newBookSet": "New book set",
+    "newBookSet": "New set",
     "meta": {
       "since": "since {{date}}"
     },
     "workspace": {
-      "overview": "Book set overview",
+      "overview": "Group overview",
       "newBook": "New book",
       "actions": "Actions for {{name}}",
-      "rename": "Rename book set",
-      "empty": "No books in this set yet.",
+      "rename": "Rename group",
+      "empty": "No books in this group yet.",
       "newBookIn": "New book in {{name}}"
     },
     "row": {
@@ -44,7 +45,7 @@
     "create": {
       "title": "New book",
       "descriptionFromSource": "Create a separate book in {{workspace}} from {{source}}'s tax settings.",
-      "descriptionInWorkspace": "Create a separate book in {{workspace}} and choose its region and accounting method.",
+      "descriptionInWorkspace": "This book joins “{{workspace}}” in the same database. It needs no separate passphrase.",
       "descriptionDefault": "Create a separate book using default settings.",
       "startFrom": "Start from",
       "defaultSettings": "Default settings",
@@ -100,21 +101,21 @@
       "JP_MOVING_AVERAGE": "Moving average (Japan, 移動平均法)"
     },
     "renameWorkspace": {
-      "title": "Edit book set name",
-      "description": "Rename this book set. Books, wallets, and transactions stay unchanged.",
-      "nameLabel": "Book set name",
+      "title": "Edit group name",
+      "description": "Rename this group. Books, wallets, and transactions stay unchanged.",
+      "nameLabel": "Group name",
       "submit": "Save name",
-      "errorEmptyName": "Enter a book set name.",
-      "errorGeneric": "Could not rename book set."
+      "errorEmptyName": "Enter a group name.",
+      "errorGeneric": "Could not rename group."
     },
     "createWorkspace": {
-      "title": "New book set",
-      "description": "A separate set of books in this data folder. Most people only need one.",
-      "nameLabel": "Book set name",
-      "namePlaceholder": "Book set name",
-      "submit": "Create set",
-      "errorEmptyName": "Enter a book set name.",
-      "errorGeneric": "Could not create book set."
+      "title": "New group",
+      "description": "Groups organize books within this database and share its encryption.",
+      "nameLabel": "Group name",
+      "namePlaceholder": "Group name",
+      "submit": "Create group",
+      "errorEmptyName": "Enter a group name.",
+      "errorGeneric": "Could not create group."
     },
     "switch": {
       "errorGeneric": "Could not switch books."
@@ -355,6 +356,16 @@
           "tax_free_first": "Tax-free holdings first"
         }
       }
+    },
+    "sets": {
+      "add": "Add book",
+      "title": "Book sets",
+      "local": "Local database",
+      "encrypted": "Encrypted · One passphrase for all books in this set",
+      "plain": "Unencrypted · All books share one database",
+      "hint": "Each set has its own database. Choose a passphrase when you create it.",
+      "fixed": "To create a set, launch Kassiber outside a demo or a fixed data folder.",
+      "group": "New group"
     }
   },
   "frame": {
@@ -626,6 +637,7 @@
     "proxyHost": "Proxy host",
     "proxyHostPlaceholder": "127.0.0.1",
     "proxyPortPlaceholder": "9050",
+    "testAfterSetup": "Your other file stays locked. You can test this connection in Settings after setup.",
     "testConnection": "Test connection",
     "testing": "Testing",
     "testHint": "Optional. Contacts this server now.",
@@ -659,9 +671,13 @@
   },
   "essentials": {
     "title": "Set up your books",
-    "booksName": "Name",
+    "fileName": "Book set name",
+    "fileDescription": "This set gets its own database. Its name is visible on the lock screen and in the local folder.",
+    "fileTaken": "This book set already exists.",
+    "fileInvalid": "Include at least one letter from A to Z or a digit in the set name.",
+    "booksName": "Group name",
     "booksNamePlaceholder": "My Books",
-    "booksNameDescription": "Holds your first book, “{{profile}}”. You can add more books later.",
+    "booksNameDescription": "You can add more books to this group later.",
     "taxHeading": "Taxes",
     "taxJurisdiction": "Country",
     "jurisdictionAustria": "Austria",
@@ -673,10 +689,11 @@
     "longTermDays": "Long-term holding days",
     "longTermDaysPlaceholder": "365",
     "defaultProfile": "Private",
-    "booksNameTaken": "A books set with this name already exists in this data folder.",
+    "booksNameTaken": "This group already exists.",
     "booksNameDefault": "My Books",
     "booksNamePlaceholderExisting": "e.g. Company, Family",
-    "booksNameRequired": "Name these books."
+    "booksNameRequired": "Name these books.",
+    "firstBook": "First book"
   },
   "security": {
     "title": "Protect your books",
@@ -689,6 +706,7 @@
       "description": "Anyone with access to this computer can read it. For testing only."
     },
     "passphrase": "Passphrase",
+    "newPassphrase": "New passphrase for this book set",
     "passphrasePlaceholder": "At least 12 characters",
     "confirmPassphrase": "Confirm passphrase",
     "confirmPassphrasePlaceholder": "Repeat passphrase",

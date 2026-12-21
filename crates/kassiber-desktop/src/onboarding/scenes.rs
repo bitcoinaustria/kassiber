@@ -633,6 +633,18 @@ fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
     let mut rt = setup_runtime((1280., 1000.));
     rt.state.onboarding.flow = super::Flow::Start;
     click(&mut rt, "onb-create");
+    super::folder_tests::deliver(
+        &mut rt.state,
+        super::TAG_FOLDER,
+        json!({"workspaces":0}),
+        None,
+    );
+    super::folder_tests::deliver(
+        &mut rt.state,
+        super::TAG_DEFAULTS,
+        json!({"backends":[]}),
+        None,
+    );
     click(&mut rt, "onb-continue");
     assert_eq!(rt.state.onboarding.step, 1);
     assert!(rt.state.onboarding.form.backend_mode.is_none());
@@ -657,6 +669,7 @@ fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
     assert!(rt.state.onboarding.form.ai_off);
     click(&mut rt, "onb-back");
     rt.update(|a, _| {
+        a.onboarding.form.books_before = Some(true);
         a.onboarding.form.folder = super::Folder::Known {
             books: true,
             encrypted: false,
