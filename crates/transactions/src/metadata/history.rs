@@ -416,7 +416,15 @@ pub(super) fn revert(
         }
         changes
             .sort_by_key(|(field, _, _)| FIELDS.iter().position(|f| f.0 == *field).unwrap_or(999));
-        let appended: Result<String> = append_fields(conn, scope, &tx, &changes, &source, reason);
+        let appended = append_event(
+            conn,
+            scope,
+            &tx,
+            &changes,
+            &source,
+            reason,
+            (payment_scope == Some("whole")).then_some(event),
+        );
         s(appended?)
     } else {
         Value::Null

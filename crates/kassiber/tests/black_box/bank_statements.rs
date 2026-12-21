@@ -908,3 +908,79 @@ fn p2p_bulk_does_not_replace_owner_prices_or_assume_an_overflow_has_no_competito
     assert_eq!(both["results"][0]["status"], "ambiguous");
     assert_eq!(both["selected_count"], 0);
 }
+
+#[test]
+fn p2p_unsplit_debits_offer_no_sale_booking_or_estimate() {
+    for evidence in [
+        r#"UPDATE transactions SET raw_json='{"_kassiber_fee_included":true}' WHERE id='sale'"#,
+        r#"UPDATE transactions SET raw_json='{"component":{"fee_attribution":"implicit_wallet_delta"}}' WHERE id='sale'"#,
+        "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,
+         authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,
+         graph_hash,quantity_hash,fee_attribution,observed_at,updated_at)
+         VALUES('sale','w','p','btc',1,'[]','[]','bitcoin','main','test','graph','amount','implicit_wallet_delta','fixed','fixed')",
+    ] {
+        let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+        book.sql("UPDATE transactions SET amount_includes_fee=0,fee=0 WHERE id='sale'");
+        book.sql(evidence);
+        let payment = json!({"amount":"1000","currency":"EUR","booking_date":"2025-03-03"});
+        let compare = |args| request(&book, "ui.source_funds.bank_lines.p2p", args)["data"].clone();
+        for args in [
+            payment.clone(),
+            json!({"estimate":"sell","currency":"EUR","booking_date":"2025-03-03"}),
+        ] {
+            let data = compare(args);
+            let sale = movement(&data, "sale");
+            assert_eq!(sale["candidate"], false);
+            assert!(sale["reasons"].as_array().unwrap().contains(&json!("unknown_amount")));
+            for field in ["principal_msat","fee_msat","implied_rate","estimated_market_value","operation"] {
+                assert!(sale[field].is_null(), "{field}");
+            }
+        }
+        let batch = compare(json!({"payments":[payment]}));
+        assert_eq!(batch["selected_count"], 0);
+    }
+}
+
+#[test]
+fn p2p_only_a_checked_reversal_releases_the_payment_and_release_is_final() {
+    for reverse in [false, true] {
+        let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+        let compare = || {
+            request(
+                &book,
+                "ui.source_funds.bank_lines.p2p",
+                json!({"amount":"1000","currency":"EUR","booking_date":"2025-03-03"}),
+            )["data"]
+                .clone()
+        };
+        let data = compare();
+        let sale = movement(&data, "sale");
+        let plan = review(&book, &data["input_version"], json!([sale["operation"]]));
+        let saved = commit_review(&book, &plan, "release");
+        let event = &saved["data"]["operations"][0]["result"]["history_event_id"];
+        assert!(event.is_string());
+        if reverse {
+            let undo = request(
+                &book,
+                "ui.transactions.history.revert",
+                json!({
+                    "transaction":"sale","event":event,"check_pricing_revision":"complete",
+                    "expected_scope":{"workspace_id":"w","profile_id":"p"}
+                }),
+            );
+            assert_eq!(undo["data"]["updated"], true, "{undo}");
+        }
+        let edit = request(
+            &book,
+            "ui.transactions.metadata.update",
+            json!({
+                "transaction":"sale","kind":if reverse {"sell"} else {"spend"},
+                "pricing_source_kind":"manual_override","fiat_rate":"60000","fiat_currency":"EUR",
+                "expected_scope":{"workspace_id":"w","profile_id":"p"}
+            }),
+        );
+        assert!(edit["data"]["history_event_id"].is_string(), "{edit}");
+        assert_eq!(compare()["payment_used"], !reverse);
+        assert!(p2p_history(&book)["trades"].as_array().unwrap().is_empty());
+    }
+}

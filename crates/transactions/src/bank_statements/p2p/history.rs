@@ -67,7 +67,8 @@ impl Book {
         let records = rows(conn,
             "SELECT r.id AS receipt, j.value AS operation, t.id, t.wallet_id,t.fingerprint,upper(t.asset) AS asset,
                 json_extract(r.receipt_json, '$.operations[' || j.key || '].result.history_event_id') AS event,
-                t.direction,t.amount,t.fee,t.amount_includes_fee,t.occurred_at,t.confirmed_at,t.excluded,
+                t.direction,t.amount,t.fee,t.amount_includes_fee,t.occurred_at,t.confirmed_at,t.excluded,t.raw_json,
+                (SELECT fee_attribution FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_fee_attribution,
                 t.kind_override,lower(trim(coalesce(nullif(t.kind_override,''),t.kind,''))) AS kind,
                 t.pricing_method,t.fiat_currency,t.fiat_value_exact,
                 EXISTS(SELECT 1 FROM custody_component_transaction_memberships m WHERE m.profile_id=r.profile_id AND m.transaction_id=t.id)
@@ -97,7 +98,14 @@ impl Book {
             }
             let mut trade = value(&op, "trade");
             let estimate = !supplied(&trade, "amount");
+            if !estimate && reversed(conn, scope, id, text(&row, "event"))? {
+                book.stale += 1;
+                continue;
+            }
             let live = observation(&row)? == text(&trade, "observation")
+                && !kassiber_custody::interpretation::confirmation_has_unsplit_debit(
+                    &codec::to_json(&row),
+                )
                 && get(&row, "excluded") == Some(&0.into())
                 && get(&row, "linked") == Some(&0.into());
             let classified = text(&row, "kind_override") == text(&trade, "side");
@@ -110,9 +118,7 @@ impl Book {
                     Some(v) == Money::parse(text(&trade, "amount")).map(Money::abs)
                 });
             // Orphaned and partially edited bookings retain their reservation.
-            if !estimate
-                && (classified || priced || !reversed(conn, scope, id, text(&row, "event"))?)
-            {
+            if !estimate {
                 book.reserved.insert(id.to_owned());
                 book.payments.insert((
                     text(&trade, "booking_date").to_owned(),
@@ -190,9 +196,8 @@ impl Book {
     }
 }
 
-// A later correction to the observation must not resurrect a payment that
-// was already released. Require the paired kind and price reversal in the
-// same forward edit, after the event named in this receipt.
+// Only a checked whole-booking undo releases this receipt. A grouped edit
+// can change the same fields, and a later trade can reuse the same kind.
 fn reversed(conn: &Connection, scope: &Scope<'_>, id: &str, event: &str) -> Result<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM transaction_edit_events booking
@@ -202,7 +207,8 @@ fn reversed(conn: &Connection, scope: &Scope<'_>, id: &str, event: &str) -> Resu
          JOIN transaction_edit_fields method ON method.event_id=undo.id AND method.field='pricing_method'
          JOIN transaction_edit_fields kind ON kind.event_id=undo.id AND kind.field='kind'
          WHERE booking.id=? AND booking.transaction_id=? AND booking.workspace_id=? AND booking.profile_id=?
-            AND method.before_value=json_quote('p2p_payment'))",
+            AND method.before_value=json_quote('p2p_payment')
+            AND json_extract(method.diff_json, '$.reversed_p2p_booking')=booking.id)",
         params![event, id, scope.workspace_id, scope.profile_id],
         |row| row.get(0),
     ).map_err(error)

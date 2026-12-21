@@ -169,7 +169,9 @@ and local cache in a single snapshot. Run it again after changing inputs.
   boundaries, Bisq holds and escrow returns need separate review. An
   acceptance still reserves the payment if the linked transaction disappears
   or returns with changed facts after a reset. Check `stale_support`.
-  An unknown or zero principal supplies no price. A hash or identifier
+  An unknown or zero principal supplies no price. An included fee of unknown
+  size or a wallet delta without a split also rules out estimates and batch
+  selection. A hash or identifier
   overlap is a warning and cannot establish an ownership edge.
 - Divide the absolute payment by principal BTC after separating any
   identified network fee. No separate fiat fee is assumed. The preview
@@ -210,7 +212,10 @@ and effects before confirming the unchanged artifact with `review apply`.
   the old price. A later change invalidates that preview.
   The payment is reserved against reuse. Revert the whole booking through
   transaction history. Only the current, unchanged booking can be undone.
-  Changed or missing observations stay reserved. To restore a reversed
+  Changed or missing observations stay reserved. Editing the category and
+  price together leaves the payment reserved. The undo records which
+  booking it reverses, so later edits cannot reserve it again. Without that
+  record, earlier draft bookings stay reserved. To restore a reversed
   booking, compare the payment again because another trade may now use it.
 - With no amount, saving records the quoted estimate and its source in the
   review receipt only. This supplies no journal price, trade classification,

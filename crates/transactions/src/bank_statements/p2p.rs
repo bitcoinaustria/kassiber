@@ -396,6 +396,7 @@ pub(super) fn preview(conn: &Connection, scope: &Scope<'_>, request: &Request) -
 const MOVEMENTS: &str = "
 SELECT t.id,t.fingerprint,t.wallet_id,t.direction,t.amount,t.amount_includes_fee,t.fee,upper(t.asset) AS asset,
     t.occurred_at,t.confirmed_at,t.raw_json,t.external_id,w.kind AS wallet_kind,w.config_json,
+    (SELECT fee_attribution FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_fee_attribution,
     lower(trim(coalesce(nullif(t.kind_override,''),t.kind,''))) AS kind,
     t.privacy_boundary,t.pricing_source_kind,t.pricing_method,
     t.fiat_currency,t.fiat_rate_exact,t.fiat_value_exact,
@@ -734,7 +735,7 @@ fn compare(
             .as_ref()
             .and_then(|v| v["fee_msat"].as_i64())
             .filter(|n| *n >= 0 && row["fee"].is_i64())
-            .filter(|n| debit || row["amount_includes_fee"] == 0 || *n > 0);
+            .filter(|_| !kassiber_custody::interpretation::confirmation_has_unsplit_debit(&row));
         let principal = boundary
             .as_ref()
             .and_then(|v| v["principal_msat"].as_i64())
