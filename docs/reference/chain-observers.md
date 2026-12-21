@@ -648,6 +648,11 @@ or network access:
 - Core/Sparrow descriptor exports, supported coordinator policies and
   plaintext BSMS descriptor records use `kassiber_wallets::material`.
   BSMS requires a matching first address and respects path restrictions.
+  BSMS and the isolated public reader are Bitcoin-only. Generic descriptor
+  preview and save also support Liquid. JSON chain and network declarations
+  must match the selected wallet, including when a network name such as
+  `main` is shared. Only Bitcoin accepts `bitcoin_network`. A Liquid
+  descriptor can contain a private view key in its blinding slot.
 - Bare xpub/tpub plus explicit script types and SLIP-132 ypub/zpub/upub/vpub
   compatibility input. Desktop Bitcoin import requires an address type for a
   bare key. It never triggers `ui.wallets.detect_script_types`. Where detection

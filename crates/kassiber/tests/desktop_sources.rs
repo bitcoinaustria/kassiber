@@ -479,6 +479,94 @@ fn public_output_requires_the_active_book_and_returns_only_a_checked_policy() {
 }
 
 #[test]
+fn liquid_descriptor_json_preview_and_save_follow_the_selected_chain() {
+    use serde_json::json;
+    let desk = Desk::new("desktop_sources_unrecorded");
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
+    let scope = json!({"workspace_id":"w","profile_id":"p"});
+    let public = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let view = "13".repeat(32);
+    let descriptor = format!("ct(slip77({view}),elwpkh({public}))");
+    let ask = |kind, args: &serde_json::Value| {
+        let response = desk.ask(kind, &args.to_string());
+        let wire = format!("{response:?}");
+        assert!(
+            !wire.contains(&view) && !wire.contains(public) && !wire.contains("PRIVATE_MARKER")
+        );
+        response
+    };
+    let mut args = json!({"kind":"descriptor", "label":"Liquid export", "backend":"liquid",
+        "chain":"liquid", "network":"liquidv1", "expected_scope":scope});
+    for bad in [
+        json!({"chain":"bitcoin", "descriptor":descriptor}),
+        json!({"network":"liquidtestnet", "descriptor":descriptor}),
+        json!({"network":"PRIVATE_MARKER", "descriptor":descriptor}),
+        json!({"chain":"PRIVATE_MARKER", "descriptor":descriptor}),
+    ] {
+        args["wallet_material"] = json!(bad.to_string());
+        for kind in ["ui.wallets.preview_descriptor", "ui.wallets.create"] {
+            assert_eq!(kind_of(&ask(kind, &args)), "error");
+        }
+    }
+    for (label, network, export) in [
+        (
+            "Chain only",
+            "liquidv1",
+            json!({"chain":"liquid", "descriptor":descriptor}),
+        ),
+        (
+            "Network only",
+            "liquidv1",
+            json!({"network":"liquidv1", "descriptor":descriptor}),
+        ),
+        (
+            "Test",
+            "liquidtestnet",
+            json!({"chain":"lbtc", "network":"testnet", "descriptor":descriptor}),
+        ),
+        (
+            "Regtest",
+            "elementsregtest",
+            json!({"chain":"elements", "chain_network":"regtest", "descriptor":descriptor}),
+        ),
+    ] {
+        args["network"] = json!(network);
+        args["wallet_material"] = json!(export.to_string());
+        args["label"] = json!(label);
+        let refuse = json!({"expected_scope":scope, "wallet_material":args["wallet_material"]});
+        assert_eq!(
+            kind_of(&ask("ui.wallets.read_public_export", &refuse)),
+            "error"
+        );
+        let preview = ask("ui.wallets.preview_descriptor", &args);
+        let preview = data(&preview);
+        assert_eq!(get(preview, "chain").and_then(text), Some("liquid"));
+        assert_eq!(get(preview, "network").and_then(text), Some(network));
+        assert!(matches!(get(preview, "addresses"), Some(Value::List(rows)) if !rows.is_empty()));
+        data(&ask("ui.wallets.create", &args));
+        let stored: String = desk
+            .connection()
+            .query_row(
+                "SELECT config_json FROM wallets WHERE label=? AND profile_id='p'",
+                [label],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let cfg: serde_json::Value = serde_json::from_str(&stored).unwrap();
+        assert_eq!(cfg["chain"], "liquid");
+        assert_eq!(cfg["network"], network);
+        assert!(cfg["descriptor"] == descriptor);
+    }
+    let bitcoin =
+        json!({"chain":"btc","bitcoin_network":"mainnet","descriptor":format!("wpkh({public})")});
+    let args = json!({"expected_scope":scope,"kind":"descriptor","label":"Bitcoin export",
+        "wallet_material":bitcoin.to_string()});
+    let preview = ask("ui.wallets.preview_descriptor", &args);
+    assert_eq!(get(data(&preview), "chain").and_then(text), Some("bitcoin"));
+    data(&ask("ui.wallets.create", &args));
+}
+
+#[test]
 fn public_wallet_review_requires_scope_and_projects_only_the_checked_account() {
     const KIND: &str = "ui.wallets.read_public_export";
     let desk = Desk::new("desktop_sources_unrecorded");

@@ -261,6 +261,7 @@ mod tests {
         )
         .is_err());
         assert!(policies(&body, "signet").is_none());
+        assert!(material::normalize(&body, &json!({"chain":"elements","network":"main"})).is_err());
         assert!(policies(&format!("{body}x"), "main").is_none());
     }
 
