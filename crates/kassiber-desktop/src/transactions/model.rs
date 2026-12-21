@@ -813,6 +813,16 @@ pub struct Candidates {
 }
 
 impl Candidates {
+    /// Dashboard references are stored as inbound, outbound pairs.
+    pub(super) fn proposals(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.transfer
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .chain(self.swap.as_chunks::<2>().0)
+            .map(|[input, out]| (out.as_str(), input.as_str()))
+    }
+
     pub fn from_dashboard(list: &[Value]) -> Candidates {
         let mut sets: std::collections::HashMap<String, usize> = Default::default();
         for c in list {

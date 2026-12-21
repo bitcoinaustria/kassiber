@@ -281,14 +281,14 @@ pub const MAIN_NAV: &[NavItem] = &[
         href: "/transactions",
     },
     NavItem {
-        label: "nav:book.wallets",
-        icon: &I::WALLET_CARDS,
-        href: "/connections",
-    },
-    NavItem {
         label: "nav:book.swaps",
         icon: &I::ARROW_LEFT_RIGHT,
         href: "/transfers",
+    },
+    NavItem {
+        label: "nav:book.wallets",
+        icon: &I::WALLET_CARDS,
+        href: "/connections",
     },
     NavItem {
         label: "nav:book.review",

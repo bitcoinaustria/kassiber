@@ -794,11 +794,19 @@ pub fn view(
         .child(
             // The page's own short name stays whole: the book name and the status beside the
             // buttons give way first.
-            text(page_title(app.route.path()))
-                .font(tk.tsm(500.0))
-                .color(tk.sidebar_fg)
-                .role("heading")
-                .level(1),
+            text(
+                if crate::custody::owns(app.route.path())
+                    && app.route.0 != crate::custody::route::HOME
+                {
+                    t("review:transfersPage.title")
+                } else {
+                    page_title(app.route.path()).to_owned()
+                },
+            )
+            .font(tk.tsm(500.0))
+            .color(tk.sidebar_fg)
+            .role("heading")
+            .level(1),
         );
 
     // The status words give way (cut) before the breadcrumbs do; the buttons keep their size.
