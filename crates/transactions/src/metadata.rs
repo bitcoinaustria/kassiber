@@ -207,7 +207,23 @@ fn code(label: &str) -> Result<String> {
 }
 
 fn transaction(conn: &Connection, profile: &str, reference: &str) -> Result<Value> {
-    crate::lookup::resolve_transaction_str(conn, profile, reference, None)
+    let mut tx = crate::lookup::resolve_transaction_str(conn, profile, reference, None)?;
+    if text(&tx, "direction") == "outbound" {
+        if let Some(observation) = rows(
+            conn,
+            "SELECT fee_attribution FROM chain_observation_provenance WHERE transaction_id=?",
+            [text(&tx, "id")],
+        )?
+        .first()
+        {
+            kassiber_envelope::set(
+                &mut tx,
+                "observation_fee_attribution",
+                value(observation, "fee_attribution"),
+            );
+        }
+    }
+    Ok(tx)
 }
 
 fn tags(conn: &Connection, tx: &str) -> Result<Vec<Value>> {
