@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn retained_aliases_use_the_last_value_without_admitting_ambiguous_files() {
+    let row = csv::Row {
+        headers: vec!["Amount".into(), "AMOUNT".into()],
+        data: json!({"Amount":"1", "AMOUNT":"2"}),
+        rest: None,
+        original: None,
+    };
+    assert_eq!(
+        exchange::Columns::new(&row).get(&["amount"]).as_deref(),
+        Some("2")
+    );
+    assert!(csv::rows("Amount,AMOUNT\n1,2").is_err());
+}
+
+#[test]
+fn missing_wasabi_datetime_uses_an_alternate_date_without_inventing_a_confirmation() {
+    for (datetime, alternate) in [("0", "date"), ("false", "time")] {
+        let conn = fixture();
+        let input = format!(
+            r#"{{"gethistory":[{{"datetime":{datetime},"{alternate}":"2025-01-02","height":0,"amount":123}}]}}"#
+        );
+        import_kind(&conn, &input, Format::Wasabi).unwrap();
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE occurred_at='2025-01-02T00:00:00Z' AND confirmed_at IS NULL"), 1);
+        for invalid in ["true", "0.0"] {
+            let bad = input.replacen(datetime, invalid, 1);
+            assert!(import_kind(&conn, &bad, Format::Wasabi).is_err());
+        }
+    }
+}
+
+#[test]
 fn bull_refuses_conflicting_transaction_ids() {
     let csv = "ORDER_STATUS,PAYIN_AMOUNT,PAYIN_CURRENCY,PAYOUT_AMOUNT,PAYOUT_CURRENCY,COMPLETED_AT (UTC),TRANSACTION_ID,transaction_id\ncompleted,1,CAD,0.00001,BTC,2025-01-02,a,b\n";
     let error = csv::rows(csv).unwrap_err();

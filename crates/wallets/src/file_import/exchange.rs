@@ -33,6 +33,8 @@ impl Columns {
             self.0
                 .iter()
                 .zip(&self.1)
+                // Retained source columns keep the legacy last-match order.
+                .rev()
                 .find(|(_, key)| **key == name)
                 .and_then(|((_, v), _)| v.as_str())
                 .filter(|v| !v.is_empty())

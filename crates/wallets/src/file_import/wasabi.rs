@@ -384,7 +384,7 @@ fn history(v: &Py) -> Result<Py, AppError> {
         }
         other => other.clone(),
     };
-    let occurred = if blank(&datetime) {
+    let occurred = if !truthy(&datetime) {
         first(v, &["date", "time"])
     } else {
         datetime.clone()
@@ -415,7 +415,14 @@ fn history(v: &Py) -> Result<Py, AppError> {
     Ok(dict([
         ("txid", tx),
         ("occurred_at", occurred),
-        ("confirmed_at", if confirmed { datetime } else { Py::Null }),
+        (
+            "confirmed_at",
+            if confirmed && truthy(&datetime) {
+                datetime
+            } else {
+                Py::Null
+            },
+        ),
         (
             "direction",
             s(if outbound { "outbound" } else { "inbound" }),
