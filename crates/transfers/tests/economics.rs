@@ -77,6 +77,101 @@ fn separates_fill_payment_quote_and_fresh_journal() {
     assert!(read(c, json!({}))["events"][0]["journal"].is_null());
 }
 #[test]
+fn liquid_trades_use_bitcoin_quotes_without_changing_the_annual_asset() {
+    for asset in ["LBTC", "L-BTC"] {
+        let (_d, b) = book();
+        let c = b.connection();
+        c.execute("UPDATE transactions SET asset=? WHERE id='buy'", [asset])
+            .unwrap();
+        let purchase = read(c, json!({}));
+        let event = &purchase["events"][0];
+        assert_eq!(event["asset"], asset);
+        assert_eq!(event["in"]["asset"], asset);
+        assert_eq!(event["in"]["msat"], "10000000000");
+        assert_eq!(event["market_value"], "10000");
+        assert_eq!(event["premium_pct"], "1.50");
+        assert_eq!(event["effective_premium_pct"], "2.00");
+        assert_eq!(purchase["annual"][0]["asset"], asset);
+        assert_eq!(purchase["annual"][0]["priced_count"], 1);
+        assert_eq!(purchase["annual"][0]["average_premium_percent"], "2.00");
+
+        // A sale in USD cannot use the book's EUR quote, a stale quote or a later one.
+        c.execute_batch(r#"
+            UPDATE transactions SET kind='sell',direction='outbound',fiat_currency='USD',
+                pricing_provider='River',pricing_method='river_csv',fiat_value_exact='11880',
+                fiat_rate_exact='118800',raw_json='{"Received Currency":"USD","Received Amount":"11940","Fee Currency":"USD","Fee Amount":"60"}'
+                WHERE id='buy';
+            INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at) VALUES
+                ('BTC-USD','2025-01-31T09:59:59Z',90000,'90000','manual','2025-02-01'),
+                ('BTC-USD','2025-02-01T10:00:01Z',130000,'130000','manual','2025-02-01');
+        "#).unwrap();
+        let unpriced = read(c, json!({}));
+        assert!(unpriced["events"][0]["market_value"].is_null());
+        assert!(unpriced["events"][0]["effective_premium_pct"].is_null());
+        assert_eq!(unpriced["annual"][0]["priced_count"], 0);
+
+        c.execute_batch(
+            "INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at)
+            VALUES ('BTC-USD','2025-02-01T10:00:00Z',120000,'120000','manual','2025-02-01')",
+        )
+        .unwrap();
+        let sale = read(c, json!({"annual_index":0}));
+        let event = &sale["events"][0];
+        assert_eq!(event["kind"], "sell");
+        assert_eq!(event["currency"], "USD");
+        assert_eq!(event["asset"], asset);
+        assert_eq!(event["out"]["asset"], asset);
+        assert_eq!(event["out"]["msat"], "10000000000");
+        assert_eq!(event["market_value"], "12000");
+        assert_eq!(event["premium_pct"], "-0.50");
+        assert_eq!(event["effective_premium_pct"], "-1.00");
+        assert_eq!(sale["annual"][0]["asset"], asset);
+        assert_eq!(sale["annual"][0]["priced_count"], 1);
+        assert_eq!(sale["annual"][0]["average_premium_percent"], "-1.00");
+    }
+}
+
+#[test]
+fn liquid_swap_legs_share_bitcoin_quotes_but_stablecoins_require_their_own() {
+    for (out, incoming) in [("LBTC", "USDT"), ("USDT", "L-BTC")] {
+        let (_d, b) = book();
+        let c = b.connection();
+        for (id, asset) in [("send", out), ("recv", incoming)] {
+            c.execute(
+                "UPDATE transactions SET asset=?1, fee=0,
+                 raw_json=CASE WHEN ?1='USDT' THEN '{}' ELSE json_object('chain','liquid') END,
+                 amount=CASE WHEN ?1='USDT' THEN 1000000000000000 ELSE 5000000000 END
+                 WHERE id=?2",
+                [asset, id],
+            )
+            .unwrap();
+        }
+        pair(c, json!({}));
+        let unpriced = read(c, json!({}));
+        let swap = &unpriced["events"][0];
+        assert!(swap["effective_premium_pct"].is_null());
+        let (btc, usdt, premium) = if out == "USDT" {
+            ("in_market_value", "out_market_value", "25.00")
+        } else {
+            ("out_market_value", "in_market_value", "-20.00")
+        };
+        assert_eq!(swap[btc], "10000");
+        assert!(swap[usdt].is_null());
+        c.execute_batch(
+            "INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at)
+            VALUES ('USDT-EUR','2025-02-01T10:00:00Z',1,'0.8','manual','2025-02-01')",
+        )
+        .unwrap();
+        let priced = read(c, json!({}));
+        let swap = &priced["events"][0];
+        assert_eq!(swap["out"]["asset"], out);
+        assert_eq!(swap["in"]["asset"], incoming);
+        assert_eq!(swap[usdt], "8000");
+        assert_eq!(swap["effective_premium_pct"], premium);
+    }
+}
+
+#[test]
 fn publication_binds_offsets_and_annual_rows_even_with_identical_inputs_and_graph() {
     let (_d, b) = book();
     let c = b.connection();

@@ -1050,7 +1050,9 @@ book. An empty preferences file opens Welcome.
 
 Review collects decisions that need the owner. **Transactions → Matches**
 (`/transfers`, also reached from `/swaps`) brings together purchases,
-sales, transfers and swaps. The comparison uses local prices.
+sales, transfers and swaps. The comparison uses local prices. Liquid Bitcoin
+(`LBTC` or `L-BTC`) uses the Bitcoin market price in the same currency.
+The list and annual comparison keep the original asset symbol.
 The execution rate, the effective rate including known costs, and the
 market rate can differ. A difference from market price can include spread or
 timing and does not establish a fee. The toolbar above the list opens

@@ -526,7 +526,10 @@ leave either rate unavailable. When two different assets are compared,
 the legs' market values in the book currency at the outgoing time.
 
 The comparison uses exact positive local quotes at or before the observation
-within 24 hours. It never assumes a stablecoin peg. `execution_delta` subtracts
+within 24 hours. For trades and swap legs, `LBTC` and `L-BTC` use the
+corresponding BTC quote in the comparison currency. Events and annual
+groups retain the observed ticker. Other assets require their own quotes.
+The comparison never assumes a stablecoin peg. `execution_delta` subtracts
 the principal's market value from the trade consideration. For buys and
 sales, `effective_delta` subtracts the wallet movement's market value from
 the unsigned fiat payment. For conversions it is incoming market value

@@ -81,7 +81,14 @@ impl Cache {
         let (Some(t), Some(day)) = (instant(at), at.get(..10)) else {
             return Ok(None);
         };
-        let pair = format!("{asset}-{currency}");
+        // Liquid Bitcoin shares BTC's benchmark. Keep the observed ticker on
+        // the event and allow other assets to use their own cached quotes.
+        let base = if kassiber_store::assets::is_bitcoin(asset) {
+            "BTC"
+        } else {
+            asset
+        };
+        let pair = format!("{base}-{currency}");
         let (loaded, series) = self.0.entry(pair.clone()).or_default();
         if loaded != day {
             series.clear();
