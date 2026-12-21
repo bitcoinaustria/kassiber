@@ -7,7 +7,7 @@ use crate::{
     icons as I,
     reports::viewer::{Controls, Viewer, Zoom},
     theme::Tk,
-    ui::button::{Size, Variant, button, icon_button},
+    ui::button::{Size, Variant, button},
 };
 use rune::{El, Tx, col, row, text};
 use serde_json::json;
@@ -36,7 +36,7 @@ pub(super) struct Preview {
     error: Option<&'static str>,
 }
 
-fn eligible(a: &App, o: &Open) -> bool {
+pub(super) fn eligible(a: &App, o: &Open) -> bool {
     o.visible_in_book(a)
         && !a.switching()
         && !o.saving
@@ -64,26 +64,7 @@ fn current<'a>(a: &App, o: &'a Open) -> Option<&'a Preview> {
         .then_some(p)
 }
 
-pub(super) fn action(a: &App, tk: &Tk, o: &Open, size: f32, glyph: f32) -> Option<El> {
-    if !eligible(a, o) {
-        return None;
-    }
-    let serial = o.serial;
-    Some(
-        icon_button(
-            tk,
-            "txd-confirmation",
-            Variant::Ghost,
-            size,
-            &I::FILE_CHECK,
-            glyph,
-            t("transactions:confirmation.preview"),
-        )
-        .on_press(move |a: &mut App| open(a, serial)),
-    )
-}
-
-fn open(a: &mut App, serial: u64) {
+pub(super) fn open(a: &mut App, serial: u64) {
     let Some(o) = a.detail.open.as_deref() else {
         return;
     };
@@ -477,7 +458,7 @@ mod tests {
             let serial = o.serial;
             let allowed = matches!(case, "incoming" | "outgoing" | "paired");
             assert_eq!(
-                action(&a, &a.tk(), a.detail.open.as_ref().unwrap(), 28., 14.).is_some(),
+                eligible(&a, a.detail.open.as_ref().unwrap()),
                 allowed,
                 "{case}"
             );
@@ -512,6 +493,27 @@ mod tests {
             for tab in Tab::ALL {
                 rt.update(|a, _| a.detail.open.as_mut().unwrap().tab = tab);
                 rt.frame(1. / 60.);
+                assert!(rt.find("txd-footer").is_none());
+                let elements = rt.elements();
+                let bounds = |key: &str| {
+                    elements
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .unwrap()
+                        .target
+                };
+                let [_, y, _, h] = bounds("txd-timestamp");
+                let [x, top, w, height] = bounds("txd-export");
+                assert!(top >= y + h && w == height);
+                assert!(x + w <= bounds("txd-more")[0]);
+                let before = rt.state.sent.len();
+                rt.click("txd-export");
+                rt.frame(1. / 60.);
+                assert_eq!(
+                    rt.state.sent.len(),
+                    before,
+                    "opening Export only lists options"
+                );
                 rt.click("txd-confirmation");
                 rt.update(|a, _| preview_mut(a).unwrap().eur_available = true);
                 rt.frame(1. / 60.);

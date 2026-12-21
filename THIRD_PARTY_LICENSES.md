@@ -552,6 +552,12 @@ SOFTWARE.
 
   Copyright (c) 2026 The Bark Contributors
 
+- The locally drawn USD₮ mark in `assets/logos/integrations/usdt.svg`
+  identifies Tether's USDT in transaction flows.
+- The [Peach favicon](https://peachbitcoin.com/img/favicon/favicon.svg) in
+  `assets/logos/integrations/peach.svg` and the locally drawn lightning symbol
+  in `assets/logos/integrations/boltz.svg` identify Peach and Boltz in Matches.
+
 ## Practical notes
 
 - Third-party provider names and logos shown in the UI and reports are not covered by

@@ -22,12 +22,12 @@ fn shell_reads_ready(a: &App) -> bool {
     a.read("ui.network.offline").is_some() && a.read("ui.backends.settings.list").is_some()
 }
 
-/// Opens `id` with the sources panel unfolded, the shell's local reads in.
+/// Opens `id` with the technical details unfolded, the shell's local reads in.
 fn open(a: &mut App, id: &str) {
     super::pump_until(a, shell_reads_ready);
     super::open(a, id, "details");
     super::settle(a);
-    a.graph.sources_open = true;
+    a.graph.details_open = true;
 }
 
 fn set_read(a: &mut App, kind: &str, data: Value) {
@@ -247,6 +247,14 @@ pub const SCENES: &[Scene] = &[
         });
     }),
     ("txd-open", open_args),
+    // Keep an ordinary send available for exclusion alongside a reviewed swap.
+    ("txd-swap-exclusion", |a| {
+        super::open(a, fx("full"), "details");
+        super::settle(a);
+        super::pin(a);
+        super::open(a, fx("liquid"), "details");
+        super::settle(a);
+    }),
     // Full local graph: lookup not needed, no explorer for regtest.
     ("txd-src-local", |a| open(a, fx("full"))),
     // Partial graph, online: the lookup is offered, with what it adds and whom it asks.
@@ -365,15 +373,30 @@ pub const SCENES: &[Scene] = &[
     }),
     // Liquid: a local graph is never replaced; confidential amounts.
     ("txd-src-liquid", |a| open(a, fx("liquid"))),
-    // SYNTHETIC: a Lightning payment (the demo book has none): no chain, no txid.
+    // SYNTHETIC: a Lightning debit with a sub-sat fee. The list supplies a
+    // default Bitcoin chain even for records without a chain transaction.
     ("txd-src-lightning", |a| {
-        open(a, fx("graphless"));
+        let id = fx("graphless");
+        open(a, id);
         if let Some(r) = a.detail.open.as_mut().and_then(|o| o.record.as_mut()) {
             r["paymentMethod"] = json!("Lightning");
-            r["chain"] = Value::Null;
+            r["externalId"] = Value::Null;
             r["explorerId"] = Value::Null;
-            r["network"] = Value::Null;
+            r["account"] = json!("Mobile · Phoenix");
+            r["counter"] = Value::Null;
+            r["kind"] = json!("expense");
+            r["type"] = json!("Expense");
+            r["amountSat"] = json!(-12500);
+            r["feeSat"] = json!(0.725);
+            r["eur"] = Value::Null;
+            r["rate"] = Value::Null;
         }
+        let p = Payload::parse(&json!({"supportLevel":"graphless","transaction":{
+            "id":id,"asset":"BTC","direction":"outbound","amountMsat":12_500_000,
+            "feeMsat":725,"wallet":{"label":"Mobile · Phoenix","kind":"phoenix"}
+        }}))
+        .unwrap();
+        graph::scene_local(a, id, Entry::Ready(Rc::new(p)));
     }),
     // Privacy mode: explorer links hidden.
     ("txd-src-hidden", |a| {
@@ -493,7 +516,7 @@ pub const SCENES: &[Scene] = &[
     // A toast over the 3D graph (overlays draw above it).
     ("txd-graph-toast", |a| {
         open(a, fx("full"));
-        a.graph.sources_open = false;
+        a.graph.details_open = false;
         a.toast(
             crate::app::ToastTone::Success,
             &crate::i18n::t("chrome:notifications.feedback.btcPriceRefreshed"),
@@ -563,7 +586,7 @@ fn xfer_open(a: &mut App, id: &str, de: bool) {
     a.navigate("/transactions?period=all");
     crate::transactions::prime(a, true);
     open(a, id);
-    a.graph.sources_open = false;
+    a.graph.details_open = false;
     // `--panel-w <pt>` docks the panel that wide; `--panel-max` maximizes it.
     let args = rune::extra_args();
     if let Some(w) = crate::app::flag(args, "--panel-w").and_then(|w| w.parse::<f32>().ok()) {

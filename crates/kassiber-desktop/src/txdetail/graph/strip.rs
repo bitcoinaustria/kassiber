@@ -38,10 +38,21 @@ pub fn route(
 }
 
 /// At most eight badges, repeats collapsed into " · N".
-pub fn annotations(c: &Ctx, p: &Payload) -> Option<El> {
+pub fn annotations(c: &Ctx, p: &Payload, compact_route: bool) -> Option<El> {
     let tk = c.tk;
     let mut badges: Vec<(String, bool, usize)> = Vec::new();
     for a in &p.annotations {
+        // A visible route already shows the movement. Its booking annotation stays
+        // available with the legend. Always show warning and error annotations.
+        if compact_route
+            && matches!(
+                a.code.as_str(),
+                "booked_custody_conversion" | "booked_custody_move"
+            )
+            && !matches!(a.severity.as_deref(), Some("warning" | "error"))
+        {
+            continue;
+        }
         let key = format!("transactions:graph.annotations.{}", a.code.trim());
         let label = if has(&key) {
             t(&key)

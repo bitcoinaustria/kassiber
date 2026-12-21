@@ -1,7 +1,6 @@
-//! The period nav (PeriodPicker + PeriodYearMenu + Export) and the workbench card: six metric
-//! tiles and the flow chart (TransactionWorkbench.tsx).
+//! The table's period picker, metrics and flow chart.
 
-use rune::{Color, Cx, El, Shadow, col, el, oklch, row, text};
+use rune::{Color, Cx, El, col, el, oklch, row, text};
 use rune_kit::{Placement, popover};
 use serde_json::Value;
 
@@ -18,10 +17,10 @@ use crate::ui::{sensitive, surface};
 
 // ---- Period nav ---------------------------------------------------------------------------
 
-/// One period of the range picker: a `ui::segment`; a range with no transactions stays a named
+/// One period of the range picker: a `ui::chip`; a range with no transactions stays a named
 /// control but is not offered (`aria-disabled` + `opacity-40`).
 fn period_chip(tk: &Tk, key: String, label: String, active: bool, empty: bool) -> El {
-    let c = crate::ui::segment(tk, &key, label, active);
+    let c = crate::ui::chip(tk, &key, &label, active);
     if empty {
         c.focusable(false)
             .opacity(0.4)
@@ -31,10 +30,7 @@ fn period_chip(tk: &Tk, key: String, label: String, active: bool, empty: bool) -
     }
 }
 
-/// The sticky row over the page: period chips and year menu left, Export (or, expanded, the
-/// table's actions) right.
-pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let ui = &app.txs;
+fn ranges(ui: &super::TxUi) -> impl Iterator<Item = (Range, bool, bool)> {
     let resolved = ui.resolved();
     let latest = ui.dash.as_ref().and_then(|d| format::parse_ts(&d.latest));
     let hist = ui
@@ -49,9 +45,7 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         ranges.push(r);
         ranges.sort_by_key(|x| Range::ALL.iter().position(|y| y == x));
     }
-    // The ranges in one segmented control, the year menu beside it.
-    let mut segments = Vec::new();
-    for r in ranges {
+    ranges.into_iter().map(move |r| {
         let active = resolved == Period::Range(r);
         let empty = !active
             && r != Range::All
@@ -60,6 +54,63 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .and_then(|w| format::parse_ts(&w.since))
                     .is_some_and(|s| s > l)
             });
+        (r, active, empty)
+    })
+}
+
+fn year_entries(ui: &super::TxUi) -> Vec<super::menu::Entry> {
+    let this_year = today().y;
+    let resolved = ui.resolved();
+    ui.years()
+        .iter()
+        .map(|y| {
+            let year = y.year;
+            let count = if year == this_year {
+                tc("common:period.yearCountSoFar", y.count, &[])
+            } else {
+                tc("common:period.yearCount", y.count, &[])
+            };
+            super::menu::Entry::Radio {
+                key: format!("txs-year-{year}"),
+                label: year.to_string(),
+                trailing: Some(count),
+                checked: resolved == Period::Year(year),
+                on: std::rc::Rc::new(move |a: &mut App| {
+                    a.txs.period = Period::Year(year);
+                    a.txs.popup = None;
+                    changed(a);
+                }),
+            }
+        })
+        .collect()
+}
+
+pub(super) fn period_entries(ui: &super::TxUi) -> Vec<super::menu::Entry> {
+    ranges(ui)
+        .filter(|(_, _, empty)| !empty)
+        .map(|(r, checked, _)| super::menu::Entry::Radio {
+            key: format!("txs-period-{}", r.key()),
+            label: r.label(),
+            trailing: None,
+            checked,
+            on: std::rc::Rc::new(move |a: &mut App| {
+                a.txs.period = Period::Range(r);
+                changed(a);
+            }),
+        })
+        .chain(year_entries(ui))
+        .collect()
+}
+
+pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    let ui = &app.txs;
+    let resolved = ui.resolved();
+    let mut pill = row()
+        .key("txs-ranges")
+        .gap(tk.r(0.125))
+        .center_y()
+        .focus_group();
+    for (r, active, empty) in ranges(ui) {
         let mut chip = period_chip(
             tk,
             format!("txs-period-{}", r.key()),
@@ -73,53 +124,26 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 changed(a);
             });
         }
-        segments.push(chip);
+        pill = pill.child(chip);
     }
-    let mut pill = row()
-        .gap(tk.r(0.5))
-        .center_y()
-        .child(crate::ui::segmented(tk, segments).focus_group());
     let years = ui.years();
     if !years.is_empty() || matches!(ui.period, Period::Year(_)) {
-        let label = match resolved {
-            Period::Year(y) => y.to_string(),
-            _ => t("common:period.year"),
+        let year = match resolved {
+            Period::Year(y) => Some(y),
+            _ => None,
         };
-        // PeriodYearMenu: a toolbar menu trigger; the chosen year is its label.
-        let trigger = crate::ui::button::trigger(tk, "txs-year-trigger", None, &label, true)
-            .label(t("common:period.yearMenuAria"))
-            .menu_trigger(ui.popup == Some(Popup::Year), |a: &mut App| {
+        let open = ui.popup == Some(Popup::Year);
+        let trigger = crate::ui::year_chip(tk, "txs-year-trigger", year, year.is_some(), open)
+            .menu_trigger(open, |a: &mut App| {
                 a.txs.popup = if a.txs.popup == Some(Popup::Year) {
                     None
                 } else {
                     Some(Popup::Year)
                 }
             });
-        let this_year = today().y;
         if ui.popup == Some(Popup::Year) {
             // PeriodYearMenu: `DropdownMenuContent align="start" max-h-72 min-w-44` of radio items.
-            let entries = years
-                .iter()
-                .map(|y| {
-                    let year = y.year;
-                    let count = if year == this_year {
-                        tc("common:period.yearCountSoFar", y.count, &[])
-                    } else {
-                        tc("common:period.yearCount", y.count, &[])
-                    };
-                    super::menu::Entry::Radio {
-                        key: format!("txs-year-{year}"),
-                        label: year.to_string(),
-                        trailing: Some(count),
-                        checked: resolved == Period::Year(year),
-                        on: std::rc::Rc::new(move |a: &mut App| {
-                            a.txs.period = Period::Year(year);
-                            a.txs.popup = None;
-                            changed(a);
-                        }),
-                    }
-                })
-                .collect();
+            let entries = year_entries(ui);
             super::menu::mount(
                 tk,
                 layer,
@@ -135,27 +159,6 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         pill = pill.child(trigger);
     }
-    let right = if ui.expanded {
-        super::table::actions(app, tk, layer)
-    } else {
-        let busy = ui.export.busy;
-        let b = crate::ui::button::button_busy(
-            tk,
-            "txs-export",
-            crate::ui::button::Variant::Outline,
-            crate::ui::button::Size::Sm,
-            busy,
-            Some(&I::DOWNLOAD),
-            &t("transactions:dashboard.export.label"),
-            !busy,
-        );
-        if busy {
-            b
-        } else {
-            b.on_press(super::export::open)
-        }
-    };
-
     row()
         .key("transactions-period-nav")
         .w_full()
@@ -163,19 +166,10 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.r(0.5))
         .center_y()
         .justify_between()
-        .fill(tk.background)
-        .sticky_top(0.0)
-        .stuck_shadow(Shadow {
-            y: 6.0,
-            blur: 12.0,
-            spread: -6.0,
-            color: Color::BLACK.alpha(if tk.dark { 0.5 } else { 0.12 }),
-            ..Shadow::default()
-        })
         .role("toolbar")
         .label(t("transactions:period.auto"))
         // A page narrowed by the detail panel scrolls the chips sideways rather than pushing
-        // Export (or the expanded table's actions) out of the page.
+        // the expanded table's actions out of the page.
         .child(
             row()
                 .key("txs-period-scroll")
@@ -185,7 +179,18 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .scroll_edge_fade(tk.r(1.5))
                 .child(pill),
         )
-        .child(right)
+        .child(if ui.expanded {
+            super::table::actions(app, tk, layer)
+        } else {
+            row()
+                .center_y()
+                .gap(tk.r(0.5))
+                .children(
+                    ui.empty_period()
+                        .then(|| super::table::filters_menu(app, tk, layer)),
+                )
+                .children(super::view_actions(app, tk))
+        })
 }
 
 // ---- Money helpers ------------------------------------------------------------------------
@@ -390,7 +395,7 @@ fn tiles(app: &App, tk: &Tk, d: &super::Dash) -> Vec<Stat> {
     t_sw = if sw_alert {
         t_sw.glyph_ink(amber).link(
             t("transactions:workbench.aria.openPairingCandidates"),
-            |a: &mut App| a.navigate("/transfers"),
+            crate::custody::open_suggestions,
         )
     } else {
         t_sw.button(

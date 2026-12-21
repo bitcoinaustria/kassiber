@@ -104,19 +104,30 @@ fn python_catalog() -> Value {
         commands.insert(at + 1, kassiber_pytext::loads(entry).unwrap());
     }
     for command in commands.iter_mut() {
-        if get(command, "kind") == Some(&kassiber_envelope::s("wallets.identify")) {
+        let flags: &[(&str, &str)] = match get(command, "kind") {
+            Some(Value::Str(kind)) if kind.is("wallets.identify") => &[
+                ("workbook", kassiber_cli::spec::WORKBOOK_HELP),
+                ("workbook_offset", kassiber_cli::spec::WORKBOOK_OFFSET_HELP),
+            ],
+            Some(Value::Str(kind)) if kind.is("transfers.list") => &[
+                ("economics", kassiber_cli::spec::ECONOMICS_HELP),
+                ("limit", kassiber_cli::spec::ECONOMICS_LIMIT_HELP),
+                ("offset", kassiber_cli::spec::ECONOMICS_OFFSET_HELP),
+                (
+                    "annual_index",
+                    kassiber_cli::spec::ECONOMICS_ANNUAL_INDEX_HELP,
+                ),
+            ],
+            _ => continue,
+        };
+        for (name, help) in flags {
             let Value::List(arguments) = field(command, "arguments") else {
                 panic!("arguments")
             };
-            for (name, help) in [
-                ("workbook", kassiber_cli::spec::WORKBOOK_HELP),
-                ("workbook_offset", kassiber_cli::spec::WORKBOOK_OFFSET_HELP),
-            ] {
-                arguments.push(kassiber_pytext::loads(&format!(
-                    r#"{{"name":"{name}","flags":["--{}"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"{help}"}}"#,
-                    name.replace('_', "-")
-                )).unwrap());
-            }
+            arguments.push(kassiber_pytext::loads(&format!(
+                r#"{{"name":"{name}","flags":["--{}"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"{help}"}}"#,
+                name.replace('_', "-")
+            )).unwrap());
         }
     }
     // `--changed-rows` is a Rust-only flag, the last argument of each leaf

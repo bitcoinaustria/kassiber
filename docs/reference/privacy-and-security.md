@@ -199,6 +199,11 @@ entire contents. Sharing a file with chat follows separate provider settings.
 
 ## External requests (complete list)
 
+Transactions and Matches read local observations, reviewed links, cached
+quotes and graph references. Opening, scrolling and filtering either
+view cannot sync a wallet, fetch a quote or ask a provider. The existing
+transaction detail rules apply if you open an individual transaction.
+
 Collateral review uses the book's transactions and cached graph references
 locally. It never requests missing parents, watches an address or contacts a
 lending platform. The transaction detail panel's existing graph settings apply

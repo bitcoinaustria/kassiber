@@ -442,30 +442,43 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     } else {
         t("chrome:currencyToggleText.showFiat")
     };
+    let len = primary.len();
+    let mut amount = crate::ui::amount_button(
+        primary,
+        tk.tsm(600.0).features("'tnum' 1"),
+        if r.excluded {
+            tk.muted_fg
+        } else {
+            amount_color(tk, flow)
+        },
+        hide,
+        toggle_label,
+    );
+    if r.excluded && !hide {
+        amount = amount.strike(0, len, Some(tk.muted_fg));
+    }
     let cell2 = col()
         .w_full()
         .items_end()
         .child(
-            crate::ui::amount_button(
-                primary,
-                tk.tsm(600.0).features("'tnum' 1"),
-                amount_color(tk, flow),
-                hide,
-                toggle_label,
-            )
-            .key(format!("txs-amt-{}", r.id))
-            .cursor(rune::Cursor::Pointer)
-            .on_press(|a: &mut App| {
-                a.prefs.currency = if a.prefs.currency == Currency::Fiat {
-                    Currency::Btc
-                } else {
-                    Currency::Fiat
-                };
-                let f = fiat_mode(a);
-                a.txs.refilter(f);
-            }),
+            amount
+                .key(format!("txs-amt-{}", r.id))
+                .cursor(rune::Cursor::Pointer)
+                .on_press(|a: &mut App| {
+                    a.prefs.currency = if a.prefs.currency == Currency::Fiat {
+                        Currency::Btc
+                    } else {
+                        Currency::Fiat
+                    };
+                    let f = fiat_mode(a);
+                    a.txs.refilter(f);
+                }),
         )
-        .child(sensitive(secondary, xs.features("'tnum' 1"), tk.muted_fg, hide).mt(tk.r(0.25)))
+        .child(
+            sensitive(secondary, xs.features("'tnum' 1"), tk.muted_fg, hide)
+                .opacity(if r.excluded { 0.75 } else { 1. })
+                .mt(tk.r(0.25)),
+        )
         .children(
             fee_line
                 .map(|f| sensitive(f, xs.features("'tnum' 1"), tk.muted_fg, hide).mt(tk.r(0.125))),
@@ -902,22 +915,25 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
             }),
         );
     }
-    let ex = c.clone();
-    p.add(sep(tk));
-    add(
-        &mut p,
-        "txs-menu-exclude",
-        &I::X,
-        t("transactions:table.row.exclude"),
-        true,
-        Box::new(move |e| {
-            let ex = ex.clone();
-            e.on_press(move |s: &mut App| {
-                s.txs.popup = None;
-                s.txs.confirm_exclude = Some(ex.clone());
-            })
-        }),
-    );
+    if !r.excluded {
+        let ex = c.clone();
+        p.add(sep(tk));
+        add(
+            &mut p,
+            "txs-menu-exclude",
+            &I::X,
+            t("transactions:table.row.exclude"),
+            true,
+            Box::new(move |e| {
+                let ex = ex.clone();
+                e.on_press(move |s: &mut App| {
+                    s.txs.popup = None;
+                    s.txs.confirm_exclude =
+                        Some((ex.clone(), rune::TextEdit::new(""), s.expected_scope()));
+                })
+            }),
+        );
+    }
     let list = col()
         .min_w(240.0)
         .padding(4.0)
@@ -952,7 +968,7 @@ fn chip(tk: &Tk, key: String, label: String, aria: String, clear: fn(&mut App)) 
 }
 
 /// The active-filter chips ("Filters:" … "Clear all"), or None.
-fn chips(app: &App, tk: &Tk) -> Option<El> {
+pub(super) fn chips(app: &App, tk: &Tk) -> Option<El> {
     let f = &app.txs.filters;
     if !f.any_chip() {
         return None;
@@ -1238,8 +1254,24 @@ fn fee_entries(f: &Filters) -> Vec<Entry> {
     ]
 }
 
-fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub(super) fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let f = &app.txs.filters;
+    let timeline = app.txs.timeline.open && !app.txs.expanded;
+    let period = if timeline {
+        match app.txs.resolved() {
+            Period::Year(y) => Some(y.to_string()),
+            Period::Range(Range::All) | Period::Auto => None,
+            Period::Range(r) => Some(r.label()),
+        }
+    } else {
+        None
+    };
+    let mut label = t("transactions:table.filter.menuTrigger");
+    let mut aria = t("transactions:table.filter.menuAria");
+    if let Some(range) = &period {
+        label.push_str(&format!(" · {range}"));
+        aria.push_str(&format!(" · {range}"));
+    }
     let n = f.active_count();
     let open = matches!(app.txs.popup, Some(Popup::Filters | Popup::FiltersSub(_)));
     // A secondary button with an icon; while filtered, the number of filters follows its label.
@@ -1249,10 +1281,10 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         crate::ui::button::Variant::Outline,
         crate::ui::button::Size::Sm,
         Some(&I::SLIDERS_HORIZONTAL),
-        &t("transactions:table.filter.menuTrigger"),
+        &label,
         true,
     )
-    .label(t("transactions:table.filter.menuAria"))
+    .label(aria)
     .menu_trigger(open, |a: &mut App| {
         a.txs.popup = if matches!(a.txs.popup, Some(Popup::Filters | Popup::FiltersSub(_))) {
             None
@@ -1270,7 +1302,7 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             Some(Popup::FiltersSub(s)) => Some(s),
             _ => None,
         };
-        let entries = vec![
+        let mut entries = vec![
             Entry::Sub {
                 name: "status",
                 label: t("transactions:table.filter.statusTrigger"),
@@ -1317,6 +1349,20 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 entries: fee_entries(f),
             },
         ];
+        if timeline {
+            entries.insert(
+                0,
+                Entry::Sub {
+                    name: "period",
+                    label: t("transactions:timeline.periods"),
+                    dot: period.is_some(),
+                    disabled: false,
+                    width: tk.r(13.),
+                    max_h: Some(tk.r(18.)),
+                    entries: super::workbench::period_entries(&app.txs),
+                },
+            );
+        }
         // `w-[220px]` content less its padding and border.
         super::menu::mount(
             tk,
@@ -1353,6 +1399,9 @@ fn expand_button(app: &App, tk: &Tk) -> El {
         // The dock and the table must change width together, just as on a panel toggle.
         tx.instant();
         a.txs.expanded = !a.txs.expanded;
+        if !a.txs.expanded {
+            super::timeline::restore_filter(a);
+        }
         a.txs.popup = None;
         tx.scroll_to_instant("app-main", 0.0, 0.0);
         tx.scroll_to_instant("txs-scroll", 0.0, 0.0);
@@ -1838,10 +1887,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 
 /// The "Exclude this transaction" confirmation (the web uses the native `confirm`).
 pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
-    let Some(id) = app.txs.confirm_exclude.clone() else {
+    let Some((_, edit, _)) = &app.txs.confirm_exclude else {
         return;
     };
     let close = |s: &mut App| s.txs.confirm_exclude = None;
+    let confirm = |s: &mut App| {
+        if let Some((id, edit, scope)) = s.txs.confirm_exclude.take()
+            && !s.locked
+            && s.expected_scope() == scope
+        {
+            let mut args = json!({"transaction": id, "excluded": true, "expected_scope": scope});
+            crate::txdetail::exclusion::add_reason(&mut args, &edit);
+            s.send("ui.transactions.metadata.update", args, "txs.exclude");
+        }
+    };
     let dialog = col()
         .key("txs-confirm")
         .w(420.0)
@@ -1866,6 +1925,15 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 .wrap()
                 .w_full(),
         )
+        .child(crate::txdetail::exclusion::reason_input(
+            tk,
+            edit,
+            app.prefs.hide_sensitive(),
+            false,
+            "txs-reason",
+            |s| &mut s.txs.confirm_exclude.as_mut().unwrap().1,
+            confirm,
+        ))
         .child(
             row()
                 .w_full()
@@ -1891,14 +1959,7 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                         &t("common:actions.confirm"),
                         true,
                     )
-                    .on_press(move |s: &mut App| {
-                        s.txs.confirm_exclude = None;
-                        s.send(
-                            "ui.transactions.metadata.update",
-                            json!({"transaction": id, "excluded": true}),
-                            "txs.exclude",
-                        );
-                    }),
+                    .on_press(confirm),
                 ),
         );
     layer.push(
@@ -1916,6 +1977,40 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .on_press(close)
             .child(dialog),
     );
+}
+
+#[test]
+fn confirming_exclusion_keeps_the_reason_private_and_requires_the_original_book() {
+    let size = (960., 640.);
+    let spec = rune::AppSpec::new("exclude", size, crate::app::tests::quiet_app, |app, _| {
+        let mut layer = vec![];
+        confirm_dialog(app, &app.tk(), &mut layer);
+        rune_kit::root(col().w_full().h_full(), layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.prefs.privacy = crate::app::Privacy::HideAll;
+    let current = rt.state.expected_scope();
+    for book in [json!({"profile_id":"other"}), current.clone()] {
+        rt.state.txs.confirm_exclude =
+            Some(("row".into(), rune::TextEdit::new(" private reason "), book));
+        rt.frame(1. / 60.);
+        assert!(
+            !rt.accessibility_json()
+                .to_string()
+                .contains("private reason")
+        );
+        assert!(rt.state.sent.is_empty());
+        rt.click("txs-confirm-ok");
+        rt.frame(1. / 60.);
+        assert!(rt.state.txs.confirm_exclude.is_none());
+    }
+    assert_eq!(rt.state.sent.len(), 1);
+    let (kind, args) = &rt.state.sent[0];
+    assert_eq!(kind, "ui.transactions.metadata.update");
+    assert_eq!(args["transaction"], "row");
+    assert_eq!(args["excluded"], true);
+    assert_eq!(args["reason"], "private reason");
+    assert_eq!(args["expected_scope"], current);
 }
 
 pub(crate) fn flow_tile(tk: &Tk, flow: Flow) -> El {

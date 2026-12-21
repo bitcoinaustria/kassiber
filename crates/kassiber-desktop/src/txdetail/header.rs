@@ -219,71 +219,73 @@ pub fn displayed_status(o: &Open, r: &Value) -> String {
         .unwrap_or_else(|| "pending".into())
 }
 
-fn now_rate(app: &App) -> Option<f64> {
-    app.snapshot().map(|sn| sn.rate()).filter(|x| *x > 0.0)
+fn now_rate(app: &App, r: &Value) -> Option<f64> {
+    // The overview carries a Bitcoin quote, regardless of the record's asset.
+    if !crate::custody::model::is_bitcoin(draft::asset(r)) {
+        return None;
+    }
+    app.snapshot()
+        .map(|sn| sn.rate())
+        .filter(|x| x.is_finite() && *x > 0.0)
 }
 
-/// Shared record toolbar for the docked panel and the narrow sheet.
-pub fn record_actions(app: &App, tk: &Tk, o: &Open, r: &Value, in_bar: bool) -> Vec<El> {
-    let mut out = Vec::new();
-    if app.prefs.ai_features {
-        out.push(
-            super::widgets::button(
-                tk,
-                "txd-ask",
-                if in_bar {
-                    super::widgets::Variant::Ghost
-                } else {
-                    super::widgets::Variant::Outline
-                },
-                if in_bar {
-                    super::widgets::Size::Xs
-                } else {
-                    super::widgets::Size::Sm
-                },
-                Some(&I::SPARKLES),
-                &t("assistant:panel.askAbout"),
-                true,
-            )
-            .on_press({
-                let (id, date, held) = (
-                    s(r, "id").to_owned(),
-                    opt_s(r, "date"),
-                    opt_s(r, "quarantineReason").is_some(),
-                );
-                move |a: &mut App| crate::assistant::ask_about(a, &id, date.as_deref(), held)
-            }),
-        );
+/// Keep market movement separate from the booked amount and any price override.
+fn rate_change(app: &App, tk: &Tk, r: &Value) -> Option<El> {
+    if app.prefs.hide_shares()
+        || app.prefs.hide_sensitive()
+        || f(r, "eur").is_none()
+        || draft::amount_btc(r) == 0.
+    {
+        return None;
     }
-    let (size, glyph) = if in_bar {
-        (tk.r(1.75), tk.r(0.875))
+    let sn = app.snapshot()?;
+    if sn.fiat_currency() != super::tax::row_currency(Some(app), r) {
+        return None;
+    }
+    let rate = f(r, "rate").filter(|v| *v > 0.)?;
+    let change = (now_rate(app, r)? - rate) / rate * 100.;
+    if !change.is_finite() {
+        return None;
+    }
+    let mut num = format!("{change:+.1}");
+    if matches!(
+        crate::i18n::lang(),
+        crate::i18n::Lang::De | crate::i18n::Lang::DeDe
+    ) {
+        num = num.replace('.', ",");
+    }
+    let pct = if crate::i18n::lang().is_german() {
+        format!("{num} %")
     } else {
-        (tk.r(2.0), tk.r(1.0))
+        format!("{num}%")
     };
-    out.extend(super::confirmation::action(app, tk, o, size, glyph));
-    if super::dialogs::explorer_target(app, r).is_some() {
-        out.push(
-            super::widgets::icon_button(
-                tk,
-                "txd-explorer",
-                super::widgets::Variant::Ghost,
-                size,
-                &I::EXTERNAL_LINK,
-                glyph,
-                t("transactions:detailHeader.openExplorer"),
-            )
-            .on_press(|a: &mut App| {
-                if let Some(o) = a.detail.open.as_mut() {
-                    o.explorer_open = true;
-                    o.explorer_error = None;
-                }
-            }),
-        );
-    }
-    out
+    let ink = if change.abs() < 0.05 {
+        tk.muted_fg
+    } else if change > 0. {
+        tk.good.text
+    } else {
+        tk.alert.text
+    };
+    let label = t("transactions:detailHeader.rateChange");
+    Some(
+        text(pct.clone())
+            .key("txd-rate-change")
+            .font(tk.tsm(500.).features("'tnum' 1"))
+            .color(ink)
+            .label(format!("{label} {pct}"))
+            .help(label),
+    )
 }
 
-pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
+pub fn header(
+    app: &App,
+    tk: &Tk,
+    o: &Open,
+    r: &Value,
+    sheet: bool,
+    swap: Option<El>,
+    wide: bool,
+) -> El {
     let hide = app.prefs.hide_sensitive();
     let fl = draft::flow(r);
     let amount_btc = draft::amount_btc(r);
@@ -294,26 +296,15 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
         Flow::Outgoing => "-",
         _ => "",
     };
-    let impact = match fl {
-        Flow::Outgoing => -1.0,
-        _ => 1.0,
-    };
-    let rate = f(r, "rate").filter(|x| *x != 0.0);
-    // "Then" is in the transaction's own fiat currency; "now" in the market rate's. The change
-    // compares the two rates, so it shows only when they are the same currency.
+    // The booked and current values may be in different currencies.
     let then_currency = super::tax::row_currency(Some(app), r);
     let now_currency = app
         .snapshot()
         .map(|s| s.fiat_currency())
         .unwrap_or_else(|| then_currency.clone());
-    let now = now_rate(app)
-        .filter(|_| amount_btc != 0.0)
-        .map(|nr| nr * amount_btc * impact);
-    let change = match (now_rate(app), rate) {
-        _ if app.prefs.hide_shares() || now_currency != then_currency => None,
-        (Some(nr), Some(rt)) => Some((nr - rt) / rt * 100.0),
-        _ => None,
-    };
+    let now = now_rate(app, r)
+        .filter(|_| amount_btc != 0.)
+        .map(|nr| nr * amount_btc);
 
     let network = network_label(r);
     let summary = if network.trim().is_empty() {
@@ -328,6 +319,9 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
             .min_w(0.0)
             .wrap(),
     );
+    if o.draft.excluded {
+        top = top.child(super::exclusion::status(tk, o));
+    }
     // Review has a separate banner. Keep chain warnings distinct from the summary.
     let status = displayed_status(o, r);
     let conf = f(r, "conf").unwrap_or(0.0);
@@ -350,10 +344,6 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
         );
     }
 
-    // Title (`SheetTitle text-2xl sm:text-3xl font-semibold tabular-nums`, `flex-wrap
-    // items-baseline gap-x-3 gap-y-1`): the signed headline amount, then (`text-sm sm:text-base
-    // font-medium text-muted-foreground`) the other denomination, then and now. Each amount is a
-    // currency toggle when the row has a fiat value.
     let toggle = |a: &mut App| {
         a.prefs.currency = if a.prefs.currency == Currency::Btc {
             Currency::Fiat
@@ -363,19 +353,24 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
     };
     let priced = then.is_some();
     let amount_btn = |key: &str, s: String, style: rune::TextStyle, color: Color| -> El {
-        let mut e = row().key(key.to_owned()).child(super::widgets::sens(
-            tk,
-            s.clone(),
-            style,
-            color,
-            hide,
-        ));
+        let mut value = super::widgets::sens(tk, s.clone(), style, color, hide);
+        if o.draft.excluded && !hide && key == "txd-amount-main" {
+            value = value.strike(0, s.len(), Some(tk.muted_fg));
+        }
+        let mut e = row().key(key.to_owned()).child(value);
         if priced {
             // `CurrencyToggleText`: the amount names it, the switch it makes describes it.
-            let hint = if fiat_first {
+            let hint = if !fiat_first {
+                t("chrome:currencyToggleText.showFiat")
+            } else if hide {
+                t("transactions:detailHeader.showOriginal")
+            } else if draft::asset(r) == "BTC" {
                 t("chrome:currencyToggleText.showBitcoin")
             } else {
-                t("chrome:currencyToggleText.showFiat")
+                tr(
+                    "transactions:detailHeader.showAsset",
+                    &[("asset", draft::asset(r))],
+                )
             };
             e = e
                 .role("button")
@@ -389,8 +384,7 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
     };
     let big = tk.ty_amount();
     let then_text = then.map(|v| format::fiat(v, &then_currency));
-    let btc_text = draft::btc_amount(amount_btc);
-    // An excluded row's amount counts nowhere: greyed, as the banner above says.
+    let asset_text = draft::row_amount(r);
     let ink = if o.draft.excluded { tk.muted_fg } else { tk.fg };
     let headline = row()
         .key("txd-amount")
@@ -401,116 +395,125 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
             if fiat_first {
                 then_text.clone().unwrap_or_default()
             } else {
-                btc_text.clone()
+                asset_text.clone()
             },
             big,
             ink,
         ));
-    let sec = tk.tbase(500.0);
-    // The web's line is one inline span: it wraps at its spaces, and only there. A Rune row wraps
-    // between its children, so every word is a child of its own (with the space after it), the
-    // amounts stay whole (their formatter's spaces don't break), and "now" keeps the change
-    // beside it (`ml-1`, no space between them). The row shrinks to the column, as the span does.
-    let mut secondary = row().center_y().flex_wrap();
-    let word = |s: &str| text(s.to_owned()).font(sec).color(tk.muted_fg);
-    let words = |mut r: El, s: &str| -> El {
-        for w in s.split_inclusive(' ') {
-            r = r.child(word(w));
+    let sec = tk.tsm(400.);
+    let word = |key| text(t(key)).font(sec).color(tk.muted_fg);
+    let mut secondary = row().center_y().flex_wrap().gaps(tk.r(0.125), tk.r(0.5));
+    if let Some(th) = then_text {
+        let then = word("transactions:header.then");
+        secondary = if fiat_first {
+            secondary.child(then).child(amount_btn(
+                "txd-amount-other",
+                asset_text,
+                sec,
+                tk.muted_fg,
+            ))
+        } else {
+            secondary.child(
+                row()
+                    .center_y()
+                    .gap(tk.r(0.25))
+                    .child(amount_btn("txd-amount-other", th, sec, tk.muted_fg))
+                    .child(then),
+            )
+        };
+        if let Some(nv) = now {
+            secondary = secondary.child(
+                row()
+                    .key("txd-value-now")
+                    .center_y()
+                    .gap(tk.r(0.25))
+                    .child(text("·").font(sec).color(tk.muted_fg))
+                    .child(super::widgets::sens(
+                        tk,
+                        format::fiat(nv.abs(), &now_currency),
+                        sec,
+                        tk.muted_fg,
+                        hide,
+                    ))
+                    .child(word("transactions:header.now"))
+                    .children(rate_change(app, tk, r)),
+            );
         }
-        r
-    };
-    let now_part = if priced { now } else { None };
-    // The space after an amount belongs to the amount when more words follow.
-    let spaced = |s: &str, more: bool| if more { format!("{s} ") } else { s.to_owned() };
-    if fiat_first {
-        secondary = words(
-            secondary,
-            &format!("{} · ", t("transactions:detailHeader.valueThen")),
-        );
-        secondary = secondary.child(
-            amount_btn("txd-amount-other", btc_text.clone(), sec, tk.muted_fg)
-                .child(word(if now_part.is_some() { " " } else { "" })),
-        );
-    } else if let Some(th) = then_text.clone() {
-        secondary = words(secondary, "≈ ");
-        secondary =
-            secondary.child(amount_btn("txd-amount-other", th, sec, tk.muted_fg).child(word(" ")));
-        secondary = words(
-            secondary,
-            &spaced(
-                &t("transactions:detailHeader.valueThen"),
-                now_part.is_some(),
-            ),
-        );
     } else {
-        // `MISSING_FIAT_LABEL` (lib/currency.ts), translated.
         secondary = secondary.child(
             text(t("common:state.unpriced"))
                 .font(sec)
-                .color(tk.warn.solid),
+                .color(tk.warn.text),
         );
     }
-    if let Some(nv) = now_part {
-        secondary = words(secondary, "· ");
-        secondary = secondary.child(
-            row()
-                .child(super::widgets::sens(
-                    tk,
-                    format::fiat(nv.abs(), &now_currency),
-                    sec,
-                    tk.muted_fg,
-                    hide,
-                ))
-                .child(word(" ")),
-        );
-        let label = t("transactions:detailHeader.valueNow");
-        let (head, last) = match label.rsplit_once(' ') {
-            Some((h, l)) => (format!("{h} "), l.to_owned()),
-            None => (String::new(), label.clone()),
-        };
-        secondary = words(secondary, &head);
-        let mut tail = row().center_y().child(word(&last));
-        if let Some(c) = change {
-            // `ml-1 tabular-nums`, emerald-600/400 or red-600/400.
-            let ink = if c >= 0.0 {
-                tk.good.solid
-            } else {
-                tk.alert.solid
-            };
-            tail = tail.child(
-                text(format!("({}{:.1}%)", if c >= 0.0 { "+" } else { "" }, c))
-                    .font(sec.features("'tnum' 1"))
-                    .color(ink)
-                    .ml(tk.r(0.25)),
-            );
+    // Keep commands under the timestamp. On narrow panels the rate comparison
+    // can still use the full line, and long amounts can push the icons down.
+    if o.draft.excluded {
+        secondary = secondary.opacity(0.75);
+    }
+    let actions = super::toolbar::view(app, tk, o, r);
+    let amount = |line| col().w_full().gap(tk.r(0.125)).child(line).child(secondary);
+    let title = match swap {
+        Some(route) if wide => row()
+            .w_full()
+            .items_start()
+            .gap(tk.r(1.5))
+            .child(amount(headline).w(0.).min_w(0.).grow(1.))
+            .child(route.w(tk.r(34.)))
+            .children(actions.map(|a| a.mt(tk.r(0.25)))),
+        route => {
+            let line = row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .justify_end()
+                .gap(tk.r(0.5))
+                .child(headline.grow(1.))
+                .children(actions);
+            col()
+                .w_full()
+                .gap(tk.r(0.75))
+                .child(amount(line))
+                .children(route)
         }
-        secondary = secondary.child(tail);
-    }
-    let title = row()
-        .w_full()
-        .flex_wrap()
-        .gaps(tk.r(0.25), tk.r(0.75))
-        .items_end()
-        .child(headline)
-        .child(secondary);
+    };
 
-    // Description line.
-    // Description (`SheetDescription mt-1 flex-wrap gap-x-2 text-sm`): counterparty (medium,
-    // foreground), the wallet (muted) unless a pair or the same name, then the date.
+    // The timestamp shares the network line. Only show distinct names below the amount.
+    top = top.child(row().grow(1.)).child(
+        row()
+            .key("txd-timestamp")
+            .center_y()
+            .gap(tk.r(0.25))
+            .child(ic(&I::CALENDAR_CLOCK, tk.r(0.8125), tk.muted_fg))
+            .child(
+                text(crate::format::tx_date(
+                    s(r, "date"),
+                    f(r, "conf").unwrap_or(0.) > 0.,
+                ))
+                .font(tk.txs(400.))
+                .color(tk.muted_fg),
+            ),
+    );
     let muted = tk.tsm(400.0);
     let counterparty = opt_s(r, "counter")
         .map(|c| super::graph::route::arrows(c.trim()))
         .filter(|c| !c.is_empty());
     let wallet = opt_s(r, "account");
-    // Long names wrap onto their own line, where they are cut in the middle.
-    // No "·" between the parts: the wallet and the date have their icons, and a dot would dangle
-    // at the end of a wrapped line.
+    let show_counter = counterparty.is_some()
+        && (sheet
+            || !matches!(fl, Flow::Swap)
+            || !counterparty
+                .as_ref()
+                .is_some_and(|s| s.starts_with("Swap ") && s.contains(" → ")));
     let mut desc = row()
         .gaps(tk.r(0.25), tk.r(1.0))
         .center_y()
         .flex_wrap()
         .min_w(0.0);
-    if let Some(c) = &counterparty {
+    // The dock tab already names a swap. Keep the counterparty in sheets, which have no tab.
+    if let Some(c) = &counterparty
+        && show_counter
+    {
         desc = desc.child(
             super::widgets::sens(tk, c.clone(), tk.tsm(500.0), tk.fg, hide).truncate_middle(),
         );
@@ -519,7 +522,8 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
         (Some(w), Some(c)) => w.trim().eq_ignore_ascii_case(c.trim()),
         _ => false,
     };
-    if r.get("pair").is_none_or(Value::is_null) && !same {
+    let show_wallet = r.get("pair").is_none_or(Value::is_null) && !same;
+    if show_wallet {
         // The wallet icon says what the name is (a wallet named "Silent Payments" read as a
         // payment kind).
         desc = desc.child(
@@ -540,57 +544,13 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
                 ),
         );
     }
-    desc = desc.child(
-        row()
-            .gap(tk.r(0.25))
-            .center_y()
-            .child(ic(&I::CALENDAR_CLOCK, tk.r(0.875), tk.muted_fg))
-            .child(
-                text(crate::format::tx_date(
-                    s(r, "date"),
-                    f(r, "conf").unwrap_or(0.0) > 0.0,
-                ))
-                .font(muted)
-                .color(tk.muted_fg),
-            ),
-    );
-
-    let id = s(r, "id").to_owned();
-    if !id.is_empty() {
-        desc = desc.child(
-            crate::ui::button::button(
-                tk,
-                "txd-sof",
-                crate::ui::button::Variant::Outline,
-                crate::ui::button::Size::Xs,
-                Some(&I::BADGE_CHECK),
-                &t("sourceFunds:origin.open"),
-                true,
-            )
-            .on_press(move |a: &mut App| {
-                // A preview can give way to the route. Keep pinned tabs and edits.
-                if a.detail.tabs.len() == 1
-                    && !a.detail.tabs[0].pinned
-                    && a.detail.open.as_ref().is_some_and(|o| o.dirty().count == 0)
-                {
-                    super::close(a);
-                } else if sheet {
-                    if a.detail.open.as_ref().is_some_and(|o| o.dirty().count > 0) {
-                        super::pin(a);
-                    }
-                    a.provenance.sof.deferred_sheet = a.detail.open.as_ref().map(|o| o.serial);
-                }
-                crate::provenance::sof::trace_target(a, &id);
-            }),
-        );
-    }
 
     col()
         .key("txd-header")
         .w_full()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .px(tk.r(1.5))
-        .pt(tk.r(if sheet { 0.75 } else { 1.5 }))
+        .pt(tk.r(if sheet { 0.5 } else { 1.0 }))
         .pb(tk.r(1.0))
         .children(sheet.then(|| {
             row()
@@ -600,7 +560,6 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
                 .mb(tk.r(0.75))
                 .children(back_button(tk, o))
                 .child(row().grow(1.0))
-                .children(record_actions(app, tk, o, r, false))
                 .child(
                     super::widgets::icon_button(
                         tk,
@@ -614,9 +573,9 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
                     .on_press(super::close),
                 )
         }))
-        .child(top.mb(tk.r(0.5)))
+        .child(top.mb(tk.r(0.25)))
         .child(title)
-        .child(desc.mt(tk.r(0.25)))
+        .children((show_counter || show_wallet).then(|| desc.mt(tk.r(0.375))))
 }
 
 impl Tk {
@@ -632,10 +591,32 @@ impl Tk {
 
 pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
     if o.draft.excluded {
-        return Some(excluded_banner(tk, o));
+        return None;
     }
     let hide = app.prefs.hide_sensitive();
     let q = quarantine(app, o, r);
+    if q.as_ref()
+        .is_some_and(|q| q.reason == "pending_onchain_confirmation")
+    {
+        let label = t("transactions:sheet.banner.inMempool");
+        return Some(
+            row()
+                .key("txd-banner")
+                .role("status")
+                .label(label.clone())
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(ic(&I::CLOCK, tk.r(1.), tk.muted_fg))
+                .child(
+                    text(label)
+                        .font(tk.tsm(500.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink(),
+                ),
+        );
+    }
     let missing = draft::pricing_missing(&o.draft, r) && !o.draft.excluded;
     if q.is_none() && !(o.tab != Tab::Pricing && missing) {
         return None;
@@ -786,8 +767,10 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
                 true,
             )
             .on_press(|a: &mut App| {
-                if let Some(o) = a.detail.open.as_mut() {
-                    o.draft.excluded = true;
+                if let Some(o) = a.detail.open.as_mut()
+                    && !o.draft.excluded
+                {
+                    super::exclusion::toggle(o);
                 }
             }),
         );
@@ -851,63 +834,22 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
     )
 }
 
-/// An excluded row says so at the top in place of any quarantine or pricing banner (both stop
-/// mattering once the row is out of the journals), with the one way back. Neutral, not amber:
-/// nothing is wrong, the row just doesn't count.
-fn excluded_banner(tk: &Tk, o: &Open) -> El {
-    let title = if o.base.excluded {
-        t("transactions:sheet.banner.excluded")
-    } else {
-        t("transactions:sheet.banner.excludedPending")
+#[test]
+fn price_change_requires_visible_comparable_prices() {
+    let mut a = crate::app::tests::quiet_app();
+    let snapshot = crate::model::Snapshot {
+        price_eur: 110.,
+        ..Default::default()
     };
-    let help = t("transactions:sheet.banner.excludedHint");
-    row()
-        .key("txd-banner-excluded")
-        .w_full()
-        .role("status")
-        .label(format!("{title}. {help}"))
-        .gaps(tk.r(0.375), tk.r(0.75))
-        .center_y()
-        .flex_wrap()
-        .px(tk.r(0.75))
-        .py(tk.r(0.375))
-        .radius(tk.r(0.375))
-        .fill(tk.muted.alpha(0.6))
-        .border(1.0, tk.border)
-        .border_sides([1.0, 1.0, 1.0, 4.0], tk.muted_fg)
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(tk.r(0.5))
-                .center_y()
-                .child(ic(&I::EYE_OFF, tk.r(1.0), tk.fg))
-                .child(
-                    text(title.clone())
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg)
-                        .shrink()
-                        .min_w(0.0)
-                        .wrap(),
-                )
-                .child(super::widgets::hint_named(tk, title, help, tk.muted_fg)),
-        )
-        .child(
-            super::widgets::button(
-                tk,
-                "txd-banner-include",
-                super::widgets::Variant::Outline,
-                super::widgets::Size::Sm,
-                Some(&I::EYE),
-                &t("transactions:sheet.banner.include"),
-                true,
-            )
-            .on_press(|a: &mut App| {
-                if let Some(o) = a.detail.open.as_mut() {
-                    o.draft.excluded = false;
-                }
-            }),
-        )
+    a.overview = crate::app::Load::Ready(snapshot);
+    let mut r =
+        serde_json::json!({"amountSat":100000000,"eur":100,"rate":100,"fiatCurrency":"EUR"});
+    assert!(rate_change(&a, &a.tk(), &r).is_some());
+    a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    assert!(rate_change(&a, &a.tk(), &r).is_none());
+    a.prefs.privacy = crate::app::Privacy::Normal;
+    r["fiatCurrency"] = serde_json::json!("USD");
+    assert!(rate_change(&a, &a.tk(), &r).is_none());
 }
 
 #[test]
@@ -926,6 +868,8 @@ fn priced_header_masks_both_currency_button_names() {
                 &Open::new("test", Tab::Details, vec![]),
                 &r,
                 true,
+                None,
+                false,
             )
         },
     ))

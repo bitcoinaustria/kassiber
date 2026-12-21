@@ -1031,19 +1031,26 @@ impl Daemon {
         }
         let mut args = get(request, "args").cloned();
         let mut checked_scope = None;
-        if matches!(
-            kind_text.as_str(),
-            "ui.wallets.read_public_export"
-                | "ui.wallets.output_descriptor"
-                | "ui.wallets.addresses"
-                | "ui.wallets.inbox_plan"
-                | "ui.wallets.inbox_apply"
-                | "ui.reports.private_origins"
-                | freshness::product::CHECKED_SYNC
-        ) && args
-            .as_ref()
-            .and_then(|a| get(a, "expected_scope"))
-            .is_none()
+        let exclusion_undo = kind_text == "ui.transactions.history.revert"
+            && args
+                .as_ref()
+                .and_then(|a| get(a, "require_current_exclusion"))
+                .is_some();
+        if (exclusion_undo
+            || matches!(
+                kind_text.as_str(),
+                "ui.wallets.read_public_export"
+                    | "ui.wallets.output_descriptor"
+                    | "ui.wallets.addresses"
+                    | "ui.wallets.inbox_plan"
+                    | "ui.wallets.inbox_apply"
+                    | "ui.reports.private_origins"
+                    | freshness::product::CHECKED_SYNC
+            ))
+            && args
+                .as_ref()
+                .and_then(|a| get(a, "expected_scope"))
+                .is_none()
         {
             return Err(AppError::new("validation", "Expected book scope is required").into());
         }

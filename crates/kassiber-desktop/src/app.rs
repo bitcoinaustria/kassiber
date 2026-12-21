@@ -1491,6 +1491,9 @@ impl App {
             && !matches!(
                 tag,
                 "app.revision"
+                    | "custody.economics.list"
+                    | "txs.timeline"
+                    | "txs.timeline.paths"
                     | "shell.resolve"
                     | "wallets.detail.history"
                     | "wallets.detail.addresses.exposure"

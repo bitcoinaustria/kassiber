@@ -1161,7 +1161,7 @@ never read.
 The **Review** screen holds the everyday decisions: the quarantine causes
 above, and the transfer and swap candidates to pair or set aside, one at a
 time or the exact ones together (see [desktop](desktop.md)). The
-**Transfers** screen leads with whether every move between the owner's
+**Matches → Transfers** screen leads with whether every move between the owner's
 wallets is accounted for, lists held moves and the same suggestions, and
 lists every paired move, automatic or reviewed, where automatic pairings are
 undone and restored, and the pairs the owner unlinked whose legs are free

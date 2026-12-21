@@ -92,9 +92,11 @@ the Activity page's history read) and Logs (a live tail of the redacted
 in-memory log). Changes and Logs open only while developer tools are on,
 like their pages, and close when they are turned off. A surface reads
 nothing until it is opened. A transaction a page opens is that page's
-preview tab (in italics), replaced by the next one the page opens; pinning it
-(the pin button or a double click) keeps it open in a tab of its own, as is
-every transaction opened from a surface, so several stay open side by side.
+preview tab (in italics), replaced by the next one the page opens. Double-click
+the tab or right-click it and choose **Pin tab** to keep it open. Shift+F10
+opens the same menu on a focused tab. Choose **Close tab** to close either a
+preview or a pinned transaction. Pinning or closing a background tab keeps
+the current tab in front.
 Closing a detail returns to the tab it was opened from. A tab's icon turns
 into its close mark on hover; a middle click or Delete closes it too, and
 only that tab. `+` in the tab bar adds a surface, and a panel whose last tab
@@ -593,8 +595,112 @@ understood it and a passphrase entered twice (at least 8 characters), and then
 calls `ui.diagnostics.replay_bundle.export`. The daemon writes the encrypted file
 under `exports/diagnostics/` and returns its path; the app never names a path.
 
-Open a confirmed incoming or outgoing transaction and choose the document
-with a check mark in the toolbar of any transaction tab. It opens an A4
+### Transactions and timeline
+
+Use the icons at the right of the **Transactions** toolbar to switch between
+the table and timeline or open the export dialog. The table's year menu
+follows the time ranges, as on Overview. Both views share filters
+and explicit periods. With the automatic period, the timeline opens the
+whole local history and the table keeps its suggested period.
+In the timeline, choose a range or a calendar year under **Filters → Time**.
+The year, month and day selector changes how the diagram groups the results.
+
+**Transactions → Timeline** groups filtered transactions by wallet and UTC
+year, month or day. Only wallets with activity in the visible periods get
+a lane. The spacing adapts to the window height. When the lanes need to
+scroll, the dates stay visible above them.
+
+Long wallet names can use two lines. For names with a shared beginning,
+the second line helps distinguish neighbouring wallets. Hover over a
+shortened name to read it in full. Selecting a movement shows its wallet
+and period above the events. Display abbreviations never change matching.
+
+Time runs left to right. Swipe horizontally with two fingers, drag the
+diagram or hold Shift while using the mouse wheel. A selection stays open
+while its whole period remains in view. Swipe vertically to scroll wallets
+or the page. With the diagram focused, use Left and Right for one period,
+Shift with an arrow for half a window, or Home and End for the first and
+last active periods. Use + and − to zoom and 0 to restore the default zoom.
+
+For large selections, the timeline first reads counts for all matching
+periods from the book. Scroll or jump directly to an old date without
+loading the intervening transactions. The app reads wallet previews around
+the visible dates and fetches events as you scroll through a selection.
+When the table already has all the rows it builds the diagram locally.
+For filters that need additional checks in the app or with an older daemon,
+a partial count indicates that more rows will load as you scroll. A failed
+read offers a retry.
+
+An ellipsis skips periods without matching transactions. Undated rows,
+including placeholder timestamps, have a separate column. Neither an
+empty interval nor the end of the list establishes wallet coverage.
+
+When dates extend beyond the window, drag the highlighted range in the
+navigator below the wallet lanes. Select a year to jump to it. A dot marks
+a group with a history gap. Selecting it opens the first affected transaction.
+For a single year or when year labels would not fit, the navigator groups
+active periods into smaller intervals. Undated rows keep their own target.
+The bars show transaction counts on a square-root scale. Hover or focus a
+group for its exact count across all filtered wallets.
+
+The **history gaps** count covers matching transactions with a journal
+reason for missing wallet or acquisition history. It skips excluded rows
+and reasons that need more evidence to interpret. Use the count to step
+through affected transactions. The explanation offers **Import history** or
+**Connect wallet**. Choose the source and target in setup. Closing setup
+keeps your place. **Next review** appears when it reaches additional
+transactions to review or when gap details are hidden.
+
+Select a card or an individual incoming or outgoing label to inspect
+events in chronological order. A card previews the first gap if present,
+otherwise the first event, and counts any others. A solid arrow between
+wallets follows the two legs of a transfer or swap. Only those links are
+visible at rest. Hover, focus or select a card to trace an external payment
+or a possible connection. A dashed arrow shows
+a suggested pairing or a possible path through locally observed Bitcoin
+spends. Hops count spends, not wallets. Both endpoints must be the events
+shown on their cards. Conflicting hints are omitted, as are paths from
+incomplete searches. Neither privacy mode displays these suggestions.
+
+Rest the pointer on either card or focus it with the keyboard. The wallet
+rows in between fold away so the two endpoints sit directly above one
+another, each under its own date. The first card stays under the pointer.
+Follow the arrow to the other wallet or pause between the cards to read
+the route. The wallet icons show which side sent and which received.
+For BTC transfers the route shows a recorded nonzero pair fee in sats.
+It never estimates a fee from the difference between the two amounts.
+Dashed routes show the suggestion or hop count instead. On a tight layout
+the route label moves to the wallet column heading.
+Move away or press Escape to restore the intervening rows. Reduced motion
+switches layouts immediately. In privacy mode the row positions stay fixed.
+Select a card to keep the trace highlighted while inspecting its own events.
+Select it again to release it.
+Tracing a suggestion never pairs transactions or establishes ownership.
+The timeline starts compact. Zoom in for larger cards with a second line
+of detail. Zoom out for transaction counts by wallet and period. Hover or
+focus a card for its preview, or select it to inspect each amount.
+Pinch to zoom around the pointer. On trackpads with Smart Zoom enabled,
+the system's smart magnify gesture toggles detail and default zoom.
+Ctrl or Command with the wheel also zooms. A stepped mouse wheel zooms
+without modifiers when all wallet lanes fit. Hover over the **Day / Month / Year**
+controls or focus them with the keyboard to reveal zoom buttons beside them.
+A pinned selection stays in view while zooming.
+The pencil opens classification. A paired transaction can appear in both
+wallet lanes and counts once in the overall selection.
+The timeline shows observed activity without adding amounts across assets
+or inferring ownership, balances or spend status. **Show in table** highlights
+the selected row. Restore the table or press Escape to return. Opening the
+transaction itself remains a separate action with the usual graph settings.
+
+Browsing requires no network or AI provider. **Hide amounts** uses
+numbered wallets and periods and omits gap details and identifying text
+from the timeline, including tooltips and accessible names. Counts and activity patterns remain
+visible. **Hide all** conceals the timeline.
+
+### Transaction detail
+
+Open a confirmed incoming or outgoing transaction and choose **Export →
+Confirmation PDF** below the timestamp on any transaction tab. It opens an A4
 transaction confirmation in the app language. **Save PDF…** writes that
 page to a new local file. The action requires visible amounts and a saved
 entry in the active book. The service checks the confirmation time and
@@ -613,13 +719,46 @@ transaction ID can still appear in any mode. Both euro options require a
 usable EUR price or value on that entry. The receipt reports the local
 confirmation without a network check. It cannot authorize a payment.
 
-Transaction detail shows Transaction flow beside the tabs when the panel has
-room for both, and above them in a narrow panel. Maximizing the panel
-updates the layout immediately. Expanding the graph uses the available page
-width even after dragging the divider. The review checklist sits in the
-header's timeline bar. The panel uses `ui.transactions.graph` to draw a local,
-read-only flow view. Valued
-Bitcoin vin/vout become proportional input/output strands with a distinct fee
+In a narrow transaction panel, the tabs sit above the flow. **Details** starts
+with the graph. **Classify** puts the label and review status above tags and
+notes. **Pricing** selects the valuation source. The headline, unit prices and
+currency toggle use the transaction's asset. Bitcoin and L-BTC can show the
+current value at the book's Bitcoin rate. Other assets show their recorded
+value only. The signed percentage compares Bitcoin rates in the same currency
+and disappears when amounts are masked. **Tax** groups the tax controls with
+the journal effect. **Linked** shows the movement's policy separately from
+the classification.
+Wide panels show the flow and editor side by side. The review checklist sits
+in the header's timeline.
+
+The header offers Chain Analysis, Export and a menu for copying the identifier,
+opening an explorer and asking the assistant when available. Choose **+** beside
+**Attachments** to attach files, reuse evidence or save links. A single link can
+have a display name. For several links, enter one URL per line. Kassiber stores
+the references without fetching them. A partial failure leaves only the
+remaining links in the dialog.
+
+The save bar appears when there are unsaved changes. Enter confirms the edits
+or a link name. In notes and multiline URL fields, Enter adds a line break and
+Command+Enter or Ctrl+Enter confirms. Focused menus, buttons and the tag editor
+handle Enter themselves.
+
+Press **E** or use **Tax** to change report inclusion. The header marks an
+excluded amount with a strikethrough. Type an optional reason in the save bar
+or pick one from the list. The table's exclusion confirmation also accepts a
+reason. Kassiber records it in the edit history. Choose **Excluded** to see
+the reason or include the transaction again. **Undo** in the notification
+reverses only the exclusion from that save. Other edits stay in place. A later
+change to report inclusion invalidates that Undo, even if another client
+excludes the transaction again. You can still choose an older edit explicitly
+in the history. An active custody review can block exclusion.
+
+The panel requests the local, read-only flow from `ui.transactions.graph`
+before attachments and history. Expand the graph to use the available page
+width. Escape or the upper-right restore button returns to the previous panel
+size and scroll position.
+
+Valued Bitcoin vin/vout become proportional input/output strands with a distinct fee
 leg, reference-only or confidential records can show amountless public
 references, and unsupported imports get an explicit empty state instead of a
 guessed graph. Liquid legs this book's wallets unblinded during sync keep their
@@ -638,11 +777,15 @@ strand, with a block for the coin at its outer end (the fee has none). The
 glass piece folds sooner, past 60 legs a side, so a large transaction keeps the
 same shape instead of growing into a tall column of hairlines; the list below
 keeps every leg. It is seen from one fixed angle and does not turn. The
-ribbons meet in one slim glass collar, since a transaction spends its inputs
-together; their order does not say which input paid which output. Frosted
-ribbons carry no known amount, and hidden values give every leg an equal share
-of the same shape. The legend names only the swatches the drawing uses. As on mempool, the inputs and outputs are listed below the
-graph, inputs on the left. An input whose coin a row in this book
+smoked glass ribbons meet in one slim collar. Their upper edges catch more
+light than their lower edges in both the GPU view and the CPU fallback.
+The shallow camera angle and wider spread leave room for the coin blocks.
+Orange marks wallets in this book and grey marks other blocks. A transaction
+spends its inputs together. Ribbon order cannot tell which input paid which
+output. Frosted ribbons carry no known amount. Masking amounts gives every leg
+an equal share of the same shape. The info button toggles the legend for the
+current drawing. The input and output lists sit below the graph, side by side
+when space permits. An input whose coin a row in this book
 created, and an output this book later spent, open that row in place: the book's
 own history can be walked back and forth like an explorer, without a request,
 and the header's Back button returns along the coins followed. Pointing at a
@@ -652,7 +795,7 @@ into), and clicking an input or output leg brings
 its row into view, unfolding its column if needed (the fee and a folded
 "+N more" leg have no row to bring).
 The glass view renders on the GPU through Rune's compositor
-(`src/txdetail/graph/gpu/`), only when its pose, size, highlight or theme
+(`src/txdetail/graph/gpu/`), only when its pose, size, highlight, swap animation or theme
 changed, needs no network, and falls back to the 2.5D drawing when no GPU
 compositor is available or the window keeps to the CPU renderer (below). The
 header's amount and the listed legs and totals follow the app's bitcoin/fiat
@@ -691,7 +834,24 @@ complete for the current transaction. Hidden-sensitive mode keeps amounts and
 long references masked. Reviewed paired routes, including swaps and
 manual/AI-consented Coinjoin links, can show the spent and received legs; the
 desktop preloads both safe graph payloads once the route is known so switching
-between legs is UI-only when the daemon data is already available.
+between legs is UI-only when the daemon data is already available. Choose a
+wallet above the tabs to switch the graph. A check marks the selection and
+the graph title names the wallet unless privacy hides it. The editor stays on
+the original transaction. Hover over the link for the recorded fee and link
+provenance. A short highlight travels towards the selected wallet. On the GPU
+the ribbon edges also light up from the centre. The CPU lighting stays static.
+
+A purchase or sale without a chain graph or linked route shows the asset and
+the trade value. Only a recorded total from an exact exchange execution
+supplies the fiat side. A manual price or market quote leaves it marked as
+unreported. A Lightning receipt shows the wallet and amount in payment order,
+including fractional sats and any recorded fee. A standalone fee appears once.
+Other amounts stay as recorded, even when they already include fees. The bolt
+identifies Lightning without implying a routing path. Payment hashes never
+trigger a chain lookup or open an explorer. Privacy mode masks both sides and
+hides the fee. The link between the two sides lights up once on opening.
+Both receipt and swap animations finish in under half a second and respect
+reduced motion.
 
 Open a wallet or Lightning node to replace the main sidebar links with
 the current book's wallets. The book switcher stays in place. Choose
@@ -965,9 +1125,72 @@ book. An empty preferences file opens Welcome.
 }
 ```
 
+### Matches and transfers
+
+Review collects decisions that need the owner. **Transactions → Matches**
+(`/transfers`, also reached from `/swaps`) brings together purchases,
+sales, transfers and swaps. The comparison uses local prices. Liquid Bitcoin
+(`LBTC` or `L-BTC`) uses the Bitcoin market price in the same currency.
+The list and annual comparison keep the original asset symbol.
+The execution rate, the effective rate including known costs, and the
+market rate can differ. A difference from market price can include spread or
+timing and does not establish a fee. The toolbar above the list opens
+**Transfers**. Its **Market comparison** chart icon
+shows the average deviation of effective rates from market prices for
+purchases and sales by year, provider, side, asset and currency. Select a
+group to filter the history. The filter remains visible when you close the
+comparison. Trades without comparable rates are excluded
+from the average.
+Only current, unambiguous journal entries supply booked basis or gain.
+Missing prices or stale journals leave the remaining observations visible.
+If the book, local graph, journal publication or a benchmark quote used in
+the comparison changes between pages, Matches reloads the first page and
+clears the annual selection.
+
+Expand a row to follow the amounts from left to right, or from top to bottom
+in a narrow window. Select a station backed by a transaction to open it.
+An approximate market value marked **≈** leaves the payment unknown. Each
+arrow shows the recorded fees for that step in their original units.
+The label distinguishes a network fee attested by the owner from one
+reported by the provider.
+The first price comparison shows the market rate, effective rate and
+deviation when available. **Calculation** reveals secondary amounts,
+quote sources and available journal figures.
+
+Complete possible sequences appear once, with the original outgoing amount
+and final receipt. Splits and merges keep each endpoint separate. Expand
+the row to follow the intermediate amounts. Solid lines show individual
+movements. Dashes mark a possible connection between bookings or an
+estimated amount. Hover or tab to a row to preview up to three intermediate
+asset symbols when the full linear path fits. Hover or focus a transaction
+on the expanded path to see its time and rail. Hover over the market rate
+to see the quote source, also available under **Calculation**.
+**Steps and rates** gives access to the individual
+transactions, rates and journal figures. The comparison filter, open
+matches and longer paths keep individual rows with the selected event
+highlighted in the sequence. When a receipt and a later spend share one
+displayed amount, **Open send** opens the outgoing transaction for that
+step. On a linear
+path, the overall rate compares a known fiat payment with the final quantity
+received or original quantity sent. Branches show which steps supplied each
+amount. A partial view shows up to 12 nearby steps. An unresolved match
+stops that branch and leaves earlier steps visible. These [local suggestions](daemon.md#transfer-pairs-and-exchange-economics)
+leave the book unchanged.
+
+**Missing wallet?** appears inline when a known Bitcoin outflow and a later
+receipt are connected by up to three locally observed spends. Expand the row
+to see each amount and the change from the previous step in sats. If the
+path is too wide, the amounts appear in a compact list. Select either
+endpoint to open its transaction.
+Developer tools also offer **Review gap** for the corresponding custody case.
+The search is automatic and local. The owner of the intervening funds and
+the reason for any difference remain open. No wallet or transfer is created.
+
+Both privacy modes hide comparisons and skip the economics read.
+
 Review sits in the main nav and collects what waits on the owner, each item
-decided where it is listed. **Transfers** (`/transfers`; `/swaps` and
-`/custody-gaps` redirect to it) sits in the main nav too and is built from
+decided where it is listed. **Matches → Transfers** (`/transfers?section=tools`) and
+the advanced custody tools (`/custody-gaps`) use
 the same pieces as Overview, Transactions and Wallets: a first row with the
 status selector, Recalculate journals while the journals are stale, and the
 actions, Link manually first, a stat strip (linked

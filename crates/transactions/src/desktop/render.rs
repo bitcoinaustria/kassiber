@@ -210,7 +210,18 @@ fn chain_network(row: &Value) -> (String, String) {
     (chain.into(), network.into())
 }
 pub(super) fn row(conn: &Connection, row: &Value, pair: Option<&Value>) -> Result<Value> {
-    row_with(conn, row, pair, true)
+    let mut result = row_with(conn, row, pair, true)?;
+    // A fully loaded table also supplies the local timeline. Keep occurredAt
+    // as stored, but supply an exact UTC key when the retained spelling is
+    // different (notably offsets and compact dates).
+    let raw = text(row, "occurred_at");
+    if let Some(us) = time::instant(raw) {
+        let utc = time::format_timestamp(us)?;
+        if utc != raw && Some(raw) != utc.get(..10) {
+            set(&mut result, "timelineAt", s(utc.as_str()));
+        }
+    }
+    Ok(result)
 }
 /// `_transaction_row_to_ui`; overview activity rows pass no metadata tags and
 /// carry their running balance and cost basis.
