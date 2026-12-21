@@ -126,6 +126,29 @@ fn only_the_desktop_can_request_report_layouts() {
 }
 
 #[test]
+fn exchange_setup_reads_and_cancellation_belong_only_to_the_desktop() {
+    let allowed = desktop_allowlist();
+    let ai = desktop_list("AI_RUNTIME_KINDS");
+    let catalog = read("crates/ai/src/data/catalog.json");
+    for kind in [
+        "ui.connections.exchange.test",
+        "ui.connections.exchange.preview",
+        "ui.connections.exchange.cancel",
+        "ui.connections.exchange.create",
+        "ui.connections.exchange.sync",
+        "ui.connections.coinos.test",
+        "ui.connections.coinos.discover",
+        "ui.connections.coinos.create",
+    ] {
+        assert!(
+            allowed.contains(kind) && supported().contains(kind),
+            "{kind}"
+        );
+        assert!(!ai.contains(kind) && !catalog.contains(kind), "{kind}");
+    }
+}
+
+#[test]
 fn document_import_stage_kind_is_privileged() {
     let kind = "internal.document_import.stage";
     assert!(supported().contains(kind));

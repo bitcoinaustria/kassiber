@@ -122,6 +122,7 @@ pub fn scene_confirm(app: &mut App, s: Surface, wallet: &str) {
 fn cancel(app: &mut App, s: Surface) {
     let n = notice_mut(app, s);
     n.confirming = None;
+    n.secret = TextEdit::default();
     n.error = None;
     let wallet = n.wallet.clone();
     if let Some(sent) = n.pending.as_mut().filter(|p| p.wallet == wallet) {

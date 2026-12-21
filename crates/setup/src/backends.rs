@@ -412,6 +412,16 @@ fn sql_value(v: &Value) -> Result<SqlValue> {
         }
     })
 }
+/// Create the backend of a wallet inside the caller's write reservation.
+/// The caller publishes its re-merged config only after the wallet commits.
+pub fn create_in_lock(
+    lock: &kassiber_store::WriteLock<'_>,
+    args: &Value,
+    sources: &dyn Sources,
+) -> Result<()> {
+    create(lock, args, sources).map(drop)
+}
+
 fn create(conn: &Connection, args: &Value, sources: &dyn Sources) -> Result<Value> {
     let name = kassiber_pytext::strip(&text(args, "name")).to_lowercase();
     if name.is_empty() {

@@ -1958,13 +1958,13 @@
     "autoPairSkipped": "Automatic pairing was skipped: {{message}}"
   },
   "exchange": {
-    "intro": "Kassiber reads your {{provider}} history through a read-only API key. It never trades, withdraws or moves funds, and it contacts {{provider}} only when you test the key or press Sync now.",
+    "intro": "Kassiber uses read-only access to check your key and import your {{provider}} history on request. It cannot trade, withdraw or transfer funds.",
     "guide": {
       "title": "Create a read-only API key",
       "kraken": "In Kraken, open Settings → API and create a new key. Copy the API key and the private key; Kraken shows the private key only once.",
-      "coinbase": "In Coinbase, open Settings → API and create a key for your BTC wallet. Copy the API key and its secret. Kassiber signs requests with that key and secret; key files from the Coinbase Developer Platform are not supported yet.",
+      "coinbase": "In Coinbase Developer Platform, create a Secret API Key for the portfolios you want to import. Choose ECDSA (ES256) and grant only View. Copy the full key name (organizations/…/apiKeys/…) and the PEM private key including its BEGIN and END lines. Coinbase App does not support Ed25519.",
       "binance": "In Binance, open Account → API Management, create a system-generated key and edit its restrictions. Copy the API key and the secret key; Binance shows the secret only once. Kassiber refuses a key that can do more than read.",
-      "bitpanda": "In Bitpanda, open Account settings → API Keys → New API key. Bitpanda shows the key only once, and it expires after at most a year. Kassiber refuses a key that can trade.",
+      "bitpanda": "In Bitpanda, open Account settings → API Keys → New API key. Choose only transaction and trading. The trading scope reads the list of assets. Copy the key when it appears. It expires after at most one year.",
       "bitvavo": "In Bitvavo, open Settings → API → Add new API key. Turn on only View access, optionally add this computer's IP address to the IP whitelist, and confirm with your 2FA code. Copy the API key and the secret; Bitvavo shows them only once. Bitvavo does not tell Kassiber what a key may do, so leave trading and withdrawals off yourself.",
       "bitstamp": "In Bitstamp, open Settings → API access and create a new key. Turn on only the read permissions below, confirm with your two-factor code, copy the API key and the secret (Bitstamp shows the secret only once), then activate the key from the confirmation email. Bitstamp does not tell Kassiber what else a key may do, so leave every trading, withdrawal, deposit and transfer permission off.",
       "bitfinex": "In Bitfinex, open Account → API Keys → Create New Key and choose only read permissions. Bitfinex emails a confirmation link; after it, copy the API key and the API key secret, which Bitfinex shows only once. Optionally restrict the key to your IP address. Kassiber refuses a key with any write permission.",
@@ -1977,10 +1977,12 @@
       "open": "Open the {{provider}} API key page"
     },
     "field": {
+      "coinbaseName": "CDP key name",
       "apiKey": "API key",
       "secret": {
         "kraken": "Private key",
-        "coinbase": "API secret",
+        "coinbase": "ECDSA private key (PEM)",
+        "bitvavo": "API secret",
         "binance": "Secret key",
         "bitstamp": "API secret",
         "bitfinex": "API key secret",
@@ -1988,10 +1990,14 @@
       },
       "stored": "Kassiber saves the key with this book (encrypted if the book is) and never shows it again."
     },
+    "progress": {
+      "request": "Reading from the API · Request {{number}}…",
+      "pause": "API request {{number}} · Continuing in {{seconds}} s"
+    },
     "test": {
       "button": "Test connection",
       "pending": "Testing…",
-      "explain": "Test connection is the first time Kassiber contacts {{provider}}: it signs one to three read requests with this key. Nothing is saved until you add the connection.",
+      "explain": "The test checks access to {{provider}} with a few read requests. The key is saved only when you add the connection. Importing the full history can take several minutes.",
       "okReadOnly": "The key works, and {{provider}} confirms it can only read.",
       "okUnknown": "The key works. {{provider}} does not say what else a key may do, so check that only the read permissions above are on.",
       "changed": "The key changed since the last test. Test it again before adding the connection."
@@ -2004,13 +2010,34 @@
     "syncAfter": "Import {{provider}} history right after adding the connection",
     "added": {
       "title": "{{provider}} connected",
+      "syncFailed": "Connection saved, first import failed",
+      "retry": "{{error}} Use Sync now in {{label}} to try again.",
       "body": "Saved {{label}}. Press Sync now on its page to import its history.",
       "importedBody_one": "Imported {{count}} transaction into {{label}}.",
       "importedBody_other": "Imported {{count}} transactions into {{label}}."
     },
     "error": {
-      "auth": "{{provider}} refused the key. Check that it is current, copied completely, allowed from this IP address, and has exactly the read permissions above.",
-      "rateLimited": "{{provider}} is limiting requests right now. Wait a minute and try again.",
+      "auth": "{{provider}} refused the key. Check that it is current, copied completely, allowed from your IP address and has the required read permissions.",
+      "rateLimited": "{{provider}} is limiting requests. Wait a minute before trying again.",
+      "retryAfter_one": "{{provider}} is limiting requests. Try again in {{count}} second.",
+      "retryAfter_other": "{{provider}} is limiting requests. Try again in {{count}} seconds.",
+      "blocked": "{{provider}} temporarily blocked this IP address. Wait for the block to expire before trying again.",
+      "unavailable": "{{provider}} is temporarily unavailable. Try again later.",
+      "credentialEcho": "{{provider}} returned an API credential in its response. Nothing was imported. Revoke the key and replace it.",
+      "sourceChanged": "The {{provider}} connection changed during the read. Nothing was imported. Check the wallet and API key, then sync again.",
+      "readBusy": "An API request is already in progress. Wait for it to finish.",
+      "checkAgain": "The last sync found different amounts. Sync again to review the current differences.",
+      "clock": "{{provider}} rejected the request time or sequence. Check your system clock and use a separate key for Kassiber.",
+      "ipDenied": "{{provider}} does not allow this key from your IP address. Check the key’s list of allowed addresses.",
+      "inactive": "Activate the API key in {{provider}} and complete the email confirmation.",
+      "writeAccess": "This {{provider}} key has extra permissions. Create a separate key with only the required read permissions.",
+      "locked": "{{provider}} temporarily locked access. Check for expired or deleted keys and wait for the lock to expire.",
+      "coinbaseKey": "Coinbase requires an ECDSA key from Coinbase Developer Platform. Paste its full name (organizations/…/apiKeys/…) and the entire PEM private key.",
+      "krakenSecret": "The Kraken API secret is incomplete or invalid. Copy the full secret from Kraken and paste it without changes.",
+      "fullHistory": "This wallet uses Binance’s complete Transaction History. Its IDs cannot be matched to the API. Keep using the CSV for this account. You can connect a different account under its own name.",
+      "reviewBookings": "{{provider}} reports that previously booked entries did not change your balance. Review the affected amounts and fees before excluding them and syncing again.",
+      "bitpandaWrite": "This Bitpanda key has write access or an unknown permission. Create a key with only transaction and trading.",
+      "bitpandaRead": "The Bitpanda key needs both read permissions, transaction and trading.",
       "offline": "Offline mode is on, so Kassiber did not contact {{provider}}. Turn offline mode off to test or sync.",
       "consent": "Kassiber did not get your go-ahead for this request. Try the action again.",
       "protocol": "{{provider}} answered in a way Kassiber cannot read safely. Nothing was imported.",
@@ -2030,7 +2057,8 @@
     },
     "sync": {
       "title": "{{provider}} API",
-      "body": "Kassiber contacts {{provider}} only when you press Sync now or the title-bar refresh. Background refresh and the assistant never sync exchange accounts.",
+      "body": "Use Sync now or the title-bar refresh to read your history from {{provider}}. This can take several minutes. Background refresh and the assistant never sync exchange accounts.",
+      "statusFailed": "Could not load the list of exchange connections. Try refreshing again.",
       "button": "Sync now",
       "running": "Syncing…",
       "key": "Read-only API key",
@@ -2046,8 +2074,10 @@
       "balanceUnavailable": "Not stated unambiguously in the history",
       "binanceSpotTrades": "Binance's API does not list spot trades. For a complete ledger, import Binance's Transaction History CSV export into its own wallet instead.",
       "balanceMismatchNote": "The book and {{provider}} disagree. Check for excluded transactions, transactions added to this wallet from other sources, or {{provider}} history the API did not return.",
-      "skipped_one": "{{count}} entry was skipped because it is not BTC or moves only fiat.",
-      "skipped_other": "{{count}} entries were skipped because they are not BTC or move only fiat."
+      "skipped_one": "{{count}} entry was skipped.",
+      "skipped_other": "{{count}} entries were skipped.",
+      "unsettled_one": "{{count}} entry was left out because it was not completed.",
+      "unsettled_other": "{{count}} entries were left out because they were not completed."
     }
   },
   "coinos": {
@@ -2095,7 +2125,8 @@
       "savingsRows_one": "{{count}} Savings row is left to the Savings wallet",
       "savingsRows_other": "{{count}} Savings rows are left to the Savings wallet",
       "optional": "{{label}} (with a public key)",
-      "creates": "Adds: {{list}}"
+      "creates": "Adds: {{list}}",
+      "resume": "If the first import is interrupted, reopen the book and sync each unfinished wallet separately. Syncing the account skips Spending and Savings."
     },
     "counterparts": {
       "title": "Wallets Kassiber does not track",
@@ -2109,7 +2140,8 @@
       "title": "Coinos added",
       "body_one": "{{count}} wallet added.",
       "body_other": "{{count}} wallets added.",
-      "syncFailed": "The first sync failed: {{message}}"
+      "syncFailed": "The first sync failed. {{message}} Use Sync now in {{label}} to try again.",
+      "refreshSkipped": "Kassiber could not identify the saved wallets unambiguously. Sync Spending and Savings from their respective wallets."
     }
   },
   "coverage": {
@@ -2575,25 +2607,25 @@
       "bitpanda": {
         "description": "Bitpanda history through a read-only API key.",
         "details": [
-          "Needs a key with only the Transaction and Trade (Read) scopes; a key that can trade is refused",
-          "BTC buys, sells, deposits, withdrawals and rewards import; other assets are skipped",
-          "Kassiber contacts Bitpanda only when you test the key or press Sync now"
+          "Choose only the transaction and trading read scopes. Kassiber checks the permissions directly with Bitpanda.",
+          "Import booked buys, sells, deposits, withdrawals and rewards. You can include other crypto assets alongside Bitcoin.",
+          "Kassiber contacts Bitpanda when you check the key, preview your history, import your history or refresh the connection."
         ]
       },
       "kraken": {
         "description": "Kraken trades and ledger through a read-only API key.",
         "details": [
-          "Needs a key that can only query closed orders & trades and ledger entries",
+          "Allow queries for closed orders and trades and for ledger entries. Query funds adds deposit and withdrawal details.",
           "Fiat-quoted BTC trades keep Kraken's exact execution price; deposits and withdrawals import as wallet movement",
-          "Kassiber contacts Kraken only when you test the key or press Sync now"
+          "Kassiber contacts Kraken when you check the key, preview your history, import your history or refresh the connection."
         ]
       },
       "coinbase": {
-        "description": "Coinbase BTC accounts through a read-only API key.",
+        "description": "Coinbase accounts and transactions through a read-only CDP key.",
         "details": [
-          "Needs an API key and secret with only the wallet:accounts:read and wallet:transactions:read scopes",
-          "Coinbase Developer Platform key files are not supported yet",
-          "Kassiber contacts Coinbase only when you test the key or press Sync now"
+          "Choose ECDSA (ES256) and grant only View",
+          "Have the full CDP key name and the PEM private key ready",
+          "Kassiber contacts Coinbase when you check the key, preview your history, import your history or refresh the connection."
         ]
       },
       "binance-api": {
@@ -2602,8 +2634,8 @@
         "details": [
           "Needs a key with only Enable Reading; a key that can trade, transfer or withdraw is refused",
           "Fiat BTC buys and Converts keep their exact execution value; deposits, withdrawals and BTC income import too",
-        "Binance's API does not list spot trades: import the Transaction History CSV for a complete ledger",
-          "Kassiber contacts Binance only when you test the key or press Sync now"
+        "For a complete history including spot trades, use the Transaction History CSV instead of the API.",
+          "Kassiber contacts Binance when you check the key, import your history or refresh the connection."
         ]
       },
       "binance-history": {
@@ -2702,8 +2734,8 @@
         "description": "Bitvavo history through a read-only API key.",
         "details": [
           "Needs a key with only View access; Bitvavo does not reveal a key's permissions, so leave trading and withdrawals off",
-          "BTC buys and sells against EUR, deposits, withdrawals and staking import; altcoin and stablecoin trades are refused by name",
-          "Kassiber contacts Bitvavo only when you test the key or press Sync now"
+          "You can include other crypto assets alongside Bitcoin. A swap between crypto assets requires both sides.",
+          "Kassiber contacts Bitvavo when you check the key, preview your history, import your history or refresh the connection."
         ]
       },
       "bitstamp-api": {
@@ -2713,7 +2745,7 @@
           "Needs a key with only Account balance and User transactions; Bitstamp cannot tell Kassiber whether a key can trade, so leave every other permission off",
           "Fiat BTC trades keep their exact value; deposits, withdrawals, account transfers and referral rewards import too",
           "Reads the whole transaction history, oldest first; the CSV export imports into the same wallet without duplicates",
-          "Kassiber contacts Bitstamp only when you test the key or press Sync now"
+          "Kassiber contacts Bitstamp when you check the key, preview your history, import your history or refresh the connection."
         ]
       },
       "bitstamp": {
@@ -2731,7 +2763,7 @@
           "Needs a key with only read permissions (Account History and Wallets); a key with any write permission is refused",
           "BTC trades against USD, EUR, GBP or JPY keep their exact execution value; BTC deposits, withdrawals and funding interest import too",
           "Margin, derivatives and BTC traded against another coin refuse the sync by name",
-          "Kassiber contacts Bitfinex only when you test the key or press Sync now"
+          "Kassiber contacts Bitfinex when you check the key, import your history or refresh the connection."
         ]
       },
       "bitfinex-csv": {
@@ -2749,7 +2781,7 @@
           "Needs a key with only showPermissions, showAccountLedger and showMyTrades; a key that can trade or withdraw is refused",
           "BTC/EUR trades keep the exact euros that changed hands; deposits, payouts with their network fee and credits import too",
           "The statement lists bookings up to the previous day; today's bookings arrive with the next sync",
-          "Kassiber contacts Bitcoin.de only when you test the key or press Sync now"
+          "Kassiber contacts Bitcoin.de when you check the key, import your history or refresh the connection."
         ]
       },
       "coinos": {
@@ -2758,7 +2790,7 @@
           "Kassiber recognizes what you give it: the coinos.io read-only token syncs the account, the v3 export imports Spending",
           "The main token, which can spend, is refused before any request",
           "Savings is an on-chain wallet: add its public key in the same setup, or skip it",
-          "Kassiber contacts Coinos only when you check a token, add it with Import the history right after adding ticked, or press Sync now"
+          "Kassiber contacts Coinos when you check the token, import your history or refresh the connection."
         ]
       }
     }
@@ -2818,15 +2850,20 @@
     "importedRows_other": "{{count}} rows that looked like rows in the book imported as new transactions.",
     "toast": "{{label}}: {{counts}}",
     "refusal": {
-      "title": "Some rows look like rows the book already has",
-      "reidentified_one": "This export lists {{count}} row the book already has under another ID.",
-      "reidentified_other": "This export lists {{count}} rows the book already has under another ID.",
-      "corrected_one": "{{count}} row has the ID of a row the book has, with another amount or fee.",
-      "corrected_other": "{{count}} rows have the ID of a row the book has, with another amount or fee.",
-      "body": "Nothing was imported. Kassiber does not decide on suspicion whether they are the same transactions. To take the export's values instead, roll back the earlier import on the connection's page and import this file again.",
+      "title": "Compare differences with the book",
+      "reidentified_one": "{{count}} row has the same time and amounts as an existing transaction but a different ID.",
+      "reidentified_other": "{{count}} rows match existing times and amounts but have different IDs.",
+      "corrected_one": "{{count}} row has the same ID as a transaction in the book but a different amount or fee.",
+      "corrected_other": "{{count}} rows have IDs in the book but different amounts or fees.",
+      "amount": "{{date}} · Amount in the book {{stored}}, in the import {{incoming}}",
+      "fee": "{{date}} · Fee in the book {{stored}}, in the import {{incoming}}",
+      "otherId": "{{date}} · {{amount}} under a different ID",
+      "more": "Your choice applies to all the differences counted above. A selection is shown here.",
+      "body": "Nothing has been imported yet. Both options import the other new rows. Add these rows only if they are separate transactions. To replace earlier values, roll back the previous import on the connection's page and import this file again.",
+      "bodySync": "Nothing has been imported yet. Both options import the other new rows. Add these rows only if they are separate transactions. Earlier decisions still apply.",
+      "masked": "Turn off privacy mode to compare amounts.",
       "skip": "Keep the book's rows",
       "import": "Import them as new transactions",
-      "bodySync": "Nothing was imported. Kassiber does not decide on suspicion whether they are the same transactions. To take the exchange's values instead, roll back the earlier sync on the connection's page and sync again.",
       "syncToastTitle": "Sync paused",
       "syncToastBody": "{{label}}: some rows look like rows the book already has. Answer on the connection's page."
     },

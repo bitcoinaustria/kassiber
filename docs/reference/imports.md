@@ -1241,11 +1241,16 @@ pass and keep refusing; import the file with the choice instead. The result
 of an import that met such rows has `changed_rows` (`action`, `reidentified`,
 `corrected`).
 
-The desktop shows the refusal in the Add connection dialog and on an
-exchange's Sync now card, with the counts and **Keep the book's rows**
-(`skip`) and **Import them as new transactions** (`import`); an answer applies
-only while the dialog still shows the source and wallet it was refused for, and
-changing them drops the question. A refused exchange sync also shows a short
+The Add connection dialog and the exchange's Sync now card show the
+counts and up to three examples with the date, asset, and exact amounts
+or fees in the book and in the import. Privacy mode hides these examples.
+Both **Keep the book's rows** (`skip`) and **Import them as new transactions**
+(`import`) import the other new rows. The decision covers all the unresolved
+differences counted for this wallet, including any beyond the examples.
+Changing the source or target
+drops the question. If the file or provider now reports different amounts,
+the answer is discarded and the current differences need review, even when
+their count stayed the same. A refused exchange sync also shows a short
 "Sync paused" note pointing to the card. Its import summary and sync toasts name
 the new rows, the rows already in the book, the updated rows and, in one line,
 the values the book kept.

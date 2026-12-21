@@ -247,6 +247,25 @@ pub trait ReviewPlanJob: Send {
     fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError>;
 }
 
+/// Only explicit desktop exchange requests may hand their network part
+/// off to a worker. Completion still belongs to the original open book.
+pub enum ConnectionReply {
+    Ready(Value),
+    Reading(
+        std::thread::ThreadId,
+        kassiber_wallets::file_import::exchange_api::ExchangeProgress,
+    ),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FinishRead {
+    Poll,
+    /// A finite JSONL input has ended. Answer its accepted requests.
+    Drain,
+    /// The book is being closed, locked or replaced.
+    Cancel,
+}
+
 pub trait Book: Send {
     /// Python's `_journals_refresh_payload`: the desktop action pairs
     /// automatically, the assistant's scoped tool does not.
@@ -380,6 +399,30 @@ pub trait Book: Send {
     fn current_default_backend(&self) -> Option<String> {
         None
     }
+    /// The checked scope travels separately from provider inputs. A save
+    /// must still match its ids after acquiring the write reservation.
+    fn connection_request(
+        &mut self,
+        kind: &str,
+        args: &Value,
+        _expected: Option<&BookContext>,
+    ) -> Result<ConnectionReply, AppError> {
+        self.service(kind, args).map(ConnectionReply::Ready)
+    }
+
+    /// Stop this action's egress immediately. Its original request still gets
+    /// exactly one terminal result through `finish_connection`.
+    fn interrupt_connection(&mut self, _id: std::thread::ThreadId, _reason: AppError) {}
+
+    /// None while a read is pending. A terminal result consumes its handle.
+    fn finish_connection(
+        &mut self,
+        _id: std::thread::ThreadId,
+        _mode: FinishRead,
+    ) -> Option<Result<Value, AppError>> {
+        Some(Err(not_implemented("service", "connection read")))
+    }
+
     /// Domain service dispatch, shared by CLI and daemon family adapters.
     fn service(&mut self, operation: &str, _args: &Value) -> Result<Value, AppError> {
         Err(not_implemented("service", operation))

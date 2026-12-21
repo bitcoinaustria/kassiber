@@ -2128,8 +2128,15 @@ hash, as for a file too large to fingerprint; an older run's hash says
 nothing about the last import). Other reads never open the file. The book stores the size, not the file's
 time, inode or device, so stored bytes stay deterministic.
 Hashing happens only during an explicit import or check, streamed, up to
-256 MiB, after a regular-file check that refuses symlinks and FIFOs. Every exchange API sync,
-CLI or desktop, stores its outcome on the wallet it ran for, also when no
+256 MiB, after a regular-file check that refuses symlinks and FIFOs.
+
+An [exchange API sync](exchange-desktop.md) can finish while another wallet
+is still loading. Its rows and successful status commit together. Switching
+offline during a sync records an `offline` error on the unchanged wallet and
+preserves `last_synced_at`. If the source changes, the daemon discards the
+result before writing any rows or status. Cancelling the read on book switch,
+lock or shutdown also leaves the previous status intact. CLI and desktop
+store the outcome on the wallet the sync ran for, also when no
 `--wallet` named it (`config_json.exchange_sync`: time, status, counts, and for
 a failure only an error class: `auth`, `rate_limited`, `offline`, `network`,
 `protocol`, `validation`, `config`, `plain_http`, or `other`). No provider message, hint, or

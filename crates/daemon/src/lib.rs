@@ -66,7 +66,8 @@ use kassiber_pytext::{loads, repr_py, strip};
 use kassiber_runtime::capabilities::daemon_capability;
 use kassiber_runtime::status::daemon_status_payload;
 use kassiber_runtime::store::{
-    Book, BookStore, Bootstrap, OwnerKind, ProjectOwner, RuntimeConfig, Secret, Unlock,
+    Book, BookContext, BookStore, Bootstrap, FinishRead, OwnerKind, ProjectOwner, RuntimeConfig,
+    Secret, Unlock,
 };
 use kassiber_runtime::BuildInfo;
 
@@ -152,6 +153,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.output_descriptor",
     "ui.wallets.read_public_export",
     "ui.connections.exchange.preview",
+    connections::CANCEL,
     "ui.connections.coinos.key_guide",
     "ui.connections.coinos.test",
     "ui.connections.coinos.discover",
@@ -408,6 +410,11 @@ pub fn serve(
     code
 }
 
+enum CheckedScope {
+    Active(BookContext),
+    Locked(Value),
+}
+
 /// Why handling a request stopped short of a response.
 enum Failure {
     App(AppError),
@@ -590,6 +597,7 @@ pub(crate) struct Daemon {
     project_root: Option<String>,
     select_project_on_open: bool,
     freshness_requests: freshness::Requests,
+    connection_reads: Vec<connections::Reading>,
     book: Option<Box<dyn Book>>,
     owner: Option<Box<dyn ProjectOwner>>,
     retired: Vec<Retired>,
@@ -653,6 +661,7 @@ impl Daemon {
             ai_discovery: Default::default(),
             chats: Default::default(),
             previews: Default::default(),
+            connection_reads: Vec::new(),
         }
     }
 
@@ -677,7 +686,9 @@ impl Daemon {
 
     fn run(&mut self, input: &mut Input) -> i32 {
         loop {
-            if self.reap_freshness(false).is_err() {
+            if self.reap_freshness(false).is_err()
+                || self.finish_connections(FinishRead::Poll).is_err()
+            {
                 return 1;
             }
             self.backup_sessions.expire();
@@ -704,7 +715,8 @@ impl Daemon {
             } else {
                 timeout
             };
-            let timeout = if self.freshness_requests.polling() {
+            let timeout = if self.freshness_requests.polling() || !self.connection_reads.is_empty()
+            {
                 Some(
                     timeout
                         .unwrap_or(std::time::Duration::from_millis(25))
@@ -717,7 +729,9 @@ impl Daemon {
                 continue;
             };
             let line = match chunk {
-                Chunk::Eof => return 0,
+                Chunk::Eof => {
+                    return i32::from(self.finish_connections(FinishRead::Drain).is_err())
+                }
                 Chunk::Undecodable => {
                     let details = dict([("error", s("request line is not valid UTF-8"))]);
                     let record = error_envelope(
@@ -755,7 +769,7 @@ impl Daemon {
                 // Python's loop never sees an end of input it drained here
                 // and polls forever; stop instead.
                 if chunk == Chunk::Eof {
-                    return 0;
+                    return i32::from(self.finish_connections(FinishRead::Drain).is_err());
                 }
                 continue;
             }
@@ -829,7 +843,12 @@ impl Daemon {
             let text = |value: String| dict([("type", s("text")), ("value", s(value))]);
             let (response, shutdown) = match outcome {
                 Ok(Ok(handled)) => {
-                    if logged {
+                    // A worker's terminal record carries the actual
+                    // duration of the read and its final outcome.
+                    if logged
+                        && !(handled.0.is_none()
+                            && matches!(kind,Some(Value::Str(k)) if k.as_str().is_some_and(connections::can_read)))
+                    {
                         let mut fields = vec![
                             ("kind", diagnostics::kind_field(kind)),
                             ("duration_ms", diagnostics::duration_field(started)),
@@ -1011,6 +1030,7 @@ impl Daemon {
             return Ok((Some(record), false));
         }
         let mut args = get(request, "args").cloned();
+        let mut checked_scope = None;
         let exclusion_undo = kind_text == "ui.transactions.history.revert"
             && args
                 .as_ref()
@@ -1048,13 +1068,14 @@ impl Daemon {
             )
             .into());
         }
-        if let Some(Value::Dict(pairs)) = &args {
+        if let Some(supplied @ Value::Dict(pairs)) = &args {
             if pairs
                 .iter()
                 .any(|(key, _)| *key == Key::from("expected_scope"))
             {
-                if let Some(locked) = self.check_expected_scope(args.as_ref(), &request_id)? {
-                    return Ok((Some(locked), false));
+                match self.resolve_expected_scope(supplied, &request_id)? {
+                    CheckedScope::Locked(locked) => return Ok((Some(locked), false)),
+                    CheckedScope::Active(scope) => checked_scope = Some(scope),
                 }
                 // These private reads recheck scope in the same SQLite
                 // snapshot as the observer.
@@ -1530,6 +1551,7 @@ impl Daemon {
                 if kind == "ui.network.offline.set"
                     && kassiber_setup::offline::state_from_env() != Some(false)
                 {
+                    self.interrupt_offline_reads();
                     self.node.stop();
                 }
                 Ok((
@@ -1539,7 +1561,8 @@ impl Daemon {
             }
             "daemon.shutdown" => {
                 self.node.stop();
-                // Running previews answer before the daemon's last record.
+                // Running reads answer before the daemon's last record.
+                self.finish_connections(FinishRead::Cancel)?;
                 self.previews.stop();
                 Ok((
                     Some(with_request_id(
@@ -1611,6 +1634,23 @@ impl Daemon {
                     // failed lock never leaves an agent authorized on the old
                     // book after a switch succeeds.
                     self.agent_access.end_lease(true)?;
+                    self.finish_connections(FinishRead::Cancel)?;
+                }
+                if kind_text == connections::CANCEL {
+                    let result = self.cancel_setup_read(args.as_ref())?;
+                    return Ok((
+                        Some(with_request_id(success(&kind_text, result), &request_id)),
+                        false,
+                    ));
+                }
+                if connections::can_read(&kind_text) {
+                    let response = self.connection_request(
+                        &kind_text,
+                        args.as_ref(),
+                        request,
+                        checked_scope.as_ref(),
+                    )?;
+                    return Ok((response, false));
                 }
                 let payload =
                     services::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
@@ -1708,17 +1748,26 @@ impl Daemon {
         Ok(None)
     }
 
-    /// `args.expected_scope`: refuse a request meant for another book
-    /// before any handler runs. Returns the `auth_required` record when the
-    /// book is locked.
     fn check_expected_scope(
         &mut self,
         args: Option<&Value>,
         request_id: &RequestId,
     ) -> Result<Option<Value>, Failure> {
-        let Some(args) = args else {
-            return Ok(None);
-        };
+        let Some(args) = args else { return Ok(None) };
+        match self.resolve_expected_scope(args, request_id)? {
+            CheckedScope::Locked(locked) => Ok(Some(locked)),
+            CheckedScope::Active(_) => Ok(None),
+        }
+    }
+
+    /// `args.expected_scope`: refuse a request meant for another book
+    /// before any handler runs. Retain the checked ids for connection setup
+    /// to recheck after waiting for the writer lock.
+    fn resolve_expected_scope(
+        &mut self,
+        args: &Value,
+        request_id: &RequestId,
+    ) -> Result<CheckedScope, Failure> {
         let expected = get(args, "expected_scope").cloned().unwrap_or(Value::Null);
         let field = |key: &str| match get(&expected, key) {
             Some(Value::Str(text)) => text.as_str().map(str::to_owned),
@@ -1750,7 +1799,7 @@ impl Daemon {
         }
         if self.book.is_none() {
             if let Some(locked) = self.open_lazily(request_id)? {
-                return Ok(Some(locked));
+                return Ok(CheckedScope::Locked(locked));
             }
         }
         let current = self.book_mut()?.context()?;
@@ -1788,7 +1837,7 @@ impl Daemon {
                 return Err(stale().into());
             }
         }
-        Ok(None)
+        Ok(CheckedScope::Active(current))
     }
 
     fn book_mut(&mut self) -> Result<&mut Box<dyn Book>, AppError> {
@@ -2016,6 +2065,7 @@ impl Daemon {
         // closing the book or switching projects.
         self.agent_access.end_lease(true)?;
         self.reap_freshness(true)?;
+        self.finish_connections(FinishRead::Cancel)?;
         self.previews.stop();
         if let Some(mut book) = self.book.take() {
             if let Err(error) = book.close() {
@@ -2035,6 +2085,7 @@ impl Daemon {
         // still close the local book and wipe the passphrase even if broker
         // confirmation fails so the local desktop never stays unlocked.
         let lease_result = self.agent_access.end_lease(true);
+        self.finish_connections(FinishRead::Cancel)?;
         self.reap_freshness(true)?;
         self.previews.stop();
         self.stop_watch_worker(true)?;
@@ -2137,6 +2188,7 @@ impl Daemon {
     /// The `finally` of Python's `run`: forget the passphrase, close the
     /// book, and release ownership.
     fn shutdown_resources(&mut self) {
+        let _ = self.finish_connections(FinishRead::Cancel);
         self.previews.stop();
         let _ = self.stop_watch_worker(false);
         self.analysis.clear();
