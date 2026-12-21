@@ -889,6 +889,47 @@ mod tests {
     }
 
     #[test]
+    fn repeated_group_observations_stay_inline_and_never_search_by_account_name() {
+        let mut rt = navigation((1440., 900.));
+        rt.update(|a, _| {
+            account_groups::grouped_book(a);
+            account_groups::open(a, "g");
+            account_groups::poll(a);
+            let id = a.pending.iter()
+                .find(|(_, (tag, _, _))| *tag == "wallets.groups.activity").unwrap().0.clone();
+            drop_answers(a);
+            let records = json!([
+                {"id":"local-first","time":"2026-03-01","delta_msat":1000},
+                {"id":"local-second","time":"2026-03-02","delta_msat":2000}
+            ]);
+            answer(a, &id, "ui.wallets.groups.activity", json!({
+                "group":"g","version":"v","page":0,"total":2,"entries":[
+                    {"txid":"ab".repeat(32),"observations":[{"wallet":"w","count":2,"records":records}]},
+                    {"txid":"bc".repeat(32),"observations":[{"wallet":"w","count":2}]}
+                ]
+            }));
+            a.pump();
+            a.sent.clear();
+        });
+        rt.frame(1. / 60.);
+        rt.settle_all();
+        press(&mut rt, "accounts-tx-0");
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains("local-first") && tree.contains("local-second"));
+        // A legacy response with only the count cannot offer a safe link.
+        press(&mut rt, "accounts-tx-1");
+        assert!(!rt.accessibility_json().to_string().contains("local-first"));
+        assert_eq!(account_groups::route(&rt.state), Some("g"));
+        assert!(rt.state.detail.open.is_none());
+        assert!(
+            rt.state
+                .sent
+                .iter()
+                .all(|(kind, _)| !kind.starts_with("ui.transactions."))
+        );
+    }
+
+    #[test]
     fn group_home_switch_account_and_back_keep_actions_on_real_wallets() {
         let mut rt = navigation((1440., 900.));
         rt.update(|a, _| {

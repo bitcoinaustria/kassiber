@@ -260,12 +260,10 @@ fn leg_title(g: &Group, leg: &Value) -> String {
     }
 }
 
-// Repeated local observations of the same txid cannot be disambiguated
-// here. Open all matching rows in Transactions instead of guessing one.
-fn leg_link(a: &App, tk: &Tk, g: &Group, tx: &Value, leg: &Value, mut entry: El) -> El {
+fn leg_link(a: &App, tk: &Tk, g: &Group, leg: &Value, mut entry: El) -> El {
     if let Some(id) = leg["id"]
         .as_str()
-        .filter(|id| !id.is_empty())
+        .filter(|id| !id.is_empty() && leg["count"] == 1)
         .map(str::to_owned)
     {
         if a.detail.open.as_ref().and_then(|o| o.id()) == Some(&id) {
@@ -277,22 +275,61 @@ fn leg_link(a: &App, tk: &Tk, g: &Group, tx: &Value, leg: &Value, mut entry: El)
                 crate::txdetail::open(a, &id, "details")
             }
         })
-    } else if let Some(id) = tx["txid"]
-        .as_str()
-        .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
-        && leg["count"].as_u64().is_some_and(|n| n > 1)
-    {
-        let label = super::super::detail::notices_enc(&account_name(g, leg));
-        let version = g.version.clone();
-        let route = format!("/transactions?period=all&wallet={label}&txids={id}");
-        entry.help(key("matches")).on_press(move |a: &mut App| {
-            if current(a).is_some_and(|g| g.version == version) {
-                a.navigate(&route)
-            }
-        })
     } else {
         entry.disabled(true)
     }
+}
+
+// Keep repeats inside the versioned activity response. The transaction
+// search accepts both labels and IDs, so it cannot identify this exact set.
+fn repeated(a: &App, tk: &Tk, g: &Group, leg: &Value) -> El {
+    let title = format!(
+        "{} · {}",
+        leg_title(g, leg),
+        leg["wallet"].as_str().unwrap_or_default()
+    );
+    let mut list = col()
+        .w_full()
+        .px(tk.r(1.))
+        .py(tk.r(0.5))
+        .child(revealed(title, Cut::Middle).font(tk.tsm(550.)).color(tk.fg));
+    let mut ids = BTreeSet::new();
+    let Some(records) = leg["records"].as_array().filter(|rows| {
+        (2..=25).contains(&rows.len())
+            && leg["count"] == rows.len()
+            && leg["id"].is_null()
+            && rows.iter().all(|r| {
+                r["id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && ids.insert(id))
+            })
+    }) else {
+        return list.child(ui::helper(tk, &key("matchesUnavailable")));
+    };
+    for record in records {
+        let date = crate::format::short_date(record["time"].as_str());
+        let id = record["id"].as_str().unwrap_or_default();
+        list = list.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .py(tk.r(0.4))
+                .child(
+                    revealed(format!("{date} · {id}"), Cut::Middle)
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .w(0.)
+                        .grow(1.),
+                )
+                .child(money(
+                    tk,
+                    signed_amount(a, record["delta_msat"].as_i64()),
+                    tk.fg,
+                )),
+        );
+    }
+    list
 }
 
 fn transaction(a: &App, tk: &Tk, g: &Group, p: &Page, i: usize, tx: &Value) -> El {
@@ -300,6 +337,7 @@ fn transaction(a: &App, tk: &Tk, g: &Group, p: &Page, i: usize, tx: &Value) -> E
         return rune::el();
     };
     let several = legs.len() > 1;
+    let expandable = several || legs[0]["count"].as_u64().is_some_and(|n| n > 1);
     let expanded = p.expanded == Some(i);
     let delta = tx["delta_msat"].as_i64();
     let incoming = delta.is_some_and(|n| n > 0);
@@ -353,7 +391,7 @@ fn transaction(a: &App, tk: &Tk, g: &Group, p: &Page, i: usize, tx: &Value) -> E
     .child(ic(
         if expanded {
             &I::CHEVRON_UP
-        } else if several {
+        } else if expandable {
             &I::CHEVRON_DOWN
         } else {
             &I::CHEVRON_RIGHT
@@ -361,8 +399,8 @@ fn transaction(a: &App, tk: &Tk, g: &Group, p: &Page, i: usize, tx: &Value) -> E
         tk.r(0.9),
         tk.muted_fg,
     ));
-    if !several {
-        return leg_link(a, tk, g, tx, &legs[0], entry);
+    if !expandable {
+        return leg_link(a, tk, g, &legs[0], entry);
     }
     entry = entry.expanded(expanded).on_press(move |a: &mut App| {
         if let Some(p) = &mut a.wallets.account_groups.page {
@@ -376,6 +414,10 @@ fn transaction(a: &App, tk: &Tk, g: &Group, p: &Page, i: usize, tx: &Value) -> E
             section = section.child(ui::helper(tk, &key("ambiguous")).px(tk.r(1.)));
         }
         for (n, leg) in legs.iter().enumerate() {
+            if leg["count"].as_u64().is_some_and(|n| n > 1) {
+                section = section.child(repeated(a, tk, g, leg));
+                continue;
+            }
             let title = leg_title(g, leg);
             let delta = leg["delta_msat"].as_i64();
             let (icon, ink) = match delta {
@@ -399,7 +441,7 @@ fn transaction(a: &App, tk: &Tk, g: &Group, p: &Page, i: usize, tx: &Value) -> E
             )
             .child(money(tk, signed_amount(a, delta), ink))
             .child(ic(&I::CHEVRON_RIGHT, tk.r(0.9), tk.muted_fg));
-            section = section.child(leg_link(a, tk, g, tx, leg, line));
+            section = section.child(leg_link(a, tk, g, leg, line));
         }
     }
     section

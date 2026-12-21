@@ -2536,6 +2536,7 @@ Use `ui_wallets_groups_activity` with that group's ID, its `version` from
 `ui_wallets_groups_list`, and `page` starting at zero. Each page contains up to
 25 payments. Check each observation before describing movement. A shared
 txid establishes neither ownership nor tax treatment. A null delta is unknown.
+Repeated observations in one account give a count with no selected record.
 
 Read `ui_wallets_groups_options` with the group ID to edit, or without one
 to create a group. If `activates_group_schema` is true, explain before

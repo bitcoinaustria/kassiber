@@ -4,7 +4,7 @@
     "utxos_one": "{{count}} UTXO",
     "utxos_other": "{{count}} UTXOs",
     "repeated": "{{name}} · {{n}} Einträge",
-    "matches": "Alle Einträge zu dieser Transaktion im Konto öffnen",
+    "matchesUnavailable": "Hier können nicht alle Einträge angezeigt werden.",
     "filtered": "{{n}} von {{total}} Konten",
     "filteredBalance": "Gefiltert",
     "total": "Gesamtguthaben",

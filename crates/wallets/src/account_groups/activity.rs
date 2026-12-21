@@ -1,5 +1,5 @@
-//! Page Bitcoin activity by native transaction identity. Each contributing
-//! observation retains its own detail link. No transfer or ownership inference.
+//! Page Bitcoin activity by native transaction identity. No transfer or
+//! ownership inference, even when an account recorded the same txid twice.
 use super::*;
 use kassiber_custody::components::review::boundary_amounts;
 use kassiber_store::rusqlite::Row;
@@ -7,8 +7,9 @@ use kassiber_store::rusqlite::Row;
 const PAGE: i64 = 25;
 
 // Collapse observations before paging. A missing or untrusted external ID
-// cannot link observations across wallets. Bound the join to at most one
-// representative row per account and transaction, even for broken imports.
+// cannot link observations across wallets. Expand repeats only when the
+// entire transaction fits the observation limit. Otherwise keep a count
+// per account, even for a broken import with thousands of identical rows.
 const QUERY: &str = "
 WITH observations AS MATERIALIZED (
     SELECT t.id,t.wallet_id,t.occurred_at,
@@ -18,15 +19,19 @@ WITH observations AS MATERIALIZED (
     FROM transactions t JOIN bitcoin_account_memberships m ON m.wallet_id=t.wallet_id AND m.profile_id=t.profile_id
     WHERE m.profile_id=?1 AND m.group_id=?2 AND t.workspace_id=?3 AND t.excluded=0 AND t.asset='BTC'
 ), page AS (
-    SELECT identity,MAX(occurred_at) AS time,COUNT(*) OVER() AS total FROM observations
+    SELECT identity,MAX(occurred_at) AS time,COUNT(*) OVER() AS total,COUNT(*) AS observations_count
+    FROM observations
     GROUP BY identity ORDER BY time DESC,identity DESC LIMIT ?4 OFFSET ?5
 ), legs AS (
-    SELECT p.identity,p.time,p.total,o.wallet_id,MIN(o.id) AS id,COUNT(*) AS n
+    SELECT p.identity,p.time,p.total,p.observations_count,o.wallet_id,MIN(o.id) AS id,COUNT(*) AS n
     FROM page p JOIN observations o ON o.identity=p.identity
     GROUP BY p.identity,o.wallet_id
 )
-SELECT l.identity,l.time,l.total,l.wallet_id,l.id,l.n,t.direction,t.amount,t.fee,t.amount_includes_fee
-FROM legs l JOIN transactions t ON t.id=l.id ORDER BY l.time DESC,l.identity DESC,l.wallet_id";
+SELECT l.identity,l.time,l.total,l.wallet_id,t.id,l.n,t.direction,t.amount,t.fee,t.amount_includes_fee,o.occurred_at
+FROM legs l LEFT JOIN observations o ON l.n>1 AND l.observations_count<=?4
+    AND o.identity=l.identity AND o.wallet_id=l.wallet_id
+JOIN transactions t ON t.id=COALESCE(o.id,l.id)
+ORDER BY l.time DESC,l.identity DESC,l.wallet_id,t.id";
 
 #[derive(Default)]
 struct Activity {
@@ -53,7 +58,6 @@ impl Activity {
             .and_then(|v| v["wallet_movement_msat"].as_i64())
             .filter(|n| {
                 (0..=max_msat()).contains(n)
-                    && count == 1
                     && matches!(direction.as_str(), "outbound" | "inbound")
                     && matches!(includes, 0 | 1)
                     && (0..=max_msat()).contains(&fee)
@@ -63,6 +67,26 @@ impl Activity {
                     && (!outbound || includes == 0 || fee <= amount)
             })
             .map(|v| if outbound { -v } else { v });
+        if count > 1 {
+            self.delta = None;
+            // Rows for one wallet are contiguous within this identity.
+            // Never select the representative id as the account's record.
+            if self.legs.last().is_none_or(|leg| leg["wallet"] != wallet) {
+                self.legs
+                    .push(json!({"wallet":wallet,"id":null,"count":count,"delta_msat":null}));
+            }
+            if let Some(time) = row.get::<_, Option<String>>(10).map_err(database_error)? {
+                let leg = self.legs.last_mut().ok_or_else(bad)?;
+                if leg["records"].is_null() {
+                    leg["records"] = json!([]);
+                }
+                leg["records"]
+                    .as_array_mut()
+                    .ok_or_else(bad)?
+                    .push(json!({"id":id,"time":time,"delta_msat":delta}));
+            }
+            return Ok(());
+        }
         // More than one debit can carry the full network fee. There is no
         // safe aggregate then. The individual records remain inspectable.
         if self.outbound && outbound {
@@ -73,10 +97,7 @@ impl Activity {
             .delta
             .and_then(|n| n.checked_add(delta?))
             .filter(|n| (-max_msat()..=max_msat()).contains(n));
-        // Never deep-link an arbitrary matching row if an import repeated
-        // this txid within one account. Let the user inspect every match.
-        self.legs
-            .push(json!({"wallet":wallet,"id":(count==1).then_some(id),
+        self.legs.push(json!({"wallet":wallet,"id":id,
             "count":count,"delta_msat":delta}));
         Ok(())
     }

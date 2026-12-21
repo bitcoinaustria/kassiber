@@ -1748,8 +1748,11 @@ the group, and the group's back arrow returns to all wallets.
 
 Activity shows up to 25 transactions per page. Matching Bitcoin transaction
 IDs share a row. Expand it to inspect each account's observation. Repeated
-observations in one account open all matches. Ambiguous movements have no
-net amount. Grouping changes neither ownership nor tax treatment. Reload
+observations in one account expand in place under its wallet ID, with each
+record's date, local ID and amount when known. If the transaction has more
+than 25 observations or an older daemon supplies only a count, the count
+remains visible without a link. Ambiguous movements have no net amount.
+Grouping changes neither ownership nor tax treatment. Reload
 after a membership or book change to start again with current activity.
 
 Each account can belong to one group in its book. The editor offers active

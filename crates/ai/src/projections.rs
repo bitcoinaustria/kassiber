@@ -1397,9 +1397,13 @@ pub fn read_for_ai(
             }
             Ok(wallet_utxos_for_ai(payload))
         }
-        "ui.wallets.groups.activity" | "ui.wallets.groups.list" | "ui.wallets.groups.options" => {
-            book.read(kind, arguments, "gui")
-        }
+        // Inline details for repeated observations belong to the desktop.
+        // Agents retain the account, count and unknown aggregate.
+        "ui.wallets.groups.activity" => Ok(filter_keys(
+            &book.read(kind, arguments, "gui")?,
+            &|key| matches!(key, Key::Str(name) if name.is("records")),
+        )),
+        "ui.wallets.groups.list" | "ui.wallets.groups.options" => book.read(kind, arguments, "gui"),
         "ui.wallets.checkpoints.list" => Ok(checkpoints_for_ai(book.read(kind, arguments, "gui")?)),
         // The trace's checkpoints are projected like the list's.
         "ui.wallets.balance_trace" => Ok(balance_trace_for_ai(book.read(kind, arguments, "gui")?)),

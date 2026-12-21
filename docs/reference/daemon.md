@@ -1173,9 +1173,12 @@ observed integer `balance_msat` or null, `overlap` and `stale` flags, and a
 `version` for each group. Pass that version, the `group` ID and a zero-based
 `page` to `ui.wallets.groups.activity`. The desktop sends `expected_scope`.
 The read groups local BTC observations by native txid before paging, with
-25 entries per page. Each observation keeps its own wallet and row ID.
-Repeated observations within an account omit the row ID. Ambiguous movement
-returns a null `delta_msat`. Reload the list after membership or input changes.
+25 entries per page. Each account keeps its wallet ID and observation count.
+A single observation has a row ID. Repeats have a null `id` and `delta_msat`.
+For transactions with at most 25 observations across all accounts, the desktop
+also gets each repeated account's `records` with local ID, time and individual
+`delta_msat`. These records are omitted from AI and MCP results. Ambiguous
+movement returns a null aggregate. Reload the list after membership or input changes.
 `ui.wallets.groups.options` accepts a `group` ID for edits. Omit it for creation.
 The response field `activates_group_schema` is true when saving would
 create the optional membership table for the entire project database.

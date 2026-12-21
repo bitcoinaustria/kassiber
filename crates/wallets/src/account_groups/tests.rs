@@ -500,13 +500,42 @@ fn shared_activity_has_one_native_identity_and_no_guessed_fee() {
     );
     b.conn.execute_batch("SAVEPOINT duplicate").unwrap();
     b.tx("repeat", "w", &"AA".repeat(32), "outbound", 100000, 5000);
+    b.conn
+        .execute_batch(
+            "UPDATE wallets SET label='Savings' WHERE id='w';
+        UPDATE wallets SET label='savings' WHERE id='b'",
+        )
+        .unwrap();
     let dupe = b.call("activity", args.clone()).unwrap();
     assert_eq!(dupe["total"], 1);
     let leg = &dupe["entries"][0]["observations"][1];
     assert_eq!(leg["wallet"], "w");
     assert_eq!(leg["count"], 2);
+    assert_eq!(
+        leg["records"],
+        json!([
+            {"id":"a","time":"2026","delta_msat":-105000},
+            {"id":"repeat","time":"2026","delta_msat":-105000}
+        ])
+    );
+    assert_eq!(dupe["entries"][0]["observations"][0]["id"], "b");
     assert!(leg["id"].is_null() && leg["delta_msat"].is_null());
     assert!(dupe["entries"][0]["delta_msat"].is_null());
+    for i in 0..23 {
+        b.tx(
+            &format!("extra{i}"),
+            "w",
+            &"aa".repeat(32),
+            "inbound",
+            1000,
+            0,
+        );
+    }
+    let large = b.call("activity", args.clone()).unwrap();
+    let leg = &large["entries"][0]["observations"][1];
+    assert_eq!(leg["count"], 25);
+    assert!(leg["records"].is_null() && leg["id"].is_null());
+    assert!(large["entries"][0]["delta_msat"].is_null());
     b.conn
         .execute_batch("ROLLBACK TO duplicate; RELEASE duplicate")
         .unwrap();
