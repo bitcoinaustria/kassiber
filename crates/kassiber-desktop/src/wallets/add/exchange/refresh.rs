@@ -22,6 +22,8 @@ pub struct RefreshRun {
     pub queue: std::collections::VecDeque<(String, String)>,
     /// The exchanges' status read that lists the targets is out.
     pub awaiting_status: bool,
+    /// Manual syncs overlapping the status read already cover their wallets.
+    covered: std::collections::BTreeSet<String>,
     /// The one syncing now: (id, label).
     pub running: Option<(String, String)>,
     /// Any sync of this run finished (the book re-reads at the end).
@@ -32,6 +34,14 @@ impl RefreshRun {
     /// Still listing or syncing: its requests can still answer.
     pub fn active(&self) -> bool {
         self.awaiting_status || self.running.is_some() || !self.queue.is_empty()
+    }
+
+    pub(super) fn manual_started(&mut self, wallet: &str) {
+        if self.awaiting_status {
+            self.covered.insert(wallet.to_owned());
+        } else {
+            self.queue.retain(|(id, _)| id != wallet);
+        }
     }
 }
 
@@ -48,6 +58,7 @@ pub fn sync_after_refresh(app: &mut App) {
     stm(app).refresh = RefreshRun {
         session: app.session,
         awaiting_status: true,
+        covered: super::manual_wallets(app).map(str::to_owned).collect(),
         ..RefreshRun::default()
     };
     app.send(
@@ -72,7 +83,11 @@ pub fn refresh_targets(status: &Value) -> Vec<(String, String)> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|row| row["backend_configured"] == true && row["has_api_key"] == true)
+        .filter(|row| {
+            row["backend_configured"] == true
+                && row["has_api_key"] == true
+                && row["syncing"] != true
+        })
         .filter_map(|row| {
             let id = row["wallet_id"].as_str()?.to_owned();
             let label = row["wallet"].as_str().unwrap_or(&id).to_owned();
@@ -104,20 +119,13 @@ fn refresh_next(app: &mut App) {
 
 /// The wallet page's exchange card, when it shows `wallet`: its last error follows this sync and
 /// its status is re-read, as after the card's own sync (Codex 4660319617).
-fn card_follows(app: &mut App, wallet: &str, r: &Reply) {
-    if wallet.is_empty() || st(app).sync.wallet.as_deref() != Some(wallet) {
-        return;
-    }
-    stm(app).sync.last_error = r
+pub(in crate::wallets) fn card_follows(app: &mut App, wallet: &str, r: &Reply) {
+    let error = r
         .error
         .as_ref()
+        .filter(|_| crate::wallets::reimport::Refusal::of(&r.error_detail).is_none())
         .map(|m| ErrorInfo::from_reply(&r.error_detail, Some(m)));
-    stm(app).statuses.push_back(wallet.to_owned());
-    app.send(
-        "ui.connections.exchange.status",
-        json!({"wallet": wallet}),
-        "wallets.exchange.status",
-    );
+    super::card_result(app, Some(wallet), error);
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -125,13 +133,25 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     if tag == "wallets.exchange.refresh_status" {
-        stm(app).refresh.awaiting_status = false;
+        let run = &mut stm(app).refresh;
+        if !std::mem::take(&mut run.awaiting_status) {
+            return;
+        }
         if r.error.is_none() {
-            stm(app).refresh.queue = refresh_targets(&r.data).into();
+            run.queue = refresh_targets(&r.data)
+                .into_iter()
+                .filter(|(id, _)| !run.covered.contains(id))
+                .collect();
+        } else if r.error_detail["code"] != "stale_context" {
+            let title = t("connections:exchange.sync.statusFailed");
+            app.shell.note(&title, None, ToastTone::Error, app.clock);
+            app.toast(ToastTone::Error, &title, None, Some("exchange-sync"));
         }
         return refresh_next(app);
     }
-    let (wallet, label) = stm(app).refresh.running.take().unwrap_or_default();
+    let Some((wallet, label)) = stm(app).refresh.running.take() else {
+        return;
+    };
     match &r.error {
         // Another book is open now: the rest of the run is not this book's.
         Some(_) if r.error_detail["code"] == "stale_context" => {
@@ -172,10 +192,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 Some("exchange-sync"),
             );
         }
+        Some(_) if crate::wallets::reimport::Refusal::of(&r.error_detail).is_some() => {
+            stm(app).refresh.synced = true;
+            super::sync_paused(app, &label);
+        }
         Some(m) => {
             stm(app).refresh.synced = true;
             let info = ErrorInfo::from_reply(&r.error_detail, Some(m));
-            let msg = info.message.clone().unwrap_or_else(|| m.clone());
+            let msg = super::error_text(&label, &info);
             let title = tr(
                 "chrome:notifications.condition.connectionSyncFailed.titleNamed",
                 &[("name", &label)],
@@ -188,4 +212,122 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     card_follows(app, &wallet, r);
     refresh_next(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(data: Value) -> Reply {
+        Reply {
+            kind: String::new(),
+            data,
+            error: None,
+            error_detail: Value::Null,
+            elapsed: std::time::Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn refresh_reports_a_failed_list_and_continues_past_individual_wallet_errors() {
+        let mut app = crate::app::tests::quiet_app();
+        let failure = |code| Reply {
+            error: Some("sync stopped".into()),
+            error_detail: json!({"code":code}),
+            ..answer(Value::Null)
+        };
+        sync_after_refresh(&mut app);
+        on_reply(
+            &mut app,
+            "wallets.exchange.refresh_status",
+            &failure("app_error"),
+        );
+        assert!(!st(&app).refresh.active());
+        assert_eq!(app.toasts.last().unwrap().tone, ToastTone::Error);
+
+        sync_after_refresh(&mut app);
+        let connections = ["limited", "paused", "remaining"]
+            .map(|id| json!({"wallet_id":id,"has_api_key":true,"backend_configured":true}));
+        on_reply(
+            &mut app,
+            "wallets.exchange.refresh_status",
+            &answer(json!({"connections":connections})),
+        );
+        assert_eq!(refresh_running(&app), Some("limited"));
+        on_reply(
+            &mut app,
+            "wallets.exchange.refresh_sync",
+            &failure("rate_limited"),
+        );
+        assert_eq!(refresh_running(&app), Some("paused"));
+        stm(&mut app).sync.wallet = Some("paused".into());
+        on_reply(
+            &mut app,
+            "wallets.exchange.refresh_sync",
+            &Reply {
+                error_detail: json!({"code":"import_changed_rows","details":{"corrected":1,"changed_rows_digest":"a".repeat(43)}}),
+                ..failure("import_changed_rows")
+            },
+        );
+        assert_eq!(app.toasts.last().unwrap().tone, ToastTone::Info);
+        assert_eq!(st(&app).statuses.back().unwrap(), "paused");
+        assert!(st(&app).sync.last_error.is_none());
+        assert_eq!(refresh_running(&app), Some("remaining"));
+        on_reply(
+            &mut app,
+            "wallets.exchange.refresh_sync",
+            &answer(json!({"imported": 1})),
+        );
+        assert!(!st(&app).refresh.active());
+        assert_eq!(app.toasts.last().unwrap().tone, ToastTone::Success);
+    }
+
+    #[test]
+    fn manual_and_title_bar_refresh_read_each_wallet_once() {
+        let mut app = crate::app::tests::quiet_app();
+        let select = |app: &mut App, id: &str| {
+            stm(app).sync.wallet = Some(id.to_owned());
+            stm(app).sync.label = id.to_owned();
+            stm(app).sync.exchange = "kraken".into();
+        };
+        select(&mut app, "before");
+        super::super::run_sync(&mut app);
+        sync_after_refresh(&mut app);
+        select(&mut app, "during");
+        super::super::run_sync(&mut app);
+        let connections = ["before", "during", "creating", "running", "queued", "last"].map(
+            |id| json!({"wallet_id":id,"wallet":id,"has_api_key":true,"backend_configured":true,"syncing":id == "creating"}),
+        );
+        on_reply(
+            &mut app,
+            "wallets.exchange.refresh_status",
+            &answer(json!({"connections":connections})),
+        );
+        assert_eq!(refresh_running(&app), Some("running"));
+        select(&mut app, "running");
+        assert!(super::super::sync_pending(&app));
+        super::super::run_sync(&mut app);
+        select(&mut app, "queued");
+        super::super::run_sync(&mut app);
+        assert_eq!(
+            st(&app)
+                .syncs
+                .iter()
+                .map(|sync| sync.wallet.as_str())
+                .collect::<Vec<_>>(),
+            ["before", "during", "queued"]
+        );
+        on_reply(
+            &mut app,
+            "wallets.exchange.refresh_sync",
+            &answer(json!({"imported":0})),
+        );
+        assert_eq!(refresh_running(&app), Some("last"));
+        on_reply(
+            &mut app,
+            "wallets.exchange.refresh_sync",
+            &answer(json!({"imported":0})),
+        );
+        assert!(!st(&app).refresh.active());
+    }
 }

@@ -233,10 +233,12 @@ pub(super) fn handle(
             DesktopImport::Samourai(samourai(&args)?)
         };
         let payload = daemon.book_mut()?.desktop_import(import)?;
-        // Python ends the session after a committed desktop import.
+        // A successful file import normally ends the desktop session.
+        // Keep the book open for concurrent exchange reads. Each sync
+        // rechecks the live book before publishing its results.
         return Ok((
             Some(with_request_id(success(kind, payload), request_id)),
-            true,
+            daemon.connection_reads.is_empty(),
         ));
     }
     let payload = match kind {
@@ -412,9 +414,7 @@ pub(crate) fn amount_includes_fee(args: &Value) -> Result<Option<bool>, AppError
 /// `changed_rows`: the user's answer to rows that look like a stored row
 /// (docs/reference/imports.md#re-importing-a-newer-export).
 pub(crate) fn changed_rows(args: &Value) -> Result<Option<file_import::ChangedRows>, AppError> {
-    optional_string(args, "changed_rows")?
-        .map(|value| file_import::ChangedRows::parse(&value))
-        .transpose()
+    file_import::ChangedRows::desktop(args)
 }
 
 /// `_import_samourai_payload`: watch-only source sets only.

@@ -282,6 +282,20 @@ Changing the connection invalidates any pending test result.
 | consented AI tools inside `chat` or the desktop Assistant: those that mutate the book (`ui.wallets.sync`, `ui.wallets.checkpoints.check`, `ui.rates.rebuild`, `ui.maintenance.run`, `ui.rates.latest`) and those that only read but do so off-machine (`ui.connections.node.snapshot`, `ui.reports.lightning_profitability`, `ui.backends.query`) | the backends/rate sources of the rows above | as in those rows | as in those rows — tool consent is also network consent for that row. A tool that leaves the machine always prompts, even when it changes nothing, and is never chosen by the assistant's automatic context reads |
 | An external agent's MCP tool call, only at the user's chosen MCP grant of `operator` or above, approved by the agent host: `wallets_sync`, `maintenance_run`, `rates_rebuild`, `rates_latest`, `connections_node_snapshot`, `reports_lightning_profitability`, `backends_query`, `wallets_checkpoints_check`, and with full agent access `chain_analysis_acquire_apply`, `chain_analysis_sources_run`. Two of them only grant later egress: `maintenance_configure` can turn on the book's background refresh and report-read sync, whose rows above then apply to the desktop, and `chain_analysis_sources_authorize` stores a recurring acquisition permission the desktop daemon then uses under the acquisition row above | the backends/rate sources of the rows above | as in those rows | as in those rows. These tools carry `openWorldHint: true`; offline mode and `KASSIBER_NO_EGRESS` still block them. Launch, `server/discover`, `tools/list`, and every other tool make no request at any grant, even with the book's report-read sync enabled, and a `read` grant reaches none of these tools. See [MCP](mcp.md) |
 
+[Desktop exchange reads](exchange-desktop.md#consent-and-privacy) run only
+for the initiating action. The daemon gives each worker the selected
+provider's request data and revocable network grant. The open database
+and its passphrase stay with the book. Editing or dismissing a test,
+discovery or preview sends a local cancellation identified by request ID
+alone. It stops retry waits and closes the active HTTP socket. Closing
+an already submitted save leaves its job running. The desktop offline
+switch revokes ongoing reads, as do lock, book replacement and shutdown.
+A changed backend or wallet scope invalidates an outstanding sync.
+No automatic retry starts after reopening the book. The desktop receives
+only the number of HTTP attempts and remaining pause in seconds as
+[progress](daemon.md#exchange-and-coinos-reads). These counters live in
+memory for that action and add no provider requests.
+
 Pending or recovered sync jobs are not stored network permission. Automatic
 jobs recheck the current source-class and triggering-feature settings before
 starting transport work; disabling either cancels that work. A manual refresh
