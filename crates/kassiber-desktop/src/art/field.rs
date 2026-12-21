@@ -4,7 +4,7 @@
 //!
 //! Rune has no hook for a custom fragment shader, so the cells are computed here. Everything
 //! that does not move (the haze and city noise, the stars, the rays' angular noise) is computed
-//! once per size and kept; a frame only evaluates the limb, the bloom and the dither, and the
+//! once per size and kept; a frame only evaluates the limb, the light and the dither, and the
 //! image is replaced only when its parameters change.
 
 use std::cell::RefCell;
@@ -71,6 +71,8 @@ pub struct Light {
     pub sun_x: f32,
     /// The sunrise: 0 the night side, 1 the sun fully broken over the limb.
     pub bloom: f32,
+    /// Progress of the brief reflection on entry, before the horizon settles.
+    pub sweep: Option<f32>,
     /// Overall brightness (a refused passphrase dims it for a moment).
     pub gain: f32,
     /// A few faint stars in the upper part.
@@ -86,6 +88,7 @@ impl Light {
             lift,
             sun_x: 0.5,
             bloom: 0.0,
+            sweep: None,
             gain: 1.0,
             stars: true,
             hole: None,
@@ -94,7 +97,7 @@ impl Light {
     }
 
     /// The parameters as integers, so a frame that changes nothing visible renders nothing.
-    fn key(&self) -> [i32; 10] {
+    fn key(&self) -> [i32; 11] {
         let q = |v: f32| (v * 2000.0).round() as i32;
         let h = self.hole.unwrap_or(Hole {
             x: 0.0,
@@ -107,6 +110,7 @@ impl Light {
             q(self.lift),
             q(self.sun_x),
             q(self.bloom),
+            self.sweep.map_or(-1, q),
             q(self.gain),
             i32::from(self.stars) + 2 * (self.ink as i32),
             h.x.round() as i32,
@@ -230,6 +234,17 @@ impl Base {
         let asp = cols as f32 / rows as f32;
         let r = 1.9 * asp.max(1.0);
         let cy = l.lift - r;
+        // A low wash crosses the sunlit edge once. Keep the reflection in
+        // the same inks, dither and text masks as the rest of the planet.
+        let reflection = l.sweep.map(|t| {
+            let centre = t + (t - 0.5) * 0.9 / asp;
+            (0..cols)
+                .map(|x| {
+                    let dx = ((x as f32 + 0.5) / cols as f32 - centre) * asp;
+                    0.32 * (-dx * dx * 18.0).exp() + 0.21 * (-dx * dx * 155.0).exp()
+                })
+                .collect::<Vec<_>>()
+        });
         for j in 0..rows {
             let uy = (j as f32 + 0.5) / rows as f32;
             let row = (rows - 1 - j) * cols;
@@ -253,6 +268,9 @@ impl Base {
                     (-below * 22.0).exp() * 0.45 * (0.35 + sun)
                         + self.city[k] * 0.12 * (-below * 3.0).exp()
                 };
+                if let Some(band) = &reflection {
+                    v += band[i] * (-d.abs() * 27.0).exp() * (0.55 + self.haze[k]);
+                }
                 if l.stars {
                     v += self.star[k] * (1.0 - l.bloom);
                 }
@@ -322,8 +340,10 @@ fn dither(v: &[f32], cols: usize, rows: usize, ink: Ink, rgba: &mut Vec<u8>) {
         for i in 0..cols {
             let l = v[r * cols + i].clamp(0.0, 1.0) * 3.0;
             let base = l.floor();
+            // Sample the middle of each threshold bin. A zero first
+            // threshold would turn even the darkest sky into a dot grid.
             let q = base
-                + if bayer4(i as f32 + 0.5, gy) + 0.001 <= l - base {
+                + if bayer4(i as f32 + 0.5, gy) + 0.5 / 16.0 <= l - base {
                     1.0
                 } else {
                     0.0
@@ -355,7 +375,7 @@ pub struct Field {
 #[derive(Default)]
 struct Cache {
     base: Option<Base>,
-    key: Option<(usize, usize, [i32; 10])>,
+    key: Option<(usize, usize, [i32; 11])>,
     values: Vec<f32>,
     /// Frames rendered, and the time they took (for the frame-cost note).
     renders: u64,
@@ -367,6 +387,7 @@ impl Field {
     pub fn el(&self, w: f32, h: f32, light: &Light) -> El {
         self.render(w, h, light);
         el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .key("dawn-field")
             .pixels(&self.pixels)
             .a11y_hidden()
     }

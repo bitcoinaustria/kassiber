@@ -67,9 +67,9 @@ ov("shell-search", [], [("key", "k", "cmd")], "sh-search-dialog", "glass_dialog"
 ov("shell-books", [], [("tap", "sh-book-crumb")], "sh-books-surface", "popover")
 ov("shell-alpha", [], [("tap", "sh-alpha")], "sh-alpha-pop-surface", "popover")
 ov("shell-refresh-menu", R("/transactions"), [("tap", "sh-refresh-caret")], "sh-refresh-menu-surface", "menu (only the caret; no item is pressed)")
-ov("shell-theme-menu", R("/transactions"), [("tap", "sh-theme")], "sh-theme-menu-surface", "menu")
+ov("shell-more-menu", R("/transactions"), [("tap", "sh-more")], "sh-more-menu", "menu")
 ov("shell-privacy-menu", [], [("tap", "sh-privacy")], "sh-privacy-menu-surface", "menu")
-ov("shell-user-menu", [], [("tap", "sh-user")], "sh-user-menu-surface", "menu")
+ov("shell-books-folded", S("collapsed"), [("tap", "sh-book-crumb")], "sh-books-surface", "popover")
 ov("shell-network", [], [("tap", "sh-network")], "sh-network-pop-surface", "popover (opening probes nothing)")
 ov("shell-notifications", R("/transactions"), [("tap", "sh-bell")], "sh-notifications-surface", "popover")
 ov("shell-toast", S("reports-logs"), [("tap", "logs-copy")], "sh-toast1", "toast (headless clipboard)")
@@ -78,7 +78,7 @@ ov("shell-sync-card", S("sync-card"), [("tap", "sh-sync-close"), ("tap", "sh-bel
 ov("settings-select", [], [("tap", "sh-settings"), ("tap", "set-lang")], "set-lang-menu", "select")
 ov("settings-dialog", [], [("tap", "sh-settings"), ("tap", "set-nav-data"), ("tap", "set-reset-welcome")], "set-confirm-dialog", "glass_dialog (never confirmed)")
 # ---- overview / chart ----
-ov("overview-add-connection", [], [("tap", "add-connection")], "add-connection-dialog", "dialog")
+ov("overview-add-connection", [], [("tap", "sh-more"), ("tap", "add-connection")], "add-connection-dialog", "dialog")
 ov("chart-controls-sheet", [], [("tap", "gear-0"), ("tap", "gear-menu-0-item9")], "controls-scrim", "root-level blur scrim; the sheet slides in")
 # ---- transaction detail ----
 ov("txdetail-dialog", S("detail-details"), [("wheel", 1100, 600, -1500), ("tap", "txd-attach-links")], "txd-links-dialog", "dialog (never submitted)")
@@ -101,8 +101,8 @@ ov("review-cause-dialog", R("/review"), [("tapre", "rv-cause-.*-accept")], "rv-p
 ov("wallets-detail-menu", S("wallets-detail-spending"), [("tap", "wd-more")], "wd-menu", "menu")
 ov("wallets-detail-dialog", S("wallets-detail-spending"), [("tap", "wd-more"), ("tap", "wd-menu-edit")], "wd-edit", "dialog (never saved)")
 ov("wallets-detail-select", S("wallets-detail-spending"), [("tap", "wd-more"), ("tap", "wd-menu-edit"), ("tap", "wd-edit-backend")], "wd-edit-backend-menu", "select")
-ov("wallets-add-scanner", [], [("tap", "add-connection"), ("tap", "add-continue"), ("tap", "add-scan")], "scanner-dialog", "dialog (no camera)")
-ov("wallets-add-select", [], [("tap", "add-connection"), ("tap", "add-continue"), ("tap", "connection-backend")], "connection-backend-menu", "select")
+ov("wallets-add-scanner", [], [("tap", "sh-more"), ("tap", "add-connection"), ("tap", "add-continue"), ("tap", "add-scan")], "scanner-dialog", "dialog (no camera)")
+ov("wallets-add-select", [], [("tap", "sh-more"), ("tap", "add-connection"), ("tap", "add-continue"), ("tap", "connection-backend")], "connection-backend-menu", "select")
 ov("wallets-node-sheet", S("wallets-node-channels"), [("tap", "node-channel-row-ch-alpha")], "node-sheet-overlay", "root-level blur overlay; the sheet slides in", needs="a Lightning node connection")
 # ---- reports ----
 ov("reports-activity-select", S("reports-activity"), [("tap", "act-date")], "act-date-menu", "select")

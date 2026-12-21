@@ -96,7 +96,7 @@ pub fn on_lock_key(app: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> boo
 }
 
 /// Lock Kassiber (`lockApp`): `daemon.lock` closes the database handle, every cached read and
-/// screen goes, and the lock screen covers the shell. The user menu, ⌘L, the search palette,
+/// screen goes, and the lock screen covers the shell. The title bar, ⌘L, the search palette,
 /// the idle timer and "lock when the window closes" all land here.
 pub fn lock(app: &mut App) {
     if app.locked {
@@ -137,7 +137,7 @@ fn ink2(tk: &Tk) -> Color {
 /// book). One reserved line carries the refusal or the Caps Lock note, then the Touch ID notes.
 /// The ways out sit in the card's tray, the version at the panel's foot; the alpha chip is in
 /// the title bar.
-pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     /// The card's width (a sign-in card's), and its form's: the controls are full width in it.
     const CARD_W: f32 = 400.0;
     const FORM_W: f32 = 320.0;
@@ -323,7 +323,6 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 
     // `m-auto`: a little above the middle of the panel (the optical centre, clear of the
     // horizon), scrolling to the card in a short window; the version at the foot.
-    let panel_h = (app.shell.window_h - 40.0 - tk.r(0.375) - 2.0).max(tk.r(30.0));
     let mut page = col()
         .key("sh-lock-screen")
         .w_full()
@@ -529,7 +528,7 @@ fn book_name(app: &App) -> Option<String> {
 /// not be opened. `LockedFrame` with the wordmark, "Opening local books", the error, and "Back to
 /// setup" (`resetLocalUiSession`). Opening itself runs before the first frame here, so the web's
 /// indeterminate "opening" bar has no frame to show in.
-pub fn import_root_screen(app: &App, tk: &Tk) -> El {
+pub fn import_root_screen(app: &App, tk: &Tk, panel_h: f32) -> El {
     const MARK_CELL: f32 = 4.0;
     const MARK_WIDTH: f32 = 80.0 * MARK_CELL;
     let error = app.onboarding.import_root_error.clone().unwrap_or_default();
@@ -600,7 +599,6 @@ pub fn import_root_screen(app: &App, tk: &Tk) -> El {
     )
     .autofocus()
     .on_press(crate::onboarding::reset_local_session);
-    let panel_h = (app.shell.window_h - 40.0 - tk.r(0.375) - 2.0).max(tk.r(30.0));
     col()
         .key("sh-import-root-screen")
         .w_full()

@@ -2,7 +2,7 @@
 //! (`StartChoicePanel`), the setup wizard (`index.tsx` + `steps/*`, `ConnectionsFields`,
 //! `AiFields`) and the opened-folder panel (`ImportProjectPanel`).
 
-use rune::{Color, Cx, El, TextStyle, col, el, row, text};
+use rune::{Color, Cx, El, col, el, row, text};
 use rune_kit::TextInput;
 use rune_kit::{Placement, ScrollBar, ScrollBarStyle};
 use serde_json::Value;
@@ -22,7 +22,6 @@ use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
 
 const SM: f32 = 640.0;
-const MD: f32 = 768.0;
 const LG: f32 = 1024.0;
 
 fn win(app: &App) -> (f32, f32) {
@@ -42,8 +41,7 @@ fn win(app: &App) -> (f32, f32) {
     (w, h)
 }
 
-/// `WindowFrame` for a screen that draws no shell: the title bar row (window chrome on macOS,
-/// the alpha notice at its right end) and the page on the inset panel.
+/// Welcome and setup share the window-wide light behind the drag region.
 pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
     cx.web_focus();
     crate::shell::wordmark::observe(app, cx);
@@ -52,54 +50,31 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
         // Secondary text stays readable over the dawn light behind these screens.
         tk.muted_fg = rune::color::hex("#b4b4b8").expect("hex");
     }
-    let (w, h) = win(app);
-    let mut bar = row()
-        .key("titlebar")
-        .w_full()
-        .h(40.0)
-        .center_y()
-        .justify_end()
-        // The alpha chip ends where the Windows caption buttons start (`Cx::chrome_insets`).
-        .pr(tk.r(0.75) + cx.chrome_insets().trailing)
-        .fill(tk.chrome)
-        .window_drag();
-    if app.prefs.alpha_visible {
-        bar = bar.child(crate::shell::titlebar::alpha_chip(app, &tk, layer, false));
-    }
-    let wide = w >= MD;
-    let gutter = if wide { tk.r(0.375) } else { 0.0 };
-    let panel_h = (h - 40.0 - gutter).max(tk.r(20.0));
-    let page = page(app, &tk, layer, panel_h - 2.0);
-    // The dawn light behind the start page and setup (`crate::art`), inside the border.
-    let (field_w, field_h) = (w - 2.0 * gutter - 2.0, panel_h - 2.0);
-    let light = crate::art::welcome_light(app, &tk, field_w, field_h, [gutter + 1.0, 41.0])
-        .map(|l| crate::art::backdrop(app, field_w, field_h, &l));
-    let panel = col()
-        .key("onb-panel")
-        .w_full()
-        .h_full()
-        .fill(tk.background)
-        .radius(if wide { tk.r(1.0) } else { 0.0 })
-        .border(
-            if wide { 1.0 } else { 0.0 },
-            tk.border.alpha(tk.border.a * 0.7),
-        )
-        .border_layout()
-        .clip_rounded(if wide { tk.r(1.0) } else { 0.0 })
-        .children(light)
-        .child(page);
-    let body = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(gutter)
-        .pb(gutter)
-        .child(panel);
+    let (w, h) = cx.window_size();
+    let bar = crate::shell::titlebar::entry(app, &tk, cx.chrome_insets(), layer);
+    let panel_h = (h - crate::shell::titlebar::ENTRY_INSET).max(0.);
+    let body = page(app, &tk, layer, panel_h);
+    let light =
+        crate::art::welcome_light(app, &tk, w, h).map(|l| crate::art::backdrop(app, w, h, &l));
+    let rail = app.onboarding.flow == Flow::Setup
+        && app.onboarding.import_selection.is_none()
+        && rail_shown(app);
     let mut root = col()
         .key("sh-root")
         .w_full()
         .h_full()
-        .fill(tk.chrome)
+        .fill(tk.background)
+        .children(light)
+        .children(rail.then(|| {
+            crate::art::veil(
+                &tk,
+                el().absolute(0., 0.)
+                    .w(RAIL_W)
+                    .h_full()
+                    .border_sides([0., 1., 0., 0.], tk.border.alpha(tk.border.a * 0.7))
+                    .a11y_hidden(),
+            )
+        }))
         .on_layout(|s: &mut App, r: [f32; 4]| {
             s.shell.window_w = r[2];
             s.shell.window_h = r[3];
@@ -160,142 +135,91 @@ fn page(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
 // ---- Start (`StartChoicePanel`) -----------------------------------------------------------------
 
 fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
-    let i = ink(tk);
     let ui = &app.onboarding;
     let (w, _) = win(app);
-    let lg = w >= LG;
-    let px = if w >= SM { tk.r(2.5) } else { tk.r(1.5) };
-    let gap = if lg { tk.r(3.0) } else { tk.r(2.0) };
-    let panel_w = w - 2.0 * if w >= MD { tk.r(0.375) } else { 0.0 } - 2.0;
-    let inner_w = panel_w.min(tk.r(72.0)) - 2.0 * px;
-
-    let mut actions = col().w_full().gap(tk.r(1.0));
-    if ui.regtest.is_some() && !ui.loading_regtest {
-        actions = actions.child(regtest_tile(app, tk));
-    }
+    let available = (w - tk.r(3.0)).max(1.0);
+    let columns = crate::shell::wordmark::COLUMNS;
+    let large = w >= 1600.0 && panel_h >= 900.0;
+    let cell = ((available - 1.0) / columns as f32).clamp(1.0, if large { 4.0 } else { 3.0 });
+    let blocked = ui.importing || app.demo.busy();
     let create = button_trailing(
         tk,
         "onb-create",
         Variant::Default,
         Size::Lg,
-        Some(&I::BOOK_PLUS),
+        None,
         &t("onboarding:start.createNew.title"),
         &I::ARROW_RIGHT,
-        true,
+        !blocked,
     )
+    .w_full()
     .on_press(super::begin_setup);
-    let open_label = t(if ui.importing {
-        "onboarding:start.openExisting.titleOpening"
-    } else {
-        "onboarding:start.openExisting.title"
-    });
-    let mut open = button(
+    let open = button(
         tk,
         "onb-open",
         Variant::Outline,
         Size::Lg,
         Some(&I::FOLDER_OPEN),
-        &open_label,
-        !ui.importing,
+        &t(if ui.importing {
+            "onboarding:start.openExisting.titleOpening"
+        } else {
+            "onboarding:start.openExisting.title"
+        }),
+        !blocked,
     )
+    .w_full()
     .help(t("onboarding:start.openExisting.tooltipAvailable"));
-    if !ui.importing {
-        open = open.on_press(|a: &mut App, tx: &mut rune::Tx| super::begin_import(a, tx));
-    }
-    // The bundled demo book (`crate::demo`) sits beside them, so anyone can look around before
-    // setting up books of their own (the lock screen offers it too).
-    let buttons = row()
-        .w_full()
-        .flex_wrap()
-        .gaps(tk.r(0.75), tk.r(0.75))
-        .center_y()
+    let open = if blocked {
+        open
+    } else {
+        open.on_press(super::begin_import)
+    };
+    let actions = col()
+        .w(available.min(tk.r(if large { 18.0 } else { 16.0 })))
+        .items_center()
+        .gap(tk.r(0.5))
         .child(create)
         .child(open)
-        .child(crate::demo::chooser(app, tk, layer, ui.importing, false));
-    actions = actions.child(buttons);
-    // `text-balance`: two lines of even length where the column holds it in two.
-    let words = t("onboarding:start.headline");
-    let shown = if lg { balance(&words) } else { words.clone() };
-    let headline = text(shown)
-        .label(words)
-        .font(
-            TextStyle::new(tk.r(3.0), 600.0)
-                .lh(tk.r(3.15))
-                .tracking(-tk.r(3.0) * 0.025),
-        )
-        .color(i.ink)
-        .role("heading")
-        .level(1)
-        .wrap();
-    let left = col()
-        .w(inner_w)
-        .gap(tk.r(2.25))
+        .child(crate::demo::chooser(app, tk, layer, ui.importing, false).w_full());
+
+    let mut hero = col()
+        .items_center()
+        .gap(tk.r(2.5))
         .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.hero = Some(r))
         .child(crate::shell::wordmark::animated(
             app,
             crate::shell::wordmark::Site::Start,
-            2.0,
+            cell,
             tk.fg,
             false,
         ))
-        .child(headline)
         .child(actions);
-
-    let mut highlights = row().gap(tk.r(1.5)).role("list");
-    for (glyph, key) in [
-        (&I::DATABASE, "localDatabase"),
-        (&I::LOCK_KEYHOLE, "encrypted"),
-        (&I::EYE, "watchOnly"),
-    ] {
-        let s = t(&format!("onboarding:start.highlights.{key}.title"));
-        highlights = highlights.child(
-            row()
-                .gap(tk.r(0.5))
-                .center_y()
-                .role("listitem")
-                .label(s.clone())
-                .child(ic(glyph, tk.r(0.875), i.ink3))
-                .child(text(s).font(tk.tsm(400.0)).color(i.ink2)),
-        );
+    if ui.regtest.is_some() && !ui.loading_regtest {
+        hero = hero.child(regtest_tile(app, tk).w(available.min(tk.r(24.0))));
     }
-    let footer = row()
-        .w(inner_w)
-        .flex_wrap()
-        .gaps(tk.r(1.0), tk.r(1.0))
-        .center_y()
-        .justify_between()
-        .pt(tk.r(1.5))
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-        .border_layout()
-        .child(highlights)
-        .child(language_select(app, tk, layer));
 
-    let grid = col().gap(gap).child(left).child(footer);
-    // The page sits above the dawn light's limb, as the website's hero does.
+    // Keep the choices above the horizon, with the language control at the window edge.
     col()
         .key("onb-start")
         .w_full()
         .min_h(panel_h)
-        .items_center()
-        .justify_center()
-        .px(px)
-        .pt(tk.r(2.5))
-        .pb(tk.r(2.5).max(panel_h * 0.16))
-        .child(grid)
-}
-
-/// Splits a short heading into two lines at the word break that evens their lengths.
-fn balance(s: &str) -> String {
-    let words: Vec<&str> = s.split(' ').collect();
-    let total = s.chars().count() as i64;
-    let best = (1..words.len()).min_by_key(|&k| {
-        let left = words[..k].join(" ").chars().count() as i64;
-        (2 * left - total).abs()
-    });
-    match best {
-        Some(k) => format!("{}\n{}", words[..k].join(" "), words[k..].join(" ")),
-        None => s.to_owned(),
-    }
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .center()
+                .pt(tk.r(1.5))
+                .pb((panel_h * 0.13).max(tk.r(1.5)))
+                .child(hero),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .pr(tk.r(1.25))
+                .pb(tk.r(1.25))
+                .child(language_select(app, tk, layer)),
+        )
 }
 
 /// The developer regtest book: a choice card (stays special, docs/buttons.md), neutral like the
@@ -571,21 +495,16 @@ fn setup(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
                     .font(tk.tsm(400.0))
                     .color(i.ink3),
             );
-        let side = crate::art::veil(
-            tk,
-            col()
-                .key("onb-rail")
-                .w(RAIL_W)
-                .h(panel_h)
-                .px(tk.r(1.0))
-                .pt(top)
-                .pb(tk.r(1.5))
-                .gap(tk.r(2.0))
-                .border_sides([0.0, 1.0, 0.0, 0.0], hairline)
-                .border_layout(),
-        )
-        .child(mark)
-        .child(f::rail(tk, &labels, &summaries, ui));
+        let side = col()
+            .key("onb-rail")
+            .w(RAIL_W)
+            .h(panel_h)
+            .px(tk.r(1.0))
+            .pt(top)
+            .pb(tk.r(1.5))
+            .gap(tk.r(2.0))
+            .child(mark)
+            .child(f::rail(tk, &labels, &summaries, ui));
         return row()
             .key("onb-setup")
             .w_full()

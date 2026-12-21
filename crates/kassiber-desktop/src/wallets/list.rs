@@ -918,7 +918,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 /// The sync line on the header's left (an owner request; the web's header holds only `Add wallet`):
 /// "Syncing…" while a refresh runs, else the newest successful sync across the sources, with the
 /// exact time on hover, and the failed-source count when any failed.
-pub fn sync_line(app: &App, tk: &Tk) -> El {
+pub fn sync_line(app: &App, tk: &Tk) -> Option<El> {
     let mut r = row()
         .key("wallets-sync-line")
         .gap(tk.r(0.5))
@@ -926,10 +926,12 @@ pub fn sync_line(app: &App, tk: &Tk) -> El {
         .min_w(0.0)
         .role("status");
     if app.busy.syncing {
-        return r.child(
-            text(t("chrome:shell.freshness.syncing"))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg),
+        return Some(
+            r.child(
+                text(t("chrome:shell.freshness.syncing"))
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg),
+            ),
         );
     }
     let sources = app
@@ -943,6 +945,9 @@ pub fn sync_line(app: &App, tk: &Tk) -> El {
         .max()
         .map(str::to_owned);
     let failed = sources.iter().filter(|x| x["status"] == "failed").count();
+    if latest.is_none() && failed == 0 {
+        return None;
+    }
     if let Some(at) = latest {
         let when = crate::overview::l10n::relative(&at, crate::format::now_secs())
             .unwrap_or_else(|| crate::format::short_date(Some(&at)));
@@ -964,7 +969,7 @@ pub fn sync_line(app: &App, tk: &Tk) -> El {
                 .color(tk.alert.solid),
         );
     }
-    r
+    Some(r)
 }
 
 /// `WalletsDashboardHeader`: the sync line, then a right-aligned `Add wallet` (`size="sm" h-8 gap-2 min-w-[112px]`).
@@ -975,7 +980,7 @@ fn header(app: &App, tk: &Tk) -> El {
         .justify_between()
         .center_y()
         .gap(tk.r(1.0))
-        .child(sync_line(app, tk))
+        .child(sync_line(app, tk).unwrap_or_else(rune::el))
         .child(
             crate::ui::button::button(
                 tk,
