@@ -144,7 +144,12 @@ impl Observation {
             return None;
         }
         let at = field(row, "occurred_at");
-        let (rail, _, network) = if matches!(asset, "BTC" | "LBTC") {
+        let (rail, _, network) = if asset == "L-BTC" {
+            // Scope uses the canonical Liquid ticker. Keep the observed spelling on the leg.
+            let mut scoped = row.clone();
+            scoped["asset"] = json!("LBTC");
+            review::protocol_scope(&scoped)
+        } else if kassiber_store::assets::is_bitcoin(asset) {
             review::protocol_scope(row)
         } else {
             ("external".to_owned(), None, Some(String::new()))
@@ -265,7 +270,7 @@ fn read(
                 lower(trim(coalesce(nullif(t.kind_override,''),t.kind,''))) AS kind,
                 CASE WHEN length(cast(t.raw_json AS BLOB))<=262144 THEN
                     CASE WHEN t.pricing_source_kind='exchange_execution' THEN t.raw_json
-                        WHEN upper(t.asset) IN ('BTC','LBTC') AND json_valid(t.raw_json) THEN
+                        WHEN upper(t.asset) IN ('BTC','LBTC','L-BTC') AND json_valid(t.raw_json) THEN
                         json_object('chain',json_extract(t.raw_json,'$.chain'),'network',json_extract(t.raw_json,'$.network'))
                     END END AS raw_json,
                 m.component_id

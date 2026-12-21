@@ -536,8 +536,10 @@ the unsigned fiat payment. For conversions it is incoming market value
 minus outgoing market value. Both fields use the displayed currency.
 The differences may reflect timing or spread. Only independently supported
 fees appear in `fees`. On complete same-unit links, `difference_msat` is the
-remaining signed shortfall after known charges. Partial and shared links
-omit the full transfer fee and residual.
+remaining signed shortfall after known charges. A reviewed Liquid transfer
+between `LBTC` and `L-BTC` keeps the full debit and lists observed and
+owner-attested fees separately. Partial and shared links omit the full
+transfer fee and residual.
 
 Annual summaries cover purchases and sales across all pages. Each group
 distinguishes the year, provider, side, asset and currency. The average of

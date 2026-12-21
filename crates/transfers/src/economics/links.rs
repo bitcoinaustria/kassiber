@@ -1,4 +1,5 @@
 use super::*;
+use kassiber_setup::accounts::normalize_asset;
 use prices::{premium, ratio, rounded, worth};
 
 // Authored links remain useful before processing. Current journal edges add
@@ -82,8 +83,7 @@ pub(super) fn event(
     if sent <= 0 || sent > a.principal || !symbol(asset) {
         return Ok(None);
     }
-    let same = a.asset == asset
-        || (matches!(a.asset.as_str(), "BTC" | "LBTC") && matches!(asset, "BTC" | "LBTC"));
+    let same = kassiber_store::assets::units_comparable(&a.asset, asset);
     let gap = same.then(|| a.movement - received);
     let principal_gap = same.then(|| a.principal - received);
     let term = row["swap_fee_msat"].as_i64();
@@ -116,7 +116,7 @@ pub(super) fn event(
     let kind = if payout {
         "payout"
     } else if !same
-        || a.asset != asset
+        || (a.asset != asset && normalize_asset(&a.asset) != normalize_asset(asset))
         || field(row, "review_kind").contains("swap")
         || b.is_some_and(|b| b.rail != a.rail)
     {

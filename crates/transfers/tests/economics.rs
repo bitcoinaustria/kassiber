@@ -271,6 +271,46 @@ fn layer_difference_and_fee_are_separate_and_group_filter_precedes_paging() {
     }
 }
 #[test]
+fn reviewed_liquid_aliases_keep_the_full_debit_and_attested_fee() {
+    for (out, incoming) in [("LBTC", "L-BTC"), ("L-BTC", "LBTC")] {
+        let (_d, b) = book();
+        let c = b.connection();
+        c.execute("UPDATE profiles SET tax_country='at' WHERE id='p'", [])
+            .unwrap();
+        c.execute(
+            "UPDATE transactions SET asset=CASE id WHEN 'send' THEN ?1 ELSE ?2 END,
+             raw_json=json_object('chain','liquid') WHERE id IN ('send','recv')",
+            [out, incoming],
+        )
+        .unwrap();
+        let args = json!({"tx_out":"send","tx_in":"recv","policy":"carrying-value",
+            "residual":"network_fee","notes":"Verified Liquid network fee"});
+        execute(c, &SCOPE, "transfers.pair", &from_json(&args).unwrap()).unwrap();
+
+        let result = read(c, json!({}));
+        let event = &result["events"][0];
+        assert_eq!(event["partial"], false, "{event}");
+        assert_eq!(event["kind"], "transfer");
+        assert_eq!(event["out"]["rail"], "liquid");
+        assert_eq!(event["in"]["rail"], "liquid");
+        assert_eq!(event["out"]["asset"], out);
+        assert_eq!(event["in"]["asset"], incoming);
+        assert_eq!(event["out"]["msat"], "1000000000");
+        assert_eq!(event["in"]["msat"], "987000000");
+        assert_eq!(event["principal_msat"], "997000000");
+        let fees = event["fees"].as_array().unwrap();
+        assert_eq!(fees.len(), 2);
+        assert_eq!(fees[0]["kind"], "observed");
+        assert_eq!(fees[0]["msat"], "3000000");
+        assert_eq!(fees[1]["kind"], "attested");
+        assert_eq!(fees[1]["asset"], out);
+        assert_eq!(fees[1]["msat"], "10000000");
+        assert!(event["difference_msat"].is_null());
+        assert!(event["effective_premium_pct"].is_null());
+    }
+}
+
+#[test]
 fn partial_pair_cannot_take_the_fee_or_unmatched_remainder() {
     let (_d, b) = book();
     let c = b.connection();
