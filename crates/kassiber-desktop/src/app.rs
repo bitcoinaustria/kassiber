@@ -368,6 +368,8 @@ pub struct App {
     pub wallets: Box<crate::wallets::Ui>,
     pub review: crate::review::Ui,
     pub reports: Box<crate::reports::Ui>,
+    #[cfg(feature = "tooling")]
+    pub book_preview: Option<crate::reports::books::list::preview::Layout>,
     pub assistant: Box<crate::assistant::Ui>,
     pub custody: Box<crate::custody::Ui>,
     pub provenance: Box<crate::provenance::Ui>,
@@ -685,6 +687,8 @@ impl App {
             wallets: Default::default(),
             review: Default::default(),
             reports: Default::default(),
+            #[cfg(feature = "tooling")]
+            book_preview: crate::reports::books::list::preview::Layout::requested(),
             assistant: Default::default(),
             custody: Default::default(),
             provenance: Default::default(),
@@ -1513,6 +1517,10 @@ impl App {
         self.session += 1;
         self.locked = true;
         self.lock = Default::default();
+        #[cfg(feature = "tooling")]
+        if self.book_preview.is_some() {
+            self.lock.sets = crate::shell::overlays::sets::catalog(self);
+        }
         if let Some(id) = self.onboarding.identity.as_mut() {
             let alias = id.project_alias.take();
             *id = id.launch_book().resume();

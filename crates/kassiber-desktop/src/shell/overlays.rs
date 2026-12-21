@@ -14,8 +14,13 @@ use crate::txdetail::widgets::{field, form_kit};
 use crate::ui::button::{self, Size, Variant};
 use crate::ui::ic;
 
+#[cfg(feature = "tooling")]
+pub(crate) mod sets;
+
 /// The lock screen's state (LockScreen.tsx); reset by every lock and unlock.
 pub struct LockUi {
+    #[cfg(feature = "tooling")]
+    pub sets: sets::Catalog,
     pub passphrase: TextEdit,
     pub revealed: bool,
     pub error: Option<String>,
@@ -41,6 +46,8 @@ impl Default for LockUi {
         let mut passphrase = TextEdit::new("");
         passphrase.focused = true;
         LockUi {
+            #[cfg(feature = "tooling")]
+            sets: Default::default(),
             passphrase,
             revealed: false,
             error: None,
@@ -227,25 +234,26 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
     // Keep private workspace and profile names off the lock screen.
     let name = book_name(app);
     let heading = name.clone().unwrap_or_else(|| t("chrome:lock.title"));
+    let title = text(heading)
+        .font(
+            TextStyle::new(tk.r(1.5), 600.0)
+                .lh(tk.r(2.0))
+                .tracking(-tk.r(1.5) * 0.02),
+        )
+        .color(tk.fg)
+        .role("heading")
+        .level(1)
+        .wrap_anywhere()
+        .max_w(FORM_W)
+        .align(rune::Align::Center);
+    #[cfg(feature = "tooling")]
+    let title = sets::selector(app, tk, layer, title);
     let mut identity = col()
         .key("sh-lock-identity")
         .w_full()
         .items_center()
         .child(word.mb(tk.r(1.25)))
-        .child(
-            text(heading)
-                .font(
-                    TextStyle::new(tk.r(1.5), 600.0)
-                        .lh(tk.r(2.0))
-                        .tracking(-tk.r(1.5) * 0.02),
-                )
-                .color(tk.fg)
-                .role("heading")
-                .level(1)
-                .wrap_anywhere()
-                .max_w(FORM_W)
-                .align(rune::Align::Center),
-        );
+        .child(title);
     let state = if required {
         Some((&I::LOCK_KEYHOLE, t("chrome:lock.encrypted")))
     } else {
@@ -267,13 +275,20 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
     }
 
     // The card's tray: the ways out, in a quieter band attached under the form.
+    let other_label = "chrome:lock.openOtherBooks";
+    #[cfg(feature = "tooling")]
+    let other_label = if l.sets.available() {
+        "chrome:importRoot.backToSetup"
+    } else {
+        other_label
+    };
     let other = button::button(
         tk,
         "sh-lock-other",
         Variant::Link,
         Size::Sm,
         Some(&I::ARROW_LEFT),
-        &t("chrome:lock.openOtherBooks"),
+        &t(other_label),
         !l.submitting,
     )
     .on_press(open_other_books);

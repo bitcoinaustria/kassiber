@@ -1,5 +1,8 @@
 //! Managed database sets and the books in the open set. Workspaces group books inside it.
 
+#[cfg(feature = "tooling")]
+pub(crate) mod preview;
+
 use rune::{El, col, el, row, text};
 use rune_kit::{Placement, TextInput};
 use serde_json::json;
@@ -155,7 +158,7 @@ pub fn skeleton(app: &App, tk: &Tk, metrics: usize, title_w: f32) -> El {
         )
 }
 
-pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub fn view(app: &App, _cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let Some(raw) = app.read("ui.profiles.snapshot") else {
         return skeleton(app, tk, 3, tk.r(7.0));
     };
@@ -211,6 +214,35 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .and_then(|p| p["name"].as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| t("onboarding:books.sets.local"));
+    #[cfg(feature = "tooling")]
+    if let Some(layout) = app.book_preview {
+        let catalog = preview::Catalog {
+            current: &name,
+            managed,
+            others: projects
+                .iter()
+                .filter(|v| !selected(v))
+                .filter_map(|v| {
+                    Some(preview::Set {
+                        id: v["id"].as_str()?,
+                        name: v["name"].as_str()?,
+                        encrypted: v["encrypted"] == true,
+                    })
+                })
+                .collect(),
+        };
+        let page = preview::Page {
+            app,
+            tk,
+            layout,
+            catalog,
+            width: crate::shell::content_width(app, _cx, tk),
+            profiles: &p,
+        };
+        let content = page.render(&visible, actions, layer);
+        dialogs::mount(app, tk, &p, layer);
+        return out.child(content);
+    }
     let compact = app.shell.window_w > 0. && app.shell.window_w < 960.;
     let mut rail = col().gap(tk.r(0.25)).child(
         text(t("onboarding:books.sets.title"))
@@ -391,7 +423,7 @@ fn set_meta(w: &Workspace) -> String {
 }
 
 /// One group inside this database. Keep its overview and management actions available.
-fn workspace_section(
+fn workspace_heading(
     app: &App,
     tk: &Tk,
     active: &str,
@@ -477,7 +509,7 @@ fn workspace_section(
     }
     let id = w.id.clone();
     let group = w.clone();
-    let header = row()
+    row()
         .w_full()
         .center_y()
         .gap(tk.r(0.5))
@@ -525,7 +557,18 @@ fn workspace_section(
             )
             .on_press(move |s: &mut App| dialogs::request_create_profile(s, &group, None)),
         )
-        .child(more);
+        .child(more)
+}
+
+fn workspace_section(
+    app: &App,
+    tk: &Tk,
+    active: &str,
+    w: &Workspace,
+    layer: &mut Vec<El>,
+    grouped: bool,
+) -> El {
+    let header = workspace_heading(app, tk, active, w, layer, grouped);
     let mut card = col()
         .w_full()
         .role("group")

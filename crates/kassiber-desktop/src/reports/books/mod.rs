@@ -107,7 +107,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let path = app.route.path();
     match birds_eye_id(path) {
         Some(id) => birds_eye::view(app, cx, tk, id, layer),
-        None if path == "/books" => list::view(app, tk, layer),
+        None if path == "/books" => list::view(app, cx, tk, layer),
         // `/books/<anything else>`: the router's not-found page.
         None => crate::ui::not_found_page(app, tk),
     }

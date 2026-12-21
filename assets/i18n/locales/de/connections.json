@@ -605,7 +605,12 @@
       "removedBody": "{{label}} und die lokalen Transaktionen wurden entfernt.",
       "couldNotRemove": "Verbindung konnte nicht entfernt werden.",
       "submit": "Quelle löschen",
-      "changed": "Die Quelle oder das Buch hat sich geändert. Prüfe die Auswahl erneut."
+      "changed": "Die Quelle oder das Buch hat sich geändert. Prüfe die Auswahl erneut.",
+      "removeTitle": "„{{label}}“ löschen?",
+      "removeBody": "Die Quelle und ihre importierten Transaktionen werden dauerhaft aus diesem Buch gelöscht.",
+      "removeEffect": "Entfernt auch alle über diese Quelle importierten Transaktionen. Das lässt sich nicht rückgängig machen.",
+      "source": "Quelle",
+      "removeQuestion": "Quelle aus dem Buch löschen?"
     },
     "auth": {
       "enterPassphrase": "Gib die Datenbank-Passphrase ein."

@@ -366,6 +366,14 @@
       "hint": "Each set has its own database. Choose a passphrase when you create it.",
       "fixed": "To create a set, launch Kassiber outside a demo or a fixed data folder.",
       "group": "New group"
+    },
+    "preview": {
+      "folder": "A · Folders",
+      "shelf": "B · Shelf",
+      "table": "C · Table",
+      "others": "Other book sets",
+      "choose": "Switch book set",
+      "switch": "Preview"
     }
   },
   "frame": {

@@ -1047,18 +1047,119 @@ fn close_delete(a: &mut App) {
     a.wallets.detail.delete = None;
 }
 
+/// Try three presentations of the same confirmation, with a single submit path.
+#[cfg(feature = "tooling")]
+fn delete_preview(
+    app: &App,
+    tk: &Tk,
+    d: &super::DeleteForm,
+    layout: crate::reports::books::list::preview::Layout,
+) -> El {
+    use crate::reports::books::list::preview::Layout;
+    let msg = |key: &str| {
+        text(t(key))
+            .font(tk.tsm(400.))
+            .color(tk.muted_fg)
+            .wrap_anywhere()
+            .w_full()
+    };
+    let title = |label: String| {
+        text(label)
+            .font(tk.tlg(600.))
+            .color(tk.fg)
+            .wrap_anywhere()
+            .w_full()
+            .role("heading")
+    };
+    let content = col().w_full().gap(tk.r(0.75));
+    match layout {
+        Layout::Folders => content
+            .pr(tk.r(1.5))
+            .child(title(tr(
+                "connections:detail.delete.removeTitle",
+                &[("label", &d.label)],
+            )))
+            .child(msg("connections:detail.delete.removeBody")),
+        Layout::Shelf => content
+            .child(title(t("connections:detail.delete.title")))
+            .child(
+                row()
+                    .w_full()
+                    .padding(tk.r(0.875))
+                    .gap(tk.r(0.75))
+                    .center_y()
+                    .radius(tk.r(0.625))
+                    .fill(tk.muted.alpha(0.55))
+                    .child(ic(&I::WALLET, tk.r(1.25), tk.chart_btc))
+                    .child(
+                        text(d.label.clone())
+                            .font(tk.tbase(500.))
+                            .color(tk.fg)
+                            .grow(1.)
+                            .min_w(0.)
+                            .wrap_anywhere(),
+                    ),
+            )
+            .child(msg("connections:detail.delete.removeEffect")),
+        Layout::Table => {
+            let field = |key: &str, value: String| {
+                row()
+                    .w_full()
+                    .gap(tk.r(0.75))
+                    .py(tk.r(0.5))
+                    .border_sides([0., 0., 1., 0.], tk.border)
+                    .child(
+                        text(t(key))
+                            .font(tk.tsm(400.))
+                            .color(tk.muted_fg)
+                            .w(tk.r(5.)),
+                    )
+                    .child(
+                        text(value)
+                            .font(tk.tsm(500.))
+                            .color(tk.fg)
+                            .grow(1.)
+                            .min_w(0.)
+                            .wrap_anywhere(),
+                    )
+            };
+            let mut fields = col()
+                .w_full()
+                .child(field("connections:detail.delete.source", d.label.clone()));
+            if app.expected_scope() == d.scope
+                && let Some(name) = crate::settings::dialogs::book_label(app)
+            {
+                fields = fields.child(field("onboarding:books.table.book", name));
+            }
+            content
+                .child(title(t("connections:detail.delete.removeQuestion")))
+                .child(fields)
+                .child(msg("connections:detail.delete.removeEffect"))
+        }
+    }
+}
+
 fn delete(app: &App, tk: &Tk, layer: &mut Vec<El>, _c: &Conn) {
     let Some(d) = app.wallets.detail.delete.as_ref() else {
         return;
     };
-    let mut items = vec![ui::dialog_header(
-        tk,
-        &t("connections:detail.delete.title"),
-        &tr(
-            "connections:detail.delete.description",
-            &[("label", &d.label)],
-        ),
-    )];
+    let header = || {
+        ui::dialog_header(
+            tk,
+            &t("connections:detail.delete.title"),
+            &tr(
+                "connections:detail.delete.description",
+                &[("label", &d.label)],
+            ),
+        )
+    };
+    #[cfg(feature = "tooling")]
+    let header = app
+        .book_preview
+        .map_or_else(header, |layout| delete_preview(app, tk, d, layout));
+    #[cfg(not(feature = "tooling"))]
+    let header = header();
+    let mut items = vec![header];
     if let Some(e) = &d.error {
         items.push(crate::ui::error_line(tk, e));
     }

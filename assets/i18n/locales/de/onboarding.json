@@ -366,6 +366,14 @@
       "hint": "Jedes Set hat eine eigene Datenbank. Die Passphrase wählst du beim Erstellen.",
       "fixed": "Für ein neues Set starte Kassiber ohne festen Datenordner oder Demo.",
       "group": "Neue Gruppe"
+    },
+    "preview": {
+      "folder": "A · Ordner",
+      "shelf": "B · Regal",
+      "table": "C · Tabelle",
+      "others": "Weitere Buchsets",
+      "choose": "Buchset wechseln",
+      "switch": "Vorschau"
     }
   },
   "frame": {
