@@ -18,6 +18,8 @@ mod exchange;
 pub use exchange::WALLET_KIND_MISMATCH;
 mod fee_convention;
 mod fee_reading;
+#[path = "inbox.rs"]
+pub mod inbox;
 pub use fee_reading::{
     quarantines as fee_reading_quarantines, HOLD_REASON as FEE_READING_HOLD_REASON,
 };
@@ -2118,7 +2120,7 @@ pub fn execute_ledger_table(
     table: &ledger::Table,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
-    run(conn, request, column_map, table, None, identity)
+    run(conn, request, column_map, table, None, None, identity)
 }
 
 /// `import_wasabi_bundle_payload_into_wallet`: the desktop's inline Wasabi
@@ -2135,6 +2137,7 @@ pub fn execute_wasabi_payload(
         None,
         &ledger::Table::default(),
         Some(payload),
+        None,
         identity,
     )?;
     kassiber_envelope::set(&mut result, "source", s("inline:wasabi_bundle"));
@@ -2286,6 +2289,7 @@ fn run(
     column_map: Option<&ledger::ColumnMap>,
     table: &ledger::Table,
     inline: Option<Py>,
+    reviewed: Option<&inbox::SelectedFile>,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
     let mut ids = Ids { identity, at: 0 };
@@ -2339,10 +2343,17 @@ fn run(
         }
     }
     let from_file = inline.is_none();
-    // The file as it was before its rows were read: the run records this
-    // snapshot only if the file is unchanged once the rows are in (Codex
-    // 4660357770), so a run never pairs one file's rows with another's hash.
-    let parsed_file = from_file.then(|| file_snapshot(&request.file));
+    // Ordinary readers open a path, so check it before and after parsing.
+    // Smart Import already captured the confirmed bytes during its fresh scan.
+    let before;
+    let parsed_file = if let Some(file) = reviewed {
+        Some(ParsedFile::Screened(file))
+    } else if from_file {
+        before = file_snapshot(&request.file);
+        Some(ParsedFile::Path(&before))
+    } else {
+        None
+    };
     let bundle = match inline {
         Some(payload) => Some(wasabi::load_payload(payload)?),
         None if request.format == Format::Wasabi => Some(wasabi::load(&request.file)?),
@@ -2394,9 +2405,14 @@ fn run(
             scope,
             wallet: &wallet.label,
         };
-        let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
-        voided = ids;
-        (rows, tally)
+        if let Some(reviewed) = reviewed {
+            reviewed.check_scope(target.scope)?;
+            reviewed.load(target)?
+        } else {
+            let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
+            voided = ids;
+            (rows, tally)
+        }
     } else {
         (request.format.load(&request.file)?, None)
     };
@@ -2543,7 +2559,7 @@ fn run(
             &mut ids,
             ledger::table::stored_plan(column_map, table).as_deref(),
             None,
-            parsed_file.as_ref(),
+            parsed_file,
             &mut selected,
         )
         .and_then(|mut result| {
@@ -3483,10 +3499,16 @@ fn apply(
         ids,
         column_map_json,
         None,
-        parsed,
+        parsed.map(ParsedFile::Path),
         &mut vec![],
     )
 }
+
+enum ParsedFile<'a> {
+    Path(&'a FileSnapshot),
+    Screened(&'a inbox::SelectedFile),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_records(
     conn: &Connection,
@@ -3505,7 +3527,7 @@ fn apply_records(
     // (`ledger::table::stored_plan`).
     column_map_json: Option<&str>,
     api_source: Option<&str>,
-    parsed: Option<&FileSnapshot>,
+    parsed: Option<ParsedFile<'_>>,
     // Out: the transaction each record is now (`Inserted::selected`).
     selected: &mut Vec<Option<String>>,
 ) -> Result<Py, AppError> {
@@ -3712,7 +3734,10 @@ fn apply_records(
     let batch = if !matches!(request.format, Format::Wasabi | Format::Document) {
         let batch = ids.next(conn)?;
         let snapshot = match parsed {
-            Some(before) => parsed_snapshot(&request.file, before)?,
+            Some(ParsedFile::Path(before)) => parsed_snapshot(&request.file, before)?,
+            // Hash the same bytes as the provider reader. Reopening the path
+            // here could leave the selected tree if a parent has changed.
+            Some(ParsedFile::Screened(file)) => file.snapshot(),
             None => FileSnapshot::default(),
         };
         let run = RunCoverage::of(records, snapshot);

@@ -642,6 +642,10 @@ pub trait Book: Send {
     fn wallets(&mut self, _operation: kassiber_wallets::Operation) -> Result<Value, AppError> {
         Err(not_implemented("wallets", "wallet lifecycle"))
     }
+    /// Preview or explicitly confirm a group of locally selected exports.
+    fn inbox_batch(&mut self, _args: &Value, _apply: bool) -> Result<Value, AppError> {
+        Err(not_implemented("wallets", "Smart Import"))
+    }
     /// `ui.wallets.import_file` / `ui.wallets.import_samourai`: the import,
     /// then the local journal step for the book captured before it.
     fn desktop_import(

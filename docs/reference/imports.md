@@ -10,6 +10,11 @@ written.
 
 ## Supported import paths
 
+For several local exports or a folder, start with
+[Smart Import](smart-import.md). It checks formats and overlap offline,
+previews the destination of each eligible export in the active book and
+requires explicit confirmation before saving the selected files together.
+
 - generic JSON / CSV transaction files
 - generic ledger: a fill-in Excel (`.xlsx`) or CSV/TSV template for manual entry
 - local-AI photo/PDF OCR drafts (`wallets preview-document` / `wallets import-document`)

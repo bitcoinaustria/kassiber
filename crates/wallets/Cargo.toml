@@ -130,13 +130,18 @@ elements-miniscript = "0.5"
 bdk_wallet = { version = "=3.2.1", default-features = false, features = ["std"] }
 bdk_chain = { version = "=0.23.4", default-features = false, features = ["std"] }
 bdk_core = { version = "=0.6.4", default-features = false, features = ["std"] }
+# Inspect duplicate JSON fields and confine public text and QR decoding to a disposable process.
+serde = "1"
+kassiber-ipc = { path = "../ipc" }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+quircs = "=0.10.3"
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.11"
 # Coinbase App requires ES256 (P-256, not Bitcoin's secp256k1) and unpadded
 # base64url. Both implementations are already locked in the workspace.
 p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa", "pkcs8"] }
 base64 = "0.22"
-# Clear decoded credentials and signing buffers on every return path.
+# Clear the Smart Import intake, decoded credentials and signing buffers on every return path.
 zeroize = "1"
 # Single-use Bitstamp and Coinbase request nonces; the standard library has no portable
 # cryptographic random-byte API.
@@ -158,6 +163,8 @@ lwk_common = { version = "=0.20.0", default-features = false }
 [dev-dependencies]
 # Encode synthetic Coinbase keys for the local wire tests.
 p256 = { version = "=0.13.2", default-features = false, features = ["alloc"] }
+# Exercise real PNG and JPEG input with the same encoder as desktop export.
+qr_code = { version = "=2.0.0", default-features = false }
 kassiber-test-support = { path = "../test-support", features = ["xlsx"] }
 kassiber-net = { path = "../net", features = ["test-support"] }
 

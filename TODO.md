@@ -2828,8 +2828,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   export attached in chat imports through its own importer, not a column map.
 - [ ] Identify any remaining rates/manual-adjustment workflow gap against the
   existing surfaces before defining an implementation.
-- [ ] Add CLI parity for the desktop's bare-xpub script-type probe, reusing
-  `detect_active_script_types`. Keep pinned script types available, backend
+- [ ] Consider explicit CLI bare-xpub script-type detection, reusing
+  `detect_active_script_types`. Desktop Bitcoin import now asks for an
+  address type locally. Keep pinned script types available, backend
   scope explicit, and fallback behavior documented when no history is found.
 - [ ] Build the dedicated commercial reconciliation queue/workbench on the
   existing BTCPay provenance/document APIs; transaction detail already shows

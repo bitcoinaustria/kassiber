@@ -641,18 +641,23 @@ or network access:
 - CLI `wallets create` and `wallets update` via
   `core.wallets.parse_wallet_config`, including `--descriptor-file`,
   `--change-descriptor-file`, stdin/fd material and config JSON/files.
-- Desktop/daemon `ui.wallets.create`, `ui.wallets.update`,
-  `ui.wallets.preview_descriptor` and `ui.wallets.detect_script_types` via
-  `_wallet_config_from_ui_args`, `_apply_wallet_material_config`,
-  `_preview_descriptor_payload` and `_detect_script_types_payload`.
-- JSON/Core/Sparrow-style descriptor exports and free-form descriptor files via
-  `wallet_setup.normalize_wallet_material`.
-- BSMS descriptor records via `parse_bsms_descriptor_record`.
+- Desktop/daemon `ui.wallets.create`, `ui.wallets.update` and
+  `ui.wallets.preview_descriptor` share validation with the local
+  `ui.wallets.read_public_export` review. The latter runs a bounded reader
+  before returning a canonical policy and derived addresses to the desktop.
+- Core/Sparrow descriptor exports, supported coordinator policies and
+  plaintext BSMS descriptor records use `kassiber_wallets::material`.
+  BSMS requires a matching first address and respects path restrictions.
+  BSMS and the isolated public reader are Bitcoin-only. Generic descriptor
+  preview and save also support Liquid. JSON chain and network declarations
+  must match the selected wallet, including when a network name such as
+  `main` is shared. Only Bitcoin accepts `bitcoin_network`. A Liquid
+  descriptor can contain a private view key in its blinding slot.
 - Bare xpub/tpub plus explicit script types and SLIP-132 ypub/zpub/upub/vpub
-  compatibility input.
-  When the user requests script-type detection for a bare xpub, Esplora probes
-  one script type at a time. A failed probe stops detection and returns the
-  manual fallback with its reason.
+  compatibility input. Desktop Bitcoin import requires an address type for a
+  bare key. It never triggers `ui.wallets.detect_script_types`. Where detection
+  is explicitly requested, Esplora probes one script type at a time. A failed
+  probe stops detection and returns the manual fallback with its reason.
 - Samourai/Whirlpool public source sets via
   `core.samourai.import_samourai_wallet_group`, explicit descriptor sources,
   and account-xpub rendering.
@@ -664,6 +669,32 @@ or network access:
 
 Spending-private Bitcoin or Liquid descriptor material is rejected. Liquid
 private blinding/view keys are allowed but classified as sensitive.
+
+### Repair an older raw BSMS record
+
+Older CLI configuration files and direct descriptor writes could store a
+coordinator record verbatim. The loader used its policy without checking the
+first address. Wallets already stored as expanded descriptors with
+`descriptor_source` set to `bsms` have no coordinator address to recheck and
+need no conversion.
+
+If `wallets get` shows an invalid descriptor after the upgrade, verify the
+original policy and first address independently with the coordinator. Keep
+the existing wallet ID. Prepare a private local JSON file with `descriptor`
+set to the corrected four-line BSMS record, using JSON newline escapes.
+For an older record with a separate change override, preserve that effective
+branch. You can instead supply the exact expanded `descriptor` and
+`change_descriptor` with `synthesize_change` set to `false`. For a receive-only
+policy use `null` for `change_descriptor`. Keep the file out of logs and
+shared folders.
+
+Run `kassiber wallets update --wallet <id> --config-file <private-file>`.
+The update validates the replacement normally and compares it with the
+stored policy under the write lock. Chain, network, gap limit, branch
+numbers, selectors and canonical descriptors must match. A failed comparison
+leaves the record untouched. The previous record remains in local policy
+history. As with other configuration changes, check the wallet again and
+explicitly resync when ready to refresh its observation state.
 
 ## Watch-only enforcement
 

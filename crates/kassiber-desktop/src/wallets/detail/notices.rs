@@ -52,6 +52,7 @@ pub struct Notices {
     /// No backend: the Status card offers Add backend instead of Sync now.
     pub backend_missing: bool,
     pub sync_rows: Vec<El>,
+    pub pending: Option<String>,
     pub attention_rows: Vec<El>,
     pub cards: Vec<El>,
 }
@@ -62,6 +63,7 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
     let mut out = Notices {
         backend_missing: super::backend_required(app, c),
         sync_rows: vec![],
+        pending: None,
         attention_rows: vec![],
         cards: vec![],
     };
@@ -225,7 +227,13 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
             .role("status"),
         );
     }
-    if pending > 0.0 {
+    if pending > 0. && super::overview::active(c) {
+        out.pending = Some(tc(
+            "connections:detail.attention.pending",
+            pending as usize,
+            &[],
+        ));
+    } else if pending > 0.0 {
         out.attention_rows.push(ui::status_row(
             tk,
             "wd-status-pending",

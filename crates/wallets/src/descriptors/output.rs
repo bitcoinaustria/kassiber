@@ -17,7 +17,7 @@ fn public(branch: &Branch) -> Option<&Public> {
     Some(descriptor)
 }
 
-fn encode(config: &Json) -> Option<String> {
+pub(crate) fn encode(config: &Json) -> Option<String> {
     if super::normalize_chain(&super::field(config, "chain")).ok()? != "bitcoin"
         || !config["sp_descriptor"].is_null()
         || !config["blinding_key"].is_null()

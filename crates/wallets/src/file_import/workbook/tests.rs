@@ -91,6 +91,14 @@ pub(super) fn relationships(entries: &[(&str, &str, &str, bool)]) -> String {
 
 /// A workbook of `sheets` (name, state, worksheet XML) and `extra` members.
 pub(super) fn xlsx(sheets: &[(&str, &str, String)], extra: &[(&str, String)]) -> Vec<u8> {
+    build_xlsx(sheets, extra, true)
+}
+
+fn build_xlsx(
+    sheets: &[(&str, &str, String)],
+    extra: &[(&str, String)],
+    external: bool,
+) -> Vec<u8> {
     let mut members = vec![];
     let mut overrides = String::new();
     let mut list = String::new();
@@ -118,9 +126,14 @@ pub(super) fn xlsx(sheets: &[(&str, &str, String)], extra: &[(&str, String)]) ->
         "[Content_Types].xml".to_owned(),
         format!(r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>{overrides}</Types>"#),
     ));
+    let links = if external {
+        r#"<externalReferences><externalReference r:id="rId90"/></externalReferences>"#
+    } else {
+        ""
+    };
     members.push((
         "xl/workbook.xml".to_owned(),
-        format!(r#"<workbook xmlns="{MAIN_NS}" xmlns:r="{REL_NS}"><sheets>{list}</sheets><externalReferences><externalReference r:id="rId90"/></externalReferences></workbook>"#),
+        format!(r#"<workbook xmlns="{MAIN_NS}" xmlns:r="{REL_NS}"><sheets>{list}</sheets>{links}</workbook>"#),
     ));
     members.push((
         "xl/_rels/workbook.xml.rels".to_owned(),
@@ -2028,5 +2041,81 @@ fn opaque_share_tokens_never_become_transaction_hashes() {
     for access in [Access::Full, Access::Restricted] {
         let data = artifacts_of(&workbook, &found, &json!({}), access).unwrap();
         assert!(!data.to_string().contains(&opaque));
+    }
+}
+
+#[test]
+fn inbox_tax_sheet_shares_csv_identity_validation_and_reviewed_cells() {
+    use crate::file_import::inbox;
+    let cointracking = concat!(
+        "Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Date,Comment\n",
+        "Trade,0.01000000001,BTC,210,EUR,2024-01-02T00:00:00,example\n"
+    );
+    let blockpit = concat!("Date (UTC),Integration Name,Label,Outgoing Asset,Outgoing Amount,Incoming Asset,Incoming Amount,Comments\n","2024-01-02T00:00:00,Broker,Trade,EUR,210,BTC,0.01000000001,example\n");
+    for (format, csv) in [
+        (Format::CoinTracking, cointracking),
+        (Format::Blockpit, blockpit),
+    ] {
+        let rows: Vec<_> = csv
+            .lines()
+            .enumerate()
+            .map(|(i, line)| {
+                let cells = line
+                    .split(',')
+                    .enumerate()
+                    .map(|(j, value)| {
+                        let at = a1(i + 1, j + 1);
+                        match value {
+                            "0.01000000001" | "210" => number(&at, value, 0),
+                            "2024-01-02T00:00:00" => number(&at, "45293", 1),
+                            _ => text(&at, value),
+                        }
+                    })
+                    .collect();
+                (i + 1, cells)
+            })
+            .collect();
+        let data = sheet(&rows, "");
+        let archive = |xml: String| build_xlsx(&[("Trades", "", xml)], &[], false);
+        let bytes = archive(data.clone());
+        let (_temp, path) = written("tax.xlsx", &bytes);
+        let (_csv_temp, csv_path) = written("tax.csv", csv.as_bytes());
+        let preview = inbox::preview(&[path.clone().into(), csv_path.clone().into()]);
+        let files = &preview["files"];
+        assert_eq!(files[0]["status"], "ready", "{preview}");
+        assert_eq!(files[0]["format"], format.name());
+        assert_eq!(files[1]["duplicate_of"], 1, "{preview}");
+        for (case, invalid) in [
+            archive(data.replace("example", "password")),
+            archive(data.replace(r#"<row r="2">"#, r#"<row r="2" hidden="1">"#)),
+            archive(data.replace(
+                "<sheetData>",
+                r#"<cols><col min="2" max="2" hidden="1"/></cols><sheetData>"#,
+            )),
+            archive(data.replace("<v>210</v>", "<f>200+10</f><v>210</v>")),
+            archive(
+                data.replace("<v>210</v>", "<v>0.000000000001</v>")
+                    .replace("0.01000000001", "0.000000000001"),
+            ),
+            build_xlsx(
+                &[
+                    ("First", "", data.clone()),
+                    ("Second", "hidden", data.clone()),
+                ],
+                &[],
+                false,
+            ),
+            xlsx(&[("Trades", "", data.clone())], &[]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            std::fs::write(&path, invalid).unwrap();
+            let preview = inbox::preview(&[path.clone().into()]);
+            assert!(
+                preview["files"][0].get("digest").is_none(),
+                "case {case} {preview}"
+            );
+        }
     }
 }
