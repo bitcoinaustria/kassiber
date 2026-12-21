@@ -74,7 +74,11 @@ pub fn kind(command: &str) -> Option<&'static str> {
 }
 pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<Value, AppError> {
     if command == "reports.private-origins" {
-        let review = args.text("review_file").map(private_review).transpose()?;
+        let review = if args.supplied("review_file") {
+            private_review(args.text("review_file"))?
+        } else {
+            Value::Null
+        };
         return book.reports(
             command,
             &dict([
@@ -86,7 +90,7 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
                     "profile",
                     args.get("profile").cloned().unwrap_or(Value::Null),
                 ),
-                ("review", review.unwrap_or(Value::Null)),
+                ("review", review),
             ]),
         );
     }
@@ -255,7 +259,7 @@ fn exit_tax_request(args: &Namespace) -> Value {
 
 /// Only this CLI command reads a caller's file. Keep its path and parser
 /// diagnostics out of the report request and any failure response.
-fn private_review(path: &str) -> Result<Value, AppError> {
+fn private_review(path: Option<&str>) -> Result<Value, AppError> {
     use std::io::Read;
     let invalid = || {
         AppError::new(
@@ -263,6 +267,7 @@ fn private_review(path: &str) -> Result<Value, AppError> {
             "Expected a local private review JSON object up to 1 MiB",
         )
     };
+    let path = path.ok_or_else(invalid)?;
     let absolute = std::env::current_dir().map_err(|_| invalid())?.join(path);
     if !kassiber_paths::core_storage::local_path(&absolute) {
         return Err(invalid());

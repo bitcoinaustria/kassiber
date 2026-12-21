@@ -62,6 +62,30 @@ fn book() -> ReportBook {
     ReportBook(db)
 }
 
+// Cached ancestors are graph evidence, not profile seeds. Each transaction
+// adds two graph edges between the wallet transaction and its coinbase root.
+fn with_ancestors(count: u8) -> ReportBook {
+    let book = book();
+    for (n, sats, length) in [(1, 30_000_000, count), (2, 20_000_000, 1)] {
+        for i in 0..length {
+            let id = 80 + n + 2 * i;
+            let input = if i + 1 == length {
+                json!({"is_coinbase":true})
+            } else {
+                json!({"txid":tx(id+2),"vout":0})
+            };
+            let output = json!({"value":sats + (i64::from(i)+1)*1000,"scriptpubkey":script(id+20)});
+            let payload = json!({"txid":tx(id),"vin":[input],"vout":[output]});
+            book.0.execute(
+                "INSERT INTO transaction_graph_cache(schema_version,chain,network,txid,payload_json,created_at,updated_at)
+                 VALUES(1,'bitcoin','main',?1,?2,'fixed','fixed')",
+                params![tx(id), payload.to_string()],
+            ).unwrap();
+        }
+    }
+    book
+}
+
 fn json(v: Py) -> Value {
     serde_json::from_str(&kassiber_pyjson::dumps(&v, &Options::new().compact()).unwrap()).unwrap()
 }
@@ -83,6 +107,33 @@ fn request(book: &mut ReportBook) -> Value {
         {"subject":point(1),"action":"confirm","method":"exchange","verification":"full","payment":"bank","other_exposure":false,"counterparty_ref":"sentinel-private-counterparty","account_ref":"sentinel-private-account"},
         {"subject":point(2),"action":"confirm","method":"p2p","verification":"none","payment":"cash","other_exposure":false,"evidence_ref":"sentinel-private-document"}
     ]}]})
+}
+
+#[test]
+fn cli_only_omits_the_review_when_the_option_is_absent() {
+    let desk = support::Desk::with_seed(
+        "private_origins_file",
+        Some(include_str!("../../reports/tests/data/book.sql")),
+    );
+    observe(&desk.connection(), 1, &[], 30_000_000, 0, 1);
+    let inventory = desk.run(&["reports", "private-origins"], b"");
+    let result: Value = serde_json::from_slice(&inventory.stdout).unwrap();
+    assert!(inventory.status.success(), "{result}");
+    assert_eq!(result["data"]["holdings"][0]["outpoint"], point(1));
+    assert!(result["data"]["comparison"].is_null());
+
+    let mut errors = Vec::new();
+    for path in ["", "sentinel-missing-review.json"] {
+        let output = desk.run(&["reports", "private-origins", "--review-file", path], b"");
+        let failure: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!output.status.success());
+        assert_eq!(failure["error"]["code"], "validation");
+        assert!(failure.get("data").is_none());
+        assert!(failure["error"]["details"].is_null());
+        assert!(!failure.to_string().contains("sentinel"));
+        errors.push(failure["error"]["message"].clone());
+    }
+    assert_eq!(errors[0], errors[1]);
 }
 
 #[test]
@@ -148,7 +199,7 @@ fn product_routes_hold_scope_without_maintenance_or_network() {
 #[test]
 fn cli_daemon_replay_and_comparison_are_private_and_read_only() {
     kassiber_wallets::psbt_privacy::fixture_no_egress(|| {
-        let mut book = book();
+        let mut book = with_ancestors(1);
         book.0.execute_batch(r#"UPDATE wallets SET config_json='{"descriptor":"sentinel-private-config","xpub":"sentinel-private-key"}'"#).unwrap();
         let before = book.0.total_changes();
         book.0.execute_batch("PRAGMA query_only=ON").unwrap();
@@ -370,8 +421,80 @@ fn stale_duplicate_spent_missing_and_wrong_network_cannot_clear_a_selection() {
 }
 
 #[test]
+fn depth_stop_limits_public_history_without_exhausting_the_budget() {
+    use kassiber_wallets::analysis_index::{sources, traversal};
+    use kassiber_wallets::psbt_privacy::history;
+
+    for (count, bounded) in [(5, false), (7, true)] {
+        let mut book = with_ancestors(count);
+        let index = sources::build_index(&book.0, "p", "public").unwrap();
+        let mut query = kassiber_pytext::loads(r#"{"observer":"public","chain":"bitcoin","network":"main","depth":12,"node_limit":2000,"edge_limit":6000,"include_relations":false,"include_hypotheses":true}"#).unwrap();
+        let walk = json(traversal::query_index(&index, &query).unwrap());
+        assert_eq!(walk["coverage"]["budget_exhausted"], false);
+        let stops = walk["frontier"].as_array().unwrap();
+        assert!(
+            stops
+                .iter()
+                .all(|s| s["reason"] == "unobserved_successor" || s["reason"] == "depth_limit"),
+            "{stops:?}"
+        );
+        assert_eq!(
+            stops
+                .iter()
+                .any(|s| s["reason"] == "depth_limit" && s["depth"] == 12),
+            bounded
+        );
+        // Check the ancestry alone as well. Unlike the two-way walk, it
+        // doesn't ask about future spends at the two unspent tips.
+        kassiber_envelope::set(&mut query, "direction", kassiber_envelope::s("backward"));
+        let history = json(traversal::query_index(&index, &query).unwrap());
+        assert_eq!(history["coverage"]["complete"], !bounded);
+        assert_eq!(
+            history::capture(&book.0, "p")
+                .unwrap()
+                .historical_linkage_bounded,
+            bounded
+        );
+        let review = request(&mut book);
+        let comparison = &daemon(&mut book, Some(&review)).unwrap()["comparison"];
+        assert_eq!(comparison["historical_linkage_bounded"], bounded);
+        assert_eq!(
+            comparison["pairs"][0]["public_observer"],
+            if bounded {
+                "insufficient_coverage"
+            } else {
+                "new_link_possible"
+            }
+        );
+        assert_eq!(
+            comparison["pairs"][0]["owner_history"],
+            "different_identity_exposure"
+        );
+    }
+}
+
+#[test]
+fn missing_or_retracted_ancestors_do_not_establish_a_new_link() {
+    let stale = with_ancestors(1);
+    stale.0.execute("UPDATE transaction_graph_cache SET payload_json=json_set(payload_json,'$.removed',json('true')) WHERE txid=?", [tx(81)]).unwrap();
+    for mut book in [book(), stale] {
+        let review = request(&mut book);
+        let comparison = &daemon(&mut book, Some(&review)).unwrap()["comparison"];
+        assert_eq!(comparison["historical_linkage_bounded"], true);
+        assert_eq!(
+            comparison["pairs"][0]["public_observer"],
+            "insufficient_coverage"
+        );
+        assert_eq!(
+            comparison["pairs"][0]["owner_history"],
+            "different_identity_exposure"
+        );
+    }
+}
+
+#[test]
 fn existing_public_reuse_is_independent_of_identity_review() {
-    let mut book = book();
+    let mut book = with_ancestors(1);
     book.0
         .execute(
             "UPDATE transactions SET raw_json=replace(raw_json,?1,?2) WHERE id=?3",

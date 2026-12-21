@@ -20,8 +20,9 @@ and other identifying evidence. Leave the verification question open if
 you do not know the origin. The comparison cannot verify live balances or fill gaps in
 wallet history. Changing a selection or answer clears the previous result.
 
-**Clear and close**, leaving Privacy Mirror, refreshing the book, switching
-books, locking or enabling either privacy mode discards the comparison.
+**Clear and close**, leaving Privacy Mirror, switching books, locking or
+enabling either privacy mode discards the comparison. Starting a book
+refresh clears it immediately. Wait for sync to finish before reopening it.
 The desktop keeps answers in this panel only. It never writes a review file,
 changes the public report or sends selected outputs to the assistant. For
 more than two outputs or a revision history, use the local CLI workflow.
@@ -56,6 +57,7 @@ For example, after replacing the placeholders with your own values, save
 
 Run `kassiber --machine reports private-origins --review-file review.json`.
 Use a regular local file without symlinks or parent-directory components.
+Omit `--review-file` for inventory alone. An empty path fails validation.
 For a public comparison alone omit `batches`. For a review without comparison
 omit `selected`. For a possible collaborative payment set `collaborative`
 to true alongside the selection. The [desktop daemon](daemon.md#desktop-invoke-contract)
@@ -123,5 +125,11 @@ hypothesis. A new link is possible under ordinary common-input assumptions.
 Insufficient evidence gives no assurance. Compare the referenced outputs in
 [Chain Analysis](local-chain-analysis.md) before drawing conclusions.
 Public traversal uses the reduced PSBT baseline limits of 2,000 nodes, 6,000
-edges and depth 12. The private walk allows 4,096 visits across holdings and
+edges and depth 12. Reaching a limit or encountering missing, conflicting or
+stale history makes the public comparison inconclusive. An output with no
+observed successor is an expected endpoint for this historical comparison.
+It still needs separate confirmation of its current status. Your reviewed
+identity evidence remains separate from public coverage.
+
+The private walk allows 4,096 visits across holdings and
 depth 32. The review accepts up to 512 batches and 1 MiB.

@@ -496,7 +496,7 @@ pub fn report(conn: &Connection, profile: &str, review: &Py) -> Result<Py> {
             }
             v
         };
-        let baseline = history::project(conn, profile, &index)?;
+        let baseline = history::project_for(conn, profile, &index, history::Purpose::Origins)?;
         let graph = history::json_value(index.snapshot())?;
         let inv = inventory(&graph, &baseline, &rows)?;
         if let Some(network) = inv.network.as_deref() {

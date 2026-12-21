@@ -2047,7 +2047,10 @@ accepts only PSBT text and cannot receive a path, scope or graph baseline.
 Neither transport performs DNS, sockets, provider probes, signing or broadcast.
 The read does not persist proposal material or alter historical evidence. Its
 reduced result omits raw proposals, scripts, keys, derivations, wallet
-configuration and anchor contents.
+configuration and anchor contents. A depth stop or exhausted traversal budget
+marks the historical linkage estimate as bounded. The reduced PSBT report
+describes the retained graph. Private origins additionally checks for gaps
+in the historical observations before comparing outputs.
 Exact wire and all-table comparisons run under strict no-egress in both
 offline-switch states. AI dispatch and the separate chain-analysis PSBT
 comparison/Payjoin/entropy routes retain their existing authority boundaries.
