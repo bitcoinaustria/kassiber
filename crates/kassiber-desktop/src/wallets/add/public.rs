@@ -269,6 +269,46 @@ mod tests {
             .clone()
     }
     #[test]
+    fn no_backend_survives_late_options_and_save_until_form_reset() {
+        let mut a = start();
+        let options = Reply {
+            kind: "ui.backends.options".into(),
+            data: json!({"backends":[{"name":"public","chain":"bitcoin","kind":"electrum","is_default":true}]}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: std::time::Duration::ZERO,
+        };
+        a.reads.insert(options.kind.clone(), options.clone());
+        submit::apply_default_backend(&mut a);
+        assert_eq!(st(&a).form.backend, "public");
+        stm(&mut a).form.sync_after = true;
+        submit::choose_backend(&mut a, "");
+        assert!(!st(&a).form.sync_after);
+        stm(&mut a).form.wallet_material = TextEdit::new("xpubExample");
+        stm(&mut a).form.script_type = "p2wpkh".into();
+        submit::submit(&mut a);
+        let id = request_id(&a);
+        result(&mut a, &id, json!([account()]));
+        submit::on_reply(&mut a, "wallets.add.backends", &options);
+        assert!(st(&a).form.backend.is_empty());
+        submit::submit(&mut a);
+        let job = st(&a).job.as_ref().unwrap();
+        let (kind, args) = job.sent.as_ref().unwrap();
+        assert_eq!(kind, "ui.wallets.create");
+        assert!(args.get("backend").is_none());
+        assert!(job.syncs.is_empty());
+
+        let source = selected(&a);
+        super::super::reset_form(&mut a, source);
+        assert_eq!(st(&a).form.backend, "public");
+        assert!(!st(&a).form.sync_after);
+        submit::choose_backend(&mut a, "");
+        submit::choose_backend(&mut a, "public");
+        assert!(!st(&a).form.no_backend_selected);
+        assert!(!st(&a).form.sync_after);
+    }
+
+    #[test]
     fn bare_keys_need_an_explicit_type_then_a_local_review_then_save() {
         let mut a = start();
         stm(&mut a).form.wallet_material = TextEdit::new("xpubExample");

@@ -57,6 +57,7 @@ pub struct Form {
     pub report_provider: TextEdit,
     pub tax_year: TextEdit,
     pub backend: String,
+    pub no_backend_selected: bool,
     pub birthday: TextEdit,
     pub core_url: TextEdit,
     /// "cookiefile" | "basic".
@@ -176,6 +177,7 @@ impl Form {
             report_provider: te(""),
             tax_year: te(""),
             backend: String::new(),
+            no_backend_selected: false,
             birthday: te(""),
             core_url: te(CORE_DEFAULT_RPC_URLS[0].1),
             core_auth: "cookiefile",

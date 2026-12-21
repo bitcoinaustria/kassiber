@@ -326,14 +326,7 @@ fn backend_select(
             opts,
             &st(app).form.backend,
             true,
-            |a: &mut App, v: &str| {
-                stm(a).form.backend = v.to_owned();
-                if selected(a).id == "descriptor" {
-                    stm(a).form.sync_after = false;
-                }
-                stm(a).errors.remove("backend");
-                submit::coverage_inputs_changed(a);
-            },
+            submit::choose_backend,
         )
     } else {
         col()

@@ -342,8 +342,23 @@ pub fn missing_backend(app: &App) -> bool {
     ) && selected_options(app).is_empty()
 }
 
+pub(super) fn choose_backend(app: &mut App, name: &str) {
+    let importing = selected(app).id == "descriptor";
+    let s = stm(app);
+    s.form.backend = name.to_owned();
+    if importing {
+        s.form.no_backend_selected = name.is_empty();
+        s.form.sync_after = false;
+    }
+    s.errors.remove("backend");
+    coverage_inputs_changed(app);
+}
+
 /// The effect that fills the backend from the default when the options arrive.
 pub fn apply_default_backend(app: &mut App) {
+    if st(app).form.no_backend_selected {
+        return;
+    }
     let k = kind(app);
     if !matches!(
         k,
