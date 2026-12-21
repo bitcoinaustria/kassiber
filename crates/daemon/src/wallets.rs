@@ -415,16 +415,11 @@ fn build_config(args: &Value, update: bool) -> Result<Json, AppError> {
     if let Some(material) = material {
         let single = crate::imports::optional_string(args, "script_type")?;
         let mut options = json!({"script_type":single,"chain":c["chain"],"network":c["network"],
-          "change_descriptor":c["change_descriptor"]});
+          "descriptor":c["descriptor"],"change_descriptor":c["change_descriptor"]});
         if let Some(types) = types {
             options["script_types"] = types.clone();
         }
         let m = material::normalize(&material, &options).map_err(descriptors::Error::into_app)?;
-        if m["descriptor_source"] == "bsms"
-            && c.get("descriptor").is_some_and(|r| r != &m["descriptor"])
-        {
-            return Err(AppError::new("validation", "BSMS descriptor override"));
-        }
         if !update {
             if let Some(network) = m.get("network") {
                 if let Some(explicit) = config::optional_text(c.get("network")) {

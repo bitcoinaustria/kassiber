@@ -60,6 +60,10 @@ fn policies(text: &str, network: &str) -> Option<Vec<String>> {
                 Some(format!(
                     "BSMS 1.0\n{descriptor}\nNo path restrictions\n{first}"
                 ))
+            } else if cfg["synthesize_change"] == false {
+                // Reparse as a one-row Core export on both sides of the
+                // worker boundary and at save. A bare /0/* infers change.
+                Some(json!({"descriptors":[{"desc":descriptor}]}).to_string())
             } else {
                 Some(descriptor)
             }

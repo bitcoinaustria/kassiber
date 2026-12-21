@@ -514,7 +514,16 @@ pub fn normalize(input: &str, options: &Value) -> Result<Value> {
             "Select one account from the descriptor list before importing",
         ));
     }
-    Ok(accounts.remove(0))
+    let account = accounts.remove(0);
+    if account["synthesize_change"] == false {
+        for key in ["descriptor", "change_descriptor"] {
+            let supplied = d::field(options, key);
+            if !supplied.is_empty() && supplied != d::field(&account, key) {
+                return Err(validation("Wallet export descriptor override"));
+            }
+        }
+    }
+    Ok(account)
 }
 
 pub(crate) fn public_accounts(input: &str, options: &Value) -> Result<Vec<Value>> {

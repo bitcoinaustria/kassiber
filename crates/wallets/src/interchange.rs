@@ -91,10 +91,14 @@ pub(crate) fn core(rows: &[Value]) -> Result<Vec<Value>> {
         let v = if let Some(c) = internal.remove(&body.replace("/0/*", "/1/*")) {
             check_pair(r, c)?;
             pair(r.to_string(), c.to_string())
-        } else {
-            if body.contains("/0/*") && rows.len() > 1 {
+        } else if body.contains("/0/*") {
+            if rows.len() > 1 {
                 return Err(bad());
             }
+            // A Core list enumerates the exported branches. The plain
+            // descriptor shorthand for an implicit change branch doesn't apply.
+            json!({"descriptor":r,"synthesize_change":false})
+        } else {
             json!({"descriptor":r})
         };
         pairs.push(v);

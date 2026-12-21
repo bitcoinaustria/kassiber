@@ -605,3 +605,104 @@ fn public_wallet_review_requires_scope_and_projects_only_the_checked_account() {
     data(&saved);
     assert!(!format!("{saved:?}").contains(policy));
 }
+
+const PUBLIC_ACCOUNT: &str = "xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz";
+
+#[test]
+fn core_receive_only_scope_survives_worker_review_preview_save_and_reload() {
+    use serde_json::json;
+    let desk = Desk::new("desktop_sources_unrecorded");
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
+    let scope = json!({"workspace_id":"w","profile_id":"p"});
+    let receive = format!("wpkh({PUBLIC_ACCOUNT}/0/*)");
+    let change = format!("wpkh({PUBLIC_ACCOUNT}/1/*)");
+    let single =
+        json!({"descriptors":[{"desc":receive,"internal":false,"active":true}]}).to_string();
+    let pair = json!([{"desc":receive},{"desc":change,"internal":true}]).to_string();
+    for (label, input, count) in [
+        ("Core receive", single, 1),
+        ("Core pair", pair, 2),
+        ("Plain", receive, 2),
+    ] {
+        let request = json!({"expected_scope":scope,"wallet_material":input});
+        let reply = desk.ask("ui.wallets.read_public_export", &request.to_string());
+        let Some(Value::List(accounts)) = get(data(&reply), "accounts") else {
+            panic!("missing accounts")
+        };
+        let [account] = accounts.as_slice() else {
+            panic!("expected one account")
+        };
+        let Some(Value::List(addresses)) = get(account, "addresses") else {
+            panic!("missing addresses")
+        };
+        assert_eq!(addresses.len(), count);
+        assert_eq!(get(&addresses[0], "branch").and_then(text), Some("receive"));
+        let checked = get(account, "wallet_material").and_then(text).unwrap();
+        let args = json!({"kind":"descriptor","label":label,"wallet_material":checked,"expected_scope":scope});
+        if count == 1 {
+            assert!(checked.starts_with('{'));
+            for field in ["descriptor", "change_descriptor"] {
+                let mut bad = args.clone();
+                bad[field] = json!(change);
+                for kind in ["ui.wallets.preview_descriptor", "ui.wallets.create"] {
+                    assert_eq!(kind_of(&desk.ask(kind, &bad.to_string())), "error");
+                }
+            }
+        }
+        let preview = desk.ask("ui.wallets.preview_descriptor", &args.to_string());
+        assert_eq!(
+            get(data(&preview), "has_change_branch"),
+            Some(&Value::Bool(count == 2))
+        );
+        data(&desk.ask("ui.wallets.create", &args.to_string()));
+        let raw: String = desk
+            .connection()
+            .query_row(
+                "SELECT config_json FROM wallets WHERE profile_id='p' AND label=?",
+                [label],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let cfg = serde_json::from_str(&raw).unwrap();
+        let plan = kassiber_wallets::descriptors::load(&cfg)
+            .ok()
+            .flatten()
+            .expect("saved policy");
+        assert_eq!(plan.branches.len(), count);
+        for (i, address) in addresses.iter().enumerate() {
+            let derived = plan
+                .derive(Some(i as u32), 0, 1)
+                .ok()
+                .expect("derived address");
+            assert_eq!(
+                derived[0]["address"].as_str(),
+                get(address, "address").and_then(text)
+            );
+        }
+    }
+}
+
+#[test]
+fn public_review_shows_fixed_key_origins_with_or_without_derivation() {
+    use serde_json::json;
+    let desk = Desk::new("desktop_sources_unrecorded");
+    let key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    for (origin, expected) in [
+        ("[deadbeef]", vec!["deadbeef"]),
+        ("[deadbeef/1/2]", vec!["deadbeef · m/1/2"]),
+        ("", vec![]),
+    ] {
+        let args = json!({"expected_scope":{"workspace_id":"w","profile_id":"p"},"wallet_material":format!("wpkh({origin}{key})")});
+        let reply = desk.ask("ui.wallets.read_public_export", &args.to_string());
+        let Some(Value::List(accounts)) = get(data(&reply), "accounts") else {
+            panic!("missing accounts")
+        };
+        let Some(Value::List(origins)) = get(&accounts[0], "origins") else {
+            panic!("missing origins")
+        };
+        assert_eq!(
+            origins.iter().filter_map(text).collect::<Vec<_>>(),
+            expected
+        );
+    }
+}

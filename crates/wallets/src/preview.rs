@@ -11,12 +11,6 @@ pub fn preview(args: &Value) -> Result<Wire, AppError> {
     let wallet_material = d::field(args, "wallet_material");
     if !wallet_material.is_empty() {
         let material = material::normalize(&wallet_material, args).map_err(d::Error::into_app)?;
-        if material["descriptor_source"] == "bsms"
-            && !descriptor.is_empty()
-            && descriptor != d::field(&material, "descriptor")
-        {
-            return Err(AppError::new("validation", "BSMS descriptor override"));
-        }
         if let Some(network) = material.get("network") {
             config["network"] = network.clone();
         }
@@ -188,10 +182,17 @@ pub fn review_public(
         };
         let mut origins = vec![];
         desc.for_each_key(|key| {
-            if let DescriptorPublicKey::XPub(x) = key {
-                if let Some((fp, path)) = &x.origin {
-                    origins.push(s(format!("{fp} · m/{path}")));
-                }
+            let origin = match key {
+                DescriptorPublicKey::Single(x) => &x.origin,
+                DescriptorPublicKey::XPub(x) => &x.origin,
+                DescriptorPublicKey::MultiXPub(x) => &x.origin,
+            };
+            if let Some((fp, path)) = origin {
+                origins.push(s(if path.is_empty() {
+                    fp.to_string()
+                } else {
+                    format!("{fp} · m/{path}")
+                }));
             }
             true
         });

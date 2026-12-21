@@ -786,7 +786,10 @@ first address and any explicit change branch. The result contains the
 network and one or more accounts with canonical public material, script,
 optional threshold, key origins and first addresses. The user selects
 one account before saving through `ui.wallets.create`. The desktop keeps
-this reply out of its general read cache.
+this reply out of its general read cache. Pass the selected canonical
+`wallet_material` unchanged. A Core list with a single receive `/0/*` row
+stays a one-row list so preview and save preserve its receive-only scope.
+A standalone `/0/*` descriptor keeps the existing implicit change branch.
 
 `ui.wallets.create` is the desktop connection setup path for local/imported
 wallet sources. It accepts `label`, `kind`, and the same wallet config fields
