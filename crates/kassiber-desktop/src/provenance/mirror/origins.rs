@@ -66,6 +66,7 @@ pub(super) struct Session {
 fn available(app: &App) -> bool {
     app.route.path() == ROUTE
         && !app.locked
+        && !app.busy.syncing
         && !app.switching()
         && !app.prefs.hide_sensitive()
         && !app.provenance.mirror.loading
@@ -81,7 +82,7 @@ pub(super) fn discard_if_stale(app: &mut App) {
 }
 
 fn close(app: &mut App) {
-    st(app).origins = None;
+    st(app).discard_origins();
 }
 
 fn inspect(app: &mut App) {

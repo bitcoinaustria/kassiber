@@ -171,6 +171,49 @@ fn identity_evidence_does_not_require_guessing_a_verification_answer() {
 }
 
 #[test]
+fn book_refresh_discards_private_answers_before_the_generation_changes() {
+    let mut a = start();
+    a.provenance.mirror.payload = Some(json!({"public":true}));
+    inspect(&mut a);
+    deliver(&mut a, inventory());
+    edit(&mut a, |s| {
+        s.toggle(0);
+        s.toggle(1);
+        s.picks[0].verification = Some("full");
+    });
+    compare(&mut a);
+    let generation = a.book_generation;
+    a.refresh_book(false);
+    assert!(a.busy.syncing);
+    assert_eq!(a.book_generation, generation);
+    assert!(a.provenance.mirror.origins.is_none());
+    assert!(panel(&a, &a.tk(), true).is_none());
+    let sent = a.sent.len();
+    inspect(&mut a);
+    assert_eq!(a.sent.len(), sent);
+    deliver(&mut a, response());
+    assert!(a.provenance.mirror.origins.is_none());
+    assert_eq!(a.provenance.mirror.payload, Some(json!({"public":true})));
+
+    let id = a
+        .pending
+        .iter()
+        .find(|(_, (_, kind, _))| kind == "ui.freshness.run")
+        .unwrap()
+        .0
+        .clone();
+    answer(&mut a, &id, "ui.freshness.run", json!({}));
+    a.pump();
+    assert!(!a.busy.syncing);
+    assert!(a.provenance.mirror.origins.is_none());
+    inspect(&mut a);
+    deliver(&mut a, inventory());
+    let fresh = a.provenance.mirror.origins.as_ref().unwrap();
+    assert!(fresh.inventory.is_some());
+    assert!(fresh.picks.is_empty() && fresh.outcome.is_none());
+}
+
+#[test]
 fn a_completed_comparison_is_discarded_on_refresh_and_privacy_changes() {
     for invalidate in [
         super::super::refresh as fn(&mut App),

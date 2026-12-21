@@ -63,6 +63,13 @@ pub struct State {
     origins: Option<origins::Session>,
 }
 
+impl State {
+    /// Book sync starts before the read cycle advances the book generation.
+    pub(crate) fn discard_origins(&mut self) {
+        self.origins = None;
+    }
+}
+
 fn st(app: &mut App) -> &mut State {
     &mut app.provenance.mirror
 }
@@ -81,7 +88,7 @@ fn load(app: &mut App) {
     let clock = app.clock;
     {
         let s = st(app);
-        s.origins = None;
+        s.discard_origins();
         s.started = Some(clock);
         s.epoch += 1;
         s.failures = 0;
@@ -254,7 +261,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             // Leaving keeps the cached report (the query cache), but a return reads again; the
             // page's own state (disclosures, the action error, a pending retry) goes with it.
             let s = st(app);
-            s.origins = None;
+            s.discard_origins();
             s.mounted_for = None;
             s.action_error = None;
             s.open.clear();
