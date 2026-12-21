@@ -136,6 +136,24 @@ fn identical_validated_tables_ignore_transport_differences_but_keep_the_original
 }
 
 #[test]
+fn overlap_references_follow_the_direct_copy_without_renumbering_files() {
+    let folder = Folder::new();
+    folder.put("a", STAMP);
+    folder.put("b", BP.replace("2024-01-02,", "2024-01-02T10:00:00Z,"));
+    let direct = folder.put("c", STAMP);
+    let result = preview(&[folder.0.clone(), direct]);
+    let rows = &result["files"];
+    for i in [0, 2] {
+        assert_eq!(rows[i]["duplicate_of"], 4);
+        assert!(rows[i].get("overlaps").is_none());
+        assert!(rows[i].get("coverage").is_none());
+    }
+    assert_eq!(rows[1]["overlaps"][0]["index"], 4);
+    assert_eq!(rows[3]["overlaps"][0]["index"], 2);
+    assert_eq!(rows[3]["suggested_source"], 2);
+}
+
+#[test]
 fn ties_and_partially_overlapping_exports_keep_all_choices_open() {
     let folder = Folder::new();
     let a = folder.put("first.csv", CT);

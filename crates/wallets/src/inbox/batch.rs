@@ -111,9 +111,8 @@ impl Job {
         let path = src.path.to_str().ok_or_else(stale)?;
         // A folder grants access for this import only. Repeat sync reads a
         // directly selected delimited file and cannot replay a workbook.
-        let save_sync_path = self.existing.is_none()
-            && src.directly_selected
-            && !super::detect::has_zip_header(&src.bytes);
+        let save_sync_path =
+            self.existing.is_none() && super::repeatable(src.directly_selected, &src.bytes);
         let wallet = match &self.existing {
             Some(id) => id.clone(),
             None => {

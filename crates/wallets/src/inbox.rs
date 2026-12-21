@@ -84,9 +84,21 @@ enum Identity {
     Table(&'static str, [u8; 32]),
 }
 
+struct Representative {
+    index: usize,
+    repeatable: bool,
+    digest: String,
+    copies: Vec<usize>,
+    inspected: Option<(Value, overlap::Observations)>,
+}
+
+fn repeatable(directly_selected: bool, bytes: &[u8]) -> bool {
+    directly_selected && !detect::has_zip_header(bytes)
+}
+
 struct Scan {
     files: Vec<Value>,
-    seen: BTreeMap<Identity, usize>,
+    seen: BTreeMap<Identity, Representative>,
     overlap: overlap::Index,
     remaining: u64,
     entries: usize,
@@ -123,6 +135,22 @@ impl Scan {
                 scan.visit(&root, 0, ImportEntry::inspect(&root));
             } else {
                 scan.reject("unsafe_path");
+            }
+        }
+        // Number overlap references only after the actual source for each
+        // validated table is known. Each table consumes the row budget once.
+        for source in std::mem::take(&mut scan.seen).into_values() {
+            for copy in source.copies {
+                let row = &mut scan.files[copy - 1];
+                row["status"] = json!("duplicate");
+                row["duplicate_of"] = json!(source.index);
+                row["reason"] = json!("identical");
+            }
+            if let Some((coverage, observations)) = source.inspected {
+                let row = &mut scan.files[source.index - 1];
+                row["digest"] = Value::String(source.digest);
+                row["coverage"] = coverage;
+                scan.overlap.include(source.index, observations);
             }
         }
         scan
@@ -238,53 +266,77 @@ impl Scan {
         if let Some(n) = item.rows {
             row["rows"] = json!(n);
         }
-        if matches!(item.status, "ready" | "needs_input") {
-            let hash = super::sha256_hex(bytes);
-            let key = match item.table_hash {
-                Some(table) => Identity::Table(item.format, table),
-                None => Identity::File(hash.clone()),
-            };
-            if let Some(first) = self.seen.get(&key) {
-                row["status"] = json!("duplicate");
-                row["duplicate_of"] = json!(first);
-                row["reason"] = json!("identical");
-            } else {
-                self.seen.insert(key, index);
+        self.files.push(row);
+        if !matches!(item.status, "ready" | "needs_input") {
+            return;
+        }
+        let digest = super::sha256_hex(bytes);
+        let key = match item.table_hash {
+            Some(table) => Identity::Table(item.format, table),
+            None => Identity::File(digest.clone()),
+        };
+        let repeatable = repeatable(directly_selected, bytes);
+        use std::collections::btree_map::Entry;
+        match self.seen.entry(key) {
+            Entry::Occupied(mut entry) => {
+                let source = entry.get_mut();
+                if !repeatable
+                    || source.repeatable
+                    || source.inspected.is_none()
+                    || item.status != "ready"
+                {
+                    source.copies.push(index);
+                    return;
+                }
+                // Identical table, possibly different transport bytes. Replace the
+                // whole source with the explicitly selected delimited file.
+                source.copies.push(source.index);
+                if let Some(batch) = &mut self.batch {
+                    batch.remove(&source.index);
+                }
+                source.index = index;
+                source.repeatable = true;
+                source.digest = digest;
+            }
+            Entry::Vacant(entry) => {
+                let mut source = Representative {
+                    index,
+                    repeatable,
+                    digest,
+                    copies: vec![],
+                    inspected: None,
+                };
                 if item.status == "ready" {
-                    let Some(coverage) =
+                    source.inspected =
                         self.overlap
-                            .include(index, item.format, &item.parsed, self.deadline)
-                    else {
+                            .inspect(item.format, &item.parsed, self.deadline);
+                    if source.inspected.is_none() {
+                        let row = &mut self.files[index - 1];
                         row["status"] = json!("needs_input");
                         row["reason"] = json!("review_rows");
-                        if self.overlap.limited(self.deadline) {
-                            self.truncated = true;
-                        }
-                        self.files.push(row);
-                        return;
-                    };
-                    row["coverage"] = coverage;
-                    if let Some(batch) = &mut self.batch {
-                        let format =
-                            Format::from_source_format(item.format).expect("validated provider");
-                        batch.insert(
-                            index,
-                            SelectedFile {
-                                format,
-                                path: path.to_path_buf(),
-                                directly_selected,
-                                bytes: bytes.to_vec(),
-                                tax_table: item.tax_table,
-                                parsed: item.parsed,
-                                crypto: item.reason == "crypto_history",
-                            },
-                        );
+                        self.truncated |= self.overlap.limited(self.deadline);
                     }
-                    row["digest"] = json!(hash);
+                }
+                if entry.insert(source).inspected.is_none() {
+                    return;
                 }
             }
         }
-        self.files.push(row);
+        if let Some(batch) = &mut self.batch {
+            let format = Format::from_source_format(item.format).expect("validated provider");
+            batch.insert(
+                index,
+                SelectedFile {
+                    format,
+                    path: path.to_path_buf(),
+                    directly_selected,
+                    bytes: bytes.to_vec(),
+                    tax_table: item.tax_table,
+                    parsed: item.parsed,
+                    crypto: item.reason == "crypto_history",
+                },
+            );
+        }
     }
 }
 

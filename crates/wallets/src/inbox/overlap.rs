@@ -115,6 +115,8 @@ impl Comparison {
     }
 }
 
+pub(super) struct Observations(Vec<(Slot, Terms)>);
+
 #[derive(Default)]
 pub(super) struct Index {
     // None marks multiple records from that source. Never greedily pair them.
@@ -130,13 +132,12 @@ impl Index {
         self.rows >= 40_000 || Instant::now() >= deadline
     }
 
-    pub(super) fn include(
+    pub(super) fn inspect(
         &mut self,
-        file: usize,
         format: &str,
         rows: &[csv::Row],
         deadline: Instant,
-    ) -> Option<Value> {
+    ) -> Option<(Value, Observations)> {
         let mut observations = Vec::new();
         for row in rows {
             if self.limited(deadline) {
@@ -147,8 +148,8 @@ impl Index {
             if record.deferred.is_some() || !record.binding_errors.is_empty() {
                 return None;
             }
-            // The BTC and LBTC import path can round to msat. A rounded
-            // quantity must never decide that two exports are equivalent.
+            // Check BTC and LBTC exactness only at the precision the reader
+            // retained. Earlier rounding cannot be detected here.
             let fields = record.fields;
             let asset = string(&fields, "asset");
             if super::assets::class(&asset) == super::assets::Class::Bitcoin {
@@ -218,6 +219,10 @@ impl Index {
             .collect::<BTreeSet<_>>()
             .len();
         let coverage = json!({"first_date": first, "last_date": last, "asset_count": assets});
+        Some((coverage, Observations(observations)))
+    }
+
+    pub(super) fn include(&mut self, file: usize, Observations(observations): Observations) {
         self.sizes.insert(file, observations.len());
         for (slot, terms) in observations {
             if !terms.source.is_empty() && !terms.reference.is_empty() {
@@ -247,7 +252,6 @@ impl Index {
                 .and_modify(|previous| *previous = None)
                 .or_insert(Some(terms));
         }
-        Some(coverage)
     }
 
     // A changed timestamp can hide a correction from the time-slot

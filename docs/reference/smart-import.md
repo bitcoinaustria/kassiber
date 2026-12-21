@@ -26,10 +26,13 @@ wallet or transaction. **Clear preview** returns to the manual source catalog.
    are wrong, go back and use the individual source setup instead.
 
 Confirming files found in a folder or its subfolders authorizes a one-time
-import. Only a delimited file selected directly can
-become a new wallet's sync source. A later sync reads the current contents
-of that path. Workbooks are always one-time imports. Existing wallets keep
-their sync settings.
+import. Only a delimited file selected directly can become a new wallet's
+sync source. If that file duplicates a folder copy, Kassiber uses the
+first directly selected delimited copy even when the folder came first.
+The preview keeps each file's original number. The plan binds the chosen
+copy's number, path, selection method and exact bytes. A later sync reads
+the current contents of that path. Workbooks are always one-time imports.
+Existing wallets keep their sync settings.
 
 Kassiber rechecks the files and book at confirmation. It writes the selected
 wallets, transactions and import runs in one transaction. A stale plan, failed
@@ -82,7 +85,7 @@ parser messages. It returns a format and a reason for each status.
 | --- | --- |
 | `ready` | A provider reader validated the export. Check the destination and overlap findings before confirming. |
 | `needs_input` | A heading or format suggests a source that needs setup, mapping, evidence review or additional checks. |
-| `duplicate` | See `duplicate_of` for the first copy. The same bytes or identical validated tables count once. |
+| `duplicate` | See `duplicate_of` for the chosen copy, which may have a later file number. The same bytes or identical validated tables count once. |
 | `unsupported` | The content could not be identified. |
 | `blocked` | The file was unsafe, unreadable, opaque, over a limit or flagged by secret screening. |
 
@@ -95,10 +98,12 @@ same time, in the same asset and direction. It checks kind, quantity, fee
 and fee treatment, currency, execution value, and known venues and original
 references. For example, a Bitvavo transaction ID can also appear in
 Blockpit. A Bitvavo buy and a swap that share a reference and an inbound BTC
-leg require review if their times differ. Fees remain separate. BTC and LBTC
-amounts and fees must fit exactly in millisatoshis. Repeated movements at
-the same time require review. The `overlaps` summaries count possible matches
-and conflicts for each file pair and list the reasons for differences.
+leg require review if their times differ. Fees remain separate. The overlap
+check rejects BTC and LBTC amounts and fees that still have sub-millisatoshi
+precision after parsing. It cannot detect rounding that already happened in
+a provider reader. Repeated movements at the same time require review. The
+`overlaps` summaries count possible matches and conflicts for each file pair
+and list the reasons for differences.
 
 If one larger export covers every entry in an overlap group, the preview can
 suggest that file in `suggested_source`. It can also suggest complementary
@@ -157,9 +162,9 @@ both. A fresh plan for the same exports should add no transactions.
   files, parent traversal and network path syntax are rejected. Use local
   storage. Unix opens each component without following links and uses the
   opened directories to list and open children. Windows checks each
-  component for reparse points and verifies
-  the opened file's path and identity before reading. An operating system
-  can present a mounted share as a local path.
+  component for reparse points and verifies the opened file's path and
+  identity before reading. An operating system can present a mounted share
+  as a local path.
 - Delimited text uses UTF-8 with an optional byte order mark, up to 20,000
   data records, 128 columns and 250,000 cells. Spreadsheet candidates use
   the bounded ZIP and XML reader.

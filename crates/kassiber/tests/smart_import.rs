@@ -110,7 +110,11 @@ fn folder(desk: &Desk, sources: &[&str]) -> std::path::PathBuf {
 }
 
 fn folder_plan(desk: &Desk, path: &std::path::Path) -> (Value, Value) {
-    let preview = ask(desk, PREVIEW, &json!({"paths":[path]}));
+    selection_plan(desk, json!([path]))
+}
+
+fn selection_plan(desk: &Desk, paths: Value) -> (Value, Value) {
+    let preview = ask(desk, PREVIEW, &json!({"paths":paths}));
     let files = preview["data"]["files"]
         .as_array()
         .unwrap()
@@ -118,7 +122,7 @@ fn folder_plan(desk: &Desk, path: &std::path::Path) -> (Value, Value) {
         .filter(|f| f["status"] == "ready")
         .map(|f| json!({"index":f["index"],"digest":f["digest"]}))
         .collect::<Vec<_>>();
-    let mut args = json!({"paths":[path], "files":files,
+    let mut args = json!({"paths":paths, "files":files,
         "expected_scope":{"workspace_id":"w","profile_id":"p"}});
     let result = ask(desk, PLAN, &args);
     check_private(&result);
@@ -507,6 +511,88 @@ fn a_folder_plan_cannot_be_upgraded_to_save_a_sync_path() {
     let config: Value = serde_json::from_str(&config).unwrap();
     assert!(config.get("source_file").is_none());
     assert!(config.get("source_format").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_parent_is_blocked_on_inspection_planning_and_confirmation() {
+    let desk = fresh_book();
+    let folder = folder(&desk, &[COINTRACKING]);
+    let path = folder.join("1");
+    let (_, args) = folder_plan(&desk, &path);
+    let before = desk.tables();
+    let moved = desk.base_path().join("moved");
+    fs::rename(&folder, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &folder).unwrap();
+    let preview = ask(&desk, PREVIEW, &json!({"paths":[path]}));
+    check_private(&preview);
+    assert_eq!(preview["data"]["files"][0]["reason"], "unsafe_path");
+    let plan = ask(
+        &desk,
+        PLAN,
+        &json!({
+            "paths":[path], "files":args["files"], "expected_scope":args["expected_scope"]
+        }),
+    );
+    check_private(&plan);
+    assert_eq!(plan["kind"], "error");
+    assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+    assert_eq!(desk.tables(), before);
+}
+
+#[test]
+fn a_direct_duplicate_binds_its_own_number_path_and_bytes_in_either_order() {
+    for direct_first in [false, true] {
+        let desk = fresh_book();
+        let copies = folder(&desk, &[COINTRACKING, COINTRACKING]);
+        let direct = desk.base_path().join("selected.csv");
+        let other = desk.base_path().join("different.csv");
+        let bytes = format!("\u{feff}{}", COINTRACKING.replace('\n', "\r\n"));
+        fs::write(&direct, &bytes).unwrap();
+        fs::write(&other, &bytes).unwrap();
+        let (paths, index, root) = if direct_first {
+            (json!([direct, copies]), 1usize, 0usize)
+        } else {
+            (json!([copies, direct]), 3, 1)
+        };
+        let (plan, args) = selection_plan(&desk, paths);
+        assert_eq!(args["selected"], json!([index]), "{plan}");
+        assert_eq!(plan["items"][0]["save_sync_path"], true);
+        let digest = &plan["files"][index - 1]["digest"];
+        assert_eq!(
+            *digest,
+            ask(&desk, PREVIEW, &json!({"paths":[direct]}))["data"]["files"][0]["digest"]
+        );
+        for (i, row) in plan["files"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(row["index"], i + 1);
+            if i + 1 != index {
+                assert_eq!(row["duplicate_of"], index);
+                assert!(row.get("digest").is_none());
+            }
+        }
+        let before = desk.tables();
+        let mut changed = args.clone();
+        changed["paths"][root] = json!(other);
+        assert_eq!(apply_folder(&desk, &changed)["kind"], "error");
+        changed["paths"] = json!([copies]);
+        assert_eq!(apply_folder(&desk, &changed)["kind"], "error");
+        fs::write(&direct, COINTRACKING).unwrap();
+        assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+        assert_eq!(desk.tables(), before);
+        fs::write(&direct, &bytes).unwrap();
+        assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+        let (config, name, hash, size): (String, String, String, usize) = desk.connection().query_row(
+            "SELECT w.config_json,b.source_filename,b.file_sha256,b.file_size FROM import_batches b JOIN wallets w ON w.id=b.wallet_id",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&config).unwrap()["source_file"],
+            json!(direct)
+        );
+        assert_eq!(name, "selected.csv");
+        assert_eq!(hash, digest.as_str().unwrap());
+        assert_eq!(size, bytes.len());
+    }
 }
 
 #[test]

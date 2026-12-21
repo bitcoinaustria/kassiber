@@ -788,7 +788,9 @@ the same in-memory copy of each confirmed file. The writer never reopens
 the source to record the run. The book stores file names, hashes and original
 provider rows. A new wallet saves a path for repeat sync only for a directly
 selected delimited file. A later sync can read changed content at that path.
-Files discovered in folders and workbooks are one-time imports. The plan
+Files discovered in folders and workbooks are one-time imports. If a folder
+copy duplicates a directly selected delimited file, the latter supplies the
+reviewed path, bytes and file number in either selection order. The plan
 binds how each file was selected and shows whether it will save a path.
 Existing wallets keep their sync settings.
 
