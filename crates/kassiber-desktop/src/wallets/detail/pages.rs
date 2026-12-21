@@ -9,6 +9,9 @@ use crate::{
 #[derive(Default)]
 pub(super) struct State {
     inventory: usize,
+    // Older daemons silently return the first sample on every request.
+    // Keep this separate from transient failures and other tabs' retries.
+    missing_coin_page: bool,
     pub(super) recent: Vec<serde_json::Value>,
     // The breakdown still describes the initial sample. Only the table grows.
     pub(super) extra: Vec<serde_json::Value>,
@@ -23,7 +26,7 @@ impl State {
         self.pending.is_some()
     }
     pub(super) fn can_load_coins(&self) -> bool {
-        !self.busy() && self.failed != Some(Tab::Coins)
+        !self.busy() && !self.missing_coin_page && self.failed != Some(Tab::Coins)
     }
     pub(super) fn skipped(&self) -> usize {
         (self.cursors.len() + 1).saturating_sub(self.sizes.len().max(1)) * super::RECENT_LIMIT
@@ -43,6 +46,7 @@ impl State {
     pub(super) fn reset_coins(&mut self) {
         self.extra.clear();
         self.inventory = 0;
+        self.missing_coin_page = false;
         if self.failed == Some(Tab::Coins) {
             self.failed = None;
         }
@@ -101,6 +105,13 @@ pub(super) fn visible(a: &mut App, range: std::ops::Range<usize>) -> bool {
 
 pub(super) fn retry(a: &App, tk: &Tk, tab: Tab) -> Option<El> {
     let pages = &a.wallets.detail.pages;
+    if tab == Tab::Coins && pages.missing_coin_page {
+        return Some(
+            ui::strip(tk)
+                .key("wd-coin-compatibility")
+                .child(ui::helper(tk, &t("connections:detail.coinPageUnsupported"))),
+        );
+    }
     let forward = pages.retry_forward;
     (pages.failed == Some(tab)).then(|| {
         ui::strip(tk)
@@ -127,7 +138,7 @@ fn navigate(a: &mut App, tab: Tab, forward: bool) {
         || d.tab != tab
         || (tab == Tab::Transactions
             && (d.tx_first.is_some() || d.tx_interrupted || d.tx_fetch.is_some()))
-        || (tab == Tab::Coins && !d.page_reads.is_empty())
+        || (tab == Tab::Coins && (!d.page_reads.is_empty() || d.pages.missing_coin_page))
         || d.pages.pending.is_some()
         || d.generation != a.book_generation
         || super::super::route_id(a).as_deref() != Some(&d.wallet)
@@ -204,12 +215,17 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
             let Some(next) = r.data["utxos"].as_array() else {
                 return;
             };
+            if r.kind != "ui.wallets.utxos" || !forward || r.data["wallet"]["id"] != d.wallet {
+                return;
+            }
+            if r.data.get("inventory_page").is_none() && r.data["support"]["supported"] != false {
+                d.pages.missing_coin_page = true;
+                d.pages.failed = None;
+                return;
+            }
             let loaded = first.len() + d.pages.extra.len();
             let mut ids = std::collections::HashSet::new();
-            if r.kind != "ui.wallets.utxos"
-                || !forward
-                || r.data["inventory_page"].as_u64() != Some(d.pages.inventory as u64 + 1)
-                || r.data["wallet"]["id"] != d.wallet
+            if r.data["inventory_page"].as_u64() != Some(d.pages.inventory as u64 + 1)
                 || r.data["wallet"] != inv["wallet"]
                 || r.data["freshness"] != inv["freshness"]
                 || r.data["totals"] != inv["totals"]
@@ -323,7 +339,7 @@ mod tests {
     use super::*;
     use crate::app::{
         Route,
-        tests::{answer, inject_ticket, quiet_app},
+        tests::{answer, answer_error, drop_answers, inject_ticket, quiet_app},
     };
 
     fn book(tab: Tab) -> App {
@@ -413,6 +429,40 @@ mod tests {
     }
 
     #[test]
+    fn only_a_missing_coin_page_acknowledgment_replaces_retry_with_upgrade_guidance() {
+        let mut a = book(Tab::Coins);
+        let first = json!({"wallet":{"id":"w"},"summary":{"count":3,"row_limit":2},
+            "utxos":[{"outpoint":"a"},{"outpoint":"b"}],"support":{"supported":true}});
+        a.wallets.detail.utxos = Read::Ready(first.clone());
+        assert!(more_coins(&mut a));
+        let id = a.pending.keys().next().unwrap().clone();
+        drop_answers(&mut a);
+        answer_error(
+            &mut a,
+            &id,
+            json!({"code":"internal_error","message":"Interrupted"}),
+        );
+        a.pump();
+        assert!(a.wallets.detail.pages.failed == Some(Tab::Coins));
+        assert!(!a.wallets.detail.pages.missing_coin_page);
+        navigate(&mut a, Tab::Coins, true);
+        let id = a.pending.keys().next().unwrap().clone();
+        drop_answers(&mut a);
+        answer(&mut a, &id, "ui.wallets.utxos", first.clone());
+        a.pump();
+        assert!(a.wallets.detail.pages.failed.is_none());
+        assert!(a.wallets.detail.pages.missing_coin_page);
+        assert_eq!(a.wallets.detail.utxos.ready(), Some(&first));
+        assert!(a.wallets.detail.pages.extra.is_empty());
+        a.sent.clear();
+        assert!(!more_coins(&mut a));
+        navigate(&mut a, Tab::Coins, true);
+        assert!(a.sent.is_empty());
+        a.wallets.detail.pages.reset_coins();
+        assert!(more_coins(&mut a));
+    }
+
+    #[test]
     fn coin_pages_must_continue_the_same_inventory_without_duplicate_outputs() {
         let mut a = book(Tab::Coins);
         let initial = json!({"wallet":{"id":"w"},"freshness":{"last_seen_at":"today"},"summary":{"count":3,"row_limit":2},"totals":[1],"utxos":[{"outpoint":"a"},{"outpoint":"b"}]});
@@ -423,6 +473,8 @@ mod tests {
         // daemon that ignored the requested page.
         deliver(&mut a, true, next.clone());
         assert!(a.wallets.detail.pages.extra.is_empty());
+        assert!(a.wallets.detail.pages.missing_coin_page);
+        a.wallets.detail.pages.reset_coins();
         for page in [json!(0), json!(2), json!("1")] {
             next["inventory_page"] = page;
             deliver(&mut a, true, next.clone());

@@ -327,6 +327,7 @@
     "statusShortcut": "Wallet-Status unter Details prüfen",
     "balanceGap": "Guthabendifferenz unter Details prüfen",
     "pageFailed": "Diese Seite konnte nicht geladen werden.",
+    "coinPageUnsupported": "Der Daemon hat die angeforderte Coin-Seite nicht bestätigt. Um weitere Coins zu laden, aktualisiere den Daemon oder verwende die mit Kassiber gelieferte Version.",
     "archive": {
       "menu": "Wallet archivieren …",
       "restoreMenu": "Wallet wiederherstellen",

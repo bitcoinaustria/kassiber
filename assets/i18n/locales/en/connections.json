@@ -327,6 +327,7 @@
     "statusShortcut": "Check wallet status in Details",
     "balanceGap": "Review the balance difference in Details",
     "pageFailed": "Could not load this page.",
+    "coinPageUnsupported": "The daemon did not confirm the requested coin page. To load more coins, update the daemon or use the version bundled with Kassiber.",
     "archive": {
       "menu": "Archive wallet…",
       "restoreMenu": "Restore wallet",
