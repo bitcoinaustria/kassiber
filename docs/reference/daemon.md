@@ -1184,6 +1184,21 @@ wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 
+[Smart Import](smart-import.md) has three native desktop operations.
+`ui.wallets.inbox_preview` accepts `paths`, a list of selected files and
+folders, and returns numbered `files` and `truncated`. Ready files include
+a SHA-256 `digest`. The two book operations require `expected_scope`, the
+same `paths` and `files` containing the reviewed `{index, digest}` pairs.
+`ui.wallets.inbox_plan` simulates the imports locally and returns the fresh
+scan, a `token`, proposed `items` with destinations, asset scope and counts,
+and `review` indices withheld from the batch. `ui.wallets.inbox_apply` also
+requires that token, a nonempty `selected` list of unique proposed indices
+and `confirm: true`. The server recomputes the plan and verifies the active
+book and input revision under the write lock. It commits all selected
+imports together and returns per-file run IDs, counts and journal status.
+A successful apply closes the daemon session like a desktop file import.
+None of these operations is a chat or MCP tool.
+
 `ui.reports.private_origins` requires `expected_scope` with the open workspace
 and profile IDs. The daemon checks the scope again in the report's SQLite
 snapshot. The only other argument is an optional `review` object following the
@@ -1635,7 +1650,7 @@ cancel, pause, and resume results as well as status snapshots.
 
 Every user-triggered `ui.wallets.sync` or `ui.wallets.sync_checked`
 (unless `process_journals: false`),
-`ui.wallets.import_file`, `ui.wallets.document_import.import`,
+`ui.wallets.import_file`, `ui.wallets.inbox_apply`, `ui.wallets.document_import.import`,
 `ui.wallets.import_samourai` and confirmed BTCPay Bark conversion finishes
 with the local journal step. This runs exact
 automatic transfer pairing followed by a rebuild, recorded as the book's

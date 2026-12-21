@@ -16,6 +16,14 @@ pub fn execute(
     stderr: &mut dyn Write,
     stdin_is_tty: bool,
 ) -> Result<Value, AppError> {
+    if let Some(command @ ("inbox-plan" | "inbox-apply")) = namespace.text("wallets_command") {
+        let args = dict(
+            ["paths", "token", "selected", "confirm"]
+                .into_iter()
+                .filter_map(|key| namespace.get(key).map(|value| (key, value.clone()))),
+        );
+        return book.inbox_batch(&args, command == "inbox-apply");
+    }
     if let Some(command @ ("attach-btcpay" | "attach-bullbitcoin-wallet" | "sync-btcpay")) =
         namespace.text("wallets_command")
     {

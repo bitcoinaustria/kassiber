@@ -1,0 +1,783 @@
+//! Synthetic exports with two distinct purchases, two cross-source
+//! overlaps and one renamed copy. Only a reviewed import can write the book.
+#![cfg(feature = "test-harness")]
+
+mod support;
+
+use serde_json::{json, Value};
+use std::fs;
+use support::Desk;
+
+const BITSTAMP: &str = include_str!("fixtures/smart_import/bitstamp.csv");
+const BLOCKPIT: &str = include_str!("fixtures/smart_import/blockpit.csv");
+const COINTRACKING: &str = include_str!("fixtures/smart_import/cointracking.csv");
+const PREVIEW: &str = "ui.wallets.inbox_preview";
+const PLAN: &str = "ui.wallets.inbox_plan";
+const APPLY: &str = "ui.wallets.inbox_apply";
+
+fn ask(desk: &Desk, kind: &str, args: &Value) -> Value {
+    let record = desk.ask(kind, &args.to_string());
+    serde_json::from_str(&kassiber_pyjson::dumps(&record, &Default::default()).unwrap()).unwrap()
+}
+
+#[test]
+fn same_private_offline_preview_on_both_surfaces() {
+    let desk = Desk::new("smart_import_unrecorded");
+    let folder = desk.base_path().join("private-path-marker");
+    fs::create_dir(&folder).unwrap();
+    let original = folder.join("a");
+    fs::write(&original, BITSTAMP).unwrap();
+    fs::write(folder.join("b.renamed"), BITSTAMP).unwrap();
+    fs::write(folder.join("c"), BLOCKPIT).unwrap();
+    fs::write(folder.join("d"), COINTRACKING).unwrap();
+    fs::write(folder.join("e.csv"), b"\x00\xffopaque-marker").unwrap();
+    fs::write(folder.join("f"), "seed,private-content-marker").unwrap();
+    let before = desk.tables();
+    let result = desk
+        .command(&[
+            "wallets",
+            "inbox-preview",
+            "--path",
+            folder.to_str().unwrap(),
+        ])
+        .env("KASSIBER_NO_EGRESS", "1")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let cli: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let args = json!({"paths":[folder]});
+    let daemon = ask(&desk, PREVIEW, &args);
+    assert_eq!(daemon["kind"], PREVIEW, "{daemon}");
+    assert_eq!(cli["data"], daemon["data"]);
+    for response in [&cli, &daemon] {
+        assert!(!response.to_string().contains("marker"));
+    }
+    let files = daemon["data"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 6);
+    for (i, format, count) in [
+        (0, "bitstamp_csv", 1),
+        (2, "blockpit_csv", 2),
+        (3, "cointracking_csv", 1),
+    ] {
+        assert_eq!(files[i]["status"], "ready", "{files:?}");
+        assert_eq!(files[i]["format"], format);
+        assert_eq!(files[i]["rows"], count);
+    }
+    assert_eq!(files[1]["duplicate_of"], 1);
+    assert_eq!(
+        files[2]["coverage"],
+        json!({
+            "first_date":"2023-02-01","last_date":"2024-01-02","asset_count":1
+        })
+    );
+    assert_eq!(
+        files[2]["overlaps"],
+        json!([
+            {"index":1,"matches":1,"conflicts":0},
+            {"index":4,"matches":1,"conflicts":0}
+        ]),
+        "{files:?}"
+    );
+    assert!(files[1].get("overlaps").is_none());
+    for row in &files[4..] {
+        assert_eq!(row["status"], "blocked");
+        assert!(row.get("digest").is_none());
+    }
+    assert_eq!(before, desk.tables());
+}
+
+fn fresh_book() -> Desk {
+    let desk = Desk::with_seed(
+        "smart_import_unrecorded",
+        Some(
+            "INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2025');
+         INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,created_at)
+         VALUES('p','w','Book','EUR','at','2025');
+         INSERT INTO settings(key,value) VALUES('context_workspace','w'),('context_profile','p');",
+        ),
+    );
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) SELECT 'treasury',workspace_id,id,'treasury','Treasury','asset','BTC','fixed' FROM profiles LIMIT 1");
+    desk
+}
+
+fn folder(desk: &Desk, sources: &[&str]) -> std::path::PathBuf {
+    let path = desk.base_path().join("private-path-marker");
+    fs::create_dir(&path).unwrap();
+    for (i, body) in sources.iter().enumerate() {
+        fs::write(path.join((i + 1).to_string()), body).unwrap();
+    }
+    path
+}
+
+fn folder_plan(desk: &Desk, path: &std::path::Path) -> (Value, Value) {
+    selection_plan(desk, json!([path]))
+}
+
+fn selection_plan(desk: &Desk, paths: Value) -> (Value, Value) {
+    let preview = ask(desk, PREVIEW, &json!({"paths":paths}));
+    let files = preview["data"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["status"] == "ready")
+        .map(|f| json!({"index":f["index"],"digest":f["digest"]}))
+        .collect::<Vec<_>>();
+    let mut args = json!({"paths":paths, "files":files,
+        "expected_scope":{"workspace_id":"w","profile_id":"p"}});
+    let result = ask(desk, PLAN, &args);
+    check_private(&result);
+    assert_eq!(result["kind"], PLAN, "{result}");
+    let data = &result["data"];
+    args["token"] = data["token"].clone();
+    args["confirm"] = json!(true);
+    args["selected"] = Value::Array(
+        data["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["index"].clone())
+            .collect(),
+    );
+    (data.clone(), args)
+}
+
+fn check_private(result: &Value) {
+    let text = result.to_string();
+    for private in [
+        "private-",
+        "sample-note",
+        "sample-token",
+        "Main Account",
+        "source_file",
+        "raw_json",
+    ] {
+        assert!(!text.contains(private), "unexpected private field or value");
+    }
+}
+
+fn apply_folder(desk: &Desk, args: &Value) -> Value {
+    let mut daemon = support::Daemon::spawn(desk, &[("KASSIBER_NO_EGRESS", "1")]);
+    daemon.request(APPLY, "apply", Some(&args.to_string()));
+    let result = serde_json::from_str(&daemon.terminal("apply")).unwrap();
+    daemon.exit_cleanly();
+    check_private(&result);
+    result
+}
+
+#[test]
+fn folder_approval_covers_only_selected_sources_and_reopens_without_duplicates() {
+    let desk = fresh_book();
+    let path = folder(
+        &desk,
+        &[
+            BITSTAMP,
+            BLOCKPIT,
+            COINTRACKING,
+            include_str!("fixtures/smart_providers/binance.csv"),
+            include_str!("fixtures/smart_providers/ledger.csv"),
+            BITSTAMP,
+            "seed,private-content-marker",
+        ],
+    );
+    let before = desk.tables();
+    let (plan, mut args) = folder_plan(&desk, &path);
+    assert_eq!(args["selected"], json!([2, 4, 5]), "{plan}");
+    assert_eq!(plan["review"], json!([1, 3]));
+    for row in plan["items"].as_array().unwrap() {
+        assert_eq!(row["new_wallet"], true);
+        assert_eq!(row["crypto"], row["index"] != 2);
+        assert_eq!(row["imported"], 2);
+    }
+    assert_eq!(desk.tables(), before);
+    args["selected"] = json!([2, 4]);
+    let receipt = apply_folder(&desk, &args);
+    assert_eq!(receipt["kind"], APPLY, "{receipt}");
+    let data = &receipt["data"];
+    assert_eq!(data["imported"], 4);
+    assert_ne!(data["journals"]["status"], "failed", "{receipt}");
+    let items = data["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for (row, expected) in items.iter().zip([2, 4]) {
+        assert_eq!(row["index"], expected);
+        assert_eq!(row["imported"], 2);
+        let count: i64 = desk
+            .connection()
+            .query_row(
+                "SELECT count(*) FROM import_batch_transactions WHERE batch_id=?",
+                [row["batch_id"].as_str().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+    let after = desk.tables();
+    assert_eq!(after["wallets"].len(), 2);
+    assert_eq!(after["transactions"].len(), 4);
+    assert_eq!(after["import_batches"].len(), 2);
+    assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+    assert_eq!(desk.tables(), after);
+
+    // A fresh review can add the deferred Ledger file without duplicating
+    // either of the wallets from the first approval.
+    let (next, args) = folder_plan(&desk, &path);
+    for row in next["items"].as_array().unwrap() {
+        if row["index"] != 5 {
+            assert_eq!(row["new_wallet"], false, "{next}");
+            assert_eq!(row["imported"], 0, "{next}");
+            assert_eq!(
+                row["updated"].as_u64().unwrap() + row["skipped"].as_u64().unwrap(),
+                2,
+                "{next}"
+            );
+        }
+    }
+    let receipt = apply_folder(&desk, &args);
+    assert_eq!(receipt["data"]["imported"], 2, "{receipt}");
+    assert_eq!(
+        receipt["data"]["updated"].as_u64().unwrap() + receipt["data"]["skipped"].as_u64().unwrap(),
+        4
+    );
+    for row in receipt["data"]["items"].as_array().unwrap() {
+        assert!(row["batch_id"].is_string());
+    }
+    let after = desk.tables();
+    assert_eq!(after["wallets"].len(), 3);
+    assert_eq!(after["transactions"].len(), 6);
+    desk.change("UPDATE wallets SET config_json=json_set(config_json,'$.deprecated',1) WHERE kind='ledgerlive'");
+    let (plan, _) = folder_plan(&desk, &path);
+    assert!(plan["review"].as_array().unwrap().contains(&json!(5)));
+}
+
+#[test]
+fn folder_conflicts_stay_out_of_bulk_selection_and_stale_or_invalid_requests_do_not_write() {
+    let desk = fresh_book();
+    let ledger = include_str!("fixtures/smart_providers/ledger.csv");
+    let path = folder(
+        &desk,
+        &[
+            BITSTAMP,
+            &BLOCKPIT.replace(",600,", ",601,"),
+            include_str!("fixtures/smart_providers/binance.csv"),
+            ledger,
+        ],
+    );
+    let before = desk.tables();
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    assert_eq!(args["selected"], json!([3, 4]));
+    for (key, value) in [
+        ("confirm", json!(false)),
+        ("token", json!("tampered")),
+        (
+            "expected_scope",
+            json!({"workspace_id":"w","profile_id":"other"}),
+        ),
+        ("selected", json!([1, 3])),
+        ("selected", json!([3, 3])),
+        ("selected", json!([])),
+    ] {
+        let mut bad = args.clone();
+        bad[key] = value;
+        let response = apply_folder(&desk, &bad);
+        assert_eq!(response["kind"], "error", "{response}");
+    }
+    fs::write(path.join("4"), ledger.replace("0.023", "0.024")).unwrap();
+    assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+    assert_eq!(desk.tables(), before);
+    fs::write(path.join("4"), ledger).unwrap();
+    desk.change("UPDATE profiles SET journal_input_version=journal_input_version+1");
+    let changed = desk.tables();
+    assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+    assert_eq!(desk.tables(), changed);
+}
+
+#[test]
+fn bitvavo_and_blockpit_compare_the_original_reference_within_the_venue() {
+    let desk = fresh_book();
+    let native = include_str!("fixtures/smart_providers/bitvavo.csv");
+    let export = format!(
+        "{}\n2024-01-02T09:00:00Z,Bitvavo,Trade,EUR,401,BTC,0.01,,,,sample-btc\n",
+        BLOCKPIT.lines().next().unwrap()
+    );
+    let path = folder(&desk, &[native, &export]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(args["selected"], json!([1]), "{plan}");
+    assert_eq!(plan["review"], json!([2]));
+
+    let shifted = export.replace("09:00", "09:01");
+    fs::write(path.join("2"), &shifted).unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    assert_eq!(args["selected"], json!([]));
+
+    for different in [
+        shifted.replace("Bitvavo", "Kraken"),
+        shifted.replace("sample-btc", "other:sample-btc"),
+    ] {
+        fs::write(path.join("2"), different).unwrap();
+        let (plan, args) = folder_plan(&desk, &path);
+        assert_eq!(args["selected"], json!([1, 2]), "{plan}");
+    }
+}
+
+#[test]
+fn bitvavo_buy_and_swap_with_a_shifted_principal_require_review() {
+    let desk = fresh_book();
+    let header = BLOCKPIT.lines().next().unwrap();
+    let buy =
+        format!("{header}\n2024-01-02T09:00:00Z,Bitvavo,Trade,EUR,401,BTC,0.01,,,,sample-btc\n");
+    let swap =
+        format!("{header}\n2024-01-02T09:01:00Z,Bitvavo,Trade,ETH,0.2,BTC,0.01,,,,sample-btc\n");
+    let path = folder(&desk, &[&buy, &swap]);
+    let (plan, mut args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    assert_eq!(args["selected"], json!([]));
+    for index in [1, 2] {
+        args["selected"] = json!([index]);
+        assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+    }
+
+    // The same reference on the other side of a swap is a different leg.
+    fs::write(
+        path.join("2"),
+        swap.replace("ETH,0.2,BTC,0.01", "BTC,0.01,ETH,0.2"),
+    )
+    .unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(args["selected"], json!([1, 2]), "{plan}");
+}
+
+#[test]
+fn bitfinex_trade_and_movement_numbers_are_independent() {
+    let desk = fresh_book();
+    let native = include_str!("fixtures/smart_providers/bitfinex.csv");
+    let export = format!(
+        "{}\n2024-01-02T09:00:00Z,Bitfinex,Trade,EUR,2000,BTC,0.05,,,,301\n",
+        BLOCKPIT.lines().next().unwrap()
+    );
+    let path = folder(&desk, &[native, &export]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(args["selected"], json!([1, 2]), "{plan}");
+
+    fs::write(
+        path.join("2"),
+        export.replace("Trade,EUR,2000", "Deposit,,"),
+    )
+    .unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    assert_eq!(args["selected"], json!([]));
+}
+
+#[test]
+fn folder_leaves_reused_provider_references_with_different_times_for_review() {
+    let desk = fresh_book();
+    let path = folder(
+        &desk,
+        &[BITSTAMP, &BITSTAMP.replace("2024-01-02", "2024-01-03")],
+    );
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]));
+    assert_eq!(args["selected"], json!([]));
+
+    // Another buy in the same time slot must not hide the reused ID.
+    let another = BITSTAMP.replace("2,Main", "3,Main");
+    let multiple = format!("{BITSTAMP}{}\n", another.lines().nth(1).unwrap());
+    fs::write(path.join("1"), multiple).unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]));
+    assert_eq!(args["selected"], json!([]));
+}
+
+#[test]
+fn folder_import_rolls_back_the_first_run_and_new_wallets_if_the_last_run_fails() {
+    let desk = fresh_book();
+    let path = folder(
+        &desk,
+        &[
+            BITSTAMP,
+            include_str!("fixtures/smart_providers/ledger.csv"),
+        ],
+    );
+    let (_, args) = folder_plan(&desk, &path);
+    assert_eq!(args["selected"], json!([1, 2]));
+    // Fail only on the live writer, after a successful simulation. A TEMP
+    // trigger keeps the book schema and the planning connection unchanged.
+    let before = desk.tables();
+    let conn = desk.connection();
+    let copy = kassiber_journals::pipeline::memory_snapshot(&conn, || {
+        Ok(conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))?)
+    })
+    .unwrap();
+    conn.execute_batch(
+        "CREATE TEMP TRIGGER reject_later_run BEFORE INSERT ON main.import_batches
+        WHEN EXISTS (SELECT 1 FROM import_batches)
+        BEGIN SELECT RAISE(ABORT,'private-error-marker'); END;",
+    )
+    .unwrap();
+    let mut request = args.clone();
+    request.as_object_mut().unwrap().remove("expected_scope");
+    let request = kassiber_custody::codec::from_json(&request).unwrap();
+    let changes = conn.total_changes();
+    let error =
+        kassiber_wallets::inbox::batch::execute(&conn, copy, "p", &request, true).unwrap_err();
+    assert!(!error.message.contains("private-error-marker"));
+    assert!(conn.total_changes() > changes);
+    assert!(conn.is_autocommit());
+    assert_eq!(desk.tables(), before);
+    drop(conn);
+    assert_eq!(apply_folder(&desk, &args)["kind"], APPLY);
+}
+
+#[test]
+fn differences_and_repeated_idless_purchases_require_review() {
+    let desk = Desk::new("smart_import_unrecorded");
+    let a = desk.base_path().join("a");
+    let b = desk.base_path().join("b");
+    fs::write(&a, BLOCKPIT).unwrap();
+    let repeated = format!("{COINTRACKING}{}\n", COINTRACKING.lines().nth(1).unwrap());
+    for (variant, reason) in [
+        (COINTRACKING.replace(",200,", ",201,"), "execution_value"),
+        (COINTRACKING.replace("0.01,", "0.02,"), "amount"),
+        (COINTRACKING.replace("EUR,,,", "EUR,0.00001,BTC,"), "fee"),
+        (COINTRACKING.replace("EUR,", "USD,"), "currency"),
+        (repeated, "multiple_records"),
+    ] {
+        fs::write(&b, variant).unwrap();
+        let response = ask(&desk, PREVIEW, &json!({"paths":[a,b]}));
+        assert!(response["data"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("suggested_source").is_none()));
+        assert_eq!(
+            response["data"]["files"][0]["overlaps"],
+            json!([{"index":2,"matches":0,"conflicts":1,"reasons":[reason]}]),
+            "{response}"
+        );
+        assert_eq!(
+            response["data"]["files"][1]["overlaps"],
+            json!([{"index":1,"matches":0,"conflicts":1,"reasons":[reason]}]),
+            "{response}"
+        );
+    }
+}
+
+fn trade_workbook(csv: &str) -> Vec<u8> {
+    let rows = csv
+        .lines()
+        .map(|line| line.split(',').collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let rows = rows.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    kassiber_test_support::xlsx::workbook(&[("Trades", &rows)])
+}
+
+#[test]
+fn a_folder_plan_cannot_be_upgraded_to_save_a_sync_path() {
+    let desk = fresh_book();
+    let root = desk.base_path().join("chosen");
+    let nested = root.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let file = nested.join("trades.csv");
+    fs::write(&file, COINTRACKING).unwrap();
+    let (direct, direct_args) = folder_plan(&desk, &file);
+    assert_eq!(direct["items"][0]["save_sync_path"], true);
+    let before = desk.tables();
+    for directory in [&nested, &root] {
+        let (plan, mut args) = folder_plan(&desk, directory);
+        assert_eq!(args["files"], direct_args["files"]);
+        assert_eq!(plan["items"][0]["save_sync_path"], false);
+        assert_ne!(plan["token"], direct["token"]);
+        args["paths"] = json!([file]);
+        assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+        assert_eq!(desk.tables(), before);
+    }
+
+    // Desktop sends the approved index separately from the original roots.
+    let (_, args) = folder_plan(&desk, &root);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+    let (replay, args) = folder_plan(&desk, &file);
+    assert_eq!(replay["items"][0]["new_wallet"], false);
+    assert_eq!(replay["items"][0]["save_sync_path"], false);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 0);
+    let config: String = desk
+        .connection()
+        .query_row(
+            "SELECT config_json FROM wallets WHERE kind='cointracking'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let config: Value = serde_json::from_str(&config).unwrap();
+    assert!(config.get("source_file").is_none());
+    assert!(config.get("source_format").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_parent_is_blocked_on_inspection_planning_and_confirmation() {
+    let desk = fresh_book();
+    let folder = folder(&desk, &[COINTRACKING]);
+    let path = folder.join("1");
+    let (_, args) = folder_plan(&desk, &path);
+    let before = desk.tables();
+    let moved = desk.base_path().join("moved");
+    fs::rename(&folder, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &folder).unwrap();
+    let preview = ask(&desk, PREVIEW, &json!({"paths":[path]}));
+    check_private(&preview);
+    assert_eq!(preview["data"]["files"][0]["reason"], "unsafe_path");
+    let plan = ask(
+        &desk,
+        PLAN,
+        &json!({
+            "paths":[path], "files":args["files"], "expected_scope":args["expected_scope"]
+        }),
+    );
+    check_private(&plan);
+    assert_eq!(plan["kind"], "error");
+    assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+    assert_eq!(desk.tables(), before);
+}
+
+#[test]
+fn a_direct_duplicate_binds_its_own_number_path_and_bytes_in_either_order() {
+    for direct_first in [false, true] {
+        let desk = fresh_book();
+        let copies = folder(&desk, &[COINTRACKING, COINTRACKING]);
+        let direct = desk.base_path().join("selected.csv");
+        let other = desk.base_path().join("different.csv");
+        let bytes = format!("\u{feff}{}", COINTRACKING.replace('\n', "\r\n"));
+        fs::write(&direct, &bytes).unwrap();
+        fs::write(&other, &bytes).unwrap();
+        let (paths, index, root) = if direct_first {
+            (json!([direct, copies]), 1usize, 0usize)
+        } else {
+            (json!([copies, direct]), 3, 1)
+        };
+        let (plan, args) = selection_plan(&desk, paths);
+        assert_eq!(args["selected"], json!([index]), "{plan}");
+        assert_eq!(plan["items"][0]["save_sync_path"], true);
+        let digest = &plan["files"][index - 1]["digest"];
+        assert_eq!(
+            *digest,
+            ask(&desk, PREVIEW, &json!({"paths":[direct]}))["data"]["files"][0]["digest"]
+        );
+        for (i, row) in plan["files"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(row["index"], i + 1);
+            if i + 1 != index {
+                assert_eq!(row["duplicate_of"], index);
+                assert!(row.get("digest").is_none());
+            }
+        }
+        let before = desk.tables();
+        let mut changed = args.clone();
+        changed["paths"][root] = json!(other);
+        assert_eq!(apply_folder(&desk, &changed)["kind"], "error");
+        changed["paths"] = json!([copies]);
+        assert_eq!(apply_folder(&desk, &changed)["kind"], "error");
+        fs::write(&direct, COINTRACKING).unwrap();
+        assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+        assert_eq!(desk.tables(), before);
+        fs::write(&direct, &bytes).unwrap();
+        assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+        let (config, name, hash, size): (String, String, String, i64) = desk.connection().query_row(
+            "SELECT w.config_json,b.source_filename,b.file_sha256,b.file_size FROM import_batches b JOIN wallets w ON w.id=b.wallet_id",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&config).unwrap()["source_file"],
+            json!(direct)
+        );
+        assert_eq!(name, "selected.csv");
+        assert_eq!(hash, digest.as_str().unwrap());
+        assert_eq!(size, bytes.len() as i64);
+    }
+}
+
+#[test]
+fn only_delimited_exports_become_repeat_sync_sources() {
+    for (csv, kind) in [(COINTRACKING, "cointracking"), (BLOCKPIT, "blockpit")] {
+        let xlsx = trade_workbook(csv);
+        for (source, repeatable) in [(csv.as_bytes(), true), (xlsx.as_slice(), false)] {
+            let desk = fresh_book();
+            let file = desk.base_path().join("trades");
+            fs::write(&file, source).unwrap();
+            let (plan, args) = folder_plan(&desk, &file);
+            assert_eq!(plan["items"][0]["save_sync_path"], repeatable);
+            let result = apply_folder(&desk, &args);
+            assert_eq!(
+                result["data"]["imported"],
+                csv.lines().count() - 1,
+                "{result}"
+            );
+            let wallet_config = || {
+                let raw: String = desk
+                    .connection()
+                    .query_row(
+                        "SELECT config_json FROM wallets WHERE kind=?1",
+                        [kind],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                serde_json::from_str::<Value>(&raw).unwrap()
+            };
+            let config = wallet_config();
+            if repeatable {
+                assert_eq!(config["source_file"], json!(file));
+                assert_eq!(config["source_format"], format!("{kind}_csv"));
+            } else {
+                assert!(config.get("source_file").is_none());
+                assert!(config.get("source_format").is_none());
+            }
+            // Replaying the same bytes elsewhere must preserve the wallet's
+            // configured source, even if the new filename suggests CSV.
+            let directory = desk.base_path().join("later");
+            fs::create_dir(&directory).unwrap();
+            let copy = directory.join("renamed.csv");
+            fs::write(&copy, source).unwrap();
+            let (plan, args) = folder_plan(&desk, if repeatable { &directory } else { &copy });
+            assert_eq!(plan["items"][0]["new_wallet"], false, "{plan}");
+            assert_eq!(plan["items"][0]["save_sync_path"], false);
+            let result = apply_folder(&desk, &args);
+            assert_eq!(result["data"]["imported"], 0, "{result}");
+            assert_eq!(wallet_config(), config);
+            if !repeatable {
+                let before = desk.tables();
+                fs::write(&copy, trade_workbook(&csv.replace("2023-", "2025-"))).unwrap();
+                let (changed, args) = folder_plan(&desk, &copy);
+                assert_eq!(changed["files"][0]["status"], "ready", "{changed}");
+                assert_eq!(changed["review"], json!([1]), "{changed}");
+                assert_eq!(args["selected"], json!([]));
+                assert_eq!(desk.tables(), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn historical_swaps_infer_scope_and_never_invent_prices() {
+    let csv = include_str!("fixtures/smart_import/mixed.csv");
+    let xlsx = trade_workbook(csv);
+    for source in [csv.as_bytes(), xlsx.as_slice()] {
+        let desk = fresh_book();
+        let file = desk.base_path().join("mixed");
+        fs::write(&file, source).unwrap();
+        let before = desk.tables();
+        let inspection = ask(&desk, PREVIEW, &json!({"paths":[file]}));
+        let item = &inspection["data"]["files"][0];
+        assert_eq!(item["status"], "ready", "{inspection}");
+        assert_eq!(item["reason"], "crypto_history", "{inspection}");
+        assert_eq!(item["coverage"]["asset_count"], 4);
+        for expected in [6, 0] {
+            let (plan, args) = folder_plan(&desk, &file);
+            assert_eq!(plan["items"][0]["crypto"], true, "{plan}");
+            if expected == 6 {
+                assert_eq!(before, desk.tables());
+            }
+            let result = apply_folder(&desk, &args);
+            assert_eq!(result["data"]["imported"], expected, "{result}");
+            let conn = desk.connection();
+            let stats: (i64, i64, i64, i64) = conn
+                .query_row(
+                    "SELECT count(*),sum(kind='swap' AND fiat_value_exact IS NULL),
+             sum(asset='BNB' AND kind='fee' AND amount=0 AND fee=1000000000),
+             sum(asset='BTC' AND amount=5000000000) FROM transactions",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(stats, (6, 4, 1, 1));
+        }
+    }
+}
+
+#[test]
+fn cli_plan_requires_explicit_confirmation_and_the_same_selection() {
+    let desk = fresh_book();
+    let path = folder(
+        &desk,
+        &[
+            BITSTAMP,
+            BLOCKPIT,
+            COINTRACKING,
+            include_str!("fixtures/smart_providers/ledger.csv"),
+        ],
+    );
+    let command = |name: &str, extra: &[&str]| {
+        desk.command(&["wallets", name, "--path", path.to_str().unwrap()])
+            .args(extra)
+            .env("KASSIBER_NO_EGRESS", "1")
+            .output()
+            .unwrap()
+    };
+    let before = desk.tables();
+    let output = command("inbox-plan", &[]);
+    assert!(output.status.success(), "{output:?}");
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    check_private(&result);
+    let planned = &result["data"];
+    assert_eq!(planned["review"], json!([1, 3]));
+    assert_eq!(planned["items"][0]["label"], "Blockpit");
+    assert_eq!(planned["items"][1]["label"], "Ledger Live");
+    assert!(planned["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["save_sync_path"] == false));
+    let token = planned["token"].as_str().unwrap();
+    let chosen = ["--token", token, "--select", "2", "--select", "4"];
+    assert!(!command("inbox-apply", &chosen).status.success());
+    assert_eq!(before, desk.tables());
+    let mut args = chosen.to_vec();
+    args.push("--confirm");
+    let output = command("inbox-apply", &args);
+    assert!(output.status.success(), "{output:?}");
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    check_private(&receipt);
+    assert_eq!(receipt["data"]["imported"], 4);
+    let totals: (i64, i64, i64) = desk
+        .connection()
+        .query_row(
+            "SELECT count(*),sum(amount),sum(CAST(fiat_value_exact AS INTEGER))
+         FROM transactions WHERE wallet_id IN (SELECT id FROM wallets WHERE kind='blockpit')
+         AND asset='BTC' AND direction='inbound' AND fiat_currency='EUR' AND fee=0",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(totals, (2, 3_000_000_000, 800));
+    let after = desk.tables();
+    assert!(!command("inbox-apply", &args).status.success());
+    assert_eq!(desk.tables(), after);
+}
+
+#[test]
+fn existing_wallet_needs_matching_provider_ids_and_consistent_movements() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[BITSTAMP]);
+    let (_, args) = folder_plan(&desk, &path);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+    let inspect = |body: &str| {
+        fs::write(path.join("1"), body).unwrap();
+        folder_plan(&desk, &path).0
+    };
+    let other = BITSTAMP
+        .replace("2,Main", "3,Main")
+        .replace("2024-01-02", "2024-02-02");
+    let repriced = BITSTAMP
+        .replace("600.00", "800.00")
+        .replace("30000.00", "40000.00");
+    for export in [&other, &repriced] {
+        assert_eq!(inspect(export)["review"], json!([1]));
+    }
+    let more = format!("{BITSTAMP}{}\n", other.lines().nth(1).unwrap());
+    let plan = inspect(&more);
+    assert_eq!(plan["items"][0]["new_wallet"], false, "{plan}");
+    assert_eq!(plan["items"][0]["imported"], 1);
+    assert_eq!(plan["items"][0]["label"], "Bitstamp");
+    assert_eq!(desk.tables()["transactions"].len(), 1);
+    // A BTC-only export does not narrow an existing destination's scope.
+    desk.change("UPDATE wallets SET config_json=json_set(config_json,'$.asset_scope','crypto')");
+    assert_eq!(inspect(&more)["items"][0]["crypto"], true);
+}

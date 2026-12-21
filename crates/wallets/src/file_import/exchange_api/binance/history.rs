@@ -140,8 +140,11 @@ impl Line {
 }
 
 /// Every row of one export as events, oldest first.
-pub(in crate::file_import) fn load(file: &str, mapper: &mut Mapper) -> Result<(), AppError> {
-    parse(&csv::rows(&csv::read_sig(file)?)?, mapper)
+pub(in crate::file_import) fn load(
+    source: ExportSource<'_>,
+    mapper: &mut Mapper,
+) -> Result<(), AppError> {
+    parse(&csv::rows(&source.text()?)?, mapper)
 }
 
 fn parse(rows: &[csv::Row], mapper: &mut Mapper) -> Result<(), AppError> {

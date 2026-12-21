@@ -42,7 +42,7 @@ const CLI_READ_PATHS: &str = "
     backends.list backends.kinds backends.get context.show context.current
     workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list
     wallets.kinds wallets.get wallets.preview-document wallets.identify
-    wallets.analyze-file wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
+    wallets.analyze-file wallets.inbox-preview wallets.inbox-plan wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
     wallets.merchant-evidence
     transactions.list transactions.verify transfers.dismissals.list attachments.list attachments.verify metadata.tags.list
     metadata.bip329.preview metadata.bip329.list metadata.records.list
@@ -88,7 +88,7 @@ const CLI_OPERATOR_PATHS: &str = "
     wallets.import-21bitcoin wallets.import-pocket wallets.import-pocketbitcoin
     wallets.import-strike wallets.import-bisq wallets.import-bitvavo
     wallets.import-bitstamp wallets.import-bitfinex
-    wallets.import-ledger-live
+    wallets.import-ledger-live wallets.inbox-apply
     wallets.import-cointracking wallets.import-blockpit
     wallets.import-binance-supplemental wallets.import-binance-history
     wallets.import-bitcoinde wallets.sync-kraken
@@ -204,6 +204,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.review.cases ui.review.request_input ui.review.plan ui.review.receipt
     ui.freshness.status
     ui.workspace.health ui.projects.list ui.next_actions ui.review.badges
+    ui.wallets.inbox_preview ui.wallets.inbox_plan
     ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.analyze_file ui.wallets.preview_descriptor
     ui.imports.list
     ui.wallets.detect_script_types ui.connections.sources ui.connections.btcpay.key_guide
@@ -262,7 +263,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.stop
     ui.freshness.run ui.freshness.cancel ui.freshness.pause
     ui.freshness.resume ui.workspace.freshness.run ui.workspace.create
-    ui.workspace.rename ui.wallets.create ui.wallets.import_file
+    ui.workspace.rename ui.wallets.create ui.wallets.import_file ui.wallets.inbox_apply
     internal.chain_analysis.stage internal.document_import.stage ui.wallets.document_import.preview
     ui.wallets.document_import.import ui.wallets.import_samourai
     ui.connections.btcpay.create ui.connections.btcpay.attach ui.connections.btcpay.detach ui.connections.bullbitcoin_wallet.create

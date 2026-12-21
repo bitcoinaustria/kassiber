@@ -2,6 +2,13 @@
 
 Use this reference for wallet onboarding, descriptor setup, backend selection, wallet imports, and wallet sync.
 
+## Smart Import
+
+For mixed exports, direct the user to **Wallets & sources → Smart Import**.
+They choose local files or a folder, check overlapping records and review
+the proposed wallets before confirming. The assistant and MCP have no
+access to these paths or plans. Never request keys or wallet backups.
+
 ## Local extensions
 
 The CLI can run offline WebAssembly extensions. Settings → Extensions can

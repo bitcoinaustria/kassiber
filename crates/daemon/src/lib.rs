@@ -146,6 +146,9 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.source_funds.evidence.inspect",
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
+    "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
     "ui.wallets.output_descriptor",
     "ui.wallets.read_public_export",
     "ui.connections.exchange.preview",
@@ -1013,6 +1016,8 @@ impl Daemon {
             "ui.wallets.read_public_export"
                 | "ui.wallets.output_descriptor"
                 | "ui.wallets.addresses"
+                | "ui.wallets.inbox_plan"
+                | "ui.wallets.inbox_apply"
                 | "ui.reports.private_origins"
                 | freshness::product::CHECKED_SYNC
         ) && args

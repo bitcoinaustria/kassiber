@@ -1934,6 +1934,10 @@ behind the assistant's consent gate like every mutating tool.
 
 ### Wallets & sources list
 
+Choose **Smart Import** to [inspect local exports](smart-import.md), compare
+overlaps and review destinations before confirming a selection. The same
+page offers individual sources for manual setup.
+
 The balance card shows BTC and its fiat value when a market rate is available.
 Select the amount to switch the main currency. The second card shows transaction
 counts, the tax-free split when available, and any sync or coverage issues.
@@ -1947,7 +1951,7 @@ scroll horizontally to reach the balances and actions. Choose
 Closing the dock restores the wider layout.
 
 ```
- Wallets & sources                                     [ + Add wallet ]
+ Wallets & sources                   [ Smart Import ]  [ + Add wallet ]
  ┌────────────────────────┐ ┌──────────────────────┐
  │ Wallet balance         │ │ Transactions     128 │
  │ 1.23450000 BTC         │ │ Current        4 / 6 │
