@@ -5,6 +5,10 @@ use super::{
     assets, csv, exchange_api, ledger, platform_csv, river, tax_platform, workbook, Format,
 };
 use kassiber_envelope::AppError;
+#[cfg(unix)]
+use kassiber_paths::unix_import::ImportEntry;
+#[cfg(windows)]
+use kassiber_paths::windows::ImportEntry;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -116,7 +120,7 @@ impl Scan {
             if let Some(root) = absolute.filter(|p| {
                 !path.as_os_str().is_empty() && kassiber_paths::core_storage::local_path(p)
             }) {
-                scan.visit(&root, 0);
+                scan.visit(&root, 0, ImportEntry::inspect(&root));
             } else {
                 scan.reject("unsafe_path");
             }
@@ -139,41 +143,28 @@ impl Scan {
             .push(json!({"index":index,"format":"unknown","status":"blocked","reason":reason}));
     }
 
-    fn visit(&mut self, path: &Path, depth: usize) {
-        use std::fs;
+    fn visit(&mut self, path: &Path, depth: usize, entry: std::io::Result<ImportEntry>) {
         if Instant::now() >= self.deadline {
             self.truncated = true;
             return;
         }
-        if !kassiber_paths::core_storage::local_path(path) {
-            return self.reject("unsafe_path");
-        }
-        #[cfg(windows)]
-        let Ok(checked) = kassiber_paths::windows::ImportEntry::inspect(path) else {
+        let Ok(checked) = entry else {
             return self.reject("unsafe_path");
         };
-        #[cfg(windows)]
-        let metadata = checked.metadata();
-        #[cfg(not(windows))]
-        let metadata = fs::symlink_metadata(path);
-        let Ok(meta) = metadata else {
+        let Ok(meta) = checked.metadata() else {
             return self.reject("unreadable");
         };
-        if meta.is_symlink() {
-            return self.reject("unsafe_path");
-        }
-        // Windows already resolved every component from its no-follow handle.
-        // Elsewhere reject intermediate links and recheck after opening.
-        #[cfg(not(windows))]
-        if kassiber_paths::canonicalize(path).as_deref().ok() != Some(path) {
-            return self.reject("unsafe_path");
-        }
         if meta.is_dir() {
             if depth >= MAX_DEPTH {
                 self.truncated = true;
                 return self.reject("limit");
             }
-            let Ok(entries) = fs::read_dir(path) else {
+            #[cfg(unix)]
+            let entries = checked.children();
+            #[cfg(windows)]
+            let entries =
+                std::fs::read_dir(path).map(|dir| dir.map(|item| item.map(|e| (e.path(), ()))));
+            let Ok(entries) = entries else {
                 return self.reject("unreadable");
             };
             let mut children = Vec::new();
@@ -182,13 +173,28 @@ impl Scan {
                     break;
                 }
                 match entry {
-                    Ok(file) => children.push(file.path()),
+                    Ok(file) => children.push(file),
                     Err(_) => self.reject("unreadable"),
                 }
             }
+            #[cfg(unix)]
+            if checked.verify().is_err() {
+                return self.reject("unsafe_path");
+            }
             children.sort_unstable();
-            for child in children {
-                self.visit(&child, depth + 1);
+            for (child, identity) in children {
+                if Instant::now() >= self.deadline {
+                    self.truncated = true;
+                    break;
+                }
+                #[cfg(unix)]
+                let entry = checked.child(&child, identity);
+                #[cfg(windows)]
+                let entry = {
+                    let () = identity;
+                    ImportEntry::inspect(&child)
+                };
+                self.visit(&child, depth + 1, entry);
             }
             return;
         }
@@ -198,28 +204,9 @@ impl Scan {
         if meta.len() > self.remaining.min(MAX_FILE) {
             return self.reject("limit");
         }
-        #[cfg(windows)]
         let Ok(file) = checked.reader() else {
             return self.reject("unsafe_path");
         };
-        #[cfg(not(windows))]
-        let Ok(file) = kassiber_paths::open_regular_nofollow(path) else {
-            return self.reject("unreadable");
-        };
-        #[cfg(not(windows))]
-        if kassiber_paths::canonicalize(path).as_deref().ok() != Some(path) {
-            return self.reject("unsafe_path");
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if !file
-                .metadata()
-                .is_ok_and(|opened| opened.dev() == meta.dev() && opened.ino() == meta.ino())
-            {
-                return self.reject("unsafe_path");
-            }
-        }
         use std::io::Read;
         // Allocate once, including the growth sentinel. Drop the buffer on
         // every return path, including malformed inputs and failed reads.
@@ -235,6 +222,10 @@ impl Scan {
         }
         if bytes.len() as u64 != limit {
             return self.reject("unreadable");
+        }
+        #[cfg(unix)]
+        if checked.verify().is_err() {
+            return self.reject("unsafe_path");
         }
         let item = detect::classify(&bytes);
         self.record(item, path, &bytes, depth == 0);

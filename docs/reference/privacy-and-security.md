@@ -792,6 +792,14 @@ Files discovered in folders and workbooks are one-time imports. The plan
 binds how each file was selected and shows whether it will save a path.
 Existing wallets keep their sync settings.
 
+On Unix, Smart Import opens each path component relative to its open parent
+without following links. It lists folders through those handles and checks
+that each child still has the listed inode. It checks the device and inode
+of each opened component and rechecks the chain around reads. It reads
+regular files through the inspected handle. Renaming a folder cannot
+redirect the handle. Detected replacements block the affected entry.
+These checks do not freeze files or directories during inspection.
+
 On Windows, Smart Import checks for a local drive before opening path
 components. It opens each component without following reparse points and
 keeps the parent handles open during the visit. It checks the resolved
