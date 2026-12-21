@@ -26,8 +26,8 @@ pub(super) const HEADERS: [&str; 14] = [
 ];
 
 /// The export's transactions as events, mapped by the API sync's rules.
-pub(super) fn load(file: &str, mapper: &mut Mapper) -> Result<(), AppError> {
-    let rows = csv::rows(&csv::read_sig(file)?)?;
+pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), AppError> {
+    let rows = csv::rows(&source.text()?)?;
     let Some(first) = rows.first() else {
         return Ok(());
     };
@@ -69,7 +69,12 @@ pub(super) fn load(file: &str, mapper: &mut Mapper) -> Result<(), AppError> {
         }
         events.extend(event(&columns)?);
     }
-    let mapped = shared::map(events, "bitvavo_csv", shared::FeeReading::AfterFee, mapper)?;
+    let mapped = shared::map(
+        &shared::unique(events)?,
+        "bitvavo_csv",
+        shared::FeeReading::AfterFee,
+        mapper,
+    )?;
     shared::push(mapper, mapped)
 }
 

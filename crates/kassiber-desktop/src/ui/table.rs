@@ -565,3 +565,7 @@ pub fn empty_text(tk: &Tk, msg: impl Into<String>) -> Node {
             .align(rune::Align::Center),
     )
 }
+
+pub fn text_width(value: &str, style: rune::TextStyle) -> f32 {
+    rune::text::measure(value, &[], style, None).0.ceil() + 1.0
+}

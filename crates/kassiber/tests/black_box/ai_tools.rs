@@ -1645,6 +1645,61 @@ fn managed_evidence_inspection_keeps_mail_local_and_binds_the_agent_plan() {
 }
 
 #[test]
+fn wallet_inventory_pages_are_acknowledged_and_redacted_for_ai_and_mcp() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = sandbox("empty");
+    sandbox.sql(r#"INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2026');
+        INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','Book','2026');
+        INSERT INTO settings(key,value) VALUES('context_workspace','w'),('context_profile','p');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+        VALUES('cold','w','p','Cold','descriptor','{"source_format":"wasabi_bundle","network":"regtest"}','2026'),
+              ('missing','w','p','Missing','descriptor','{}','2026');
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<501)
+        INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,backend_name,backend_kind,chain,network,asset,amount,txid,vout,outpoint,confirmation_status,address,address_label,first_seen_at,last_seen_at)
+        SELECT 'i'||i,'w','p','cold','wasabi','wasabi_bundle','bitcoin','regtest','BTC',i*1000,printf('%064x',i),0,printf('%064x',i)||':0','confirmed','private-address','private-label','2026','2026' FROM n"#);
+    let access = sandbox.path("agents.json");
+    std::fs::write(
+        &access,
+        r#"{"agent_access":"full","grant":"read","mcp_enabled":true,"schema_version":1}"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(access, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let remote = state(REMOTE, "desktop", json!({}));
+    let ai = |args| chat_file_call(&sandbox, &remote, "ui_wallets_utxos", args, "coins", false);
+    let mcp = |args: &Value| {
+        sandbox
+            .machine(&[
+                "mcp",
+                "call",
+                "--workspace",
+                "w",
+                "--profile",
+                "p",
+                "--tool",
+                "wallets_utxos",
+                "--arguments",
+                &args.to_string(),
+            ])
+            .json()
+    };
+    let args = json!({"wallet":"cold","inventory_page":1});
+    for data in [
+        &ai(args.clone())["envelope"]["data"],
+        &mcp(&args)["data"]["data"],
+    ] {
+        assert_eq!(data["inventory_page"], 1, "{data}");
+        assert_eq!(data["summary"]["count"], 501);
+        assert_eq!(data["utxos"].as_array().unwrap().len(), 1);
+        assert_eq!(data["utxos"][0]["id"], "i501");
+        assert!(!data.to_string().contains("private-"));
+    }
+    // An unsupported source returns no page, like a legacy daemon.
+    let missing = json!({"wallet":"missing","inventory_page":0});
+    assert_eq!(ai(missing.clone())["ok"], false);
+    assert_eq!(mcp(&missing)["error"]["code"], "validation");
+}
+
+#[test]
 fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
     use std::os::unix::fs::PermissionsExt;
     let sandbox = sandbox("empty");
@@ -1720,12 +1775,44 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
     let done = call("ui_wallets_groups_save", save, true);
     assert_eq!(done["ok"], true, "{done}");
     let group = &done["envelope"]["data"]["group"];
+    sandbox.sql("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,direction,asset,amount,created_at)
+        VALUES ('local-a','w','p','one',printf('%064x',10),'txid','a','2026','inbound','BTC',1000,'2026'),
+               ('local-b','w','p','one',printf('%064X',10),'txid','b','2026','inbound','BTC',2000,'2026')");
     let list = call("ui_wallets_groups_list", json!({}), false);
     assert_eq!(
         list["envelope"]["data"]["groups"][0]["group"], *group,
         "{list}"
     );
-    for result in [&options, &list] {
+    let args = json!({
+        "group":group, "version":list["envelope"]["data"]["groups"][0]["version"], "page":0
+    });
+    let desktop = request("ui.wallets.groups.activity", args.clone());
+    assert_eq!(
+        desktop["data"]["entries"][0]["observations"][0]["records"][1]["id"], "local-b",
+        "{desktop}"
+    );
+    let activity = call("ui_wallets_groups_activity", args.clone(), false);
+    assert_eq!(activity["ok"], true, "{activity}");
+    let mcp = sandbox
+        .machine(&[
+            "mcp",
+            "call",
+            "--workspace",
+            "w",
+            "--profile",
+            "p",
+            "--tool",
+            "wallets_groups_activity",
+            "--arguments",
+            &args.to_string(),
+        ])
+        .json();
+    for data in [&activity["envelope"]["data"], &mcp["data"]["data"]] {
+        let leg = &data["entries"][0]["observations"][0];
+        assert_eq!(leg["count"], 2, "{data}");
+        assert!(leg.get("records").is_none() && leg["id"].is_null());
+    }
+    for result in [&options, &list, &activity] {
         for private in [
             "tpub",
             "wpkh(",

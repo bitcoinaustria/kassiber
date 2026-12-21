@@ -569,3 +569,18 @@ fn history_is_scoped_private_and_cleared_on_book_change() {
     assert!(poll(&mut a));
     assert!(current(&a).unwrap().history.is_none());
 }
+
+#[test]
+fn leaving_payments_for_transfer_tools_discards_the_private_preview() {
+    let mut a = app();
+    a.onboarding.identity = Some(Default::default());
+    crate::shell::on_leave(&mut a);
+    edit(&mut a).amount = TextEdit::new("125.00");
+    a.navigate(crate::custody::route::TOOLS);
+    assert_eq!(a.route.0, crate::custody::route::TOOLS);
+    assert!(a.review.payments.is_none());
+    a.go_back();
+    assert_eq!(a.route.0, ROUTE);
+    poll(&mut a);
+    assert!(current(&a).unwrap().amount.text.is_empty());
+}

@@ -68,6 +68,7 @@ fn binance(histories: Histories) -> loopback::Fake {
             rows.into_iter().skip(offset).take(limit).collect()
         };
         let body = match path {
+            "/sapi/v1/account/apiRestrictions" => json!({"enableReading":true}),
             "/sapi/v1/fiat/payments" => {
                 let rows = histories.fiat.len();
                 let size = param(target, "rows").unwrap_or(100) as usize;
@@ -445,6 +446,61 @@ fn binance_refuses_a_page_without_its_total() {
     }
 }
 
+#[test]
+fn binance_rechecks_permissions_before_sync() {
+    for grant in [json!(true), json!("yes")] {
+        let fake = serve("binance", move |_, _, _| {
+            (
+                200,
+                json!({"enableReading":true,"enableWithdrawals":grant}).to_string(),
+            )
+        });
+        let run = sync(&fake, "bitcoin", true);
+        assert_eq!(run.result.unwrap_err().code, "auth_error");
+        let requests = fake.seen.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0]
+            .target
+            .starts_with("/sapi/v1/account/apiRestrictions?"));
+    }
+}
+
+#[test]
+fn binance_refuses_repeated_or_malformed_history_pages() {
+    const FIAT: &str = "/sapi/v1/fiat/payments";
+    let order = &every_kind().fiat[0];
+    for (path, body) in [
+        (FIAT, json!({"total":2, "data":[order]})),
+        (FIAT, json!({"total":1, "data":[order, order]})),
+        (FIAT, json!({"total":3, "data":[{"orderNo":"F2"}]})),
+        (FIAT, json!({"total":2, "data":[]})),
+        (FIAT, json!({"total":2, "data":[null]})),
+        ("/sapi/v1/capital/deposit/hisrec", json!([null])),
+        ("/sapi/v1/capital/withdraw/history", json!([1])),
+        (
+            "/sapi/v1/asset/assetDividend",
+            json!({"rows":[{}],"total":0}),
+        ),
+        ("/sapi/v1/asset/assetDividend", json!({"total":0})),
+        ("/sapi/v1/convert/tradeFlow", json!({"moreData":false})),
+    ] {
+        binance::SPAN.set(Some((T - 1, T + 1)));
+        let first = json!({"total":2, "data":[order]});
+        let fake = serve("binance", move |_, _, target| {
+            if target.split('?').next() != Some(path) {
+                (200, binance_body(target, &[]))
+            } else if path == FIAT && param(target, "page") == Some(1) {
+                (200, first.to_string())
+            } else {
+                (200, body.to_string())
+            }
+        });
+        let run = sync(&fake, "bitcoin", true);
+        assert_eq!(run.result.unwrap_err().code, "protocol_error", "{path}");
+        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+    }
+}
+
 /// Deposit and withdrawal statuses are Binance's own per direction: a
 /// cancelled withdrawal (1) or a pending deposit (0) books nothing, and a
 /// status Binance does not document refuses.
@@ -458,6 +514,7 @@ fn binance_books_only_settled_deposits_and_withdrawals() {
         withdrawals: vec![
             json!({"coin": "BTC", "status": 6, "amount": "0.005", "transactionFee": "0.0001", "applyTime": T + 2, "id": "w-done"}),
             json!({"coin": "BTC", "status": 1, "amount": "0.004", "transactionFee": "0.0001", "applyTime": T + 3, "id": "w-cancelled"}),
+            json!({"coin": "BTC", "status": 7, "amount": "0.004", "applyTime": T + 4, "id": "w-pending-top-up"}),
         ],
         ..Histories::default()
     });
@@ -474,6 +531,18 @@ fn binance_books_only_settled_deposits_and_withdrawals() {
     assert_eq!(ids, ["settled-in", "w-done"]);
     for (deposits, withdrawals) in [
         (
+            vec![json!({"coin":"BTC", "amount":"0.02", "insertTime":T, "txId":"missing"})],
+            vec![],
+        ),
+        (
+            vec![],
+            vec![json!({"coin":"BTC", "amount":"0.01", "applyTime":T, "id":"null","status":null})],
+        ),
+        (
+            vec![],
+            vec![json!({"coin":"BTC", "amount":"0.01", "applyTime":T, "id":"blank","status":" "})],
+        ),
+        (
             vec![
                 json!({"coin": "BTC", "status": 9, "amount": "0.02", "insertTime": T, "txId": "odd"}),
             ],
@@ -482,7 +551,7 @@ fn binance_books_only_settled_deposits_and_withdrawals() {
         (
             vec![],
             vec![
-                json!({"coin": "BTC", "status": 7, "amount": "0.02", "applyTime": T, "id": "odd"}),
+                json!({"coin": "BTC", "status": 9, "amount": "0.02", "applyTime": T, "id": "odd"}),
             ],
         ),
         (

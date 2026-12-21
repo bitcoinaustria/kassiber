@@ -111,6 +111,12 @@ fn ledgerlive_reimport_repairs_a_send_stored_with_the_fee_on_top() {
 
 #[test]
 fn ledgerlive_reimport_leaves_a_send_another_format_stored() {
+    for legacy in [false, true] {
+        check_other_format(legacy);
+    }
+}
+
+fn check_other_format(legacy: bool) {
     let conn = fixture();
     // The same send, typed in through the generic CSV with its fee on top.
     import(
@@ -118,6 +124,15 @@ fn ledgerlive_reimport_leaves_a_send_another_format_stored() {
         "date,txid,direction,asset,amount,fee,amount_includes_fee\n2025-01-02T00:02:03Z,ledger-out,outbound,BTC,0.002,0.00001,false\n",
     )
     .unwrap();
+    if legacy {
+        // Generic exports from before the fee question had no statement
+        // in raw_json. Only the original reader can establish the default.
+        conn.execute(
+            "UPDATE transactions SET raw_json=json_remove(raw_json,'$.amount_includes_fee','$._kassiber_amount_includes_fee') WHERE external_id='ledger-out'",
+            [],
+        )
+        .unwrap();
+    }
     let result = import_kind(
         &conn,
         &format!("{LEDGERLIVE_HEADER}{LEDGERLIVE_OUT}"),

@@ -201,6 +201,8 @@ pub(super) struct Mapper {
     /// funding status, Bitstamp's crypto transactions): only inside the
     /// user-triggered sync, never in the desktop's setup preview.
     enriches: bool,
+    /// Why the setup preview can offer only the Bitcoin mapping.
+    pub(super) crypto_refused: Option<AppError>,
     voided: Vec<PyStr>,
     networks: Vec<(PyStr, &'static str)>,
     merchant: Option<merchant_evidence::Batch>,
@@ -231,6 +233,7 @@ impl Mapper {
             internal: 0,
             counted: None,
             enriches: true,
+            crypto_refused: None,
             voided: vec![],
             networks: vec![],
             merchant: None,
@@ -247,6 +250,25 @@ impl Mapper {
     /// Whether the fetch may read funding evidence (see [`Self::previewing`]).
     pub fn enriches(&self) -> bool {
         self.enriches
+    }
+
+    /// Only a setup preview may try the Bitcoin mapping after a validation
+    /// refusal. Reuse this action's already fetched history, dropping every
+    /// partial tally and row. Network and protocol failures never fall back.
+    pub fn map_history<T>(
+        &mut self,
+        map: impl Fn(&mut Self) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        match map(self) {
+            Err(error)
+                if !self.enriches && self.scope == Scope::Crypto && error.code == "validation" =>
+            {
+                *self = Self::new(self.exchange, Scope::Bitcoin, &self.wallet).previewing();
+                self.crypto_refused = Some(error);
+                map(self)
+            }
+            result => result,
+        }
     }
 
     /// Whether an event moving `assets` (canonical codes; blank codes are

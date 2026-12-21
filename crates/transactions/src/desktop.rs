@@ -6,6 +6,7 @@ mod lineage;
 mod render;
 mod resolve;
 mod sql;
+mod timeline;
 
 pub use dashboard::Zones;
 
@@ -659,6 +660,15 @@ pub fn execute(
             ),
         ]));
     }
+    if kind == "ui.transactions.list" && get(args, "timeline").is_some() && conn.is_autocommit() {
+        // Pin freshness, snapshot identity, grouped IDs and their display rows
+        // together even if another connection imports while the page is read.
+        let tx = conn.unchecked_transaction().map_err(crate::sql::error)?;
+        let result = page(&tx, scope, kind, args);
+        kassiber_store::debug_assert_no_write(&tx, true, "transaction timeline");
+        tx.rollback().map_err(crate::sql::error)?;
+        return result;
+    }
     page(conn, scope, kind, args)
 }
 
@@ -693,6 +703,12 @@ fn install_palette_match(conn: &Connection) -> Result<()> {
 }
 
 fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Result<Value> {
+    let calendar = get(args, "timeline").is_some();
+    if calendar && kind != "ui.transactions.list" {
+        return Err(invalid(
+            "timeline is available only on the transaction list",
+        ));
+    }
     unknown(
         args,
         kind,
@@ -721,6 +737,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             "quick",
             "sort",
             "order",
+            "timeline",
         ],
     )?;
     let query = optional(args, "query")?.unwrap_or_default();
@@ -961,6 +978,21 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     ]);
     if all_terms {
         set(&mut filters, "match_all_terms", Value::Bool(true));
+    }
+    if calendar {
+        return timeline::read(
+            conn,
+            scope,
+            timeline::Query {
+                options: get(args, "timeline").unwrap(),
+                filters,
+                conditions: conditions.join(" AND "),
+                bind,
+                current,
+                limit,
+                cursor: optional(args, "cursor")?,
+            },
+        );
     }
     let count = rows(
         conn,

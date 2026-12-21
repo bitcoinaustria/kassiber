@@ -72,6 +72,43 @@ pub fn script_types_from_detection_payload(
     })
 }
 
+// Refuse private Electrum backups before staging file contents in a form.
+pub fn private_fields(value: &str) -> bool {
+    fn contains(v: &Value) -> bool {
+        match v {
+            Value::Object(o) => o.iter().any(|(k, v)| {
+                (!v.is_null()
+                    && matches!(
+                        k.to_ascii_lowercase().as_str(),
+                        "xprv"
+                            | "xpriv"
+                            | "private_key"
+                            | "privkey"
+                            | "seed"
+                            | "mnemonic"
+                            | "passphrase"
+                    ))
+                    || contains(v)
+            }),
+            Value::Array(a) => a.iter().any(contains),
+            _ => false,
+        }
+    }
+    let raw = value.trim();
+    if raw.starts_with(['{', '[']) && serde_json::from_str::<Value>(raw).is_ok_and(|v| contains(&v))
+    {
+        return true;
+    }
+    raw.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| {
+        s.len() >= 100
+            && [
+                "xprv", "yprv", "zprv", "Yprv", "Zprv", "tprv", "uprv", "vprv", "Uprv", "Vprv",
+            ]
+            .iter()
+            .any(|prefix| s.starts_with(prefix))
+    })
+}
+
 /// `detectWalletMaterial`.
 pub fn detect(value: &str) -> Detection {
     // Labels and hints are shown inline in the setup form, so they are translated here.
@@ -81,8 +118,20 @@ pub fn detect(value: &str) -> Detection {
         hint: hint.map(|h| t(&format!("connections:add.descriptor.material.{h}"))),
     };
     let trimmed = value.trim();
+    if trimmed.len() > 1024 * 1024 || private_fields(trimmed) {
+        return d(Kind::Unknown, "unrecognized", Some("unrecognizedHint"));
+    }
     if trimmed.is_empty() {
         return d(Kind::Empty, "empty", None);
+    }
+    if trimmed.starts_with('[')
+        && trimmed.split_once(']').is_some_and(|(_, key)| {
+            ["xpub", "tpub", "zpub", "vpub"]
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
+        })
+    {
+        return d(Kind::Descriptor, "outputDescriptor", None);
     }
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         return d(Kind::DescriptorJson, "descriptorJson", None);
@@ -90,6 +139,30 @@ pub fn detect(value: &str) -> Detection {
     let lower = trimmed.to_lowercase();
     if lower.starts_with("bsms 1.0") {
         return d(Kind::Bsms, "bsms", None);
+    }
+    if lower.starts_with("addwallet ")
+        || [
+            "descriptor",
+            "receive",
+            "external",
+            "receive_descriptor",
+            "external_descriptor",
+        ]
+        .iter()
+        .any(|k| {
+            lower
+                .strip_prefix(k)
+                .is_some_and(|tail| tail.trim_start().starts_with([':', '=']))
+        })
+        || lower.lines().any(|line| line.trim().starts_with("policy:"))
+        || (lower.starts_with('#')
+            && lower.lines().any(|line| {
+                DESCRIPTOR_PREFIXES
+                    .iter()
+                    .any(|prefix| line.trim().starts_with(prefix))
+            }))
+    {
+        return d(Kind::Descriptor, "outputDescriptor", None);
     }
     if DESCRIPTOR_PREFIXES.iter().any(|p| lower.starts_with(p)) {
         return d(Kind::Descriptor, "outputDescriptor", None);

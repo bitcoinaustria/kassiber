@@ -218,6 +218,68 @@ fn binance_history_a_btc_fee_of_another_coins_trade_is_its_own_row_in_both_scope
     );
 }
 
+#[test]
+fn reordering_monthly_binance_exports_keeps_an_extra_equal_deposit() {
+    let conn = fixture();
+    let a = "100,2025-03-01 10:00:00,Spot,Deposit,BTC,0.10,first\n";
+    let b = a.replace("first", "second");
+    let load = |rows: &str| {
+        import_into(
+            &conn,
+            &format!("{HEADER}{rows}"),
+            Format::BinanceHistory,
+            "Source",
+        )
+    };
+    load(a).unwrap();
+    assert_eq!(field(&load(&format!("{a}{b}")).unwrap(), "imported"), "1");
+    for again in [
+        a.to_owned(),
+        b.clone(),
+        format!("{b}{a}"),
+        format!("{a}{b}"),
+    ] {
+        assert_eq!(field(&load(&again).unwrap(), "imported"), "0");
+    }
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(DISTINCT json_extract(raw_json,'$.Remark')) FROM transactions"
+        ),
+        2
+    );
+}
+
+#[test]
+fn binance_user_ids_keep_separate_accounts_out_of_a_repeat_import() {
+    let a = "100001,2025-03-01 10:00:00,Spot,Deposit,BTC,0.010,\n";
+    let b = a.replace("100001", "100002");
+    let (result, stored) = import("bitcoin", &format!("{a}{b}"), "{}");
+    assert!(result.is_err());
+    assert!(stored.is_empty());
+
+    let conn = fixture();
+    conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
+        .unwrap();
+    let load = |rows: &str| {
+        import_into(
+            &conn,
+            &format!("{HEADER}{rows}"),
+            Format::BinanceHistory,
+            "Source",
+        )
+    };
+    load(a).unwrap();
+    let reformatted = a.replace("0.010,", "0.0100000,");
+    assert_eq!(field(&load(&reformatted).unwrap(), "imported"), "0");
+    for other in [b.clone(), b.replace("03-01", "03-02")] {
+        let refusal = load(&other).unwrap_err();
+        assert_eq!(refusal.code, "validation");
+        assert!(!refusal.message.contains("10000"));
+    }
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+}
+
 /// A second that holds a buy and a sale of the same coin is never netted
 /// into one trade: the export does not say which rows belong together.
 #[test]

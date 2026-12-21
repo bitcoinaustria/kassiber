@@ -2,6 +2,15 @@
 
 Use this reference when the user wants tax calculations, journal entries, quarantine review, or transfer pairing.
 
+For an overview of historical activity, call `ui.transactions.list` with
+`timeline: {"scale":"year"}`. Follow `nextCursor` while `hasMore` is true.
+Keep the same filters and scale. Copy the reply's `snapshot` into
+`timeline.snapshot` and supply up to 20 keys in `timeline.slots`
+to inspect a window. Request one slot and its exact `timeline.wallet`
+lane to inspect events. A gap counts a documented missing-history reason.
+An idle period or a zero gap count cannot establish coverage or tax readiness.
+Paired movements count once across lanes. Use the bucket totals.
+
 ## Processing order
 
 Standard sequence:

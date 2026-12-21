@@ -127,11 +127,15 @@ part of it is quoted.
 | Sync, after the payments | `GET /invoices` | The account's invoices, stored as [merchant evidence](#merchant-invoices). Never in the key check. |
 | Key check | `GET /payments?limit=1`, then `GET /me` | `/me` must answer 401 or 403: a token that reads it can spend and is refused. Answers `read_only: true`. |
 
-A 401 or 403 is `auth_error` with the status only; Coinos's text is never
-shown. Any other error answer of `/payments` or `/invoices` is reported by
-its status and route alone (`Coinos answered HTTP 500 for /invoices`),
-never by its body, which could name a webhook or other payment data; the
-shared transport still retries a 429 or 503 first. There is no provider balance: the read-only token cannot read `/me`.
+On `/payments` and `/invoices`, a 401 or 403 stops the sync with
+`auth_error`. HTTP errors report the status and omit the response body,
+which could name a webhook or other payment data. The
+[shared transport](rust-exchange-sync.md#retrying-a-page) can retry a
+disconnect, HTTP 429 or HTTP 500, 502, 503 or 504. After retries a 429
+yields `rate_limited` and those server errors yield `upstream_error`.
+A failed invoice read with one of those statuses skips the optional
+evidence with a warning. A failed payments read stops the import.
+The read-only token cannot read `/me`, so there is no provider balance.
 
 ## Mapping
 

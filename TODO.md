@@ -2831,8 +2831,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   export attached in chat imports through its own importer, not a column map.
 - [ ] Identify any remaining rates/manual-adjustment workflow gap against the
   existing surfaces before defining an implementation.
-- [ ] Add CLI parity for the desktop's bare-xpub script-type probe, reusing
-  `detect_active_script_types`. Keep pinned script types available, backend
+- [ ] Consider explicit CLI bare-xpub script-type detection, reusing
+  `detect_active_script_types`. Desktop Bitcoin import now asks for an
+  address type locally. Keep pinned script types available, backend
   scope explicit, and fallback behavior documented when no history is found.
 - [ ] Build the dedicated commercial reconciliation queue/workbench on the
   existing BTCPay provenance/document APIs; transaction detail already shows
@@ -2883,6 +2884,9 @@ Remaining:
   cards; a generic-ledger CSV would land in a second wallet and double-count.
 
 ## Desktop and handoffs
+
+- [x] Browse the filtered transaction timeline and inspect exchange rates,
+  matched movements and possible routes in [Matches](docs/reference/desktop.md#matches-and-transfers).
 
 - [ ] Dropdown and menu text fit follow-ups (review of `t3/dropdown-text-fit`):
   the trailing spacer in `kit_menu` and similar rows adds one extra row gap

@@ -537,7 +537,7 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
     for (rid, rounds) in [("r3", 3), ("r4", 2), ("r5", 2)] {
         let receipt = &records[rid].last().unwrap()["data"]["provenance"]["privacy_receipt"];
         assert_eq!(receipt["egress_records"], rounds);
-        assert_eq!(receipt["advertised_tool_count"], 202);
+        assert_eq!(receipt["advertised_tool_count"], 203);
         let bytes = receipt["egress_bytes_out"].as_u64().unwrap() as usize;
         let sent_bytes: usize = requests[start..start + rounds]
             .iter()
@@ -570,12 +570,12 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
     }
     t.mask(|text| {
         text.replace(
+            r#""advertised_tool_count":203,"#,
             r#""advertised_tool_count":202,"#,
-            r#""advertised_tool_count":201,"#,
         )
         .replace(
+            r#"advertised_tool_count\": 203,"#,
             r#"advertised_tool_count\": 202,"#,
-            r#"advertised_tool_count\": 201,"#,
         )
     });
     t.section("provider requests", &sandbox.scrub(&sent));

@@ -324,6 +324,8 @@ pub struct Reply {
     pub chunk_size: Option<usize>,
     /// Keep the connection open after the body until the provider drops.
     pub hold: bool,
+    /// Close the connection before the last byte of a fixed-length reply.
+    pub interrupted: bool,
     /// Build the reply from the body of the request it answers, as the
     /// Python suites' `_Computed` replies did (a provider's next leg after a
     /// tool round, from what that round returned).
@@ -363,6 +365,7 @@ impl Reply {
             body: body.to_vec(),
             chunk_size: None,
             hold: false,
+            interrupted: false,
             computed: None,
             feed: None,
         }
@@ -563,6 +566,10 @@ fn write_reply(stream: &mut std::net::TcpStream, reply: &Reply, stop: &AtomicBoo
         reply.status, reply.content_type
     );
     if stream.write_all(head.as_bytes()).is_err() {
+        return;
+    }
+    if reply.interrupted {
+        let _ = stream.write_all(&reply.body[..reply.body.len().saturating_sub(1)]);
         return;
     }
     match reply.chunk_size {
@@ -811,6 +818,7 @@ impl FakeService {
                         let reply = handler(&request);
                         let reuse = keep_alive
                             && !reply.hold
+                            && !reply.interrupted
                             && request
                                 .header("connection")
                                 .is_none_or(|value| !value.eq_ignore_ascii_case("close"));

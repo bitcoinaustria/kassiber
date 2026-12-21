@@ -25,6 +25,7 @@ macro_rules! web_asset {
 pub static BITCOIN: &[u8] = web_asset!("bitcoin.svg");
 pub static LIQUID: &[u8] = web_asset!("liquid.svg");
 pub static LIGHTNING: &[u8] = web_asset!("lightning.svg");
+static USDT: &[u8] = web_asset!("usdt.svg");
 /// Protocol mark from https://second.tech/images/ark-logo.svg.
 static ARK: &[u8] = web_asset!("ark.svg");
 /// The two unmodified marks from the Ark Labs Arkade brand kit.
@@ -107,6 +108,9 @@ const BOUNDS: &[(u64, [f32; 4])] = &[
     (0x018cc8eca40bf8d3, [0.000, 0.000, 1.000, 1.000]), // strike.jpg
     (0xe3b2adbb888fb228, [0.000, 0.000, 1.000, 1.000]), // swan-bitcoin.svg
     (0x8c8bfb7caacd6e65, [0.207, 0.041, 0.793, 0.959]), // trezor.svg
+    (0x678aa146762d21af, FULL),                         // peach.svg
+    (0x91538254a8e3c119, FULL),                         // boltz.svg
+    (0x912680557c4e5d12, FULL),                         // usdt.svg
     (0x0ac3498bf1d4be40, [0.000, 0.000, 1.000, 1.000]), // wasabi.png
 ];
 
@@ -316,6 +320,7 @@ pub fn rail(app: &App, cx: &Cx<App>, tk: &crate::theme::Tk, rail: RailLogo, titl
     let (art, slot) = role::RAIL;
     fitted(app, cx, rail.logo(tk.dark), tk.r(art), tk.r(slot)).help(title.to_owned())
 }
+
 /// The same artwork, slot and neutral fallback for holdings and paired amounts.
 #[derive(Clone, Copy)]
 pub struct AssetMarks<'a> {
@@ -326,12 +331,16 @@ pub struct AssetMarks<'a> {
 #[derive(Clone, Copy)]
 pub enum AssetMark {
     Rail(RailLogo),
+    Tether,
     Fiat,
     Other,
 }
 
 impl AssetMark {
     pub fn crypto(symbol: &str, rail: &str) -> Self {
+        if symbol.eq_ignore_ascii_case("USDT") {
+            return Self::Tether;
+        }
         match (symbol, rail) {
             (_, "lightning") => Self::Rail(RailLogo::Lightning),
             (_, "liquid") | ("LBTC" | "L-BTC", _) => Self::Rail(RailLogo::Liquid),
@@ -342,10 +351,48 @@ impl AssetMark {
 }
 
 impl AssetMarks<'_> {
+    pub fn provider(self, tk: &crate::theme::Tk, name: &str, size: f32) -> Option<El> {
+        let id = match name {
+            "Pocket Bitcoin" => "pocket-bitcoin",
+            "Bull Bitcoin" => "bullbitcoin",
+            "" | "other" | "cash" => return None,
+            _ => name,
+        };
+        let logo = match id {
+            "Peach" => Logo::svg(web_asset!("peach.svg")),
+            "Boltz" => Logo::svg(web_asset!("boltz.svg")),
+            "RoboSats" => {
+                return Some(
+                    row()
+                        .size(tk.r(size), tk.r(size))
+                        .radius(tk.r(size / 2.))
+                        .fill(tk.sky.solid.alpha(0.18))
+                        .center()
+                        .a11y_hidden()
+                        .child(rune::text("R").font(tk.txs(600.)).color(tk.sky.text)),
+                );
+            }
+            _ => {
+                let source = crate::overview::catalog::SOURCES
+                    .iter()
+                    .find(|src| src.id.eq_ignore_ascii_case(id))?;
+                crate::wallets::add::picker::logo_file(tk, source)?
+            }
+        };
+        Some(fitted_at(
+            self.app,
+            self.scale,
+            logo,
+            tk.r(size),
+            tk.r(size),
+        ))
+    }
+
     pub fn icon(self, tk: &crate::theme::Tk, mark: AssetMark, (art, slot): (f32, f32)) -> El {
         let logo = |logo| fitted_at(self.app, self.scale, logo, tk.r(art), tk.r(slot));
         let glyph = match mark {
             AssetMark::Rail(rail) => return logo(rail.logo(tk.dark)),
+            AssetMark::Tether => return logo(Logo::svg(USDT)),
             AssetMark::Fiat => &crate::icons::BANKNOTE,
             AssetMark::Other => &crate::icons::CIRCLE_DASHED,
         };
@@ -367,6 +414,15 @@ impl AssetMarks<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tether_has_its_own_mark_on_every_rail() {
+        assert!(BOUNDS.contains(&(fnv(USDT), FULL)));
+        for (symbol, rail) in [("USDT", ""), ("usdt", "liquid")] {
+            assert!(matches!(AssetMark::crypto(symbol, rail), AssetMark::Tether));
+        }
+        assert!(matches!(AssetMark::crypto("USDTX", ""), AssetMark::Other));
+    }
 
     #[test]
     fn ark_network_arkade_and_bark_use_distinct_marks_in_both_themes() {

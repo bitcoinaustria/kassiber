@@ -60,11 +60,14 @@ pub fn leaves(from: &str, to: &str) -> bool {
 /// (routes a handler sets directly, e.g. after deleting a connection). Idempotent; true when a
 /// page was left.
 pub fn on_leave(app: &mut App) -> bool {
-    let to = if crate::review::payments::active(app) {
-        app.route.0.clone()
+    // The pairings workspace has separate tasks under one sidebar route.
+    let to = if crate::custody::owns(app.route.path()) {
+        crate::custody::route::task(&app.route.0)
     } else {
-        app.route.path().to_owned()
-    };
+        app.route.path()
+    }
+    .to_owned();
+
     if app.shell.page.is_empty() {
         app.shell.page = to;
         return false;

@@ -184,6 +184,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `store/src/retired.rs` | `drop_device_sync_with_observer` | `TransactionBehavior::Immediate` | open (already) |
 | `store/src/semantics.rs` | `migrate_selected`, `partial_payout` | `TransactionBehavior::Immediate` | open (already) |
 | `store/src/stored_errors.rs` | `migrate` | `TransactionBehavior::Immediate` | open (already) |
+| `transactions/src/desktop.rs` | `execute` | `unchecked_transaction` for timeline grouping and display rows, rolled back | read |
 | `transactions/src/metadata/grouped.rs` | `update` | `WriteLock` before transaction lookup, validation, audit and journal invalidation | write |
 | `transactions/src/metadata.rs` | `Command::Revert` | One `WriteLock` covers transaction and event lookup, pricing revision checks, forward edit and invalidation | write |
 | `transactions/src/sql.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; metadata, notes, tags, documents, loans) | write |
@@ -193,6 +194,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `transfers/src/pairing/service.rs` | `pending` | `BEGIN IMMEDIATE` (was `BEGIN`) | write |
 | `transactions/src/bank_statements/p2p.rs` | `preview` | `unchecked_transaction` | read |
 | `transfers/src/review_cases.rs` | `inspect_core` | `unchecked_transaction` | read |
+| `transfers/src/economics.rs` | `list` | `unchecked_transaction` for transfers, trade history and cached prices, rolled back | read |
 | `wallets/src/analysis_index/reads.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; the durable index may publish) | write |
 | `wallets/src/analysis_index/views.rs` | `with_read` | `SAVEPOINT` | read |
 | `wallets/src/analysis_index/sources.rs` | `build_index_at` | `SAVEPOINT` | read |

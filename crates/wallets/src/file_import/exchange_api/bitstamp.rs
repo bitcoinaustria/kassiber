@@ -76,8 +76,8 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         }
     }
     chronological(&mut events);
-    map(&events, mapper)?;
-    Ok(Some(balance(client)?))
+    mapper.map_history(|mapper| map(&events, mapper))?;
+    client.sync.then(|| balance(client)).transpose()
 }
 
 /// The desktop key check: one read with each permission the sync needs
@@ -172,47 +172,55 @@ fn balance(client: &Client<'_>) -> Result<Balance, AppError> {
 fn read(client: &Client<'_>, path: &str, body: &str) -> Result<Py, AppError> {
     let (url, host, signed_path) = target(client.base, path)?;
     let (consent, deadline) = (client.consent, client.deadline);
-    let response = client.http.authenticated_response(
-        &url,
-        consent,
-        deadline,
-        client.source,
-        REFUSED,
+    client.page(
         || {
-            let (nonce, timestamp) = (nonce()?, now()?.as_millis().to_string());
-            let content_type = if body.is_empty() { "" } else { FORM };
-            let fields = [
-                client.key,
-                "POST",
-                &host,
-                &signed_path,
-                content_type,
-                &nonce,
-                &timestamp,
-                body,
-            ];
-            let signature = signature(client.secret, fields);
-            let auth = format!("BITSTAMP {}", client.key);
-            let mut request = HttpRequest::new("POST", &url).map_err(|e| e.app_error())?;
-            for (name, value) in [
-                ("Accept", "application/json"),
-                ("X-Auth", &auth),
-                ("X-Auth-Signature", &signature),
-                ("X-Auth-Nonce", &nonce),
-                ("X-Auth-Timestamp", &timestamp),
-                ("X-Auth-Version", "v2"),
-            ] {
-                request = request.header(name, value).map_err(|e| e.app_error())?;
-            }
-            if !body.is_empty() {
-                request = request
-                    .header("Content-Type", FORM)
-                    .map_err(|e| e.app_error())?
-                    .body(body.as_bytes().to_vec());
-            }
-            Ok(request)
+            client.http.authenticated_response(
+                &url,
+                consent,
+                deadline,
+                client.source,
+                REFUSED,
+                || {
+                    let (nonce, timestamp) = (nonce()?, now()?.as_millis().to_string());
+                    let content_type = if body.is_empty() { "" } else { FORM };
+                    let fields = [
+                        client.key,
+                        "POST",
+                        &host,
+                        &signed_path,
+                        content_type,
+                        &nonce,
+                        &timestamp,
+                        body,
+                    ];
+                    let signature = signature(client.secret, fields);
+                    let auth = format!("BITSTAMP {}", client.key);
+                    let mut request = HttpRequest::new("POST", &url).map_err(|e| e.app_error())?;
+                    for (name, value) in [
+                        ("Accept", "application/json"),
+                        ("X-Auth", &auth),
+                        ("X-Auth-Signature", &signature),
+                        ("X-Auth-Nonce", &nonce),
+                        ("X-Auth-Timestamp", &timestamp),
+                        ("X-Auth-Version", "v2"),
+                    ] {
+                        request = request.header(name, value).map_err(|e| e.app_error())?;
+                    }
+                    if !body.is_empty() {
+                        request = request
+                            .header("Content-Type", FORM)
+                            .map_err(|e| e.app_error())?
+                            .body(body.as_bytes().to_vec());
+                    }
+                    Ok(request)
+                },
+            )
         },
-    )?;
+        decode,
+    )
+}
+
+fn decode(response: kassiber_net::HttpResponse) -> Result<Py, AppError> {
     let payload = serde_json::from_slice::<Json>(&response.body)
         .ok()
         .map(|value| exact(&value));

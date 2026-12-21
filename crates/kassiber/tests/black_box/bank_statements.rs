@@ -209,6 +209,9 @@ fn every_tool_that_can_carry_bank_evidence_projects_it() {
     }
 }
 
+#[path = "bank_statements/history.rs"]
+mod history;
+
 const P2P_BOOK: &str = r#"
 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
  VALUES('btc','w','p','PRIVATE-WALLET','custom','{"private":"SENTINEL-CONFIG"}','2025'),

@@ -243,6 +243,7 @@ fn strike_destinations_mark_address_or_rail() {
         format!("chain,Mar 09 2026 10:00:00,Send,-0.001,0.00001,{MAIN},"),
         "lnaddr,Mar 09 2026 11:00:00,Send,-0.001,0,alice@example.com,".to_owned(),
         "lnurl,Mar 09 2026 11:30:00,Send,-0.001,0,LNURL1DP68GURN8GHJ7,".to_owned(),
+        "invoice,Mar 09 2026 11:40:00,Receive,0.001,0,LNBC1invoice,".to_owned(),
         "user,Mar 09 2026 12:00:00,Send,-0.001,0,satoshi,".to_owned(),
         "received,Mar 09 2026 13:00:00,Receive,0.001,0,satoshi,".to_owned(),
         format!(
@@ -275,6 +276,8 @@ fn strike_destinations_mark_address_or_rail() {
     assert_eq!(marks(&"ab".repeat(32)), (None, None));
     assert_eq!(marks("strike:lnhash"), (None, None));
     assert_eq!(raw["strike:lnhash"]["_strike_lightning"], json!(true));
+    // With no hash or payment type, only the invoice identifies the rail.
+    assert_eq!(raw["strike:invoice"]["_strike_lightning"], json!(true));
     let payment_hash: String = conn
         .query_row(
             "SELECT payment_hash FROM transactions WHERE external_id = 'strike:lnhash'",

@@ -597,7 +597,7 @@ mod tests {
             col()
                 .w_full()
                 .h_full()
-                .children(super::super::info::panel(a, &a.tk(), &c, 820.))
+                .children(super::super::info::panel(a, &a.tk(), &c, 820., None))
                 .children(layer)
         });
         let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));

@@ -245,16 +245,20 @@ fn bitstamp_refuses_btc_rows_it_cannot_book_by_name() {
 #[test]
 fn bitstamp_throttling_is_retried_with_a_fresh_signature_then_imports() {
     let mut script = Script::new();
-    script.faults = vec![(1, 429, "{}".into())];
+    script.faults = vec![
+        (1, 429, "{}".into()),
+        (2, 400, r#"{"status":"error","code":"400.067"}"#.into()),
+        (3, 200, r#"{"status":"error","code":"400.002"}"#.into()),
+    ];
     let (fake, nonces) = serve_script(script);
     let run = run(&backend("bitstamp", &fake.url), "bitstamp", "", true, online());
     assert_eq!(at(&run.result.unwrap(), "imported"), &Py::from(8));
     let targets = targets(&fake);
-    assert_eq!(targets[1], targets[2]);
+    assert!(targets[1..=4].iter().all(|target| *target == targets[1]));
     // The fake checks every signature; the retry's nonce is new.
     assert!(fake.seen.lock().unwrap().iter().all(|r| r.signed));
     let nonces = nonces.lock().unwrap();
-    assert_ne!(nonces[1], nonces[2]);
+    assert!(nonces.windows(2).all(|pair| pair[0] != pair[1]));
 }
 
 #[test]
@@ -901,8 +905,7 @@ fn bitstamp_csv_rows_learn_txids_from_a_later_sync() {
     }
 }
 
-/// The desktop's setup preview reads the history and the balance only;
-/// the crypto transactions belong to the sync the user starts.
+/// The desktop's setup preview reads only the history.
 #[test]
 fn bitstamp_setup_preview_reads_no_crypto_transactions() {
     let (fake, _) = serve_script(Script::new());
@@ -911,7 +914,7 @@ fn bitstamp_setup_preview_reads_no_crypto_transactions() {
     desktop::preview(&book(), &backend("bitstamp", &fake.url), &gate, "test", consent).unwrap();
     let sent = targets(&fake);
     assert!(!sent.is_empty());
-    assert!(sent.iter().all(|t| !t.starts_with("/api/v2/crypto-transactions/")), "{sent:?}");
+    assert!(sent.iter().all(|t| t.starts_with("/api/v2/user_transactions/")), "{sent:?}");
 }
 
 type Checkpoint = (String, String, String, i64, String, String, Option<String>);

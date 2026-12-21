@@ -1,14 +1,27 @@
-//! Navigation state of the Transfers screen (`routes/transfers-custody/routeSearch.ts`).
+//! Navigation state of Matches and its transfer tools.
 //!
 //! `/transfers` is the screen; `/swaps` and `/custody-gaps` are its names from before the
-//! redesign and redirect with their navigation state (`routeTree.tsx`). Only this bounded state
-//! enters the screen: a `link` (open "Link manually" on a transaction, or `new`), a saved view
-//! of the suggestions, or the developer-gated advanced tools (`section=advanced`, a tab, a gap).
+//! redesign. The transfer tools accept a `link` (open
+//! "Link manually" on a transaction, or `new`), a saved view of the suggestions or
+//! the developer-gated advanced tools (`section=advanced`, a tab, a gap).
 
 use crate::app::App;
-pub const HOME: &str = "/transfers";
+
 pub const PAYMENT: &str = "/transfers?section=payment";
 pub const STATEMENT: &str = "/transfers?section=payment&source=file";
+pub const HOME: &str = "/transfers";
+pub const TOOLS: &str = "/transfers?section=tools";
+
+/// Each task owns its private previews. Link IDs, saved filters and advanced
+/// tabs still belong to a single instance of the transfer tools.
+pub fn task(url: &str) -> &'static str {
+    match url {
+        HOME => HOME,
+        PAYMENT => PAYMENT,
+        STATEMENT => STATEMENT,
+        _ => TOOLS,
+    }
+}
 
 /// `link=new`: "Link manually" with nothing picked yet.
 pub const LINK_NEW: &str = "new";
@@ -228,7 +241,8 @@ pub fn href(s: &Search) -> String {
 /// The router's handling of `/transfers`, `/swaps` and `/custody-gaps` (`routeTree.tsx`): the
 /// canonical target, or None when `to` already is it.
 pub fn redirect(app: &App, path: &str, query_str: &str) -> Option<String> {
-    if matches!(format!("{path}{query_str}").as_str(), PAYMENT | STATEMENT) {
+    let url = format!("{path}{query_str}");
+    if matches!(url.as_str(), HOME | TOOLS | PAYMENT | STATEMENT) {
         return None;
     }
     let raw = params(query_str);
@@ -246,7 +260,7 @@ pub fn redirect(app: &App, path: &str, query_str: &str) -> Option<String> {
             }
         }
     };
-    (target != format!("{path}{query_str}")).then_some(target)
+    (target != url).then_some(target)
 }
 
 #[cfg(test)]
@@ -255,6 +269,54 @@ mod tests {
 
     fn p(q: &str) -> Vec<(String, String)> {
         params(q)
+    }
+
+    #[test]
+    fn match_actions_route_to_their_own_tasks_without_private_search_state() {
+        let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
+        a.prefs.developer_tools = false;
+        a.navigate("/swaps");
+        assert_eq!(a.route.0, HOME);
+        super::super::open_tools(&mut a);
+        assert_eq!(
+            a.custody.page.tab,
+            Some(super::super::page::StatusTab::Linked)
+        );
+        a.go_back();
+        assert_eq!(a.route.0, HOME);
+        super::super::open_suggestions(&mut a);
+        assert_eq!(a.route.0, TOOLS);
+        assert_eq!(
+            a.custody.page.tab,
+            Some(super::super::page::StatusTab::Needs)
+        );
+        super::super::open_transfers(&mut a);
+        assert_eq!(a.route.0, TOOLS);
+        assert_eq!(a.custody.page.tab, None);
+        a.go_back();
+        a.navigate("/transfers?link=new");
+        assert_eq!(a.route.0, "/transfers?link=new");
+        assert_eq!(task(&a.route.0), TOOLS);
+        a.navigate("/transfers?section=advanced&tab=components");
+        assert_eq!(a.route.0, HOME);
+    }
+
+    #[test]
+    fn an_economic_comparison_does_not_replace_the_cached_transfer_list() {
+        use crate::app::tests::{answer, inject, quiet_app};
+        use serde_json::json;
+        let mut a = quiet_app();
+        let kind = "ui.transfers.list";
+        let list = json!({"pairs":[]});
+        let id = inject(&mut a, kind, "custody.page.pairs");
+        answer(&mut a, &id, kind, list.clone());
+        a.pump();
+        assert_eq!(a.read(kind), Some(&list));
+        let id = inject(&mut a, kind, "custody.economics.list");
+        answer(&mut a, &id, kind, json!({"events":[{"estimated":true}]}));
+        a.pump();
+        assert_eq!(a.read(kind), Some(&list));
     }
 
     #[test]

@@ -109,6 +109,7 @@ fn rust_only_names() -> Vec<String> {
 fn rust_only_tools_are_exposed_at_their_grant() {
     for (name, grant, destructive) in [
         ("list", "read", false),
+        ("activity", "read", false),
         ("options", "read", false),
         ("save", "operator", true),
         ("dissolve", "operator", true),
@@ -292,9 +293,34 @@ fn frozen_residuals(definition: &mut Value) {
         assert!(text.contains(bulk));
         *description = text.replace(bulk, "").into();
     }
+    if name == "transactions_list" {
+        let description = at(definition, "description").unwrap();
+        assert!(
+            matches!(description, Value::Str(text) if text.as_str().unwrap().contains("UTC period"))
+        );
+        *description = s("Read a bounded list of recent transactions for the active profile.");
+    }
+    if name == "transfers_list" {
+        let Some(Value::Str(description)) = at(definition, "description") else {
+            panic!("missing transfers description");
+        };
+        *description = description.as_str().unwrap()
+            .strip_suffix(" For purchases, sales and swaps compared with market prices and fees, set economics=true.")
+            .expect("opt-in economics read").into();
+    }
     let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
         return;
     };
+    if name == "wallets_utxos" {
+        // The frozen inventory schema predates optional page selection.
+        assert_eq!(
+            field(field(properties, "inventory_page"), "type"),
+            &s("integer")
+        );
+        if let Value::Dict(fields) = properties {
+            fields.retain(|(k, _)| *k != Key::from("inventory_page"));
+        }
+    }
     if matches!(
         name.as_str(),
         "source_funds_review_context" | "source_funds_cases_save"
@@ -411,6 +437,62 @@ fn frozen_residuals(definition: &mut Value) {
             );
             if let Value::Dict(fields) = properties {
                 fields.retain(|(k, _)| *k != Key::from("investigation"));
+            }
+        }
+        "transfers_list" => {
+            // Economics is an opt-in page on the existing local read.
+            assert_eq!(field(field(properties, "economics"), "type"), &s("boolean"));
+            assert_eq!(
+                field(field(properties, "limit"), "maximum"),
+                &Value::Int(250.into())
+            );
+            for name in ["offset", "annual_index"] {
+                assert_eq!(field(field(properties, name), "type"), &s("integer"));
+                assert_eq!(
+                    field(field(properties, name), "minimum"),
+                    &Value::Int(0.into())
+                );
+            }
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(key, _)| {
+                    !["economics", "limit", "offset", "annual_index"]
+                        .iter()
+                        .any(|name| *key == Key::from(*name))
+                });
+            }
+        }
+        "transactions_list" => {
+            // The optional timeline and its cursor were added after Python froze.
+            // Check the new limits before comparing the ordinary list as before.
+            let timeline = field(properties, "timeline");
+            assert_eq!(field(timeline, "type"), &s("object"));
+            assert_eq!(field(timeline, "additionalProperties"), &Value::Bool(false));
+            let fields = field(timeline, "properties");
+            assert!(matches!(fields, Value::Dict(items) if items.len() == 5));
+            assert_eq!(
+                list(field(field(fields, "scale"), "enum")),
+                &[s("year"), s("month"), s("day")]
+            );
+            for key in ["snapshot", "wallet"] {
+                assert_eq!(field(field(fields, key), "type"), &s("string"));
+            }
+            let slots = field(fields, "slots");
+            assert_eq!(field(slots, "type"), &s("array"));
+            assert_eq!(field(field(slots, "items"), "type"), &s("string"));
+            assert_eq!(field(slots, "maxItems"), &Value::Int(20.into()));
+            let offset = field(fields, "offset");
+            assert_eq!(field(offset, "type"), &s("integer"));
+            assert_eq!(field(offset, "minimum"), &Value::Int(0.into()));
+            assert_eq!(field(field(properties, "cursor"), "type"), &s("string"));
+            let description = at(properties, "limit")
+                .and_then(|limit| at(limit, "description"))
+                .unwrap();
+            assert!(
+                matches!(description, Value::Str(text) if text.as_str().unwrap().contains("timeline"))
+            );
+            *description = s("Maximum number of transactions to return.");
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(k, _)| *k != Key::from("timeline") && *k != Key::from("cursor"));
             }
         }
         "read_skill_reference" => {

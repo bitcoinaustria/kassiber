@@ -26,6 +26,7 @@ fn asset(id: &str, value: &str) -> J {
 fn tx(id: &str, amount: J, flow: &str, at: &str, wallet: &str) -> J {
     json!({
         "transaction_id": id,
+        "status": "BOOKED_BALANCE_CHANGED",
         "asset_id": amount["asset_id"],
         "currency_id": amount["currency_id"],
         "wallet_id": wallet,
@@ -277,7 +278,7 @@ fn history() -> Vec<J> {
 /// The scripted server: documented shapes, two operations per page.
 #[derive(Clone)]
 struct Script {
-    limits: (u16, String),
+    key: (u16, String),
     assets: J,
     operations: Vec<J>,
     page: usize,
@@ -287,7 +288,7 @@ struct Script {
 impl Script {
     fn new() -> Self {
         Self {
-            limits: (401, r#"{"error":{"code":"insufficient_scope"}}"#.into()),
+            key: (200, r#"{"data":{"scopes":["transaction","trading"],"label":"private-label","allowed_ips":["192.0.2.1"],"short_token":"not-for-storage"}}"#.into()),
             assets: json!([
                 {"id": "f0f13b6a-0000-4000-8000-000000000001", "name": "Grayscale Bitcoin Mini Trust", "symbol": "BTC", "type": "equity_security", "group": "ETF"},
                 {"id": BTC.to_uppercase(), "name": "Bitcoin", "symbol": "BTC", "type": "CRYPTO", "group": "CRYPTOCOIN"},
@@ -312,12 +313,18 @@ impl Script {
                 .map(str::to_owned)
         };
         match path {
-            "/v1/trading-limits" => self.limits.clone(),
-            "/v1/assets" => (
-                200,
-                json!({"data": self.assets, "self_cursor": "", "next_cursor": "", "has_next_page": false})
-                    .to_string(),
-            ),
+            "/v1/api-keys/current" => self.key.clone(),
+            "/v1/assets" => {
+                let requested = param("id");
+                let mut assets = self.assets.clone();
+                if let Some(rows) = assets.as_array_mut() {
+                    rows.retain(|row| match &requested {
+                        None => row["available"] != false,
+                        Some(ids) => ids.split("%2C").any(|id| row["id"] == id),
+                    });
+                }
+                (200, json!({"data": assets, "self_cursor": "", "next_cursor": "", "has_next_page": false}).to_string())
+            }
             "/v1/currencies" => (
                 200,
                 json!({"data": [{"id": EUR, "symbol": "EUR", "name": "Euro"}, {"id": USD, "symbol": "USD", "name": "US Dollar"}]})
@@ -452,7 +459,7 @@ fn bitpanda_reads_only_and_maps_every_btc_event() {
     assert_eq!(
         served.targets(),
         [
-            "/v1/trading-limits",
+            "/v1/api-keys/current",
             "/v1/assets?page_size=100",
             "/v1/currencies",
             "/v1/operations?page_size=100",
@@ -709,32 +716,181 @@ fn bitpanda_withdrawal_amount_may_include_its_fee() {
 
 #[test]
 fn bitpanda_refuses_keys_that_can_trade() {
-    for status in [200, 404] {
+    for scope in ["trading-write", "earn-write", "card-write", "unknown", ""] {
         let mut script = Script::new();
-        script.limits = (status, r#"{"data":{}}"#.into());
+        script.key = (
+            200,
+            json!({"data":{"scopes":["trading","transaction",scope]}}).to_string(),
+        );
         let (served, run) = sync(script);
         let error = run.result.unwrap_err();
-        assert_eq!(error.code, "auth_error", "{status}");
-        assert!(error.message.contains("can trade"), "{}", error.message);
-        // Nothing but the scope check was read, and nothing was imported.
-        assert_eq!(served.targets(), ["/v1/trading-limits"]);
+        assert_eq!(error.code, "auth_error", "{scope}");
+        assert_eq!(
+            at(error.details.as_ref().unwrap(), "reason"),
+            &s("bitpanda_write_scope")
+        );
+        assert_eq!(served.targets(), ["/v1/api-keys/current"]);
         assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
     }
-    // 403 means the scope is missing too, like 401.
+    for (status, body, code) in [
+        (200, r#"{"data":{"scopes":["trading"]}}"#, "auth_error"),
+        (200, r#"{"data":{"scopes":["transaction"]}}"#, "auth_error"),
+        (200, r#"{"data":{}}"#, "protocol_error"),
+        (401, "{}", "auth_error"),
+        (403, "{}", "auth_error"),
+        (404, "{}", "protocol_error"),
+    ] {
+        let mut script = Script::new();
+        script.key = (status, body.into());
+        let (served, run) = sync(script);
+        assert_eq!(run.result.unwrap_err().code, code);
+        assert_eq!(served.targets(), ["/v1/api-keys/current"]);
+    }
     let mut script = Script::new();
-    script.limits = (403, "{}".into());
-    assert!(sync(script).1.result.is_ok());
-    // Any other answer cannot tell, so nothing is read.
-    let mut script = Script::new();
-    script.limits = (500, "oops".into());
+    script.key = (500, "oops".into());
     let (served, run) = sync(script);
     let error = run.result.unwrap_err();
-    assert!(
-        error.message.starts_with("HTTP 500 from backend"),
-        "{}",
-        error.message
+    assert_eq!(error.code, "upstream_error");
+    assert!(error.retryable);
+    assert_eq!(served.targets(), ["/v1/api-keys/current"; 3]);
+}
+
+#[test]
+fn bitpanda_counts_only_booked_transactions_in_history_and_balance() {
+    let mut script = Script::new();
+    let deposit = |id: &str| {
+        after(
+            tx(
+                id,
+                btc("0.001"),
+                "INCOMING",
+                "2024-01-01T00:00:00Z",
+                "w-btc",
+            ),
+            "0.001",
+        )
+    };
+    let mut legs = vec![deposit("real")];
+    for status in [
+        "BOOKED_BALANCE_UNCHANGED",
+        "CANCELLED",
+        "REJECTED",
+        "REFUNDED",
+        "OTHER",
+    ] {
+        legs.push(with(after(deposit(status), "-1"), "status", json!(status)));
+    }
+    script.operations = vec![
+        op("op-1", "DEPOSIT", legs),
+        op("op-2", "WITHDRAWAL", vec![json!({"status":"CANCELLED"})]),
+    ];
+    let run = sync(script).1;
+    let result = run.result.unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(1));
+    assert_eq!(at(at(&result, "provider_balance"), "status"), &s("matches"));
+    assert_eq!(
+        count(
+            &run.conn,
+            "SELECT count(*) FROM transactions WHERE external_id='bitpanda:real'"
+        ),
+        1
     );
-    assert_eq!(served.targets().len(), 1);
+    for status in [J::Null, json!("pending"), json!(1)] {
+        let mut script = Script::new();
+        script.operations[1]["transactions"][0]["status"] = status;
+        let run = sync(script).1;
+        assert!(run.result.unwrap_err().message.contains("booking status"));
+        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+    }
+}
+
+#[test]
+fn bitpanda_refuses_one_transaction_that_is_both_booked_and_cancelled() {
+    let deposit = tx(
+        "same",
+        btc("0.001"),
+        "INCOMING",
+        "2024-01-01T00:00:00Z",
+        "w-btc",
+    );
+    let voided = with(deposit.clone(), "status", json!("CANCELLED"));
+    for operations in [
+        vec![op("one", "DEPOSIT", vec![deposit.clone(), voided.clone()])],
+        vec![
+            op("one", "DEPOSIT", vec![voided]),
+            op("two", "DEPOSIT", vec![deposit]),
+        ],
+    ] {
+        let mut script = Script::new();
+        script.operations = operations;
+        let run = sync(script).1;
+        assert_eq!(run.result.unwrap_err().code, "protocol_error");
+        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+    }
+}
+
+#[test]
+fn bitpanda_resync_stops_if_an_old_booking_did_not_change_the_balance() {
+    let mut script = Script::new();
+    let deposit = |id| {
+        tx(
+            id,
+            btc("0.001"),
+            "INCOMING",
+            "2024-01-01T00:00:00Z",
+            "w-btc",
+        )
+    };
+    script.operations = vec![op("first", "DEPOSIT", vec![deposit("old")])];
+    let (_, run) = sync(script.clone());
+    run.result.unwrap();
+    let conn = run.conn;
+    script.operations[0]["transactions"][0]["status"] = json!("BOOKED_BALANCE_UNCHANGED");
+    script
+        .operations
+        .push(op("second", "DEPOSIT", vec![deposit("new")]));
+    let server = serve_script(script);
+    let again = || {
+        loopback::sync(
+            &conn,
+            &backend("bitpanda", &server.fake.url),
+            "bitpanda",
+            "",
+            true,
+            online(),
+        )
+    };
+    let error = again().unwrap_err();
+    assert_eq!(error.code, "validation");
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 1);
+    conn.execute(
+        "UPDATE transactions SET excluded=1 WHERE external_id='bitpanda:old'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(at(&again().unwrap(), "imported"), &Py::from(1));
+}
+
+#[test]
+fn bitpanda_never_treats_throttling_as_proof_of_read_only_access() {
+    let limited = r#"{"error":{"code":"rate_limit_exceeded"}}"#;
+    let mut script = Script::new();
+    script.faults = vec![(0, 403, limited.into()), (5, 200, limited.into())];
+    let (served, run) = sync(script);
+    run.result.unwrap();
+    let requests = served.targets();
+    assert_eq!(&requests[..2], &["/v1/api-keys/current"; 2]);
+    assert!(requests[5].contains("cursor="));
+    assert_eq!(requests[5], requests[6]);
+    let mut writable = Script::new();
+    writable.key = (
+        200,
+        r#"{"data":{"scopes":["trading","transaction","card-write"]}}"#.into(),
+    );
+    writable.faults = vec![(0, 401, limited.into())];
+    let (served, run) = sync(writable);
+    assert_eq!(run.result.unwrap_err().code, "auth_error");
+    assert_eq!(served.targets(), ["/v1/api-keys/current"; 2]);
 }
 
 #[test]
@@ -768,6 +924,10 @@ fn bitpanda_malformed_pages_fail_closed() {
             "Bitpanda page announced another page without a cursor",
         ),
         (
+            r#"{"data":[],"has_next_page":true,"next_cursor":"c+2=="}"#,
+            "Bitpanda returned an empty page with a continuation",
+        ),
+        (
             r#"{"data":[{"transactions":[]}],"has_next_page":false}"#,
             "Bitpanda operation without an id",
         ),
@@ -779,6 +939,11 @@ fn bitpanda_malformed_pages_fail_closed() {
             "{body}"
         );
     }
+    let oversized = json!({"data":vec![json!({});101], "has_next_page":false});
+    assert_eq!(page(&oversized.to_string()).code, "protocol_error");
+    let mut empty = Script::new();
+    empty.faults = vec![(4, 200, r#"{"data":[],"has_next_page":false}"#.into())];
+    assert_eq!(refusal(empty).code, "protocol_error");
     // A cursor seen before would loop forever.
     let mut script = Script::new();
     script.faults = vec![(
@@ -807,6 +972,8 @@ fn bitpanda_needs_one_btc_crypto_asset() {
         json!([]),
         json!([{"id": BTC, "symbol": "BTC", "type": "CRYPTO"}, {"id": ETH, "symbol": "BTC", "group": "cryptocoin"}]),
         json!([{"symbol": "BTC", "type": "CRYPTO"}]),
+        json!([{"id": BTC, "symbol": "BTC", "type": "equity_security", "group": "ETF"}]),
+        json!([{"id": BTC, "symbol": "BTC", "group": "ETF", "available": false}]),
     ] {
         let mut script = Script::new();
         script.assets = assets.clone();
@@ -1169,6 +1336,34 @@ fn amount_of(conn: &Connection, external_id: &str) -> (String, String, i64) {
     .unwrap()
 }
 
+#[test]
+fn bitpanda_resolves_delisted_holdings_and_fees_only_by_their_missing_ids() {
+    let mut script = Script::new();
+    script.assets[2]["available"] = json!(false);
+    script.assets[3]["available"] = json!(false);
+    script.operations.push(swap_op());
+    // A cancelled movement cannot trigger another asset lookup.
+    script.operations.push(op(
+        "skipped",
+        "DEPOSIT",
+        vec![json!({
+            "status":"CANCELLED", "asset_id":"b86c8888-0000-0000-0000-000000000000"
+        })],
+    ));
+    let (served, run) = sync_crypto(script);
+    run.result.unwrap();
+    assert_eq!(amount_of(&run.conn, "bitpanda:t-eth").1, "ETH");
+    let paths = served.targets();
+    let requested = paths
+        .iter()
+        .filter(|target| target.starts_with("/v1/assets?id="))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        requested,
+        [&format!("/v1/assets?id={ETH}%2C{BEST}&page_size=100")]
+    );
+}
+
 /// docs/plan/24-crypto-assets.md: in crypto scope other crypto assets are
 /// imported (buys priced, swaps paired once, a BEST fee as its own row),
 /// metals are still left out, and the BTC balance check is unchanged.
@@ -1411,6 +1606,21 @@ fn bitpanda_btc_fee_after_the_latest_btc_transaction_leaves_the_balance_unknown(
         kassiber_pyjson::dumps(at(&result, "provider_balance"), &Default::default()).unwrap(),
         r#"{"status": "unavailable", "asset": "BTC", "reason": "a BTC fee after a BTC wallet's latest transaction is in no reported balance"}"#
     );
+}
+
+/// A BTC fee must not bring the ETH trade into a Bitcoin-only wallet.
+#[test]
+fn bitpanda_bitcoin_scope_refuses_an_eth_trade_with_a_btc_fee() {
+    let mut script = Script::new();
+    script.operations.push(eth_buy_with_btc_fee("0.01"));
+    let (_, run) = sync(script);
+    let error = run.result.unwrap_err();
+    assert_eq!(error.code, "validation");
+    assert!(error
+        .hint
+        .as_deref()
+        .is_some_and(|hint| hint.contains("asset_scope")));
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
 }
 
 /// A third-asset BTC fee finer than 1 msat refuses the sync instead of

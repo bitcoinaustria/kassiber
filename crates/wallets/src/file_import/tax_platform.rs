@@ -74,6 +74,57 @@ fn platform(format: Format) -> &'static Platform {
         _ => &COINTRACKING,
     }
 }
+
+/// Recover the original venue and trade reference from a retained export.
+/// A subsequent valuation can replace the book's pricing reference.
+/// An optional note on a referenced trade can change without altering the
+/// original legs. Keep the note on the stored row and omit it in comparisons.
+pub(super) fn trade_reference(format: Format, raw: &mut Json) -> Option<(String, String)> {
+    let source = platform(format);
+    let columns = Columns::new(&csv::Row {
+        headers: raw.as_object()?.keys().cloned().collect(),
+        data: raw.clone(),
+        rest: None,
+        original: None,
+    });
+    let venue = columns
+        .opt(source.counterparty)
+        .unwrap_or_else(|| source.name.into());
+    let id = columns.opt(source.txid)?;
+    raw.as_object_mut()?.retain(|key, _| {
+        !matches!(
+            river::column(key).as_str(),
+            "comment" | "comments" | "comment (optional)"
+        )
+    });
+    Some((venue.to_lowercase(), id))
+}
+
+/// The dedicated reader accepts several export versions. An inbox file
+/// with two competing spellings of one input needs explicit review.
+pub(super) fn ambiguous_columns(
+    format: Format,
+    names: &std::collections::BTreeSet<String>,
+) -> bool {
+    let p = platform(format);
+    [
+        p.date,
+        p.fee_asset,
+        p.fee_amount,
+        p.txid,
+        p.note[0],
+        p.note[1],
+    ]
+    .into_iter()
+    .any(|aliases| {
+        aliases
+            .iter()
+            .filter(|name| names.contains(&river::column(name)))
+            .nth(1)
+            .is_some()
+    })
+}
+
 pub(super) const FIAT: &[&str] = kassiber_transactions::FIAT_CODES;
 fn fail(message: impl Into<String>, hint: &str) -> AppError {
     AppError::new("validation", message).with_hint(hint)
@@ -517,8 +568,16 @@ fn parse(
     format: Format,
     target: Option<Target<'_>>,
 ) -> Result<(Vec<csv::Row>, Tally), AppError> {
+    parse_table(platform_csv::load(file)?, format, target)
+}
+
+/// Read the same captured rows for inspection and for a file import.
+pub(super) fn parse_table(
+    (header, rows): (Vec<String>, Vec<csv::Row>),
+    format: Format,
+    target: Option<Target<'_>>,
+) -> Result<(Vec<csv::Row>, Tally), AppError> {
     let provider = platform(format);
-    let (header, rows) = platform_csv::load(file)?;
     let missing: Vec<_> = provider
         .required
         .iter()
@@ -1057,21 +1116,7 @@ fn swap(
 }
 
 fn query(conn: &Connection, sql: &str, args: &[Sql]) -> Result<Vec<Fields>, AppError> {
-    let mut stmt = conn.prepare(sql).map_err(database_error)?;
-    let keys = stmt
-        .column_names()
-        .iter()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>();
-    let rows = stmt
-        .query_map(params_from_iter(args), |row| {
-            keys.iter()
-                .enumerate()
-                .map(|(i, key)| Ok((key.clone(), row.get(i)?)))
-                .collect()
-        })
-        .map_err(database_error)?;
-    rows.collect::<Result<_, _>>().map_err(database_error)
+    query_fields(conn, sql, params_from_iter(args))
 }
 fn chain_id(value: &str) -> Option<String> {
     let value = kassiber_pytext::strip(value);

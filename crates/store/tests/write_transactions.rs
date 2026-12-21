@@ -223,6 +223,16 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
         "read-only snapshot",
     ),
     (
+        "crates/transactions/src/desktop.rs",
+        "execute",
+        "read-only: timeline counts, grouping and display rows in one snapshot, rolled back",
+    ),
+    (
+        "crates/transfers/src/economics.rs",
+        "list",
+        "read-only: compares transfers, trade history and cached prices in one snapshot, rolled back",
+    ),
+    (
         "crates/transfers/src/review_cases.rs",
         "inspect_core",
         "read-only snapshot",
@@ -610,7 +620,6 @@ const ROLLBACK_TO_CEILINGS: &[(&str, usize)] = &[
     ("crates/wallets/src/file_import/attachment.rs", 1),
     ("crates/wallets/src/file_import/document/coordinator.rs", 1),
     ("crates/wallets/src/file_import/document_chat.rs", 2),
-    ("crates/wallets/src/file_import/exchange_api.rs", 1),
     ("crates/wallets/src/file_import/samourai.rs", 1),
 ];
 

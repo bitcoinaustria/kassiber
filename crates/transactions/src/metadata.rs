@@ -62,6 +62,13 @@ pub enum Command {
     Stale,
     Records(RecordOptions),
     History(HistoryOptions),
+    /// A notification may undo only the exclusion it announced.
+    UndoExclusion {
+        transaction: String,
+        event: String,
+        source: String,
+        reason: Option<String>,
+    },
     Revert {
         transaction: String,
         event: String,
@@ -484,6 +491,24 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
         Command::Stale => stale(conn, scope.profile_id),
         Command::Records(options) => records::list(conn, scope, options),
         Command::History(options) => history::list(conn, scope, options),
+        Command::UndoExclusion {
+            transaction,
+            event,
+            source,
+            reason,
+        } => {
+            let lock = kassiber_store::WriteLock::begin(conn, "undo_exclusion").map_err(error)?;
+            let result = history::undo_exclusion(
+                &lock,
+                scope,
+                transaction,
+                event,
+                source,
+                reason.as_deref(),
+            )?;
+            lock.commit().map_err(error)?;
+            Ok(result)
+        }
         Command::Revert {
             transaction,
             event,

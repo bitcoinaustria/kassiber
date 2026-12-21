@@ -1,5 +1,5 @@
-//! A group is a summary above the account table. Only real accounts open a
-//! connection page, participate in totals or expose source actions.
+//! A Bitcoin account group has a local activity page and no wallet identity.
+//! Only individual accounts participate in totals or expose source actions.
 use super::{add::exchange::model::format_msat_as_btc, conn, detail::ui};
 use crate::{
     app::{App, Reply, Ticket, ToastTone},
@@ -7,7 +7,7 @@ use crate::{
     icons as I,
     theme::Tk,
     ui::{
-        button::{Size, Variant, button},
+        button::{Size, Variant, button, icon_button},
         ic,
         oneline::{Cut, revealed},
     },
@@ -18,10 +18,14 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 mod editor;
+mod home;
 
 #[derive(Deserialize)]
-struct Account {
-    wallet: String,
+pub(super) struct Account {
+    pub wallet: String,
+    utxos: Option<u64>,
+    #[serde(default)]
+    stale: bool,
     name: String,
     available: bool,
     #[serde(default)]
@@ -30,10 +34,15 @@ struct Account {
 }
 
 #[derive(Deserialize)]
-struct Group {
-    group: String,
-    label: String,
-    accounts: Vec<Account>,
+pub(super) struct Group {
+    pub group: String,
+    pub label: String,
+    pub accounts: Vec<Account>,
+    #[serde(default)]
+    network: String,
+    #[serde(default)]
+    version: String,
+    utxos: Option<u64>,
     balance_msat: Option<i64>,
     stale: bool,
     overlap: bool,
@@ -45,9 +54,157 @@ pub(super) struct State {
     scope: Value,
     loading: Option<Ticket>,
     groups: Vec<Group>,
-    expanded: BTreeSet<String>,
+    page: Option<Page>,
     failed: bool,
     editor: Option<editor::Editor>,
+}
+
+pub(super) struct Submitted {
+    ticket: Ticket,
+    scope: Value,
+    group: Option<String>,
+}
+
+#[derive(Default)]
+struct Page {
+    group: String,
+    requested: u64,
+    loading: Option<Ticket>,
+    data: Value,
+    failed: bool,
+    expanded: Option<usize>,
+}
+
+fn visible(a: &App) -> bool {
+    (a.route.path() == "/connections" || super::route_id(a).is_some())
+        && !a.locked
+        && !a.prefs.hide_sensitive()
+        && !super::detail::switching_book(a)
+}
+
+pub(super) fn route(a: &App) -> Option<&str> {
+    a.route
+        .0
+        .strip_prefix("/connections?accounts=")
+        .filter(|s| !s.is_empty() && !s.contains(['/', '?', '#', '&']))
+}
+
+pub(super) fn cache_key(a: &App) -> Option<u64> {
+    (!groups(a).is_empty()).then_some(a.book_generation)
+}
+
+pub(super) fn groups(a: &App) -> &[Group] {
+    let state = &a.wallets.account_groups;
+    if state.current(a) { &state.groups } else { &[] }
+}
+
+pub(super) fn current(a: &App) -> Option<&Group> {
+    let id = route(a)?;
+    groups(a).iter().find(|g| g.group == id)
+}
+
+pub(super) fn parent<'a>(a: &'a App, id: &str) -> Option<&'a Group> {
+    groups(a)
+        .iter()
+        .find(|g| g.accounts.iter().any(|c| c.wallet == id))
+}
+
+pub(super) fn open(a: &mut App, id: &str) {
+    if groups(a).iter().any(|g| g.group == id)
+        && !id.contains(['/', '?', '#', '&'])
+        && !a.wallets.account_groups.editing()
+    {
+        a.navigate(&format!("/connections?accounts={id}"));
+    }
+}
+
+fn open_member(a: &mut App, id: &str) {
+    if current(a).is_some_and(|g| g.accounts.iter().any(|c| c.wallet == id))
+        && !id.contains(['/', '?', '#'])
+        && conn::find(a, id).is_some()
+    {
+        super::tree::open(a, id, None, None);
+    }
+}
+
+pub(super) fn view(a: &App, cx: &mut rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+    if a.wallets.account_groups.current(a) {
+        editor::mount(a, tk, layer);
+    }
+    home::view(a, cx, tk)
+}
+
+fn count(n: usize) -> String {
+    tc("connections:accountGroups.count", n, &[])
+}
+
+fn request_page(a: &mut App, page: u64) {
+    let Some(g) = current(a) else { return };
+    if g.accounts.iter().any(|c| !c.available) || g.version.is_empty() {
+        return;
+    }
+    let group = g.group.clone();
+    let state = &a.wallets.account_groups;
+    let allowed = match &state.page {
+        None => page == 0,
+        Some(p) => {
+            p.group == group
+                && p.loading.is_none()
+                && !p.failed
+                && p.data["page"]
+                    .as_u64()
+                    .is_some_and(|n| n.abs_diff(page) == 1 && (n > page || p.data["more"] == true))
+        }
+    };
+    if !allowed {
+        return;
+    }
+    let args = json!({"expected_scope":state.scope,"group":group,"version":g.version,"page":page});
+    let ticket = a.send_ticket(
+        "ui.wallets.groups.activity",
+        args,
+        "wallets.groups.activity",
+    );
+    let p = a.wallets.account_groups.page.get_or_insert_with(|| Page {
+        group,
+        ..Default::default()
+    });
+    p.loading = Some(ticket);
+    p.requested = page;
+}
+
+fn activity_reply(a: &mut App, r: &Reply) {
+    let Some(g) = current(a) else { return };
+    let Some(p) = a
+        .wallets
+        .account_groups
+        .page
+        .as_ref()
+        .filter(|p| p.group == g.group && p.loading.as_ref().is_some_and(|t| t.answers(a)))
+    else {
+        return;
+    };
+    let valid = r.error.is_none()
+        && r.kind == "ui.wallets.groups.activity"
+        && r.data["group"] == g.group
+        && r.data["version"] == g.version
+        && r.data["page"] == p.requested
+        && r.data["entries"].as_array().is_some_and(|rows| {
+            rows.len() <= 25
+                && rows.iter().all(|tx| {
+                    tx["observations"].as_array().is_some_and(|legs| {
+                        !legs.is_empty()
+                            && legs
+                                .iter()
+                                .all(|leg| g.accounts.iter().any(|c| leg["wallet"] == c.wallet))
+                    })
+                })
+        });
+    let p = a.wallets.account_groups.page.as_mut().unwrap();
+    p.loading = None;
+    p.failed = !valid;
+    p.expanded = None;
+    p.data = if valid { r.data.clone() } else { Value::Null };
 }
 
 impl State {
@@ -55,10 +212,16 @@ impl State {
         self.editor.is_some()
     }
 
-    fn same_book(&self, a: &App) -> bool {
+    fn editor_on_route(&self, a: &App) -> bool {
         a.route.path() == "/connections"
-            && !a.locked
-            && !a.prefs.hide_sensitive()
+            && self
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.group.as_deref() == route(a))
+    }
+
+    fn same_book(&self, a: &App) -> bool {
+        visible(a)
             && a.read("ui.profiles.snapshot").is_some_and(|p| {
                 p["activeProfileId"].is_string()
                     && p["activeProfileId"] == self.scope["profile_id"]
@@ -77,14 +240,36 @@ fn key(name: &str) -> String {
 }
 
 pub(super) fn poll(a: &mut App) -> bool {
-    if a.route.path() != "/connections" || a.locked || a.prefs.hide_sensitive() {
+    if !visible(a) {
         let changed = a.wallets.account_groups.generation.is_some();
         if changed {
             a.wallets.account_groups = State::default();
         }
         return changed;
     }
+    // Switching between the list and a group changes only the query.
+    // The shell's path-based leave hook does not run in this case.
+    if a.wallets.account_groups.editing() && !a.wallets.account_groups.editor_on_route(a) {
+        a.wallets.account_groups.editor = None;
+        return true;
+    }
     if a.wallets.account_groups.current(a) {
+        let state = &a.wallets.account_groups;
+        if state
+            .page
+            .as_ref()
+            .is_some_and(|p| Some(p.group.as_str()) != route(a))
+        {
+            a.wallets.account_groups.page = None;
+            return true;
+        }
+        if state.page.is_none()
+            && current(a)
+                .is_some_and(|g| !g.version.is_empty() && g.accounts.iter().all(|c| c.available))
+        {
+            request_page(a, 0);
+            return true;
+        }
         return false;
     }
     let scope = a.expected_scope();
@@ -112,7 +297,6 @@ pub(super) fn poll(a: &mut App) -> bool {
         scope,
         loading: Some(ticket),
         editor: state.editor.take(),
-        expanded: std::mem::take(&mut state.expanded),
         ..Default::default()
     };
     true
@@ -122,23 +306,27 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("wallets.groups.") {
         return;
     }
-    // These reads belong only to the requesting page or editor.
+    // Group results belong only to the requesting page, editor or write.
     a.reads.remove_unique(&r.kind);
+    if tag == "wallets.groups.save" {
+        editor::write_reply(a, r);
+        return;
+    }
     let state = &a.wallets.account_groups;
-    // A submitted write still belongs to this editor if a refresh started
-    // before its response. Reads must match the generation as well.
-    if !state.same_book(a) || (tag != "wallets.groups.save" && !state.current(a)) {
+    if !state.current(a) {
         return;
     }
     match tag {
+        "wallets.groups.activity" => activity_reply(a, r),
         "wallets.groups.list" if state.loading.as_ref().is_some_and(|t| t.answers(a)) => {
+            a.wallets.list.invalidate_accounts();
             let state = &mut a.wallets.account_groups;
             state.loading = None;
             let groups = serde_json::from_value(r.data["groups"].clone());
             state.failed = r.error.is_some() || groups.is_err();
             state.groups = groups.unwrap_or_default();
         }
-        "wallets.groups.options" | "wallets.groups.save"
+        "wallets.groups.options"
             if state
                 .editor
                 .as_ref()
@@ -152,7 +340,11 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
 }
 
 fn manage(a: &mut App, group: Option<String>) {
-    if !a.wallets.account_groups.current(a) {
+    if !a.wallets.account_groups.current(a)
+        || a.wallets.group_write.is_some()
+        || a.route.path() != "/connections"
+        || group.as_deref() != route(a)
+    {
         return;
     }
     let ticket = options(a, group.as_deref());
@@ -165,6 +357,15 @@ fn options(a: &mut App, group: Option<&str>) -> Ticket {
         args["group"] = json!(group);
     }
     a.send_ticket("ui.wallets.groups.options", args, "wallets.groups.options")
+}
+
+pub(super) fn leave(a: &mut App) {
+    let state = &mut a.wallets.account_groups;
+    state.editor = None;
+    state.page = None;
+    if !visible(a) {
+        a.wallets.account_groups = State::default();
+    }
 }
 
 pub(super) fn escape(a: &mut App) -> bool {
@@ -192,124 +393,98 @@ fn amount(msat: Option<i64>) -> String {
     format!("{local} BTC")
 }
 
-fn group_row(a: &App, tk: &Tk, g: &Group) -> El {
-    let expanded = a.wallets.account_groups.expanded.contains(&g.group);
-    let id = g.group.clone();
-    let toggle = id.clone();
-    let count = tc("connections:accountGroups.count", g.accounts.len(), &[]);
-    let total = amount(g.balance_msat);
-    let mut panel = col().w_full().gap(tk.r(0.35)).child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.65))
-            .flex_wrap()
-            .child(
-                row()
-                    .key(format!("account-group-{id}"))
-                    .role("button")
-                    .focusable(true)
-                    .label(format!("{} · {count} · {total}", g.label))
-                    .center_y()
-                    .gap(tk.r(0.5))
-                    .grow(1.)
-                    .w(0.)
-                    .min_w(tk.r(9.))
-                    .padding(tk.r(0.4))
-                    .radius(tk.r(0.4))
-                    .hover(tk.accent)
-                    .child(ic(
-                        if expanded {
-                            &I::CHEVRON_DOWN
-                        } else {
-                            &I::CHEVRON_RIGHT
-                        },
-                        tk.r(1.),
-                        tk.muted_fg,
-                    ))
-                    .child(
-                        revealed(g.label.clone(), Cut::Middle)
-                            .font(tk.tsm(600.))
-                            .color(tk.fg)
-                            .shrink(),
-                    )
-                    .child(ui::badge_secondary(tk, &count))
-                    .on_press(move |a: &mut App| {
-                        let set = &mut a.wallets.account_groups.expanded;
-                        if !set.remove(&toggle) {
-                            set.insert(toggle.clone());
-                        }
-                    }),
-            )
-            .child(text(total).font(tk.tsm(550.)).color(tk.fg))
-            .child(
-                button(
-                    tk,
-                    format!("manage-{id}"),
-                    Variant::Outline,
-                    Size::Sm,
-                    None,
-                    &key("manageShort"),
-                    true,
-                )
-                .on_press(move |a: &mut App| manage(a, Some(id.clone()))),
-            ),
-    );
-    let warning = if g.overlap {
-        Some("overlap")
-    } else if g.accounts.iter().any(|c| !c.available) {
-        Some("changedAccount")
-    } else if g.balance_msat.is_none() {
-        Some("missing")
-    } else if g.stale {
-        Some("stale")
-    } else {
-        None
+pub(super) fn header(a: &App, tk: &Tk, id: &str, shown: usize, collapsed: bool) -> El {
+    let Some(g) = groups(a).iter().find(|g| g.group == id) else {
+        return rune::el();
     };
-    if let Some(w) = warning {
-        panel = panel.child(
-            text(key(w))
-                .color(tk.warn.text)
-                .font(tk.tsm(400.))
-                .wrap()
-                .w_full(),
-        );
-    }
-    if expanded {
-        for c in &g.accounts {
-            let wallet = c.wallet.clone();
-            let balance = if c.available {
-                amount(c.balance_msat)
+    let all = shown == g.accounts.len();
+    let caption = if all {
+        count(shown)
+    } else {
+        tr(
+            "connections:accountGroups.filtered",
+            &[
+                ("n", &shown.to_string()),
+                ("total", &g.accounts.len().to_string()),
+            ],
+        )
+    };
+    let total = if all {
+        amount(g.balance_msat)
+    } else {
+        key("filteredBalance")
+    };
+    let fold = format!("account:{id}");
+    let id = id.to_owned();
+    let toggle = icon_button(
+        tk,
+        format!("accounts-fold-{id}"),
+        Variant::Ghost,
+        tk.r(1.9),
+        if collapsed {
+            &I::CHEVRON_RIGHT
+        } else {
+            &I::CHEVRON_DOWN
+        },
+        tk.r(1.),
+        tr(
+            if collapsed {
+                "connections:groups.expand"
             } else {
-                key("unavailable")
-            };
-            panel = panel.child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .key(format!("group-wallet-{wallet}"))
-                    .role("button")
-                    .focusable(true)
-                    .label(format!("{} · {balance}", c.name))
-                    .gap(tk.r(0.5))
-                    .padding(tk.r(0.45))
-                    .pl(tk.r(2.))
-                    .radius(tk.r(0.4))
-                    .hover(tk.accent)
-                    .child(
-                        revealed(c.name.clone(), Cut::Middle)
-                            .font(tk.tsm(450.))
-                            .color(tk.fg)
-                            .grow(1.)
-                            .w(0.),
-                    )
-                    .child(text(balance).font(tk.tsm(400.)).color(tk.muted_fg))
-                    .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
-                    .on_press(move |a: &mut App| a.navigate(&format!("/connections/{wallet}"))),
-            );
+                "connections:groups.collapse"
+            },
+            &[("store", &g.label)],
+        ),
+    )
+    .expanded(!collapsed)
+    .on_press(move |a: &mut App| {
+        let set = &mut a.wallets.list.collapsed;
+        if !set.remove(&fold) {
+            set.insert(fold.clone());
         }
-    }
-    panel
+    });
+    let main = row()
+        .key(format!("accounts-open-{id}"))
+        .role("button")
+        .focusable(true)
+        .label(format!("{} · {caption} · {total}", g.label))
+        .grow(1.)
+        .w(0.)
+        .center_y()
+        .gap(tk.r(0.65))
+        .hover(tk.row_hover)
+        .focus_highlight(tk.accent)
+        .py(tk.r(0.65))
+        .child(ic(&I::WALLET_CARDS, tk.r(1.3), tk.chart_btc))
+        .child(
+            col()
+                .grow(1.)
+                .w(0.)
+                .child(
+                    revealed(g.label.clone(), Cut::Middle)
+                        .font(tk.tsm(600.))
+                        .color(tk.fg),
+                )
+                .child(text(caption).font(tk.txs(450.)).color(tk.muted_fg)),
+        )
+        .children(
+            (g.stale || g.balance_msat.is_none())
+                .then(|| ic(&I::CIRCLE_ALERT, tk.r(1.), tk.warn.text)),
+        )
+        .child(text(total).font(tk.tsm(550.)).color(tk.fg))
+        .child(ic(&I::CHEVRON_RIGHT, tk.r(0.9), tk.muted_fg))
+        .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+            open(a, &id);
+            tx.scroll_to_instant("app-main", 0., 0.);
+        });
+    row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.3))
+        .fill(tk.muted.alpha(0.3))
+        .pr(tk.r(0.8))
+        .child(toggle)
+        .child(main)
 }
 
 pub(super) fn panel(a: &App, tk: &Tk, layer: &mut Vec<El>, conns: &[conn::Conn]) -> Option<El> {
@@ -374,15 +549,73 @@ pub(super) fn panel(a: &App, tk: &Tk, layer: &mut Vec<El>, conns: &[conn::Conn])
                     Size::Sm,
                     Some(&I::PLUS),
                     &key("organize"),
-                    true,
+                    a.wallets.group_write.is_none(),
                 )
                 .on_press(|a: &mut App| manage(a, None)),
             ),
     );
+    // A group remains manageable even after its last active account
+    // disappears from the normal table.
+    let active: BTreeSet<_> = conns
+        .iter()
+        .filter(|c| !super::list::in_archive(c))
+        .map(|c| c.id.as_str())
+        .collect();
     for g in &state.groups {
-        card = card.child(group_row(a, tk, g));
+        if g.accounts
+            .iter()
+            .any(|c| active.contains(c.wallet.as_str()))
+        {
+            continue;
+        }
+        let id = g.group.clone();
+        card = card.child(
+            button(
+                tk,
+                format!("accounts-inactive-{id}"),
+                Variant::Ghost,
+                Size::Sm,
+                Some(&I::WALLET_CARDS),
+                &g.label,
+                true,
+            )
+            .on_press(move |a: &mut App| open(a, &id)),
+        );
     }
     Some(card)
+}
+
+#[cfg(test)]
+pub(super) fn grouped_book(a: &mut App) {
+    a.route = crate::app::Route("/connections".into());
+    a.shell.page = a.route.0.clone();
+    a.prefs.privacy = crate::app::Privacy::Normal;
+    a.locked = false;
+    a.onboarding.identity = Some(Default::default());
+    a.reads.insert(
+        "ui.profiles.snapshot".into(),
+        crate::scene_reply(json!({"activeProfileId":"p","activeWorkspaceId":"w"}), None),
+    );
+    a.reads.insert(
+        "ui.overview.snapshot".into(),
+        crate::scene_reply(
+            json!({"connections":[
+                {"id":"w","kind":"descriptor","label":"Treasury","network":"signet","balance":1.0},
+                {"id":"b","kind":"descriptor","label":"Savings","network":"signet","balance":2.0},
+                {"id":"other","kind":"address","label":"Other","network":"signet","balance":4.0}
+            ]}),
+            None,
+        ),
+    );
+    *a.wallets.list.groups_mut() = None;
+    a.wallets.account_groups=State{
+        generation:Some(a.book_generation),
+        scope:a.expected_scope(),
+        groups:serde_json::from_value(json!([{"group":"g","version":"v","label":"Family","network":"signet","balance_msat":300000000000_i64,"stale":false,"overlap":false,"accounts":[
+            {"wallet":"w","name":"Treasury","available":true},{"wallet":"b","name":"Savings","available":true}
+        ]}])).unwrap(),
+        ..Default::default()
+    };
 }
 
 #[cfg(test)]
@@ -392,6 +625,56 @@ mod tests {
         Privacy, Route,
         tests::{answer, inject_ticket, quiet_app},
     };
+
+    #[test]
+    fn activity_only_installs_for_the_requested_group_page_and_book() {
+        for case in [
+            "book", "profile", "masked", "version", "page", "route", "ok",
+        ] {
+            let mut a = quiet_app();
+            grouped_book(&mut a);
+            open(&mut a, "g");
+            assert!(poll(&mut a));
+            assert!(!poll(&mut a));
+            let kind = "ui.wallets.groups.activity";
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (tag, _, _))| *tag == "wallets.groups.activity")
+                .unwrap()
+                .0
+                .clone();
+            let mut data = json!({"group":"g","version":"v","page":0,"entries":[],"more":true});
+            match case {
+                "book" => a.book_generation += 1,
+                "profile" => a.wallets.account_groups.scope["profile_id"] = json!("another"),
+                "masked" => a.prefs.privacy = Privacy::HideAll,
+                "version" => data["version"] = json!("another"),
+                "page" => data["page"] = json!(1),
+                "route" => a.navigate("/connections"),
+                _ => {}
+            }
+            crate::app::tests::drop_answers(&mut a);
+            answer(&mut a, &id, kind, data);
+            a.pump();
+            let page = a.wallets.account_groups.page.as_ref().unwrap();
+            assert_eq!(page.data.is_object(), case == "ok", "{case}");
+            if case == "ok" {
+                request_page(&mut a, 2);
+                assert!(
+                    a.wallets
+                        .account_groups
+                        .page
+                        .as_ref()
+                        .unwrap()
+                        .loading
+                        .is_none()
+                );
+                request_page(&mut a, 1);
+                assert_eq!(a.wallets.account_groups.page.as_ref().unwrap().requested, 1);
+            }
+        }
+    }
 
     #[test]
     fn wallet_commands_leave_an_open_group_editor_alone() {
