@@ -149,7 +149,11 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.source_funds.evidence.inspect",
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
+    "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
     "ui.wallets.output_descriptor",
+    "ui.wallets.read_public_export",
     "ui.connections.exchange.preview",
     "ui.connections.coinos.key_guide",
     "ui.connections.coinos.test",
@@ -164,6 +168,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.reports.export_wealth_pdf",
     "ui.reports.export_wealth_xlsx",
     "ui.reports.export_wealth_csv",
+    "ui.wallets.groups.activity",
     "ui.wallets.groups.list",
     "ui.wallets.groups.options",
     "ui.wallets.groups.save",
@@ -326,6 +331,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(wallets::KINDS.iter().copied().filter(|k| {
         [
             "ui.wallets.preview_descriptor",
+            "ui.wallets.read_public_export",
             "ui.wallets.output_descriptor",
         ]
         .contains(k)
@@ -1013,18 +1019,28 @@ impl Daemon {
             return Ok((Some(record), false));
         }
         let mut args = get(request, "args").cloned();
-        if matches!(
-            kind_text.as_str(),
-            "ui.wallets.output_descriptor"
-                | "ui.profiles.separate_plan"
-                | "ui.profiles.separate"
-                | "ui.wallets.addresses"
-                | "ui.reports.private_origins"
-                | freshness::product::CHECKED_SYNC
-        ) && args
-            .as_ref()
-            .and_then(|a| get(a, "expected_scope"))
-            .is_none()
+        let exclusion_undo = kind_text == "ui.transactions.history.revert"
+            && args
+                .as_ref()
+                .and_then(|a| get(a, "require_current_exclusion"))
+                .is_some();
+        if (exclusion_undo
+            || matches!(
+                kind_text.as_str(),
+                "ui.wallets.read_public_export"
+                    | "ui.wallets.output_descriptor"
+                    | "ui.profiles.separate_plan"
+                    | "ui.profiles.separate"
+                    | "ui.wallets.addresses"
+                    | "ui.wallets.inbox_plan"
+                    | "ui.wallets.inbox_apply"
+                    | "ui.reports.private_origins"
+                    | freshness::product::CHECKED_SYNC
+            ))
+            && args
+                .as_ref()
+                .and_then(|a| get(a, "expected_scope"))
+                .is_none()
         {
             return Err(AppError::new("validation", "Expected book scope is required").into());
         }

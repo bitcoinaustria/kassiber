@@ -33,7 +33,11 @@ pub fn exchange_error_class(code: &str) -> &'static str {
         "auth_error" | "auth_required" | "unauthorized" | "permission_denied" => "auth",
         "rate_limited" => "rate_limited",
         "network_egress_disabled" | "offline" => "offline",
-        "backend_timeout" | "network_error" | "backend_unreachable" | "timeout" => "network",
+        "backend_timeout"
+        | "network_error"
+        | "backend_unreachable"
+        | "timeout"
+        | "upstream_error" => "network",
         "protocol_error" => "protocol",
         "validation" => "validation",
         "config_error" => "config",

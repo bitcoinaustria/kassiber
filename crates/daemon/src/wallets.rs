@@ -12,6 +12,7 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.utxos",
     "ui.wallets.create",
     "ui.wallets.preview_descriptor",
+    "ui.wallets.read_public_export",
     "ui.wallets.output_descriptor",
     "ui.wallets.update",
     "ui.wallets.delete",
@@ -47,6 +48,49 @@ pub(super) fn handle(
             .as_ref()
             .expect("opened")
             .wallet_utxos(args, daemon.runtime_config.default_backend.as_deref())?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            false,
+        ));
+    }
+    if kind == "ui.wallets.read_public_export" {
+        use kassiber_wallets::public_reader;
+        let args = args.unwrap_or(&Value::Null);
+        let invalid = || {
+            AppError::new(
+                "validation",
+                "Select one public wallet export for this Bitcoin network",
+            )
+        };
+        let fields = 1 + usize::from(get(args, "script_type").is_some());
+        if !matches!(args, Value::Dict(pairs) if pairs.len() == fields) {
+            return Err(invalid().into());
+        }
+        let binding = daemon
+            .book_mut()?
+            .service("ui.networks.binding", &dict::<&str>([]))?;
+        let network = if get(&binding, "state") == Some(&s("unbound")) {
+            "main"
+        } else {
+            match get(&binding, "environment") {
+                Some(Value::Str(v)) => v.as_str().ok_or_else(invalid)?,
+                _ => return Err(invalid().into()),
+            }
+        };
+        let file = crate::imports::optional_string(args, "source_file")?;
+        let input = crate::imports::optional_string(args, "wallet_material")?;
+        let script = crate::imports::optional_string(args, "script_type")?;
+        let accounts = match (file, input) {
+            (Some(path), None)
+                if fields == 1 && get(args, "source_file") == Some(&s(path.as_str())) =>
+            {
+                public_reader::read_file(std::path::Path::new(&path), network)
+            }
+            (None, Some(text)) => public_reader::read(text.as_bytes(), network),
+            _ => None,
+        }
+        .ok_or_else(invalid)?;
+        let payload = kassiber_wallets::review_public(accounts, network, script.as_deref())?;
         return Ok((
             Some(with_request_id(success(kind, payload), request_id)),
             false,
@@ -368,7 +412,8 @@ fn build_config(args: &Value, update: bool) -> Result<Json, AppError> {
     }
     if let Some(material) = material {
         let single = crate::imports::optional_string(args, "script_type")?;
-        let mut options = json!({"script_type":single});
+        let mut options = json!({"script_type":single,"chain":c["chain"],"network":c["network"],
+          "descriptor":c["descriptor"],"change_descriptor":c["change_descriptor"]});
         if let Some(types) = types {
             options["script_types"] = types.clone();
         }

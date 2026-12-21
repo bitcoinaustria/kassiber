@@ -244,7 +244,7 @@ pub(crate) fn sniffed_rows(text: &str) -> (Vec<Vec<String>>, Option<AppError>) {
 /// carriage return must be followed by a line feed.
 fn parse(text: &str, d: Dialect, bare_cr: bool) -> (Vec<Vec<String>>, Option<AppError>) {
     let mut records = vec![];
-    let result = visit(text, d, bare_cr, usize::MAX, |row| {
+    let result = visit(text, d, bare_cr, usize::MAX, false, |row| {
         records.push(row);
         Ok(())
     });
@@ -256,7 +256,28 @@ pub(super) fn visit_delimited(
     max_columns: usize,
     row: impl FnMut(Vec<String>) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    visit(text, sniff(text), true, max_columns, row)
+    visit(text, sniff(text), true, max_columns, false, row)
+}
+
+/// Refuse truncated quoted fields during inbox inspection. The provider
+/// importers retain their existing non-strict csv.reader dialect.
+pub(super) fn visit_inbox(
+    text: &str,
+    max_columns: usize,
+    fixed_delimiter: Option<char>,
+    row: impl FnMut(Vec<String>) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let dialect = if let Some(delimiter) = fixed_delimiter {
+        Dialect {
+            delimiter,
+            quote: '"',
+            double: true,
+            spaces: false,
+        }
+    } else {
+        sniff(text)
+    };
+    visit(text, dialect, true, max_columns, true, row)
 }
 
 fn visit(
@@ -264,6 +285,7 @@ fn visit(
     d: Dialect,
     bare_cr: bool,
     max_columns: usize,
+    strict: bool,
     mut emit: impl FnMut(Vec<String>) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
     let mut row = vec![];
@@ -276,6 +298,16 @@ fn visit(
                 if d.double && chars.peek() == Some(&d.quote) {
                     chars.next();
                 } else {
+                    if strict
+                        && chars
+                            .peek()
+                            .is_some_and(|&ch| ![d.delimiter, '\r', '\n'].contains(&ch))
+                    {
+                        return Err(AppError::new(
+                            "inbox_invalid_quotes",
+                            "Invalid quoted field",
+                        ));
+                    }
                     quoted = false;
                     continue;
                 }
@@ -332,6 +364,12 @@ fn visit(
             ));
         }
     }
+    if strict && quoted {
+        return Err(AppError::new(
+            "inbox_invalid_quotes",
+            "Unclosed quoted field",
+        ));
+    }
     if touched || !row.is_empty() {
         if row.len() >= max_columns {
             return Err(super::workbook::too_large());
@@ -342,7 +380,11 @@ fn visit(
     Ok(())
 }
 pub(super) fn load(file: &str) -> Result<(Vec<String>, Vec<csv::Row>), AppError> {
-    let records = raw_rows(file)?;
+    Ok(table(raw_rows(file)?))
+}
+
+/// Use the same header normalization for a bounded, already-read inbox selection.
+pub(super) fn table(records: Vec<Vec<String>>) -> (Vec<String>, Vec<csv::Row>) {
     let mut records = records
         .into_iter()
         .filter(|r| r.iter().any(|s| !kassiber_pytext::strip(s).is_empty()));
@@ -369,7 +411,7 @@ pub(super) fn load(file: &str) -> Result<(Vec<String>, Vec<csv::Row>), AppError>
             }
         })
         .collect();
-    Ok((header, rows))
+    (header, rows)
 }
 
 #[cfg(test)]

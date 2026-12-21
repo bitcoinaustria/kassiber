@@ -1,10 +1,11 @@
 use super::ingestion::ObservationBuilder;
+use super::occurrences::OccurrenceResolver;
 use super::value::{json, Value};
 use crate::{database_error, publication::row::rows};
 use kassiber_envelope::AppError;
 use kassiber_pyjson::Options;
 use kassiber_store::rusqlite::{params, params_from_iter, types::Value as Sql, Connection, Params};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[path = "durable_schema.rs"]
 mod schema;
@@ -34,7 +35,7 @@ fn write(
     sql: &str,
     params: impl Params,
 ) -> kassiber_store::rusqlite::Result<usize> {
-    let result = conn.execute(sql, params)?;
+    let result = conn.prepare_cached(sql)?.execute(params)?;
     #[cfg(any(test, feature = "test-harness"))]
     fixture::after_write(sql);
     Ok(result)
@@ -223,6 +224,19 @@ pub fn contributing_sources(
     ))
 }
 
+type WalletMetadata = HashMap<String, (Value, Value)>;
+
+fn preload_wallets(conn: &Connection) -> Result<WalletMetadata, AppError> {
+    let mut map = HashMap::new();
+    for row in read(conn, "SELECT id, kind, config_json FROM wallets", [])? {
+        map.insert(
+            text(&row["id"]),
+            (row["kind"].clone(), row["config_json"].clone()),
+        );
+    }
+    Ok(map)
+}
+
 fn contribute(
     conn: &Connection,
     profile: &str,
@@ -230,31 +244,73 @@ fn contribute(
     key: i64,
     row: Option<Value>,
 ) -> Result<BTreeSet<String>, AppError> {
-    let mut old: BTreeSet<String> = read(conn, "SELECT node_id FROM chain_index_source_nodes WHERE profile_id=? AND source_table=? AND source_key=?", params![profile,table,key])?.iter().map(|row| text(&row["node_id"])).collect();
-    write(conn, "DELETE FROM chain_index_source_nodes WHERE profile_id=? AND source_table=? AND source_key=?", params![profile,table,key]).map_err(database_error)?;
-    write(
-        conn,
-        "DELETE FROM chain_index_sources WHERE profile_id=? AND source_table=? AND source_key=?",
-        params![profile, table, key],
-    )
-    .map_err(database_error)?;
+    let occurrences = OccurrenceResolver::read(conn, profile)?;
+    let (nodes, _) =
+        contribute_with_context(conn, profile, table, key, row, None, &occurrences, false)?;
+    Ok(nodes)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn contribute_with_context(
+    conn: &Connection,
+    profile: &str,
+    table: &str,
+    key: i64,
+    row: Option<Value>,
+    wallets: Option<&WalletMetadata>,
+    base_occurrences: &OccurrenceResolver<'_>,
+    empty_profile: bool,
+) -> Result<(BTreeSet<String>, Option<Value>), AppError> {
+    let mut old: BTreeSet<String> = if empty_profile {
+        BTreeSet::new()
+    } else {
+        let existing: BTreeSet<String> = read(
+            conn,
+            "SELECT node_id FROM chain_index_source_nodes WHERE profile_id=? AND source_table=? AND source_key=?",
+            params![profile, table, key],
+        )?
+        .iter()
+        .map(|row| text(&row["node_id"]))
+        .collect();
+        write(
+            conn,
+            "DELETE FROM chain_index_source_nodes WHERE profile_id=? AND source_table=? AND source_key=?",
+            params![profile, table, key],
+        )
+        .map_err(database_error)?;
+        write(
+            conn,
+            "DELETE FROM chain_index_sources WHERE profile_id=? AND source_table=? AND source_key=?",
+            params![profile, table, key],
+        )
+        .map_err(database_error)?;
+        existing
+    };
     let Some(mut row) = row.filter(|row| {
         (table == "transaction_graph_cache" || row["profile_id"] == profile)
             && (table != "chain_analysis_reference_assertions" || row["active"] == 1)
     }) else {
-        return Ok(old);
+        return Ok((old, None));
     };
     if table == "transactions" {
-        let wallets = read(
-            conn,
-            "SELECT * FROM wallets WHERE id=?",
-            [text(&row["wallet_id"])],
-        )?;
-        let wallet = wallets.first().unwrap_or(&Value::Null);
-        row["wallet_kind"] = wallet["kind"].clone();
-        row["wallet_config_json"] = wallet["config_json"].clone();
+        let wallet_id = text(&row["wallet_id"]);
+        if let Some(wallets) = wallets {
+            if let Some((kind, config_json)) = wallets.get(&wallet_id) {
+                row["wallet_kind"] = kind.clone();
+                row["wallet_config_json"] = config_json.clone();
+            } else {
+                row["wallet_kind"] = Value::Null;
+                row["wallet_config_json"] = Value::Null;
+            }
+        } else {
+            let found = read(conn, "SELECT * FROM wallets WHERE id=?", [wallet_id])?;
+            let wallet = found.first().unwrap_or(&Value::Null);
+            row["wallet_kind"] = wallet["kind"].clone();
+            row["wallet_config_json"] = wallet["config_json"].clone();
+        }
     }
-    let mut builder = ObservationBuilder::read(conn, profile)?;
+    let mut builder =
+        ObservationBuilder::with_occurrences(conn, profile, base_occurrences.clone_base());
     apply(&mut builder, table, &row)?;
     write(
         conn,
@@ -278,7 +334,7 @@ fn contribute(
         .map_err(database_error)?;
         old.insert(node.clone());
     }
-    Ok(old)
+    Ok((old, Some(row)))
 }
 
 type Contributions = BTreeMap<(usize, i64), Value>;

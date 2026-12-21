@@ -716,6 +716,7 @@ fn kraken_preview_falls_back_to_bitcoin_when_only_the_crypto_mapping_refuses() {
         desktop::preview(&conn, &backend("kraken", &fake.url), &gate, "test", consent).unwrap();
     assert_eq!(at(&preview, "bitcoin_only"), &Py::Bool(true), "{preview:?}");
     assert_eq!(at(&preview, "choice"), &Py::Bool(false), "{preview:?}");
+    assert_eq!(fake.seen.lock().unwrap().len(), 2, "one read per history");
     assert!(
         lossy(&text(at(&preview, "crypto_error"))).contains("unsupported type 'margin'"),
         "{preview:?}"
@@ -926,8 +927,8 @@ fn kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid() {
     assert_eq!(
         requests(&fake),
         [
-            "/0/private/TradesHistory ofs=0",
-            "/0/private/Ledgers ofs=0",
+            "/0/private/TradesHistory with_cursor=true&limit=100&ofs=0",
+            "/0/private/Ledgers with_cursor=true&ofs=0",
             "/0/private/WithdrawStatus asset=XBT&cursor=true",
             "/0/private/DepositStatus asset=XBT&cursor=true",
             "/0/private/DepositStatus cursor=c%2B1%2F%3D",
@@ -974,7 +975,12 @@ fn kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid() {
 
 #[test]
 fn kraken_sync_without_funding_permission_imports_every_row_and_says_why() {
-    let fake = funded_kraken(None);
+    // Preserve an optional field from the original ledger even if a later
+    // response omits it. The rail must be learned independently of whether
+    // the provider returned an otherwise byte-for-byte identical record.
+    let mut ledger = funded_ledger();
+    ledger.iter_mut().find(|(id, _)| *id == "LWL").unwrap().1["balance"] = json!("0.01");
+    let fake = funded_kraken_with(ledger, None);
     let run = sync(&fake, "bitcoin");
     let result = run.result.unwrap();
     assert_eq!(at(&result, "imported"), &Py::from(4), "{result:?}");
@@ -1008,6 +1014,7 @@ fn kraken_sync_without_funding_permission_imports_every_row_and_says_why() {
     assert_eq!(txid(&run.conn, "kraken:LW1"), Some(TX_OUT.to_lowercase()));
     assert_eq!(txid(&run.conn, "kraken:LD1"), Some(TX_IN.into()));
     assert_eq!(rail(&run.conn, "kraken:LWL"), Some("lightning".into()));
+    assert_eq!(raw(&run.conn, "kraken:LWL")["balance"], "0.01");
 
     // A later sync that no longer gets the status keeps the txids.
     let refused = funded_kraken(None);
@@ -1098,8 +1105,8 @@ fn kraken_funding_status_stops_at_the_row_cap_and_keeps_the_sync() {
     assert_eq!(
         requests(&fake),
         [
-            "/0/private/TradesHistory ofs=0",
-            "/0/private/Ledgers ofs=0",
+            "/0/private/TradesHistory with_cursor=true&limit=100&ofs=0",
+            "/0/private/Ledgers with_cursor=true&ofs=0",
             "/0/private/WithdrawStatus asset=XBT&cursor=true",
             "/0/private/DepositStatus asset=XBT&cursor=true",
             "/0/private/DepositStatus cursor=c%2B1%2F%3D",
@@ -1159,8 +1166,8 @@ fn kraken_withdrawal_status_pages_by_cursor_and_survives_a_refused_deposit_read(
     assert_eq!(
         requests(&fake),
         [
-            "/0/private/TradesHistory ofs=0",
-            "/0/private/Ledgers ofs=0",
+            "/0/private/TradesHistory with_cursor=true&limit=100&ofs=0",
+            "/0/private/Ledgers with_cursor=true&ofs=0",
             "/0/private/WithdrawStatus asset=XBT&cursor=true",
             "/0/private/WithdrawStatus cursor=w2",
             "/0/private/DepositStatus asset=XBT&cursor=true",

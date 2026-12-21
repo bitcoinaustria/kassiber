@@ -165,8 +165,11 @@ fn decode_bytes(parts: &[&str]) -> Result<(char, Vec<u8>), String> {
     let raw = match encoding {
         'H' => decode_hex(&payload)?,
         '2' => decode_base32(&payload)?,
-        'Z' => miniz_oxide::inflate::decompress_to_vec(&decode_base32(&payload)?)
-            .map_err(|_| "invalid stored block lengths".to_owned())?,
+        'Z' => miniz_oxide::inflate::decompress_to_vec_with_limit(
+            &decode_base32(&payload)?,
+            1024 * 1024,
+        )
+        .map_err(|_| "invalid stored block lengths".to_owned())?,
         other => return Err(format!("BBQR encoding {other} is not supported.")),
     };
     Ok((file_type, raw))
@@ -217,6 +220,14 @@ pub fn process(value: &str, mode: ScanMode, current: &Collector) -> ScanResult {
     } else {
         current.clone()
     };
+    if scanned.len() > 4096
+        || state
+            .frames
+            .get(&parsed.index)
+            .is_some_and(|old| old != scanned)
+    {
+        return ScanResult::Error("Could not decode malformed BBQR frames.".into());
+    }
     state.frames.insert(parsed.index, scanned.to_owned());
     state.total = Some(parsed.total);
     state.encoding = Some(parsed.encoding);
@@ -338,6 +349,24 @@ mod tests {
         assert!(
             matches!(collect(&frames('Z', 'U', &b32(&deflated), 2), ScanMode::Auto), ScanResult::Complete { material, .. } if material == DESC)
         );
+    }
+
+    #[test]
+    fn conflicting_frames_and_oversized_inflation_are_refused() {
+        let ScanResult::Progress { state, .. } =
+            process("B$HU020041", ScanMode::Auto, &Collector::default())
+        else {
+            panic!("first frame")
+        };
+        assert!(matches!(
+            process("B$HU020042", ScanMode::Auto, &state),
+            ScanResult::Error(_)
+        ));
+        let huge = miniz_oxide::deflate::compress_to_vec(&vec![b'a'; 1024 * 1024 + 1], 6);
+        assert!(matches!(
+            collect(&frames('Z', 'U', &b32(&huge), 2), ScanMode::Auto),
+            ScanResult::Error(_)
+        ));
     }
 
     #[test]

@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Editor {
-    group: Option<String>,
+    pub(super) group: Option<String>,
     pub loading: Option<Ticket>,
     pub saving: bool,
     pub confirm: bool,
@@ -143,7 +143,7 @@ fn reload(a: &mut App) {
 
 fn save(a: &mut App) {
     let state = &a.wallets.account_groups;
-    if !state.current(a) {
+    if a.wallets.group_write.is_some() || !state.current(a) || !state.editor_on_route(a) {
         return;
     }
     let Some((kind, args)) = state.editor.as_ref().and_then(Editor::request) else {
@@ -151,6 +151,11 @@ fn save(a: &mut App) {
     };
     let ticket = a.send_ticket(kind, args, "wallets.groups.save");
     if let Some(e) = &mut a.wallets.account_groups.editor {
+        a.wallets.group_write = Some(Submitted {
+            ticket: ticket.clone(),
+            scope: a.wallets.account_groups.scope.clone(),
+            group: e.group.clone(),
+        });
         e.loading = Some(ticket);
         e.error = None;
         e.saving = true;
@@ -181,11 +186,48 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
         });
         return;
     }
-    if tag.ends_with("options") {
-        e.load(&r.data);
+    e.load(&r.data);
+}
+
+pub(super) fn write_reply(a: &mut App, r: &Reply) {
+    if !a
+        .wallets
+        .group_write
+        .as_ref()
+        .is_some_and(|w| w.ticket.answers(a))
+    {
         return;
     }
+    let Some(write) = a.wallets.group_write.take() else {
+        return;
+    };
+    let state = &a.wallets.account_groups;
+    let attached = state.editor.as_ref().and_then(|e| e.loading.as_ref()) == Some(&write.ticket);
+    if a.locked
+        || a.prefs.hide_sensitive()
+        || super::super::detail::switching_book(a)
+        || write.scope != a.expected_scope()
+    {
+        if state.scope == write.scope {
+            a.wallets.account_groups = State::default();
+        }
+        return;
+    }
+    if r.error.is_some() && attached && state.editor_on_route(a) {
+        reply(a, "wallets.groups.save", r);
+        return;
+    }
+    // A detached write owns no draft. Discard pre-write reads (including
+    // any pending list) even if the daemon could not confirm the outcome.
     a.wallets.account_groups = State::default();
+    a.wallets.list.invalidate_accounts();
+    if r.error.is_some() {
+        a.toast(ToastTone::Error, &key("writeUnconfirmed"), None, None);
+        return;
+    }
+    if r.data["dissolved"] == true && write.group.is_some() && route(a) == write.group.as_deref() {
+        a.navigate("/connections");
+    }
     a.refresh_reads();
     a.toast(
         ToastTone::Success,
@@ -240,6 +282,9 @@ fn row_for(e: &Editor, c: &Account, tk: &Tk) -> El {
 }
 
 pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
+    if !a.wallets.account_groups.editor_on_route(a) {
+        return;
+    }
     let Some(e) = &a.wallets.account_groups.editor else {
         return;
     };
@@ -438,12 +483,14 @@ mod tests {
     use super::*;
     use crate::app::{
         Privacy, Route,
-        tests::{inject_ticket, quiet_app},
+        tests::{answer, answer_error, drop_answers, inject_ticket, quiet_app},
     };
 
     fn editing() -> App {
         let mut a = quiet_app();
-        a.route = Route("/connections".into());
+        a.onboarding.identity = Some(Default::default());
+        a.back.push(Route("/connections".into()));
+        a.route = Route("/connections?accounts=g".into());
         a.prefs.privacy = Privacy::Normal;
         a.reads.insert(
             "ui.profiles.snapshot".into(),
@@ -527,25 +574,206 @@ mod tests {
         assert!(!e.can_save());
     }
 
+    fn submit(a: &mut App, dissolve: bool) -> String {
+        a.wallets.account_groups.editor.as_mut().unwrap().confirm = dissolve;
+        a.sent.clear();
+        save(a);
+        save(a);
+        assert_eq!(a.sent.len(), 1);
+        let kind = if dissolve {
+            "ui.wallets.groups.dissolve"
+        } else {
+            "ui.wallets.groups.save"
+        };
+        assert_eq!(a.sent[0].0, kind);
+        assert_eq!(a.sent[0].1["expected_scope"], a.expected_scope());
+        drop_answers(a);
+        a.pending
+            .iter()
+            .find(|(_, (_, k, _))| k == kind)
+            .unwrap()
+            .0
+            .clone()
+    }
+
     #[test]
     fn a_refresh_preserves_the_submitted_write_ticket_until_it_answers() {
         let mut a = editing();
-        let (id, ticket) = inject_ticket(&mut a, "ui.wallets.groups.save", "wallets.groups.save");
-        let e = a.wallets.account_groups.editor.as_mut().unwrap();
-        e.saving = true;
-        e.loading = Some(ticket);
+        let id = submit(&mut a, false);
         a.book_generation += 1;
         assert!(poll(&mut a));
-        a.deliver_as(
-            "wallets.groups.save",
-            &id,
-            crate::scene_reply(json!({}), Some("Failed")),
-        );
+        drop_answers(&mut a);
+        answer_error(&mut a, &id, json!({"code":"validation","message":"Failed"}));
+        a.pump();
         let e = a.wallets.account_groups.editor.as_ref().unwrap();
         assert!(!e.saving && e.loading.is_none());
         assert_eq!(e.name.text, "Draft");
         assert_eq!(e.error, Some("changed"));
         assert!(e.request().is_none());
+    }
+
+    #[test]
+    fn a_rejected_save_keeps_the_current_draft_editable() {
+        let mut a = editing();
+        let id = submit(&mut a, false);
+        answer_error(
+            &mut a,
+            &id,
+            json!({"code":"wallet_accounts_duplicate","message":"Failed"}),
+        );
+        a.pump();
+        let e = a.wallets.account_groups.editor.as_ref().unwrap();
+        assert_eq!(e.name.text, "Draft");
+        assert_eq!(e.error, Some("duplicate"));
+        assert!(!e.saving && e.can_save());
+        assert!(a.wallets.group_write.is_none() && a.toasts.is_empty());
+    }
+
+    #[test]
+    fn back_detaches_the_draft_but_the_result_reconciles_membership_once() {
+        for failed in [false, true] {
+            let mut a = editing();
+            let id = submit(&mut a, false);
+            a.go_back();
+            poll(&mut a);
+            assert_eq!(a.route.0, "/connections");
+            assert!(!a.wallets.account_groups.editing());
+            manage(&mut a, None);
+            assert_eq!(a.sent.len(), 1, "cannot start another edit while saving");
+            if failed {
+                answer_error(&mut a, &id, json!({"code":"validation","message":"Failed"}));
+            } else {
+                answer(&mut a, &id, "ui.wallets.groups.save", json!({"group":"g"}));
+            }
+            a.pump();
+            assert!(a.wallets.group_write.is_none());
+            assert_eq!(a.toasts.len(), 1);
+            assert_eq!(
+                a.toasts[0].tone,
+                if failed {
+                    ToastTone::Error
+                } else {
+                    ToastTone::Success
+                }
+            );
+            assert_eq!(a.sent.iter().any(|(k, _)| k == "status"), !failed);
+            assert!(poll(&mut a));
+            let list = "ui.wallets.groups.list";
+            let read = a
+                .pending
+                .iter()
+                .find(|(_, (_, k, _))| k == list)
+                .unwrap()
+                .0
+                .clone();
+            drop_answers(&mut a);
+            answer(&mut a, &id, "ui.wallets.groups.save", json!({"group":"g"}));
+            answer(
+                &mut a,
+                &read,
+                list,
+                json!({"groups":[{
+                    "group":"g","label":if failed {"Family"} else {"Draft"},
+                    "accounts":[],"stale":true,"overlap":false
+                }]}),
+            );
+            a.pump();
+            assert_eq!(groups(&a)[0].label, if failed { "Family" } else { "Draft" });
+            assert_eq!(a.toasts.len(), 1);
+            assert_eq!(a.toasts[0].repeat, 1);
+        }
+    }
+
+    #[test]
+    fn dissolve_leaves_only_the_group_that_was_removed() {
+        for target in [
+            "/connections?accounts=g",
+            "/connections?accounts=other",
+            "/transactions",
+        ] {
+            let mut a = editing();
+            let id = submit(&mut a, true);
+            if a.route.0 != target {
+                a.go_back();
+                poll(&mut a);
+                a.navigate(target);
+                poll(&mut a);
+            }
+            answer(
+                &mut a,
+                &id,
+                "ui.wallets.groups.dissolve",
+                json!({"dissolved":true}),
+            );
+            a.pump();
+            assert_eq!(
+                a.route.0,
+                if target.ends_with("=g") {
+                    "/connections"
+                } else {
+                    target
+                }
+            );
+            assert_eq!(a.toasts.last().unwrap().tone, ToastTone::Success);
+            assert!(!a.wallets.account_groups.editing());
+            assert!(a.sent.iter().any(|(k, _)| k == "status"));
+        }
+    }
+
+    #[test]
+    fn detached_results_stay_with_the_original_ticket_and_visible_book() {
+        for case in [
+            "ticket",
+            "workspace",
+            "profile",
+            "session",
+            "switching",
+            "locked",
+            "hidden",
+        ] {
+            let mut a = editing();
+            let id = submit(&mut a, true);
+            a.go_back();
+            poll(&mut a);
+            // Even a superseded ticket with another live holder will be
+            // delivered by App. It must not consume the replacement.
+            let _retained =
+                (case == "ticket").then(|| a.wallets.group_write.as_ref().unwrap().ticket.clone());
+            match case {
+                "ticket" => {
+                    let (_, replacement) =
+                        inject_ticket(&mut a, "ui.wallets.groups.save", "wallets.groups.save");
+                    a.wallets.group_write.as_mut().unwrap().ticket = replacement;
+                }
+                "workspace" => {
+                    a.reads.get_mut("ui.profiles.snapshot").unwrap().data["activeWorkspaceId"] =
+                        json!("elsewhere")
+                }
+                "profile" => {
+                    a.reads.get_mut("ui.profiles.snapshot").unwrap().data["activeProfileId"] =
+                        json!("elsewhere")
+                }
+                "session" => a.begin_book_session(),
+                "switching" => {
+                    crate::app::tests::inject(&mut a, "ui.profiles.switch", "switch");
+                }
+                "locked" => a.locked = true,
+                "hidden" => a.prefs.privacy = Privacy::HideAmounts,
+                _ => unreachable!(),
+            }
+            drop_answers(&mut a);
+            a.sent.clear();
+            answer(
+                &mut a,
+                &id,
+                "ui.wallets.groups.dissolve",
+                json!({"dissolved":true}),
+            );
+            a.pump();
+            assert!(a.toasts.is_empty() && a.sent.is_empty(), "{case}");
+            assert_eq!(a.wallets.group_write.is_some(), case == "ticket");
+            assert!(a.read("ui.wallets.groups.dissolve").is_none());
+        }
     }
 
     #[test]

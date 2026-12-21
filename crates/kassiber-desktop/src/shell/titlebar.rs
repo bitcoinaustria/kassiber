@@ -4,7 +4,7 @@ use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit::Placement;
 
 use super::sidebar::shortcut;
-use super::{Popup, check_row, menu_row, menu_sep, network, notifications, page_title};
+use super::{Popup, check_row, current_page_title, menu_row, menu_sep, network, notifications};
 use crate::app::{App, Currency, Privacy, ThemeMode};
 use crate::i18n::{t, tr};
 use crate::icons as I;
@@ -733,11 +733,7 @@ pub fn view(
         .min_w(0.)
         .center_y()
         .gap(tk.r(0.5))
-        .child(page_heading(
-            tk,
-            "sh-page-title",
-            page_title(app.route.path()).to_owned(),
-        ))
+        .child(page_heading(tk, "sh-page-title", current_page_title(app)))
         .children(crate::demo::tag(app, tk));
     let mut right = row()
         .key("sh-right")

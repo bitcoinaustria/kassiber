@@ -4,6 +4,8 @@ pub mod core_storage;
 pub mod document;
 pub mod durable;
 mod error;
+#[cfg(unix)]
+pub mod unix_import;
 #[cfg(windows)]
 pub mod windows;
 pub use error::{Error, ErrorKind, Result};

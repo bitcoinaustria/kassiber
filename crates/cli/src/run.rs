@@ -742,6 +742,10 @@ pub fn run(
                         diagnostics_out: None,
                         db_passphrase_fd: None,
                     };
+                    let desktop_handoff = globals.machine
+                        && env.claim_stdio
+                        && !stdin_is_tty
+                        && std::env::var("KASSIBER_DEMO_HANDOFF").as_deref() == Ok("1");
                     let mut index = Value::Null;
                     with_book(
                         env,
@@ -753,12 +757,18 @@ pub fn run(
                         |book, _| {
                             // Both examples add local observations to the fresh copy.
                             book.auto_process_journals()?;
-                            index = book.chain_analysis_ops(
-                                None,
-                                None,
-                                "index.revision",
-                                &Value::Null,
-                            )?;
+                            // Desktop launches land on Overview and build the local
+                            // analysis index lazily on first Chain Analysis / Privacy
+                            // Mirror read (like any real book), avoiding an upfront
+                            // ~80 MB index write before the demo window opens.
+                            if !desktop_handoff {
+                                index = book.chain_analysis_ops(
+                                    None,
+                                    None,
+                                    "index.revision",
+                                    &Value::Null,
+                                )?;
+                            }
                             Ok(())
                         },
                     )?;
@@ -767,11 +777,7 @@ pub fn run(
                     emit(&mut sink, format, command, payload)?;
                     // The desktop closes its pipe after adopting or abandoning
                     // the replacement. Keep the store's writer lock until then.
-                    if globals.machine
-                        && env.claim_stdio
-                        && !stdin_is_tty
-                        && std::env::var("KASSIBER_DEMO_HANDOFF").as_deref() == Ok("1")
-                    {
+                    if desktop_handoff {
                         let _ = stdin.read(&mut [0]);
                     }
                     Ok(())
@@ -812,6 +818,8 @@ pub fn run(
             .and_then(|passphrase| {
                 store.local_service(&dotted, &crate::diagnostics::replay_arguments(&namespace, &passphrase))
             })
+            .and_then(|payload| emit(&mut sink, format, &kind, payload)),
+        "wallets.inbox-preview" => kassiber_wallets::smart_import::preview(namespace.get("paths"))
             .and_then(|payload| emit(&mut sink, format, &kind, payload)),
         "wallets.ledger-template" => crate::wallets::ledger_template(&namespace)
             .and_then(|payload| emit(&mut sink, format, &kind, payload)),

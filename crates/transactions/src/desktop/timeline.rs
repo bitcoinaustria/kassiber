@@ -1,0 +1,283 @@
+//! Timeline projection of the filtered transaction list. Calendar reads do
+//! not render transactions. A viewport renders one representative per cell,
+//! and a drilldown renders just a requested slice of that wallet and period.
+use super::*;
+use sha2::{Digest, Sha256};
+
+pub(super) struct Query<'a> {
+    pub options: &'a Value,
+    pub filters: Value,
+    pub conditions: String,
+    pub bind: Vec<SqlValue>,
+    pub current: bool,
+    pub limit: i64,
+    pub cursor: Option<String>,
+}
+
+// Only reasons that identify missing history without further evidence.
+// Mirror Review's row-only classification, never infer gaps from idle dates.
+const GAP: &str = "CASE WHEN t.excluded=0 AND jq.reason IN (
+    'ownership_transfer_source_missing','ownership_transfer_destination_missing_ref',
+    'channel_open_unresolved','channel_close_unresolved','missing_cost_basis','insufficient_lots'
+) THEN 1 ELSE 0 END";
+
+fn snapshot(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    query: &Query<'_>,
+    scale: &str,
+) -> Result<String> {
+    let state = rows(
+        conn,
+        "SELECT journal_input_version,last_processed_at,last_processed_input_version,
+        (SELECT COUNT(*) FROM transactions WHERE profile_id=p.id) AS observations
+        FROM profiles p WHERE id=? AND workspace_id=?",
+        [scope.profile_id, scope.workspace_id],
+    )?;
+    let Some(state) = state.first() else {
+        return Err(invalid("Missing timeline profile"));
+    };
+    let binding = Value::List(vec![
+        query.filters.clone(),
+        state.clone(),
+        Value::Bool(query.current),
+        s(scale),
+    ]);
+    Ok(Sha256::digest(py_str(&binding).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+fn integer(options: &Value, name: &str) -> Result<Option<i64>> {
+    match get(options, name) {
+        None => Ok(None),
+        Some(Value::Int(n)) if *n >= 0.into() => i64::try_from(n.clone())
+            .map(Some)
+            .map_err(|_| invalid("Invalid timeline offset")),
+        _ => Err(invalid("Invalid timeline offset")),
+    }
+}
+
+pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Result<Value> {
+    let opts = q.options;
+    if !matches!(opts, Value::Dict(_)) {
+        return Err(invalid("timeline must be an object"));
+    }
+    unknown(
+        opts,
+        "timeline",
+        &["scale", "slots", "snapshot", "wallet", "offset"],
+    )?;
+    let scale = optional(opts, "scale")?.unwrap_or_else(|| "month".to_owned());
+    let width = match scale.as_str() {
+        "year" => 4,
+        "month" => 7,
+        "day" => 10,
+        _ => return Err(invalid("timeline scale must be year, month or day")),
+    };
+    let slots = strings(opts, "slots", 20)?;
+    let wallet = optional(opts, "wallet")?;
+    let offset = integer(opts, "offset")?;
+    let version = snapshot(conn, scope, &q, &scale)?;
+    let expected = optional(opts, "snapshot")?;
+    if expected.as_ref().is_some_and(|v| *v != version) {
+        return Err(AppError::new(
+            "stale_timeline",
+            "The transaction selection changed. Reload the timeline.",
+        ));
+    }
+    if (!slots.is_empty() && expected.is_none())
+        || (wallet.is_some() && slots.len() != 1)
+        || (offset.is_some() && (wallet.is_none() || q.cursor.is_some()))
+    {
+        return Err(invalid(
+            "Timeline windows require a snapshot. A wallet slice requires exactly one slot.",
+        ));
+    }
+    for key in &slots {
+        if key == "?" {
+            continue;
+        }
+        let date = match width {
+            4 => format!("{key}-01-01"),
+            7 => format!("{key}-01"),
+            _ => key.to_owned(),
+        };
+        if key.len() != width || time::instant(&date).is_none() {
+            return Err(invalid("Invalid timeline slot"));
+        }
+    }
+    let binding = dict([
+        ("snapshot", s(version.as_str())),
+        ("slots", Value::List(slots.iter().cloned().map(s).collect())),
+        ("wallet", wallet.as_deref().map(s).unwrap_or(Value::Null)),
+    ]);
+    let cursor = cursor::decode(q.cursor.as_deref(), &binding, &["offset"], true)?;
+    let start = if let Some(c) = cursor {
+        integer(&c, "offset")?.ok_or_else(cursor_error)?
+    } else {
+        offset.unwrap_or(0)
+    };
+    // Use the same exact UTC instant as since/until. Convert whole seconds
+    // only after flooring positive year-one microseconds, so pre-epoch values
+    // and fractions just before midnight cannot round into the following day.
+    time::install_timestamp_us(conn)?;
+    let epoch = time::instant("1970-01-01").unwrap() / 1_000_000;
+    let slot = format!(
+        "CASE WHEN stamp IS NULL OR stamp/1000000-{epoch} BETWEEN 0 AND 59
+        THEN '?' ELSE substr(date(stamp/1000000-{epoch},'unixepoch'),1,{width}) END"
+    );
+    // Most profiles have no reviewed movements. In that case the timestamp
+    // index can narrow the read before computing any calendar keys.
+    let grouped = q.current && conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM journal_custody_decisions WHERE profile_id=?1)
+            OR EXISTS(SELECT 1 FROM journal_custody_economic_relations
+                WHERE profile_id=?1 AND relation_kind='conversion' AND target_transaction_id IS NOT NULL)",
+        [scope.profile_id], |r| r.get::<_,bool>(0),
+    ).map_err(crate::sql::error)?;
+    if !grouped
+        && !slots.is_empty()
+        && !slots.iter().any(|slot| slot == "?")
+        && !conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM transactions WHERE profile_id=?
+            AND occurred_at NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*')",
+                [scope.profile_id],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(crate::sql::error)?
+    {
+        // Offsets are strictly less than a day. Widen the indexed range by
+        // one local day at each end. Compact and week dates skip this shortcut.
+        let first = slots.iter().min().unwrap();
+        let last = slots.iter().max().unwrap();
+        let (suffix, unit) = match width {
+            4 => ("-01-01", "year"),
+            7 => ("-01", "month"),
+            _ => ("", "day"),
+        };
+        q.conditions.push_str(&format!(
+            " AND t.occurred_at>=date(?,'-1 day')
+            AND t.occurred_at<coalesce(date(?,'+1 {unit}','+1 day'),'~')"
+        ));
+        q.bind.extend([
+            SqlValue::Text(format!("{first}{suffix}")),
+            SqlValue::Text(format!("{last}{suffix}")),
+        ]);
+    }
+    let status = sql::STATUS;
+    let conditions = &q.conditions;
+    let base = format!(
+        "SELECT *,{slot} AS slot FROM (
+        SELECT t.id, kassiber_timestamp_us(t.occurred_at) AS stamp, t.created_at AS created, w.label AS wallet,
+        {GAP} AS gap, ({status})='review' AS review, {} AS item_key
+        {FROM} WHERE {conditions})",
+        group(grouped)
+    );
+    // Group before restricting the viewport. A pair straddling New Year
+    // must not change its representative as the user pans past the boundary.
+    let mut sql = if grouped {
+        format!("WITH matched AS ({base}), ranked AS (
+            SELECT *,ROW_NUMBER() OVER (PARTITION BY item_key ORDER BY gap DESC,review DESC,stamp DESC,created DESC,id DESC) AS pick
+            FROM matched), items AS (SELECT * FROM ranked WHERE pick=1)")
+    } else {
+        format!("WITH items AS ({base})")
+    };
+    if slots.is_empty() {
+        sql.push_str(
+            " SELECT slot,COUNT(*) AS count,SUM(gap) AS gaps,SUM(review) AS reviews
+            FROM items GROUP BY slot ORDER BY slot='?',slot",
+        );
+    } else {
+        let keys = vec!["?"; slots.len()].join(",");
+        q.bind.extend(slots.iter().cloned().map(SqlValue::Text));
+        sql.push_str(&format!(
+            ", visible AS (SELECT * FROM items WHERE slot IN ({keys}))"
+        ));
+        // Expand only reviewed wallet legs, once per distinct lane. Global
+        // counts above always count the underlying movement once.
+        if grouped {
+            sql.push_str(
+                ", legs AS (
+                SELECT v.*,COALESCE(wo.label,v.wallet) AS source,wi.label AS dest FROM visible v
+                LEFT JOIN journal_custody_projection_relations r ON
+                  r.profile_id=? AND r.id=substr(v.item_key,instr(v.item_key,':')+1)
+                  AND ((v.item_key LIKE 'decision:%' AND r.relation_kind='move')
+                    OR (v.item_key LIKE 'relation:%' AND r.relation_kind='conversion'))
+                LEFT JOIN transactions o ON o.id=r.out_transaction_id
+                LEFT JOIN transactions i ON i.id=r.in_transaction_id
+                LEFT JOIN wallets wo ON wo.id=o.wallet_id
+                LEFT JOIN wallets wi ON wi.id=i.wallet_id),
+                lanes AS (SELECT *,source AS lane,1 AS principal FROM legs
+                    UNION ALL SELECT *,dest AS lane,0 AS principal FROM legs WHERE source<>dest)",
+            );
+            q.bind.push(SqlValue::Text(scope.profile_id.into()));
+        } else {
+            sql.push_str(", lanes AS (SELECT *,wallet AS lane,1 AS principal FROM visible)");
+        }
+        if let Some(name) = &wallet {
+            sql.push_str(", numbered AS (
+                SELECT *,ROW_NUMBER() OVER (ORDER BY stamp,id)-1 AS pos FROM lanes WHERE lane=?)
+                SELECT id,slot,lane,pos,
+                MIN(CASE WHEN gap AND principal THEN pos END) OVER following_events AS nextGap,
+                MIN(CASE WHEN review AND principal THEN pos END) OVER following_events AS nextReview
+                FROM numbered WINDOW following_events AS (ORDER BY pos ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) ORDER BY pos");
+            q.bind.push(SqlValue::Text(name.clone()));
+        } else {
+            sql.push_str(", numbered AS (
+                SELECT *,ROW_NUMBER() OVER (PARTITION BY slot,lane ORDER BY stamp,id)-1 AS pos FROM lanes),
+                cells AS (
+                SELECT slot,lane,COUNT(*) AS count,MAX(review) AS review,
+                    MIN(CASE WHEN gap THEN pos END) AS firstGap,
+                    MIN(CASE WHEN gap AND principal THEN pos END) AS jumpGap,
+                    MIN(CASE WHEN review AND principal THEN pos END) AS jumpReview
+                FROM numbered GROUP BY slot,lane)
+                SELECT c.*,n.id FROM cells c JOIN numbered n ON n.lane=c.lane AND n.slot=c.slot
+                    AND n.pos=COALESCE(c.firstGap,0) ORDER BY c.slot,c.lane");
+        }
+    }
+    sql.push_str(" LIMIT ? OFFSET ?");
+    q.bind
+        .extend([SqlValue::Integer(q.limit + 1), SqlValue::Integer(start)]);
+    let mut result = rows(conn, &sql, params_from_iter(q.bind))?;
+    let more = result.len() > q.limit as usize;
+    result.truncate(q.limit as usize);
+    let next = if more {
+        let n = start.checked_add(q.limit).ok_or_else(cursor_error)?;
+        cursor::encode(
+            &dict([("offset", Value::Int(n.into()))]),
+            &binding,
+            &["offset"],
+        )?
+    } else {
+        Value::Null
+    };
+    let txs = if slots.is_empty() || result.is_empty() {
+        vec![]
+    } else {
+        let ids: BTreeSet<_> = result.iter().map(|row| text(row, "id")).collect();
+        let terms = vec!["?"; ids.len()].join(",");
+        let raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method {FROM} WHERE t.profile_id=? AND t.id IN ({terms})",sql::PAYMENT),
+            params_from_iter(std::iter::once(scope.profile_id).chain(ids)))?;
+        let pairs = render::pairs(conn, &raw, q.current)?;
+        raw.iter()
+            .map(|row| render::row(conn, row, pairs.get(text(row, "id"))))
+            .collect::<Result<Vec<_>>>()?
+    };
+    let field = if slots.is_empty() {
+        "buckets"
+    } else if wallet.is_some() {
+        "events"
+    } else {
+        "cells"
+    };
+    Ok(dict([
+        ("snapshot", s(version)),
+        ("scale", s(scale)),
+        (field, Value::List(result)),
+        ("txs", Value::List(txs)),
+        ("hasMore", Value::Bool(more)),
+        ("nextCursor", next),
+    ]))
+}

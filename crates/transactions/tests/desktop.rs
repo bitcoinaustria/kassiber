@@ -150,6 +150,18 @@ fn palette_matches_unicode_in_notes_and_tags_like_the_snapshot() {
             Some(&Value::Int(expected.into())),
             "{query}"
         );
+        let mut calendar_args = args;
+        kassiber_envelope::set(
+            &mut calendar_args,
+            "timeline",
+            kassiber_envelope::dict([("scale", s("day"))]),
+        );
+        let calendar = timeline_read(conn, &calendar_args).unwrap();
+        assert_eq!(
+            records(&calendar, "buckets").len(),
+            expected as usize,
+            "{query}"
+        );
     }
 }
 
@@ -511,4 +523,225 @@ fn dashboard_cross_asset_swap_renders_the_shown_legs_quantity() {
     // 0.05 BTC at the BTC leg's 60,000, not 1 ETH's units.
     assert_eq!(get(swaps, "btc"), Some(&Value::Float(0.05)));
     assert_eq!(get(swaps, "eur"), Some(&Value::Float(3000.0)));
+}
+
+fn timeline_read(
+    conn: &kassiber_store::rusqlite::Connection,
+    args: &Value,
+) -> Result<Value, kassiber_envelope::AppError> {
+    let before = (conn.total_changes(), conn.is_autocommit());
+    let result = execute(
+        conn,
+        &Scope {
+            workspace_id: "w",
+            profile_id: "p",
+        },
+        "ui.transactions.list",
+        Some(args),
+    );
+    assert_eq!((conn.total_changes(), conn.is_autocommit()), before);
+    result
+}
+
+fn records<'a>(v: &'a Value, k: &str) -> &'a [Value] {
+    let Some(Value::List(list)) = get(v, k) else {
+        panic!("missing {k}")
+    };
+    list
+}
+
+#[test]
+fn timeline_windows_and_positions_use_full_utc_instants_even_across_years() {
+    use kassiber_envelope::{dict, set};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    conn.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,occurred_at,created_at)
+      VALUES ('z-first','w','p','ln','first','BTC','inbound',1000,'2026-12-31T23:00:01-01:00','2027'),
+      ('y-tie','w','p','ln','tie','BTC','inbound',1000,'2027-01-01T00:00:01Z','2027'),
+      ('b-later','w','p','ln','later','BTC','inbound',1000,'2027-01-01T00:00:01.000001Z','2027'),
+      ('a-last','w','p','ln','last','BTC','inbound',1000,'2027-01-01T00:00:59Z','2027'),
+      ('end','w','p','ln','end','BTC','inbound',1000,'2027-01-02T00:59:59.999999+01:00','2027');").unwrap();
+    for (scale, slot) in [
+        ("year", "2027"),
+        ("month", "2027-01"),
+        ("day", "2027-01-01"),
+    ] {
+        let mut opts = dict([("scale", s(scale))]);
+        let mut args = dict([("timeline", opts.clone()), ("since", s("2027-01-01"))]);
+        let overview = timeline_read(conn, &args).unwrap();
+        let buckets = records(&overview, "buckets");
+        assert_eq!(buckets.len(), 1);
+        assert_eq!(get(&buckets[0], "slot"), Some(&s(slot)));
+        assert_eq!(get(&buckets[0], "count"), Some(&Value::Int(5.into())));
+        set(
+            &mut opts,
+            "snapshot",
+            get(&overview, "snapshot").unwrap().clone(),
+        );
+        set(&mut opts, "slots", Value::List(vec![s(slot)]));
+        set(&mut args, "timeline", opts.clone());
+        let window = timeline_read(conn, &args).unwrap();
+        assert_eq!(get(&records(&window, "cells")[0], "id"), Some(&s("y-tie")));
+        set(&mut opts, "wallet", s("Lightning"));
+        set(&mut args, "timeline", opts);
+        let slice = timeline_read(conn, &args).unwrap();
+        let ids = records(&slice, "events")
+            .iter()
+            .map(|row| get(row, "id").unwrap().clone())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["y-tie", "z-first", "b-later", "a-last", "end"].map(s));
+        let first = records(&slice, "txs")
+            .iter()
+            .find(|r| get(r, "id") == Some(&s("z-first")))
+            .unwrap();
+        assert_eq!(get(first, "timelineAt"), Some(&s("2027-01-01T00:00:01Z")));
+    }
+}
+
+#[test]
+fn timeline_aggregates_all_filtered_dates_and_loads_only_requested_rows() {
+    use kassiber_envelope::{dict, set};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    conn.execute_batch("UPDATE transactions SET occurred_at='1970-01-01T00:00:00Z' WHERE id='a';
+        UPDATE transactions SET occurred_at='2013-04-04T00:00:00Z' WHERE id='g';
+        UPDATE journal_quarantines SET reason='missing_cost_basis' WHERE transaction_id='c';
+        WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<10000)
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,occurred_at,created_at)
+        SELECT 'row-'||i,'w','p','ln','finger-'||i,'BTC','inbound',1000,'2026-03-01T09:00:00Z','2026' FROM seq;").unwrap();
+    let mut args = dict([("timeline", dict([("scale", s("year"))]))]);
+    let summary = timeline_read(conn, &args).unwrap();
+    assert!(records(&summary, "txs").is_empty());
+    let buckets = records(&summary, "buckets");
+    assert_eq!(buckets.len(), 4);
+    assert_eq!(get(&buckets[0], "slot"), Some(&s("2013")));
+    assert_eq!(get(&buckets[1], "gaps"), Some(&Value::Int(1.into())));
+    assert_eq!(get(&buckets[2], "count"), Some(&Value::Int(10000.into())));
+    assert_eq!(get(&buckets[3], "slot"), Some(&s("?")));
+    let version = get(&summary, "snapshot").unwrap().clone();
+    let mut options = dict([
+        ("scale", s("year")),
+        ("snapshot", version),
+        ("slots", Value::List(vec![s("2013"), s("2026")])),
+    ]);
+    set(&mut args, "timeline", options.clone());
+    let window = timeline_read(conn, &args).unwrap();
+    assert_eq!(records(&window, "txs").len(), 2);
+    assert_eq!(
+        get(&records(&window, "cells")[1], "count"),
+        Some(&Value::Int(10000.into()))
+    );
+    set(&mut options, "slots", Value::List(vec![s("2026")]));
+    set(&mut options, "wallet", s("Lightning"));
+    set(&mut options, "offset", Value::Int(9995.into()));
+    set(&mut args, "timeline", options);
+    let slice = timeline_read(conn, &args).unwrap();
+    assert_eq!(records(&slice, "txs").len(), 5);
+    assert_eq!(
+        get(&records(&slice, "events")[0], "pos"),
+        Some(&Value::Int(9995.into()))
+    );
+    set(&mut args, "wallet", s("Exchange"));
+    assert!(timeline_read(conn, &args).is_err());
+    set(&mut args, "timeline", dict([("scale", s("month"))]));
+    let filtered = timeline_read(conn, &args).unwrap();
+    assert_eq!(records(&filtered, "buckets").len(), 1);
+    assert_eq!(
+        get(&records(&filtered, "buckets")[0], "count"),
+        Some(&Value::Int(1.into()))
+    );
+    conn.execute_batch("UPDATE transactions SET excluded=1 WHERE id='c'")
+        .unwrap();
+    assert_eq!(
+        get(
+            &records(&timeline_read(conn, &args).unwrap(), "buckets")[0],
+            "gaps"
+        ),
+        Some(&Value::Int(0.into()))
+    );
+}
+
+#[test]
+fn timeline_counts_a_reviewed_move_once_across_periods_and_binds_its_cursor() {
+    use kassiber_envelope::{dict, set};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    reviewed_move(conn);
+    let mut args = dict([
+        ("timeline", dict([("scale", s("month"))])),
+        ("limit", Value::Int(1.into())),
+    ]);
+    let summary = timeline_read(conn, &args).unwrap();
+    assert_eq!(get(&summary, "hasMore"), Some(&Value::Bool(false)));
+    let slot = get(&records(&summary, "buckets")[0], "slot")
+        .unwrap()
+        .clone();
+    let opts = dict([
+        ("scale", s("month")),
+        ("slots", Value::List(vec![slot])),
+        ("snapshot", get(&summary, "snapshot").unwrap().clone()),
+    ]);
+    set(&mut args, "timeline", opts);
+    let first = timeline_read(conn, &args).unwrap();
+    assert_eq!(get(&first, "hasMore"), Some(&Value::Bool(true)));
+    set(
+        &mut args,
+        "cursor",
+        get(&first, "nextCursor").unwrap().clone(),
+    );
+    let second = timeline_read(conn, &args).unwrap();
+    assert_ne!(
+        get(&records(&first, "cells")[0], "lane"),
+        get(&records(&second, "cells")[0], "lane")
+    );
+    assert_eq!(
+        get(&records(&first, "txs")[0], "id"),
+        get(&records(&second, "txs")[0], "id")
+    );
+    conn.execute_batch("UPDATE profiles SET journal_input_version=3 WHERE id='p'")
+        .unwrap();
+    assert!(timeline_read(conn, &args).is_err());
+}
+
+#[test]
+fn timeline_validates_window_bounds_even_inside_a_callers_read_transaction() {
+    use kassiber_envelope::dict;
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    let tx = conn.unchecked_transaction().unwrap();
+    let query = |options| timeline_read(&tx, &dict([("timeline", options)]));
+    let overview = query(dict([("scale", s("month"))])).unwrap();
+    let snapshot = get(&overview, "snapshot").unwrap();
+    let slot = get(&records(&overview, "buckets")[0], "slot").unwrap();
+    for opts in [
+        dict([("slots", Value::List(vec![slot.clone()]))]),
+        dict([
+            ("snapshot", snapshot.clone()),
+            ("slots", Value::List(vec![s("2024-13")])),
+        ]),
+        dict([
+            ("snapshot", snapshot.clone()),
+            (
+                "slots",
+                Value::List((1..=21).map(|year| s(format!("20{year:02}-01"))).collect()),
+            ),
+        ]),
+        dict([("wallet", s("Exchange"))]),
+        dict([("offset", Value::Int(1.into()))]),
+        dict([("scale", s("hour"))]),
+        dict([("raw", Value::Bool(true))]),
+    ] {
+        assert_eq!(query(opts).unwrap_err().code, "validation");
+    }
+    tx.rollback().unwrap();
 }

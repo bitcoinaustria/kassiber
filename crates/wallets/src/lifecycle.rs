@@ -129,6 +129,14 @@ fn state(config: &Value) -> Result<(String, String, String), AppError> {
                     plan.network,
                 ))
             }
+            // Keep the wallet identifiable for repair without accepting
+            // the rejected record as a usable policy.
+            Err(_)
+                if crate::material::rejected_bsms_fingerprint(config)
+                    .is_ok_and(|p| p.is_some()) =>
+            {
+                return Ok(("invalid".into(), scope.0, scope.1))
+            }
             Err(descriptors::Error::App(error)) if error.code != "dependency_missing" => {
                 return Err(error)
             }
@@ -679,6 +687,18 @@ fn write(
             }
             let config = network::new_config(conn, &profile_id, &w.kind, config)?;
             let config = config::validate(&w.kind, &config)?;
+            // Only the stored row under this write lock can trigger a repair.
+            // The replacement already passed the ordinary intake checks.
+            if let Some(previous) = crate::material::rejected_bsms_fingerprint(&w.config)
+                .map_err(descriptors::Error::into_app)?
+            {
+                let replacement =
+                    descriptors::load(&config).map_err(descriptors::Error::into_app)?;
+                if replacement.is_none_or(|plan| plan.fingerprint != previous) {
+                    return Err(AppError::new("validation", "Stored BSMS policy does not match the replacement")
+                        .with_hint("Keep the original network, gap limit and exact receive and change branches when repairing the wallet."));
+                }
+            }
             let has_history: bool = conn
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM transactions WHERE wallet_id=?)",

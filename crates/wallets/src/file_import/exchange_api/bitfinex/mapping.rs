@@ -70,10 +70,9 @@ pub(in crate::file_import::exchange_api) struct Sources<'a> {
     pub ledger: Option<&'a [LedgerEntry]>,
     pub trades: Option<&'a [Trade]>,
     pub movements: Option<&'a [Movement]>,
-    /// The CSV has no order type: a trade is spot only when an
-    /// exchange-wallet ledger entry books it. Its ledgers export also ends at
-    /// its last row, where the API's ledger read reaches the present.
-    pub spot_proof_required: bool,
+    /// The CSV ledgers export ends at its last row. The API's ledger read
+    /// reaches the present.
+    pub ledger_ends_at_last_row: bool,
 }
 
 /// Counts a row in assets other than BTC: Kassiber reads only BTC from
@@ -110,7 +109,9 @@ pub(in crate::file_import::exchange_api) fn read_trade(f: &impl Fields) -> Resul
         ms: f.millis((2, "DATE")),
         amount: f.number((4, "AMOUNT"), false)?,
         price: f.number((5, "PRICE"), false)?,
-        order_type: f.api_only(6),
+        // Bitfinex omits ORDER_TYPE for trades before March 2020.
+        // The matching exchange-wallet booking must then prove spot.
+        order_type: f.api_only(6).filter(|kind| !kind.trim().is_empty()),
         fee: f.number((9, "FEE"), true)?,
         fee_currency: f.text((10, "FEE CURRENCY")),
         raw: f.raw(),
@@ -542,6 +543,39 @@ fn unique<'a, T>(rows: Option<&'a [T]>, what: &str, key: fn(&T) -> (&str, &Py)) 
 type Rows<'a, T> = Result<Vec<&'a T>, AppError>;
 
 type Slot<'a> = (&'a str, &'a mut Option<String>);
+
+/// Trades, fees and transfer legs may only pair within one minute. Index
+/// timestamps once instead of reparsing every trade for each ledger row.
+/// Keep the original positions for the order of ambiguous candidates.
+struct ByTime<'a, T>(Vec<(i64, usize, &'a mut T)>);
+
+impl<'a, T> ByTime<'a, T> {
+    fn new(rows: &'a mut [T], time: impl Fn(&T) -> i64) -> Self {
+        let mut timed: Vec<_> = rows
+            .iter_mut()
+            .enumerate()
+            .map(|(index, row)| (time(row), index, row))
+            .collect();
+        timed.sort_unstable_by_key(|&(at, index, _)| (at, index));
+        Self(timed)
+    }
+
+    fn slots(&mut self, at: i64, select: impl Fn(&mut T) -> Option<Slot<'_>>) -> Vec<Slot<'_>> {
+        let first = self
+            .0
+            .partition_point(|(time, ..)| *time < at.saturating_sub(TRADE_WINDOW));
+        let end = self
+            .0
+            .partition_point(|(time, ..)| *time <= at.saturating_add(TRADE_WINDOW));
+        let mut matching: Vec<_> = self.0[first..end]
+            .iter_mut()
+            .filter_map(|(_, index, row)| select(row).map(|slot| (*index, slot)))
+            .collect();
+        matching.sort_unstable_by_key(|&(index, _)| index);
+        matching.into_iter().map(|(_, slot)| slot).collect()
+    }
+}
+
 /// A transfer leg: the entry, its (amount, from, to) and the leg it pairs with.
 type Leg<'a> = (&'a LedgerEntry, (Decimal, String, String), Option<String>);
 /// Books `entry` into the one slot `fits` offers: no fit, several fits, or
@@ -744,6 +778,7 @@ pub(in crate::file_import::exchange_api) fn map(
             }
         }
     }
+    let mut trades = ByTime::new(&mut booked, |trade| seconds(&trade.row.at));
     // BTC movements by id (every status) and the completed ones with the
     // fee entry the ledger books for them.
     let mut movements: BTreeMap<&str, &Movement> = BTreeMap::new();
@@ -831,8 +866,8 @@ pub(in crate::file_import::exchange_api) fn map(
                 if (fee && !row.amount.is_negative()) || (!fee && amount.copy_abs() != charged) {
                     return Err(refused("does not book what its description names".into()));
                 }
-                let fits = booked.iter_mut().filter(|t| {
-                    let (trade, near) = (t.row, (seconds(&t.row.at) - at).abs() <= TRADE_WINDOW);
+                let fits = trades.slots(at, |t| {
+                    let trade = t.row;
                     let fits = match fee {
                         true => {
                             trade.amount.copy_abs() == amount.copy_abs()
@@ -840,10 +875,10 @@ pub(in crate::file_import::exchange_api) fn map(
                         }
                         false => trade.amount == row.amount,
                     };
-                    fits && near && t.quote == quote && trade.price == price
+                    (fits && t.quote == quote && trade.price == price)
+                        .then_some((trade.id.as_str(), &mut t.entry[usize::from(fee)]))
                 });
-                let fits = fits.map(|t| (t.row.id.as_str(), &mut t.entry[usize::from(fee)]));
-                book(row, fits.collect(), "fits no BTC trade or trade fee")?;
+                book(row, fits, "fits no BTC trade or trade fee")?;
             }
             Described::Movement(id) => {
                 needs("movements", sources.movements.is_some())?;
@@ -878,16 +913,17 @@ pub(in crate::file_import::exchange_api) fn map(
     allocate_fees(&fees, &mut completed, &wallets)?;
     // Each outgoing transfer leg pairs one-to-one with its incoming leg:
     // the same amount between the same wallets within 60 s.
-    for out in legs.iter().map(|l| (l.0, l.1.clone())).collect::<Vec<_>>() {
-        let (entry, key) = out;
-        if entry.amount.is_negative() {
-            let fits = legs.iter_mut().filter(|(e, k, _)| {
-                let near = (seconds(&e.at) - seconds(&entry.at)).abs() <= TRADE_WINDOW;
-                e.amount.is_positive() && *k == key && near
-            });
-            let fits = fits.map(|(e, _, slot)| (e.id.as_str(), slot)).collect();
-            book(entry, fits, "is a transfer without its other leg")?;
-        }
+    let outgoing: Vec<_> = legs
+        .iter()
+        .filter(|leg| leg.0.amount.is_negative())
+        .map(|leg| (leg.0, leg.1.clone()))
+        .collect();
+    let mut transfers = ByTime::new(&mut legs, |leg| seconds(&leg.0.at));
+    for (entry, key) in outgoing {
+        let fits = transfers.slots(seconds(&entry.at), |(e, k, slot)| {
+            (e.amount.is_positive() && *k == key).then_some((e.id.as_str(), slot))
+        });
+        book(entry, fits, "is a transfer without its other leg")?;
     }
     if let Some((lone, ..)) = legs
         .iter()
@@ -917,7 +953,7 @@ pub(in crate::file_import::exchange_api) fn map(
     }
     for t in &booked {
         let refused = |reason: &str| refuse("trade", &t.row.id, &t.row.symbol, reason);
-        if sources.spot_proof_required && t.entry[0].is_none() {
+        if t.row.order_type.is_none() && t.entry[0].is_none() {
             let reason = "has no exchange-wallet ledger entry that shows it was a spot trade";
             return Err(refused(reason).with_hint(COMPLETE));
         }
@@ -940,7 +976,8 @@ pub(in crate::file_import::exchange_api) fn map(
         let requested = seconds(&row.started);
         let before = first.is_none_or(|first| requested < first);
         if unproven && (evidence.contains_key(&row.id) || !before) {
-            let after = sources.spot_proof_required && last.is_some_and(|last| requested > last);
+            let after =
+                sources.ledger_ends_at_last_row && last.is_some_and(|last| requested > last);
             let reason = match after {
                 true => "was requested after the ledgers export's last row; import a ledgers export that covers it",
                 false => "has a fee the ledger does not show as its own entry",

@@ -267,7 +267,11 @@ pub fn mount(app: &mut App, first: bool) {
                     saved_view: saved_view.clone(),
                     ..Search::default()
                 };
-                app.route.0 = route::href(&next);
+                app.route.0 = if next.saved_view.is_some() {
+                    route::href(&next)
+                } else {
+                    route::TOOLS.into()
+                };
                 app.custody.seen = app.route.0.clone();
             }
             if saved_view != st(app).seen_view {
@@ -288,7 +292,7 @@ pub fn mount(app: &mut App, first: bool) {
             .iter()
             .any(|(k, v)| k == "section" && v == "advanced")
     {
-        app.route.0 = "/transfers".into();
+        app.route.0 = route::TOOLS.into();
         app.custody.seen = app.route.0.clone();
     }
 }
@@ -1081,7 +1085,7 @@ pub fn open_saved_view(app: &mut App, view_id: &str) {
 
 /// The saved view's chip was removed (`onClearFilter`).
 pub fn clear_saved_view(app: &mut App) {
-    super::select(app, Search::default());
+    super::open_suggestions(app);
 }
 
 fn undo_link(app: &mut App, pair_id: &str, spot: Option<Spot>) {
@@ -1229,7 +1233,7 @@ fn advanced(
     .px(tk.r(0.5))
     .gap(tk.r(0.25))
     .ml(-tk.r(0.5))
-    .on_press(|a: &mut App| super::select(a, Search::default()));
+    .on_press(|a: &mut App| a.navigate(route::TOOLS));
     let head = col()
         .w_full()
         .gap(tk.r(0.375))
@@ -1419,6 +1423,18 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, v: Verdict, tab: StatusTab) -
         .gap(tk.r(0.75))
         .center_y()
         .flex_wrap();
+    left = left.child(
+        btn::icon_button(
+            tk,
+            "tp-pairings",
+            Variant::Ghost,
+            tk.r(2.),
+            &I::ARROW_LEFT,
+            tk.r(1.),
+            t("review:transfersPage.backToMatches"),
+        )
+        .on_press(|a: &mut App| a.navigate(route::HOME)),
+    );
     left = left.child(if v == Verdict::Loading {
         kit::skeleton(tk, tk.r(18.0), tk.r(2.0)).radius(tk.r(0.5))
     } else {

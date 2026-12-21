@@ -150,13 +150,23 @@ fn io_row(c: &Ctx, p: &Payload, n: &Node, side: Side, v: View) -> El {
         c.hide,
         p.transaction.as_ref().and_then(|t| t.block_height),
     );
-    let reference = crate::ui::sensitive(
-        model::detail_reference(n, c.hide),
-        tk.txs(500.0).mono(),
-        tk.fg,
-        c.hide,
-    )
-    .truncate();
+    let reference = if !c.hide
+        && let Some(value) = n.address.as_deref().filter(|v| !v.is_empty())
+    {
+        super::address::text(value)
+            .font(tk.txs(500.).mono())
+            .color(tk.fg)
+            .wrap()
+            .w_full()
+    } else {
+        crate::ui::sensitive(
+            model::detail_reference(n, c.hide),
+            tk.txs(500.0).mono(),
+            tk.fg,
+            c.hide,
+        )
+        .truncate()
+    };
     let mut meta_row = row().w_full().flex_wrap().gaps(2.0, tk.r(0.5));
     for (i, m) in meta.into_iter().enumerate() {
         let narrow = c.app.shell.window_w > 0.0 && c.app.shell.window_w < 640.0;
@@ -299,7 +309,6 @@ fn column(c: &Ctx, cx: &mut Cx<App>, p: &Payload, nodes: &[Node], side: Side, v:
     };
     col()
         .key(format!("graph-col-{}-{i}", v as usize))
-        .grow(1.0)
         .min_w(0.0)
         .role("list")
         .label(title.clone())
@@ -320,7 +329,7 @@ fn column(c: &Ctx, cx: &mut Cx<App>, p: &Payload, nodes: &[Node], side: Side, v:
                         .color(tk.muted_fg),
                 ),
         )
-        .child(body)
+        .child(body.key(format!("graph-legs-{}-{i}", v as usize)))
 }
 
 fn totals(c: &Ctx, p: &Payload) -> El {
@@ -368,23 +377,21 @@ pub fn panel(c: &Ctx, cx: &mut Cx<App>, p: &Payload, v: View) -> Option<El> {
     }
     let tk = c.tk;
     let key = format!("graph-io-{}", v as usize);
-    // `md:grid-cols-2`: a viewport breakpoint (48rem in a media query is 768 px, the browser's
-    // 16 px rem, not the app's root size), so the columns sit side by side in the narrow detail
-    // panel too whenever the window is at least that wide.
-    let wide = c.app.shell.window_w == 0.0 || c.app.shell.window_w >= 768.0;
+    // A dock can be narrow even on a large display.
+    let wide = cx.layout_size(&key).is_some_and(|[w, _]| w >= tk.r(40.));
+    // Share width only. In a stack the longer list needs its full viewport
+    // height, otherwise it paints over the next list or the totals.
+    let inputs = column(c, cx, p, &p.inputs, Side::Input, v);
+    let outputs = column(c, cx, p, &p.outputs, Side::Output, v);
     let cols = if wide {
         row()
             .w_full()
             .gap(tk.r(1.0))
             .items_start()
-            .child(column(c, cx, p, &p.inputs, Side::Input, v))
-            .child(column(c, cx, p, &p.outputs, Side::Output, v))
+            .child(inputs.grow(1.0))
+            .child(outputs.grow(1.0))
     } else {
-        col()
-            .w_full()
-            .gap(tk.r(1.0))
-            .child(column(c, cx, p, &p.inputs, Side::Input, v))
-            .child(column(c, cx, p, &p.outputs, Side::Output, v))
+        col().w_full().gap(tk.r(1.0)).child(inputs).child(outputs)
     };
     Some(
         col()

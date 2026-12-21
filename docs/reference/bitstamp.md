@@ -31,7 +31,8 @@ account reads that sub account.
 
 ```bash
 kassiber backends create bitstamp-main --kind bitstamp \
-  --url https://www.bitstamp.net --token-stdin --auth-header-stdin
+  --url https://www.bitstamp.net \
+  --token-fd 3 --auth-header-stdin 3<bitstamp-key.txt <bitstamp-secret.txt
 kassiber wallets sync-bitstamp --backend bitstamp-main
 kassiber wallets import-bitstamp --file bitstamp-transactions.csv
 ```
@@ -64,7 +65,10 @@ a documented code (`API0001`–`API0021`, `400.002`, `400.067`, `400.068`) or
 `"unknown"`, never Bitstamp's text. Key codes are `auth_error` with a hint
 (`API0002` IP, `API0003` permission, `API0004`/`API0017`/`API0018` clock,
 `API0005` secret, `API0006` frozen account); the rate-limit codes are
-`rate_limited` (retryable). The desktop key check reads the balance and one
+[retried on the same page](rust-exchange-sync.md#retrying-a-page)
+with a fresh nonce and signature, including in an HTTP 200 answer.
+Exhaustion returns `rate_limited`. The setup preview reads only user
+transactions. The desktop key check reads the balance and one
 transaction (`limit=1&offset=0&sort=asc`) and reports `read_only: null`.
 
 Malformed pages fail `protocol_error` (not JSON, not a list, a row without

@@ -17,7 +17,9 @@ mod time;
 pub use config::Backend;
 pub use core::CoreClient;
 pub use electrum::{header_fingerprint as electrum_header_fingerprint, ElectrumClient};
-pub use http::{credential_forms, encode_base64, utf8_error, withhold_credentials, HttpClient};
+pub use http::{
+    credential_forms, encode_base64, utf8_error, withhold_credentials, ExchangeProgress, HttpClient,
+};
 use kassiber_envelope::AppError;
 pub use kassiber_net::Consent;
 use serde_json::Value;

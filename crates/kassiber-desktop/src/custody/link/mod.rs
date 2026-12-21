@@ -1536,7 +1536,7 @@ pub const SCENES: &[crate::app::Scene] = &[
 
 /// Opens the page and "Link manually" with `s`, waiting for the reads (and the dry run).
 fn start(a: &mut App, s: LinkStart, plan: bool) {
-    a.navigate("/transfers");
+    a.navigate(crate::custody::route::TOOLS);
     super::prime(a);
     open(a, s);
     super::settle(a);
@@ -1553,7 +1553,7 @@ fn start(a: &mut App, s: LinkStart, plan: bool) {
 
 /// The send of the newest outbound transaction in the book.
 fn first_tx(a: &mut App, _send: bool) -> Option<String> {
-    a.navigate("/transfers");
+    a.navigate(crate::custody::route::TOOLS);
     super::prime(a);
     a.custody
         .page
@@ -1564,7 +1564,7 @@ fn first_tx(a: &mut App, _send: bool) -> Option<String> {
 
 /// A pair's two sides from the page's lists: `manual` a same-asset move, otherwise that kind.
 fn demo_pair(a: &mut App, kind: &str) -> (Option<String>, Option<String>) {
-    a.navigate("/transfers");
+    a.navigate(crate::custody::route::TOOLS);
     super::prime(a);
     let m = a
         .custody

@@ -797,7 +797,7 @@ fn create_dialog(app: &App, tk: &Tk, out: &mut Vec<El>) {
 // ---- Scenes ------------------------------------------------------------------------------------
 
 fn open_sheet(a: &mut App) {
-    a.navigate("/transfers");
+    a.navigate(crate::custody::route::TOOLS);
     crate::custody::prime(a);
     super::open(a);
     crate::custody::settle(a);

@@ -18,6 +18,8 @@ mod exchange;
 pub use exchange::WALLET_KIND_MISMATCH;
 mod fee_convention;
 mod fee_reading;
+#[path = "inbox.rs"]
+pub mod inbox;
 pub use fee_reading::{
     quarantines as fee_reading_quarantines, HOLD_REASON as FEE_READING_HOLD_REASON,
 };
@@ -30,6 +32,7 @@ mod markers;
 mod phoenix;
 pub(crate) mod platform_csv;
 mod pocket;
+mod repeat;
 mod river;
 pub mod samourai;
 mod strike;
@@ -1296,15 +1299,34 @@ fn change(id: &str, wallet: &str, r: &Record, fields: Vec<String>) -> Py {
         ),
     ])
 }
+
+/// Decode column names only for hits. A new export performs several
+/// lookups per row, most of which find nothing in a fresh wallet.
+fn read_fields(
+    row: &kassiber_store::rusqlite::Row<'_>,
+) -> kassiber_store::rusqlite::Result<Fields> {
+    let stmt = row.as_ref();
+    (0..stmt.column_count())
+        .map(|i| Ok((stmt.column_name(i)?.to_owned(), row.get(i)?)))
+        .collect()
+}
+
+fn query_fields(
+    conn: &Connection,
+    sql: &str,
+    params: impl kassiber_store::rusqlite::Params,
+) -> Result<Vec<Fields>, AppError> {
+    let mut statement = conn.prepare_cached(sql).map_err(database_error)?;
+    let rows = statement
+        .query_map(params, read_fields)
+        .map_err(database_error)?;
+    rows.collect::<Result<_, _>>().map_err(database_error)
+}
+
 fn find(conn: &Connection, wallet: &str, r: &Record, fp: &str) -> Result<Option<Fields>, AppError> {
     let routing = string(&r.fields, "kind") == "routing_income";
     let relax = string(&r.fields, "pricing_source_kind") == "exchange_execution" || r.ignore_fee;
-    let mut statement=conn.prepare("SELECT *, (SELECT authority_version FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_authority_version, (SELECT graph_hash FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_graph_hash, (SELECT quantity_hash FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_quantity_hash FROM transactions WHERE fingerprint=? OR (wallet_id=? AND external_id=? AND ?!='' AND direction=? AND asset=? AND ((? AND kind='routing_income') OR (amount=? AND (fee=? OR ?)) OR ?)) ORDER BY (fingerprint=?) DESC,CASE WHEN ? AND kind='routing_income' THEN 2 WHEN fee=? THEN 1 ELSE 0 END DESC,created_at DESC LIMIT 1").map_err(database_error)?;
-    let columns = statement
-        .column_names()
-        .iter()
-        .map(|v| v.to_string())
-        .collect::<Vec<_>>();
+    let mut statement=conn.prepare_cached("SELECT *, (SELECT authority_version FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_authority_version, (SELECT graph_hash FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_graph_hash, (SELECT quantity_hash FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_quantity_hash FROM transactions WHERE fingerprint=? OR (wallet_id=? AND external_id=? AND ?!='' AND direction=? AND asset=? AND ((? AND kind='routing_income') OR (amount=? AND (fee=? OR ?)) OR ?)) ORDER BY (fingerprint=?) DESC,CASE WHEN ? AND kind='routing_income' THEN 2 WHEN fee=? THEN 1 ELSE 0 END DESC,created_at DESC LIMIT 1").map_err(database_error)?;
     statement
         .query_row(
             params![
@@ -1323,13 +1345,7 @@ fn find(conn: &Connection, wallet: &str, r: &Record, fp: &str) -> Result<Option<
                 routing,
                 r.fields["fee"],
             ],
-            |row| {
-                columns
-                    .iter()
-                    .enumerate()
-                    .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
-                    .collect()
-            },
+            read_fields,
         )
         .optional()
         .map_err(database_error)
@@ -1424,22 +1440,9 @@ fn stored_by_importer(conn: &Connection, id: &str, format: Option<&str>) -> Resu
 
 /// Stored transaction `id` as `find` reads it.
 fn stored_row(conn: &Connection, id: &str) -> Result<Option<Fields>, AppError> {
-    let mut statement = conn
-        .prepare("SELECT * FROM transactions WHERE id=?")
-        .map_err(database_error)?;
-    let columns = statement
-        .column_names()
-        .iter()
-        .map(|v| v.to_string())
-        .collect::<Vec<_>>();
-    statement
-        .query_row([id], |row| {
-            columns
-                .iter()
-                .enumerate()
-                .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
-                .collect()
-        })
+    conn.prepare_cached("SELECT * FROM transactions WHERE id=?")
+        .map_err(database_error)?
+        .query_row([id], read_fields)
         .optional()
         .map_err(database_error)
 }
@@ -2068,20 +2071,20 @@ fn update(conn: &Connection, table: &str, id: &str, fields: &Fields) -> Result<(
         .join(",");
     let mut values = fields.values().cloned().collect::<Vec<_>>();
     values.push(Sql::Text(id.into()));
-    conn.execute(
-        &format!("UPDATE {table} SET {assignments} WHERE id=?"),
-        params_from_iter(values),
-    )
-    .map_err(database_error)?;
+    conn.prepare_cached(&format!("UPDATE {table} SET {assignments} WHERE id=?"))
+        .map_err(database_error)?
+        .execute(params_from_iter(values))
+        .map_err(database_error)?;
     Ok(())
 }
 fn insert(conn: &Connection, table: &str, fields: &Fields) -> Result<(), AppError> {
     let columns = fields.keys().cloned().collect::<Vec<_>>().join(",");
     let placeholders = vec!["?"; fields.len()].join(",");
-    conn.execute(
-        &format!("INSERT INTO {table}({columns}) VALUES({placeholders})"),
-        params_from_iter(fields.values()),
-    )
+    conn.prepare_cached(&format!(
+        "INSERT INTO {table}({columns}) VALUES({placeholders})"
+    ))
+    .map_err(database_error)?
+    .execute(params_from_iter(fields.values()))
     .map_err(database_error)?;
     Ok(())
 }
@@ -2117,7 +2120,7 @@ pub fn execute_ledger_table(
     table: &ledger::Table,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
-    run(conn, request, column_map, table, None, identity)
+    run(conn, request, column_map, table, None, None, identity)
 }
 
 /// `import_wasabi_bundle_payload_into_wallet`: the desktop's inline Wasabi
@@ -2134,6 +2137,7 @@ pub fn execute_wasabi_payload(
         None,
         &ledger::Table::default(),
         Some(payload),
+        None,
         identity,
     )?;
     kassiber_envelope::set(&mut result, "source", s("inline:wasabi_bundle"));
@@ -2285,6 +2289,7 @@ fn run(
     column_map: Option<&ledger::ColumnMap>,
     table: &ledger::Table,
     inline: Option<Py>,
+    reviewed: Option<&inbox::SelectedFile>,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
     let mut ids = Ids { identity, at: 0 };
@@ -2338,10 +2343,17 @@ fn run(
         }
     }
     let from_file = inline.is_none();
-    // The file as it was before its rows were read: the run records this
-    // snapshot only if the file is unchanged once the rows are in (Codex
-    // 4660357770), so a run never pairs one file's rows with another's hash.
-    let parsed_file = from_file.then(|| file_snapshot(&request.file));
+    // Ordinary readers open a path, so check it before and after parsing.
+    // Smart Import already captured the confirmed bytes during its fresh scan.
+    let before;
+    let parsed_file = if let Some(file) = reviewed {
+        Some(ParsedFile::Screened(file))
+    } else if from_file {
+        before = file_snapshot(&request.file);
+        Some(ParsedFile::Path(&before))
+    } else {
+        None
+    };
     let bundle = match inline {
         Some(payload) => Some(wasabi::load_payload(payload)?),
         None if request.format == Format::Wasabi => Some(wasabi::load(&request.file)?),
@@ -2393,9 +2405,14 @@ fn run(
             scope,
             wallet: &wallet.label,
         };
-        let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
-        voided = ids;
-        (rows, tally)
+        if let Some(reviewed) = reviewed {
+            reviewed.check_scope(target.scope)?;
+            reviewed.load(target)?
+        } else {
+            let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
+            voided = ids;
+            (rows, tally)
+        }
     } else {
         (request.format.load(&request.file)?, None)
     };
@@ -2518,14 +2535,15 @@ fn run(
             &mut records,
         )?;
     }
-    // A cancelled transaction an earlier import stored, checked under the
-    // write lock so no concurrent import can store one meanwhile; a
-    // redirected import checks the wallet it named as well.
+    // A replacement wallet may share none of the still-active rows.
     if let (false, Some(wallet)) = (voided.is_empty(), &wallet) {
-        exchange_api::guard_voided(&lock, &wallet.id, &voided)?;
-        if let Some(merge) = &merged {
-            exchange_api::guard_voided(&lock, &merge.wallet.id, &voided)?;
-        }
+        exchange_api::guard_voided(
+            &lock,
+            &request.profile_id,
+            &wallet.id,
+            exchange_api::account(request.format, None),
+            &voided,
+        )?;
     }
     let mut selected = vec![];
     let result = if mode == Some("relevant") {
@@ -2541,7 +2559,7 @@ fn run(
             &mut ids,
             ledger::table::stored_plan(column_map, table).as_deref(),
             None,
-            parsed_file.as_ref(),
+            parsed_file,
             &mut selected,
         )
         .and_then(|mut result| {
@@ -2888,7 +2906,7 @@ fn insert_settled_records(
     let mut incoming: BTreeMap<String, i64> = BTreeMap::new();
     // The stored row a record's occurrence names under another external id:
     // the record is that row.
-    let slots: Vec<Option<String>> = records
+    let mut slots: Vec<Option<String>> = records
         .iter()
         .zip(&identities)
         .map(|(r, identity)| {
@@ -2947,6 +2965,8 @@ fn insert_settled_records(
             }
             Ok(None)
         };
+    let mut positions = BTreeMap::new();
+    let mut resolved = std::borrow::Cow::Borrowed(records);
     let found = match screen {
         Some(screen) => {
             let mut matched = Vec::with_capacity(records.len());
@@ -2972,7 +2992,25 @@ fn insert_settled_records(
                 }
                 matched.push(hit);
             }
-            let mut found = changed::conflicts(conn, &wallet.id, records, &matched, screen)?;
+            let alignment = repeat::align(
+                conn,
+                profile,
+                &wallet.id,
+                &mut resolved,
+                &mut matched,
+                &mut slots,
+                screen.format,
+            )?;
+            positions = alignment.positions;
+            let records = resolved.as_ref();
+            let mut found = changed::conflicts(
+                conn,
+                &wallet.id,
+                records,
+                &matched,
+                screen,
+                alignment.corrections,
+            )?;
             // Screen remaining unmatched rows against other eligible wallets
             // holding the same exchange provider ID (or Coinbase legacy hash
             // row) so a redirect never bypasses `changed_rows` and inserts a
@@ -3022,7 +3060,9 @@ fn insert_settled_records(
                         mask[*index] = None;
                     }
                     let slice = aliased.as_deref().unwrap_or(records);
-                    for (index, item) in changed::conflicts(conn, &other, slice, &mask, screen)? {
+                    for (index, item) in
+                        changed::conflicts(conn, &other, slice, &mask, screen, BTreeMap::new())?
+                    {
                         found.entry(index).or_insert(item);
                     }
                 }
@@ -3031,7 +3071,17 @@ fn insert_settled_records(
         }
         None => BTreeMap::new(),
     };
+    let records = resolved.as_ref();
+    if let Some(screen) = screen {
+        changed::review(&wallet.id, screen, records, &found)?;
+    }
     let choice = screen.and_then(|screen| screen.changed_rows);
+    let add_separate = matches!(
+        choice,
+        Some(ChangedRows::Import | ChangedRows::ReviewedImport(_))
+    );
+    let override_kept =
+        choice == Some(ChangedRows::Import) && found.values().all(|item| item.remembered);
     let mut corrections = Vec::new();
     let mut changed = (0_i64, 0_i64);
     // `skip` answers to remember, keyed by the holding wallet id.
@@ -3082,55 +3132,40 @@ fn insert_settled_records(
         if let Some(item) = found.get(&position) {
             let stored = item.conflict.stored();
             let corrected = matches!(item.conflict, changed::Conflict::Corrected(_));
-            // An earlier `skip` of this very difference answers it again,
-            // unless the user now asks to import it.
-            let remembered = item.remembered && choice != Some(ChangedRows::Import);
-            let decision = if remembered {
-                Some(ChangedRows::Skip)
-            } else {
+            // A question names only the unresolved rows. A previous skip
+            // cannot be overturned by answering a different question.
+            let remembered = item.remembered && !override_kept;
+            if !remembered {
                 if corrected {
                     changed.1 += 1;
                 } else {
                     changed.0 += 1;
                 }
-                choice
-            };
-            match decision {
-                None => {
-                    let sync = screen.is_some_and(|screen| screen.sync);
-                    return Err(changed::refusal(records, &found, sync));
+            }
+            if remembered || !add_separate {
+                if corrected {
+                    corrections.extend(changed::ignored(stored, r, None));
                 }
-                Some(ChangedRows::Import) => {}
-                Some(ChangedRows::Skip) => {
-                    if corrected {
-                        corrections.extend(changed::ignored(stored, r, None));
+                if !remembered {
+                    let holder_id = string(stored, "wallet_id");
+                    let owner = if holder_id.is_empty() {
+                        wallet.id.clone()
+                    } else {
+                        holder_id
+                    };
+                    let answer = (string(stored, "id"), item.key.clone());
+                    let list = answered.entry(owner).or_default();
+                    if !list.contains(&answer) {
+                        list.push(answer);
                     }
-                    if !remembered {
-                        let holder_id = string(stored, "wallet_id");
-                        let owner = if holder_id.is_empty() {
-                            wallet.id.clone()
-                        } else {
-                            holder_id
-                        };
-                        let answer = (string(stored, "id"), item.key.clone());
-                        let list = answered.entry(owner).or_default();
-                        if !list.contains(&answer) {
-                            list.push(answer);
-                        }
-                    }
-                    selected.push(Some(string(stored, "id")));
-                    skipped += 1;
-                    unchanged += 1;
-                    if index % 200 == 0 || index == total {
-                        import_progress(
-                            &wallet.label,
-                            index,
-                            total,
-                            Some((imported.len(), skipped)),
-                        );
-                    }
-                    continue;
                 }
+                selected.push(Some(string(stored, "id")));
+                skipped += 1;
+                unchanged += 1;
+                if index % 200 == 0 || index == total {
+                    import_progress(&wallet.label, index, total, Some((imported.len(), skipped)));
+                }
+                continue;
             }
         }
         // Python's fingerprint converts the amount to msat, after the
@@ -3138,13 +3173,19 @@ fn insert_settled_records(
         if let Some(error) = &r.deferred {
             return Err(error.clone());
         }
-        let fp = fingerprint(&wallet.id, r);
+        let aligned = positions.remove(&position);
+        let exact_account =
+            aligned.is_some() && screen.and_then(|s| s.format) == Some(Format::LedgerLive.name());
+        let fp = aligned.unwrap_or_else(|| fingerprint(&wallet.id, r));
         for key in ["external_id", "asset"] {
             if let Some(error) = r.binding_errors.get(key) {
                 return Err(error.clone());
             }
         }
-        let mut existing = lookup(conn, &wallet.id, r, &fp)?;
+        // A shared Ledger operation can pay multiple accounts. The ordinary
+        // external-ID fallback would select its sibling after the first insert.
+        let mut existing = lookup(conn, &wallet.id, r, &fp)?
+            .filter(|row| !exact_account || string(row, "fingerprint") == fp);
         // The wallet holding the matched row when it is another wallet of the
         // account: its label, the row's fingerprint there, and an aliased
         // record when matched through a Coinbase legacy hash external_id.
@@ -3182,25 +3223,20 @@ fn insert_settled_records(
             let changes = if r.bull.as_ref().is_some_and(Bull::negative) {
                 Fields::new()
             } else {
+                let format = screen.and_then(|screen| screen.format);
                 merge(
                     &existing,
                     r_for_merge,
-                    &fp,
+                    repeat::merge_fingerprint(format, &existing, r_for_merge, &fp),
                     settlement,
                     &|| reviewed(conn, &string(&existing, "id")),
-                    &|| {
-                        stored_by_importer(
-                            conn,
-                            &string(&existing, "id"),
-                            screen.and_then(|screen| screen.format),
-                        )
-                    },
+                    &|| stored_by_importer(conn, &id, format),
                 )?
             };
             if screen.is_some() {
                 corrections.extend(changed::ignored(&existing, r_for_merge, Some(&changes)));
             }
-            if changes.is_empty() {
+            if repeat::unchanged(screen, &existing, r_for_merge, &changes) {
                 unchanged += 1;
             } else {
                 for key in ["kind", "description", "counterparty"]
@@ -3463,10 +3499,16 @@ fn apply(
         ids,
         column_map_json,
         None,
-        parsed,
+        parsed.map(ParsedFile::Path),
         &mut vec![],
     )
 }
+
+enum ParsedFile<'a> {
+    Path(&'a FileSnapshot),
+    Screened(&'a inbox::SelectedFile),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_records(
     conn: &Connection,
@@ -3485,7 +3527,7 @@ fn apply_records(
     // (`ledger::table::stored_plan`).
     column_map_json: Option<&str>,
     api_source: Option<&str>,
-    parsed: Option<&FileSnapshot>,
+    parsed: Option<ParsedFile<'_>>,
     // Out: the transaction each record is now (`Inserted::selected`).
     selected: &mut Vec<Option<String>>,
 ) -> Result<Py, AppError> {
@@ -3506,7 +3548,7 @@ fn apply_records(
         .map_err(database_error)?;
     let configuration = serde_json::from_str(&configuration).unwrap_or(Json::Null);
     exchange_api::guard_file_wallet(request.format, &configuration)?;
-    exchange_api::guard_sources(request.format, api_source, conn, &wallet.id)?;
+    exchange_api::guard_sources(request.format, api_source, conn, &wallet.id, records)?;
     for r in records {
         let raw = serde_json::from_str(&string(&r.fields, "raw_json")).unwrap_or(Json::Null);
         network::guard_import(
@@ -3692,18 +3734,28 @@ fn apply_records(
     let batch = if !matches!(request.format, Format::Wasabi | Format::Document) {
         let batch = ids.next(conn)?;
         let snapshot = match parsed {
-            Some(before) => parsed_snapshot(&request.file, before)?,
+            Some(ParsedFile::Path(before)) => parsed_snapshot(&request.file, before)?,
+            // Hash the same bytes as the provider reader. Reopening the path
+            // here could leave the selected tree if a parent has changed.
+            Some(ParsedFile::Screened(file)) => file.snapshot(),
             None => FileSnapshot::default(),
         };
         let run = RunCoverage::of(records, snapshot);
         conn.execute("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,column_map_json,imported_at,rows_inserted,rows_updated,rows_skipped,first_row_at,last_row_at,rows_read,file_sha256,file_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![batch,workspace,profile,wallet.id,format,std::path::Path::new(&request.file).file_name().unwrap_or_default().to_string_lossy(),column_map_json,ids.time(conn)?,inserted_ids.len() as i64,if request.format.evidence() || request.format.active() { updated_count } else { 0 },skipped,run.first_row_at,run.last_row_at,run.rows_read,run.file_sha256,run.file_size]).map_err(database_error)?;
         // Each row's place among the run's created rows is its source
         // position among same-time rows (`kassiber_store::transaction_order`).
-        let created = !inserted_ids.is_empty();
-        for (position, id) in (1_i64..).zip(inserted_ids) {
-            conn.execute("INSERT OR IGNORE INTO import_batch_transactions(batch_id,transaction_id,source_position) VALUES(?,?,?)",params![batch,id,position]).map_err(database_error)?;
-        }
-        if created {
+        if !inserted_ids.is_empty() {
+            let mut add = conn.prepare_cached(
+                "INSERT OR IGNORE INTO import_batch_transactions(batch_id,transaction_id,source_position) VALUES(?,?,?)",
+            ).map_err(database_error)?;
+            for (position, id) in (1_i64..).zip(inserted_ids) {
+                add.execute(params![batch, id, position])
+                    .map_err(database_error)?;
+            }
+            if request.format == Format::LedgerLive {
+                kassiber_store::semantics::mark_ledger_account_legs(conn, &batch)
+                    .map_err(database_error)?;
+            }
             result.push(("import_batch_id", s(batch.as_str())));
             Some(batch)
         } else {
@@ -3712,7 +3764,7 @@ fn apply_records(
     } else {
         None
     };
-    // A `skip` answer stands while the run that recorded it is in the book.
+    // Only runs with rollback members bind answers to a batch.
     for (owner, items) in &answered {
         changed::remember(conn, owner, items, batch.as_deref())?;
     }
