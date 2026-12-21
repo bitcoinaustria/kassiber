@@ -98,6 +98,12 @@ backend; if none exists, route to Settings/backends. For CLI-only handoff, use
 placeholders or `--*-stdin` / `--*-fd FD` forms for secrets; do not ask users
 to paste descriptors, tokens, or credentials into chat.
 
+For a public Bitcoin export, direct the user to Add wallet in the desktop.
+They can select Hardware wallet, open an export or scan a QR code, then
+compare the first addresses on the original wallet before saving. A bare
+account key requires choosing the address type. Never request an account
+key, QR image, descriptor or backup in chat. The local review is desktop-only.
+
 The Connections modal should ask for one wallet export / descriptor field, not
 separate receive and change descriptors. The daemon normalizes common formats
 such as Bitcoin Core descriptor JSON, two-line descriptor text, key/value

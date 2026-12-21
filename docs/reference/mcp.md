@@ -43,6 +43,13 @@ executors, and result redaction, within the access the user grants.
     For a summary or wealth report, pass either `wallet` or a non-empty
     `wallets` list. Full reports support only `wallet`. Other report types
     reject wallet filters, including Austrian tax exports.
+    The read grant includes `wallets_groups_activity` for observed payments
+    in the selected book. Supply the group and version from `wallets_groups_list`
+    and a page number starting at zero. Repeated observations in one account
+    return a count without individual record details.
+    For `wallets_utxos`, an explicit zero-based `inventory_page` requires
+    a matching number in the result. Each page is a separate snapshot.
+    Check wallet, freshness, totals and outpoints before combining pages.
     Agents can also edit [Bitcoin account groups](desktop.md#bitcoin-account-groups)
     in the pinned book once the user has saved the first group in Kassiber.
     That first save upgrades the entire project database and permanently

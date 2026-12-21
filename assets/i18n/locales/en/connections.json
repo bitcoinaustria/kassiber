@@ -1,5 +1,19 @@
 {
   "accountGroups": {
+    "accounts": "Accounts",
+    "utxos_one": "{{count}} UTXO",
+    "utxos_other": "{{count}} UTXOs",
+    "repeated": "{{name}} · {{n}} records",
+    "matchesUnavailable": "The full set of records is unavailable here.",
+    "filtered": "{{n}} of {{total}} accounts",
+    "filteredBalance": "Filtered",
+    "total": "Total balance",
+    "ambiguous": "The records do not establish an unambiguous net amount.",
+    "noActivity": "No transactions have been recorded for these accounts yet.",
+    "hidden": "Transactions are hidden in privacy mode.",
+    "next": "Next page",
+    "previous": "Previous page",
+    "activityChanged": "Reload the group to see current activity.",
     "loadError": "Could not load the account groups.",
     "count_one": "{{count}} account",
     "count_other": "{{count}} accounts",
@@ -20,6 +34,7 @@
     "confirm": "Remove the group “{{name}}”? All accounts, addresses and transactions will be kept.",
     "nameHint": "Use up to 40 letters, numbers, spaces or punctuation marks such as a hyphen or an apostrophe.",
     "saved": "Accounts saved",
+    "writeUnconfirmed": "Could not confirm the group change. Check the accounts before trying again.",
     "separated": "Wallet ungrouped",
     "missing": "At least one account is missing a complete UTXO inventory.",
     "changedAccount": "An account has changed or was archived. Choose Manage to review it.",
@@ -309,6 +324,10 @@
     }
   },
   "detail": {
+    "statusShortcut": "Check wallet status in Details",
+    "balanceGap": "Review the balance difference in Details",
+    "pageFailed": "Could not load this page.",
+    "coinPageUnsupported": "The daemon did not confirm the requested coin page. To load more coins, update the daemon or use the version bundled with Kassiber.",
     "archive": {
       "menu": "Archive wallet…",
       "restoreMenu": "Restore wallet",
@@ -970,6 +989,31 @@
       "cameraNotFound": "Camera not found.",
       "cameraDenied": "Camera access was denied. Allow Kassiber to use the camera in System Settings."
     }
+  },
+  "walletImport": {
+    "title": "Import wallet",
+    "hardware": "Hardware wallet",
+    "hardwareHint": "Choose the device that exported your wallet. You can also use Wallet export for other devices. Kassiber reads the export locally without connecting to the device.",
+    "help": "Use a public Bitcoin export from an existing wallet. Kassiber checks the addresses locally.",
+    "drop": "Paste a descriptor, BSMS record or extended public key, or drop a file or QR image here.",
+    "file": "Choose file",
+    "warning": "Keep recovery words, private keys and wallet backups out of this form.",
+    "check": "Check wallet",
+    "review": "Review wallet",
+    "checking": "Checking…",
+    "compare": "Compare these addresses with your wallet before saving. Sync is optional.",
+    "type": "Choose address type",
+    "typeHelp": "Check the address type in the original wallet. A bare key does not specify it.",
+    "change": "First change address",
+    "receive": "First receiving address",
+    "threshold": "Multisig · {{policy}} signatures",
+    "origins": "Key fingerprints and paths",
+    "advanced": "Scan settings",
+    "noBackend": "No sync backend",
+    "save": "Save wallet",
+    "choose": "Choose an account by its script and first address.",
+    "invalid": "Could not read this export. Check the book network and use a public descriptor, BSMS record, account key or a single QR image.",
+    "hidden": "Turn off privacy mode to import a wallet."
   },
   "add": {
     "title": "Add connection",
@@ -2163,11 +2207,9 @@
         "title": "Wallet export",
         "description": "Descriptor, BSMS, xpub-family, or wallet export import.",
         "details": [
-          "Mainnet by default",
-          "Uses a configured Bitcoin backend",
-          "Paste one common wallet export or descriptor",
-          "ypub/zpub/upub/vpub keys and BSMS records are converted to descriptors",
-          "Kassiber stores receive/change branches when present"
+          "Open a file or QR image, scan a QR code or paste a public export",
+          "Compare the network and first addresses with your wallet before saving",
+          "Checks run locally. You choose whether to sync"
         ]
       },
       "address-list": {

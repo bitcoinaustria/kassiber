@@ -108,6 +108,7 @@ pub(super) fn groups(conn: &Connection, catalog: &Catalog, backends: &Config) ->
     let mut groups = Vec::new();
     for group in catalog.groups.keys() {
         let members = catalog.members(group)?;
+        let version = activity::version(catalog, &members);
         let link = &catalog.links[&members[0].id];
         let mut points = HashSet::new();
         let mut overlap = false;
@@ -135,7 +136,7 @@ pub(super) fn groups(conn: &Connection, catalog: &Catalog, backends: &Config) ->
         if overlap {
             total = None;
         }
-        groups.push(json!({"group":group,"label":link.label,"network":catalog.network,"accounts":accounts,
+        groups.push(json!({"group":group,"version":version,"label":link.label,"network":catalog.network,"accounts":accounts,
             "balance_msat":total,"utxos":total.map(|_| points.len()),"overlap":overlap,"stale":stale}));
     }
     Ok(json!({"groups":groups}))

@@ -167,6 +167,7 @@ fn tables_match_python() {
         ),
         // The asset preview of a provider file before its wallet exists.
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
+        ("ui.wallets.read_public_export", "wallets.reveal_descriptor"),
         ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
         ("ui.wallets.sync_checked", "ui.wallets.sync"),
         (
@@ -260,6 +261,7 @@ fn tables_match_python() {
         // Project-wide recovery requires the same authority as backup preview and apply.
         ("ui.backup.checkpoints", "ui.backup.preview"),
         ("ui.backup.checkpoint_remove", "ui.backup.apply"),
+        ("ui.wallets.groups.activity", "ui.wallets.list"),
         ("ui.wallets.groups.list", "ui.wallets.list"),
         ("ui.wallets.groups.options", "ui.wallets.list"),
         ("ui.wallets.groups.save", "ui.attachments.add"),

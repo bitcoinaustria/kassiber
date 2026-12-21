@@ -105,6 +105,7 @@ fn rust_only_names() -> Vec<String> {
 fn rust_only_tools_are_exposed_at_their_grant() {
     for (name, grant, destructive) in [
         ("list", "read", false),
+        ("activity", "read", false),
         ("options", "read", false),
         ("save", "operator", true),
         ("dissolve", "operator", true),
@@ -283,6 +284,16 @@ fn frozen_residuals(definition: &mut Value) {
     let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
         return;
     };
+    if name == "wallets_utxos" {
+        // The frozen inventory schema predates optional page selection.
+        assert_eq!(
+            field(field(properties, "inventory_page"), "type"),
+            &s("integer")
+        );
+        if let Value::Dict(fields) = properties {
+            fields.retain(|(k, _)| *k != Key::from("inventory_page"));
+        }
+    }
     if matches!(
         name.as_str(),
         "source_funds_review_context" | "source_funds_cases_save"
