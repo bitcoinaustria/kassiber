@@ -61,6 +61,14 @@ pub fn save(app: &mut App, close_after: bool, next: bool) {
         }));
         return;
     }
+    if o.dirty().pricing
+        && o.draft.manual_input == draft::ManualInput::StoredRate
+        && o.draft.manual_price.is_empty()
+    {
+        o.save_error = Some(t("transactions:pricing.noStoredRate"));
+        o.tab = super::Tab::Pricing;
+        return;
+    }
     // A minus typed into the manual price or value: the backend stores magnitudes (the row's
     // direction says sent or received) and refuses it with an English message; say it here.
     let signed = |v: &str| draft::parse_decimal(v).is_some_and(|x| x < 0.0);

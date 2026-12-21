@@ -558,7 +558,46 @@ fn test_quarantine_resolve_matches_python_envelope_and_book() {
             Some(format!("journals.quarantine.resolve.{}", argv[0]).as_str()),
             "{got}"
         );
+        let start = t.text_mut().len();
         t.changes(&sandbox, &before, "after the resolution");
+        if argv[0] == "price-override" {
+            // These recordings predate the local guard. Check each pricing
+            // row against the saved valuation before comparing its old diff.
+            let data = &got["data"];
+            assert_eq!(data["transaction_id"], "a");
+            let event = data["history_event_id"].as_str().unwrap();
+            let lines = sandbox.daemon(&[serde_json::json!({
+                "kind":"ui.transactions.resolve",
+                "args":{"query":"a","include_pricing_revision":true}
+            })]);
+            let resolved: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+            let tx = &resolved["data"]["transaction"];
+            assert_eq!(tx["id"], "a");
+            let revision = tx["pricingRevision"].as_str().unwrap();
+            let diff = format!(r#"{{"pricing_revision_after":"{revision}"}}"#);
+            let suffix = format!(" | diff_json=t:{diff:?}");
+            let changes = t.text_mut().split_off(start);
+            let mut checked = 0;
+            for line in changes.split_inclusive('\n') {
+                if line.starts_with("+ transaction_edit_fields: ")
+                    && (line.contains(" | field=t:\"fiat_")
+                        || line.contains(" | field=t:\"pricing_"))
+                {
+                    assert!(line.contains(&format!(" | event_id=t:{event:?} | ")));
+                    let row = line
+                        .strip_suffix('\n')
+                        .unwrap()
+                        .strip_suffix(&suffix)
+                        .unwrap();
+                    t.text_mut().push_str(row);
+                    t.text_mut().push_str(" | diff_json=t:\"{}\"\n");
+                    checked += 1;
+                } else {
+                    t.text_mut().push_str(line);
+                }
+            }
+            assert!(checked > 0);
+        }
     }
     t.finish();
 }

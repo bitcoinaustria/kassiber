@@ -322,10 +322,14 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
         }
         "ui.activity.stale" => Command::Stale,
         "ui.transactions.history.revert" => {
-            if !flag(args, "check_pricing_revision", true)? {
+            // The first guard understood only corrections. Its boolean
+            // parser rejects "complete" before dispatching an unsafe undo.
+            if get(args, "check_pricing_revision")
+                .is_some_and(|guard| guard != &Value::Bool(true) && guard != &s("complete"))
+            {
                 return Err(AppError::new(
                     "validation",
-                    "Pricing checks cannot be disabled.",
+                    "A complete pricing revision check is required.",
                 ));
             }
             Command::Revert {

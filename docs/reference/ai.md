@@ -431,7 +431,7 @@ The desktop binds standalone manual currency and evidence corrections
 to the reviewed pricing revision. Agent tools do not receive this revision
 and cannot apply these corrections. An explicitly authored price still
 uses the usual review and consent flow. History undo shares the core's
-revision checks and refuses a superseded correction.
+revision checks and refuses a superseded, unbound or partial valuation.
 
 Codex, Claude, OpenCode, and GitHub Copilot CLI providers are
 supported for convenience, but they are not a local-privacy guarantee. The

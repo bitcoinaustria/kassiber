@@ -179,7 +179,7 @@ pub(super) fn revert(
                 .with_hint("Use the event id from transaction history."),
         );
     }
-    let mut fields = rows(
+    let event_fields = rows(
         conn,
         "SELECT * FROM transaction_edit_fields WHERE event_id=? ORDER BY field ASC,id ASC",
         [event],
@@ -187,7 +187,7 @@ pub(super) fn revert(
     // The trade and its payment reservation were confirmed together. A
     // field-only undo could release a still-booked payment. Replaying a
     // withdrawn booking must also recheck whether it has since been reused.
-    let payment_scope = revert_scope(&fields);
+    let payment_scope = revert_scope(&event_fields);
     match payment_scope {
         Some("recompare") => {
             return Err(AppError::new(
@@ -206,7 +206,7 @@ pub(super) fn revert(
         }
         _ => {}
     }
-    valuation::check_reversal(conn, &tx, &fields, field)?;
+    let mut fields: Vec<_> = event_fields.iter().collect();
     if let Some(field) = field.filter(|s| !s.is_empty()) {
         if !FIELDS.iter().any(|f| f.0 == field) {
             return Err(
@@ -325,6 +325,10 @@ pub(super) fn revert(
                 .map_or_else(|| value(&tx, field), |(_, after)| after.clone())
         })?;
     }
+    // Validate the proposed decimals first so malformed historical prices
+    // retain their diagnostic. Check the original, unfiltered edit before
+    // writing anything, including an apparently unrelated field in the group.
+    valuation::check_reversal(conn, &tx, &event_fields, field)?;
     let new_event = if changed {
         if changes.iter().any(|(f, _, _)| *f == "tags") {
             let ids = next_tags

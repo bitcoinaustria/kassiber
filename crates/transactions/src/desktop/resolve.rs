@@ -26,7 +26,7 @@ pub(super) fn execute(
         _ => return Err(invalid("include_pricing_revision must be a boolean")),
     };
     // Resolve display and revision from one SQLite row, including when a
-    // qualified txid selects a leg. Never expose the extra columns.
+    // qualified txid selects a leg. Only a validated rate can prefill the editor.
     let extra = if revision {
         ",t.workspace_id,t.profile_id,t.wallet_id,t.amount_includes_fee,t.fiat_rate_exact,t.fiat_value_exact,t.fiat_price_source,t.pricing_review_accepted_price"
     } else {
@@ -118,6 +118,11 @@ pub(super) fn execute(
                 "pricingRevision",
                 s(crate::metadata::valuation::revision(&row)?),
             );
+            let rate = kassiber_pydecimal::finite_price(text(&row, "fiat_rate_exact"))
+                .ok()
+                .filter(|rate| rate.is_positive())
+                .and_then(|rate| rate.to_fixed_string().ok());
+            set(&mut payload, "storedRateExact", rate.map_or(Value::Null, s));
         }
         if let Some(pair) = pair {
             let focused = lower(text(&row, "id")) == lower(query);

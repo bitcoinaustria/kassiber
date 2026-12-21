@@ -239,6 +239,62 @@ fn settings(conn: &Connection) {
         );
     }
 }
+// The Python recordings predate the local price binding. Each reviewed
+// transaction in these cases has at most one effective pricing event.
+// Extend only its expected pricing diffs, keeping the actual rows intact.
+fn bound_price_fields(conn: &Connection, case: &Value, expected: &Value) -> Value {
+    use kassiber_transactions::desktop::{execute, Projection};
+    let events = list(field(field(case, "expected"), "transaction_edit_events"));
+    let operations = list(field(field(case, "artifact"), "operations"));
+    let mut bindings = BTreeMap::new();
+    let mut rows = list(expected).to_vec();
+    for row in &mut rows {
+        let name = py_str(field(row, "field"));
+        if !name.starts_with("fiat_") && !name.starts_with("pricing_") {
+            continue;
+        }
+        let event = events
+            .iter()
+            .find(|e| field(e, "id") == field(row, "event_id"))
+            .unwrap();
+        let id = field(event, "transaction_id");
+        assert!(operations.iter().any(|op| {
+            if name == "pricing_review_accepted" {
+                field(op, "type") == &s("accept_coarse_prices")
+                    && list(field(op, "transaction_ids")).contains(id)
+            } else {
+                field(op, "type") == &s("price_override") && field(op, "transaction_id") == id
+            }
+        }));
+        let (bound_event, diff) = bindings.entry(py_str(id)).or_insert_with(|| {
+            let args = dict([
+                ("query", id.clone()),
+                ("include_pricing_revision", Value::Bool(true)),
+            ]);
+            let resolved = execute(
+                conn,
+                &kassiber_transactions::Scope {
+                    workspace_id: "w",
+                    profile_id: "p",
+                },
+                Projection::Resolve,
+                Some(&args),
+                &|_, _| unreachable!(),
+            )
+            .unwrap();
+            let tx = field(&resolved, "transaction");
+            assert_eq!(field(tx, "id"), id);
+            let revision = py_str(get(tx, "pricingRevision").unwrap());
+            let diff = s(format!(r#"{{"pricing_revision_after":"{revision}"}}"#));
+            (field(event, "id").clone(), diff)
+        });
+        assert_eq!(bound_event, field(event, "id"));
+        assert_eq!(field(row, "diff_json"), &s("{}"));
+        set(row, "diff_json", diff.clone());
+    }
+    Value::List(rows)
+}
+
 fn check_complete_rows(raw: bool) {
     for case in cases(fixtures())
         .iter()
@@ -309,6 +365,13 @@ fn check_complete_rows(raw: bool) {
                 let table = match key {
                     kassiber_pyjson::Key::Str(key) => key.as_str().unwrap(),
                     _ => panic!(),
+                };
+                let bound;
+                let expected = if table == "transaction_edit_fields" {
+                    bound = bound_price_fields(&conn, case, expected);
+                    &bound
+                } else {
+                    expected
                 };
                 assert!(
                     review_artifact::equal(field(&rows, table), expected),

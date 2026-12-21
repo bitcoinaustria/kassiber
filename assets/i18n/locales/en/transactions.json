@@ -1064,6 +1064,7 @@
     "manualOverride": "Manual price override",
     "stale": "Reopen the transaction and check its current price before saving a pricing change.",
     "unavailable": "Update the Kassiber service to save pricing changes.",
+    "noStoredRate": "No exact rate is stored. Enter a rate or verified proceeds excluding the network fee. For a fee-only debit or an unknown included fee, enter a rate.",
     "manualOverrideHint": "Saves a reviewed price source and exact manual rate/value to the transaction row. Reprocess journals after saving.",
     "manualBasis": "Enter a rate or a total. Exclude network fees from sale proceeds. Enter only the rate if the debit is entirely fees or the included fee is unknown.",
     "automatic": "Automatic",
