@@ -137,6 +137,7 @@ fn import_long(a: &mut App) {
 /// whose names differ only at the end (nothing is opened; the books are placeholders).
 fn import_long_unlocked(a: &mut App) {
     import_long(a);
+    a.onboarding.import_unlocked = true;
     a.onboarding.import_pass.focused = false;
     let profile = |id: &str, year: &str, active: bool| {
         json!({

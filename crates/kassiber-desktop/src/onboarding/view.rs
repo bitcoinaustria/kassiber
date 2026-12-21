@@ -2069,7 +2069,7 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
         return el();
     };
     let snapshot = ui.import_snapshot.as_ref();
-    let needs_pass = sel.encrypted && snapshot.is_none();
+    let needs_pass = ui.needs_import_passphrase();
     let count: usize = snapshot
         .and_then(|s| s["workspaces"].as_array())
         .map(|w| {
@@ -2276,6 +2276,23 @@ fn profile_list(app: &App, tk: &Tk) -> El {
             text(t("onboarding:import.loading"))
                 .font(tk.tsm(500.0))
                 .color(tk.fg),
+        );
+    }
+    if ui.import_snapshot.is_none() && ui.import_error.is_some() {
+        if !ui.import_unlocked {
+            return el();
+        }
+        return row().child(
+            button(
+                tk,
+                "onb-import-retry",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("onboarding:import.retryList"),
+                true,
+            )
+            .on_press(super::refresh_import_profiles),
         );
     }
     let workspaces: Vec<Value> = ui

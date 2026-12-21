@@ -159,8 +159,12 @@ the daemon with that `--data-root`, and then lists local books grouped by
 books set (`src/onboarding/projects.rs`). Only an approved data root is opened
 again. SQLCipher databases must be unlocked before book names can be read
 because the internal workspace/profile rows live inside the encrypted
-database. Closing an opened folder returns the daemon to the launch's own
-root.
+database. If the list fails to load after a successful unlock, **Reload books**
+retries the read. If the daemon requests authentication again, the picker
+discards the previous list and pending selection and asks for the encrypted
+file's passphrase again. The folder picker rejects an incomplete database
+header before asking for a passphrase. Closing an opened folder returns the
+daemon to the launch's own root.
 
 Release desktop packages bundle the Rust `kassiber` binary as a
 `kassiber-cli-<target triple>` sidecar, with the AI provider broker beside it

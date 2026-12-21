@@ -276,27 +276,25 @@ fn inspect_database(path: &Path) -> Result<Option<bool>, String> {
     if meta.len() == 0 {
         return Err("Kassiber database file is empty.".into());
     }
-    let encrypted =
-        is_encrypted(path).map_err(|e| format!("Kassiber database could not be inspected: {e}"))?;
+    // Both SQLite and SQLCipher require at least a complete 16-byte header.
+    // Don't present a truncated file as a request for a passphrase.
+    let mut header = [0u8; 16];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                crate::i18n::t("onboarding:import.incompleteFile")
+            } else {
+                format!("Kassiber database could not be inspected: {e}")
+            }
+        })?;
+    let encrypted = &header != b"SQLite format 3\0";
     if !encrypted && !looks_like_kassiber(path)? {
         return Err(
             "Selected SQLite file does not contain Kassiber workspace/profile tables.".into(),
         );
     }
     Ok(Some(encrypted))
-}
-
-fn is_encrypted(path: &Path) -> std::io::Result<bool> {
-    let mut f = std::fs::File::open(path)?;
-    let mut header = [0u8; 16];
-    let n = f.read(&mut header)?;
-    if n == 0 {
-        return Ok(false);
-    }
-    if n < header.len() {
-        return Ok(true);
-    }
-    Ok(&header != b"SQLite format 3\0")
 }
 
 fn looks_like_kassiber(path: &Path) -> Result<bool, String> {
@@ -368,6 +366,9 @@ mod tests {
         std::fs::create_dir_all(d.join("e")).unwrap();
         std::fs::write(d.join("e/kassiber.sqlite3"), vec![7u8; 64]).unwrap();
         assert!(inspect(&d.join("e")).unwrap().encrypted);
+        // A truncated SQLite header cannot be an encrypted database either.
+        std::fs::write(d.join("e/kassiber.sqlite3"), b"SQLite f").unwrap();
+        assert!(inspect(&d.join("e")).is_err());
         // Not Kassiber.
         std::fs::create_dir_all(d.join("n")).unwrap();
         std::fs::write(
