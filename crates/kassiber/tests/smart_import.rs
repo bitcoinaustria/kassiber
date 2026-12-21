@@ -581,7 +581,7 @@ fn a_direct_duplicate_binds_its_own_number_path_and_bytes_in_either_order() {
         assert_eq!(desk.tables(), before);
         fs::write(&direct, &bytes).unwrap();
         assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
-        let (config, name, hash, size): (String, String, String, usize) = desk.connection().query_row(
+        let (config, name, hash, size): (String, String, String, i64) = desk.connection().query_row(
             "SELECT w.config_json,b.source_filename,b.file_sha256,b.file_size FROM import_batches b JOIN wallets w ON w.id=b.wallet_id",
             [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         ).unwrap();
@@ -591,7 +591,7 @@ fn a_direct_duplicate_binds_its_own_number_path_and_bytes_in_either_order() {
         );
         assert_eq!(name, "selected.csv");
         assert_eq!(hash, digest.as_str().unwrap());
-        assert_eq!(size, bytes.len());
+        assert_eq!(size, bytes.len() as i64);
     }
 }
 
