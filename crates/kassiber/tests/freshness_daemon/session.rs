@@ -112,7 +112,7 @@ pub struct Daemon {
     stdin: Option<ChildStdin>,
     /// Our end of the daemon's stdout: a socket, so a test can close it
     /// under the reader as a test closed the pipe it read.
-    output: UnixStream,
+    output: Option<(UnixStream, std::thread::JoinHandle<()>)>,
     lines: Receiver<String>,
     pub rows: Vec<Value>,
 }
@@ -151,7 +151,7 @@ impl Daemon {
         let stdin = child.stdin.take();
         let stdout = output.try_clone().unwrap();
         let (sender, lines) = mpsc::channel();
-        std::thread::spawn(move || {
+        let reader = std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 if sender.send(line).is_err() {
@@ -162,7 +162,7 @@ impl Daemon {
         let mut daemon = Self {
             child,
             stdin,
-            output,
+            output: Some((output, reader)),
             lines,
             rows: Vec::new(),
         };
@@ -171,10 +171,13 @@ impl Daemon {
         daemon
     }
 
-    /// Stop reading: the daemon's next write fails, as when a test closed
-    /// the read end of its stdout.
-    pub fn close_output(&self) {
-        let _ = kassiber_net::test_support::shutdown_read(&self.output);
+    /// On macOS, shutting down reads wakes the reader but the peer can
+    /// still write until both copies of our socket have been dropped.
+    pub fn close_output(&mut self) {
+        let (output, reader) = self.output.take().expect("stdout open");
+        kassiber_net::test_support::shutdown_read(&output).unwrap();
+        drop(output);
+        reader.join().unwrap();
     }
 
     pub fn send_line(&mut self, line: &str) {

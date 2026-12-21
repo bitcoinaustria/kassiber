@@ -1,3 +1,4 @@
+mod trails;
 use super::{
     field, list,
     views::{GraphRead, SqlView},
@@ -113,6 +114,23 @@ pub fn analyze_snapshot(view: &SqlView<'_>, args: &Value) -> Result<Value, AppEr
     } else {
         view.seeds(&query)?
     };
+    // Script traces can have many roots. Identify only safe, exact matches
+    // already in this bounded observer projection. A script alias alone can
+    // also point at a superseded or conflicting observation.
+    if text(&query, "mode") == "trace" {
+        if let Some(script) = text(&query, "subject").strip_prefix("script:") {
+            let matches = roots.iter().filter(|id| {
+                selected.contains(*id)
+                    && index.lookup("nodes", id).is_some_and(|node| {
+                        text(node, "kind") == "output" && !UNSAFE.contains(&text(node, "status"))
+                    })
+                    && index.lookup("output_facts", id).is_some_and(|fact| {
+                        !script.is_empty() && text(fact, "script").eq_ignore_ascii_case(script)
+                    })
+            });
+            set(&mut result, "script_match_ids", strings(matches));
+        }
+    }
     set(&mut analytics_query, "_subject_node_ids", strings(roots));
     set(
         &mut analytics_query,
@@ -830,6 +848,7 @@ fn check(code: &str, status: &str, evaluated: usize, eligible: usize) -> Value {
     ])
 }
 fn snapshot(
+    desktop: bool,
     owner: &SqlView<'_>,
     deterministic: bool,
     elapsed: impl FnMut() -> f64,
@@ -860,7 +879,7 @@ fn snapshot(
         .filter(|r| text(r, "severity") == "warning")
         .count();
     let owned_count = owner.owned_output_count()?;
-    Ok(dict([
+    let mut report = dict([
         ("payload_schema_version", count(2)),
         ("observer", s("public")),
         ("local_only", Value::Bool(true)),
@@ -904,7 +923,14 @@ fn snapshot(
         ("coverage", coverage),
         ("entropy", entropy),
         ("assumptions", strings(ASSUMPTIONS)),
-    ]))
+    ]);
+    if desktop {
+        let examples = trails::examples(&analysis, &owned);
+        if !list(&examples).is_empty() {
+            set(&mut report, "local_trails", examples);
+        }
+    }
+    Ok(report)
 }
 /// Test builds only: `KASSIBER_RUST_TEST_ENTROPY_CLOCK=frozen` runs the
 /// entropy evaluation on a clock that never advances, so a loaded machine
@@ -926,7 +952,7 @@ pub fn build_local(
     profile: &str,
 ) -> Result<Value, AppError> {
     super::views::with_read(conn, profile, "owner", |view| {
-        snapshot(view, frozen_entropy_clock(), || 0.0)
+        snapshot(true, view, frozen_entropy_clock(), || 0.0)
     })
 }
 
@@ -1068,6 +1094,10 @@ fn project_report(
     scope: &super::handles::BookScope,
 ) -> Result<Value, AppError> {
     let mut result = payload.clone();
+    // A caller projecting a desktop snapshot must also drop its raw path IDs.
+    if let Value::Dict(pairs) = &mut result {
+        pairs.retain(|(key, _)| *key != "local_trails".into());
+    }
     set(&mut result, "redaction", s("ai_export_safe"));
     set(
         &mut result,
@@ -1121,7 +1151,7 @@ pub fn build_redacted(
 ) -> Result<Value, AppError> {
     super::views::with_read(conn, profile, "owner", |view| {
         let scope = view.book_scope()?;
-        let payload = snapshot(view, frozen_entropy_clock(), || 0.0)?;
+        let payload = snapshot(false, view, frozen_entropy_clock(), || 0.0)?;
         super::handles::with_process_references(conn, |refs| project_report(&payload, refs, &scope))
     })
 }
@@ -1143,7 +1173,7 @@ pub fn evaluate_fixture(
             cursor += 1;
             v
         };
-        let payload = snapshot(view, true, elapsed)?;
+        let payload = snapshot(false, view, true, elapsed)?;
         if truthy(field(case, "redacted")) {
             project_report(
                 &payload,

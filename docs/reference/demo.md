@@ -31,6 +31,11 @@ bought before 1 March 2021 are Altbestand, so its reports show tax-free
 disposals beside taxable Neubestand gains. Every on-chain Bitcoin transaction's
 graph is complete offline. Liquid's confidential amounts stay hidden.
 
+The first loan has two collateral returns. A synthetic Bitstamp statement
+entry on 10 May 2023 settles the last 10,000 sats after 1,190,000 sats were
+returned on chain. The miner fee stays separate. The second pledge remains
+open without a return.
+
 The sample adds eight November 2026 transactions after the original history.
 Bitstamp and Bitvavo each have two purchases in a sample statement. The LND
 and Bark wallets each have two sales receipts, separate from the 72 invoices.
@@ -38,12 +43,21 @@ The watch-only 2-of-3 multisig reserve starts empty. The journal engine
 processes the new activity when creating the copy. Existing filed reports
 stay as they were.
 
+The sample includes explicit sources for the new receipts and purchases and
+for recurring customer payments, exchange withdrawals and pool payouts in
+the scenario. The 3 November 2026 payroll payment (LA-2026-0011) illustrates
+a source-of-funds export. The demo allocates 1,028,460 sats from a 2021
+exchange withdrawal through the 2024 cold-wallet migration and the October
+2026 treasury transfer. This allocation is a synthetic review decision.
+Other payments may still need evidence. The saved missing-origin example
+remains blocked. These additions apply when creating a fresh business demo.
+
 ## Starting it
 
 - On Welcome or the lock screen, open **Try the demo** and choose an
   example. The book switcher also offers both examples. When a demo is open,
   the switcher offers the other example, **Leave demo** and **Reset demo**.
-  A **Demo** tag sits beside the book name in the title bar.
+  The **Demo** tag beside the page title opens the same switcher.
   In the demo the Overview
   shows no sync line or **Add connection** (nothing connects to it), prices are
   labelled **Sample prices**, and **Stack goal** uses the demo's own target (a

@@ -134,16 +134,7 @@ pub fn avail(cx: &Cx<App>, key: &str, fallback: f32) -> f32 {
         .unwrap_or(fallback)
 }
 
-/// The page's content width before the first layout: the window, less the sidebar (16 rem),
-/// the panel's inset and border, and the page gutters.
-pub fn page_w(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
-    let nav = if crate::shell::nav_folded(app, cx) {
-        tk.r(3.0)
-    } else {
-        tk.r(16.0)
-    };
-    win_w(app, cx) - nav - tk.r(0.375) - 2.0 - 2.0 * tk.page_pad()
-}
+pub(crate) use crate::shell::content_width as page_w;
 
 /// `Skeleton`: `animate-pulse rounded-md bg-accent`.
 pub fn bone(tk: &Tk, w: f32, h: f32) -> El {

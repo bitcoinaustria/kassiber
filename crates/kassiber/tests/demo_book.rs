@@ -151,6 +151,18 @@ fn the_demo_book_opens_with_nothing_to_contact() {
     );
     assert_eq!(count("SELECT count(*) FROM import_batch_transactions m JOIN import_batches b ON b.id=m.batch_id
         WHERE b.source_format IN ('bitstamp_csv','bitvavo_csv') AND b.first_row_at<b.last_row_at"), 4);
+    // The final collateral receipt does not establish statement coverage through 2026.
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM import_batches b
+             JOIN import_batch_transactions m ON m.batch_id=b.id
+             JOIN transactions t ON t.id=m.transaction_id
+             JOIN loan_legs l ON l.transaction_id=t.id
+             WHERE b.wallet_id='demo-bitstamp' AND l.role='collateral_release'
+             AND t.amount=10000000 AND b.first_row_at=t.occurred_at AND b.last_row_at=t.occurred_at"
+        ),
+        1
+    );
     assert_eq!(
         count(
             "SELECT count(*) FROM wallets WHERE id='demo-reserve' AND kind='descriptor'
@@ -173,6 +185,12 @@ fn the_demo_book_opens_with_nothing_to_contact() {
         .unwrap();
     drop(conn);
 
+    let blockers = desk.ask("ui.report.blockers.snapshot", "{}");
+    assert_eq!(
+        path(&blockers, &["data", "ready"]),
+        Some(&Value::Bool(true)),
+        "{blockers:?}"
+    );
     let snapshot = desk.ask("ui.overview.snapshot", "{}");
     assert_eq!(list(&snapshot, &["data", "connections"]).len(), 18);
     let groups = desk.ask("ui.sources.groups", "{}");

@@ -42,6 +42,24 @@ pub fn amber(tk: &Tk) -> Color {
     rune::color::hex(if tk.dark { "#fcd34d" } else { "#b45309" }).unwrap()
 }
 
+pub fn node_kind(kind: &str) -> String {
+    match kind {
+        "transaction" => t("chainAnalysis:flow.transaction"),
+        "output" => t("chainAnalysis:flow.output"),
+        _ => t("chainAnalysis:flow.record"),
+    }
+}
+
+pub fn edge_kind(kind: &str) -> String {
+    match kind {
+        "creates" => t("chainAnalysis:graph.creates"),
+        "spends" => t("chainAnalysis:graph.spends"),
+        "hypothesis" => t("chainAnalysis:hypothesis"),
+        "custody" => t("chainAnalysis:custody"),
+        _ => t("chainAnalysis:flow.record"),
+    }
+}
+
 /// Whether a disclosure or popup keyed `k` is open.
 pub fn is_open(app: &App, k: &str) -> bool {
     app.provenance.chain.open.contains(k)
@@ -111,28 +129,37 @@ pub fn input(
     };
     kit.ty.ui = style;
     let key = k.to_owned();
-    let mut i = TextInput::new(edit)
+    let sensitive = matches!(
+        k,
+        "q.subject" | "q.target" | "q.min" | "lbl.subject" | "lbl.label" | "lbl.source"
+    ) || matches!(
+        k.split_once('.'),
+        Some(("ent" | "pent", "subject" | "received" | "paid"))
+    );
+    let hide = sensitive && app.prefs.hide_sensitive();
+    let mut i = TextInput::new(&crate::ui::editor_view(edit, hide))
         .label(label.to_owned())
         .placeholder(placeholder.to_owned())
         .height(h)
         .width(None)
         .text_style(style)
         .disabled(!enabled)
-        .on_edit(move |a: &mut App| {
+        .on_edit(crate::ui::editor_lens(hide, move |a: &mut App| {
             a.provenance
                 .chain
                 .edits
                 .entry(key.clone())
                 .or_insert_with(|| TextEdit::new(""))
-        });
+        }));
     if let Some(f) = on_change {
         i = i.on_change(move |a: &mut App, _tx: &mut Tx| f(a));
     }
-    let e = i
-        .build(&kit)
-        .key(k.to_owned())
-        .radius(6.0)
-        .border(1.0, tk.border);
+    let control = i.build(&kit).key(k.to_owned());
+    let e = if sensitive {
+        crate::ui::private_editor(tk, control, edit, hide)
+    } else {
+        control.radius(6.0).border(1.0, tk.border)
+    };
     if enabled { e } else { e.opacity(0.5) }
 }
 

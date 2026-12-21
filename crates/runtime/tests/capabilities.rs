@@ -115,6 +115,7 @@ fn tables_match_python() {
         ("reports.export-wealth-csv", "reports.export-csv"),
         // Address reuse and key exposure: a local read beside the mirror.
         ("reports.key-exposure", "reports.privacy-mirror"),
+        ("reports.private-origins", "reports.privacy-mirror"),
         // Balance checkpoints (docs/reference/balance-checkpoints.md): listing is a
         // read beside the wallets list; the writes and the export are operator.
         ("wallets.checkpoints.list", "wallets.list"),
@@ -259,6 +260,7 @@ fn tables_match_python() {
         ),
         ("ui.reports.export_wealth_csv", "ui.reports.export_csv"),
         ("ui.reports.key_exposure", "ui.reports.privacy_mirror"),
+        ("ui.reports.private_origins", "ui.reports.privacy_mirror"),
         // A backend's network answers: an explicit probe like a connection test.
         ("ui.backends.query", "ui.backends.electrum.test"),
         // Project-wide recovery requires the same authority as backup preview and apply.

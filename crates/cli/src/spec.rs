@@ -145,6 +145,7 @@ pub const RUST_ONLY_NEW_COMMANDS: &[&str] = &[
     "reports.export-wealth-csv",
     "wallets.checkpoints.",
     "reports.key-exposure",
+    "reports.private-origins",
     "backends.query",
 ];
 

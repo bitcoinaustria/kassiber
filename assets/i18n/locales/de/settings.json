@@ -940,17 +940,17 @@
       "selectorLabel": "Netzwerk"
     },
     "addBitcoin": {
-      "title": "Bitcoin-Backend hinzufügen",
+      "title": "Backend hinzufügen",
       "description": "Ein Server, von dem deine Bitcoin-Wallets synchronisieren, über Clearnet oder Tor.",
       "selectorLabel": "Netzwerk"
     },
     "addLiquid": {
-      "title": "Liquid-Backend hinzufügen",
+      "title": "Backend hinzufügen",
       "description": "Ein Server, von dem deine Liquid-Wallets synchronisieren, über Clearnet oder Tor.",
       "selectorLabel": "Netzwerk"
     },
     "addLightning": {
-      "title": "Lightning-Node hinzufügen",
+      "title": "Node hinzufügen",
       "description": "Lesezugriff auf deinen Lightning-Node für Buchhaltung und Berichte.",
       "selectorLabel": "Node"
     },

@@ -1492,7 +1492,7 @@
   {
     "id": "JL-owned-derive-start",
     "file": "crates/journals/src/loader/ownership.rs",
-    "find": ".derive(None, 0, ceiling)",
+    "find": ".ownership_targets(ceiling)",
     "replace": ".derive(None, 1, ceiling)",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"
@@ -1522,7 +1522,7 @@
   {
     "id": "JL-owned-infer-txid",
     "file": "crates/journals/src/loader/ownership.rs",
-    "find": "if txid.len()!=64 || !txid.bytes().all(|b|b.is_ascii_hexdigit())",
+    "find": "if txid.len() != 64 || !txid.bytes().all(|b| b.is_ascii_hexdigit())",
     "replace": "if true",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"
@@ -1532,7 +1532,7 @@
   {
     "id": "JL-owned-infer-observed",
     "file": "crates/journals/src/loader/ownership.rs",
-    "find": "if kassiber_pytext::strip(&observed).to_lowercase()!=txid",
+    "find": "if kassiber_pytext::strip(&observed).to_lowercase() != txid",
     "replace": "if false",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"
@@ -1542,7 +1542,7 @@
   {
     "id": "JL-owned-infer-vout",
     "file": "crates/journals/src/loader/ownership.rs",
-    "find": "matches!(get(&observation,\"vout\"),Value::Bool(_))",
+    "find": "matches!(get(&observation, \"vout\"), Value::Bool(_))",
     "replace": "false",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"
@@ -1552,8 +1552,8 @@
   {
     "id": "JL-owned-infer-negative",
     "file": "crates/journals/src/loader/ownership.rs",
-    "find": ".filter(|v|*v>=0.into())",
-    "replace": ".filter(|v|*v<0.into())",
+    "find": ".filter(|v| *v >= 0.into())",
+    "replace": ".filter(|v| *v < 0.into())",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"
     ],
@@ -1562,7 +1562,7 @@
   {
     "id": "JL-owned-infer-exclusive",
     "file": "crates/journals/src/loader/ownership.rs",
-    "find": "if owners != BTreeSet::from([text(get(&row,\"wallet_id\"))])",
+    "find": "if owners != BTreeSet::from([text(get(&row, \"wallet_id\"))])",
     "replace": "if false",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"

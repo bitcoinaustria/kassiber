@@ -216,8 +216,8 @@ def sig(n):
 
 
 def page_title(tree):
-    for n, par in walk(tree["accessibility"]):
-        if n.get("role") == "heading" and any(p.get("key") == "sh-crumbs" for p in par):
+    for n, _ in walk(tree["accessibility"]):
+        if n.get("role") == "heading" and n.get("key") == "sh-page-title":
             return n.get("name")
     return None
 
