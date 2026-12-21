@@ -6,7 +6,7 @@
 //! - `reset` when the setup step opens; it asks for the local guide (`key_guide`, no egress).
 //! - `panel` draws it with the dialog's `footer` (sync after create).
 //! - `submit` returns the `ui.connections.coinos.create` args once the plan matches the inputs.
-//! - `created` turns the create reply into the labels to refresh and the toast.
+//! - `created` turns the create reply into the saved wallets to refresh and the toast.
 //!
 //! Check (`ui.connections.coinos.discover`) contacts Coinos only when a token is pasted, and
 //! only from its button. Tags `"wallets.coinos.…"`.
@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use super::btcpay::form::{self, input, setup_field, xs};
 use super::btcpay::model::Tone;
 use super::exchange::{SetupRead, cancel_setup, model::ErrorInfo};
+use super::submit::SyncTarget;
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -189,14 +190,38 @@ pub(super) fn account(data: &Value) -> Option<&Value> {
         .and_then(|wallets| wallets.iter().find(|wallet| wallet["role"] == "coinos"))
 }
 
-/// The labels to refresh after the create, and its toast.
-pub fn created(data: &Value) -> (Vec<String>, String, String, ToastTone) {
-    let refresh = data["refresh"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|l| l.as_str().map(str::to_owned))
-        .collect();
+/// Resolve the refresh list only against the same save receipt. A name can
+/// already have changed hands while the account's first read was pending.
+fn refresh_targets(data: &Value) -> Option<Vec<SyncTarget>> {
+    let wallets = data["wallets"].as_array()?;
+    let mut targets = Vec::new();
+    for name in data["refresh"].as_array()? {
+        let label = name.as_str()?;
+        let mut matches = wallets.iter().filter(|w| w["label"] == label);
+        let wallet = matches.next()?;
+        let id = wallet["id"].as_str()?;
+        if matches.next().is_some()
+            || !matches!(wallet["role"].as_str(), Some("coinosv3" | "savings"))
+            || id.trim().is_empty()
+            || wallets.iter().filter(|w| w["id"] == id).count() != 1
+            || targets
+                .iter()
+                .any(|t| matches!(t, SyncTarget::Saved { id: previous, .. } if previous == id))
+        {
+            return None;
+        }
+        targets.push(SyncTarget::Saved {
+            id: id.into(),
+            label: label.into(),
+        });
+    }
+    Some(targets)
+}
+
+pub(super) fn created(
+    data: &Value,
+    sync_after: bool,
+) -> (Vec<SyncTarget>, String, String, ToastTone) {
     let n = data["wallets"].as_array().map_or(0, Vec::len);
     let mut body = tc("connections:coinos.added.body", n, &[]);
     let mut tone = ToastTone::Success;
@@ -220,6 +245,16 @@ pub fn created(data: &Value) -> (Vec<String>, String, String, ToastTone) {
             crate::wallets::reimport::toast_body(label, &data["sync"])
         );
     }
+    let refresh = if sync_after {
+        refresh_targets(data).unwrap_or_else(|| {
+            tone = ToastTone::Warning;
+            body.push(' ');
+            body.push_str(&t("connections:coinos.added.refreshSkipped"));
+            Vec::new()
+        })
+    } else {
+        Vec::new()
+    };
     (refresh, t("connections:coinos.added.title"), body, tone)
 }
 
@@ -349,6 +384,11 @@ fn plan_view(app: &App, tk: &Tk, plan: &Value) -> El {
         "connections:coinos.plan.creates",
         &[("list", &wallets.join(", "))],
     ));
+    if super::st(app).form.sync_after
+        && (plan["file"].is_object() || !st(app).savings_key.text.trim().is_empty())
+    {
+        lines.push(t("connections:coinos.plan.resume"));
+    }
     c = c.child(form::notice_with(
         tk,
         Tone::Good,
@@ -593,15 +633,51 @@ mod tests {
     #[test]
     fn a_failed_account_sync_keeps_the_file_refresh_and_names_the_saved_account() {
         let result = json!({
-            "wallets":[{"role":"coinosv3", "label":"Earlier"}, {"role":"coinos","label":"Shop"}],
+            "wallets":[{"role":"coinosv3", "id":"file", "label":"Earlier"}, {"role":"coinos","label":"Shop"}],
             "refresh":["Earlier"],
             "sync_error":{"code":"rate_limited","message":"provider diagnostic","details":{"retry_after_seconds":12}}
         });
-        let (refresh, _, body, tone) = created(&result);
-        assert_eq!(refresh, ["Earlier"]);
+        let (refresh, _, body, tone) = created(&result, true);
+        assert_eq!(
+            refresh,
+            [SyncTarget::Saved {
+                id: "file".into(),
+                label: "Earlier".into()
+            }]
+        );
         assert_eq!(tone, ToastTone::Warning);
         assert!(body.contains("Shop") && body.contains("12"));
         assert!(!body.contains("provider diagnostic"));
+    }
+
+    #[test]
+    fn follow_ups_require_consent_and_an_unambiguous_saved_file_or_savings_wallet() {
+        let mut data = json!({
+            "wallets":[{"role":"coinosv3","label":"Spending","id":"file"},
+                       {"role":"coinos","label":"Shop","id":"account"}],
+            "refresh":["Spending"]
+        });
+        let (targets, _, _, tone) = created(&data, false);
+        assert!(targets.is_empty());
+        assert_eq!(tone, ToastTone::Success);
+        for refresh in [
+            json!(["Shop"]),
+            json!(["Unknown"]),
+            json!(["Spending", "Spending"]),
+        ] {
+            data["refresh"] = refresh;
+            assert!(refresh_targets(&data).is_none());
+        }
+        data["refresh"] = json!(["Spending"]);
+        for id in [Value::Null, json!(" "), json!("account")] {
+            data["wallets"][0]["id"] = id;
+            let (targets, _, _, tone) = created(&data, true);
+            assert!(targets.is_empty());
+            assert_eq!(tone, ToastTone::Warning);
+        }
+        data["wallets"][0]["id"] = json!("file");
+        data["wallets"][1]["label"] = json!("Spending");
+        assert!(refresh_targets(&data).is_none());
     }
 
     #[test]

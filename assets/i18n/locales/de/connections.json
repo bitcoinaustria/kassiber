@@ -2125,7 +2125,8 @@
       "savingsRows_one": "{{count}} Savings-Zeile bleibt der Savings-Wallet überlassen",
       "savingsRows_other": "{{count}} Savings-Zeilen bleiben der Savings-Wallet überlassen",
       "optional": "{{label}} (mit öffentlichem Schlüssel)",
-      "creates": "Fügt hinzu: {{list}}"
+      "creates": "Fügt hinzu: {{list}}",
+      "resume": "Falls der erste Import abbricht, öffne das Buch erneut und starte den Sync für jede noch offene Wallet einzeln. Der Konto-Sync umfasst weder Spending noch Savings."
     },
     "counterparts": {
       "title": "Wallets, die Kassiber nicht verfolgt",
@@ -2139,7 +2140,8 @@
       "title": "Coinos hinzugefügt",
       "body_one": "{{count}} Wallet hinzugefügt.",
       "body_other": "{{count}} Wallets hinzugefügt.",
-      "syncFailed": "Der erste Sync ist fehlgeschlagen. {{message}} Mit „Sync starten“ in {{label}} kannst du es erneut versuchen."
+      "syncFailed": "Der erste Sync ist fehlgeschlagen. {{message}} Mit „Sync starten“ in {{label}} kannst du es erneut versuchen.",
+      "refreshSkipped": "Kassiber konnte die gespeicherten Wallets nicht eindeutig zuordnen. Starte den Sync für Spending und Savings jeweils in der zugehörigen Wallet."
     }
   },
   "coverage": {

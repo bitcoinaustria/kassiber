@@ -2125,7 +2125,8 @@
       "savingsRows_one": "{{count}} Savings row is left to the Savings wallet",
       "savingsRows_other": "{{count}} Savings rows are left to the Savings wallet",
       "optional": "{{label}} (with a public key)",
-      "creates": "Adds: {{list}}"
+      "creates": "Adds: {{list}}",
+      "resume": "If the first import is interrupted, reopen the book and sync each unfinished wallet separately. Syncing the account skips Spending and Savings."
     },
     "counterparts": {
       "title": "Wallets Kassiber does not track",
@@ -2139,7 +2140,8 @@
       "title": "Coinos added",
       "body_one": "{{count}} wallet added.",
       "body_other": "{{count}} wallets added.",
-      "syncFailed": "The first sync failed. {{message}} Use Sync now in {{label}} to try again."
+      "syncFailed": "The first sync failed. {{message}} Use Sync now in {{label}} to try again.",
+      "refreshSkipped": "Kassiber could not identify the saved wallets unambiguously. Sync Spending and Savings from their respective wallets."
     }
   },
   "coverage": {

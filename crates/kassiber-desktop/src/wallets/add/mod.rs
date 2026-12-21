@@ -2113,7 +2113,7 @@ mod tests {
                 label: "Cold".into(),
                 request_id: Some("req-sync-ui".into()),
                 ticket: None,
-                sync_wallet: Some("Cold".into()),
+                sync_wallet: Some(submit::SyncTarget::Label("Cold".into())),
                 syncs: std::collections::VecDeque::new(),
                 done: None,
                 stay_open: false,

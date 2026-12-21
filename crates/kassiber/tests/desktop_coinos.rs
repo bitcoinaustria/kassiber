@@ -272,6 +272,47 @@ fn treasury(desk: &Desk) {
 }
 
 #[test]
+fn spending_refresh_follows_the_saved_id_after_its_label_is_reused() {
+    let desk = Desk::new("desktop_coinos_unrecorded");
+    treasury(&desk);
+    let file = export(&desk);
+    let preview = checked(&desk, &file);
+    let created = desk.ask(
+        "ui.connections.coinos.create",
+        &serde_json::json!({"file":file, "preview_token":preview, "sync":true}).to_string(),
+    );
+    let wallets = list(data(&created), "wallets");
+    let id = get(&wallets[0], "id").and_then(text).unwrap();
+    assert_eq!(get(&wallets[0], "role").and_then(text), Some("coinosv3"));
+    desk.change(
+        "UPDATE wallets SET label='Renamed' WHERE kind='coinosv3';
+         UPDATE wallets SET label='coinos v3 Spending' WHERE label='Cold';",
+    );
+    let synced = desk.ask(
+        "ui.wallets.sync_checked",
+        &serde_json::json!({
+            "wallet":id, "expected_wallet_id":id, "process_journals":true,
+            "expected_scope":{"workspace_id":"w","profile_id":"p"}
+        })
+        .to_string(),
+    );
+    let results = list(data(&synced), "results");
+    assert_eq!(results.len(), 1);
+    assert_eq!(get(&results[0], "wallet").and_then(text), Some("Renamed"));
+    assert_eq!(get(&results[0], "status").and_then(text), Some("synced"));
+    assert!(
+        desk.connection()
+            .query_row(
+                "SELECT count(*) FROM transactions WHERE wallet_id=?",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+            > 0
+    );
+}
+
+#[test]
 fn locking_during_account_sync_preserves_the_saved_bundle_and_refresh_targets() {
     use kassiber_net::test_support::{FakeService, Reply};
     use std::{sync::mpsc, time::Duration};

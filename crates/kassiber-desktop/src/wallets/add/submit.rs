@@ -22,6 +22,20 @@ use crate::wallets::assets::model::Replay;
 
 pub const MAX_GAP: i64 = 5000;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SyncTarget {
+    Label(String),
+    Saved { id: String, label: String },
+}
+
+impl SyncTarget {
+    fn label(&self) -> &str {
+        match self {
+            Self::Label(label) | Self::Saved { label, .. } => label,
+        }
+    }
+}
+
 /// The submit in flight.
 pub struct Job {
     pub stage: Stage,
@@ -32,10 +46,9 @@ pub struct Job {
     pub request_id: Option<String>,
     /// The claim on that step's answer: dropped with the job, the answer reaches nobody.
     pub ticket: Option<crate::app::Ticket>,
-    /// Immutable wallet label submitted to `ui.wallets.sync` for the current `Stage::Sync`.
-    pub sync_wallet: Option<String>,
-    /// Wallets still to `ui.wallets.sync`.
-    pub syncs: VecDeque<String>,
+    /// The submitted target is independent of the live progress text.
+    pub(super) sync_wallet: Option<SyncTarget>,
+    pub(super) syncs: VecDeque<SyncTarget>,
     /// The toast once everything is done.
     pub done: Option<(String, String, ToastTone)>,
     /// Keep the dialog open when done (an import into an existing wallet shows its summary).
@@ -1106,7 +1119,7 @@ pub fn submit(app: &mut App) {
             });
             if let Some(j) = stm(app).job.as_mut() {
                 // The scan always runs right after a Silent Payments wallet is saved.
-                j.syncs.push_back(label.clone());
+                j.syncs.push_back(SyncTarget::Label(label.clone()));
                 j.done = Some((
                     t("connections:add.added.title"),
                     tr(
@@ -1453,7 +1466,7 @@ fn after_coverage(app: &mut App, mut job: Job) {
             "birthday": opt(&iso_date(&job.form.birthday.text)),
         });
         if job.form.sync_after {
-            job.syncs.push_back(label.clone());
+            job.syncs.push_back(SyncTarget::Label(label.clone()));
         }
         job.done = Some((
             t("connections:add.added.title"),
@@ -1489,7 +1502,7 @@ fn create_descriptor(app: &mut App, mut job: Job, script_types: Option<Vec<Strin
         "birthday": opt(&iso_date(&job.form.birthday.text)),
     });
     if job.form.sync_after {
-        job.syncs.push_back(label.clone());
+        job.syncs.push_back(SyncTarget::Label(label.clone()));
     }
     job.done = Some((
         t("connections:add.added.title"),
@@ -1613,7 +1626,7 @@ fn submit_file_wallet(app: &mut App, label: &str) {
         // The answered import imports exactly the previewed file; any other runs as a sync.
         match import_after {
             Some(args) => j.import_after = Some(args),
-            None if sync => j.syncs.push_back(label.to_owned()),
+            None if sync => j.syncs.push_back(SyncTarget::Label(label.to_owned())),
             None => {}
         }
         j.replay = replay;
@@ -1928,7 +1941,10 @@ pub fn on_progress(app: &mut App, tag: &str, request_id: &str, env: &Value) {
         (j.stage == Stage::Sync).then(|| {
             (
                 j.request_id.clone(),
-                j.sync_wallet.clone().unwrap_or_else(|| j.label.clone()),
+                j.sync_wallet
+                    .as_ref()
+                    .map_or(j.label.as_str(), SyncTarget::label)
+                    .to_owned(),
             )
         })
     }) else {
@@ -1998,22 +2014,23 @@ fn next_sync_job(app: &mut App, mut job: Job) {
         return finish_job(app, job);
     }
     match job.syncs.pop_front() {
-        Some(w) => {
-            job.sync_wallet = Some(w.clone());
+        Some(target) => {
             if !job.dismissed {
                 stm(app).progress = Some(SyncProgress {
-                    wallet: w.clone(),
+                    wallet: target.label().to_owned(),
                     percent: crate::shell::maint::STARTING_VALUE,
                     ..SyncProgress::default()
                 });
             }
-            dispatch_job(
-                app,
-                job,
-                Stage::Sync,
-                "ui.wallets.sync",
-                json!({"wallet": w}),
-            );
+            let (kind, args) = match &target {
+                SyncTarget::Label(label) => ("ui.wallets.sync", json!({"wallet":label})),
+                SyncTarget::Saved { id, .. } => (
+                    "ui.wallets.sync_checked",
+                    json!({"wallet":id, "expected_wallet_id":id, "process_journals":true}),
+                ),
+            };
+            job.sync_wallet = Some(target);
+            dispatch_job(app, job, Stage::Sync, kind, args);
         }
         None => finish_job(app, job),
     }
@@ -2283,7 +2300,7 @@ fn on_job(app: &mut App, r: &Reply) {
             } else if let Some(args) = job.import_after.take() {
                 if job.dismissed {
                     // Closed before its import: skipped like the sync it stands in for.
-                    job.syncs.push_back(job.label.clone());
+                    job.syncs.push_back(SyncTarget::Label(job.label.clone()));
                     next_sync_job(app, job);
                 } else {
                     dispatch_job(app, job, Stage::ImportFile, "ui.wallets.import_file", args);
@@ -2357,7 +2374,8 @@ fn on_job(app: &mut App, r: &Reply) {
                 )
             };
             if sync {
-                job.syncs.extend(children);
+                job.syncs
+                    .extend(children.into_iter().map(SyncTarget::Label));
             }
             job.done = Some((
                 t("connections:add.samourai.importedTitle"),
@@ -2431,13 +2449,13 @@ fn on_job(app: &mut App, r: &Reply) {
                 (false, false) => "connections:add.bullWallet.sourcesBody",
             };
             if sync {
-                job.syncs.extend(labels);
+                job.syncs.extend(labels.into_iter().map(SyncTarget::Label));
             }
             job.done = Some((title, tc(key, n, &[]), ToastTone::Success));
             next_sync_job(app, job);
         }
         Stage::CoinosCreate => {
-            let (refresh, title, body, tone) = super::coinos::created(d);
+            let (refresh, title, body, tone) = super::coinos::created(d, job.form.sync_after);
             let failure = d.get("sync_error").filter(|e| e.is_object());
             if failure.is_some() {
                 // Skipping or failing a subsequent file/Savings scan replaces the final toast.
@@ -2448,16 +2466,15 @@ fn on_job(app: &mut App, r: &Reply) {
                 let error = failure.map(|e| super::exchange::model::ErrorInfo::from_reply(e, None));
                 super::exchange::card_result(app, wallet, error);
             }
-            if job.form.sync_after {
-                job.syncs.extend(refresh);
-            }
+            job.syncs.extend(refresh);
             job.done = Some((title, body, tone));
             next_sync_job(app, job);
         }
         Stage::BtcpayCreate => {
             let created = super::btcpay::created(app, d);
             if job.form.sync_after {
-                job.syncs.extend(created.sync);
+                job.syncs
+                    .extend(created.sync.into_iter().map(SyncTarget::Label));
             }
             job.done = Some((created.title, created.body, created.tone));
             next_sync_job(app, job);
@@ -2589,16 +2606,26 @@ fn on_job(app: &mut App, r: &Reply) {
             // `recordConnectionSetupMutation`: a sync that is not fully "synced" leaves the
             // connection saved but partial. Match against the submitted wallet identity rather
             // than the live progress slot (whose label can change during journal follow-up).
-            let wallet = job.sync_wallet.clone().unwrap_or_else(|| job.label.clone());
             let results = d
                 .get("results")
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            let result = match &job.sync_wallet {
+                // Checked sync selects exactly one saved ID. Its label may have changed.
+                Some(SyncTarget::Saved { .. }) => match results.as_slice() {
+                    [only] => Some(only),
+                    _ => None,
+                },
+                target => {
+                    let label = target
+                        .as_ref()
+                        .map_or(job.label.as_str(), SyncTarget::label);
+                    results.iter().find(|x| x["wallet"].as_str() == Some(label))
+                }
+            };
             if !job.dismissed
-                && let Some(res) = results
-                    .iter()
-                    .find(|x| x.get("wallet").and_then(Value::as_str) == Some(wallet.as_str()))
+                && let Some(res) = result
                 && let Some(summary) = import_result_from_sync(res)
             {
                 set_last_import(app, &mut job, summary);
@@ -3298,8 +3325,8 @@ mod tests {
             label: "Cold".into(),
             request_id: Some("req-sync-prefetch".into()),
             ticket: None,
-            sync_wallet: Some("Cold".into()),
-            syncs: VecDeque::from(["NextWallet".to_owned()]),
+            sync_wallet: Some(SyncTarget::Label("Cold".into())),
+            syncs: VecDeque::from([SyncTarget::Label("NextWallet".to_owned())]),
             done: None,
             stay_open: false,
             dismissed: false,
@@ -3387,7 +3414,7 @@ mod tests {
             label: "Cold".into(),
             request_id: Some("req-sync-1".into()),
             ticket: None,
-            sync_wallet: Some("Cold".into()),
+            sync_wallet: Some(SyncTarget::Label("Cold".into())),
             syncs: VecDeque::new(),
             done: None,
             stay_open: false,
@@ -3878,6 +3905,56 @@ mod tests {
     }
 
     #[test]
+    fn coinos_follow_ups_use_each_saved_id_even_if_the_label_changes() {
+        let mut app = crate::app::tests::quiet_app();
+        super::super::open(&mut app, Some("coinos"));
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            reply(
+                json!({"activeWorkspaceId":"w", "activeProfileId":"p"}),
+                None,
+            ),
+        );
+        stm(&mut app).form.sync_after = true;
+        start(&mut app, "Coinos");
+        stm(&mut app).job.as_mut().unwrap().stage = Stage::CoinosCreate;
+        let data = json!({
+            "wallets":[
+                {"role":"coinos","id":"account","label":"Shop"},
+                {"role":"savings","id":"cold","label":"Savings"},
+                {"role":"coinosv3","id":"file","label":"Spending"}
+            ],
+            "refresh":["Spending","Savings"], "sync":{"imported":1}
+        });
+        on_job(&mut app, &reply(data, None));
+        for (label, id) in [("Spending", "file"), ("Savings", "cold")] {
+            let (kind, args) = app.sent.last().unwrap();
+            assert_eq!(kind, "ui.wallets.sync_checked");
+            assert_eq!(
+                args,
+                &json!({
+                    "wallet":id, "expected_wallet_id":id, "process_journals":true,
+                    "expected_scope":{"workspace_id":"w","profile_id":"p"}
+                })
+            );
+            assert_eq!(st(&app).progress.as_ref().unwrap().wallet, label);
+            let result = json!({"wallet":"Renamed","status":"synced","imported":2});
+            on_job(&mut app, &reply(json!({"results":[result]}), None));
+            if id == "file" {
+                assert_eq!(st(&app).last_import.as_ref(), Some(&result));
+            }
+        }
+        assert!(st(&app).job.is_none());
+        assert_eq!(
+            app.sent
+                .iter()
+                .filter(|(k, _)| k.starts_with("ui.wallets.sync"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
     fn dismissed_coinos_bundle_keeps_its_account_failure_when_follow_up_scans_are_skipped() {
         let mut app = crate::app::tests::quiet_app();
         app.shell.book = Some("book".into());
@@ -3887,7 +3964,7 @@ mod tests {
         stm(&mut app).job.as_mut().unwrap().stage = Stage::CoinosCreate;
         super::super::close(&mut app);
         let data = json!({
-            "wallets":[{"role":"coinosv3", "label":"Spending"}, {"role":"coinos", "id":"saved","label":"My account"}],
+            "wallets":[{"role":"coinosv3", "id":"file", "label":"Spending"}, {"role":"coinos", "id":"saved","label":"My account"}],
             "refresh":["Spending"],"sync_error":{"code":"rate_limited","message":"hidden message"}
         });
         on_job(&mut app, &reply(data, None));
@@ -3899,7 +3976,11 @@ mod tests {
             .unwrap();
         let body = notice.body.as_deref().unwrap();
         assert!(body.contains("My account") && !body.contains("hidden message"));
-        assert!(!app.sent.iter().any(|(kind, _)| kind == "ui.wallets.sync"));
+        assert!(
+            !app.sent
+                .iter()
+                .any(|(kind, _)| kind.starts_with("ui.wallets.sync"))
+        );
     }
 
     #[test]

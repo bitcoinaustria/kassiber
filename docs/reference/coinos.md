@@ -88,6 +88,10 @@ Daemon kinds (Rust only, never AI tools; desktop allowlist only):
   first sync (`ui.connections.exchange.sync`) and answers `sync` or
   `sync_error`. The `refresh` list names the file and Savings wallets, which
   the desktop refreshes when "Import the history right after adding" is ticked.
+  The desktop looks up each name in the same reply's `wallets` list and
+  sends its saved ID to [checked sync](daemon.md#freshness-jobs).
+  Renaming a wallet while the account sync runs cannot redirect a refresh
+  to another wallet that takes its old name.
 
 Editing the token or file, leaving setup or closing the dialog discards
 the current plan and stops a pending account check through
@@ -95,7 +99,10 @@ the current plan and stops a pending account check through
 A save already submitted can finish. If its account sync fails, the
 desktop names the saved account in the notification list even if setup
 has closed or other wallets in the bundle still need a refresh. Retry
-**Sync now** from the account wallet.
+**Sync now** from the account wallet. This retries only the account.
+If you close setup, lock or switch books, or quit after saving, any pending
+Spending and Savings refreshes do not resume automatically. Open the original
+book and refresh each unfinished wallet from its own page.
 
 **Counterparts** are the on-chain (`txid`) and Liquid (`liquid_txid`)
 transactions of the planned rows that no wallet of the book observes: no

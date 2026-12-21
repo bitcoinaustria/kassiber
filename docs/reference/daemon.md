@@ -1853,8 +1853,9 @@ source-scoped to that wallet, while a book/global refresh can enqueue the
 remaining wallet, rate, and journal jobs without duplicating the already queued
 source.
 
-The desktop uses `ui.wallets.sync_checked` for **Sync Current Wallet** and
-for Refresh and Full rescan on non-exchange wallet pages. Exchange API wallets
+The desktop uses `ui.wallets.sync_checked` for **Sync Current Wallet**,
+Refresh and Full rescan on non-exchange wallet pages, and the Spending and
+Savings refreshes after [Coinos setup](coinos.md#desktop-setup). Exchange API wallets
 use `ui.connections.exchange.sync` instead. The desktop supplies the active
 book scope when known, but that path has no `expected_wallet_id` check.
 
@@ -1862,6 +1863,8 @@ The daemon advertises `ui.wallets.sync_checked` in
 `daemon.ready`. It requires `expected_scope`, `wallet`, `expected_wallet_id`
 and an explicit `process_journals` boolean. The menu sends `false`. Refresh
 and Full rescan on the page send `true` for the usual local journal step.
+Coinos follow-ups also send `true` and use the ID from the save reply for
+both `wallet` and `expected_wallet_id`.
 The plan must select that single ID. A reassigned name or a name matching
 another wallet's ID returns `stale_context` before queueing work or contacting a backend.
 The worker revalidates the selection before execution. The desktop never
