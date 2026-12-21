@@ -1123,21 +1123,71 @@ impl McpServer {
     /// One `tools/call`'s structured content.
     fn call(&mut self, tool: &str) -> Value {
         self.next += 1;
+        Self::write_call(self.stdin.as_mut().unwrap(), self.next, tool).unwrap();
+        Self::read_reply(&mut self.stdout, self.next).expect("MCP exited before replying")
+    }
+
+    fn write_call(
+        stdin: &mut std::process::ChildStdin,
+        id: u32,
+        tool: &str,
+    ) -> std::io::Result<()> {
         writeln!(
-            self.stdin.as_mut().unwrap(),
+            stdin,
             "{{\"jsonrpc\": \"2.0\", \"id\": {}, \"method\": \"tools/call\", \"params\": {{\"_meta\": {{\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\", \"io.modelcontextprotocol/clientCapabilities\": {{}}}}, \"name\": \"{tool}\", \"arguments\": {{}}}}}}",
-            self.next
+            id
         )
-        .unwrap();
+    }
+
+    fn read_reply(stdout: &mut impl std::io::BufRead, id: u32) -> Option<Value> {
         let mut line = String::new();
-        assert!(std::io::BufRead::read_line(&mut self.stdout, &mut line).unwrap() > 0);
+        if stdout.read_line(&mut line).unwrap() == 0 {
+            return None;
+        }
         let reply = json(&line);
-        assert_eq!(get(&reply, "id"), &Value::from(self.next));
-        get(get(&reply, "result"), "structuredContent").clone()
+        assert_eq!(get(&reply, "id"), &Value::from(id));
+        Some(get(get(&reply, "result"), "structuredContent").clone())
+    }
+
+    /// Once the desktop revokes registration the bridge may retire with stdin
+    /// still open. Observe EOF during the change so slow encryption cannot hide
+    /// an early exit. A write can race retirement even if it succeeds.
+    fn status_after_lease_change(&mut self, change: impl FnOnce()) -> Option<Value> {
+        self.next += 1;
+        let id = self.next;
+        let start = Instant::now();
+        let (written, (reply, elapsed)) = std::thread::scope(|scope| {
+            let mut stdin = self.stdin.take().unwrap();
+            let reader = scope.spawn(|| (Self::read_reply(&mut self.stdout, id), start.elapsed()));
+            change();
+            let written = Self::write_call(&mut stdin, id, "status");
+            let observed = reader.join().unwrap();
+            self.stdin = Some(stdin);
+            (written, observed)
+        });
+        if reply.is_some() {
+            written.unwrap();
+            return reply;
+        }
+        if let Err(error) = written {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+        }
+        let finished = self.wait();
+        assert!(finished.status.success(), "{finished:?}");
+        assert!(finished.stderr.is_empty(), "{finished:?}");
+        assert!(
+            elapsed >= Duration::from_secs(10),
+            "bridge exited after {elapsed:?}"
+        );
+        None
     }
 
     fn finish(mut self) -> Output {
         drop(self.stdin.take());
+        self.wait()
+    }
+
+    fn wait(&mut self) -> Output {
         let status = self.child.wait().unwrap();
         let mut stderr = Vec::new();
         std::io::Read::read_to_end(self.child.stderr.as_mut().unwrap(), &mut stderr).unwrap();
@@ -1748,42 +1798,67 @@ fn mcp_serve_desktop_allows_encrypting_plaintext_book_and_revokes_immediately_on
     let Value::List(agents) = get(get(&shown, "session"), "agents") else {
         panic!("{shown:?}")
     };
+    assert_eq!(agents.len(), 1);
+    assert_eq!(get(&agents[0], "pid"), &Value::from(server.child.id()));
+    let original_id = text(&agents[0], "id");
     daemon.data(
         "ui.agent_access.pairing",
-        &format!(
-            "{{\"session_id\": \"{}\", \"allow\": true}}",
-            text(&agents[0], "id")
-        ),
+        &format!(r#"{{"session_id":"{original_id}","allow":true}}"#),
     );
     assert_eq!(text(&server.call("status"), "kind"), "status");
 
     // Encrypting the plaintext book while a desktop agent lease is active must
     // revoke the lease first instead of deadlocking on restore_maintenance.
-    let encrypted = daemon.data(
-        "ui.secrets.init",
-        &format!(
-            "{{\"auth_response\": {{\"passphrase_secret\": \"{PASSPHRASE}\"}}, \"migrate_credentials\": false}}"
-        ),
-    );
-    assert_eq!(get(&encrypted, "encrypted"), &Value::Bool(true));
-    assert_eq!(reason(&server.call("status")), "desktop_session_required");
+    let after = server.status_after_lease_change(|| {
+        let encrypted = daemon.data(
+            "ui.secrets.init",
+            &format!(
+                "{{\"auth_response\": {{\"passphrase_secret\": \"{PASSPHRASE}\"}}, \"migrate_credentials\": false}}"
+            ),
+        );
+        assert_eq!(get(&encrypted, "encrypted"), &Value::Bool(true));
+        let access = daemon.data("ui.agent_access.status", "{}");
+        assert_eq!(get(get(&access, "session"), "active"), &Value::Bool(false));
+        // Encryption replaces the database. Check all leases, including the
+        // old file identity, before the bridge can reconnect.
+        let status = broker.client().status(None).unwrap();
+        assert_eq!(get(&status, "leases"), &Value::List(vec![]));
+    });
+    let retired = after.is_none();
+    let denied = after.unwrap_or_else(|| {
+        server = McpServer::start_desktop(&broker, &access_file);
+        server.call("status")
+    });
+    assert_eq!(reason(&denied), "desktop_session_required", "{denied:?}");
 
     // Re-start desktop agent access on the now-encrypted book (manual -> brokered).
-    let regranted = daemon.data("ui.agent_access.unlock", "{}");
-    assert_eq!(
-        get(get(&regranted, "session"), "active"),
-        &Value::Bool(true)
-    );
-    assert_eq!(
-        get(get(&regranted, "session"), "encrypted"),
-        &Value::Bool(true)
-    );
-    let waiting2 = server.call("status");
+    let mut regrant = || {
+        let regranted = daemon.data("ui.agent_access.unlock", "{}");
+        let session = get(&regranted, "session");
+        assert_eq!(get(session, "active"), &Value::Bool(true));
+        assert_eq!(get(session, "encrypted"), &Value::Bool(true));
+    };
+    // Only the original bridge can still be in its ten-second grace period.
+    let waiting2 = if retired {
+        regrant();
+        server.call("status")
+    } else {
+        server
+            .status_after_lease_change(regrant)
+            .unwrap_or_else(|| {
+                server = McpServer::start_desktop(&broker, &access_file);
+                server.call("status")
+            })
+    };
     assert_eq!(reason(&waiting2), "agent_pairing_required", "{waiting2:?}");
     let shown2 = daemon.data("ui.agent_access.status", "{\"refresh\": true}");
     let Value::List(agents2) = get(get(&shown2, "session"), "agents") else {
         panic!("{shown2:?}")
     };
+    assert_eq!(agents2.len(), 1);
+    assert_eq!(get(&agents2[0], "pid"), &Value::from(server.child.id()));
+    assert_eq!(text(&agents2[0], "state"), "pending");
+    assert_ne!(text(&agents2[0], "id"), original_id);
     daemon.data(
         "ui.agent_access.pairing",
         &format!(
