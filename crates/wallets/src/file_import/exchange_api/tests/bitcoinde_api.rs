@@ -240,22 +240,26 @@ fn bitcoinde_errors_keep_the_status_and_a_documented_code() {
     ];
     for (status, code, kind, message, shown) in cases {
         let body = format!(r#"{{"errors":[{{"message":"bad {}","code":{code},"field":"X-API-KEY"}}],"credits":3}}"#, loopback::KEY);
-        let (_, run) = sync(Script { faults: vec![(1, status, body)], ..Script::new() });
+        let (fake, run) = sync(Script { faults: (1..=3).map(|n| (n, status, body.clone())).collect(), ..Script::new() });
+        assert_eq!(targets(&fake).len(), if kind == "upstream_error" { 4 } else { 2 });
         let error = run.result.unwrap_err();
         assert_eq!((error.code.as_str(), error.message.as_str(), error.retryable), (kind, message, kind == "upstream_error"), "{code}");
         assert_eq!(json_text(error.details.as_ref().unwrap()), format!(r#"{{"http_status": {status}, "bitcoinde_error_code": {shown}}}"#));
         assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
     }
-    // Another status keeps the shared transport's withheld body prefix.
+    // Another status never quotes the body.
     let body = format!("{}{}", "x".repeat(195), loopback::SECRET);
-    let error = refusal(Script { faults: vec![(1, 500, body)], ..Script::new() });
-    assert!(error.message.ends_with("x<reda") && !error.message.contains("synth"), "{}", error.message);
+    let error = refusal(Script { faults: vec![(1, 409, body)], ..Script::new() });
+    assert_eq!(error.message, "Bitcoin.de refused the request (HTTP 409)");
 }
 
 /// A throttled read is retried by the transport with a fresh nonce (the fake
 /// refuses one that does not rise); exhausted retries import nothing.
 #[test]
 fn bitcoinde_throttling_is_retried_with_a_fresh_nonce() {
+    let (fake, run) = sync(Script { faults: vec![(1, 422, r#"{"errors":[{"code":13}]}"#.into())], ..Script::new() });
+    assert_eq!(at(&run.result.unwrap(), "imported"), &Py::from(7));
+    assert_eq!(targets(&fake)[1], targets(&fake)[2]);
     let (fake, run) = sync(Script { faults: vec![(1, 429, "{}".into())], ..Script::new() });
     assert_eq!(at(&run.result.unwrap(), "imported"), &Py::from(7));
     let seen = fake.seen.lock().unwrap().clone();
@@ -295,6 +299,22 @@ fn bitcoinde_malformed_pages_fail_closed() {
     ] {
         let error = refusal(Script { faults: vec![(1, 200, body.to_owned())], ..Script::new() });
         assert_eq!((error.code.as_str(), error.message.as_str()), ("protocol_error", message), "{body}");
+    }
+    // A vanished or empty continuation cannot truncate the statement.
+    let last = Script::new().ledger.len().div_ceil(3);
+    for (ordinal, current, last, data) in [
+        (1, 1, 0, json!([{}])),
+        (1, 1, 2, json!([])),
+        (1, 1, -1, json!([])),
+        (2, 0, 0, json!([])),
+        (2, 2, last as i64, json!([])),
+        (2, 2, last as i64 + 1, json!([{}])),
+    ] {
+        let body = json!({"account_ledger":data,"page":{"current":current,"last":last}}).to_string();
+        let (fake, run) = sync(Script { faults: vec![(ordinal, 200, body)], ..Script::new() });
+        assert_eq!(run.result.unwrap_err().code, "protocol_error");
+        assert_eq!(targets(&fake).len(), ordinal + 1);
+        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
     }
     // An empty statement may say it has no pages; it reports no balance.
     let empty = r#"{"account_ledger":[],"page":{"current":0,"last":0},"errors":[],"credits":9}"#;

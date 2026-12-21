@@ -224,6 +224,97 @@ fn crypto_scope_imports_every_row_kind_for_any_crypto_asset() {
 }
 
 #[test]
+fn a_tax_tool_cannot_silently_repeat_or_reprice_an_idless_purchase() {
+    for (format, source) in [
+        (
+            Format::CoinTracking,
+            format!("{CT}Trade,0.01,BTC,200,EUR,,,Cash,,,2023-02-01T10:00:00Z,\n"),
+        ),
+        (
+            Format::Blockpit,
+            format!("{BP}2023-02-01T10:00:00Z,Cash,Trade,EUR,200,BTC,0.01,,,,\n"),
+        ),
+    ] {
+        let conn = book(format, Some("crypto"));
+        import_kind(&conn, &source, format).unwrap();
+        let before = stored(&conn);
+        let copy = source.replace("10:00:00Z", "11:00:00+01:00");
+        assert_eq!(
+            envelope(&import_kind(&conn, &copy, format).unwrap(), "imported"),
+            "0"
+        );
+        assert_eq!(stored(&conn), before);
+        for changed in [
+            source.replace("Cash", "Elsewhere"),
+            source.replace(",200,", ",510,"),
+        ] {
+            assert!(import_kind(&conn, &changed, format).is_err());
+            assert_eq!(stored(&conn), before);
+        }
+    }
+}
+
+#[test]
+fn a_shifted_swap_with_the_same_reference_cannot_add_three_new_legs() {
+    for (format, source) in [
+        (
+            Format::CoinTracking,
+            format!("{CT}Trade,2100,USDT,2,ETH,0.01,BNB,Market,,,2021-02-02,t2\n"),
+        ),
+        (
+            Format::Blockpit,
+            format!("{BP}2021-02-02,Market,Trade,ETH,2,USDT,2100,BNB,0.01,,t2\n"),
+        ),
+    ] {
+        let conn = book(format, Some("crypto"));
+        import_kind(&conn, &source, format).unwrap();
+        let before = stored(&conn);
+        let noted = source
+            .replace("Market,,,", "Market,,reviewed,")
+            .replace("0.01,,t2", "0.01,reviewed,t2");
+        assert_eq!(
+            envelope(&import_kind(&conn, &noted, format).unwrap(), "imported"),
+            "0"
+        );
+        let shifted = source.replace("02-02", "02-03");
+        assert!(import_kind(&conn, &shifted, format).is_err());
+        let fresh = book(format, Some("crypto"));
+        let both = format!("{source}{}", shifted.split_once('\n').unwrap().1);
+        assert!(import_kind(&fresh, &both, format).is_err());
+        assert!(stored(&fresh).is_empty());
+        assert_eq!(stored(&conn), before);
+    }
+}
+
+#[test]
+fn reformatting_a_tax_swap_preserves_both_legs_and_the_third_asset_fee() {
+    for (format, source) in [
+        (
+            Format::CoinTracking,
+            format!("{CT}Trade,2100,USDT,2,ETH,0.01,BNB,Market,,,2021-02-02,t2\n"),
+        ),
+        (
+            Format::Blockpit,
+            format!("{BP}2021-02-02,Market,Trade,ETH,2,USDT,2100,BNB,0.01,,t2\n"),
+        ),
+    ] {
+        let conn = book(format, Some("crypto"));
+        let first = import_kind(&conn, &source, format).unwrap();
+        assert_eq!(envelope(&first, "imported"), "3");
+        let before = stored(&conn);
+        let copy = source.replace(",2,", ",2.00,").replace(",0.01,", ",0.010,");
+        let result = import_kind(&conn, &copy, format).unwrap();
+        assert_eq!(envelope(&result, "imported"), "0");
+        assert_eq!(envelope(&result, "swap_pairs"), "0");
+        assert_eq!(stored(&conn), before);
+        for conflict in [copy.replace("t2", "t3"), copy.replace(",0.010,", ",0.011,")] {
+            assert!(import_kind(&conn, &conflict, format).is_err());
+            assert_eq!(stored(&conn), before);
+        }
+    }
+}
+
+#[test]
 fn crypto_swaps_pair_once_and_reimports_add_nothing() {
     for (format, body) in [
         (

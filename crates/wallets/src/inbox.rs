@@ -74,7 +74,7 @@ pub(super) struct SelectedFile {
     directly_selected: bool,
     bytes: Vec<u8>,
     tax_table: Option<Vec<Vec<String>>>,
-    parsed: Vec<csv::Row>,
+    checked: Vec<target::Checked>,
     crypto: bool,
 }
 
@@ -276,6 +276,7 @@ impl Scan {
             None => Identity::File(digest.clone()),
         };
         use std::collections::btree_map::Entry;
+        let mut checked = Vec::new();
         match self.seen.entry(key) {
             Entry::Occupied(mut entry) => {
                 let source = entry.get_mut();
@@ -290,8 +291,10 @@ impl Scan {
                 // Identical table, possibly different transport bytes. Replace the
                 // whole source with the explicitly selected delimited file.
                 source.copies.push(source.index);
-                if let Some(batch) = &mut self.batch {
-                    batch.remove(&source.index);
+                if let Some(previous) = self.batch.as_mut().and_then(|b| b.remove(&source.index)) {
+                    // Same validated table. Retain its normalized receipts
+                    // while binding the newly selected path and bytes.
+                    checked = previous.checked;
                 }
                 source.index = index;
                 source.directly_selected = true;
@@ -306,9 +309,12 @@ impl Scan {
                     inspected: None,
                 };
                 if item.status == "ready" {
-                    source.inspected =
-                        self.overlap
-                            .inspect(item.format, &item.parsed, self.deadline);
+                    source.inspected = self.overlap.inspect(
+                        item.format,
+                        &item.parsed,
+                        self.deadline,
+                        self.batch.is_some().then_some(&mut checked),
+                    );
                     if source.inspected.is_none() {
                         let row = &mut self.files[index - 1];
                         row["status"] = json!("needs_input");
@@ -331,7 +337,7 @@ impl Scan {
                     directly_selected,
                     bytes: bytes.to_vec(),
                     tax_table: item.tax_table,
-                    parsed: item.parsed,
+                    checked,
                     crypto: item.reason == "crypto_history",
                 },
             );

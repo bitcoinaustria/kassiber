@@ -122,8 +122,8 @@
   {
     "id": "wallets-source-position",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "params![batch,id,position]",
-    "replace": "params![batch,id,None::<i64>]",
+    "find": "params![batch, id, position]",
+    "replace": "params![batch, id, None::<i64>]",
     "expect_failing": [
       "csv_import_records_each_created_rows_source_position"
     ],

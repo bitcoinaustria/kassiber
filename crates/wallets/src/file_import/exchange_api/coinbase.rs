@@ -3,14 +3,21 @@
 //! (docs/plan/24-crypto-assets.md).
 //!
 //! The accounts list names each account's currency and Coinbase's own type
-//! for it (`crypto` or `fiat`). Bitcoin accounts are always read. Other crypto
-//! accounts are counted, not read, in the `bitcoin` scope and read in the
-//! `crypto` scope. Fiat accounts are never read: a buy or sell carries its
+//! for it (`crypto` or `fiat`). Both scopes read crypto accounts, so a
+//! Bitcoin swap cannot appear to be a sale. Fiat accounts are never read: a buy or sell carries its
 //! fiat value on the crypto side.
 use super::*;
 use crate::file_import::assets::{self, Class, Scope};
 use kassiber_net::HttpUrl;
 use std::collections::BTreeSet;
+
+mod auth;
+use auth::Auth;
+
+/// Validate a pasted key before saving it, without contacting Coinbase.
+pub(super) fn validate_key(base: &str, name: &str, secret: &str) -> Result<(), AppError> {
+    Auth::new(base, name, secret).map(drop)
+}
 
 const TRADES: [&str; 4] = ["buy", "sell", "trade", "advanced_trade_fill"];
 const MOVEMENTS: [&str; 7] = [
@@ -57,12 +64,11 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
 /// no scope keeps is counted, not read.
 fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {
     let mut budget = Budget::default();
-    let accounts = paginated(client, "/v2/accounts", &mut budget)?;
+    let auth = Auth::new(client.base, client.key, client.secret)?;
+    let accounts = paginated(client, &auth, "/v2/accounts", &mut budget)?;
     let mut read = vec![];
+    let mut excluded = vec![];
     for account in &accounts {
-        if !matches!(account, Py::Dict(_)) {
-            continue;
-        }
         let currency = at(account, "currency");
         let code = match currency {
             Py::Dict(_) => at(currency, "code"),
@@ -70,34 +76,27 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         };
         let canonical = asset(code);
         let class = account_class(currency, &canonical);
-        let id = at(account, "id");
-        let id = if truthy(id) { text(id) } else { "".into() };
         if canonical.is_empty() {
-            // Its asset is unknown: never Bitcoin the filter could keep in
-            // the bitcoin scope; refused in the crypto scope.
-            if mapper.scope() == Scope::Crypto {
-                return Err(AppError::new(
-                    "protocol_error",
-                    "Coinbase listed an account without a currency",
-                ));
-            }
-            continue;
+            return Err(AppError::new(
+                "protocol_error",
+                "Coinbase listed an account without a currency",
+            ));
         }
         if matches!(class, Class::Fiat | Class::Excluded) {
-            mapper.admit_classed(&[(&canonical, class)]);
+            excluded.push((canonical, class));
             continue;
         }
-        if id.code_points().next().is_none() {
-            if class == Class::Bitcoin {
-                continue;
-            }
+        let Some(Py::Str(id)) = get(account, "id").filter(|value| truthy(value)) else {
             return Err(AppError::new(
                 "protocol_error",
                 format!("Coinbase listed an account in {canonical} without an id"),
             ));
-        }
-        let path = format!("/v2/accounts/{}/transactions", quote(&id)?);
-        let rows = paginated(client, &path, &mut budget)?;
+        };
+        let path = format!(
+            "/v2/accounts/{}/transactions",
+            quote(id)?.replace('/', "%2F")
+        );
+        let rows = paginated(client, &auth, &path, &mut budget)?;
         // str(item.get("currency") or ...): the code was truthy to get here.
         read.push(Account {
             currency: text(code),
@@ -105,7 +104,12 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
             rows,
         });
     }
-    map(&read, mapper)?;
+    mapper.map_history(|mapper| {
+        for (code, class) in &excluded {
+            mapper.admit_classed(&[(code, *class)]);
+        }
+        map(&read, mapper)
+    })?;
     Ok(None)
 }
 
@@ -418,6 +422,33 @@ pub(super) fn map(accounts: &[Account], mapper: &mut Mapper) -> Result<(), AppEr
                 .collect()
         }
     };
+    // A pending convert must not become a fiat-priced sale of the one
+    // side Coinbase has already marked complete. Check before pairing,
+    // including the other asset in a Bitcoin-only wallet.
+    let mut skipped_orders = BTreeSet::new();
+    let mut by_order = BTreeMap::new();
+    for &index in &pairable {
+        let row = &rows[index].0;
+        if let Some(complete) = order_complete(row)? {
+            if let Some(key) = trade_key(row) {
+                if by_order
+                    .insert(key, complete)
+                    .is_some_and(|other| other != complete)
+                {
+                    return Err(AppError::new(
+                        "validation",
+                        "Coinbase reported different settlement states for the same trade",
+                    )
+                    .with_hint("Wait for both sides of the trade to settle, then sync again."));
+                }
+            }
+            if !complete {
+                skipped_orders.insert(index);
+            }
+        }
+    }
+    let mut pairable = pairable;
+    pairable.retain(|i| !skipped_orders.contains(i));
     let selected: Vec<Row> = pairable
         .iter()
         .map(|&i| Row {
@@ -431,12 +462,38 @@ pub(super) fn map(accounts: &[Account], mapper: &mut Mapper) -> Result<(), AppEr
         .collect();
     let mut fees = BTreeMap::new();
     let mut unsettled = 0;
+    let mut cancelled = BTreeSet::new();
     for (index, (row, class)) in rows.iter().enumerate() {
+        // A prior import may have booked the order, including a BTC fee
+        // in a wallet that never kept the order's other asset. A final
+        // cancellation must be checked even if the current fee vanished.
+        if matches!(
+            status(row.tx).as_deref(),
+            Some("canceled" | "expired" | "failed")
+        ) {
+            let token = kind(row.tx);
+            let token = token.as_str().unwrap_or("");
+            if TRADES.contains(&token) || INCOME.contains(&token) {
+                let id = text(at(row.tx, "id"));
+                cancelled.insert(concat(&["coinbase:".into(), id.clone()]));
+                if matches!(token, "buy" | "sell" | "trade") {
+                    let reference = fee_reference(row.tx, token, &id);
+                    cancelled.insert(format!("{reference}:fee").into());
+                }
+            }
+        }
+        if skipped_orders.contains(&index) {
+            continue;
+        }
         if !mapper.admit_classed(&[(&row.currency, *class)]) {
             // The bitcoin scope leaves another asset's buy or sell out, but a
             // fee it paid in BTC is Bitcoin activity: the same fee row the
             // crypto scope books, never dropped.
             if scope == Scope::Bitcoin && !legs.contains_key(&index) && btc_fee(row)? {
+                if order_complete(row)? == Some(false) {
+                    skipped_orders.insert(index);
+                    continue;
+                }
                 if let Some(fee) = third_asset_fee(row, None, Scope::Crypto, &mut fees)? {
                     mapper.push(fee)?;
                 }
@@ -461,10 +518,74 @@ pub(super) fn map(accounts: &[Account], mapper: &mut Mapper) -> Result<(), AppEr
             mapper.push(fee)?;
         }
     }
+    for id in cancelled {
+        mapper.void(id);
+    }
+    let mut skipped = vec![];
     if unsettled > 0 {
-        mapper.counted(dict([("unsettled_movements", Py::from(unsettled))]));
+        skipped.push(("unsettled_movements", Py::from(unsettled)));
+    }
+    if !skipped_orders.is_empty() {
+        skipped.push(("unsettled_orders", Py::from(skipped_orders.len() as i64)));
+    }
+    if !skipped.is_empty() {
+        mapper.counted(dict(skipped));
     }
     Ok(())
+}
+
+/// A cancellation can omit the entire buy or sell object. The stored
+/// fee's id may use that object's lost id, but its source row still names
+/// the same Coinbase transaction. Scan this profile's active fees once.
+pub(super) fn cancelled_fees(
+    conn: &Connection,
+    profile: &str,
+    voided: &[PyStr],
+    mut consider: impl FnMut(String, String, Option<String>) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let ids: BTreeSet<_> = voided.iter().collect();
+    let mut fees = conn
+        .prepare(
+            "SELECT id, wallet_id, counterparty, json_extract(raw_json,'$.id') FROM transactions
+         WHERE profile_id=?1 AND coalesce(excluded,0)=0 AND external_id GLOB 'coinbase:*:fee'
+           AND json_valid(raw_json) AND json_type(raw_json,'$.id')='text'",
+        )
+        .map_err(database_error)?;
+    let rows = fees
+        .query_map([profile], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(database_error)?;
+    for row in rows {
+        let (id, wallet, counterparty, transaction) = row.map_err(database_error)?;
+        if ids.contains(&PyStr::from(format!("coinbase:{transaction}"))) {
+            consider(id, wallet, counterparty)?;
+        }
+    }
+    Ok(())
+}
+
+/// Coinbase requires status on live order and reward rows. Older assembled
+/// records predate that field. Movement settlement is checked separately.
+fn order_complete(row: &Row<'_>) -> Result<Option<bool>, AppError> {
+    let kind = kind(row.tx);
+    let kind = kind.as_str().unwrap_or("");
+    if !(TRADES.contains(&kind) || INCOME.contains(&kind)) || get(row.tx, "status").is_none() {
+        return Ok(None);
+    }
+    let what = || {
+        format!(
+            "Coinbase {} {kind} '{}'",
+            label(&row.currency),
+            lossy(&text(at(row.tx, "id")))
+        )
+    };
+    settled(row.tx, &what).map(Some)
 }
 
 /// The convert or crypto-quoted fill a row may be one leg of.
@@ -489,68 +610,131 @@ struct Budget {
 /// may only continue the collection it belongs to, on the same origin.
 fn paginated(
     client: &Client<'_>,
+    auth: &Auth,
     collection: &str,
     budget: &mut Budget,
 ) -> Result<Vec<Py>, AppError> {
     let mut rows = vec![];
     let mut seen = BTreeSet::new();
     let mut next = Some(collection.to_owned());
+    let mut ids = BTreeSet::new();
     while let Some(path) = next {
         budget.pages += 1;
         if budget.pages > MAX_PAGES || !seen.insert(path.clone()) {
             return Err(limit());
         }
-        let (data, pagination) = page(client, collection, &path)?;
+        let (data, pagination) = page(client, auth, collection, &path)?;
         budget.rows += data.len();
         if budget.rows > MAX_ROWS {
             return Err(limit());
         }
-        rows.extend(data);
-        let next_uri = at(&pagination, "next_uri");
-        next = truthy(next_uri).then(|| lossy(&text(next_uri)));
+        if data.is_empty() && *at(&pagination, "next_uri") != Py::Null {
+            return Err(AppError::new(
+                "protocol_error",
+                "Coinbase returned an empty page with a continuation",
+            ));
+        }
+        for row in data {
+            if collection != "/v2/accounts" {
+                let kind = kind(&row);
+                let kind = kind.as_str().unwrap_or("");
+                if (TRADES.contains(&kind) || INCOME.contains(&kind))
+                    && get(&row, "status").is_none()
+                {
+                    return Err(AppError::new(
+                        "protocol_error",
+                        "Coinbase omitted a transaction's settlement status",
+                    ));
+                }
+                if !matches!(at(&row, "id"), Py::Str(id) if id.as_str().is_some_and(|v| !v.trim().is_empty()))
+                    || !matches!(at(at(&row, "amount"), "amount"), Py::Str(value) if value.as_str().is_some_and(|v| !v.trim().is_empty()))
+                {
+                    return Err(AppError::new(
+                        "protocol_error",
+                        "Coinbase returned a transaction without an id or amount",
+                    ));
+                }
+            }
+            if let Py::Str(id) = at(&row, "id") {
+                if !ids.insert(id.clone()) {
+                    return Err(AppError::new(
+                        "protocol_error",
+                        "Coinbase returned a repeated row in one collection",
+                    ));
+                }
+            }
+            rows.push(row);
+        }
+        next = match at(&pagination, "next_uri") {
+            Py::Null => None,
+            Py::Str(uri) => {
+                let uri = uri
+                    .as_str()
+                    .filter(|v| !v.is_empty() && v.len() <= 8192)
+                    .ok_or_else(|| {
+                        AppError::new("protocol_error", "Coinbase returned an invalid next page")
+                    })?;
+                // Some API versions return a full URL. Only the exact
+                // configured prefix may be removed. page_url checks the rest.
+                Some(uri.strip_prefix(client.base).unwrap_or(uri).to_owned())
+            }
+            _ => {
+                return Err(AppError::new(
+                    "protocol_error",
+                    "Coinbase returned an invalid next page",
+                ))
+            }
+        };
     }
     Ok(rows)
 }
 
 /// One signed page of `collection`: its `data` rows and its `pagination`.
-fn page(client: &Client<'_>, collection: &str, path: &str) -> Result<(Vec<Py>, Py), AppError> {
+fn page(
+    client: &Client<'_>,
+    auth: &Auth,
+    collection: &str,
+    path: &str,
+) -> Result<(Vec<Py>, Py), AppError> {
     let url = page_url(client.base, collection, path)?;
-    let timestamp = now()?.as_secs().to_string();
-    let signature = hmac_sha256_hex(
-        client.secret.as_bytes(),
-        format!("{timestamp}GET{path}").as_bytes(),
-    );
-    let payload = client.read(
-        "GET",
-        &url,
-        &[
-            ("Accept", "application/json"),
-            ("CB-VERSION", "2017-11-27"),
-            ("CB-ACCESS-KEY", client.key),
-            ("CB-ACCESS-SIGN", &signature),
-            ("CB-ACCESS-TIMESTAMP", &timestamp),
-        ],
-        None,
-    )?;
-    if !matches!(payload, Py::Dict(_)) {
-        return Err(AppError::new(
-            "protocol_error",
-            "Coinbase response was not a JSON object",
-        ));
-    }
-    let Py::List(data) = at(&payload, "data") else {
-        return Err(AppError::new(
-            "protocol_error",
-            "Coinbase response data was not a JSON array",
-        ));
-    };
-    Ok((data.clone(), at(&payload, "pagination").clone()))
+    client.page(
+        || client.signed_response(&url, &[401, 403], || auth.headers(client, &url, path)),
+        |response| {
+            let payload = json_body(&response);
+            let errors = payload.as_ref().map(|p| at(p, "errors")).unwrap_or(&Py::Null);
+            if matches!(response.status, 401 | 403) {
+                return Err(AppError::new("auth_error", format!("Coinbase refused the API key (HTTP {})", response.status))
+                    .with_hint("Check the CDP key name and ECDSA private key, View permission, portfolio access, allowed IP addresses and the system clock.")
+                    .with_details(dict([("http_status", Py::from(i64::from(response.status)))])));
+            }
+            if let Py::List(messages) = errors {
+                if !messages.is_empty() && messages.iter().all(|m| at(m, "id") == &s("rate_limit_exceeded")) {
+                    return Err(client.limited());
+                }
+            }
+            if truthy(errors) {
+                return Err(AppError::new("protocol_error", "Coinbase refused the request"));
+            }
+            let Some(payload @ Py::Dict(_)) = payload else {
+                return Err(AppError::new("protocol_error", "Coinbase response was not a JSON object"));
+            };
+            let Py::List(data) = at(&payload, "data") else {
+                return Err(AppError::new("protocol_error", "Coinbase response data was not a JSON array"));
+            };
+            let pagination = at(&payload, "pagination");
+            if !matches!(pagination, Py::Null | Py::Dict(_)) || !data.iter().all(|row| matches!(row, Py::Dict(_))) {
+                return Err(AppError::new("protocol_error", "Coinbase returned an invalid history page"));
+            }
+            Ok((data.clone(), pagination.clone()))
+        }
+    )
 }
 
 /// The desktop key check: the first accounts page, which needs
 /// `wallet:accounts:read`. Coinbase does not say what else a key may do.
 pub(super) fn probe(client: &Client<'_>) -> Result<Option<bool>, AppError> {
-    page(client, "/v2/accounts", "/v2/accounts")?;
+    let auth = Auth::new(client.base, client.key, client.secret)?;
+    page(client, &auth, "/v2/accounts", "/v2/accounts")?;
     Ok(None)
 }
 
@@ -986,13 +1170,10 @@ fn third_asset_fee(
         )
         .with_hint("In the bitcoin asset scope Kassiber does not drop a fee paid in another crypto asset; set the wallet's asset_scope to crypto to import it as its own fee row."));
     }
-    let reference = match leg {
-        Some(leg) => leg.reference.clone(),
-        None => match detail_text(row.tx, token, "id") {
-            detail if detail.is_empty() => format!("coinbase:{}", lossy(&id)),
-            detail => format!("coinbase:{token}:{detail}"),
-        },
-    };
+    let reference = leg.map_or_else(
+        || fee_reference(row.tx, token, &id),
+        |leg| leg.reference.clone(),
+    );
     let stated = format!("{} {currency}", repr(&abs(fee.clone())?));
     match seen.get(&reference) {
         Some(previous) if *previous == stated => return Ok(None),
@@ -1013,6 +1194,13 @@ fn third_asset_fee(
         description: Some(format!("Coinbase fee for {reference}").into()),
         ..Event::one(external_id, Kind::Fee, false, currency, fee)
     }))
+}
+
+fn fee_reference(tx: &Py, token: &str, id: &PyStr) -> String {
+    match detail_text(tx, token, "id") {
+        detail if detail.is_empty() => format!("coinbase:{}", lossy(id)),
+        detail => format!("coinbase:{token}:{detail}"),
+    }
 }
 
 /// `normalize_coinbase_transaction(tx, currency)`, for any kept asset. A
@@ -1144,7 +1332,15 @@ fn normalize(tx: &Py, currency: &str, unsettled: &mut i64) -> Result<Option<Even
         .with_hint(hint))
 }
 
-/// Whether a deposit or withdrawal is settled: Coinbase states `completed`.
+fn status(tx: &Py) -> Option<String> {
+    match at(tx, "status") {
+        Py::Null => None,
+        Py::Str(text) => Some(kassiber_pytext::lower(kassiber_pytext::strip(&lossy(text)))),
+        _ => Some(String::new()),
+    }
+}
+
+/// Whether a transaction is settled: Coinbase states `completed`.
 /// One it has not finished (`pending`, the vault's `waiting_for_*`) or never
 /// will (`canceled`, `expired`, `failed`) moved nothing yet and is left out;
 /// a later sync books it once it completes, under the same id. Coinbase
@@ -1152,10 +1348,8 @@ fn normalize(tx: &Py, currency: &str, unsettled: &mut i64) -> Result<Option<Even
 /// proves no settlement and is left out the same way. A status Coinbase
 /// does not document refuses the sync.
 fn settled(tx: &Py, what: &dyn Fn() -> String) -> Result<bool, AppError> {
-    let status = match at(tx, "status") {
-        Py::Null => return Ok(false),
-        Py::Str(text) => kassiber_pytext::lower(kassiber_pytext::strip(&lossy(text))),
-        _ => String::new(),
+    let Some(status) = status(tx) else {
+        return Ok(false);
     };
     match status.as_str() {
         "completed" => Ok(true),
@@ -1169,7 +1363,7 @@ fn settled(tx: &Py, what: &dyn Fn() -> String) -> Result<bool, AppError> {
                 status.chars().take(40).collect::<String>()
             ),
         )
-        .with_hint("Kassiber books a Coinbase deposit or withdrawal only once Coinbase states it completed; check the transaction in Coinbase.")),
+        .with_hint("Kassiber books a Coinbase transaction only once Coinbase states it completed. Check the transaction in Coinbase.")),
     }
 }
 

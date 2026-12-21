@@ -75,6 +75,31 @@ fn platform(format: Format) -> &'static Platform {
     }
 }
 
+/// Recover the original venue and trade reference from a retained export.
+/// A subsequent valuation can replace the book's pricing reference.
+/// An optional note on a referenced trade can change without altering the
+/// original legs. Keep the note on the stored row and omit it in comparisons.
+pub(super) fn trade_reference(format: Format, raw: &mut Json) -> Option<(String, String)> {
+    let source = platform(format);
+    let columns = Columns::new(&csv::Row {
+        headers: raw.as_object()?.keys().cloned().collect(),
+        data: raw.clone(),
+        rest: None,
+        original: None,
+    });
+    let venue = columns
+        .opt(source.counterparty)
+        .unwrap_or_else(|| source.name.into());
+    let id = columns.opt(source.txid)?;
+    raw.as_object_mut()?.retain(|key, _| {
+        !matches!(
+            river::column(key).as_str(),
+            "comment" | "comments" | "comment (optional)"
+        )
+    });
+    Some((venue.to_lowercase(), id))
+}
+
 /// The dedicated reader accepts several export versions. An inbox file
 /// with two competing spellings of one input needs explicit review.
 pub(super) fn ambiguous_columns(
@@ -1091,21 +1116,7 @@ fn swap(
 }
 
 fn query(conn: &Connection, sql: &str, args: &[Sql]) -> Result<Vec<Fields>, AppError> {
-    let mut stmt = conn.prepare(sql).map_err(database_error)?;
-    let keys = stmt
-        .column_names()
-        .iter()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>();
-    let rows = stmt
-        .query_map(params_from_iter(args), |row| {
-            keys.iter()
-                .enumerate()
-                .map(|(i, key)| Ok((key.clone(), row.get(i)?)))
-                .collect()
-        })
-        .map_err(database_error)?;
-    rows.collect::<Result<_, _>>().map_err(database_error)
+    query_fields(conn, sql, params_from_iter(args))
 }
 fn chain_id(value: &str) -> Option<String> {
     let value = kassiber_pytext::strip(value);

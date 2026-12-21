@@ -57,6 +57,8 @@ struct Item {
     suggested_source: Option<usize>,
     #[serde(default)]
     suggested_sources: Vec<usize>,
+    #[serde(default)]
+    export_group: Vec<usize>,
     rows: Option<usize>,
     coverage: Option<Coverage>,
     digest: Option<String>,
@@ -344,6 +346,19 @@ fn period(tk: &Tk, c: &Coverage, bounds: (i64, i64), color: rune::Color) -> El {
     )
 }
 
+fn file_numbers(files: &[usize]) -> String {
+    let mut indices = files
+        .iter()
+        .take(5)
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if files.len() > 5 {
+        indices.push_str(" …");
+    }
+    indices
+}
+
 fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64, i64)>) -> El {
     let inbox = &app.wallets.imports.inbox;
     let hidden = app.prefs.hide_sensitive();
@@ -351,7 +366,8 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
     let alternative = !hidden && item.alternative();
     let proposed = !hidden
         && (item.suggested_source == Some(item.index)
-            || item.suggested_sources.contains(&item.index));
+            || item.suggested_sources.contains(&item.index)
+            || item.export_group.contains(&item.index));
     let (label, glyph, ink) = match item.status.as_str() {
         "ready" if done => ("connections:inbox.imported", &I::CIRCLE_CHECK, tk.good.text),
         "ready" if alternative => ("connections:inbox.alternative", &I::COPY, tk.muted_fg),
@@ -448,17 +464,13 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
         .child(tag(tk, ink, Some(glyph), t(label)));
     let note = if done {
         None
+    } else if !hidden && !item.export_group.is_empty() {
+        Some(tr(
+            "connections:inbox.exportGroup",
+            &[("indices", &file_numbers(&item.export_group))],
+        ))
     } else if !hidden && !item.suggested_sources.is_empty() {
-        let mut indices = item
-            .suggested_sources
-            .iter()
-            .take(5)
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        if item.suggested_sources.len() > 5 {
-            indices.push_str(" …");
-        }
+        let indices = file_numbers(&item.suggested_sources);
         Some(tr(
             if alternative {
                 "connections:inbox.coveredTogether"
@@ -517,7 +529,12 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
         .padding(tk.r(1.))
         .gap(tk.r(0.5))
         .child(line);
-    if !hidden && !done && item.suggested_source.is_none() && item.suggested_sources.is_empty() {
+    if !hidden
+        && !done
+        && item.suggested_source.is_none()
+        && item.suggested_sources.is_empty()
+        && item.export_group.is_empty()
+    {
         for other in item.overlaps.iter().take(3) {
             let mut summary = tr(
                 "connections:inbox.overlapDetail",
@@ -1063,6 +1080,42 @@ mod tests {
         a.wallets.imports.inbox.paths = vec!["private-path".to_string()];
         completed(&mut a, 4);
         a
+    }
+
+    #[test]
+    fn rolling_exports_are_selected_together_only_for_the_reviewed_group() {
+        for missing in [true, false] {
+            let mut a = start();
+            inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+            let rows = [1, 2].map(|i| {
+                json!({"index":i,"format":"bitstamp_csv",
+                "status":"ready","reason":"recognized","rows":3,"digest":"test-hash",
+                "export_group":[1,2],"overlaps":[{"index":3-i,"matches":2,"conflicts":0}]})
+            });
+            deliver(&mut a, KIND, json!({"files":rows,"truncated":false}));
+            batch::request(&mut a);
+            let mut items = [1, 2]
+                .map(|i| {
+                    json!({"index":i,"format":"bitstamp_csv",
+                "label":"Bitstamp","new_wallet":true,"save_sync_path":false,"crypto":false,"export_group":[1,2],
+                "imported":if i == 1 {3} else {1},"updated":0,"skipped":if i==1 {0} else {2}})
+                })
+                .to_vec();
+            if missing {
+                items.pop();
+            }
+            deliver(&mut a, PLAN, json!({"items":items,"token":"bound"}));
+            if missing {
+                assert!(a.wallets.imports.inbox.plan.is_none());
+                continue;
+            }
+            batch::toggle(&mut a, Some(2));
+            batch::apply(&mut a);
+            assert!(a.sent.iter().all(|(kind, _)| kind != APPLY));
+            batch::toggle(&mut a, Some(1));
+            batch::apply(&mut a);
+            assert_eq!(a.sent.last().unwrap().1["selected"], json!([1, 2]));
+        }
     }
 
     #[test]

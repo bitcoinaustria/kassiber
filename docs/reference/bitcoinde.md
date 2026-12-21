@@ -24,7 +24,8 @@ but reads.
 
 ```bash
 kassiber backends create bitcoinde-main --kind bitcoinde \
-  --url https://api.bitcoin.de --token-stdin --auth-header-stdin
+  --url https://api.bitcoin.de \
+  --token-fd 3 --auth-header-stdin 3<bitcoinde-key.txt <bitcoinde-secret.txt
 kassiber wallets sync-bitcoinde --backend bitcoinde-main
 kassiber wallets import-bitcoinde --file kontoauszug-btc.csv
 ```
@@ -47,12 +48,16 @@ with a new nonce on every retry.
    `details.missing_permissions`. Nothing else is read.
 2. `/v4/btc/account/ledger?datetime_start=2011-01-01T00:00:00+01:00&page=N`
    and 3. `/v4/btceur/trades?state=1&page=N`, each until `page.current`
-   reaches `page.last`. A page that is not the one asked for fails closed.
+   reaches `page.last`. A wrong page number, changing page count or
+   empty promised page refuses the sync. An empty first page with no
+   following page is valid.
 
 Credits: the last answer's `credits` plus one per idle second must cover the
 next read (2 for permissions, 3 for a page); Kassiber waits up to 120 s, a
-longer deficit is a retryable `rate_limited`. A 429 is retried by the
-transport. Amounts are plain decimal strings or JSON numbers read by their
+longer deficit is a retryable `rate_limited`. HTTP 429 and temporary
+Trading API refusals (12 and 13) follow the [shared retry
+policy](rust-exchange-sync.md#retrying-a-page) with a new nonce.
+Amounts are plain decimal strings or JSON numbers read by their
 written digits; exponents, decimal commas and floats are refused. 400, 401,
 403, 404, 422 and a 2xx with `errors` fail with `details.http_status` and
 `bitcoinde_error_code`, a documented number (1–5, 9, 10, 12–14, 31–33, 46,

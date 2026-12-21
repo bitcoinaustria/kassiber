@@ -116,7 +116,7 @@ pub(crate) fn probe(
         &url,
         Some(&consent),
         Instant::now() + Duration::from_secs(timeout),
-        http::StatusPolicy::Return,
+        http::StatusPolicy::Greenfield,
         || {
             HttpRequest::new("GET", &url)
                 .and_then(|r| r.header("Accept", "application/json"))
