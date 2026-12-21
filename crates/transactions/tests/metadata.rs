@@ -703,6 +703,41 @@ fn fee_inclusive_manual_prices_do_not_reprice_imports_or_rewrite_observations() 
 }
 
 #[test]
+fn an_unsplit_wallet_debit_invalidates_review_and_only_accepts_a_rate() {
+    use kassiber_transactions::metadata::{GroupedUpdate, PricingUpdate};
+    for evidence in [
+        r#"UPDATE transactions SET raw_json='{"_kassiber_fee_included":true}' WHERE id='tx'"#,
+        r#"UPDATE transactions SET raw_json='{"component":{"fee_attribution":"implicit_wallet_delta"}}' WHERE id='tx'"#,
+        "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,
+         authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,
+         graph_hash,quantity_hash,fee_attribution,observed_at,updated_at)
+         VALUES('tx','w','p','wal',1,'[]','[]','bitcoin','main','test','graph','amount','implicit_wallet_delta','fixed','fixed')",
+    ] {
+        let (_tmp, book) = book();
+        let c = book.connection();
+        c.execute_batch("UPDATE transactions SET direction='outbound', fee=0, kind='withdrawal' WHERE id='tx'").unwrap();
+        let old = pricing_revision(&book);
+        c.execute_batch(evidence).unwrap();
+        let edit = |revision, rate, total| execute(c, &scope(), &Command::Update(Box::new(GroupedUpdate {
+            expected_pricing_revision: Some(revision),
+            pricing: Some(PricingUpdate {
+                source_kind: s("manual_override"),
+                fiat_rate: rate,
+                fiat_value: total,
+                ..Default::default()
+            }),
+            ..grouped()
+        })));
+        assert_eq!(edit(old, s("65000"), Value::Null).unwrap_err().code, "conflict");
+        let current = pricing_revision(&book);
+        assert_eq!(edit(current.clone(), Value::Null, s("650")).unwrap_err().code, "validation");
+        let result = edit(current, s("65000"), Value::Null).unwrap();
+        assert_eq!(get(&result, "fiat_rate_exact"), Some(&s("65000")));
+        assert_eq!(get(&result, "fiat_value_exact"), Some(&Value::Null));
+    }
+}
+
+#[test]
 fn grouped_prices_derive_exact_amounts_and_clear_all_provenance_when_missing() {
     use kassiber_transactions::metadata::PricingUpdate;
     let (_tmp, book) = book();

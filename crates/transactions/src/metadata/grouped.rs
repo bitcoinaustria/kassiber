@@ -268,9 +268,9 @@ fn pricing_basis(tx: &Value, source: &Value) -> Result<PricingBasis> {
         return Err(invalid());
     }
     match int("amount_includes_fee")? {
+        0 if amount > 0 && valuation::unsplit_debit(tx) => return Ok(PricingBasis::UnitRateOnly),
         0 if amount == 0 && fee > 0 => return Ok(PricingBasis::UnitRateOnly),
         0 => return Ok(PricingBasis::Observed),
-        // A folded fee that the source didn't disclose is stored as zero.
         1 if amount > 0 && fee == 0 => return Ok(PricingBasis::UnitRateOnly),
         1 if amount > 0 => (),
         _ => return Err(invalid()),
@@ -287,7 +287,7 @@ fn pricing_basis(tx: &Value, source: &Value) -> Result<PricingBasis> {
         .as_i64()
         .filter(|n| *n >= 0)
         .ok_or_else(invalid)?;
-    Ok(if principal == 0 {
+    Ok(if principal == 0 || valuation::unsplit_debit(tx) {
         PricingBasis::UnitRateOnly
     } else {
         PricingBasis::Principal(principal)

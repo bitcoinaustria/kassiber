@@ -10,6 +10,24 @@ fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Use the same evidence as a transaction confirmation. Only the resulting
+/// restriction belongs in a revision, never the source payload.
+pub(super) fn unsplit_debit(tx: &Value) -> bool {
+    let fields = dict(
+        [
+            "direction",
+            "fee",
+            "amount_includes_fee",
+            "raw_json",
+            "observation_fee_attribution",
+        ]
+        .map(|key| (key, value(tx, key))),
+    );
+    kassiber_custody::interpretation::confirmation_has_unsplit_debit(
+        &kassiber_custody::codec::to_json(&fields),
+    )
+}
+
 /// Use the stored columns, never the rounded, signed or pair-derived display
 /// figures. Unrelated edits such as notes and tags do not invalidate a price.
 pub(crate) fn revision(tx: &Value) -> Result<String> {
@@ -48,7 +66,7 @@ pub(crate) fn revision(tx: &Value) -> Result<String> {
             "Incomplete pricing snapshot.",
         ));
     }
-    let snapshot = dict(columns.map(|key| {
+    let mut snapshot = dict(columns.map(|key| {
         // Legacy amounts and fees can be SQLite blobs. Bind their raw
         // bytes separately from text or numbers without rewriting the row
         // or changing the existing encoding for ordinary observations.
@@ -58,6 +76,9 @@ pub(crate) fn revision(tx: &Value) -> Result<String> {
         };
         (key, stored)
     }));
+    if unsplit_debit(tx) {
+        kassiber_envelope::set(&mut snapshot, "unsplit_debit", Value::Bool(true));
+    }
     Ok(digest(json(&snapshot)?.as_bytes()))
 }
 

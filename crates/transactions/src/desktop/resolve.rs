@@ -28,7 +28,8 @@ pub(super) fn execute(
     // Resolve display and revision from one SQLite row, including when a
     // qualified txid selects a leg. Only a validated rate can prefill the editor.
     let extra = if revision {
-        ",t.workspace_id,t.profile_id,t.wallet_id,t.amount_includes_fee,t.fiat_rate_exact,t.fiat_value_exact,t.fiat_price_source,t.pricing_review_accepted_price"
+        ",t.workspace_id,t.profile_id,t.wallet_id,t.amount_includes_fee,t.fiat_rate_exact,t.fiat_value_exact,t.fiat_price_source,t.pricing_review_accepted_price,t.raw_json,
+         (SELECT fee_attribution FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_fee_attribution"
     } else {
         ""
     };
