@@ -850,6 +850,90 @@ fn kraken_key(server: &FakeService) -> serde_json::Value {
 }
 
 #[test]
+fn a_saved_exchange_survives_shutdown_and_an_oversized_final_line_drains_its_sync() {
+    use std::{
+        sync::{mpsc, Mutex},
+        time::Duration,
+    };
+    for shutdown in [true, false] {
+        let mut desk = exchange_desk();
+        desk.env.remove("KASSIBER_NO_EGRESS");
+        let (arrived, started) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let wait = Mutex::new(wait);
+        let trades = AtomicUsize::new(0);
+        let server = FakeService::start(move |request| match request.target.as_str() {
+            "/0/private/TradesHistory" => {
+                if trades.fetch_add(1, Ordering::SeqCst) == 1 {
+                    arrived.send(()).unwrap();
+                    wait.lock().unwrap().recv_timeout(Duration::from_secs(15)).unwrap();
+                }
+                Reply::json(200, r#"{"error":[],"result":{"trades":{},"count":0}}"#)
+            }
+            "/0/private/Ledgers" => Reply::json(200, r#"{"error":[],"result":{"ledger":{"r1":{"type":"earn","subtype":"reward","asset":"XBT","amount":"0.001","time":1700000000,"fee":"0"}},"count":null}}"#),
+            _ => Reply::json(404, "{}"),
+        }).unwrap();
+        let mut args = kraken_key(&server);
+        let mut daemon = support::Daemon::spawn(&desk, &[]);
+        let preview = daemon.step(
+            "preview",
+            "ui.connections.exchange.preview",
+            Some(&args.to_string()),
+        );
+        args["preview_token"] = json!(get(data(&preview), "preview_token").and_then(text).unwrap());
+        args["asset_scope"] = json!("crypto");
+        daemon.request(
+            "ui.connections.exchange.create",
+            "create",
+            Some(&args.to_string()),
+        );
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        if shutdown {
+            daemon.request("daemon.shutdown", "stop", None);
+        } else {
+            daemon.end_with_unterminated_line(&"x".repeat(1_000_001));
+            let refusal = kassiber_pytext::loads(&daemon.read()).unwrap();
+            assert_eq!(
+                path(&refusal, &["error", "code"]).and_then(text),
+                Some("request_too_large")
+            );
+            release.send(()).unwrap();
+        }
+        let response = kassiber_pytext::loads(&daemon.terminal("create")).unwrap();
+        if shutdown {
+            release.send(()).unwrap();
+        }
+        daemon.exit_cleanly();
+        let saved = data(&response);
+        let wallet = path(saved, &["wallet", "id"]).and_then(text).unwrap();
+        let rows = || {
+            desk.connection()
+                .query_row(
+                    "SELECT count(*) FROM transactions WHERE wallet_id=?",
+                    [wallet],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        if shutdown {
+            assert_eq!(
+                path(saved, &["sync_error", "code"]).and_then(text),
+                Some("cancelled")
+            );
+            assert_eq!(rows(), 0);
+            let retry = desk.ask(
+                "ui.connections.exchange.sync",
+                &json!({"wallet":wallet}).to_string(),
+            );
+            assert_eq!(get(data(&retry), "imported"), Some(&Value::from(1)));
+        } else {
+            assert_eq!(path(saved, &["sync", "imported"]), Some(&Value::from(1)));
+        }
+        assert_eq!(rows(), 1);
+    }
+}
+
+#[test]
 fn kraken_first_sync_can_resume_from_the_saved_wallet_after_a_throttle() {
     let mut desk = exchange_desk();
     desk.env.remove("KASSIBER_NO_EGRESS");

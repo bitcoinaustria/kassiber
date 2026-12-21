@@ -194,7 +194,10 @@ impl Example {
     }
 
     fn lines(&self, out: &mut Vec<String>) {
-        let date = crate::format::tx_date(&self.date, true);
+        let date = crate::format::Day::parse(&self.date)
+            .filter(|_| !crate::format::is_unknown_time(&self.date))
+            .map(crate::format::Day::numeric_ui)
+            .unwrap_or_else(|| crate::format::tx_date(&self.date, true));
         let value = |s: &str| format!("{} {}", crate::format::decimal_input(s), self.asset);
         let mut changed = false;
         for (key, [stored, incoming]) in [
@@ -420,6 +423,7 @@ mod tests {
         crate::i18n::set_lang(crate::i18n::Lang::De);
         let german = question.lines(false).join("\n");
         crate::i18n::set_lang(previous);
+        assert!(german.contains("02.01.2025"));
         assert!(german.contains("0,12345678901") && german.contains("0,0002"));
     }
 

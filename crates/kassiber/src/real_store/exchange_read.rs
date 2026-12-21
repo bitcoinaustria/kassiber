@@ -13,8 +13,15 @@ use std::{
 };
 
 type ResultRow = Result<Value, AppError>;
-type Finish = Box<dyn FnOnce(&mut RealBook, Result<(), AppError>) -> ResultRow + Send>;
+type Finish = Box<dyn FnOnce(&mut RealBook, ReadEnd) -> ResultRow + Send>;
 type Fetch = Box<dyn FnOnce() + Send>;
+
+pub(super) enum ReadEnd {
+    Ready,
+    Failed(AppError),
+    /// Retiring the book must skip publication, including sync receipts.
+    Retired,
+}
 
 /// At most one grant is live, also when Coinos discovery moves from
 /// checking the key to reading the payments. Cancellation wins a race
@@ -168,12 +175,19 @@ impl Step {
             fetch: Box::new(move || {
                 let _ = send.send(fetch(&worker));
             }),
-            finish: Box::new(move |book, valid| {
-                let result = valid.and_then(|()| {
-                    receive.try_recv().unwrap_or_else(|_| {
+            finish: Box::new(move |book, end| {
+                let result = match end {
+                    ReadEnd::Ready => receive.try_recv().unwrap_or_else(|_| {
                         Err(AppError::new("internal_error", "The exchange read failed"))
-                    })
-                });
+                    }),
+                    ReadEnd::Failed(error) => Err(error),
+                    ReadEnd::Retired => {
+                        return Err(AppError::new(
+                            "cancelled",
+                            "The exchange read was cancelled",
+                        ));
+                    }
+                };
                 finish(book, result)
             }),
         }
@@ -200,11 +214,12 @@ impl Step {
                     grant,
                     source,
                     fetch,
-                    finish: Box::new(move |book, valid| {
+                    finish: Box::new(move |book, end| {
                         // data_version alone misses edits on this connection.
-                        let unchanged =
-                            before.is_some() && book.revision().ok().flatten() == before;
-                        let result = finish(book, valid);
+                        let unchanged = matches!(end, ReadEnd::Ready)
+                            && before.is_some()
+                            && book.revision().ok().flatten() == before;
+                        let result = finish(book, end);
                         done(book, result, unchanged)
                     }),
                 })
@@ -223,7 +238,7 @@ impl Step {
                 ..
             } => {
                 fetch();
-                let result = finish(book, Ok(()));
+                let result = finish(book, ReadEnd::Ready);
                 grant.close();
                 result
             }
@@ -258,7 +273,7 @@ impl Step {
             Ok(active) => active,
             Err(error) => {
                 grant.close();
-                return finish(book, Err(error)).map(ConnectionReply::Ready);
+                return finish(book, ReadEnd::Failed(error)).map(ConnectionReply::Ready);
             }
         };
         let id = task.thread().id();
@@ -348,20 +363,15 @@ impl RealBook {
             return None;
         }
         let _ = read.task.join();
-        let answer = if mode == FinishRead::Cancel {
-            Err(AppError::new(
-                "cancelled",
-                "The exchange read was cancelled",
-            ))
-        } else {
-            let valid = match read.interrupted {
-                Some(reason) => Err(reason),
-                None if read.source.current(self).unwrap_or(false) => Ok(()),
-                None => Err(exchange_api::source_changed()),
-            };
-            (read.finish)(self, valid)
+        // Even when retiring the book, after_save must return the already
+        // committed wallets and any outstanding Coinos refresh targets.
+        let end = match read.interrupted {
+            _ if mode == FinishRead::Cancel => ReadEnd::Retired,
+            Some(reason) => ReadEnd::Failed(reason),
+            None if read.source.current(self).unwrap_or(false) => ReadEnd::Ready,
+            None => ReadEnd::Failed(exchange_api::source_changed()),
         };
-        Some(answer)
+        Some((read.finish)(self, end))
     }
 }
 

@@ -1,8 +1,7 @@
 //! The desktop's one Coinos setup through the real daemon
 //! (docs/reference/coinos.md#desktop-setup): recognition, the local plan, the
 //! main token refused before any request, and the wallets `create` makes.
-//! The book runs under `KASSIBER_NO_EGRESS`, so a request that did leave
-//! would answer `network_egress_disabled`.
+//! Only the cancellation test enables a synthetic loopback provider.
 
 #![cfg(feature = "test-harness")]
 
@@ -270,6 +269,60 @@ const VPUB: &str = "vpub5Y6cjg78GGuNLsaPhmYsiw4gYX3HoQiRBiSwDaBXKUafCt9bNwWQiitD
 
 fn treasury(desk: &Desk) {
     desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
+}
+
+#[test]
+fn locking_during_account_sync_preserves_the_saved_bundle_and_refresh_targets() {
+    use kassiber_net::test_support::{FakeService, Reply};
+    use std::{sync::mpsc, time::Duration};
+    let mut desk = Desk::new("desktop_coinos_unrecorded");
+    treasury(&desk);
+    let file = export(&desk);
+    let preview = checked(&desk, &file);
+    let (arrived, started) = mpsc::channel();
+    let server = FakeService::start(move |_| {
+        let _ = arrived.send(());
+        Reply::json(200, "[]").chunked(1).held()
+    })
+    .unwrap();
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    let args = serde_json::json!({
+        "token":jwt(r#"{"id":"0wner-ro"}"#), "url":server.origin(),
+        "file":file, "preview_token":preview, "savings_key":ZPUB, "sync":true
+    });
+    daemon.request(
+        "ui.connections.coinos.create",
+        "create",
+        Some(&args.to_string()),
+    );
+    started.recv_timeout(Duration::from_secs(10)).unwrap();
+    daemon.request("daemon.lock", "lock", None);
+    let response = kassiber_pytext::loads(&daemon.terminal("create")).unwrap();
+    let saved = data(&response);
+    assert_eq!(
+        path(saved, &["sync_error", "code"]).and_then(text),
+        Some("cancelled")
+    );
+    let made = list(saved, "wallets");
+    assert_eq!(made.len(), 3);
+    let refresh = list(saved, "refresh");
+    assert_eq!(refresh.len(), 2);
+    for wallet in &made {
+        let label = get(wallet, "label").unwrap();
+        assert_eq!(
+            refresh.contains(label),
+            get(wallet, "role").and_then(text) != Some("coinos")
+        );
+        assert!(wallets(&desk)
+            .iter()
+            .any(|(name, _, _)| Some(name.as_str()) == text(label)));
+    }
+    let lock = kassiber_pytext::loads(&daemon.terminal("lock")).unwrap();
+    assert_eq!(get(data(&lock), "locked"), Some(&Value::Bool(true)));
+    daemon.step("stop", "daemon.shutdown", None);
+    daemon.exit_cleanly();
+    assert_eq!(server.requests().len(), 1);
 }
 
 fn backends(desk: &Desk) -> i64 {

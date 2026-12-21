@@ -763,7 +763,7 @@ impl Daemon {
                 // Python's loop never sees an end of input it drained here
                 // and polls forever; stop instead.
                 if chunk == Chunk::Eof {
-                    return 0;
+                    return i32::from(self.finish_connections(FinishRead::Drain).is_err());
                 }
                 continue;
             }

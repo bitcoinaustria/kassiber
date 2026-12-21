@@ -1,5 +1,26 @@
 [
   {
+    "id": "IM-preserve-save",
+    "file": "crates/kassiber/src/real_store/exchange_read.rs",
+    "find": "_ if mode == FinishRead::Cancel => ReadEnd::Retired,",
+    "replace": "_ if mode == FinishRead::Cancel => return Some(Err(AppError::new(\"cancelled\", \"cancelled\"))),",
+    "expect_failing": [
+      "kassiber/desktop_sources:a_saved_exchange_survives_shutdown_and_an_oversized_final_line_drains_its_sync",
+      "kassiber/desktop_coinos:locking_during_account_sync_preserves_the_saved_bundle_and_refresh_targets"
+    ],
+    "rule": "Stopping the first sync still acknowledges committed wallets and outstanding refresh targets."
+  },
+  {
+    "id": "IM-drain-final-line",
+    "file": "crates/daemon/src/lib.rs",
+    "find": "if chunk == Chunk::Eof {\n                    return i32::from(self.finish_connections(FinishRead::Drain).is_err());",
+    "replace": "if chunk == Chunk::Eof {\n                    return 0;",
+    "expect_failing": [
+      "kassiber/desktop_sources:a_saved_exchange_survives_shutdown_and_an_oversized_final_line_drains_its_sync"
+    ],
+    "rule": "An oversized unterminated request cannot discard an earlier accepted exchange read."
+  },
+  {
     "id": "IM-confirm-differences",
     "file": "crates/wallets/src/file_import/changed.rs",
     "find": "    if expected != Some(token) {",

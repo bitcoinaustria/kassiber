@@ -1,5 +1,15 @@
 [
   {
+    "id": "freshness-lifecycle-setup-cancel",
+    "file": "crates/daemon/src/freshness.rs",
+    "find": "| crate::connections::CANCEL",
+    "replace": "| \"test.absent.setup.cancel\"",
+    "expect_failing": [
+      "test_live_freshness_controls_remain_available_during_fetch"
+    ],
+    "rule": "Dismissing a setup read stays available during an unrelated refresh."
+  },
+  {
     "id": "freshness-lifecycle-early-cancel",
     "file": "crates/daemon/src/freshness.rs",
     "find": ".remove(id)\n                .is_some_and(|v| v > Instant::now())",

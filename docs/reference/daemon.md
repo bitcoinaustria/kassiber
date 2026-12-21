@@ -813,6 +813,8 @@ address when present. The daemon does not persist anything; callers use the
 preview to confirm a descriptor produces the expected wallet before
 committing.
 
+<a id="review-operations"></a>
+
 `ui.wallets.import_file` accepts `wallet`, `source_file`, and `source_format`
 for wallet-scoped CSV/JSON imports, and `changed_rows` (`skip` or `import`),
 the answer to an `import_changed_rows` refusal
@@ -1066,7 +1068,10 @@ wallet. Exceeding either limit returns the retryable
 `project_operation_in_progress`. Local status stays available during
 provider requests and backoff. Each read has a single terminal response.
 A finite JSONL input ending at EOF drains accepted requests. Explicit
-shutdown, lock and book replacement cancel outstanding reads.
+shutdown, lock and book replacement cancel outstanding reads. If setup has
+already committed, the create response still identifies the saved wallets
+and any Coinos `refresh` targets. The cancelled first sync returns
+`sync_error.code` of `cancelled` and writes neither history nor a sync receipt.
 
 Live JSONL clients can include `report_progress: true` alongside a nonempty
 string `request_id` at the top level. This applies to exchange test, preview,
@@ -1084,7 +1089,7 @@ preview or a Coinos test or discovery. A unique match returns
 `cancelled: true` and the original read ends with `cancelled`. A missing,
 ambiguous or ineligible target returns `cancelled: false`. There is no
 standing cancellation for a future request. The desktop uses this on
-dismissal and input changes. The assistant and MCP have no access to
+dismissal and input changes, even during an active freshness run. The assistant and MCP have no access to
 these requests.
 
 `ui.connections.coinos.key_guide`, `.test`, `.discover` and `.create` are the

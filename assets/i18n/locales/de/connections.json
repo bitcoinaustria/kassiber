@@ -1881,7 +1881,7 @@
       "blocked": "{{provider}} hat diese IP-Adresse vorübergehend gesperrt. Warte mit einem neuen Versuch, bis die Sperre abgelaufen ist.",
       "unavailable": "{{provider}} ist vorübergehend nicht verfügbar. Versuche es später erneut.",
       "credentialEcho": "Die Antwort von {{provider}} enthielt API-Zugangsdaten. Es wurde nichts importiert. Widerrufe den Key und ersetze ihn.",
-      "sourceChanged": "Die Verbindung zu {{provider}} hat sich während des Abrufs geändert. Es wurde nichts importiert. Prüfe das Wallet und den API-Key und starte die Synchronisierung erneut.",
+      "sourceChanged": "Die Verbindung zu {{provider}} hat sich während des Abrufs geändert. Es wurde nichts importiert. Prüfe die Wallet und den API-Key und starte den Sync erneut.",
       "readBusy": "Ein API-Abruf läuft bereits. Warte, bis er abgeschlossen ist.",
       "checkAgain": "Beim letzten Abruf gab es abweichende Beträge. Starte den Sync erneut, um die aktuellen Unterschiede zu prüfen.",
       "clock": "{{provider}} hat die Zeit oder Reihenfolge der Anfrage abgelehnt. Prüfe die Systemzeit und verwende für Kassiber einen eigenen Key.",
