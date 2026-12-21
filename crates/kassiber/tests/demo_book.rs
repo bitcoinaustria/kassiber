@@ -81,7 +81,39 @@ fn desktop_handoff_keeps_both_copies_until_the_pipe_closes() {
     .next()
     .unwrap()
     .unwrap();
+    assert!(
+        response["data"]["index"].is_null(),
+        "desktop handoff defers the upfront local analysis index build"
+    );
     let pending = PathBuf::from(response["data"]["state_root"].as_str().unwrap());
+    let pending_data = PathBuf::from(response["data"]["data_root"].as_str().unwrap());
+    let pending_count = || {
+        let conn = kassiber_store::rusqlite::Connection::open(
+            kassiber_paths::resolve_database_path(&pending_data),
+        )
+        .unwrap();
+        conn.query_row("SELECT count(*) FROM chain_index_nodes", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(pending_count(), 0);
+    let mut pending_desk = Desk::with_seed("demo_book_handoff", None);
+    pending_desk.env = desk.env.clone();
+    pending_desk.root = pending_data.clone();
+    let overview = pending_desk.ask("ui.overview.snapshot", "{}");
+    assert_eq!(kind_of(&overview), "ui.overview.snapshot", "{overview:?}");
+    assert_eq!(
+        pending_count(),
+        0,
+        "overview does not build the chain index"
+    );
+    let query = pending_desk.ask("ui.chain_analysis.query", r#"{"mode": "overview"}"#);
+    assert_eq!(kind_of(&query), "ui.chain_analysis.query", "{query:?}");
+    assert!(
+        pending_count() > 0,
+        "first chain analysis read builds the index on demand"
+    );
     let other = desk.raw_command(&args).output().unwrap();
     let error: serde_json::Value = serde_json::from_slice(&other.stdout).unwrap();
     assert_eq!(error["error"]["code"], "demo_in_use");

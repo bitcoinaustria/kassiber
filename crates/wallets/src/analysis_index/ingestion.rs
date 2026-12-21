@@ -75,10 +75,18 @@ impl<'a> ObservationBuilder<'a> {
         self.output_facts.insert(id.to_owned(), value);
     }
     pub fn read(conn: &'a Connection, profile: &str) -> Result<Self, AppError> {
-        Ok(Self {
+        let occurrences = OccurrenceResolver::read(conn, profile)?;
+        Ok(Self::with_occurrences(conn, profile, occurrences))
+    }
+    pub(super) fn with_occurrences(
+        conn: &'a Connection,
+        profile: &str,
+        occurrences: OccurrenceResolver<'a>,
+    ) -> Self {
+        Self {
             conn,
             profile: profile.to_owned(),
-            occurrences: OccurrenceResolver::read(conn, profile)?,
+            occurrences,
             nodes: BTreeMap::new(),
             edges: BTreeMap::new(),
             edge_order: Vec::new(),
@@ -95,7 +103,7 @@ impl<'a> ObservationBuilder<'a> {
             records: BTreeMap::new(),
             seeds: BTreeSet::new(),
             labels: Vec::new(),
-        })
+        }
     }
     fn invalid(&mut self, cached: bool) {
         let name = if cached {
@@ -963,7 +971,18 @@ impl<'a> ObservationBuilder<'a> {
         Ok(())
     }
 
-    pub fn finish(mut self) -> Result<AnalysisIndex, AppError> {
+    pub fn finish(self) -> Result<AnalysisIndex, AppError> {
+        self.finish_inner(true)
+    }
+
+    /// Durable synchronization computes its own snapshot digest from
+    /// `(instance_id, profile, version, revision)` and discards the in-memory
+    /// snapshot's digest.
+    pub(super) fn finish_for_durable(self) -> Result<AnalysisIndex, AppError> {
+        self.finish_inner(false)
+    }
+
+    fn finish_inner(mut self, compute_digest: bool) -> Result<AnalysisIndex, AppError> {
         for id in self.occurrences.ambiguous().clone() {
             if !self.nodes.contains_key(&id) {
                 continue;
@@ -1083,7 +1102,9 @@ impl<'a> ObservationBuilder<'a> {
         }
         let mut confirmations = ConfirmationOverlay::read(self.conn, &self.profile)?;
         for node in self.nodes.values_mut() {
-            *node = json(&confirmations.apply(&py(node))?)?;
+            if node["id"].as_str().is_some_and(|id| id.contains(":occ:")) {
+                *node = json(&confirmations.apply(&py(node))?)?;
+            }
             node["wallet_ids"].as_array_mut().unwrap().sort_by_key(text);
             node["evidence"]
                 .as_array_mut()
@@ -1103,15 +1124,19 @@ impl<'a> ObservationBuilder<'a> {
                 })
                 .collect::<Vec<_>>());
         }
-        let snapshot_id = digest(&json!([
-            self.profile,
-            self.nodes.iter().collect::<Vec<_>>(),
-            self.edges.iter().collect::<Vec<_>>(),
-            self.coverage,
-            self.tx_facts.iter().collect::<Vec<_>>(),
-            self.output_facts.iter().collect::<Vec<_>>(),
-            labels
-        ]))?;
+        let snapshot_id = if compute_digest {
+            digest(&json!([
+                self.profile,
+                self.nodes.iter().collect::<Vec<_>>(),
+                self.edges.iter().collect::<Vec<_>>(),
+                self.coverage,
+                self.tx_facts.iter().collect::<Vec<_>>(),
+                self.output_facts.iter().collect::<Vec<_>>(),
+                labels
+            ]))?
+        } else {
+            String::new()
+        };
         let mut snapshot = py(
             &json!({"snapshot_id":snapshot_id,"nodes":self.nodes,"edges":self.edges,"outgoing":outgoing,"incoming":incoming,"subjects":self.subjects,"transaction_facts":self.tx_facts,"output_facts":self.output_facts,"findings":self.findings,"coverage":self.coverage,"labels":labels,"profile_seeds":self.seeds}),
         );
