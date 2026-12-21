@@ -780,6 +780,60 @@ fn results_are_redacted_before_they_leave_the_executor() {
 }
 
 #[test]
+fn economics_is_a_scoped_local_read_with_bounded_events() {
+    for query in [
+        "Wie hoch war mein Aufpreis zum Marktpreis?",
+        "What premium did I pay?",
+    ] {
+        let messages = [dict([("role", s("user")), ("content", s(query))])];
+        let offered = build_responses_tools(Some(&messages), None, Some("core")).unwrap();
+        assert!(offered.iter().any(|tool| tool.name == "ui.transfers.list"));
+    }
+    let mut fake = book();
+    let mut state = empty();
+    let name = "ui_transfers_list";
+    let args = dict([
+        ("economics", Value::Bool(true)),
+        ("limit", 25.into()),
+        ("offset", 50.into()),
+        ("annual_index", 0.into()),
+    ]);
+    fake.payload = Some(dict([
+        (
+            "events",
+            Value::List(vec![dict([("effective_rate", s("49567.12345678"))])]),
+        ),
+        ("input_version", 17.into()),
+    ]));
+    fake.maintained = Some(dict([("processed", Value::Bool(true))]));
+    let result = run(&mut fake, &mut state, name, args.clone(), false);
+    assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
+    assert_eq!(fake.reads, ["ui.transfers.list:ai_tool"]);
+    assert_eq!(fake.read_args.as_slice(), std::slice::from_ref(&args));
+    assert!(fake.writes.is_empty());
+    assert!(get(&result, "auto_journal_process").is_none());
+    assert!(model_output(&result).contains("49567.12345678"));
+    for (field, value) in [
+        ("economics", s("true")),
+        ("timeline_paths", Value::Bool(true)),
+        ("group_routes", Value::Bool(true)),
+        ("limit", 251.into()),
+        ("limit", 0.into()),
+        ("offset", Value::Int((-1).into())),
+        ("annual_index", Value::Int((-1).into())),
+        ("profile", s("other")),
+        ("priced", Value::Bool(true)),
+        ("include_unlinked", Value::Bool(true)),
+    ] {
+        let mut invalid = args.clone();
+        kassiber_envelope::set(&mut invalid, field, value);
+        let result = run(&mut fake, &mut state, name, invalid, false);
+        assert_eq!(get(&result, "ok"), Some(&Value::Bool(false)), "{result:?}");
+    }
+    assert_eq!(fake.visits, 1);
+}
+
+#[test]
 fn cash_flow_visuals_read_the_dashboard_between_exact_bounds() {
     // The Transactions dashboard refuses a bounded period without both
     // `since` and `until`; `all` reads unbounded.

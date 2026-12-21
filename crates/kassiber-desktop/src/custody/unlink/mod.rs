@@ -832,7 +832,7 @@ pub const SCENES: &[crate::app::Scene] = &[
 /// Opens the first linked move of a kind (`pair`, `fixed`, any) on the Transfers page.
 fn open_first(a: &mut App, kind: Option<&str>, intent: Intent, narrow: bool) {
     let _ = narrow;
-    a.navigate("/transfers");
+    a.navigate(crate::custody::route::TOOLS);
     super::prime(a);
     let mv = a.custody.page.moves.iter().find(|m| match kind {
         Some("pair") => m.pair_id.is_some(),

@@ -2882,6 +2882,9 @@ Remaining:
 
 ## Desktop and handoffs
 
+- [x] Browse the filtered transaction timeline and inspect exchange rates,
+  matched movements and possible routes in [Matches](docs/reference/desktop.md#matches-and-transfers).
+
 - [ ] Dropdown and menu text fit follow-ups (review of `t3/dropdown-text-fit`):
   the trailing spacer in `kit_menu` and similar rows adds one extra row gap
   (Rune has no `ml-auto`); submenus (`kit_menu` sub path, `Popup::mount_sub`)
