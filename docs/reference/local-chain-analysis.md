@@ -45,8 +45,9 @@ validation focuses them. The executed-context strip shows effective visibility,
 domain and coverage, independently of edited controls. One result selector opens
 findings, paths, patterns, clusters, attribution, coverage or advanced tools;
 canonical deep links retain their exact subview. The inspector appears only
-for a selection. **Tools** opens PSBT inspection, attribution datasets, saved
-investigations, explicit evidence acquisition and exports.
+for a selection. The **Tools** menu (•••) opens PSBT inspection, attribution
+datasets, saved investigations, explicit evidence acquisition and exports.
+For a completed query it also offers **Watch** and, when enabled, the assistant.
 
 A PSBT inspection runs on the book's network. A bound book decides it; an
 unbound book uses the one environment its connections already show, and
@@ -130,9 +131,55 @@ inspector to move within the current result. Choose **Run** to start a new
 query, or **Sources** or **Destinations** in the inspector to trace from the
 selected node.
 
-The overview fits the graph. For large results the graph focuses on the selected
+**Path** opens from a Privacy Mirror example when the book, public query,
+snapshot and observed spend links still match. Select a step to inspect its
+output or the final transaction. Each row beneath the diagram names the
+two transactions linked by an arrow and identifies the spent output. Select
+a row to inspect that output. Choose **Select range** and pick two steps
+in the diagram to highlight the intervening spends or their meeting point.
+The arrows retain the spend direction even if you reverse the selection.
+Only the selected connections remain in the list. **Full path** or selecting
+a step outside the range clears it. **More connections** shows up to six
+other inputs at each intermediate step and at the endpoint, and up to three
+other outputs per preceding step. The list identifies omissions when data
+or display limits prevent showing every connection.
+Switch to Flow or Graph to follow the selected item within the same result.
+Flow uses that item as its new starting point. With privacy enabled, the
+inspector, path rows, Flow, Graph and Table use the same local node numbers.
+These numbers only apply to the current result. The inspector hides amounts,
+addresses and identifiers and removes the copy action.
+Expand **Results** for the full query or select the coverage status to open
+its details. **Tools → Edit query** reveals the search bar and filters.
+
+**Flow** opens on an exact starting point or a linked finding. A large
+unfiltered overview starts with a labelled example. The middle card opens
+details. Select a neighbouring card to follow it or its icon to inspect the
+edge. Each side shows up to three links at a time. Back restores both pages and
+Start returns to the original node. These actions only use the current result.
+An empty side can reflect a query limit. On narrow screens the three columns
+stack. Findings and patterns each show eight results per page.
+
+For a `script:` trace the local result includes `script_match_ids`. These are
+exact output matches within the returned observer view. Missing, stale and
+conflicting observations are excluded. The number of matches can differ from
+an earlier bounded report.
+Assistant handoffs and restricted providers omit this navigation field.
+Full-access Chain Analysis queries retain the unprojected result under
+the existing [agent access settings](ai.md#agent-access).
+
+**Table** lists all nodes in the current result. It opens at the node you
+were inspecting in Path, Flow or Graph. The desktop builds rows near the
+visible area as you scroll. Long identifiers shorten in the middle to
+keep the output index visible. Hover over a shortened identifier or select
+it to read the full reference. In a narrow panel the node type and network
+sit below the identifier. With privacy enabled, the table uses local numbers
+and hides the amount column.
+
+**Graph** shows the full map. For large results the map focuses on the selected
 node or unique starting point and includes its direct neighbors when they fit
-at a readable scale. Drag or scroll with two fingers to pan. Pinch or use
+at a readable scale. In a focused close-up, the map hides unrelated lines whose
+endpoints are both off screen. Zoom out to see the surrounding connections.
+Drag or scroll with two fingers to pan. Pinch or use
 the mouse wheel to zoom around the pointer. The minimap moves the viewport at
 the current zoom. With the graph focused, press **0** to fit everything or
 **F** to center the selection or starting point at a readable scale. Details

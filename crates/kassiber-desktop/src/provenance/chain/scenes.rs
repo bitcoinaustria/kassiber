@@ -71,16 +71,12 @@ pub fn acquire(a: &mut App) {
 
 pub fn watch(a: &mut App) {
     open(a, "/chain-analysis");
-    let Some(key) = a
-        .provenance
-        .chain
-        .result
-        .as_ref()
-        .map(|r| format!("result:{}", r.query.key()))
-    else {
+    let state = &mut a.provenance.chain;
+    if state.result.is_none() {
         return;
-    };
-    a.provenance.chain.watch.entry(key).or_default().open = true;
+    }
+    let key = format!("result:{}", state.result_version);
+    state.watch.entry(key).or_default().open = true;
     super::load_binding(a);
     super::settle(a);
 }

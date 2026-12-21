@@ -590,8 +590,7 @@ fn remove_copy(root: &Path) {
 
 // ---- Views -------------------------------------------------------------------------------
 
-/// The **Demo** tag beside the book name in the title bar while the demo is open (part of the
-/// book crumb, so a press opens the switcher with Leave and Reset). A spinner while switching.
+/// The title bar badge opens the sidebar switcher with Leave and Reset.
 pub fn tag(app: &App, tk: &Tk) -> Option<El> {
     app.demo.active.as_ref()?;
     let amber = amber(tk);
@@ -609,7 +608,12 @@ pub fn tag(app: &App, tk: &Tk) -> Option<El> {
             .center_y()
             .radius(tk.r(0.375))
             .fill(amber.alpha(0.12))
-            .a11y_hidden()
+            .role("button")
+            .label(t("chrome:demo.region"))
+            .help(t("chrome:demo.body"))
+            .no_window_drag()
+            .expanded(app.shell.popup == Some(crate::shell::Popup::Books))
+            .on_press(crate::shell::books::toggle)
             .child(glyph)
             .child(
                 text(t("chrome:demo.badge"))

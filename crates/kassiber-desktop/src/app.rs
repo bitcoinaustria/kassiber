@@ -69,6 +69,7 @@ pub struct Prefs {
     pub privacy: Privacy,
     pub hide_on_unlock: bool,
     pub nav_collapsed: bool,
+    pub wallet_key_exposure: bool,
     pub developer_tools: bool,
     pub ai_features: bool,
     pub alpha_visible: bool,
@@ -91,6 +92,7 @@ impl Default for Prefs {
             privacy: Privacy::Normal,
             hide_on_unlock: false,
             nav_collapsed: false,
+            wallet_key_exposure: false,
             developer_tools: false,
             ai_features: true,
             alpha_visible: true,
@@ -1429,12 +1431,14 @@ impl App {
                 "app.revision"
                     | "shell.resolve"
                     | "wallets.detail.history"
+                    | "wallets.detail.addresses.exposure"
                     | "wallets.detail.txs"
                     | "wallets.detail.txs_more"
             )
             && !tag.starts_with("review.payments.")
             && !kinds::is_private_read(&kind)
             && kind != "ui.reports.preview_layout"
+            && kind != "ui.reports.private_origins"
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"
             && kind != "ui.wallets.addresses"
@@ -2129,6 +2133,7 @@ impl App {
             .is_some()
         {
             self.busy.syncing = true;
+            self.provenance.mirror.discard_origins();
             crate::shell::maint::start_refresh(self, force_full);
             self.shell.run.exchanges = exchanges;
         }
@@ -2795,6 +2800,13 @@ pub(crate) mod tests {
         );
         assert!(
             scope_args("ui.transactions.list", json!({}), &scope)
+                .get("expected_scope")
+                .is_none()
+        );
+        // Only the inspection ticket can bind a Private Origins comparison.
+        // A missing binding must reach the daemon as a missing binding.
+        assert!(
+            scope_args("ui.reports.private_origins", json!({}), &scope)
                 .get("expected_scope")
                 .is_none()
         );
