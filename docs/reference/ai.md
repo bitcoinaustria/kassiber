@@ -2521,8 +2521,10 @@ program-derived facts.
 ### Wallet coins
 
 The read-only `ui_wallets_utxos` tool accepts an optional zero-based
-`inventory_page`. The same redaction applies to every page. Check the
-wallet, freshness and totals before combining pages.
+`inventory_page`. An explicit page must be confirmed by the same number
+in the result or the tool fails. The same redaction applies to every page.
+Each page is a separate snapshot. Check wallet, freshness, totals and
+outpoints before combining pages.
 
 ### Bitcoin account groups
 

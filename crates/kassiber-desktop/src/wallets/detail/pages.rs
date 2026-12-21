@@ -208,6 +208,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
             let mut ids = std::collections::HashSet::new();
             if r.kind != "ui.wallets.utxos"
                 || !forward
+                || r.data["inventory_page"].as_u64() != Some(d.pages.inventory as u64 + 1)
                 || r.data["wallet"]["id"] != d.wallet
                 || r.data["wallet"] != inv["wallet"]
                 || r.data["freshness"] != inv["freshness"]
@@ -418,6 +419,17 @@ mod tests {
         a.wallets.detail.utxos = Read::Ready(initial.clone());
         let mut next = initial.clone();
         next["utxos"] = json!([{"outpoint":"c"}]);
+        // Even a disjoint sample can be page zero after a refresh on a
+        // daemon that ignored the requested page.
+        deliver(&mut a, true, next.clone());
+        assert!(a.wallets.detail.pages.extra.is_empty());
+        for page in [json!(0), json!(2), json!("1")] {
+            next["inventory_page"] = page;
+            deliver(&mut a, true, next.clone());
+            assert!(a.wallets.detail.pages.extra.is_empty());
+            assert!(a.wallets.detail.pages.failed == Some(Tab::Coins));
+        }
+        next["inventory_page"] = json!(1);
         for field in ["freshness", "summary", "wallet", "totals", "utxos"] {
             let mut bad = next.clone();
             bad[field] = json!([{"outpoint":"a"}]);

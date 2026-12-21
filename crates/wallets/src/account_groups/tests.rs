@@ -318,6 +318,69 @@ fn source_bound_exact_inventory_rejects_misleading_totals() {
 }
 
 #[test]
+fn inventory_pins_the_book_before_a_competing_refresh_and_borrows_caller_transactions() {
+    let b = Book::seed();
+    let dir = std::env::temp_dir().join(format!(
+        "kassiber-inventory-{:x}",
+        getrandom::u64().unwrap()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("book.sqlite3");
+    b.conn
+        .execute("VACUUM INTO ?1", [path.to_str().unwrap()])
+        .unwrap();
+    let reader = Connection::open(&path).unwrap();
+    reader.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+    let writer = Connection::open(&path).unwrap();
+    let args = projection(&json!({"wallet":"w"}));
+    let backend = |name: &str| b.config.configured(name).cloned();
+    let read = || {
+        let response = crate::utxos::snapshot(&reader, Some(&args), None, &backend).unwrap();
+        kassiber_custody::codec::to_json(&response)
+    };
+    let before = read();
+    assert_eq!(before["summary"]["count"], 2);
+    assert!(before.get("inventory_page").is_none());
+    // The configuration lookup runs after selecting the wallet and before
+    // reading its rows. Commit a real second connection at exactly that point.
+    let during = crate::utxos::snapshot(&reader, Some(&args), None, &|name| {
+        writer
+            .execute_batch(
+                "BEGIN IMMEDIATE;
+            UPDATE wallets SET label='Refreshed' WHERE id='w';
+            UPDATE wallet_utxos SET spent_at='2027' WHERE id='u';
+            UPDATE wallet_utxos SET last_seen_at='2027' WHERE id='u2';
+            UPDATE wallet_utxo_refreshes SET last_seen_at='2027',active_count=1 WHERE wallet_id='w';
+            COMMIT",
+            )
+            .unwrap();
+        backend(name)
+    })
+    .unwrap();
+    assert_eq!(kassiber_custody::codec::to_json(&during), before);
+    assert!(reader.is_autocommit());
+    let after = read();
+    assert_eq!(after["wallet"]["label"], "Refreshed");
+    assert_eq!(after["utxos"].as_array().unwrap().len(), 1);
+    assert_eq!(after["summary"]["count"], 1);
+    assert_ne!(after["totals"], before["totals"]);
+    assert_eq!(after["freshness"]["last_seen_at"], "2027");
+
+    reader
+        .execute_batch("BEGIN IMMEDIATE; UPDATE wallets SET label='Pending' WHERE id='w'")
+        .unwrap();
+    assert_eq!(read()["wallet"]["label"], "Pending");
+    assert!(crate::utxos::snapshot(&reader, None, None, &backend).is_err());
+    assert!(!reader.is_autocommit());
+    assert_eq!(read()["wallet"]["label"], "Pending");
+    reader.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(read(), after);
+    drop(writer);
+    drop(reader);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn ten_thousand_coins_use_exact_totals_and_an_empty_inventory_requires_a_refresh() {
     let b = Book::seed();
     b.group();
@@ -336,6 +399,8 @@ fn ten_thousand_coins_use_exact_totals_and_an_empty_inventory_requires_a_refresh
     };
     let first = page(0).unwrap();
     let last = page(19).unwrap();
+    assert_eq!(first["inventory_page"], 0);
+    assert_eq!(last["inventory_page"], 19);
     assert_eq!(first["summary"]["count"], 10000);
     assert_eq!(first["totals"], last["totals"]);
     assert_eq!(first["utxos"][0]["id"], "i1");

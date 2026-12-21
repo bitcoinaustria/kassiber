@@ -786,8 +786,10 @@ output inventory, and the table shows current unspent transaction outputs with
 outpoint, amount, confirmation state, receive/change branch/index when known,
 address or safe label, and source freshness. Scroll to reveal 50 rows at
 a time. The desktop reads further pages of up to 500 coins from the local
-inventory as needed and checks the wallet, freshness, totals and outpoints
-before appending them. Sort the loaded rows by size, chain date or outpoint.
+inventory as needed and checks the returned page number, wallet, freshness,
+totals and outpoints before appending them. If an older daemon cannot confirm
+the requested page, the loaded rows stay visible and paging stops until you
+retry. Sort the loaded rows by size, chain date or outpoint.
 The breakdown above the table describes the first page and indicates when
 that sample is partial. Selecting a coin looks up its transaction locally.
 Hiding values masks labels and identifiers and removes the copy controls.

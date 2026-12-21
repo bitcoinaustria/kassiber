@@ -514,8 +514,14 @@ Wasabi-imported wallets also include privacy-accounting fields such as
 `anonymity_score`, `spent_by`, `excluded_from_coinjoin`, and `key_state`; the
 AI variant drops addresses, labels, branch/index values, and anonymity-history
 details.
-Pass an optional zero-based integer `inventory_page` to read the next 500
-outputs in stable chain order. An omitted page starts at zero.
+An optional zero-based integer `inventory_page` selects up to 500 outputs in
+stable chain order. For an explicit request, a supported inventory echoes the
+applied `inventory_page` at the top level, even for page zero or an empty page.
+Omitting the field returns the original first sample without the echo.
+Reject a missing or different page number before appending rows. Older daemons
+can silently ignore the request. Each request reads the active book, wallet,
+rows, totals and freshness in one database snapshot. Separate requests can
+observe different refreshes.
 The row payload is capped and includes `summary.returned_count`,
 `summary.count`, `summary.truncated`, and `summary.row_limit`; asset totals and
 freshness counts are computed against the full active inventory, not just the

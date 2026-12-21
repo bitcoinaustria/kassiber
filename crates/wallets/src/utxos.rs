@@ -743,6 +743,19 @@ pub fn snapshot(
     default_backend: Option<&str>,
     backend: &dyn Fn(&str) -> Option<Value>,
 ) -> Result<Value> {
+    // Pin the active book, wallet and source before reading any inventory
+    // rows. A concurrent refresh must not change the summary under them.
+    kassiber_setup::networks::read_snapshot(conn, || {
+        inventory(conn, args, default_backend, backend)
+    })
+}
+
+fn inventory(
+    conn: &Connection,
+    args: Option<&Value>,
+    default_backend: Option<&str>,
+    backend: &dyn Fn(&str) -> Option<Value>,
+) -> Result<Value> {
     let context = kassiber_setup::context::snapshot(conn)?;
     let profile = if or_text(field(&context, "workspace_id")).is_empty()
         || or_text(field(&context, "profile_id")).is_empty()
@@ -850,18 +863,20 @@ pub fn snapshot(
     let support = support(&config, &summary, configured.as_ref())?;
     let supported = truthy(field(&support, "supported"));
     let wallet_id = or_text(field(&wallet, "id"));
-    let (rows, totals, last_seen, count) = if supported {
-        let filter = source_filter(&config, &summary, configured.as_ref());
-        let offset = match get(args, "inventory_page") {
-            None => 0,
-            Some(n @ Value::Int(_)) => int(n)
+    let offset = match get(args, "inventory_page").filter(|_| supported) {
+        None => None,
+        Some(n @ Value::Int(_)) => Some(
+            int(n)
                 .ok()
                 .filter(|n| *n >= 0)
                 .and_then(|n| n.checked_mul(ROW_LIMIT))
                 .ok_or_else(|| AppError::new("validation", "Invalid inventory page"))?,
-            _ => return Err(AppError::new("validation", "Invalid inventory page")),
-        };
-        let rows = list(conn, &wallet_id, &filter, offset)?;
+        ),
+        _ => return Err(AppError::new("validation", "Invalid inventory page")),
+    };
+    let (rows, totals, last_seen, count) = if supported {
+        let filter = source_filter(&config, &summary, configured.as_ref());
+        let rows = list(conn, &wallet_id, &filter, offset.unwrap_or(0))?;
         let (count, last_seen) = self::summary(conn, &wallet_id, &filter)?;
         (rows, totals(conn, &wallet_id, &filter)?, last_seen, count)
     } else {
@@ -887,7 +902,7 @@ pub fn snapshot(
         Some(b @ Value::Dict(_)) => s(or_text(field(b, "kind"))),
         _ => s(""),
     };
-    Ok(dict([
+    let mut result = dict([
         (
             "wallet",
             dict([
@@ -951,5 +966,13 @@ pub fn snapshot(
                 ),
             ]),
         ),
-    ]))
+    ]);
+    if let Some(offset) = offset {
+        kassiber_envelope::set(
+            &mut result,
+            "inventory_page",
+            Value::from(offset / ROW_LIMIT),
+        );
+    }
+    Ok(result)
 }

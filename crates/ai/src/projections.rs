@@ -1386,7 +1386,17 @@ pub fn read_for_ai(
             set(&mut args, "export", Value::Bool(false));
             wallet_addresses_for_ai(book.read(kind, &args, "gui")?)
         }
-        "ui.wallets.utxos" => Ok(wallet_utxos_for_ai(book.read(kind, arguments, "gui")?)),
+        "ui.wallets.utxos" => {
+            let payload = book.read(kind, arguments, "gui")?;
+            if let Some(page) = get(arguments, "inventory_page") {
+                if !matches!(page, Value::Int(_)) || get(&payload, "inventory_page") != Some(page) {
+                    return Err(
+                        AppError::new("validation", "Wallet inventory page unavailable").into(),
+                    );
+                }
+            }
+            Ok(wallet_utxos_for_ai(payload))
+        }
         "ui.wallets.groups.activity" | "ui.wallets.groups.list" | "ui.wallets.groups.options" => {
             book.read(kind, arguments, "gui")
         }

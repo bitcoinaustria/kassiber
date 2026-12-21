@@ -46,6 +46,9 @@ executors, and result redaction, within the access the user grants.
     The read grant includes `wallets_groups_activity` for observed payments
     in the selected book. Supply the group and version from `wallets_groups_list`
     and a page number starting at zero.
+    For `wallets_utxos`, an explicit zero-based `inventory_page` requires
+    a matching number in the result. Each page is a separate snapshot.
+    Check wallet, freshness, totals and outpoints before combining pages.
     Agents can also edit [Bitcoin account groups](desktop.md#bitcoin-account-groups)
     in the pinned book once the user has saved the first group in Kassiber.
     That first save upgrades the entire project database and permanently
