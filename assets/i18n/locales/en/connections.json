@@ -1,5 +1,19 @@
 {
   "accountGroups": {
+    "accounts": "Accounts",
+    "utxos_one": "{{count}} UTXO",
+    "utxos_other": "{{count}} UTXOs",
+    "repeated": "{{name}} · {{n}} records",
+    "matchesUnavailable": "The full set of records is unavailable here.",
+    "filtered": "{{n}} of {{total}} accounts",
+    "filteredBalance": "Filtered",
+    "total": "Total balance",
+    "ambiguous": "The records do not establish an unambiguous net amount.",
+    "noActivity": "No transactions have been recorded for these accounts yet.",
+    "hidden": "Transactions are hidden in privacy mode.",
+    "next": "Next page",
+    "previous": "Previous page",
+    "activityChanged": "Reload the group to see current activity.",
     "loadError": "Could not load the account groups.",
     "count_one": "{{count}} account",
     "count_other": "{{count}} accounts",
@@ -20,6 +34,7 @@
     "confirm": "Remove the group “{{name}}”? All accounts, addresses and transactions will be kept.",
     "nameHint": "Use up to 40 letters, numbers, spaces or punctuation marks such as a hyphen or an apostrophe.",
     "saved": "Accounts saved",
+    "writeUnconfirmed": "Could not confirm the group change. Check the accounts before trying again.",
     "separated": "Wallet ungrouped",
     "missing": "At least one account is missing a complete UTXO inventory.",
     "changedAccount": "An account has changed or was archived. Choose Manage to review it.",
@@ -309,6 +324,10 @@
     }
   },
   "detail": {
+    "statusShortcut": "Check wallet status in Details",
+    "balanceGap": "Review the balance difference in Details",
+    "pageFailed": "Could not load this page.",
+    "coinPageUnsupported": "The daemon did not confirm the requested coin page. To load more coins, update the daemon or use the version bundled with Kassiber.",
     "archive": {
       "menu": "Archive wallet…",
       "restoreMenu": "Restore wallet",

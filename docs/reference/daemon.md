@@ -513,6 +513,14 @@ Wasabi-imported wallets also include privacy-accounting fields such as
 `anonymity_score`, `spent_by`, `excluded_from_coinjoin`, and `key_state`; the
 AI variant drops addresses, labels, branch/index values, and anonymity-history
 details.
+An optional zero-based integer `inventory_page` selects up to 500 outputs in
+stable chain order. For an explicit request, a supported inventory echoes the
+applied `inventory_page` at the top level, even for page zero or an empty page.
+Omitting the field returns the original first sample without the echo.
+Reject a missing or different page number before appending rows. Older daemons
+can silently ignore the request. Each request reads the active book, wallet,
+rows, totals and freshness in one database snapshot. Separate requests can
+observe different refreshes.
 The row payload is capped and includes `summary.returned_count`,
 `summary.count`, `summary.truncated`, and `summary.row_limit`; asset totals and
 freshness counts are computed against the full active inventory, not just the
@@ -1186,7 +1194,16 @@ no sync or journal maintenance. The desktop never caches or retries it.
 
 The local [Bitcoin account group](desktop.md#bitcoin-account-groups) kinds
 use the active book. `ui.wallets.groups.list` returns the groups, their members,
-observed integer `balance_msat` or null, and `overlap` and `stale` flags.
+observed integer `balance_msat` or null, `overlap` and `stale` flags, and a
+`version` for each group. Pass that version, the `group` ID and a zero-based
+`page` to `ui.wallets.groups.activity`. The desktop sends `expected_scope`.
+The read groups local BTC observations by native txid before paging, with
+25 entries per page. Each account keeps its wallet ID and observation count.
+A single observation has a row ID. Repeats have a null `id` and `delta_msat`.
+For transactions with at most 25 observations across all accounts, the desktop
+also gets each repeated account's `records` with local ID, time and individual
+`delta_msat`. These records are omitted from AI and MCP results. Ambiguous
+movement returns a null aggregate. Reload the list after membership or input changes.
 `ui.wallets.groups.options` accepts a `group` ID for edits. Omit it for creation.
 The response field `activates_group_schema` is true when saving would
 create the optional membership table for the entire project database.

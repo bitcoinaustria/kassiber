@@ -1,5 +1,19 @@
 {
   "accountGroups": {
+    "accounts": "Konten",
+    "utxos_one": "{{count}} UTXO",
+    "utxos_other": "{{count}} UTXOs",
+    "repeated": "{{name}} · {{n}} Einträge",
+    "matchesUnavailable": "Hier können nicht alle Einträge angezeigt werden.",
+    "filtered": "{{n}} von {{total}} Konten",
+    "filteredBalance": "Gefiltert",
+    "total": "Gesamtguthaben",
+    "ambiguous": "Der Nettobetrag lässt sich aus den Buchungen nicht sicher bestimmen.",
+    "noActivity": "Auf diesen Konten sind noch keine Transaktionen gespeichert.",
+    "hidden": "Transaktionen sind im Privatsphäremodus ausgeblendet.",
+    "next": "Nächste Seite",
+    "previous": "Vorherige Seite",
+    "activityChanged": "Lade die Gruppe neu, um die aktuellen Transaktionen zu sehen.",
     "loadError": "Die Kontenzuordnung konnte nicht geladen werden.",
     "count_one": "{{count}} Konto",
     "count_other": "{{count}} Konten",
@@ -20,6 +34,7 @@
     "confirm": "Gruppe „{{name}}“ auflösen? Alle Konten, Adressen und Transaktionen bleiben erhalten.",
     "nameHint": "Verwende bis zu 40 Buchstaben, Ziffern, Leerzeichen oder Satzzeichen wie Bindestrich oder Apostroph.",
     "saved": "Konten gespeichert",
+    "writeUnconfirmed": "Die Gruppenänderung konnte nicht bestätigt werden. Prüfe die Konten, bevor du es erneut versuchst.",
     "separated": "Gruppe aufgelöst",
     "missing": "Für mindestens ein Konto fehlt ein vollständiger UTXO-Bestand.",
     "changedAccount": "Ein Konto ist archiviert oder wurde geändert. Prüfe die Zuordnung unter „Verwalten“.",
@@ -309,6 +324,10 @@
     }
   },
   "detail": {
+    "statusShortcut": "Wallet-Status unter Details prüfen",
+    "balanceGap": "Guthabendifferenz unter Details prüfen",
+    "pageFailed": "Diese Seite konnte nicht geladen werden.",
+    "coinPageUnsupported": "Der Daemon hat die angeforderte Coin-Seite nicht bestätigt. Um weitere Coins zu laden, aktualisiere den Daemon oder verwende die mit Kassiber gelieferte Version.",
     "archive": {
       "menu": "Wallet archivieren …",
       "restoreMenu": "Wallet wiederherstellen",
