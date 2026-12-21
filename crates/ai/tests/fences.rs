@@ -560,6 +560,23 @@ fn egressing_reads_need_a_consent_bound_to_the_call() {
 }
 
 #[test]
+fn mirror_tools_always_request_the_report_without_desktop_paths() {
+    for full_access in [false, true] {
+        let mut fake = book();
+        let mut state = dict([("provider_full_access", Value::Bool(full_access))]);
+        let result = run(
+            &mut fake,
+            &mut state,
+            "ui.reports.privacy_mirror",
+            empty(),
+            false,
+        );
+        assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)));
+        assert_eq!(fake.reads, ["reports.privacy-mirror:gui"]);
+    }
+}
+
+#[test]
 fn custody_reads_need_full_agent_access() {
     let mut fake = book();
     // A restricted off-device provider, then full access, then on device.

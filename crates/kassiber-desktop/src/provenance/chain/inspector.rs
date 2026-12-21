@@ -14,6 +14,7 @@ use crate::ui::button::{self, Size, Variant, button};
 use crate::ui::sensitive;
 
 pub const WIDTH: f32 = 310.0;
+const HEIGHT: f32 = super::graph::HEIGHT + 40.;
 
 pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El> {
     let s = &app.provenance.chain;
@@ -25,15 +26,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
         return None;
     }
     let hide = app.prefs.hide_sensitive();
-    let selected_id = node
-        .map(|n| n.identity().to_owned())
-        .or(edge.map(|e| e.id.clone()))
-        .unwrap_or_default();
     let mut c = col()
         .w_full()
         .min_w(0.0)
         .h_full()
-        .max_h(super::graph::HEIGHT + 40.0)
+        .max_h(HEIGHT)
         .padding(16.0)
         .border_sides(
             if stacked {
@@ -45,8 +42,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
         )
         .role("complementary")
         .label(t("chainAnalysis:inspect"));
-    if let Some(n) =
-        node.filter(|n| n.kind == "output" && (n.chain == "bitcoin" || n.chain == "liquid"))
+    if let Some(n) = node
+        .filter(|n| !hide && n.kind == "output" && (n.chain == "bitcoin" || n.chain == "liquid"))
     {
         let q = Query {
             mode: "trace".into(),
@@ -74,41 +71,50 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
     }
     let heading = node
         .map(|n| {
-            if n.label.is_empty() {
-                n.kind.clone()
+            if hide {
+                format!("{} · {}", kit::node_kind(&n.kind), r.private_ref(&n.id))
+            } else if n.label.is_empty() {
+                kit::node_kind(&n.kind)
             } else {
                 n.label.clone()
             }
         })
         .or(edge.map(|e| {
-            if e.label.is_empty() {
-                e.kind.clone()
+            if hide || e.label.is_empty() {
+                kit::edge_kind(&e.kind)
             } else {
                 e.label.clone()
             }
         }))
         .unwrap_or_default();
-    let copied = s.copied.is_some_and(|until| until > app.clock);
-    let copy_label = t(if copied {
-        "chainAnalysis:copied"
-    } else {
-        "chainAnalysis:copy"
-    });
-    let id = selected_id.clone();
-    let copy = button::icon_button(
-        tk,
-        "ca-insp-copy",
-        Variant::Ghost,
-        tk.r(2.0),
-        if copied { &I::CHECK } else { &I::COPY },
-        tk.r(0.875),
-        copy_label,
-    )
-    .on_press(move |a: &mut App, tx: &mut Tx| {
-        crate::settings::effects::copy(a, tx, id.clone());
-        st(a).copied = Some(a.clock + 1.5);
-        tx.wake_after(std::time::Duration::from_millis(1550));
-    });
+    let mut actions = row().center_y();
+    if !hide {
+        let copied = s.copied.is_some_and(|until| until > app.clock);
+        let copy_label = t(if copied {
+            "chainAnalysis:copied"
+        } else {
+            "chainAnalysis:copy"
+        });
+        let id = node.map_or(sel.id.as_str(), |n| n.identity()).to_owned();
+        let copy = button::icon_button(
+            tk,
+            "ca-insp-copy",
+            Variant::Ghost,
+            tk.r(2.0),
+            if copied { &I::CHECK } else { &I::COPY },
+            tk.r(0.875),
+            copy_label,
+        )
+        .on_press(move |a: &mut App, tx: &mut Tx| {
+            if a.prefs.hide_sensitive() {
+                return;
+            }
+            crate::settings::effects::copy(a, tx, id.clone());
+            st(a).copied = Some(a.clock + 1.5);
+            tx.wake_after(std::time::Duration::from_millis(1550));
+        });
+        actions = actions.child(copy);
+    }
     let close = button::icon_button(
         tk,
         "ca-insp-close",
@@ -118,7 +124,15 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
         tk.r(0.875),
         t("chainAnalysis:workbench.clearSelection"),
     )
-    .on_press(|a: &mut App| st(a).sel = None);
+    .on_press(move |a: &mut App, tx: &mut Tx| {
+        let s = st(a);
+        s.sel = None;
+        if let Some(y) = s.inspector_return.take()
+            && stacked
+        {
+            tx.scroll_to_instant("app-main", 0., y);
+        }
+    });
     c = c.child(
         row()
             .w_full()
@@ -135,7 +149,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
                     .role("heading")
                     .level(2),
             )
-            .child(row().center_y().child(copy).child(close)),
+            .child(actions.child(close)),
     );
     if let Some(n) = node {
         let busy = super::running(app);
@@ -214,39 +228,57 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
             c = c.child(links.mb(16.));
         }
         let status = n.status.as_ref().map(|s| translated_status(s));
-        let facts: Vec<El> = [
-            fact(tk, &t("chainAnalysis:id"), &json!(n.id)),
-            fact(tk, &t("chainAnalysis:kind"), &json!(n.kind)),
-            fact(tk, &t("chainAnalysis:txid"), &json!(n.txid)),
-            fact(tk, &t("chainAnalysis:outpoint"), &json!(n.outpoint)),
-            fact(tk, &t("chainAnalysis:address"), &json!(n.address)),
+        let mut facts = vec![
+            fact(
+                tk,
+                &t("chainAnalysis:kind"),
+                &json!(kit::node_kind(&n.kind)),
+            ),
             fact(
                 tk,
                 &t("chainAnalysis:network"),
                 &json!(format!("{} / {}", n.chain, n.network)),
             ),
-            fact(tk, &t("chainAnalysis:wallets"), &json!(n.wallet_ids)),
             fact(tk, &t("chainAnalysis:status"), &json!(status)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        c = c.child(col().w_full().gap(12.0).children(facts));
+        ];
+        if !hide {
+            facts.extend([
+                fact(tk, &t("chainAnalysis:id"), &json!(n.id)),
+                fact(tk, &t("chainAnalysis:txid"), &json!(n.txid)),
+                fact(tk, &t("chainAnalysis:outpoint"), &json!(n.outpoint)),
+                fact(tk, &t("chainAnalysis:address"), &json!(n.address)),
+                fact(tk, &t("chainAnalysis:wallets"), &json!(n.wallet_ids)),
+            ]);
+        }
+        c = c.child(
+            col()
+                .w_full()
+                .gap(12.0)
+                .children(facts.into_iter().flatten()),
+        );
+        let key = if hide {
+            r.private_ref(&n.id)
+        } else {
+            n.id.clone()
+        };
         c = c.child(kit::evidence(
             tk,
             app,
-            &format!("ev-node-{}", n.id),
+            &format!("ev-node-{key}"),
             &n.evidence,
             None,
         ));
         if let Some(f) = r.features(&n.id) {
-            c = c.child(features(app, tk, &format!("feat-{}", n.id), f).mt(20.0));
+            c = c.child(features(app, tk, &format!("feat-{key}"), f).mt(20.0));
         }
     }
     if let Some(e) = edge {
-        let amount = model::format_amount(e.amount_msat.as_deref(), e.asset.as_deref());
         let mut facts: Vec<El> = [
-            fact(tk, &t("chainAnalysis:kind"), &json!(e.kind)),
+            fact(
+                tk,
+                &t("chainAnalysis:kind"),
+                &json!(kit::edge_kind(&e.kind)),
+            ),
             fact(
                 tk,
                 &t("chainAnalysis:showEvidence"),
@@ -263,15 +295,15 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
                 if hide {
                     crate::theme::MASK.to_owned()
                 } else {
-                    amount
+                    model::format_amount(e.amount_msat.as_deref(), e.asset.as_deref())
                 },
             )),
         ]
         .into_iter()
         .flatten()
         .collect();
-        for (k, id) in [("from", e.source.clone()), ("to", e.target.clone())] {
-            let to = id.clone();
+        for (k, to) in [("from", e.source.clone()), ("to", e.target.clone())] {
+            let id = if hide { r.private_ref(&to) } else { to.clone() };
             facts.push(
                 col()
                     .gap(4.0)
@@ -291,11 +323,41 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
         c = c.child(kit::evidence(
             tk,
             app,
-            &format!("ev-edge-{}", e.id),
+            &if hide {
+                "ev-edge-hidden".to_owned()
+            } else {
+                format!("ev-edge-{}", e.id)
+            },
             &e.evidence,
             None,
         ));
     }
+    // Graph and Flow can put the same selection on different sides of
+    // the layout breakpoint. Rune keeps the outer scroll target mounted.
+    let details = c
+        .key(if stacked {
+            "ca-insp-below"
+        } else {
+            "ca-insp-side"
+        })
+        .on_mount(move |a: &mut App, tx| {
+            st(a).inspector_return = None;
+            if stacked {
+                tx.read_scroll_offset("app-main", |a: &mut App, pos, tx| {
+                    let Some(pos) = pos else { return };
+                    st(a).inspector_return = Some(pos.offset[1]);
+                    if pos.viewport[1] < HEIGHT {
+                        // Align the top so the close button stays reachable.
+                        tx.scroll_key_to("ca-inspector", 0.);
+                    } else {
+                        tx.scroll_into_view_in("app-main", "ca-inspector");
+                    }
+                });
+            }
+        })
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
     Some(
         (if stacked {
             col().w_full()
@@ -303,10 +365,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
             col().w(WIDTH)
         })
         .key("ca-inspector")
-        .h(super::graph::HEIGHT + 40.0)
-        .child(c.scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        })),
+        .h(HEIGHT)
+        .child(details),
     )
 }
 
@@ -315,7 +375,8 @@ fn neighbors(app: &App, tk: &Tk, r: &model::AResult, id: &str) -> Option<El> {
     let links: Vec<_> = r
         .edges
         .iter()
-        .filter_map(|edge| {
+        .enumerate()
+        .filter_map(|(i, edge)| {
             let (direction, other) = if edge.source == id {
                 ("to", &edge.target)
             } else if edge.target == id {
@@ -323,7 +384,7 @@ fn neighbors(app: &App, tk: &Tk, r: &model::AResult, id: &str) -> Option<El> {
             } else {
                 return None;
             };
-            Some((edge, direction, r.node(other)?))
+            Some((i, edge, direction, r.node(other)?))
         })
         .collect();
     if links.is_empty() {
@@ -335,7 +396,11 @@ fn neighbors(app: &App, tk: &Tk, r: &model::AResult, id: &str) -> Option<El> {
         &format!("{} ({})", t("chainAnalysis:graph.connections"), links.len()),
     );
     if links.len() > 3 {
-        let key = format!("ca-links-{id}");
+        let key = if app.prefs.hide_sensitive() {
+            format!("ca-links-{}", r.private_ref(id))
+        } else {
+            format!("ca-links-{id}")
+        };
         list = list.child(kit::summary(tk, app, &key, title, [0., 4.]));
         if !kit::is_open(app, &key) {
             return Some(list);
@@ -343,30 +408,35 @@ fn neighbors(app: &App, tk: &Tk, r: &model::AResult, id: &str) -> Option<El> {
     } else {
         list = list.child(title);
     }
-    for (edge, direction, node) in links {
-        let relation = match edge.kind.as_str() {
-            "creates" | "spends" => t("chainAnalysis:physical"),
-            "hypothesis" => t("chainAnalysis:hypothesis"),
-            "custody" => t("chainAnalysis:custody"),
-            _ => edge.kind.clone(),
-        };
+    for (i, edge, direction, node) in links {
+        let relation = kit::edge_kind(&edge.kind);
         let mut info = format!("{} · {relation}", t(&format!("chainAnalysis:{direction}")));
         if let Some(status @ ("stale" | "conflicting" | "missing")) = edge.status.as_deref() {
             info.push_str(&format!(" · {}", translated_status(status)));
         }
         let target = node.id.clone();
+        let (identity, caption) = if app.prefs.hide_sensitive() {
+            let id = r.private_ref(&target);
+            (id.clone(), id)
+        } else {
+            (node.identity().to_owned(), model::node_caption(node, 26))
+        };
         list = list.child(
             col()
-                .key(format!("ca-link-{}", edge.id))
+                .key(if app.prefs.hide_sensitive() {
+                    format!("ca-link-#{i}")
+                } else {
+                    format!("ca-link-{}", edge.id)
+                })
                 .role("button")
                 .focusable(true)
                 .cursor(rune::Cursor::Pointer)
-                .label(format!("{info} · {}", node.identity()))
+                .label(format!("{info} · {identity}"))
                 .py(4.)
                 .w_full()
                 .child(text(info).font(tk.txs(400.)).color(tk.muted_fg).wrap())
                 .child(
-                    kit::underlined(&model::node_caption(node, 26), tk.txs(500.).mono(), tk.fg)
+                    kit::underlined(&caption, tk.txs(500.).mono(), tk.fg)
                         .single_line()
                         .truncate(),
                 )

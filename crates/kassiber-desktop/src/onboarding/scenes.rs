@@ -674,6 +674,27 @@ fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
 
 #[cfg(all(test, feature = "tooling"))]
 #[test]
+fn onboarding_keeps_restriction_but_requires_acknowledgement_for_each_agent() {
+    let mut rt = setup_runtime((1280., 1000.));
+    rt.state.onboarding.step = 2;
+    rt.state.onboarding.form.backend_mode = Some(BackendMode::Default);
+    rt.click("onb-ai-way-app");
+    rt.click("onb-ai-agent-claude");
+    rt.click("onb-ai-restrict");
+    assert!(rt.state.onboarding.form.ai.restrict);
+    assert!(!rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-ack");
+    assert!(rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-agent-codex");
+    assert!(rt.state.onboarding.form.ai.restrict);
+    assert!(!rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-way-app");
+    assert!(rt.find("onb-ai-way-off").is_some());
+    assert!(rt.state.sent.iter().all(|(k, _)| !k.starts_with("ai.")));
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
 fn existing_node_can_change_protocol_and_return_to_offline_setup() {
     let mut rt = setup_runtime((1280., 840.));
     rt.state.onboarding.step = 1;

@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::app::{App, Reply};
 
+pub(crate) use map::{ink, risk_label};
 pub use view::view;
 
 pub const ROUTE: &str = "/key-exposure";

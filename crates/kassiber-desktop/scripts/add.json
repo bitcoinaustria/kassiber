@@ -1,1 +1,1 @@
-{"events": [{"t": 0.1, "type": "tap", "key": "add-connection"}, {"t": 0.4, "type": "type", "text": "bit"}, {"t": 0.8, "type": "tap", "key": "add-filter-exchanges"}]}
+{"events": [{"t": 0.1, "type": "tap", "key": "sh-more"}, {"t": 0.3, "type": "tap", "key": "add-connection"}, {"t": 0.6, "type": "type", "text": "bit"}, {"t": 1.0, "type": "tap", "key": "add-filter-exchanges"}]}

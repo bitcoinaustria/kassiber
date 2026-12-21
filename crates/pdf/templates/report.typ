@@ -416,7 +416,7 @@
         size:if item.value.len()>13 {9pt} else {12pt},weight:500,fill:ink))))
 }
 
-#let statement-rows(b, unit, rich: false) = {
+#let statement-rows(b, unit, rich: false, references: false) = {
   let entries = if b.t=="facts" {
     b.rows.map(r => (name:r.label,value:r.value,paint:if r.tone=="accent" {amber} else {ink}))
   } else {
@@ -428,14 +428,18 @@
     entries.push((name:total.first(),value:total.at(1) + " " + unit,paint:ink))
   }
   set table.cell(breakable:false)
-  table(columns:(1fr,auto),align:(left,right),inset:(x,y) => (left:if x==1 {12pt} else {0pt},right:0pt,
+  table(columns:if references {(auto,1fr)} else {(1fr,auto)},align:(left,right),inset:(x,y) => (left:if x==1 {12pt} else {0pt},right:0pt,
       y:if total!=none and y==entries.len()-1 {10pt} else if rich {5pt} else {8pt}),
     stroke: (x,y) => (top: if (total!=none or separate-sum) and y==entries.len()-1 {0.6pt+muted}),
     ..entries.enumerate().map(((i,row)) => {
       let sum = (total!=none or separate-sum) and i==entries.len()-1
       let size = if sum {12pt} else {11pt}
+      let value = cell-text(row.value,tabular:true,size:size,weight:if sum {600} else {500},fill:row.paint)
+      // Keep a confirmation's full ID copyable on one line at the same text height.
       (text(size:size,weight:if sum {600} else {400},fill:row.paint,row.name),
-       cell-text(row.value,tabular:true,size:size,weight:if sum {600} else {500},fill:row.paint))
+       if references and is-hash(row.value) {
+         layout(area => scale(x:calc.min(100%,area.width / measure(value).width * 100%),reflow:true,value))
+       } else { value })
     }).flatten())
   if b.t=="table" and b.note!="" { v(4pt); text(size:9pt,fill:muted,b.note) }
 }
@@ -497,7 +501,7 @@
           text(size:10.5pt,weight:600,fill:ink,step.label),
           text(size:10.5pt,fill:ink,step.value))
         v(6pt)
-      } else if b.t in ("facts","table") { statement-rows(b,unit,rich:rich) }
+      } else if b.t in ("facts","table") { statement-rows(b,unit,rich:rich,references:s.id=="reference") }
       else if b.t=="note" and b.tone=="accent" {
         std.block(width:100%,inset:10pt,stroke:(left:2pt+amber),fill:rgb(palette.warning),
           text(size:10pt,fill:amber,b.text))
