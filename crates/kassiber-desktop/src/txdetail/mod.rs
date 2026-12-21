@@ -183,7 +183,7 @@ pub struct Open {
     pub next_after_save: bool,
     pub attachments: Option<Vec<Value>>,
     pub history: Option<Value>,
-    pub older_exclusion: Option<Value>,
+    older_exclusion: Option<exclusion::OlderExclusion>,
     pub events: Option<Value>,
     pub commercial: Option<Value>,
     pub select: Option<Select>,
@@ -241,6 +241,12 @@ const DEFAULT_SPLIT_ASSET: &str = "BTC";
 const DEFAULT_SPLIT_POLICY: &str = "carrying-value";
 
 impl Open {
+    fn set_select(&mut self, select: Option<Select>) {
+        // The extra history read belongs to one opening of the exclusion popover.
+        self.older_exclusion = None;
+        self.select = select;
+    }
+
     fn visible_in_book(&self, app: &App) -> bool {
         !app.locked
             && !app.prefs.hide_sensitive()
@@ -605,7 +611,7 @@ fn park_active(app: &mut App) {
             edit.focused = false;
             o.parked_rename = Some(edit);
         }
-        o.select = None;
+        o.set_select(None);
         o.link_urls.focused = false;
         o.link_label.focused = false;
         o.exclude_reason.focused = false;
@@ -800,10 +806,9 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
     }
     o.confirmation = None;
     if reset || base.excluded != prev_base.excluded {
-        o.older_exclusion = None;
         o.exclude_reason = TextEdit::new("");
         if matches!(o.select, Some(Select::Exclusion | Select::Reason)) {
-            o.select = None;
+            o.set_select(None);
         }
     }
     o.record = Some(record);
@@ -896,8 +901,11 @@ fn restore_panel_inputs(app: &mut App) {
 pub fn side_reads(app: &mut App, to: &Target) {
     let id = to.tx.clone();
     let mut history = json!({ "transaction": id, "limit": 25 });
-    if let Some(event) = panel_mut(app, to).and_then(|o| o.history_focus.as_ref()) {
-        history["include_event"] = json!(event);
+    if let Some(o) = panel_mut(app, to) {
+        o.older_exclusion = None;
+        if let Some(event) = &o.history_focus {
+            history["include_event"] = json!(event);
+        }
     }
     let reads = [
         (
@@ -992,6 +1000,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag == "txd.collateral" {
         return collateral::on_reply(app, r);
     }
+    if tag == exclusion::TAG {
+        return exclusion::reply(app, r);
+    }
     // Every save reply drains its queued entry, even after the last tab closed.
     if tag == "txd.save" {
         actions::on_saved(app, r);
@@ -1004,13 +1015,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "txd.resolve" | "txd.reload" => {
             let Some(to) = target else { return };
             on_resolved(app, &to, tag == "txd.reload", r);
-        }
-        "txd.exclusion_reason" => {
-            if let Some(o) = target.as_ref().and_then(|to| panel_mut(app, to))
-                && r.error.is_none()
-            {
-                o.older_exclusion = r.data["events"].get(0).cloned();
-            }
         }
         "txd.attachments" | "txd.history" | "txd.events" | "txd.commercial"
             if r.error.is_none() =>

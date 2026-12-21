@@ -827,7 +827,7 @@ fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
 fn close_reuse(a: &mut App) {
     if let Some(o) = a.detail.open.as_mut() {
         o.reuse = None;
-        o.select = None;
+        o.set_select(None);
     }
 }
 

@@ -357,7 +357,7 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
         .on_press(|a: &mut App| {
             if let Some(o) = a.detail.open.as_mut() {
                 o.at_override = true;
-                o.select = Some(Select::Category);
+                o.set_select(Some(Select::Category));
             }
         });
         body = body.child(toggles.items_start().child(more));

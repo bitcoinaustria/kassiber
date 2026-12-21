@@ -365,13 +365,13 @@ pub fn select_menu(
 
 pub fn close_select(a: &mut App) {
     if let Some(o) = a.detail.open.as_mut() {
-        o.select = None;
+        o.set_select(None);
     }
 }
 
 pub fn toggle_select(a: &mut App, s: super::Select) {
     if let Some(o) = a.detail.open.as_mut() {
-        o.select = if o.select == Some(s) { None } else { Some(s) };
+        o.set_select((o.select != Some(s)).then_some(s));
     }
 }
 
