@@ -110,7 +110,39 @@ impl Reading {
     }
 }
 
+/// A price download an assistant call started and asks for every moment.
+pub(crate) struct Awaited {
+    id: u64,
+    worker: std::thread::ThreadId,
+    pub(crate) asked: std::time::Instant,
+}
+impl Awaited {
+    /// Its call ended without an answer, as when the book changed under it.
+    /// Long enough that a busy request loop never looks like that.
+    fn abandoned(&self) -> bool {
+        self.asked.elapsed() > std::time::Duration::from_secs(300)
+    }
+}
+
 impl Daemon {
+    /// Stops downloads nobody waits for any more, and forgets them once their
+    /// worker is done. What they read is never stored.
+    fn drop_abandoned_prices(&mut self) {
+        let Some(book) = self.book.as_mut() else {
+            self.assistant_prices.clear();
+            return;
+        };
+        self.assistant_prices.retain(|read| {
+            if !read.abandoned() {
+                return true;
+            }
+            let reason = AppError::new("cancelled", "The price download was cancelled");
+            book.interrupt_connection(read.worker, reason);
+            book.finish_connection(read.worker, FinishRead::Poll)
+                .is_none()
+        });
+    }
+
     /// A closed setup can withdraw only its own still-running request.
     /// No cancellation is retained for a future request reusing this id.
     pub(crate) fn cancel_setup_read(&mut self, args: Option<&Value>) -> Result<Value, AppError> {
@@ -151,14 +183,15 @@ impl Daemon {
         let args = match step {
             PriceStep::Start(args) => args,
             PriceStep::Ask(id) => {
-                let known = self.assistant_prices.iter().position(|(n, _)| *n == id);
+                let known = self.assistant_prices.iter().position(|read| read.id == id);
                 let Some(at) = known else {
                     return Err(AppError::new(
                         "cancelled",
                         "The price download was cancelled",
                     ));
                 };
-                let worker = self.assistant_prices[at].1;
+                self.assistant_prices[at].asked = std::time::Instant::now();
+                let worker = self.assistant_prices[at].worker;
                 let answer = self.book_mut()?.finish_connection(worker, FinishRead::Poll);
                 return match answer {
                     None => Ok(PriceReply::Running(id)),
@@ -169,7 +202,9 @@ impl Daemon {
                 };
             }
         };
-        if self.assistant_prices.len() >= 4 {
+        self.drop_abandoned_prices();
+        let awaited = self.assistant_prices.iter();
+        if awaited.filter(|read| !read.abandoned()).count() >= 4 {
             return Err(AppError::new(
                 "project_operation_in_progress",
                 "Several price downloads are already running",
@@ -184,7 +219,11 @@ impl Daemon {
             ConnectionReply::Reading(worker, _) => {
                 self.assistant_prices_started += 1;
                 let id = self.assistant_prices_started;
-                self.assistant_prices.push((id, worker));
+                self.assistant_prices.push(Awaited {
+                    id,
+                    worker,
+                    asked: std::time::Instant::now(),
+                });
                 PriceReply::Running(id)
             }
         })
@@ -193,7 +232,7 @@ impl Daemon {
     pub(crate) fn interrupt_offline_reads(&mut self) {
         if let Some(book) = self.book.as_mut() {
             let reads = self.connection_reads.iter().map(|job| job.id);
-            for id in reads.chain(self.assistant_prices.iter().map(|(_, worker)| *worker)) {
+            for id in reads.chain(self.assistant_prices.iter().map(|read| read.worker)) {
                 book.interrupt_connection(id, kassiber_net::Error::Offline.app_error());
             }
         }
@@ -252,6 +291,7 @@ impl Daemon {
     /// The main thread is the sole publisher and the sole owner of the
     /// book. Finish each accepted request exactly once, also on a lock.
     pub(crate) fn finish_connections(&mut self, mode: FinishRead) -> Result<(), AppError> {
+        self.drop_abandoned_prices();
         let mut closed = false;
         let mut i = 0;
         while i < self.connection_reads.len() {

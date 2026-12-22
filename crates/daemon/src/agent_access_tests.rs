@@ -1123,4 +1123,20 @@ fn an_assistant_price_download_leaves_the_request_loop_free() {
     for id in [first, second] {
         assert!(step(PriceStep::Ask(id)).is_err());
     }
+
+    // Four calls that ended without asking again block nobody.
+    for _ in 0..4 {
+        running(daemon.assistant_prices(PriceStep::Start(&args)));
+    }
+    let busy = daemon.assistant_prices(PriceStep::Start(&args));
+    assert_eq!(busy.err().unwrap().code, "project_operation_in_progress");
+    let past = std::time::Instant::now() - std::time::Duration::from_secs(600);
+    for read in &mut daemon.assistant_prices {
+        read.asked = past;
+    }
+    running(daemon.assistant_prices(PriceStep::Start(&args)));
+    for _ in 0..3 {
+        daemon.finish_connections(FinishRead::Poll).unwrap();
+    }
+    assert_eq!(daemon.assistant_prices.len(), 1);
 }
