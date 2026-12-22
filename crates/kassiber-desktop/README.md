@@ -51,7 +51,8 @@ exceptions in [privacy and security](../../docs/reference/privacy-and-security.m
 macOS builds require macOS 13 (Ventura) or later for Rune's native Metal renderer.
 
 Linux builds need `pkg-config`, fontconfig and the Wayland client headers
-(`libfontconfig1-dev libwayland-dev`), and Vulkan at run time.
+(`libfontconfig1-dev libwayland-dev libxkbcommon-dev libudev-dev`), and Vulkan and
+libudev at run time. Reading a hardware wallet needs the vendor’s udev rules.
 
 ## Checks
 
