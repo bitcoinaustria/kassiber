@@ -841,11 +841,50 @@ Fresh installs use `$XDG_DATA_HOME/kassiber` on Linux (falling back to
 that directory `<state-root>`. On first default launch, safe same-filesystem
 state under `~/.kassiber` moves there with an atomic rename when the native
 target is absent. Any top-level entry except `bin` or `run` counts as state.
-Kassiber never copies then deletes accounting data, merges roots, or overwrites
+This startup migration never copies then deletes accounting data, merges roots, or overwrites
 an existing native root; cross-filesystem, symlink-managed, and conflicting
 layouts stay legacy, while `~/.kassiber/{bin,run}` stay fixed. An active legacy
 desktop or operator owner defers migration; startup keeps using the legacy root
 until that process stops. `kassiber status` reports the effective root.
+
+**Moving a book.** The explicit move in [Manage books](desktop.md) creates
+a fresh encrypted database under a new public catalog name. The selected
+book keeps its history, tax settings, wallet data and evidence. Only files
+referenced by that book are copied, with size and digest checks. Files
+remain outside SQLCipher in the attachments directory. Shared servers,
+credentials from backend configuration, AI settings and shared rates (including
+manually entered rates) stay behind. The book keeps its Swiss KS 36 inputs,
+wallet sync times and transaction prices. The copy drops wallet backend
+names, local import paths and exchange sync status messages. Reconnect
+servers and import files in the destination. Filed report notices move
+with their reports. Saved chats, database-bound
+acquisition grants, chain analysis watches (including paused watches) or
+their inbox entries, unsupported source configurations (including private
+Liquid blinding keys), pending reset data,
+legacy ledger records or unverifiable attachments can block a move.
+
+For an encrypted source, moving a book requires fresh confirmation even in
+an unlocked session. If the source set has Touch ID enabled, the signed
+macOS app can read its protected item after a biometric prompt for this
+move. The daemon verifies the source passphrase as usual. A result from a
+dismissed review or a different data root cannot approve another move.
+The destination has its own new passphrase and inherits no Touch ID item.
+
+The source writer stays reserved while Kassiber rechecks the reviewed
+revision, reopens the encrypted copy, checks integrity and compares scoped
+rows. Removal rolls back if another book’s transferred data would change.
+The new directory and catalog entry are published before the source commits.
+Interruption may leave two copies or a directory without a catalog entry.
+Check both before retrying. Original files are removed only after commit.
+This is not secure erasure. Older backups and previously exported files
+are unchanged.
+
+**Sharing.** A backup contains the current database with all its books,
+the full attachments directory (including loose files), and local settings
+and backend environment files if present. It may include credentials.
+A single book can itself contain private wallet information, original imports,
+URLs, notes and documents referring to others. For an accountant or auditor,
+review and send only the required report and specific supporting evidence.
 
 - The desktop's UI preferences (`desktop-ui.json` in the app's config
   directory `at.bitcoinaustria.kassiber`, or `KASSIBER_DESKTOP_PREFS_FILE`)
@@ -855,6 +894,9 @@ until that process stops. `kassiber status` reports the effective root.
   launch target (the launch root or a hash identifying an approved folder),
   the encryption flag and whether backend setup was custom. The hash is a
   lookup hint, never a credential. First-sync markers also use root hashes.
+  Each book pin stores a hash of the data root and profile ID together.
+  The list reveals the number of saved pins. It stores no book names, raw
+  IDs or paths. Demo pins last only for the demo session.
   On upgrade, the desktop replaces the old identity and removes name-based
   markers on its first preferences save, even while locked. This does not
   clean old backups. Workspace and profile names, tax rules and accounting
@@ -1142,6 +1184,17 @@ an explicit unlock mode for that project: `manual` prompts or uses
 operator lease, and `unattended` opts into the separate CLI remembered-unlock
 credential. Brokered mode never falls through to remembered unlock. Unlocking
 one project does not unlock another.
+
+Using **New set** in Manage books or creating another set from Welcome
+creates a separate project on a normal managed launch. The set name is
+visible in the local catalog and on the lock screen. Choose a neutral name.
+Books added inside an open set share its database and passphrase. A launch
+with an explicit data root stays in that folder during setup.
+
+Anyone with access to an unlocked session can edit or remove a wallet
+source. Deletion asks once and removes the local imported transactions.
+Lock the app before leaving it unattended. Copying the stored wallet export
+still requires a passphrase or the plaintext acknowledgement.
 
 Journal processing and review apply temporarily raise the connection's page
 cache to 128 MiB. This can retain more decrypted pages in RAM during the build;

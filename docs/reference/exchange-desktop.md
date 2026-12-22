@@ -187,9 +187,8 @@ runs Sync now; rows already imported deduplicate by external id. A `crypto`
 wallet says so and offers **Track Bitcoin only**. Switching back only stops
 later syncs and imports from keeping other assets: the rows already imported
 stay in the book, and the confirmation says so (exclude them on the
-Transactions page to keep them out of reports). Both directions are a wallet
-change, so they ask for the database passphrase, or in a plaintext book for
-the typed `CHANGE LOCAL DATA`, like any other wallet edit; nothing is sent
+Transactions page to keep them out of reports). Both directions use a confirmation bound to
+the wallet ID and the open book. No extra passphrase is needed. Nothing is sent
 until Sync now runs. `assets.excluded` (stocks, ETFs, metals) is named as not
 imported, without a toggle; so is `assets.unread`, the other coins of an
 exchange Kassiber reads only Bitcoin from (Bitfinex, Bitcoin.de), named as
@@ -288,7 +287,7 @@ proxies; the desktop never sends it.
   request, echoed credentials withheld, and a new connection's wallet plus
   sync leaving exactly the CLI sync's rows.
 - `crates/kassiber/tests/desktop_asset_scope.rs`: `ui.wallets.update`
-  storing `asset_scope` behind the plaintext acknowledgement or the
+  legacy requests storing `asset_scope` behind the plaintext acknowledgement or the
   passphrase, refusing other values, leaving imported rows unchanged when it
   switches back, and the status naming the scope only once it is stored.
 - `crates/kassiber/tests/desktop_sources.rs` exercises a blocked HTTP
@@ -304,7 +303,7 @@ proxies; the desktop never sends it.
   sync answer stays with its wallet, an earlier test's answer is not the
   current form's result), and
   `wallets::assets::model` (the assets block, ticker order, when the asset
-  scope prompt shows, the re-auth arguments of `ui.wallets.update`, and that
+  scope prompt shows, the source ID in `ui.wallets.update`, and that
   only a path chosen for this import replays it). The scenes
   `wallets-detail-exchange-card-assets`, `…-assets-confirm-de` and
   `…-card-crypto` render the card's balance and asset scope states. The

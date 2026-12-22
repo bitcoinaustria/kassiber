@@ -25,6 +25,9 @@ mod icons;
 mod kinds;
 mod localtime;
 mod logos;
+#[path = "../../setup/src/book_name.rs"]
+#[rustfmt::skip]
+mod book_name;
 mod model;
 mod native;
 mod nav;
@@ -287,6 +290,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     {
         tx.wake_after(std::time::Duration::from_secs_f64((next - clock).max(0.05)));
     }
+    changed |= app.lock.poll_retry(clock, tx);
     changed |= shell::on_leave(app);
     changed |= transactions::poll(app, tx);
     changed |= overview::poll(app, tx);

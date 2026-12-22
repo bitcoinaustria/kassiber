@@ -800,17 +800,30 @@ for a model it did not ask. `ai.chat` on it fails before any request with
 `ai_cli_proxy_format_unknown`.
 
 `ui.profiles.switch` accepts `{"profile_id":"..."}` and updates the active
-book set / book (`context_workspace` / `context_profile` internally) after the
+group / book (`context_workspace` / `context_profile` internally) after the
 database is already unlocked. It does not create a per-book passphrase
-boundary; SQLCipher encryption is database-level.
+boundary. SQLCipher encryption is database-level.
+
+`ui.profiles.separate_plan` and `ui.profiles.separate` are local desktop
+admin operations. Neither is an AI or MCP tool. Both require the open
+book’s `expected_scope`. The plan returns a revision, label, file count
+and counts of wallets, transactions and attachments. Applying requires
+the same revision, `confirm: "MOVE"`, the current label in `confirm_profile`,
+a new public set `name`, and `new_passphrase_secret` (at least 12 characters).
+Local authorization requires `auth_response.passphrase_secret` for the
+source database or `auth_response.plaintext_move_ack` of `MOVE BOOK` for
+a plaintext source. Success switches the source session to a remaining
+book and returns `moved`, `project_id` and `cleanup_required`. If cleanup is
+required, check the old attachments directory for remaining copies.
+See [storage and sharing limits](privacy-and-security.md#local-storage).
 
 `ui.profiles.create` accepts `{"workspace_id":"...","label":"..."}` and creates
-a new book in that book set. `workspace` and `profile` remain the daemon/API
-names for book set and book. It inherits fiat currency, tax country, long-term
-period, and gains algorithm from the active book in that set when available;
-otherwise it uses the first book in the set, then generic EUR/FIFO defaults for
-empty sets. It can also accept `source_profile_id` to copy those settings from a
-specific book in the same set; a book of the same country also keeps the
+a new book in that group. `workspace` and `profile` remain the daemon/API
+names for group and book. It inherits fiat currency, tax country, long-term
+period, and gains algorithm from the active book in that group when available.
+Otherwise it uses the first book in the group, then generic EUR/FIFO defaults for
+empty groups. It can also accept `source_profile_id` to copy those settings from a
+specific book in the same group. A book of the same country also keeps the
 source's own tax calendar. Wallets, accounts/buckets, and transactions are
 not copied. The new book becomes active.
 
@@ -887,19 +900,22 @@ Stale inputs or a changed snapshot require a new comparison.
 The desktop also sends `expected_input_version` on both the preview and
 application of active settings. Changes after preview require fresh review.
 
-`ui.workspace.create` accepts `{"label":"..."}` and creates an empty book set.
-`workspace` remains the daemon/API name. The daemon makes the new book set
-current and clears the active book until the user creates or switches to
-books inside that set.
+`ui.workspace.create` accepts `{"label":"..."}` and creates an empty group
+inside the current database. The daemon makes this workspace current and
+clears the active book until the user creates or switches to a book. A new
+book set uses `ui.projects.create` and has a separate database.
+Encrypted creation initializes and verifies the database in a temporary
+directory before publishing the new folder and selecting it in the catalog.
+An encryption failure leaves the previous selection unchanged.
 
 `ui.workspace.delete` accepts
-`{"confirm":"DELETE","confirm_workspace":"..."}` for the current book set. Like
-wallet deletes, encrypted databases require `args.auth_response.passphrase_secret`
-and plaintext databases require `DELETE LOCAL DATA`.
+`{"confirm":"DELETE","confirm_workspace":"..."}` for the current group.
+Encrypted databases require `args.auth_response.passphrase_secret` and
+plaintext databases require `DELETE LOCAL DATA`.
 
 `ui.profiles.reset_data` accepts
 `{"confirm":"RESET","confirm_profile":"...","clear_shared_rates":false,"wipe_everything":false}`
-for the current book. It keeps the current book set, book, bucket/account
+for the current book. It keeps the current group, book, bucket/account
 rows, wallet connection rows, configured backends and every decision and
 document, then deletes synced transactions, journals and observer state. It
 also empties every wallet source's sync checkpoint (keeping its pause and
@@ -1379,23 +1395,25 @@ names to remove. `wallet_material`
 overwrites the receive/change descriptors when present so users can paste a
 fresh export to fix a typo. `ui.wallets.delete` accepts
 `{"wallet":"...","confirm":"DELETE","confirm_wallet":"...","cascade":true|false}`.
-Both kinds are sensitive local-state changes: encrypted databases require
-`args.auth_response.passphrase_secret`, verified with the same throwaway
-SQLCipher round-trip used by reveal requests; plaintext databases require an
-explicit acknowledgement (`CHANGE LOCAL DATA` for updates, `DELETE LOCAL DATA`
-for deletes). An update that only renames the wallet (`label` alone) needs
-neither: a name opens no connection and changes no accounting. Any config
-change or `clear` beside it still asks, and the desktop's Edit dialog shows the
-passphrase or acknowledgement field only then. `{"wallet":"...","deprecated":true|false}` archives or restores the
-wallet. It is authenticated like every other update: besides taking the wallet
-out of Refresh all and background refresh once it has synced (a wallet that never
-synced, and a forced-full sync of all wallets, still include it; see
-[backends](backends.md)), `deprecated` decides custody's owner when two wallets
-claim the same coins (the non-archived one wins), so it is an accounting input.
-The desktop's Archive dialog is the plaintext acknowledgement on a plaintext book
-and asks for the passphrase on an encrypted one. Asking for the state the wallet
-is already in writes nothing (journal inputs stay as they are), so a repeated or
-retried request has no effect.
+The desktop uses the unlocked session for these operations. It sends
+`expected_scope` (the open workspace and profile IDs) and `expected_wallet_id`.
+The latter must equal both `wallet` and the resolved source ID. Deletion also
+requires `confirm` and the exact current label in `confirm_wallet`. The desktop
+sends these after a single confirmation that names the source and describes
+the cascade. These checks guard against acting on the wrong source. They
+are not independent authentication.
+
+For compatibility, requests without `expected_wallet_id` still require
+`args.auth_response.passphrase_secret` on encrypted databases or a plaintext
+acknowledgement (`CHANGE LOCAL DATA` or `DELETE LOCAL DATA`), except for
+label-only updates. Wallet export authorization is unchanged.
+
+`{"wallet":"...","deprecated":true|false}` archives or restores the
+wallet. Once the wallet has synced, archiving removes it from Refresh all
+and background refresh. A forced full sync still includes it (see
+[backends](backends.md)). When two wallets claim the same coins, the
+non-archived one wins, so `deprecated` is an accounting input. Requesting
+the current state again leaves the journal inputs unchanged.
 
 For a store-wide archive or restore the desktop sends each wallet ID with
 `expected_exclusive_store: {"backend":"…","store_id":"…"}`. This condition
@@ -1405,6 +1423,13 @@ store. A moved, shared or detached wallet causes a conflict. An individual
 wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
+
+`ui.projects.rename` updates the open set’s public catalog name. It takes
+`project_id`, `expected_name` and `name`. The open database root must match
+exactly one catalog entry with that ID and previous name. The new name
+must be unique ignoring case, trimmed and 1–80 characters without control
+characters. This desktop-only action returns the updated catalog entry.
+It does not open a database, move files, select a set or change credentials.
 
 [Smart Import](smart-import.md) has three native desktop operations.
 `ui.wallets.inbox_preview` accepts `paths`, a list of selected files and

@@ -479,6 +479,10 @@ pub fn review(app: &mut App) {
     let f = &app.reports.books.form;
     let Some(base) = f.base.clone() else { return };
     let Some(c) = choices(f) else { return };
+    if label != base.label && !crate::book_name::supported(&label) {
+        app.reports.books.error = Some(t("onboarding:books.unsupportedName"));
+        return;
+    }
     let switched = f.country != base.tax_country;
     let mut invalid: Vec<&'static str> = Vec::new();
     if label.is_empty() {

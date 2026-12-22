@@ -1,5 +1,6 @@
-//! Local project catalog services. These never open or unlock a book.
+//! Local project catalog services, including verified creation of encrypted sets.
 use super::*;
+pub mod separate;
 use kassiber_paths::{Catalog, Context, ProjectEntry, DB_FILENAME};
 use std::path::{Path, PathBuf};
 
@@ -54,6 +55,43 @@ pub fn get_project(context: &Context, reference: &str) -> Result<ProjectEntry> {
             .with_details(dict([("project_id", s(reference))]))
         })
 }
+/// Edit only the public catalog alias. Never derive a path or a new ID from it.
+pub fn rename(
+    context: &Context,
+    id: &str,
+    data_root: &Path,
+    expected_name: &str,
+    name: &str,
+) -> Result<ProjectEntry> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
+        return Err(AppError::new("validation", "invalid project name"));
+    }
+    let mut catalog = read(context)?;
+    let mut matching = catalog
+        .projects
+        .iter_mut()
+        .filter(|p| p.path.join("data") == data_root);
+    let entry = matching
+        .next()
+        .filter(|p| p.id == id && p.name == expected_name && matching.next().is_none())
+        .ok_or_else(|| AppError::new("project_mismatch", "the open project or name has changed"))?;
+    entry.name = name.to_owned();
+    let renamed = entry.clone();
+    if catalog
+        .projects
+        .iter()
+        .any(|other| other.id != id && other.name.to_lowercase() == name.to_lowercase())
+    {
+        return Err(AppError::new(
+            "project_exists",
+            "project name already in use",
+        ));
+    }
+    write(context, &catalog)?;
+    Ok(renamed)
+}
+
 pub fn payload(entry: &ProjectEntry) -> Value {
     let path = |path: &Path| s(path.to_string_lossy().as_ref());
     dict([
@@ -134,14 +172,14 @@ pub fn execute(context: &Context, command: &str, args: &Value) -> Result<Value> 
             write(context, &catalog)?;
             Ok(payload(&entry))
         }
-        "projects.create" => create(context, args).map(|entry| payload(&entry)),
+        "projects.create" => create(context, args, None).map(|entry| payload(&entry)),
         _ => Err(AppError::new(
             "not_implemented",
             "project operation is not implemented",
         )),
     }
 }
-fn create(context: &Context, args: &Value) -> Result<ProjectEntry> {
+fn create(context: &Context, args: &Value, passphrase: Option<&str>) -> Result<ProjectEntry> {
     let name = text(args, "name");
     let requested_id = optional(args, "project_id")
         .filter(|v| truthy(v))
@@ -186,9 +224,42 @@ fn create(context: &Context, args: &Value) -> Result<ProjectEntry> {
         )
         .with_details(dict([("database", s(database.to_string_lossy().as_ref()))])));
     }
-    directory(&root)?;
-    for name in ["data", "config", "exports", "attachments"] {
-        directory(&root.join(name))?;
+    let initialize = |path: &Path| -> Result<()> {
+        directory(path)?;
+        for name in ["data", "config", "exports", "attachments"] {
+            directory(&path.join(name))?;
+        }
+        Ok(())
+    };
+    if let Some(passphrase) = passphrase {
+        // Stage the entire set, including any incomplete SQLCipher candidate.
+        // A failed initialization leaves the original selection and name available.
+        let parent = root
+            .parent()
+            .ok_or_else(|| AppError::new("validation", "missing project parent"))?;
+        directory(parent)?;
+        let stage = tempfile::Builder::new()
+            .prefix(".create-")
+            .tempdir_in(parent)
+            .map_err(|e| io_error(e, parent))?;
+        initialize(stage.path())?;
+        let staged = stage.path().join("data").join(DB_FILENAME);
+        kassiber_store::encryption::create_empty_database(&staged, passphrase)
+            .map_err(storage_error)?;
+        catalog = read(context)?;
+        if catalog
+            .projects
+            .iter()
+            .any(|e| e.id == id || e.path == root)
+        {
+            return Err(AppError::new("project_exists", "project already exists"));
+        }
+        kassiber_paths::durable::rename_noreplace(stage.path(), &root)
+            .map_err(|e| io_error(e, &root))?;
+        let _ = stage.keep();
+        kassiber_store::layout::sync_new_project(&root, None).map_err(storage_error)?;
+    } else {
+        initialize(&root)?;
     }
     let stripped = kassiber_pytext::strip(&name);
     let mut entry = ProjectEntry {
@@ -316,10 +387,11 @@ pub fn create_for_desktop(
     name: &str,
     project_id: Option<&str>,
     select: bool,
+    passphrase: Option<&str>,
 ) -> Result<ProjectEntry> {
     let mut args = vec![("name", s(name)), ("no_select", Value::Bool(!select))];
     if let Some(id) = project_id {
         args.push(("project_id", s(id)));
     }
-    create(context, &dict(args))
+    create(context, &dict(args), passphrase)
 }

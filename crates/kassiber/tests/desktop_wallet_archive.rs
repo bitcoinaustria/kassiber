@@ -1,6 +1,6 @@
 //! Archiving a wallet from the desktop (docs/reference/daemon.md): an
-//! `ui.wallets.update` that sets `deprecated` alone is authenticated like every
-//! other wallet change (`deprecated` also decides which of two wallets claiming
+//! `ui.wallets.update` bound to a source and book uses the unlocked session.
+//! Unbound requests still authenticate (`deprecated` decides which of two wallets claiming
 //! the same coins owns them), and asking for the state the wallet is already in
 //! writes nothing.
 
@@ -12,6 +12,50 @@ use kassiber_pyjson::Value;
 use support::{kind_of, path, text, Desk};
 
 const UPDATE: &str = "ui.wallets.update";
+
+#[test]
+fn confirmed_source_changes_are_bound_to_book_id_and_current_delete_label() {
+    let mut desk = Desk::new("desktop_wallet_archive_unrecorded");
+    desk.encrypt("synthetic archive passphrase");
+    let mut args =
+        serde_json::json!({"wallet":"exchange","expected_wallet_id":"exchange","deprecated":true});
+    assert_eq!(
+        error_code(&desk.ask(UPDATE, &args.to_string())),
+        "validation"
+    );
+    args["expected_scope"] = serde_json::json!({"workspace_id":"w","profile_id":"foreign"});
+    assert_eq!(
+        error_code(&desk.ask(UPDATE, &args.to_string())),
+        "stale_context"
+    );
+    args["expected_scope"]["profile_id"] = "p".into();
+    args["expected_wallet_id"] = "other".into();
+    assert_eq!(
+        error_code(&desk.ask(UPDATE, &args.to_string())),
+        "stale_context"
+    );
+    assert_eq!(deprecated(&desk, "exchange"), None);
+    args["expected_wallet_id"] = "exchange".into();
+    assert_eq!(kind_of(&desk.ask(UPDATE, &args.to_string())), UPDATE);
+    assert_eq!(deprecated(&desk, "exchange"), Some(true));
+    let delete = "ui.wallets.delete";
+    args.as_object_mut().unwrap().remove("deprecated");
+    args["cascade"] = true.into();
+    args["confirm_wallet"] = "Exchange".into();
+    assert_eq!(
+        error_code(&desk.ask(delete, &args.to_string())),
+        "validation"
+    );
+    args["confirm"] = "DELETE".into();
+    args["confirm_wallet"] = "Old name".into();
+    assert_eq!(
+        error_code(&desk.ask(delete, &args.to_string())),
+        "validation"
+    );
+    args["confirm_wallet"] = "Exchange".into();
+    let result = desk.ask(delete, &args.to_string());
+    assert_eq!(kind_of(&result), delete, "{result:?}");
+}
 const ACK: &str = r#""auth_response": {"plaintext_change_ack": "CHANGE LOCAL DATA"}"#;
 
 fn deprecated(desk: &Desk, wallet: &str) -> Option<bool> {

@@ -14,12 +14,17 @@ use crate::txdetail::widgets::{field, form_kit};
 use crate::ui::button::{self, Size, Variant};
 use crate::ui::ic;
 
+pub(crate) mod sets;
+
 /// The lock screen's state (LockScreen.tsx); reset by every lock and unlock.
 pub struct LockUi {
+    pub sets: sets::Catalog,
     pub passphrase: TextEdit,
     pub revealed: bool,
     pub error: Option<String>,
     pub submitting: bool,
+    retry_until: f64,
+    pub retry_seconds: u64,
     /// Unlock attempts on this screen.
     pub attempt: u32,
     /// A book whose opening asked for its passphrase (`pendingProjectUnlock`): the unlock opens
@@ -41,10 +46,13 @@ impl Default for LockUi {
         let mut passphrase = TextEdit::new("");
         passphrase.focused = true;
         LockUi {
+            sets: Default::default(),
             passphrase,
             revealed: false,
             error: None,
             submitting: false,
+            retry_until: 0.0,
+            retry_seconds: 0,
             attempt: 0,
             pending_project: None,
             touch_submitting: false,
@@ -55,9 +63,30 @@ impl Default for LockUi {
     }
 }
 
-/// The lock wordmark's points per pixel: small over the book's name. The sunrise draws the
+impl LockUi {
+    // The daemon enforces the delay per database. This local display is reset on set change.
+    pub fn wait_before_retry(&mut self, now: f64, seconds: u64) {
+        self.retry_until = now + seconds as f64;
+        self.retry_seconds = seconds;
+    }
+
+    pub fn poll_retry(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        if self.retry_seconds == 0 {
+            return false;
+        }
+        let remaining = (self.retry_until - now).max(0.0);
+        let seconds = remaining.ceil() as u64;
+        if seconds > 0 {
+            let next_tick = remaining - (seconds - 1) as f64;
+            tx.wake_after(std::time::Duration::from_secs_f64(next_tick.max(0.01)));
+        }
+        std::mem::replace(&mut self.retry_seconds, seconds) != seconds
+    }
+}
+
+/// The lock wordmark's points per pixel above the card. The sunrise draws the
 /// wordmark at the same size where it stood (`crate::art::sunrise_overlay`).
-pub const LOCK_MARK_CELL: f32 = 2.0;
+pub const LOCK_MARK_CELL: f32 = 2.5;
 
 /// Whether the lock screen leads with the Touch ID button: a passphrase saved for Touch ID
 /// can be used, and the user has not switched to typing it (a running Touch ID unlock always
@@ -70,6 +99,9 @@ pub fn touch_first(app: &App) -> bool {
 /// text typed while the Touch ID button leads switches to the passphrase, starting it with that
 /// text.
 pub fn on_lock_key(app: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if app.lock.sets.open {
+        return false;
+    }
     // The title bar's alpha popover closes with Escape here too.
     if ev.key == rune::Key::Escape && app.shell.popup.is_some() {
         app.shell.popup = None;
@@ -108,7 +140,7 @@ pub fn lock(app: &mut App) {
 /// The lock screen's submit: the passphrase (or, for a plaintext book, nothing) to the daemon.
 /// When the unlock should also save it for Touch ID, the passphrase is kept until it succeeds.
 pub fn unlock(app: &mut App) {
-    if app.lock.touch_submitting {
+    if app.lock.touch_submitting || app.lock.retry_seconds > 0 {
         return;
     }
     crate::secrets::before_passphrase_unlock(app);
@@ -129,9 +161,8 @@ fn ink2(tk: &Tk) -> Color {
 }
 
 /// The lock screen inside the page panel, which the shell already draws full width with the
-/// sidebar gone, over the dawn light's night side (`crate::art`). One glass card, the size of a
-/// sign-in card, a little above the middle: the small wordmark (it decrypts while an unlock
-/// runs), a catalog label or generic heading and whether it is encrypted, then one way in. With a
+/// sidebar gone, over the dawn light's night side (`crate::art`). The animated wordmark sits
+/// above a glass card with the public catalog label, encryption state and a way in. With a
 /// passphrase saved for Touch ID that is the Touch ID button ("Use passphrase instead" under
 /// it); otherwise the passphrase field and the Unlock button (or "Open books" for a plaintext
 /// book). One reserved line carries the refusal or the Caps Lock note, then the Touch ID notes.
@@ -153,16 +184,19 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .gap(tk.r(0.75));
     // The way in, the reserved line and the other way in (with Touch ID leading, its way out
     // comes before the line), then the Touch ID notes.
+    let blocked = busy || l.retry_seconds > 0;
     form = form.child(if touch {
-        touch_button(tk, l.touch_submitting, busy)
+        touch_button(tk, l.touch_submitting, blocked)
     } else if required {
         col()
             .w_full()
             .gap(tk.r(0.75))
             .child(passphrase_field(app, tk, busy))
-            .child(unlock_button(tk, l.submitting, &t("chrome:lock.unlock"), busy).on_press(unlock))
+            .child(
+                unlock_button(tk, l.submitting, &t("chrome:lock.unlock"), blocked).on_press(unlock),
+            )
     } else {
-        unlock_button(tk, l.submitting, &t("chrome:lock.openBooks"), busy)
+        unlock_button(tk, l.submitting, &t("chrome:lock.openBooks"), blocked)
             .autofocus()
             .on_press(unlock)
     });
@@ -227,53 +261,38 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
     // Keep private workspace and profile names off the lock screen.
     let name = book_name(app);
     let heading = name.clone().unwrap_or_else(|| t("chrome:lock.title"));
-    let mut identity = col()
+    let title = text(heading)
+        .font(
+            TextStyle::new(tk.r(1.5), 600.0)
+                .lh(tk.r(2.0))
+                .tracking(-tk.r(1.5) * 0.02),
+        )
+        .color(tk.fg)
+        .role("heading")
+        .level(1)
+        .wrap_anywhere()
+        .max_w(FORM_W)
+        .align(rune::Align::Center);
+    let title = sets::selector(app, tk, layer, title);
+    let identity = col()
         .key("sh-lock-identity")
         .w_full()
         .items_center()
-        .child(word.mb(tk.r(1.25)))
-        .child(
-            text(heading)
-                .font(
-                    TextStyle::new(tk.r(1.5), 600.0)
-                        .lh(tk.r(2.0))
-                        .tracking(-tk.r(1.5) * 0.02),
-                )
-                .color(tk.fg)
-                .role("heading")
-                .level(1)
-                .wrap_anywhere()
-                .max_w(FORM_W)
-                .align(rune::Align::Center),
-        );
-    let state = if required {
-        Some((&I::LOCK_KEYHOLE, t("chrome:lock.encrypted")))
-    } else {
-        // Without a name the heading already says the books are locked; with one, a plaintext
-        // book says so under it.
-        name.is_some()
-            .then(|| (&I::SHIELD_OFF, t("onboarding:stepper.summary.plaintext")))
-    };
-    if let Some((glyph, words)) = state {
-        identity = identity.child(
-            row()
-                .key("sh-lock-book")
-                .mt(tk.r(0.375))
-                .gap(tk.r(0.375))
-                .center_y()
-                .child(ic(glyph, tk.r(0.875), tk.muted_fg))
-                .child(text(words).font(tk.tsm(400.0)).color(tk.muted_fg)),
-        );
-    }
-
+        .child(title);
     // The card's tray: the ways out, in a quieter band attached under the form.
+    let other_label = "chrome:lock.openOtherBooks";
+    let other_label = if l.sets.available() {
+        "chrome:importRoot.backToSetup"
+    } else {
+        other_label
+    };
     let other = button::button(
         tk,
         "sh-lock-other",
         Variant::Link,
         Size::Sm,
         Some(&I::ARROW_LEFT),
-        &t("chrome:lock.openOtherBooks"),
+        &t(other_label),
         !l.submitting,
     )
     .on_press(open_other_books);
@@ -307,7 +326,6 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         0.74,
     )
     .clip_rounded(tk.r(1.0))
-    .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.content = Some(r))
     .child(
         col()
             .w_full()
@@ -321,17 +339,22 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
     )
     .child(tray);
 
-    // `m-auto`: a little above the middle of the panel (the optical centre, clear of the
-    // horizon), scrolling to the card in a short window; the version at the foot.
+    // Centre the pair together and keep the sky quiet behind both elements.
+    let content = col()
+        .items_center()
+        .gap(tk.r(1.75).clamp(24., 32.))
+        .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.content = Some(r))
+        .child(word)
+        .child(card);
     let mut page = col()
         .key("sh-lock-screen")
         .w_full()
         .h(panel_h)
         .px(tk.r(1.5))
         .items_center()
-        .child(el().grow(0.8).min_h(tk.r(2.0)))
-        .child(card)
-        .child(el().grow(1.2).min_h(tk.r(2.0)));
+        .child(el().grow(1.).min_h(tk.r(1.5)))
+        .child(content)
+        .child(el().grow(1.).min_h(tk.r(1.5)));
     if let Some(v) = version_label(app) {
         page = page.child(
             text(v)
@@ -481,6 +504,16 @@ fn status_line(app: &App, tk: &Tk, width: f32, touch: bool) -> El {
         .gap(tk.r(0.375))
         .justify_center();
     let (key, role, glyph, color, words) = match &l.error {
+        _ if l.retry_seconds > 0 => (
+            "sh-lock-retry",
+            "status",
+            &I::CLOCK,
+            tk.warn.solid,
+            tr(
+                "chrome:lock.retryIn",
+                &[("seconds", &l.retry_seconds.to_string())],
+            ),
+        ),
         Some(e) => (
             "sh-lock-error",
             "alert",

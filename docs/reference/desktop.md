@@ -157,12 +157,21 @@ links.
 The Welcome screen can open existing local books: the native folder picker
 (Rune's file dialogs) opens near the default state root, accepts either a
 project folder or its `data/` folder, records the approved data root, restarts
-the daemon with that `--data-root`, and then lists local books grouped by
-books set (`src/onboarding/projects.rs`). Only an approved data root is opened
-again. SQLCipher databases must be unlocked before book names can be read
+the daemon with that `--data-root`, and then lists local books by
+workspace group (`src/onboarding/projects.rs`). Only an approved data root is opened
+again. On the opening card, expand the folder name to check the full
+path. **Choose another folder** opens the native picker there. Cancelling
+keeps the previous selection and filter. If you select an invalid folder,
+you can select the original folder again without unlocking it a second time.
+After unlocking, select a book by name. With five or more books, search by
+book or group. SQLCipher databases must be unlocked before book names can be read
 because the internal workspace/profile rows live inside the encrypted
-database. Closing an opened folder returns the daemon to the launch's own
-root.
+database. If the list fails to load after a successful unlock, **Reload books**
+retries the read. If the daemon requests authentication again, the picker
+discards the previous list and pending selection and asks for the encrypted
+file's passphrase again. The folder picker rejects an incomplete database
+header before asking for a passphrase. Closing an opened folder returns the
+daemon to the launch's own root.
 
 Release desktop packages bundle the Rust `kassiber` binary as a
 `kassiber-cli-<target triple>` sidecar, with the AI provider broker beside it
@@ -186,7 +195,49 @@ privacy, network, lock and the optional side panel stay directly available.
 offers layout editing and, for connected books outside the demo, adding a
 connection. Search stays at the top of the sidebar. Support and Extras scroll
 with the page links, keeping Settings and the book switcher at the bottom.
-Use the switcher to find a book, switch book sets, manage books or try a demo.
+The switcher searches open books, their groups and other sets’ public names.
+Use it to switch books or sets, manage books or try a demo.
+In **Manage books**, double-click the open set’s name (including **Default**)
+or right-click and choose **Rename book set**. Keyboard users can focus the
+name and press Enter. The public name appears before unlock. Changing it
+leaves the folder, database, passphrase, groups and books unchanged.
+In **Manage books**, **New set** locks the current session and starts setup
+for a separate database. Choose the set name, first book and encryption.
+**Add book** uses the open database. Its books share one unlock, including
+books in different groups (workspaces). A group organizes books within a set.
+Selecting another encrypted set asks for that set’s passphrase before listing
+its books. A demo or a launch pinned to a data folder omits **New set**.
+A padlock on a folder means its database is encrypted. With five or more
+books and other sets combined, search filters open groups and books by
+name, tax policy, country or currency. Closed sets match only their public
+names. Selecting a book row opens it. Right-click any book to see its actions
+without switching books, or hover or tab into the row and choose **⋯**.
+**Rename** changes only that book’s name. **Pin to top** keeps the book first
+within its group here and in the sidebar switcher. Multiple pins keep their
+usual order. Choose **Unpin** to restore the usual position. Pins are local
+to this desktop and book set. **Use as template** starts a new book with
+the selected book’s settings, leaving its wallets and transactions behind.
+Setup and book renaming reject line breaks and `# , : ; = [ ] %` in new
+book names because reports use them in configuration files. Existing names
+stay unchanged. This restriction does not apply to a set's public name.
+
+To split a managed set with at least two books, open the book to move,
+then choose **Move to a new set** in its row menu. Review the counts,
+choose a public set name and a new passphrase, then confirm removal.
+In the signed macOS app, if Touch ID is set up for the original set, choose
+**Move with Touch ID** or enter that set’s passphrase instead. Cancelling Touch ID
+returns to manual entry without moving the book. Other encrypted sets require
+their current passphrase. For a plaintext source, tick the confirmation box.
+Kassiber verifies the new encrypted database and its referenced files
+before committing removal. The original set stays open on another book.
+Open the new set with its own passphrase. Reconnect servers and select
+local import files again before the next sync. Manual rates stay in the
+original set. Filed report notices follow the book. Chain analysis watches
+and private Liquid blinding keys prevent a move.
+Previous backups still hold the original data. If interrupted, check both
+sets before retrying. [Storage and sharing limits](privacy-and-security.md#local-storage)
+apply even to a set with a single book.
+
 In a narrow window the sidebar opens temporarily without changing its saved
 collapsed or expanded state.
 
@@ -198,16 +249,22 @@ the bar's controls move to the window's edge. On Windows the window has no
 native title bar: the same row moves the window and Rune draws the caption
 buttons at its trailing edge. Linux keeps its native decorated frame, and the
 row is an in-app toolbar. Welcome, setup and the lock screen extend the
-background behind the drag region. The lock screen shows a glass card about
-the book it opens. The card sits just above centre and shows a small wordmark,
-the project catalog name or a generic heading, and the book’s encryption
-status. A book saved for Touch ID leads with an Unlock with Touch ID
+background behind the drag region. The lock screen centres the monochrome
+Kassiber wordmark above a glass card. The card starts with the public catalog
+name or a generic heading and a folder icon showing encryption status.
+When multiple managed sets are available, choose one from the heading.
+The three most recently opened sets come first, followed
+by the others in alphabetical order. From six sets, the menu searches public
+names and shows up to seven rows before scrolling. Arrow keys move through
+matches, Enter chooses a set and Escape closes the menu.
+Changing the selection clears any passphrase draft
+and waits for an explicit unlock. A book saved for Touch ID leads with an Unlock with Touch ID
 button and a "Use passphrase instead" link; typing anything switches to the
 passphrase too. Otherwise the passphrase field (only the reveal button inside)
 sits over a full-width Unlock button, with "Use Touch ID instead" under it when
 Touch ID can be used; a plaintext book gets an Open books button. One reserved
 line under the button shows a refusal, or a Caps Lock note while the passphrase
-is typed. Open other books and Try the demo sit in a tray along the card's foot,
+is typed. Back to setup (Open other books for a single set) and Try the demo sit in a tray along the card’s foot,
 the app version at the foot of the panel; the alpha chip sits at the title bar's right end, as on the start
 screen and in setup. Open other books only clears the UI session and returns to
 the start screen; it deletes no books. While the native Touch ID prompt is open,
@@ -215,7 +272,7 @@ the Touch ID button shows a spinner and the waiting status. Cancelling the
 prompt leaves the button ready again; a refusal that asks for the passphrase
 brings the field forward.
 
-Touch ID belongs to a book: each encrypted book has its own saved passphrase,
+Touch ID belongs to the database. Each encrypted set has its own saved passphrase,
 and there is no app-wide Touch ID switch. A book saved for Touch ID shows the
 Touch ID button and prompts by itself at launch and when another book is opened
 from the switcher; cancelling the prompt returns to the button, and Forget
@@ -510,6 +567,10 @@ default-root migration moves it (`src/persist/file.rs`).
 The lock screen uses the project name from the local catalog when
 available and a generic heading otherwise. Choose a neutral project name if
 you share your screen or allow other software to read your local files.
+Unlock failures use localized messages without raw daemon text. When the
+daemon reports a retry delay, the lock screen counts down in seconds. You
+can edit the field or choose another set during the wait. Unlocking always
+requires a new action after the countdown.
 After unlock, the switcher gets workspace and profile names from the open
 database. Preferences remember the launch target without caching those names.
 See [local metadata](privacy-and-security.md#local-storage) for what remains visible.
@@ -914,13 +975,19 @@ latest reported balance differs (or waits for the next sync), with its
 reported, booked and difference amounts, or as one quiet row when a stored
 balance (exchange API, holdings check, your own entry) matches; a derived
 chain or node check that matches is not shown there, since it compares the
-book with the data it came from. Details keeps the coverage row for a current source. Other tabs omit
-an empty Status card. "No activity after…" and Clear statement are also
-in the header's More menu. An archived wallet (More
-menu → Archive wallet…, one confirmation that is the plaintext acknowledgement
-on a plaintext book and asks for the passphrase on an encrypted one; Restore
-wallet undoes it at once, after the passphrase on an encrypted book; a wallet
-that never synced, and a full rescan of all wallets, still include it) shows
+book with the data it came from. Details keeps the coverage row for a current
+source. Other tabs omit an empty Status card. "No activity after…" and Clear
+statement are also in the header’s More menu.
+
+The unlocked session authorizes source edits, asset scope changes, archiving
+and restoring. **Delete source** names the source and warns that deleting it
+also removes its imported transactions from this book permanently. Confirm
+once or cancel. There is no passphrase or text to retype. Copying a wallet
+export and deleting a whole group retain their separate checks.
+
+Choose **Archive wallet** and confirm once. Restore takes effect immediately.
+Refresh all still includes wallets that have never synced, and a full rescan
+includes all wallets. An archived wallet shows
 an Archived row with Restore instead of the Behind state, and once it has
 synced instead of the no-backend row and Sync now (until then Refresh all still
 includes it), plus an amber row while it still holds bitcoin; the wallets list puts
