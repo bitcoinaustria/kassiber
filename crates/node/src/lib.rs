@@ -260,12 +260,7 @@ impl Job {
             &mut tor,
             &mut accepted,
         );
-        if !accepted
-            && matches!(
-                result,
-                Err("exited" | "wrong_chain" | "existing_settings" | "storage")
-            )
-        {
+        if !accepted && matches!(result, Err("exited" | "wrong_chain" | "storage")) {
             fs::remove_file(root.join("storage")).map_err(|_| "storage")?;
         }
         result
@@ -291,16 +286,17 @@ impl Job {
                     vec!["-blockfilterindex=1".to_owned()],
                 )
             }
-            Some(saved) => {
+            Some(pruned) => {
                 check_owned(&data)?;
-                let target = existing::current_target(&data, saved)?;
-                let mut extra: Vec<String> = existing::indexes(&data, target)?
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect();
+                // Core cannot build an index once blocks are gone. The owner's
+                // indexes can catch up later, because no block is deleted.
+                let mut extra = Vec::new();
+                if !pruned {
+                    extra.push("-blockfilterindex=1".to_owned());
+                }
                 let wallets = existing::wallet_dir(&data)?;
                 extra.push(format!("-walletdir={}", wallets.to_str().ok_or("storage")?));
-                (target, extra)
+                (existing::prune_flag(pruned), extra)
             }
         };
         check_settings(&data)?;
@@ -659,14 +655,7 @@ impl Supervisor {
                     Some(Value::Null) => Location::Local,
                     Some(Value::Str(folder)) => {
                         Location::pick(&root, Path::new(folder.as_str().ok_or_else(invalid)?))
-                            .map_err(|e| match e {
-                                "existing_settings" => AppError::new(
-                                    "node_existing_settings",
-                                    "This node's settings cannot be kept",
-                                )
-                                .with_hint("Its bitcoin.conf or settings.json uses blocksdir, includeconf or an unreadable prune value. Start that node yourself and connect to it."),
-                                _ => invalid(),
-                            })?
+                            .map_err(|_| invalid())?
                     }
                     _ => return Err(invalid()),
                 };
@@ -724,7 +713,7 @@ impl Supervisor {
                 })?;
                 if !install::supported()
                     || !location.connected(&root)
-                    || location.existing().is_some_and(|t| (t > 0) != *pruned)
+                    || location.existing().is_some_and(|now| now != *pruned)
                     || storage(&root)
                         .map_err(|_| invalid())?
                         .is_some_and(|v| v.pruned != *pruned)
@@ -847,7 +836,7 @@ impl Supervisor {
                 saved
                     .map(|v| v.pruned)
                     .or_else(|| bg.map(|s| s.pruned))
-                    .or_else(|| location.existing().map(|target| target > 0))
+                    .or_else(|| location.existing())
                     .map_or(Value::Null, Value::Bool),
             ),
             ("configured", Value::Bool(configured)),
@@ -1279,7 +1268,7 @@ mod tests {
             };
             let location = Location::pick(&root, &data).unwrap();
             assert_eq!(location.data(&root), data);
-            assert_eq!(location.existing(), Some(u64::from(pruned)));
+            assert_eq!(location.existing(), Some(pruned));
             let mut refused = run(&location);
             let (job, handle) = refused.worker.take().unwrap();
             handle.join().unwrap();
