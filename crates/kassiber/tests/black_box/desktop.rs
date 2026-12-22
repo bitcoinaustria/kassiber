@@ -72,7 +72,21 @@ fn legacy_csv_recovery_requires_review_and_explicit_rollback() {
 
 #[test]
 fn rollback_of_a_paired_transfer_keeps_the_anchor_and_allows_explicit_unpair() {
+    check_unpair_after_rollback(false);
+}
+
+#[test]
+fn unpair_after_both_imports_are_rolled_back_retires_the_component() {
+    check_unpair_after_rollback(true);
+}
+
+fn check_unpair_after_rollback(both: bool) {
     let book = book();
+    // Isolate the two wallets under review from the fixture's mixed networks.
+    book.sql(
+        "DELETE FROM transactions WHERE id NOT IN ('b','c');
+              DELETE FROM wallets WHERE id NOT IN ('ln','exchange');",
+    );
     book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted)
         VALUES('run','w','p','exchange','csv','source.csv','2025',1);
         INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('run','c');");
@@ -103,8 +117,71 @@ fn rollback_of_a_paired_transfer_keeps_the_anchor_and_allows_explicit_unpair() {
     let result: Value = serde_json::from_str(&response[0]).unwrap();
     assert!(result["error"].is_null(), "{result}");
     assert_eq!(book.query_strings("SELECT state FROM custody_components WHERE id IN (SELECT component_id FROM custody_component_economic_terms)"),["active"]);
+    if both {
+        book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted)
+            SELECT 'second','w','p',wallet_id,'csv','second.csv','2025',1 FROM transactions WHERE id='b';
+            INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('second','b');");
+        let preview = run(&["imports", "rollback", "--batch", "second"]);
+        assert_eq!(preview["custody_legs_detached"], 1);
+        run(&[
+            "imports",
+            "rollback",
+            "--batch",
+            "second",
+            "--confirm",
+            "--plan-digest",
+            preview["plan_digest"].as_str().unwrap(),
+        ]);
+        assert_eq!(book.query_strings("SELECT anchor_transaction_id FROM custody_component_legs WHERE transaction_id IS NULL AND anchor_transaction_id IS NOT NULL ORDER BY anchor_transaction_id"),["b","c"]);
+    }
+    // A rebuild between rollback and unpair removes all memberships of
+    // incomplete components, even when one side still exists.
+    book.sql("DELETE FROM custody_component_transaction_memberships");
     run(&["transfers", "unpair", "--pair-id", &ids[0]]);
     assert_eq!(book.query_strings("SELECT state FROM custody_components WHERE id IN (SELECT component_id FROM custody_component_economic_terms)"),["superseded"]);
+    run(&["transfers", "unpair", "--pair-id", &ids[0]]);
+    run(&["journals", "process"]);
+    run(&["reports", "summary"]);
+}
+
+#[test]
+fn unpair_after_rollback_cannot_silently_discard_a_shared_payee() {
+    let book = book();
+    book.sql(
+        "UPDATE transactions SET amount=200002 WHERE id='c';
+        UPDATE wallets SET config_json='{}' WHERE id='custom';
+        UPDATE transactions SET kind='deposit',occurred_at='2025-02-01T00:00:00Z' WHERE id='e';",
+    );
+    let run = |args: &[&str]| {
+        let out = book.machine(args);
+        assert_eq!(out.code, 0, "{args:?} {}", out.text());
+        serde_json::from_str::<Value>(&out.text()).unwrap()["data"].clone()
+    };
+    run(&["transfers", "pair", "--tx-out", "c", "--tx-in", "b"]);
+    let ids=book.query_strings("SELECT legacy_source_id FROM custody_component_economic_terms WHERE term_kind='transaction_pair'");
+    run(&["transfers", "pair", "--tx-out", "c", "--tx-in", "e"]);
+    // Retract both ends of the first pair and rebuild memberships.
+    for id in ["c", "b"] {
+        book.sql(&format!("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted)
+            SELECT '{id}','w','p',wallet_id,'csv','source.csv','2025',1 FROM transactions WHERE id='{id}';
+            INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('{id}','{id}');"));
+        let plan = run(&["imports", "rollback", "--batch", id]);
+        run(&[
+            "imports",
+            "rollback",
+            "--batch",
+            id,
+            "--confirm",
+            "--plan-digest",
+            plan["plan_digest"].as_str().unwrap(),
+        ]);
+    }
+    book.sql("DELETE FROM custody_component_transaction_memberships");
+    let result = book.machine(&["transfers", "unpair", "--pair-id", &ids[0]]);
+    let error = serde_json::from_str::<Value>(&result.text()).unwrap();
+    assert_eq!(error["error"]["code"], "conflict", "{error}");
+    assert!(error["error"]["details"]["component_id"].is_string());
+    assert_eq!(book.query_strings("SELECT term.legacy_source_id FROM custody_component_economic_terms term JOIN custody_components c ON c.id=term.component_id WHERE c.state='active'").len(),2);
 }
 
 #[test]
