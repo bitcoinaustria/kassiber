@@ -315,7 +315,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .border_sides([0., 0., 0., 2.], tk.chart_btc.alpha(0.4));
     let mut matched = query.is_empty();
     for w in &p.workspaces {
-        let books = model::matching_books(w, query);
+        let mut books = model::matching_books(w, query);
+        books.sort_by_cached_key(|p| !crate::persist::book_pinned(app, &p.id));
         if books.is_empty() && !query.is_empty() && !w.name.to_lowercase().contains(query) {
             continue;
         }
@@ -730,6 +731,9 @@ fn book_row(
             .truncate()
             .shrink(),
     );
+    if crate::persist::book_pinned(app, &p.id) {
+        name_line = name_line.child(crate::shell::books::pin_mark(tk));
+    }
     if active {
         name_line = name_line.child(badge_secondary(
             tk,
@@ -864,9 +868,34 @@ fn row_menu(
     );
     if is_open {
         let (ws1, p1, ws2, p2) = (w.clone(), p.clone(), w.clone(), p.clone());
+        let pinned = crate::persist::book_pinned(app, &p.id);
+        let pin_label = t(if pinned {
+            "onboarding:books.row.unpin"
+        } else {
+            "onboarding:books.row.pin"
+        });
+        let pin_key = format!("books-row-pin-{}", p.id);
+        let pin_id = p.id.clone();
+        let rename_label = t("onboarding:books.row.rename");
+        let rename_key = format!("books-row-rename-{}", p.id);
+        let rename_id = p.id.clone();
         let settings_label = t("onboarding:books.row.settings");
         let copy_label = t("onboarding:books.row.copy");
         let mut items = vec![
+            (
+                kit::menu_item(tk, &pin_key, &I::PIN, &pin_label).on_press(move |a: &mut App| {
+                    kit::close_popup(a);
+                    crate::persist::set_book_pinned(a, &pin_id, !pinned);
+                }),
+                pin_key,
+                pin_label,
+            ),
+            (
+                kit::menu_item(tk, &rename_key, &I::PENCIL, &rename_label)
+                    .on_press(move |a: &mut App| dialogs::request_rename_book(a, &rename_id)),
+                rename_key,
+                rename_label,
+            ),
             (
                 kit::menu_item(
                     tk,
@@ -955,6 +984,8 @@ fn right_click_targets_the_book_without_switching() {
         assert!(rt.state.reports.books.pending_open.is_none());
         assert!(rt.find(&format!("books-row-settings-{book}")).is_some());
         assert!(rt.find(&format!("books-row-copy-{book}")).is_some());
+        assert!(rt.find(&format!("books-row-pin-{book}")).is_some());
+        assert!(rt.find(&format!("books-row-rename-{book}")).is_some());
         assert_eq!(rt.find("books-row-move").is_some(), can_move);
         rt.key(rune::KeyEvent {
             key: rune::Key::Escape,
@@ -963,4 +994,42 @@ fn right_click_targets_the_book_without_switching() {
         rt.frame(1. / 60.);
         assert!(rt.state.reports.books.popup.is_none());
     }
+    let choose = |rt: &mut rune::Runtime<App>, key: &str| {
+        rt.frame(0.25);
+        let (x, y) = rt.find("books-row-b").unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1. / 60.);
+        rt.frame(0.25);
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.25);
+    };
+    for pinned in [true, false] {
+        choose(&mut rt, "books-row-pin-b");
+        let current = rt.find("books-row-a").unwrap().1;
+        let other = rt.find("books-row-b").unwrap().1;
+        assert_eq!(other < current, pinned);
+        let rows = crate::shell::books::rows(&rt.state);
+        assert_eq!(rows[0].profile_id == "b", pinned);
+        assert!(rt.state.reports.books.pending_open.is_none());
+    }
+    choose(&mut rt, "books-row-rename-b");
+    let app = &mut rt.state;
+    assert_eq!(app.reports.books.name.text, "Other");
+    app.sent.clear();
+    app.reports.books.name.text = "  ".into();
+    dialogs::submit(app);
+    assert!(app.reports.books.error.is_some() && app.sent.is_empty());
+    app.reports.books.name.text = "  Renamed  ".into();
+    dialogs::submit(app);
+    assert_eq!(
+        app.sent,
+        [(
+            "ui.profiles.rename".into(),
+            json!({"profile_id":"b","label":"Renamed"})
+        )]
+    );
 }

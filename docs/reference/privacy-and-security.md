@@ -888,6 +888,9 @@ review and send only the required report and specific supporting evidence.
   launch target (the launch root or a hash identifying an approved folder),
   the encryption flag and whether backend setup was custom. The hash is a
   lookup hint, never a credential. First-sync markers also use root hashes.
+  Each book pin stores a hash of the data root and profile ID together.
+  The list reveals the number of saved pins. It stores no book names, raw
+  IDs or paths. Demo pins last only for the demo session.
   On upgrade, the desktop replaces the old identity and removes name-based
   markers on its first preferences save, even while locked. This does not
   clean old backups. Workspace and profile names, tax rules and accounting

@@ -66,6 +66,29 @@ pub fn request_book_settings(app: &mut App, ws: &Workspace, p: &Profile) {
     super::settings::open(app, &ws.id, &p.id, &p.name);
 }
 
+pub fn request_rename_book(app: &mut App, id: &str) {
+    if app.locked || app.reports.books.submitting || app.reports.books.pending_open.is_some() {
+        return;
+    }
+    let profiles = super::snapshot(app);
+    let Some(book) = profiles
+        .workspaces
+        .iter()
+        .flat_map(|w| &w.profiles)
+        .find(|p| p.id == id)
+    else {
+        return;
+    };
+    let b = &mut app.reports.books;
+    b.popup = None;
+    b.error = None;
+    b.name = fresh_name(&book.name);
+    b.dialog = Some(Dialog::RenameBook {
+        id: book.id.clone(),
+        previous: book.name.clone(),
+    });
+}
+
 pub fn request_rename_set(app: &mut App) {
     if app.locked
         || app.demo.active.is_some()
@@ -204,6 +227,25 @@ pub fn submit(app: &mut App) {
             );
         }
         Dialog::Settings { .. } => super::settings::review(app),
+        Dialog::RenameBook { id, previous } => {
+            if label == previous {
+                close(app);
+                return;
+            }
+            if label.is_empty() {
+                app.reports.books.error = Some(t("onboarding:books.renameProfile.errorEmptyName"));
+                return;
+            }
+            let ticket = app.send_ticket(
+                "ui.profiles.rename",
+                json!({"profile_id":id, "label":label}),
+                "reports.books.rename_book",
+            );
+            let b = &mut app.reports.books;
+            b.error = None;
+            b.rename_ticket = Some(ticket);
+            b.submitting = true;
+        }
         Dialog::RenameSet { id, previous } => {
             if label == previous {
                 close(app);
@@ -286,7 +328,10 @@ fn finish(app: &mut App) {
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
-    if tag == "reports.books.rename_set" {
+    if matches!(
+        tag,
+        "reports.books.rename_set" | "reports.books.rename_book"
+    ) {
         if !app
             .reports
             .books
@@ -299,6 +344,21 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         let b = &mut app.reports.books;
         b.submitting = false;
         b.rename_ticket = None;
+        if tag == "reports.books.rename_book" {
+            if r.error.is_some() {
+                b.error = Some(error_text(r, "onboarding:books.renameProfile.errorGeneric"));
+            } else {
+                if let Some(Dialog::RenameBook { id, .. }) = &b.dialog
+                    && let Some(saved) = b.cache.get_mut(id)
+                {
+                    saved.label = b.name.text.trim().to_owned();
+                }
+                close(app);
+                app.send("ui.profiles.snapshot", Value::Null, "app.profiles");
+                app.refresh_reads_only();
+            }
+            return;
+        }
         if r.error.is_some() {
             b.error = Some(t(match r.error_detail["code"].as_str() {
                 Some("project_exists") => "onboarding:books.renameSet.taken",
@@ -720,11 +780,22 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
             )
         }
         Dialog::Settings { .. } => return,
-        Dialog::RenameSet { .. } => {
-            let title = t("onboarding:books.renameSet.title");
-            let desc = t("onboarding:books.renameSet.description");
-            let label = t("onboarding:books.renameSet.label");
-            let key = "books-rename-set";
+        Dialog::RenameBook { .. } | Dialog::RenameSet { .. } => {
+            let (key, title, desc, label) = if matches!(d, Dialog::RenameBook { .. }) {
+                (
+                    "books-rename-book",
+                    t("onboarding:books.renameProfile.renameTitle"),
+                    t("onboarding:books.renameProfile.renameHint"),
+                    t("onboarding:books.renameProfile.nameLabel"),
+                )
+            } else {
+                (
+                    "books-rename-set",
+                    t("onboarding:books.renameSet.title"),
+                    t("onboarding:books.renameSet.description"),
+                    t("onboarding:books.renameSet.label"),
+                )
+            };
             let body = col()
                 .w_full()
                 .gap(tk.r(1.))
@@ -732,7 +803,7 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
                 .child(labelled(
                     tk,
                     &label,
-                    name_input(app, tk, "books-rename-set-name", &label, None),
+                    name_input(app, tk, &format!("{key}-name"), &label, None),
                 ))
                 .child_opt(b.error.as_ref().map(|e| error_box(tk, e)))
                 .child(footer(

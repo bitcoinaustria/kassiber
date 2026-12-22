@@ -207,6 +207,11 @@ books and other sets combined, search filters open groups and books by
 name, tax policy, country or currency. Closed sets match only their public
 names. Selecting a book row opens it. Right-click any book to see its actions
 without switching books, or hover or tab into the row and choose **⋯**.
+**Rename** changes only that book’s name. **Pin to top** keeps the book first
+within its group here and in the sidebar switcher. Multiple pins keep their
+usual order. Choose **Unpin** to restore the usual position. Pins are local
+to this desktop and book set. **Use as template** starts a new book with
+the selected book’s settings, leaving its wallets and transactions behind.
 
 To split a managed set with at least two books, open the book to move,
 then choose **Move to a new set** in its row menu. Review the counts,

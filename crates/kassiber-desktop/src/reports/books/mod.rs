@@ -4,7 +4,7 @@
 //! - `model`: `ui.profiles.snapshot` parsing, the tax country registry, labels and the pure
 //!   helpers of Books.tsx and books-profile-settings.ts (unit-tested).
 //! - `list`: the Books page (book sets, book rows, the set actions menu).
-//! - `dialogs`: New book, Rename book set and New book set, and their daemon calls.
+//! - `dialogs`: Book, group and set dialogs and their daemon calls.
 //! - `settings` / `settings_model`: Book settings (every setting of any book, a dry-run preview
 //!   before each change) and its pure logic.
 //! - `birds_eye`: the book set rollup (metrics, refresh panel, chart, per-book rows, fiat rows,
@@ -51,6 +51,10 @@ pub enum Dialog {
     Settings {
         ws: String,
         profile_id: String,
+    },
+    RenameBook {
+        id: String,
+        previous: String,
     },
     RenameSet {
         id: String,
@@ -478,6 +482,10 @@ pub const SCENES: &[super::Scene] = &[
         {
             a.reports.books.popup = Some(format!("book:{}", pr.id));
         }
+    }),
+    ("reports-books-rename-book", |a| {
+        scene_books(a);
+        dialogs::request_rename_book(a, &snapshot(a).active_profile);
     }),
     ("reports-books-rename-set", |a| {
         scene_books(a);

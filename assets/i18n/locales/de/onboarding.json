@@ -28,7 +28,11 @@
       "open": "Öffnen",
       "lastOpened": "Zuletzt geöffnet",
       "settings": "Bucheinstellungen…",
-      "copy": "Neues Buch mit diesen Einstellungen",
+      "copy": "Als Vorlage verwenden…",
+      "pin": "Oben anheften",
+      "unpin": "Nicht mehr anheften",
+      "pinned": "Angeheftet",
+      "rename": "Umbenennen…",
       "actions": "Weitere Aktionen für {{name}}"
     },
     "filter": {
@@ -60,6 +64,8 @@
       "errorGeneric": "Buch konnte nicht erstellt werden."
     },
     "renameProfile": {
+      "renameTitle": "Buch umbenennen",
+      "renameHint": "Der Name des Buchsets bleibt unverändert.",
       "title": "Bucheinstellungen",
       "description": "Benenne das Buch um oder ändere Region, Bewertungsmethode und Pool der Anschaffungskosten. Bei geänderten Steuereinstellungen werden die Journale neu verarbeitet, damit Berichte neu berechnet werden.",
       "nameLabel": "Buchname",

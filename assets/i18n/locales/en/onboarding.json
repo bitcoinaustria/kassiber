@@ -28,7 +28,11 @@
       "open": "Open",
       "lastOpened": "Last opened",
       "settings": "Book settings…",
-      "copy": "New book from these settings",
+      "copy": "Use as template…",
+      "pin": "Pin to top",
+      "unpin": "Unpin",
+      "pinned": "Pinned",
+      "rename": "Rename…",
       "actions": "More actions for {{name}}"
     },
     "filter": {
@@ -60,6 +64,8 @@
       "errorGeneric": "Could not create book."
     },
     "renameProfile": {
+      "renameTitle": "Rename book",
+      "renameHint": "The book set keeps its name.",
       "title": "Book settings",
       "description": "Rename the book or change its region, accounting method and cost-basis pool scope. Changing tax settings reprocesses journals so reports recompute.",
       "nameLabel": "Book name",

@@ -69,6 +69,13 @@ pub struct BookRow {
     pub wallets: usize,
     pub policy: String,
     pub active: bool,
+    pub pinned: bool,
+}
+
+pub(crate) fn pin_mark(tk: &Tk) -> El {
+    ic(&I::PIN, tk.r(0.75), tk.muted_fg)
+        .role("img")
+        .label(t("onboarding:books.row.pinned"))
 }
 
 pub fn rows(app: &App) -> Vec<BookRow> {
@@ -79,6 +86,7 @@ pub fn rows(app: &App) -> Vec<BookRow> {
     let q = app.shell.books_filter.text.trim().to_lowercase();
     let mut out = Vec::new();
     for ws in p["workspaces"].as_array().into_iter().flatten() {
+        let start = out.len();
         let wname = ws["name"].as_str().unwrap_or_default().to_owned();
         for prof in ws["profiles"].as_array().into_iter().flatten() {
             let name = prof["name"].as_str().unwrap_or_default().to_owned();
@@ -94,12 +102,14 @@ pub fn rows(app: &App) -> Vec<BookRow> {
                 workspace: wname.clone(),
                 currency: ws["currency"].as_str().unwrap_or_default().to_owned(),
                 active: id == active,
+                pinned: crate::persist::book_pinned(app, &id),
                 profile_id: id,
                 name,
                 wallets: prof["wallets"].as_u64().unwrap_or(0) as usize,
                 policy: prof["taxPolicy"].as_str().unwrap_or_default().to_owned(),
             });
         }
+        out[start..].sort_by_key(|row| !row.pinned);
     }
     out
 }
@@ -396,6 +406,9 @@ fn popover(app: &App, tk: &Tk) -> El {
                             .truncate(),
                     ),
             );
+        if b.pinned {
+            r = r.child(pin_mark(tk));
+        }
         if pending {
             r = r.child(crate::ui::loading(tk.r(1.0), tk.muted_fg));
         } else if active {
