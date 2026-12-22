@@ -32,6 +32,17 @@ December 2026. Items that only fixed or compared Python were removed.
   tax-country end-to-end modules, the Bitpanda importer tests and the AI tool
   schema budget test.
 
+## Hardware wallets over USB
+
+- [ ] Read a Ledger and a BitBox02 on physical devices on macOS, Linux and
+  Windows: locked, Bitcoin app closed, declined, pairing refused, in use by the
+  vendor app, unplugged during a read, and plugged in between two searches.
+  A COLDCARD was read on macOS with the same driver code.
+- [ ] Decide on Trezor (needs libusb, LGPL-2.1, linked statically on macOS and
+  Windows), Specter DIY (serial ports through an MPL-2.0 crate) and Jade (its
+  driver adds an HTTP client, and unlocking needs a PIN server with explicit
+  consent). They work with exports until then.
+
 ## Test purge follow-ups
 
 The December 2026 purge deleted about 2,500 low-signal tests and retired the

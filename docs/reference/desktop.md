@@ -882,8 +882,18 @@ loaded", "Input amounts unavailable: backend unreachable").
 Manual lookups use the wallet's own backend first and never a server
 Kassiber merely ships as a default, so the panel follows whatever observes the
 wallet and stays silent instead of reaching for third-party infrastructure; with
-nothing configured it offers an explicit backend-setup action. The view is
-explanatory, not a source of new accounting truth;
+nothing configured it offers an explicit backend-setup action.
+**Signatures** in **Details** shows which keys signed an outgoing payment of a
+supported Bitcoin descriptor wallet. Opening the payment reads saved checks;
+**Check signatures** verifies the stored transaction locally and saves the
+result. The wallet's **Details** tab lists its **Signers**, where keys can be
+named, and the checked payments
+([what a check proves](daemon.md#signature-checks)).
+**Raw transaction** at the end of **Details** shows an on-chain Bitcoin transaction's
+bytes on request, coloured by input, output and witness. Pointing at a field
+explains it; a click keeps the explanation and marks the related bytes. The hex
+can be copied ([sources and lookup](daemon.md#raw-transaction-bytes)).
+The graph view is explanatory, not a source of new accounting truth;
 ownership tags such as owned wallet, external recipient, change, transfer,
 swap, Coinjoin, blocker, or quarantine come from the same transaction graph and
 manual-pair semantics used by the journal pipeline. If a public backend lookup
@@ -1011,9 +1021,22 @@ Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
 
 To import an existing Bitcoin wallet, open **Add wallet** and select
-**Hardware wallet** or the wallet export option. The device catalog helps
-you choose an export. Kassiber never connects to the hardware. Paste a
-public descriptor, a supported plaintext BSMS coordinator record or an
+**Hardware wallet** or the wallet export option. Kassiber reads a Ledger,
+BitBox02 or COLDCARD over USB. Every device in the catalog also works with an
+export.
+
+**Find USB devices** searches once and lists what is connected. A Ledger also
+says whether its Bitcoin app is ready. Choose the device, its address type and
+account number, then **Read from device** and confirm on the device if it asks.
+A BitBox02 shows a pairing code to compare first. Close other wallet apps, since
+only one can use a device. **Stop reading**, Back or Escape keep the form. The
+key then goes through the same review as an export, and nothing is saved before
+**Save wallet**. The path is the standard one for the address type
+(`m/84'`, `m/49'`, `m/44'` or `m/86'`) in the book's network. Use an export for
+other paths, for multisig and for Trezor, Jade, Passport and Specter DIY.
+Kassiber cannot sign, collect a PIN or a passphrase, or change the device.
+
+For an export, paste a public descriptor, a supported plaintext BSMS coordinator record or an
 account key, scan a QR code, or choose or drop a public file. A PNG or
 JPEG must contain a single QR code. Keep backups and recovery words out
 of the form. Anyone with an account key can follow the wallet's activity.

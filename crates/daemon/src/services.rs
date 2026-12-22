@@ -15,6 +15,7 @@ pub fn kinds() -> impl Iterator<Item = &'static str> {
         .chain(crate::connections::KINDS.iter().copied())
         .chain(crate::sources::KINDS.iter().copied())
         .chain(kassiber_wallets::account_groups::KINDS.iter().copied())
+        .chain(kassiber_wallets::signature_checks::KINDS)
 }
 pub(crate) fn arguments<'a>(
     args: Option<&'a Value>,
@@ -46,6 +47,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
     }
     if crate::sources::KINDS.contains(&kind)
         || kassiber_wallets::account_groups::KINDS.contains(&kind)
+        || kassiber_wallets::signature_checks::KINDS.contains(&kind)
     {
         return book.service(kind, args);
     }

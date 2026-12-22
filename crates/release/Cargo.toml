@@ -21,7 +21,9 @@ base64 = "0.22"
 sha2 = "0.11"
 # OpenSSH SSHSIG signed data and Ed25519 verification (through ed25519-dalek)
 # in process, replacing `ssh-keygen -Y verify`; verification features only.
-ssh-key = { version = "=0.6.7", default-features = false, features = ["std", "ed25519"] }
+# `alloc`, not `std`: std names optional RSA and NIST-curve crates, which Cargo
+# then locks although nothing builds them (`rsa` carries RUSTSEC-2023-0071).
+ssh-key = { version = "=0.6.7", default-features = false, features = ["alloc", "ed25519"] }
 # The `Verifier` trait ssh-key implements but does not re-export; already locked.
 signature = { version = "=2.2.0", default-features = false }
 # The release tool's macOS steps, all already locked by the workspace: the

@@ -51,6 +51,7 @@ const INDIRECT: &[(&str, &str, &str)] = &[
 ];
 const OPTIONS: &[(&str, &[&str])] = &[
     (groups::BITCOIN_ACCOUNTS, &["bitcoin_account_memberships"]),
+    (groups::BITCOIN_SIGNERS, &["bitcoin_signer_events"]),
     (groups::PROVIDER_TRADE_HOLDS, &["provider_trade_holds"]),
     (groups::SHARED_ANSWERS, &["shared_transaction_answers"]),
     (groups::MERCHANT_EVIDENCE, &["merchant_evidence_records"]),
@@ -760,6 +761,64 @@ mod tests {
                 "Missing policy for {table}"
             );
         }
+        // A table a book gets only on first use is just as lost if forgotten.
+        let optional: serde_json::Value =
+            serde_json::from_str(include_str!("../../../store/fixtures/optional-schema.json"))
+                .unwrap();
+        for object in optional
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(|group| group.as_array())
+            .flatten()
+            .filter(|object| object[0] == "table")
+        {
+            let table = object[1].as_str().unwrap();
+            assert!(
+                list.iter().any(|(t, _)| *t == table),
+                "Missing policy for optional {table}"
+            );
+        }
+    }
+
+    #[test]
+    fn signer_names_and_checks_move_with_their_book_only() {
+        let (_home, ctx, book, root) = fixture();
+        let db = book.connection();
+        groups::ensure(db, groups::BITCOIN_SIGNERS).unwrap();
+        db.execute_batch(
+            "INSERT INTO bitcoin_signer_events(id,profile_id,wallet_id,policy,kind,evidence,txid,names_json,recorded_at)
+            VALUES(1,'a','wa','rule','names',NULL,NULL,'{\"c7d82f40\":\"Alice\"}','2026'),
+            (2,'b','wb','rule','names',NULL,NULL,'{\"c7d82f40\":\"Sibling\"}','2026'),
+            (3,'a','wa','rule','witness','proof','tx','{\"c7d82f40\":\"Alice\"}','2026');",
+        )
+        .unwrap();
+        let saved = |db: &Connection, profile: &str| {
+            rows(
+                db,
+                "SELECT * FROM bitcoin_signer_events WHERE profile_id=? ORDER BY id",
+                [profile],
+            )
+            .unwrap()
+        };
+        let expected = saved(db, "a");
+        assert_eq!(expected.len(), 2);
+        let args = plan(db, &ctx, &root);
+        execute(db, &ctx, &root, &args, true).unwrap();
+        assert!(saved(db, "a").is_empty());
+        assert_eq!(saved(db, "b").len(), 1);
+        let target = get_project(&ctx, "destination").unwrap().path.join("data");
+        let other = Book::open(
+            &target,
+            OpenOptions {
+                passphrase: Some(PASS),
+                expected_database_identity: None,
+                expected_project: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(saved(other.connection(), "a"), expected);
+        assert!(saved(other.connection(), "b").is_empty());
     }
 
     #[test]
