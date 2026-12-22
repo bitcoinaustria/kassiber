@@ -865,6 +865,15 @@ fn profiles_scope(state: &Value) -> Result<(&PyStr, &PyStr), ToolError> {
     frozen_book_scope(state)
 }
 
+/// The turn's book for reads that check it again in their own snapshot.
+fn expected_scope(state: &Value) -> Result<Value, ToolError> {
+    let (workspace, profile) = frozen_book_scope(state)?;
+    Ok(dict([
+        ("workspace_id", Value::Str(workspace.clone())),
+        ("profile_id", Value::Str(profile.clone())),
+    ]))
+}
+
 fn frozen_book_scope(state: &Value) -> Result<(&PyStr, &PyStr), ToolError> {
     match (
         get(state, "scope_workspace_id"),
@@ -1430,30 +1439,23 @@ pub fn read_for_ai(
         "ui.wallets.addresses" => {
             // assert_scope checked the active book. Never accept an unbound
             // call, a caller-supplied scope or the desktop export mode.
-            let (workspace, profile) = frozen_book_scope(state)?;
             let mut args = arguments.clone();
-            set(
-                &mut args,
-                "expected_scope",
-                dict([
-                    ("workspace_id", Value::Str(workspace.clone())),
-                    ("profile_id", Value::Str(profile.clone())),
-                ]),
-            );
+            set(&mut args, "expected_scope", expected_scope(state)?);
             set(&mut args, "export", Value::Bool(false));
             wallet_addresses_for_ai(book.read(kind, &args, "gui")?)
         }
         "ui.transactions.signatures" => {
             // Like addresses: only a call bound to the turn's book.
-            frozen_book_scope(state)?;
             let mut args = only(arguments, &["through"]);
+            set(&mut args, "expected_scope", expected_scope(state)?);
             let row = get(arguments, "transaction").ok_or(ToolError::Unexpected)?;
             set(&mut args, "row", row.clone());
             signatures_for_ai(book.read(kind, &args, "gui")?)
         }
         "ui.wallets.signers" => {
-            frozen_book_scope(state)?;
-            signatures_for_ai(book.read(kind, arguments, "gui")?)
+            let mut args = arguments.clone();
+            set(&mut args, "expected_scope", expected_scope(state)?);
+            signatures_for_ai(book.read(kind, &args, "gui")?)
         }
         "ui.wallets.utxos" => {
             let payload = book.read(kind, arguments, "gui")?;

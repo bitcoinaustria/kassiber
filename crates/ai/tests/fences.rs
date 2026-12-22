@@ -402,6 +402,7 @@ fn signature_reads_share_names_without_key_material_after_the_same_gates() {
     };
     let mut signers = payload("payments", true);
     set(&mut signers, "signers", Value::List(vec![key.clone()]));
+    let scope = dict([("workspace_id", s("w1")), ("profile_id", s("p1"))]);
     let mut payment = payload("checks", false);
     set(&mut payment, "row", s("t1"));
 
@@ -409,14 +410,18 @@ fn signature_reads_share_names_without_key_material_after_the_same_gates() {
         (
             "ui.transactions.signatures",
             dict([("transaction", s("t1")), ("through", Value::from(9))]),
-            dict([("through", Value::from(9)), ("row", s("t1"))]),
+            dict([
+                ("through", Value::from(9)),
+                ("expected_scope", scope.clone()),
+                ("row", s("t1")),
+            ]),
             payment,
             r#""data":{"checks":[{"keys":[{"name":"Alice","named_later":true,"number":2}],"source":"witness","time":"2026-12-22T10:00:00Z"}],"next":7,"required":2,"supported":true,"total":3,"transaction":"t1","unchecked":false,"versions":true,"wallet":"w"}"#,
         ),
         (
             "ui.wallets.signers",
             dict([("wallet", s("w"))]),
-            dict([("wallet", s("w"))]),
+            dict([("wallet", s("w")), ("expected_scope", scope.clone())]),
             signers,
             r#""data":{"next":7,"payments":[{"count":3,"keys":[{"name":"Alice","named_later":true,"number":2}],"source":"witness","time":"2026-12-22T10:00:00Z","transaction":"t1"}],"required":2,"signers":[{"name":"Alice","number":2}],"supported":true,"total":3,"unchecked":false,"versions":true,"wallet":"w"}"#,
         ),

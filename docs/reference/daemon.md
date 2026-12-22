@@ -2265,8 +2265,8 @@ The desktop excludes this reply from its shared cache.
 ## Signature checks
 
 Four kinds report which keys signed a Bitcoin payment and hold the user's names
-for them. All require `expected_scope`, read only the active book and contact
-nothing. The two reads also have an [AI and MCP projection](ai.md) without
+for them. All require `expected_scope`, checked again in the snapshot that reads
+or writes, read only the active book and contact nothing. The two reads also have an [AI and MCP projection](ai.md) without
 fingerprints. Checking and renaming are desktop-only and admin-class.
 
 - `ui.transactions.signatures` takes an outgoing Bitcoin `row` and returns its
