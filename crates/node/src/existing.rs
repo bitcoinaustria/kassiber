@@ -55,6 +55,8 @@ pub fn prune_target(data: &Path) -> Result<u64> {
         // The folder was pruned with a target nobody wrote down. Core prunes
         // before it reaches a target, so any guess could delete blocks.
         0 => Ok(1),
+        // Core refuses automatic targets below 550 MiB.
+        2..550 => Err("existing_settings"),
         // Core deletes the oldest file first. Files that outgrew the target with
         // the oldest still here were never pruned with it: the setting is new or
         // was overridden, and applying it would delete an archive.
@@ -83,18 +85,8 @@ fn settings(data: &Path) -> Result<BTreeMap<String, String>> {
         Ok(read(path)?.map(|bytes| main_settings(&String::from_utf8_lossy(&bytes))))
     };
     let context = Context::from_env().map_err(|_| "storage")?;
-    // A folder may be named by one bitcoin.conf and hold another. Which one its
-    // Core read depends on how it was started, so they must agree.
-    let mut found = BTreeMap::new();
-    let mut merge = |options: BTreeMap<String, String>| {
-        for (key, value) in options {
-            let known = found.entry(key.clone()).or_insert_with(|| value.clone());
-            if *known != value && key.contains("prune") {
-                return Err("existing_settings");
-            }
-        }
-        Ok(())
-    };
+    let own = conf(&data.join("bitcoin.conf"))?;
+    let mut found = own.clone().unwrap_or_default();
     for dir in context.bitcoin_core_dirs() {
         let Some(options) = conf(&dir.join("bitcoin.conf"))? else {
             continue;
@@ -105,10 +97,18 @@ fn settings(data: &Path) -> Result<BTreeMap<String, String>> {
             .and_then(|path| kassiber_paths::canonicalize(&path).ok())
             .is_some_and(|path| path == data);
         if names_it {
-            merge(options)?;
+            // Core ignores the folder's own file when another one names the
+            // folder, but reads it after `-datadir`. How the node was started is
+            // unknown, so both must say the same about pruning.
+            if own
+                .as_ref()
+                .is_some_and(|own| own.get("prune") != options.get("prune"))
+            {
+                return Err("existing_settings");
+            }
+            found.extend(options);
         }
     }
-    merge(conf(&data.join("bitcoin.conf"))?.unwrap_or_default())?;
     if let Some(bytes) = read(&chain_dir(data).join("settings.json"))? {
         let saved: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|_| "existing_settings")?;
@@ -262,6 +262,7 @@ mod tests {
             "blocksdir=/elsewhere",
             "includeconf=more.conf",
             "prune=lots",
+            "prune=549",
         ] {
             fs::write(data.join("bitcoin.conf"), conf).unwrap();
             assert_eq!(prune_target(&data), Err("existing_settings"), "{conf}");
