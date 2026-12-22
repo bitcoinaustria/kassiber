@@ -183,3 +183,34 @@ fn the_platform_default_a_moved_datadir_and_a_picked_folder_are_all_found() {
         "validation"
     );
 }
+
+/// Only one of two folders may hold the current password of a login. Both stay
+/// selectable, under the references the node search reports.
+#[cfg(target_os = "macos")]
+#[test]
+fn two_passwords_for_one_login_resolve_separately() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = kassiber_paths::canonicalize(temp.path()).unwrap();
+    for (dir, password) in [
+        ("Library/Application Support/Bitcoin", "old"),
+        (".bitcoin", "current"),
+    ] {
+        let dir = home.join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("bitcoin.conf"),
+            format!("[main]\nrpcuser=u\nrpcpassword={password}\n"),
+        )
+        .unwrap();
+    }
+    let found = candidates(&home, None).unwrap();
+    let passwords: Vec<_> = found
+        .iter()
+        .filter(|c| get(c, "network") == Some(&s("main")))
+        .map(|c| {
+            let resolved = resolve(&home, None, &reference(c)).unwrap();
+            py_str(get(&resolved, "password").unwrap())
+        })
+        .collect();
+    assert_eq!(passwords, ["old", "current"]);
+}

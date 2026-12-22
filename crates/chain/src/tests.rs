@@ -1283,9 +1283,24 @@ fn core_search_reads_each_folder_and_follows_a_moved_datadir() {
         )
         .unwrap();
     }
-    let found = detection::search_in(&[first, second]).unwrap();
-    assert_eq!(
-        found.iter().filter(|c| c["auth_source"] == "basic").count(),
-        1
+    let dirs = [first, second.clone()];
+    let basic = || -> Vec<Value> {
+        let mut found = detection::search_in(&dirs).unwrap();
+        found.retain(|c| c["auth_source"] == "basic" && c["network"] == "main");
+        found
+    };
+    assert_eq!(basic().len(), 1);
+    // An outdated password in one folder must not hide the working one.
+    std::fs::write(
+        second.join("bitcoin.conf"),
+        "[main]\nrpcuser=u\nrpcpassword=current\n",
+    )
+    .unwrap();
+    let both = basic();
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[1]["password"], "current");
+    assert_ne!(
+        detection::credential_ref(&both[0]),
+        detection::credential_ref(&both[1])
     );
 }
