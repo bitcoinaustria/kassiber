@@ -55,7 +55,10 @@ those pages locally if only Bitcoin can be imported.
   sells with exact `exchange_execution` pricing.
 - Buy Crypto (`spend`/`receive`) as priced buys and sells; staking and earn
   rewards (BTC in `XBT.M` too) as `income`; moves between spot, staking and
-  earn balances skipped.
+  earn balances and to other accounts of the same user skipped.
+- Any other `transfer` (no subtype, Futures) is stored without booking it and
+  waits for the owner's classification
+  ([transfers](../reference/imports.md#kraken-transfers)).
 - `crypto` scope only: crypto-to-crypto trades as two `swap` rows sharing the
   trade's `refid`; `KFEE` and other third-asset fee rows as `fee` rows.
   An incoming crypto leg whose ledger fee is in the same asset is stored net
