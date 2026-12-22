@@ -1092,8 +1092,10 @@ Bitcoin.de statement rows and Coinbase API fallbacks) likewise stay per-wallet.
   refused (`conflict`) until their scopes match. An API sync compares the
   scope it read the rows for.
 
-Wasabi bundle files record runs. Inline Wasabi responses and document OCR
-imports have no batch rollback token.
+Wasabi bundle files record runs, and so does a Wasabi history the desktop
+imports. Other callers of `ui.wallets.import_file` ask for a run on an inline
+Wasabi bundle with `record_run: true`. Document OCR imports have no batch
+rollback token.
 
 ### Checking older files
 
@@ -1180,6 +1182,9 @@ What a rollback does and does not remove:
 - **File coverage.** When present, `reimport_ranges_cleared` counts other
   runs whose date range or row count is cleared. These extra counts appear
   in the preview and receipt only when positive.
+- **Wasabi coins.** Rolling back a Wasabi run also removes the coins Wasabi
+  listed for that wallet, counted in `wasabi_coins_cleared`. The next read or
+  import lists them again.
 - **A row inserted by run A and later enriched by run B is removed when A is
   rolled back.** It would not exist without A.
 - Deleting transactions invalidates the journals so reports cannot use stale numbers.
@@ -1919,7 +1924,42 @@ seeds, encrypted secrets, chain code, xpub/extpub/public keys, full key paths,
 backend URLs, or raw wallet blobs through UI, AI, diagnostics, or public report
 surfaces.
 
-The desktop Add Connection flow asks for the real Wasabi RPC outputs directly:
+The desktop's **Connect to Wasabi** reads the Wasabi running on the same
+computer. Opening the dialog does nothing. **Find Wasabi** opens `Config.json`
+and `network` in Wasabi's data folder (`~/.walletwasabi/client`, on Windows
+`%APPDATA%\WalletWasabi\Client`), takes the RPC address and login from there,
+and asks for `getstatus` and `listwallets`. Pressing a wallet name asks for
+that wallet's `gethistory` and `listcoins`, and for no other wallet. Kassiber
+shows the number of transactions, the period and the CoinJoins before anything
+is imported.
+
+- Only plain HTTP addresses on this computer are used, and only mainnet.
+- The login is used for the requests of that press. It is neither saved nor
+  shown nor part of any reply.
+- Wallet files are not opened. `getwalletinfo` and `listkeys` are not called
+  because they return keys, and `loadwallet` is not called either: the user
+  opens the wallet in Wasabi.
+- Kassiber does not switch Wasabi's RPC server on. When it is off, the dialog
+  shows the setting and the user changes it.
+- Kassiber recognises a wallet that is already in the book, and asks nothing.
+  Transactions are stored per wallet, so a second wallet with the same history
+  would count its coins twice. A transaction agrees when its ID, direction and
+  amount do; the other side of a payment between two own wallets does not. It
+  is the same wallet when both list one coin, or when at least two
+  transactions agree, one of them a spend, and they are half of the shorter
+  history. Receipts alone prove nothing: a payout can pay two wallets. One
+  filled from files gets what is missing. One that syncs from its own backend
+  needs no import, and the dialog says so. Otherwise a new wallet is made.
+- The coin list is left out when Wasabi did not return it or is still loading
+  blocks, so the stored coins stay as they are.
+- The import records a run. Undoing it from the connection's Imports panel
+  removes the transactions it added and the wallet's Wasabi coins. Labels and
+  tags on transactions that were already there stay.
+
+The daemon requests are described under
+[Wasabi on this computer](daemon.md#wasabi-on-this-computer).
+
+Under **Manual**, the flow asks for the real Wasabi RPC outputs instead:
 paste `gethistory` JSON, optionally paste `listcoins` / `listunspentcoins` and
 `getwalletinfo`, and use the advanced additional-sections box for `listkeys`,
 `listpaymentsincoinjoin`, or `wallet_json`. The UI converts those pasted
@@ -1977,6 +2017,9 @@ Behavior:
 - JSON numeric amounts must be integer tokens in satoshis. Decimal or exponent
   tokens, including `1.0` and `1e0`, are refused rather than guessed to be BTC or sats. Legacy
   decimal strings explicitly retain BTC units, while integer strings are sats.
+- In a wallet that syncs from its own backend (`descriptor`, `xpub`,
+  `address`, `samourai`, `silent-payment`), a bundle adds labels, tags and
+  missing transactions. That wallet keeps its own coins and balance source.
 - `listcoins` / `listunspentcoins` refresh the durable Coins/UTXO inventory,
   including amount, confirmations, address label, safe receive/change branch
   and index, anonymity score, spent-by txid, CoinJoin exclusion, key state, and

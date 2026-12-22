@@ -97,6 +97,9 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.backends.certificate.trust",
     "ui.backends.http.test",
     "ui.backends.lightning.test",
+    // Reads a Wasabi Wallet on this computer, only on the dialog's button.
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
     // The backend page's "Ask this backend" card (settings/nodecard.rs).
     "ui.backends.query",
     "ui.profiles.snapshot",

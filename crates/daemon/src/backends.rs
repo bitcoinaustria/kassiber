@@ -14,6 +14,8 @@ pub const KINDS: &[&str] = &[
     "ui.backends.electrum.test",
     "ui.backends.http.test",
     "ui.backends.lightning.test",
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
     "ui.backends.query",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",

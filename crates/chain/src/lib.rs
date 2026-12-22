@@ -13,6 +13,7 @@ pub mod lightning;
 pub mod probes;
 pub mod shipped_certificates;
 mod time;
+mod wasabi;
 
 pub use config::Backend;
 pub use core::CoreClient;

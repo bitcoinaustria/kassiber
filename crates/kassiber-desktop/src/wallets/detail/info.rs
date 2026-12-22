@@ -364,6 +364,10 @@ pub(crate) fn rollback_warnings(plan: &Value, tk: &Tk) -> Vec<El> {
             "reimport_ranges_cleared",
             "connections:detail.imports.rangesCleared",
         ),
+        (
+            "wasabi_coins_cleared",
+            "connections:detail.imports.coinsCleared",
+        ),
     ]
     .into_iter()
     .filter_map(|(field, key)| {
