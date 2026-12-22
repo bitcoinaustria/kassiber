@@ -954,6 +954,9 @@ fn a_linked_payment_is_neither_a_match_nor_a_counterpart() {
         .all(|row| get(row, "match").is_none()));
     set(&mut args, "timeline", dict([("scale", s("year"))]));
     let summary = timeline_read(conn, &args).unwrap();
+    // The overview names every wallet of the filter, for rows that stay put.
+    let named = Value::List(vec![s("Cold")]);
+    assert_eq!(get(&summary, "wallets"), Some(&named));
     let year = records(&summary, "buckets").last().unwrap();
     for (key, n) in [("matches", 0), ("questions", 1)] {
         assert_eq!(get(year, key), Some(&Value::Int(n.into())), "{key}");

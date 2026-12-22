@@ -1034,6 +1034,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
                 question,
                 missing,
                 matches,
+                wallets: questions,
                 limit,
                 cursor: optional(args, "cursor")?,
             },

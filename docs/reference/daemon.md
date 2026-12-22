@@ -359,7 +359,7 @@ Pass the top-level `questions: true` on a list or timeline request to have the
 core mark unexplained payments: an included, unquarantined deposit or
 withdrawal with no name, note, tag, tax or kind classification, loan mark,
 commercial link or reviewed movement. Rows then carry `question: true`,
-buckets a `questions` count, cells a `firstQuestion` position and events a
+the overview the labels of all matching `wallets`, buckets a `questions` count, cells a `firstQuestion` position and events a
 `nextQuestion`. Two such payments that fit only each other as a move between
 own wallets (same asset, received between one hour before and one day after
 the send, a fee of at most 1% or 2,500 sats, not declined) also carry a

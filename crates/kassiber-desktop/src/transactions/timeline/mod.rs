@@ -55,6 +55,9 @@ pub(super) struct Timeline {
     /// The rows on the board, which only grow in number while a hand moves it.
     lanes: std::cell::RefCell<BTreeSet<usize>>,
     gap_rows: std::cell::Cell<usize>,
+    /// Row pitch and height of the board as last drawn. A hand keeps both, or
+    /// the navigator below would slide away from it.
+    frame: std::cell::Cell<[f32; 2]>,
     /// What a pinch scales: the board as last drawn, and where its dates start.
     layout: std::cell::Cell<Option<(overview::Span, f32)>>,
     drag: Option<(Slot, f32, f32)>,
@@ -189,6 +192,7 @@ impl Timeline {
             rows: self.rows,
             known: self.known,
             pinching: self.pinching,
+            frame: self.frame.clone(),
             paths: self.paths.take(),
             start: start.map(|s| s.at_scale(scale)),
             ..Default::default()
@@ -423,7 +427,13 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     }
     if h.remote().is_none() && h.calendar.as_ref().is_some_and(|c| !c.ready && !c.fallback) {
-        return card.child(caption(tk, t("transactions:table.virtual.refreshing")).role("status"));
+        // As tall as the board it stands in for, so the page does not jump.
+        return card.child(
+            col()
+                .w_full()
+                .min_h(h.frame.get()[1])
+                .child(caption(tk, t("transactions:table.virtual.refreshing")).role("status")),
+        );
     }
     let count = if h.remote().is_some() {
         tc("transactions:timeline.events", total, &[])
@@ -492,6 +502,10 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         // Rows leaving in between would move the others from under the hand.
         lanes.extend(h.lanes.borrow().iter().copied());
     }
+    // A wallet keeps its row through the whole history if there is room for all.
+    if board::steady(ui, tk, index, hide) {
+        lanes.extend(0..index.wallets.len());
+    }
     h.lanes.replace(lanes.clone());
     let lanes: Vec<_> = lanes.into_iter().collect();
     // A zoomed board keeps the navigator that can zoom it back.
@@ -513,7 +527,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 col()
                     .key(GRID)
                     .w_full()
-                    .min_h(tk.r(15.))
+                    .min_h(tk.r(15.).max(h.frame.get()[1]))
                     .center()
                     .child(caption(tk, t("transactions:table.virtual.refreshing")).role("status")),
             )

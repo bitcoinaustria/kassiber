@@ -83,6 +83,8 @@ pub(super) struct Calendar {
     key: String,
     snapshot: String,
     buckets: Vec<Bucket>,
+    /// Every wallet of the selection, loaded or not. Rows must not come and go.
+    wallets: BTreeSet<String>,
     pub total: usize,
     pub ready: bool,
     pub failed: bool,
@@ -179,12 +181,7 @@ impl Calendar {
                 lanes: BTreeMap::new(),
             });
         }
-        let labels = self
-            .cells
-            .iter()
-            .filter_map(|c| c["lane"].as_str())
-            .collect::<BTreeSet<_>>();
-        index.wallets = labels.into_iter().map(str::to_owned).collect();
+        index.wallets = self.wallets.iter().cloned().collect();
         let ids = self
             .previews
             .iter()
@@ -402,11 +399,19 @@ impl Calendar {
                     });
                 }
                 self.buckets = buckets;
+                self.wallets = data["wallets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|w| Some(w.as_str()?.to_owned()))
+                    .collect();
                 self.total = total;
                 self.ready = true;
             }
             Read::Window(range) => {
                 self.cells = page.records;
+                let lanes = self.cells.iter().filter_map(|c| c["lane"].as_str());
+                self.wallets.extend(lanes.map(str::to_owned));
                 self.previews = page.rows;
                 self.window = range;
             }

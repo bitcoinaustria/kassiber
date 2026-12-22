@@ -16,6 +16,8 @@ pub(super) struct Query<'a> {
     pub missing: &'static str,
     /// Outbound and inbound ids of likely moves between own wallets.
     pub matches: Vec<(String, String)>,
+    /// Name every wallet of the selection in the overview.
+    pub wallets: bool,
     pub limit: i64,
     pub cursor: Option<String>,
 }
@@ -172,6 +174,18 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
             SqlValue::Text(format!("{last}{suffix}")),
         ]);
     }
+    let wallets = if q.wallets && slots.is_empty() {
+        let sql = format!(
+            "SELECT DISTINCT w.label AS wallet {FROM} WHERE {} ORDER BY wallet",
+            q.conditions
+        );
+        let found = rows(conn, &sql, params_from_iter(q.bind.iter()))?;
+        Some(Value::List(
+            found.iter().map(|r| val(r, "wallet")).collect(),
+        ))
+    } else {
+        None
+    };
     let (status, question, missing) = (sql::STATUS, q.question, q.missing);
     let conditions = &q.conditions;
     // A match is one question. It is counted where the payment left.
@@ -301,12 +315,16 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     } else {
         "cells"
     };
-    Ok(dict([
+    let mut data = dict([
         ("snapshot", s(version)),
         ("scale", s(scale)),
         (field, Value::List(result)),
         ("txs", Value::List(txs)),
         ("hasMore", Value::Bool(more)),
         ("nextCursor", next),
-    ]))
+    ]);
+    if let Some(wallets) = wallets {
+        set(&mut data, "wallets", wallets);
+    }
+    Ok(data)
 }

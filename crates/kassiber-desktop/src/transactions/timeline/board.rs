@@ -325,6 +325,56 @@ fn name_split<'a>(name: &str, neighbours: impl Iterator<Item = &'a str>) -> Opti
     (split > 0 && !name[split..].trim().is_empty()).then_some(split)
 }
 
+/// The band of payments from and to elsewhere, above and below the wallets.
+fn band(tk: &Tk) -> f32 {
+    tk.r(2.625)
+}
+
+/// The date axis.
+fn header(tk: &Tk) -> f32 {
+    tk.r(2.25)
+}
+
+/// The least height at which a wallet's cards stay readable.
+fn min_pitch(tk: &Tk, zoom: f32) -> f32 {
+    tk.r(4. + zoom)
+}
+
+/// The height for wallet rows, with or without the space the selected events need.
+fn room(ui: &TxUi, tk: &Tk, hide: bool, details: bool) -> f32 {
+    // Measure from the page origin, independent of the page's scroll offset.
+    // Leave the navigator and the first few selected events within reach.
+    let available = match (
+        rune::memo::layout_size("app-main"),
+        rune::memo::layout("txs-page"),
+        rune::memo::layout(super::GRID),
+    ) {
+        (Some([_, h]), Some([_, page, ..]), Some([_, grid, ..])) => h - (grid - page),
+        _ => tk.r(42.),
+    };
+    // A short selection needs its heading and actual rows. Reserve a
+    // little more for a recovery action, and cap long lists at four rows.
+    let selected = ui.timeline.activity().filter(|_| details);
+    let details_h = selected.map_or(0., |activity| {
+        let recovery = usize::from(!hide && activity.first_gap.is_some());
+        let rows = (activity.total.min(4) + recovery).min(4);
+        tk.r(3. + 2.25 * rows as f32)
+    });
+    (available - header(tk) - 2. * band(tk) - tk.r(6.) - details_h).max(2. * min_pitch(tk, 0.))
+}
+
+/// Rows for possibly missing wallets, kept while the history has such a gap.
+fn gap_lanes(ui: &TxUi, index: &Index, hide: bool) -> usize {
+    usize::from(!hide && (index.missing > 0 || !super::paths::detours(ui).is_empty()))
+}
+
+/// Whether every wallet of the selection has room for a row of its own. With
+/// more of them the board shows those of its dates, and scrolls.
+pub(super) fn steady(ui: &TxUi, tk: &Tk, index: &Index, hide: bool) -> bool {
+    let rows = index.wallets.len() + gap_lanes(ui, index, hide);
+    rows as f32 * min_pitch(tk, 0.) <= room(ui, tk, hide, false)
+}
+
 impl Board<'_> {
     fn summary(&self) -> bool {
         self.ui.timeline.zoom < -0.25
@@ -816,31 +866,9 @@ impl Board<'_> {
         let unit = self.gutter() / 28.;
         // The board's height ignores the zoom. The navigator below it must not
         // move away from the hand that is resizing the window.
-        let band = tk.r(2.625);
-        let header = tk.r(2.25);
-        // Measure from the page origin, independent of the page's scroll offset.
-        // Leave the navigator and the first few selected events within reach.
-        let available = match (
-            rune::memo::layout_size("app-main"),
-            rune::memo::layout("txs-page"),
-            rune::memo::layout(super::GRID),
-        ) {
-            (Some([_, h]), Some([_, page, ..]), Some([_, grid, ..])) => h - (grid - page),
-            _ => tk.r(42.),
-        };
-        // A short selection needs its heading and actual rows. Reserve a
-        // little more for a recovery action, and cap long lists at four rows.
-        let details_h = self.ui.timeline.activity().map_or(0., |activity| {
-            let recovery = if !self.hide && activity.first_gap.is_some() {
-                1
-            } else {
-                0
-            };
-            let rows = (activity.total.min(4) + recovery).min(4);
-            tk.r(3. + 2.25 * rows as f32)
-        });
-        let min_pitch = tk.r(4. + zoom);
-        let room = (available - header - 2. * band - tk.r(6.) - details_h).max(2. * min_pitch);
+        let (band, header) = (band(tk), header(tk));
+        let min_pitch = min_pitch(tk, zoom);
+        let room = room(self.ui, tk, self.hide, true);
         // Gaps that overlap in time get rows of their own, two to a lane.
         let mut ends: Vec<usize> = vec![];
         let mut order: Vec<_> = (0..self.voids.len()).collect();
@@ -873,6 +901,9 @@ impl Board<'_> {
         if self.ui.timeline.moving() {
             depth = depth.max(kept.get());
         }
+        if steady(self.ui, tk, self.index, self.hide) {
+            depth = depth.max(gap_lanes(self.ui, self.index, self.hide));
+        }
         kept.set(depth);
         let extra = depth > 0;
         let count = (self.lanes.len() + depth) as f32;
@@ -887,7 +918,18 @@ impl Board<'_> {
         };
         // Dragging the wallet names squeezes the rows down to one line each.
         let pitch = (usual * self.ui.timeline.rows.exp2()).max(tk.r(2.5).min(usual));
-        let vertical = count * pitch > room + 0.5;
+        let frame = &self.ui.timeline.frame;
+        let held = frame.get()[1] > 0.
+            && self.ui.timeline.moving()
+            && self.ui.timeline.held_rows.is_none();
+        let (pitch, limit) = if held {
+            let [pitch, limit] = frame.get();
+            (pitch, limit)
+        } else {
+            (pitch, room.min(count * pitch) + 2. * band)
+        };
+        frame.set([pitch, limit]);
+        let vertical = count * pitch + 2. * band > limit + 0.5;
         let tallest = pitch - tk.r(0.35);
         let full = self.detailed() && tk.r(3. + 0.375 * zoom) <= tallest;
         let links = self.links();
@@ -1505,7 +1547,6 @@ impl Board<'_> {
             .children(labels);
         // Keep the detail pane reachable with many wallets. Reveal the
         // selected lane when a gap jump lands outside the current viewport.
-        let limit = room + 2. * band;
         if vertical
             && let Some((_, name)) = &self.ui.timeline.selected
             && let Some(lane) = self
@@ -1528,10 +1569,10 @@ impl Board<'_> {
         let mut rows = rune::col()
             .key(super::navigation::SCROLL)
             .w_full()
+            .h(limit)
             .child(plot);
         if vertical {
             rows = rows
-                .h(limit)
                 .role("region")
                 .label(t("transactions:timeline.wallets"))
                 .focusable(true)

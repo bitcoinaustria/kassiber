@@ -1958,10 +1958,13 @@ fn rows_stay_while_the_hand_moves_and_leave_when_it_lets_go() {
     let mut rt = scene(1080., Lang::De);
     rt.update(|a, _| {
         let mut rows = months(1);
-        // One wallet appears only where the board starts.
-        rows.as_array_mut().unwrap().push(json!({
-            "id":"once","account":"Zuletzt","asset":"BTC","amountSat":100,"date":"2026-12-20 10:45"
-        }));
+        // More wallets than there is room for, most only where the board starts.
+        for n in 0..14 {
+            rows.as_array_mut().unwrap().push(json!({
+                "id":format!("once-{n}"),"account":format!("Zuletzt {n}"),"asset":"BTC","amountSat":100,
+                "date":"2026-12-20 10:45"
+            }));
+        }
         page(a, rows, false);
     });
     settle(&mut rt);
@@ -2013,6 +2016,116 @@ fn a_pinch_outlives_a_filter_that_leaves_fewer_periods() {
             pinch(&mut rt, -0.1, rune::GesturePhase::Moved);
             pinch(&mut rt, 0., rune::GesturePhase::Ended);
             assert!(!rt.state.txs.timeline.moving());
+        }
+    }
+}
+
+/// Wallets that come and go: one from the start, the others for a year each.
+fn comers_and_goers() -> Vec<Value> {
+    months(1)
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| {
+            let mut other = row.clone();
+            let year = &row["date"].as_str().unwrap()[..4];
+            other["id"] = json!(format!("{}-b", row["id"].as_str().unwrap()));
+            other["account"] = json!(format!("Year {}", year.parse::<i32>().unwrap() % 5));
+            [row.clone(), other]
+        })
+        .collect()
+}
+
+/// Answers the calendar reads of a book too large for one page.
+fn serve(rt: &mut Runtime<App>, rows: &[Value]) {
+    rt.update(|a, _| {
+        while poll(a) {
+            let ask = a.sent.last().unwrap().1["timeline"].clone();
+            let of = |slot: &str| {
+                rows.iter()
+                    .filter(|r| r["date"].as_str().unwrap().starts_with(slot))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            let data = if let Some(slots) = ask["slots"].as_array() {
+                let txs: Vec<_> = slots.iter().flat_map(|s| of(s.as_str().unwrap())).collect();
+                let cells: Vec<_> = txs
+                    .iter()
+                    .map(|r| json!({"slot":r["date"].as_str().unwrap()[..7],"lane":r["account"],"count":1,"review":0,"id":r["id"]}))
+                    .collect();
+                json!({"snapshot":"s","scale":"month","cells":cells,"txs":txs})
+            } else {
+                let slots: std::collections::BTreeSet<_> =
+                    rows.iter().map(|r| &r["date"].as_str().unwrap()[..7]).collect();
+                let buckets: Vec<_> = slots
+                    .iter()
+                    .map(|s| json!({"slot":s,"count":of(s).len(),"gaps":0,"reviews":0}))
+                    .collect();
+                let wallets: std::collections::BTreeSet<_> =
+                    rows.iter().map(|r| r["account"].as_str().unwrap()).collect();
+                json!({"snapshot":"s","scale":"month","buckets":buckets,"txs":[],"wallets":wallets})
+            };
+            timeline_answer(a, data);
+        }
+    });
+}
+
+#[test]
+fn the_navigator_stays_under_the_hand_that_drags_it() {
+    let rows = comers_and_goers();
+    for large in [false, true] {
+        for part in [
+            "brush-window-history",
+            "brush-traveller-history-start",
+            "brush-traveller-history-end",
+        ] {
+            let mut rt = scene(1080., Lang::De);
+            rt.update(|a, _| {
+                if large {
+                    begin_stream(a);
+                } else {
+                    page(a, json!(rows), false);
+                }
+            });
+            if large {
+                serve(&mut rt, &rows);
+            }
+            settle(&mut rt);
+            if part.ends_with("end") {
+                drag(&mut rt, "brush-window-history", -300.);
+                if large {
+                    serve(&mut rt, &rows);
+                }
+                settle(&mut rt);
+            }
+            let place = |rt: &Runtime<App>| {
+                ["history-overview", "history-grid"].map(|key| rt.presented(key).unwrap().0)
+            };
+            let home = place(&rt);
+            let (x, y) = rt.find(part).unwrap();
+            // Not far enough to change the period.
+            let step = match part {
+                "brush-window-history" => -60.,
+                _ => -3.,
+            };
+            rt.pointer_down(x, y);
+            for n in 1..=8 {
+                rt.pointer_move(x + n as f32 * step, y);
+                settle(&mut rt);
+                assert_eq!(place(&rt), home, "{large} {part} {n}");
+                if large {
+                    serve(&mut rt, &rows);
+                    settle(&mut rt);
+                    assert_eq!(place(&rt), home, "{large} {part} {n} loaded");
+                }
+            }
+            rt.pointer_up(x + 8. * step, y);
+            settle(&mut rt);
+            if large {
+                serve(&mut rt, &rows);
+                settle(&mut rt);
+            }
+            assert_eq!(place(&rt), home, "{large} {part} released");
         }
     }
 }

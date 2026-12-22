@@ -708,6 +708,10 @@ An ellipsis skips periods without matching transactions. Undated rows,
 including placeholder timestamps, have a separate column. Neither an
 empty interval nor the end of the list establishes wallet coverage.
 
+Every wallet of the selection keeps its row at all dates as long as all of
+them fit. With more wallets the diagram shows those active in the visible
+dates and scrolls. Its height never changes under a drag.
+
 A navigator below the wallet lanes shows the whole filtered history. It has
 the look and controls of the one under the Overview chart. Its bars count
 transactions on a square-root scale. Drag the window to move through time and
