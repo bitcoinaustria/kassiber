@@ -515,6 +515,8 @@
   "import": {
     "title": "Open existing books",
     "selectedBooks": "Data folder",
+    "search": "Search books or groups",
+    "noMatches": "No matching books.",
     "encrypted": "Encrypted",
     "plaintext": "Not encrypted",
     "bookCount_one": "{{count}} book",

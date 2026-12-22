@@ -515,6 +515,8 @@
   "import": {
     "title": "Bestehende Bücher öffnen",
     "selectedBooks": "Datenordner",
+    "search": "Buch oder Gruppe suchen",
+    "noMatches": "Kein passendes Buch gefunden.",
     "encrypted": "Verschlüsselt",
     "plaintext": "Unverschlüsselt",
     "bookCount_one": "{{count}} Buch",

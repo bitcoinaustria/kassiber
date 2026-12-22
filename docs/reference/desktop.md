@@ -160,7 +160,8 @@ project folder or its `data/` folder, records the approved data root, restarts
 the daemon with that `--data-root`, and then lists local books by
 workspace group (`src/onboarding/projects.rs`). Only an approved data root is opened
 again. On the opening card, expand the folder name to check the full
-path. SQLCipher databases must be unlocked before book names can be read
+path. After unlocking, select a book by name. With five or more books,
+search by book or group. SQLCipher databases must be unlocked before book names can be read
 because the internal workspace/profile rows live inside the encrypted
 database. If the list fails to load after a successful unlock, **Reload books**
 retries the read. If the daemon requests authentication again, the picker

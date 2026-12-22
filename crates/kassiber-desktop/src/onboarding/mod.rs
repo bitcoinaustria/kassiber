@@ -180,6 +180,7 @@ pub struct Ui {
     pub import_pass: TextEdit,
     pub import_reveal: bool,
     import_path_visible: bool,
+    import_query: TextEdit,
     /// The launch book's `status` when it is the regtest demo.
     pub regtest: Option<Value>,
     pub loading_regtest: bool,
@@ -232,6 +233,7 @@ impl Ui {
         self.opening_profile = None;
         self.pending_open = None;
         self.import_snapshot = None;
+        self.import_query = TextEdit::new("");
         self.open_error = None;
         self.import_reveal = false;
         self.import_pass = TextEdit::new("");
@@ -1155,6 +1157,7 @@ pub fn begin_import(app: &mut App, tx: &mut Tx) {
     ui.finish_error = None;
     ui.import_error = None;
     ui.import_snapshot = None;
+    ui.import_query = TextEdit::new("");
     ui.importing = true;
     let options = rune::FileDialogOptions {
         title: "Choose a Kassiber project folder".into(),
@@ -1270,6 +1273,7 @@ pub fn cancel_import(app: &mut App) {
             Ok(()) => {
                 let ui = &mut app.onboarding;
                 ui.import_selection = None;
+                ui.import_query = TextEdit::new("");
                 ui.import_snapshot = None;
                 ui.loading_profiles = false;
                 ui.flow = Flow::Start;
@@ -1835,6 +1839,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     app.encrypted = enc;
                 }
                 app.onboarding.import_unlocked = true;
+                app.onboarding.import_path_visible = false;
                 refresh_import_profiles(app);
             }
         },
@@ -1873,6 +1878,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 (None, Some((w, p))) => {
                     let identity = identity_from_profile(app, &w, &p);
                     app.onboarding.import_selection = None;
+                    app.onboarding.import_query = TextEdit::new("");
                     app.onboarding.import_snapshot = None;
                     enter_app(app, identity);
                 }
@@ -2411,6 +2417,7 @@ mod folder_tests {
             unlock_selection(&mut app);
             let tag = if selecting {
                 deliver(&mut app, TAG_PROFILES, snapshot.clone(), None);
+                app.onboarding.import_query = TextEdit::new("First");
                 open_profile(&mut app, group, book);
                 TAG_SWITCH
             } else {
@@ -2437,6 +2444,7 @@ mod folder_tests {
             assert!(app.onboarding.opening_profile.is_none());
             assert!(app.onboarding.pending_open.is_none());
             assert!(app.onboarding.import_snapshot.is_none());
+            assert!(app.onboarding.import_query.text.is_empty());
             assert!(app.onboarding.import_error.is_some());
             unlock_selection(&mut app);
             deliver(&mut app, TAG_PROFILES, snapshot.clone(), None);

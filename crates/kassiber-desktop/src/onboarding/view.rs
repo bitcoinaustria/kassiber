@@ -2263,7 +2263,7 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
                 .child(unlock),
         );
     } else {
-        content = content.child(profile_list(app, tk));
+        content = content.child(profile_list(app, tk, count));
     }
     if let Some(e) = ui.open_error.as_ref().or(ui.import_error.as_ref()) {
         content = content.child(
@@ -2306,7 +2306,7 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
             .role("group")
             .label(t("onboarding:import.title"))
             .w_full()
-            .max_w(if needs_pass { 400. } else { 496. })
+            .max_w(if needs_pass { 400. } else { 520. })
             .radius(tk.r(1.0)),
         "#101010",
         0.74,
@@ -2328,8 +2328,7 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
         .child(card)
 }
 
-fn profile_list(app: &App, tk: &Tk) -> El {
-    let i = ink(tk);
+fn profile_list(app: &App, tk: &Tk, count: usize) -> El {
     let ui = &app.onboarding;
     let surface = || {
         col()
@@ -2393,124 +2392,153 @@ fn profile_list(app: &App, tk: &Tk) -> El {
                 ),
             );
     }
-    let mut list = col().key("onb-import-books").w_full().gap(tk.r(1.0));
-    for w in workspaces {
-        let meta = format!(
-            "{} · {}",
-            w["currency"].as_str().unwrap_or_default(),
-            w["jurisdiction"].as_str().unwrap_or_default()
-        )
-        .to_uppercase();
-        let mut sec = col().w_full().gap(tk.r(0.5)).child(
-            row()
-                .flex_wrap()
-                .gaps(tk.r(0.25), tk.r(0.5))
-                .px(tk.r(0.25))
-                .center_y()
-                // A book name: cut in the middle inside the card, whole on hover.
-                .child(
-                    revealed(w["name"].as_str().unwrap_or_default(), Cut::Middle)
-                        .font(tk.tsm(600.0))
-                        .color(i.ink)
+    let mut panel = col().w_full().gap(tk.r(0.75));
+    let query = ui.import_query.text.trim().to_lowercase();
+    if count >= 5 || !query.is_empty() {
+        let label = t("onboarding:import.search");
+        let mut input = TextInput::new(&ui.import_query)
+            .label(label.clone())
+            .placeholder(label)
+            .leading_icon(&I::SEARCH)
+            .height(tk.r(2.25))
+            .width(None);
+        if !ui.import_query.text.is_empty() {
+            input = input.clear_button();
+        }
+        let input = input
+            .on_edit(|a: &mut App| &mut a.onboarding.import_query)
+            .on_change(|_: &mut App, tx: &mut rune::Tx| {
+                tx.scroll_to_instant("onb-import-books", 0., 0.)
+            })
+            .build(&form_kit(tk))
+            .key("onb-import-search");
+        panel = panel.child(field(tk, input).w_full());
+    }
+    let mut list = col()
+        .key("onb-import-books")
+        .w_full()
+        .max_h(tk.r(21.))
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
+    let groups = workspaces.len() > 1;
+    let busy = ui.opening_profile.is_some();
+    let mut shown = 0;
+    for mut w in workspaces {
+        // A row needs its own profile and group metadata, never every sibling.
+        let profiles = w.get_mut("profiles").map(Value::take).unwrap_or_default();
+        let group = w["name"].as_str().unwrap_or_default();
+        let show_group = group.to_lowercase().contains(&query);
+        let mut first = true;
+        for p in profiles.as_array().into_iter().flatten() {
+            let name = p["name"].as_str().unwrap_or_default();
+            if !show_group && !name.to_lowercase().contains(&query) {
+                continue;
+            }
+            if groups && first {
+                list = list.child(
+                    revealed(group.to_owned(), Cut::Middle)
+                        .font(tk.txs(500.))
+                        .color(tk.muted_fg)
                         .role("heading")
-                        .level(4)
-                        .shrink(),
-                )
-                .child(
-                    text(meta)
-                        .font(tk.t2xs(400.0).mono().tracking(tk.r(0.694) * 0.1))
-                        .color(i.ink3),
-                ),
-        );
-        for p in w["profiles"].as_array().cloned().unwrap_or_default() {
-            let id = p["id"].as_str().unwrap_or_default().to_owned();
-            let opening = ui.opening_profile.as_deref() == Some(id.as_str());
-            let busy = ui.opening_profile.is_some();
-            let active = p["active"] == true;
-            let name = p["name"].as_str().unwrap_or_default().to_owned();
-            // Profiles told apart by their ends ("Steuer 2024", "Steuer 2025"): cut in the
-            // middle, whole on hover.
-            let mut head = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
-                revealed(name.clone(), Cut::Middle)
-                    .font(tk.tsm(500.0))
-                    .color(i.ink)
-                    .shrink(),
-            );
-            if active {
-                head = head.child(
-                    ic(&I::CIRCLE_CHECK, tk.r(1.0), tk.kb_accent)
-                        .role("img")
-                        .label(t("onboarding:import.active")),
+                        .level(2)
+                        .w_full()
+                        .px(tk.r(0.75))
+                        .pt(tk.r(0.5))
+                        .pb(tk.r(0.25)),
                 );
             }
-            let counts = format!(
-                "{} · {}",
+            let id = p["id"].as_str().unwrap_or_default();
+            let opening = ui.opening_profile.as_deref() == Some(id);
+            let active = p["active"] == true;
+            let info = [
+                group.to_owned(),
+                format!(
+                    "{} · {}",
+                    w["currency"].as_str().unwrap_or_default(),
+                    w["jurisdiction"].as_str().unwrap_or_default()
+                )
+                .to_uppercase(),
+                p["taxPolicy"].as_str().unwrap_or_default().to_owned(),
                 tc(
                     "onboarding:import.accounts",
                     p["accounts"].as_u64().unwrap_or_default() as usize,
-                    &[]
+                    &[],
                 ),
                 tc(
                     "onboarding:import.wallets",
                     p["wallets"].as_u64().unwrap_or_default() as usize,
-                    &[]
-                )
+                    &[],
+                ),
+            ]
+            .join(" · ");
+            let mut glyph = ic(
+                &I::BOOK_OPEN,
+                tk.r(1.125),
+                if active { tk.chart_btc } else { tk.muted_fg },
             );
-            let left = col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(tk.r(0.5))
-                .child(head)
-                .child(
-                    text(p["taxPolicy"].as_str().unwrap_or_default().to_owned())
-                        .font(tk.txs(400.0).lh(tk.r(1.25)))
-                        .color(i.ink2)
-                        .wrap(),
-                )
-                .child(
-                    text(counts)
-                        .font(tk.t2xs(400.0).mono().tracking(tk.r(0.694) * 0.08))
-                        .color(i.ink3),
-                );
-            let action = row()
-                .gap(tk.r(0.25))
-                .center_y()
-                .child(
-                    text(t(if opening {
-                        "onboarding:import.opening"
-                    } else {
-                        "common:actions.open"
-                    }))
-                    .font(tk.tsm(500.0))
-                    .color(i.ink),
-                )
-                .child(ic(&I::ARROW_RIGHT, tk.r(1.0), i.ink));
-            let (wv, pv) = (w.clone(), p.clone());
-            let mut card = row()
+            if active {
+                glyph = glyph.role("img").label(t("onboarding:import.active"));
+            }
+            let mut item = row()
                 .key(format!("onb-import-book-{id}"))
                 .w_full()
-                .padding(tk.r(0.75))
-                .gap(tk.r(0.75))
+                .min_h(tk.r(3.25))
+                .px(tk.r(0.75))
+                .py(tk.r(0.75))
+                .gap(tk.r(0.875))
                 .center_y()
-                .justify_between()
-                .radius(tk.r(0.625))
-                .fill(tk.fg.alpha(if active { 0.065 } else { 0.035 }))
-                .hover(tk.fg.alpha(0.10))
+                .radius(tk.r(0.5))
+                .hover(tk.fg.alpha(0.06))
                 .role("button")
-                .label(name)
+                .label(name.to_owned())
+                .help(info)
                 .focusable(!busy)
                 .disabled(busy)
-                .child(left)
-                .child(action);
-            if busy {
-                card = card.opacity(0.7);
-            } else {
-                card = card
+                .child(glyph)
+                .child(
+                    text(name.to_owned())
+                        .font(tk.tsm(500.).lh(tk.r(1.25)))
+                        .color(tk.fg)
+                        .wrap_anywhere()
+                        .grow(1.)
+                        .min_w(0.),
+                )
+                .child(if opening {
+                    text(t("onboarding:import.opening"))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                } else {
+                    ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg)
+                });
+            if !busy {
+                let (wv, pv) = (w.clone(), p.clone());
+                item = item
                     .on_press(move |a: &mut App| super::open_profile(a, wv.clone(), pv.clone()));
             }
-            sec = sec.child(card);
+            if !first {
+                list = list.child(
+                    el().w_full()
+                        .h(1.)
+                        .fill(tk.border.alpha(tk.border.a * 0.65)),
+                );
+            }
+            list = list.child(item);
+            first = false;
+            shown += 1;
         }
-        list = list.child(sec);
     }
-    list
+    if shown == 0 {
+        return panel.child(
+            text(t(if query.is_empty() {
+                "onboarding:import.empty"
+            } else {
+                "onboarding:import.noMatches"
+            }))
+            .font(tk.tsm(400.))
+            .color(tk.muted_fg)
+            .wrap(),
+        );
+    }
+    panel.child(list)
 }

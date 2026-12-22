@@ -268,15 +268,16 @@ fn setup_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
     }
 }
 
-/// Welcome's light over its `w × h` window: the
-/// start page's hero or setup's limb; None for the opened-folder panel.
+/// The opened-folder card shares the lock screen's light.
 pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32) -> Option<Light> {
     if setup_step(app).is_some() {
         return Some(setup_light(app, tk, w, h));
     }
-    let o = &app.onboarding;
-    if !crate::onboarding::shows(app) || o.import_selection.is_some() {
+    if !crate::onboarding::shows(app) {
         return None;
+    }
+    if app.onboarding.import_selection.is_some() {
+        return Some(lock_light(app, tk, w, h));
     }
     // The hole covers the wordmark, headline and buttons, wherever they laid out.
     let hole = match app.dawn.hero {

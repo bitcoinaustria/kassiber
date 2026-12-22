@@ -138,6 +138,7 @@ fn import_long(a: &mut App) {
 /// whose names differ only at the end (nothing is opened; the books are placeholders).
 fn import_long_unlocked(a: &mut App) {
     import_long(a);
+    a.onboarding.import_path_visible = false;
     a.onboarding.import_unlocked = true;
     a.onboarding.import_pass.focused = false;
     let profile = |id: &str, year: &str, active: bool| {
@@ -529,6 +530,25 @@ pub static SCENES: &[crate::app::Scene] = &[
         long_values(a, 4);
     }),
     ("onboarding-import-long", import_long),
+    ("onboarding-import-many", |a| {
+        import_long_unlocked(a);
+        let groups: Vec<_> = ["Privat", "Verein"]
+            .iter()
+            .enumerate()
+            .map(|(index, group)| {
+                let books: Vec<_> = (2021..=2026)
+                    .map(|year| {
+                        json!({
+                            "id":format!("scene-{index}-{year}"), "name":format!("Buch {year}"),
+                            "active":index==0 && year == 2026, "accounts":2, "wallets":1
+                        })
+                    })
+                    .collect();
+                json!({"name":group, "currency":"EUR", "jurisdiction":"AT", "profiles":books})
+            })
+            .collect();
+        a.onboarding.import_snapshot = Some(json!({"workspaces":groups}));
+    }),
     ("onboarding-import-long-unlocked", import_long_unlocked),
     ("onboarding-import-long-unlocked-de", |a| {
         de(a);
