@@ -2851,8 +2851,15 @@ fn observed_debit(conn: &Connection, wallet: &str, r: &Record) -> Result<Option<
         Some(Sql::Null) | None => Some(0),
         _ => None,
     };
-    let (Some(amount), Some(fee)) = (debit("amount"), debit("fee")) else {
+    let (Some(amount), Some(fee), Some(included)) =
+        (debit("amount"), debit("fee"), debit("amount_includes_fee"))
+    else {
         return Ok(None);
+    };
+    let debit = if included == 0 {
+        amount.saturating_add(fee)
+    } else {
+        amount
     };
     if string(&r.fields, "direction") != "outbound" {
         return Ok(None);
@@ -2863,12 +2870,13 @@ fn observed_debit(conn: &Connection, wallet: &str, r: &Record) -> Result<Option<
            o.quantity_hash AS observation_quantity_hash \
          FROM transactions t JOIN chain_observation_provenance o ON o.transaction_id=t.id \
          WHERE t.wallet_id=? AND t.external_id=? AND t.direction='outbound' AND t.asset=? \
-           AND t.amount+t.fee=? ORDER BY t.created_at,t.id LIMIT 1",
+           AND t.amount+CASE WHEN coalesce(t.amount_includes_fee,0) THEN 0 ELSE t.fee END=? \
+         ORDER BY t.created_at,t.id LIMIT 1",
         params![
             wallet,
             string(&r.fields, "external_id"),
             r.fields["asset"],
-            amount.saturating_add(fee),
+            debit,
         ],
     )?
     .into_iter()

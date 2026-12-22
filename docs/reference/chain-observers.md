@@ -642,7 +642,8 @@ entry, so a receipt in one and its spend in the other would not meet.
 - A classification, price or tax treatment the owner stated on the copy goes
   into the blank field of the counted row as an audited edit, and follows when
   the owner changes it there. The owner's own later word on the counted row
-  stands. A price from a file fills a blank as well. A contradiction, or a loan mark or custody review that only the copy has,
+  stands. A price from a file fills a blank as well, and so does a kind
+  that decides the tax, such as `income` or `gift`. A contradiction, or a loan mark or custody review that only the copy has,
   blocks the reports (`wallet_twice_conflict`) until the owner states both
   alike or clears one.
 - Excluding the copy that counts excludes the transaction.

@@ -27,6 +27,34 @@ const FACTS: [&str; 5] = [
 pub const PRICE: &str = "price";
 /// A price a file stated. It fills a blank and contradicts nothing.
 pub const QUOTE: &str = "quote";
+/// What a source calls the movement, where that decides its tax. Like a quote
+/// it fills a blank, but two sources that say it apart contradict each other.
+pub const KIND: &str = "source_kind";
+const TAX_KINDS: [&str; 19] = [
+    "airdrop",
+    "buy",
+    "donation",
+    "fee",
+    "gift",
+    "hard_fork",
+    "hardfork",
+    "income",
+    "interest",
+    "lending_interest",
+    "lost",
+    "mining",
+    "mining_reward",
+    "routing_income",
+    "sell",
+    "spend",
+    "staking",
+    "stolen",
+    "wages",
+];
+/// Puts the kind the source gave row `?1` on row `?2` as its classification.
+pub const KIND_SQL: &str =
+    "UPDATE transactions SET kind_override=(SELECT lower(trim(kind)) FROM transactions \
+    WHERE id=?1) WHERE id=?2 AND coalesce(kind_override,'')=''";
 
 /// Transaction id and asset; or time, direction, amount and fee (`true`).
 pub(super) type Event = (String, String, bool);
@@ -53,6 +81,8 @@ pub(super) struct Row {
     pub facts: BTreeMap<&'static str, String>,
     /// Whether a source or the owner priced it, not the rate cache.
     pub priced: bool,
+    /// The source's own classification, unless the owner gave another.
+    pub kind: Option<String>,
     /// Facts it took over from another entry: the value it got, and from which row.
     taken: BTreeMap<String, (String, String)>,
     /// A custody review uses it.
@@ -69,6 +99,20 @@ pub(super) struct Member {
     scripts: BTreeSet<String>,
     /// What its keys watch.
     watches: BTreeSet<String>,
+}
+impl Row {
+    /// Whether `other` can stand for this row without losing or bending what
+    /// this row's source calls the movement.
+    pub fn kind_fits(&self, other: &Row) -> bool {
+        self.kind.is_none()
+            || other.kind.is_none()
+            || other.facts.contains_key("kind_override")
+            || self.kind == other.kind
+    }
+    /// Whether `other` says nothing yet that this row's source does.
+    pub fn kind_new(&self, other: &Row) -> bool {
+        self.kind.is_some() && other.kind.is_none() && !other.facts.contains_key("kind_override")
+    }
 }
 impl Member {
     pub fn wasabi(&self) -> bool {
@@ -197,7 +241,7 @@ fn statements(conn: &Connection, profile: &str) -> Result<Stated, AppError> {
         let of = diff["copy_of"].as_array().into_iter().flatten();
         let mut of: Vec<String> = of.filter_map(Value::as_str).map(str::to_owned).collect();
         if carried {
-            let value = serde_json::from_str(&value).unwrap_or_default();
+            let (field, value) = internal(&field, &value);
             let from = of.pop().unwrap_or_default();
             taken.entry(id).or_default().insert(field, (value, from));
         } else {
@@ -210,6 +254,38 @@ fn statements(conn: &Connection, profile: &str) -> Result<Stated, AppError> {
         taken,
         copy_of,
     })
+}
+
+/// The names the transaction history uses for the facts a row can take over,
+/// so the owner can read and undo each like an edit of their own.
+const EDITS: [(&str, &str); 4] = [
+    ("kind_override", "kind"),
+    ("taxability_override", "taxable"),
+    ("at_regime_override", "at_regime"),
+    ("at_category_override", "at_category"),
+];
+/// A fact as the transaction history states it: field and JSON value.
+pub fn edit_of(fact: &str, value: &str) -> (String, String) {
+    let field = EDITS.iter().find(|(column, _)| *column == fact);
+    let value = match (fact, value) {
+        (_, "") if field.is_some() => Value::Null,
+        ("taxability_override", value) => json!(value != "0"),
+        _ => json!(value),
+    };
+    (field.map_or(fact, |f| f.1).to_owned(), value.to_string())
+}
+/// The inverse of [`edit_of`].
+fn internal(field: &str, value: &str) -> (String, String) {
+    let fact = EDITS
+        .iter()
+        .find(|(_, name)| *name == field)
+        .map_or(field, |f| f.0);
+    let value = match serde_json::from_str(value).unwrap_or_default() {
+        Value::Bool(yes) => i64::from(yes).to_string(),
+        Value::String(text) => text,
+        _ => String::new(),
+    };
+    (fact.to_owned(), value)
 }
 
 fn read(conn: &Connection, member: &mut Member, stated: &Stated) -> Result<(), AppError> {
@@ -225,7 +301,8 @@ fn read(conn: &Connection, member: &mut Member, stated: &Stated) -> Result<(), A
            CASE WHEN fiat_price_source='manual'
              THEN coalesce(fiat_rate_exact,fiat_rate,fiat_value_exact,fiat_value) END,
            coalesce(fiat_price_source,'')<>'rates_cache'
-             AND coalesce(fiat_rate_exact,fiat_rate,fiat_value_exact,fiat_value) IS NOT NULL
+             AND coalesce(fiat_rate_exact,fiat_rate,fiat_value_exact,fiat_value) IS NOT NULL,
+           CASE WHEN coalesce(kind_override,'')='' AND typeof(kind)='text' THEN kind END
          FROM (SELECT *,occurred_at||' '||direction||' '||amount||' '||coalesce(fee,0) AS plain,
              coalesce(typeof(external_id)='text' AND length(external_id)=64
                AND external_id NOT GLOB '*[^0-9a-fA-F]*',0) AS named
@@ -270,6 +347,10 @@ fn read(conn: &Connection, member: &mut Member, stated: &Stated) -> Result<(), A
                     taken: stated.taken.get(&id).cloned().unwrap_or_default(),
                     facts,
                     priced: r.get(12)?,
+                    kind: r
+                        .get::<_, Option<String>>(13)?
+                        .map(|kind| kind.trim().to_lowercase().replace(['-', ' '], "_"))
+                        .filter(|kind| TAX_KINDS.contains(&kind.as_str())),
                     change: r.get(4)?,
                     wasabi: r.get(5)?,
                     left: match r.get(6)? {
@@ -501,7 +582,7 @@ pub struct Counted {
 pub struct Carry {
     pub from: String,
     pub to: String,
-    /// A column, [`PRICE`] or [`QUOTE`].
+    /// A column, [`PRICE`], [`QUOTE`] or [`KIND`].
     pub fact: &'static str,
     /// What the copy says; empty where the owner cleared it.
     pub value: String,
@@ -792,6 +873,15 @@ fn take_over(row: &Row, one: Option<&Row>, kept: &[&Row], carry: &mut Vec<Carry>
             put(kept, QUOTE, "");
         }
     }
+    agree &= match one {
+        Some(kept) => {
+            if row.kind_new(kept) && !kept.taken.contains_key(KIND) {
+                put(kept, KIND, row.kind.as_deref().unwrap_or_default());
+            }
+            row.kind_fits(kept)
+        }
+        None => row.kind.is_none() || kept.iter().all(|kept| kept.kind == row.kind),
+    };
     let loan = row.facts.get("loan");
     agree && (loan.is_none() || kept.iter().any(|kept| kept.facts.get("loan") == loan))
 }

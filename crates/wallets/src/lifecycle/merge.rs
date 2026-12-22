@@ -7,7 +7,9 @@
 //! that holds nothing but what its source brought. The other wallet keeps its
 //! rows, amounts, notes, prices and reviews exactly as they are, and gains the
 //! source. Everything else stays two wallets, and the owner is told.
-use super::same::{groups, members, moved, same, Member, Same, CARRY_REASON, COPY_REASON};
+use super::same::{
+    groups, members, moved, same, Member, Same, CARRY_REASON, COPY_REASON, KIND_SQL,
+};
 use super::*;
 
 /// Tables that hold what a source brought for a wallet or its transactions.
@@ -179,7 +181,7 @@ fn fits(from: &Member, into: &Member) -> bool {
                 && shared(event).is_none_or(|kept| {
                     // The owner's own words must not go with the row.
                     let told = |(fact, value)| kept[0].facts.get(fact) == Some(value);
-                    if !rows[0].facts.iter().all(told) {
+                    if !rows[0].facts.iter().all(told) || !rows[0].kind_fits(&kept[0]) {
                         return false;
                     }
                     moved(kept) == moved(rows)
@@ -305,6 +307,9 @@ fn dissolve(
         }
         if row.priced && !other.priced {
             run(&price_sql(), [&row.id, &other.id])?;
+        }
+        if row.kind_new(other) {
+            run(KIND_SQL, [&row.id, &other.id])?;
         }
         // An import run owns the rows it created, and undoing it deletes them. The
         // row that stays is not this run's.

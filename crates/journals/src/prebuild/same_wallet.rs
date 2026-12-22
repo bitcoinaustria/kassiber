@@ -6,7 +6,9 @@ use super::overlap::{record_edit, set_excluded, Why};
 use super::sources::{rows, text};
 use crate::Refusal;
 use kassiber_store::rusqlite::Connection;
-use kassiber_wallets::{Carry, CARRY_REASON, COPY_REASON, EXCLUDED_BY, PRICE, QUOTE};
+use kassiber_wallets::{
+    edit_of, Carry, CARRY_REASON, COPY_REASON, EXCLUDED_BY, KIND, KIND_SQL, PRICE, QUOTE,
+};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,13 +71,19 @@ fn carry(
     clock: &mut impl FnMut() -> Result<String, Refusal>,
     identity: &mut impl FnMut() -> Result<String, Refusal>,
 ) -> Result<(), Refusal> {
-    let sql = if [PRICE, QUOTE].contains(&new.fact) {
-        kassiber_wallets::price_sql()
-    } else {
-        let fact = new.fact;
-        format!(
-            "UPDATE transactions SET {fact}=(SELECT {fact} FROM transactions WHERE id=?1) WHERE id=?2"
-        )
+    let (sql, before) = match new.fact {
+        PRICE | QUOTE => (kassiber_wallets::price_sql(), String::new()),
+        KIND => (KIND_SQL.to_owned(), String::new()),
+        fact => (
+            format!(
+                "UPDATE transactions SET {fact}=(SELECT {fact} FROM transactions WHERE id=?1) WHERE id=?2"
+            ),
+            conn.query_row(
+                &format!("SELECT coalesce(cast({fact} AS text),'') FROM transactions WHERE id=?"),
+                [&new.to],
+                |r| r.get(0),
+            )?,
+        ),
     };
     conn.execute(&sql, [&new.from, &new.to])?;
     let tx = rows(
@@ -84,11 +92,8 @@ fn carry(
         [&new.to],
     )?
     .remove(0);
-    let edit = [(
-        new.fact,
-        json!("").to_string(),
-        json!(new.value).to_string(),
-    )];
+    let (field, after) = edit_of(new.fact, &new.value);
+    let edit = [(field.as_str(), edit_of(new.fact, &before).1, after)];
     let why = Why {
         reason: CARRY_REASON,
         of: std::slice::from_ref(&new.from),

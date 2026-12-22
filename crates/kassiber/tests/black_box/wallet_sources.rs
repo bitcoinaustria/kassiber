@@ -1481,6 +1481,15 @@ fn the_owners_facts_follow_the_counted_copy() {
     );
     let blockers = report(&book)["blockers"].clone();
     assert!(names(&blockers).is_empty(), "{blockers}");
+    // The history shows it like an edit of the owner's own, with both values.
+    assert_eq!(
+        book.query_strings(
+            "SELECT f.field||' '||f.before_value||' '||f.after_value FROM transaction_edit_fields f
+             JOIN transaction_edit_events e ON e.id=f.event_id
+             WHERE e.reason LIKE 'Auto-resolved: stated on%' AND f.field='kind'"
+        ),
+        ["kind null \"income\""]
+    );
     // A correction where it was stated follows, too.
     kind("History", "deposit");
     settles(&book, 799_700, "corrected");
@@ -1491,6 +1500,110 @@ fn the_owners_facts_follow_the_counted_copy() {
     kind("Keys", "deposit");
     settles(&book, 799_700, "changed");
     assert!(!counted().contains(&"Keys income".to_owned()));
+}
+
+/// A file that calls a receipt income says something the other entry does not
+/// know. It holds whether the two become one entry or count once.
+#[test]
+fn what_a_file_calls_a_receipt_is_kept() {
+    let file = |book: &Sandbox, label: &str, kind: &str| {
+        let path = book.path(&format!("{label}.csv"));
+        let body = format!(
+            "date,txid,direction,asset,amount,fee,kind\n\
+             2025-01-04T14:13:20Z,{},inbound,BTC,0.01,0,{kind}\n\
+             2025-01-05T14:13:20Z,{},outbound,BTC,0.002003,0,withdrawal\n",
+            txid(0),
+            txid(1)
+        );
+        std::fs::write(&path, body).unwrap();
+        run(
+            book,
+            &["wallets", "create", "--label", label, "--kind", "custom"],
+        );
+        let import = ["wallets", "import-csv", "--wallet", label, "--file"];
+        run(book, &[&import[..], &[path.to_str().unwrap()]].concat());
+        book.sql(
+            "UPDATE transactions SET fiat_currency='EUR',fiat_rate=90000,fiat_rate_exact='90000',
+             fiat_price_source='import' WHERE fiat_rate IS NULL",
+        );
+    };
+    let entries = |book: &Sandbox| {
+        book.query_strings(
+            "SELECT DISTINCT w.label||' '||j.entry_type FROM journal_entries j
+             JOIN wallets w ON w.id=j.wallet_id ORDER BY 1",
+        )
+    };
+    let all = ["First acquisition", "First disposal", "First income"];
+    for in_use in [false, true] {
+        let book = home();
+        exported(&book, "First", &[(0, 1_000_000), (1, -200_300)]);
+        file(&book, "Ledger", "Income");
+        if in_use {
+            touch(&book, "First");
+            touch(&book, "Ledger");
+        }
+        settles(&book, 799_700, "both");
+        assert_eq!(wallets(&book).len(), 1 + usize::from(in_use));
+        assert_eq!(entries(&book), all, "in use: {in_use}");
+        let blockers = report(&book)["blockers"].clone();
+        assert!(names(&blockers).is_empty(), "{blockers}");
+    }
+    // Two files that say it apart stay two entries and wait for the owner.
+    let book = home();
+    file(&book, "First", "income");
+    file(&book, "Second", "gift");
+    settles(&book, 799_700, "apart");
+    assert_eq!(wallets(&book).len(), 2);
+    let blockers = report(&book)["blockers"].clone();
+    assert!(
+        names(&blockers).contains(&"wallet_twice_conflict"),
+        "{blockers}"
+    );
+}
+
+/// A file may state a send with its fee inside the amount. What left the
+/// wallet decides whether it is the observed one.
+#[test]
+fn a_fee_inside_the_amount_is_not_counted_twice() {
+    let book = home();
+    let own = keyed(&book, "Keys", SEGWIT, "wpkh");
+    let server = server(vec![
+        (
+            vec![(99, 0, FOREIGN.into(), 1_001_000)],
+            vec![(own[0].0.clone(), 1_000_000)],
+        ),
+        (
+            vec![(0, 0, own[0].0.clone(), 1_000_000)],
+            vec![(FOREIGN.into(), 200_000), (own[1].0.clone(), 799_700)],
+        ),
+    ]);
+    synced(&book, server.base(), &["Keys"]);
+    let path = book.path("sends.csv");
+    let import = |amount: &str, fee: &str| {
+        let body = format!(
+            "date,txid,direction,asset,amount,fee\n2025-01-05T14:13:20Z,{},outbound,BTC,{amount},{fee}\n",
+            txid(1)
+        );
+        std::fs::write(&path, body).unwrap();
+        let file = path.to_str().unwrap();
+        book.machine(&[
+            "wallets",
+            "import-csv",
+            "--wallet",
+            "Keys",
+            "--file",
+            file,
+            "--amount-includes-fee",
+            "true",
+        ])
+    };
+    // 200,100 sat left the wallet here, not 200,300.
+    let other = import("0.002001", "0.000002");
+    assert_ne!(other.code, 0, "{}", other.text());
+    let same = import("0.002003", "0.000003");
+    assert_eq!(same.code, 0, "{}", same.text());
+    assert_eq!(wallets(&book), ["Keys descriptor 2"]);
+    assert_eq!(held(&book), 799_700);
 }
 
 #[test]
