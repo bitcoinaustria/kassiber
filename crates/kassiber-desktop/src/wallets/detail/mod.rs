@@ -54,8 +54,6 @@ pub const RECENT_LIMIT: usize = 100;
 pub(crate) use archive::flag as archive_flag;
 pub(crate) use notices::wallet_issues;
 pub(super) use overview::navigation_title;
-#[cfg(feature = "pro")]
-pub(super) use overview::tabs;
 
 pub(crate) fn open_status(app: &mut App, tx: &mut Tx) {
     if super::focused(app)
@@ -918,6 +916,24 @@ pub(crate) fn navigable(a: &App) -> bool {
         let _ = a;
         false
     }
+}
+
+/// Send and Receive keep the wallet's views; a review or a signing step does not.
+#[cfg(feature = "pro")]
+fn task_views(a: &App, tk: &Tk, c: &Conn) -> Option<El> {
+    navigable(a).then(|| overview::tabs(a, tk, c, None))
+}
+
+/// The wallet's name inside a task, unless the title bar already shows it.
+#[cfg(feature = "pro")]
+fn task_wallet(a: &App, tk: &Tk, c: &Conn) -> Option<El> {
+    (!super::named_in_title(a, c)).then(|| {
+        text(c.label.clone())
+            .font(tk.tsm(600.))
+            .color(tk.fg)
+            .wrap_anywhere()
+            .w_full()
+    })
 }
 
 /// The connection the current route shows, when it is a wallet (not a node).

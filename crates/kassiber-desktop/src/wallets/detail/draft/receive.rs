@@ -624,13 +624,8 @@ pub(in crate::wallets) fn receive_page(a: &App, cx: &rune::Cx<App>, tk: &Tk) -> 
             key: "wd-receive",
             script: f.review.as_ref().map(address_kind),
             title: title(f),
-            wallet: Some(
-                text(wallet.label)
-                    .font(tk.tsm(600.))
-                    .color(tk.fg)
-                    .wrap_anywhere()
-                    .w_full(),
-            ),
+            nav: super::super::task_views(a, tk, &wallet),
+            wallet: super::super::task_wallet(a, tk, &wallet),
             network,
             steps: &[],
             step: 0,
@@ -1181,10 +1176,30 @@ mod tests {
             a.wallets.detail.selected.insert("coin:0".into(), 10000);
         });
         rt.settle_all();
+        let rect = |rt: &rune::Runtime<App>, key: &str| {
+            let elements = rt.elements();
+            let found = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key));
+            found.unwrap_or_else(|| panic!("missing {key}")).rect
+        };
+        rt.frame(1. / 60.);
+        let views = rect(&rt, "wd-tab-details");
+        let title = crate::wallets::navigation_title(&rt.state);
+        // Send and Receive are views of the wallet: the same title, and the
+        // tabs stay inside the page where they were.
+        let in_place = |rt: &mut rune::Runtime<App>| {
+            rt.frame(1. / 60.);
+            assert_eq!(rect(rt, "wd-tab-details")[..2], views[..2]);
+            let page = rect(rt, "app-main");
+            assert!(views[0] > page[0] && views[1] > page[1]);
+            assert_eq!(crate::wallets::navigation_title(&rt.state), title);
+        };
         assert!(rt.find("wd-tab-send").is_none());
         rt.click("wd-tab-receive");
         rt.settle_all();
         assert!(receive_active(&rt.state));
+        in_place(&mut rt);
         assert!(rt.state.wallets.detail.selected.is_empty());
         assert!(rt.find("wd-tab-send").is_some());
         rt.update(|a, _| scene_receive(a, false, false));
@@ -1197,6 +1212,7 @@ mod tests {
         rt.click("wd-tab-send");
         rt.settle_all();
         assert!(editing(&rt.state) && rt.find("wt-nav").is_some());
+        in_place(&mut rt);
         assert!(
             rt.state
                 .wallets

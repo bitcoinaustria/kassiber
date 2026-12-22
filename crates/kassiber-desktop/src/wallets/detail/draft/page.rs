@@ -238,13 +238,8 @@ pub(in crate::wallets) fn payment_page(
             } else {
                 t(TITLES[step])
             },
-            wallet: Some(
-                text(wallet.label.clone())
-                    .font(tk.tsm(600.))
-                    .color(tk.fg)
-                    .wrap_anywhere()
-                    .w_full(),
-            ),
+            nav: super::super::task_views(a, tk, &wallet),
+            wallet: super::super::task_wallet(a, tk, &wallet),
             network,
             script: super::super::hero::script(a, &wallet),
             steps: &STEPS,

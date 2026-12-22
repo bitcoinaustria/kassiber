@@ -105,9 +105,10 @@ pub fn owns(path: &str) -> bool {
     path == "/connections" || path.starts_with("/connections/") || path == "/imports"
 }
 
-/// The title bar identifies the connection even when its sidebar is folded.
+/// The title bar identifies the connection even when its sidebar is folded, and
+/// keeps doing so on Send and Receive, which stay among the wallet's views.
 fn named_in_title(app: &App, c: &conn::Conn) -> bool {
-    tree::allowed(app) && !c.is_backend() && !focused(app)
+    tree::allowed(app) && !c.is_backend() && (!focused(app) || detail::navigable(app))
 }
 
 /// This title belongs to the in-app toolbar. Keep the native window title generic.
@@ -214,15 +215,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if let Some(page) =
         detail::receive_page(app, cx, tk).or_else(|| detail::payment_page(app, cx, tk, layer))
     {
-        if detail::navigable(app)
-            && let Some(c) = route_id(app).and_then(|id| conn::find(app, &id))
-        {
-            return rune::col()
-                .w_full()
-                .h_full()
-                .child(detail::tabs(app, tk, &c, None).px(tk.page_pad()))
-                .child(rune::col().grow(1.).min_h(0.).w_full().child(page));
-        }
         return page;
     }
     let path = app.route.path();

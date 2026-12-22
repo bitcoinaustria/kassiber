@@ -194,7 +194,7 @@ pub(in crate::wallets) fn navigation_title(a: &App, c: &Conn) -> Option<String> 
         .map(|v| v.label)
 }
 
-pub(in crate::wallets) fn tabs(a: &App, tk: &Tk, c: &Conn, more: Option<El>) -> El {
+pub(super) fn tabs(a: &App, tk: &Tk, c: &Conn, more: Option<El>) -> El {
     // Keep each track at its natural width. Split only if the pane cannot
     // hold all views, e.g. alongside a docked transaction or assistant.
     let width = rune::memo::layout_size("wd-tabs").map_or(f32::INFINITY, |s| s[0]);
@@ -212,7 +212,7 @@ pub(in crate::wallets) fn tabs(a: &App, tk: &Tk, c: &Conn, more: Option<El>) -> 
         let key = format!("wd-tab-{}", view.id);
         let action = matches!(view.id, "send" | "receive");
         let mut item = if action {
-            crate::ui::button::button(
+            let button = crate::ui::button::button(
                 tk,
                 &key,
                 Variant::Outline,
@@ -220,7 +220,14 @@ pub(in crate::wallets) fn tabs(a: &App, tk: &Tk, c: &Conn, more: Option<El>) -> 
                 Some(view.icon),
                 &view.label,
                 true,
-            )
+            );
+            if view.selected {
+                button
+                    .fill(tk.fg.alpha(if tk.dark { 0.18 } else { 0.11 }))
+                    .current(rune::Current::Page)
+            } else {
+                button
+            }
         } else {
             let w = rune::text::measure(&view.label, &[], tk.txs(500.), None)
                 .0

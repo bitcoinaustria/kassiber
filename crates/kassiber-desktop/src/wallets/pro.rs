@@ -2100,6 +2100,7 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
     let page = workspace::Page {
         key,
         title,
+        nav: None,
         wallet: None,
         network: &s.network,
         script: None,

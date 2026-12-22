@@ -124,6 +124,8 @@ impl Layout {
 pub(super) struct Page<'a> {
     pub key: &'static str,
     pub title: String,
+    /// The wallet's own views, at the place they have on its other pages.
+    pub nav: Option<El>,
     pub wallet: Option<El>,
     pub network: &'a str,
     pub script: Option<String>,
@@ -460,6 +462,12 @@ impl Page<'_> {
             body = body.pl(tk.r(0.375));
         }
         let header = self.header(tk, layout);
+        let nav = self.nav.take();
+        let top = if nav.is_some() {
+            tk.section_gap()
+        } else {
+            layout.pad
+        };
         let section = || {
             if layout.embedded {
                 return col().w_full().px(layout.pad);
@@ -493,25 +501,20 @@ impl Page<'_> {
                     })
                     .child(child.w_full().pb(layout.pad))
             };
-            section()
-                .min_h(0.)
-                .grow(1.)
-                .pt(layout.pad)
-                .child(header)
-                .child(
-                    row()
-                        .w_full()
-                        .min_h(0.)
-                        .grow(1.)
-                        .mt(if layout.embedded {
-                            tk.section_gap()
-                        } else {
-                            tk.r(1.4)
-                        })
-                        .gap(tk.r(2.))
-                        .child(pane(format!("{}-body", self.key), self.content).grow(1.18))
-                        .child(pane("wallet-task-viewport".into(), preview).grow(1.)),
-                )
+            section().min_h(0.).grow(1.).pt(top).child(header).child(
+                row()
+                    .w_full()
+                    .min_h(0.)
+                    .grow(1.)
+                    .mt(if layout.embedded {
+                        tk.section_gap()
+                    } else {
+                        tk.r(1.4)
+                    })
+                    .gap(tk.r(2.))
+                    .child(pane(format!("{}-body", self.key), self.content).grow(1.18))
+                    .child(pane("wallet-task-viewport".into(), preview).grow(1.)),
+            )
         } else {
             col()
                 .key(format!("{}-body", self.key))
@@ -524,7 +527,8 @@ impl Page<'_> {
                 })
                 .child(
                     section()
-                        .py(layout.pad)
+                        .pt(top)
+                        .pb(layout.pad)
                         .gap(if layout.embedded {
                             tk.section_gap()
                         } else if layout.transaction && (layout.split || layout.focused) {
@@ -552,6 +556,7 @@ impl Page<'_> {
             .border(1., tk.border)
             .border_layout()
             .clip_rounded(tk.r(1.))
+            .children(nav.map(|nav| nav.px(layout.pad).pt(layout.pad)))
             .child(
                 col()
                     .key(if split_preview {
@@ -585,7 +590,19 @@ impl Page<'_> {
                     ),
             );
         }
-        body.child(page)
+        if !layout.embedded {
+            return body.child(page);
+        }
+        // `Tk::page_pad` follows this row, so the views keep their place when
+        // Send or Receive opens.
+        body.child(
+            row()
+                .key("page-dock-row")
+                .grow(1.)
+                .min_w(0.)
+                .h_full()
+                .child(page),
+        )
     }
 }
 
