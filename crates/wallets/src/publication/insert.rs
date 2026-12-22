@@ -1497,6 +1497,35 @@ pub struct Scope<'a> {
     pub wallet_label: &'a str,
 }
 
+/// Whether the wallet app's own history states another net change than the
+/// chain shows for the keys Kassiber has. The app knows all of its accounts, so
+/// a key is missing: a payment into the unknown account would look like money
+/// leaving the wallet. The history stands until the keys explain it.
+fn history_disagrees(existing: &Value, record: &Value) -> bool {
+    let from_history = kassiber_pytext::loads(&py_str(field(existing, "raw_json")))
+        .is_ok_and(|raw| field(&raw, "source") == &Value::from("wasabi_gethistory"));
+    let net = |row: &Value, amount: Option<i64>, fee: Option<i64>| {
+        let amount = amount?;
+        Some(if field(row, "direction") == &Value::from("outbound") {
+            let apart = !truthy(field(row, "amount_includes_fee"));
+            -(amount + if apart { fee.unwrap_or(0) } else { 0 })
+        } else {
+            amount
+        })
+    };
+    let stored = net(
+        existing,
+        int_or_zero(field(existing, "amount")).ok(),
+        int_or_zero(field(existing, "fee")).ok(),
+    );
+    let observed = net(
+        record,
+        btc_to_msat(&decimal(record, "amount")).ok(),
+        btc_to_msat(&decimal(record, "fee")).ok(),
+    );
+    from_history && stored != observed
+}
+
 /// `insert_wallet_records(..., commit=False, authoritative_chain_observer=True)`.
 /// `new_id` and `now` replace `uuid4()` and `now_iso()` for deterministic tests.
 pub fn insert_records(
@@ -1595,6 +1624,7 @@ pub fn insert_records(
     let reset_active = kassiber_setup::book_reset::has_state(conn, scope.profile_id)?;
     let mut reset_rebound = 0_i64;
     let mut superseded_records = Vec::new();
+    let mut unexplained = vec![];
     // Batch-preload existing rows for unique (external_id, asset) pairs in this
     // batch so large syncs avoid N per-transaction SELECT queries. Pairs that
     // repeat within the same batch fall back to live SQL to preserve exact
@@ -1665,6 +1695,15 @@ pub fn insert_records(
                 vec![],
             )
         };
+        if existing
+            .as_ref()
+            .is_some_and(|row| history_disagrees(row, record))
+        {
+            unexplained.push(field(record, "external_id").clone());
+            skipped += 1;
+            unchanged += 1;
+            continue;
+        }
         for row in obsolete {
             conn.prepare_cached("UPDATE transactions SET excluded = 1 WHERE id = ?")
                 .map_err(database_error)?
@@ -1875,6 +1914,19 @@ pub fn insert_records(
             &mut outcome,
             "attestations_narrowed",
             Value::Int(rescoped.into()),
+        );
+    }
+    if !unexplained.is_empty() {
+        let count = unexplained.len() as i64;
+        set(
+            &mut outcome,
+            "history_unexplained",
+            Value::Int(count.into()),
+        );
+        set(
+            &mut outcome,
+            "_observer_unexplained",
+            Value::List(unexplained),
         );
     }
     if superseded > 0 {

@@ -6691,10 +6691,11 @@ pub(crate) static PARSERS: [Parser; 453] = [
     Parser {
         prog: "kassiber wallets remove-key", description: None,
         actions: &[EXT_HELP, KEY_WORKSPACE, KEY_PROFILE, KEY_WALLET,
-            ext_option(&["--key"],"key","Key id from `wallets keys`",true)],
-        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--wallet",3),("--key",4)],
+            ext_option(&["--key"],"key","Key id from `wallets keys`",false),
+            Action { kind:ActionKind::StoreTrue, nargs:Nargs::Zero, constant:Lit::Bool(true), default:Lit::Bool(false), ..ext_option(&["--all"],"all","Remove every key and keep the imported history",false) }],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--wallet",3),("--key",4),("--all",5)],
         mutex_groups: &[],
-        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4] }],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5] }],
         defaults: &[],
     },
 ];

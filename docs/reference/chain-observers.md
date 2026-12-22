@@ -576,10 +576,22 @@ then on the chain states amounts, fees and dates, and a file only adds what the
 chain does not know. An export that states a send with the fee inside matches
 the observed send with the fee apart.
 
-`keys` returns an id and the address types, never a key. Removing the last key
-of a wallet that also has an imported history leaves that history. If the key
-is its only source, the command refuses and points to deleting the wallet.
-Deleting a wallet removes its keys, histories, coins and transactions.
+**A missing key never changes a history.** Wasabi knows every account of its
+wallet. With only its SegWit key, a round into the Taproot account would look
+like money leaving. So where a Wasabi history states another net change than
+the chain shows for the wallet's keys, the history's row stands, without a
+chain observation. The sync counts such rows in `history_unexplained` and
+`wallets keys` in `unexplained`. Adding the missing key resolves them on the
+next sync. In the other order, importing the history into a wallet that lacks a
+key is refused (`wallet_key_missing`) and nothing is written.
+
+`wallets keys` lists `keys` (id, address types and whether the chain used it,
+never the key), the formats of imported `histories` and `unexplained`.
+`remove-key --all` leaves the imported history. If keys are the wallet's only
+source, the command refuses and points to deleting the wallet. A single key can
+go unless the wallet's history uses it, because the rest would misstate
+payments between the accounts. Deleting a wallet removes its keys, histories,
+coins and transactions.
 
 ### Derivation ownership and source overlap
 

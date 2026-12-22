@@ -529,7 +529,10 @@ fn keys(daemon: &mut Daemon, kind: &str, args: Option<&Value>, request_id: &Requ
         "ui.wallets.remove_key" => Operation::RemoveKey {
             profile_id,
             wallet,
-            key: required(args, "key", "Key")?,
+            key: match get(args, "all") {
+                Some(Value::Bool(true)) => None,
+                _ => Some(required(args, "key", "Key")?),
+            },
         },
         _ => {
             let text = required(args, "wallet_material", "Public key")?;
@@ -545,7 +548,7 @@ fn keys(daemon: &mut Daemon, kind: &str, args: Option<&Value>, request_id: &Requ
     };
     let payload = daemon.book_mut()?.wallets(operation)?;
     let field = if kind == "ui.wallets.keys" {
-        "keys"
+        "sources"
     } else {
         "wallet"
     };

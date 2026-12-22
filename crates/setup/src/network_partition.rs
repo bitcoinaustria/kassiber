@@ -497,10 +497,8 @@ pub fn public_wallet_config(config: &Value) -> Result<Value> {
         "xpub",
     ] {
         if let Some(v) = get(&config, key) {
-            if ["descriptor", "change_descriptor", "xpub"].contains(&key) {
-                if !public_key_text(v) {
-                    continue;
-                }
+            if ["descriptor", "change_descriptor", "xpub"].contains(&key) && !public_key_text(v) {
+                continue;
             }
             if key == "more_keys" {
                 // One wallet's other keys, each public or none of them.

@@ -100,14 +100,60 @@ fn script_type(descriptor: &str) -> &'static str {
     }
 }
 
-/// The wallet's keys as `{id, script_types}`; no key, xpub or descriptor.
-pub(super) fn list(config: &Value) -> Result<Vec<Value>, AppError> {
-    stored(config)
+/// The wallet's sources: its keys as `{id, script_types, used}` (no key, xpub
+/// or descriptor), the formats of its imported histories, and how many
+/// transactions of a history the synced keys do not explain. Any means that a
+/// key is missing.
+pub(super) fn list(conn: &Connection, w: &Wallet) -> Result<Value, AppError> {
+    let mut keys = vec![];
+    for key in &stored(&w.config) {
+        let (id, types) = describe(&w.config, key)?;
+        keys.push(json!({"id": id, "script_types": types, "used": used(conn, w, key)?}));
+    }
+    let synced = !keys.is_empty()
+        && w.config
+            .get("last_synced_at")
+            .is_some_and(descriptors::truthy);
+    let unexplained: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM transactions t WHERE t.wallet_id=?1 AND ?2 AND t.excluded=0
+             AND t.confirmed_at IS NOT NULL AND json_valid(t.raw_json)
+             AND json_extract(t.raw_json,'$.source')='wasabi_gethistory'
+             AND t.confirmed_at<coalesce(?3,'')
+             AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance o WHERE o.transaction_id=t.id)",
+            params![w.id, synced, w.config["last_synced_at"].as_str()],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    Ok(json!({"keys": keys, "histories": histories(conn, w)?, "unexplained": unexplained}))
+}
+
+/// Whether a transaction the chain showed for this wallet pays or spends one
+/// of the key's first addresses. A mistyped or foreign key has none.
+fn used(conn: &Connection, w: &Wallet, key: &Value) -> Result<bool, AppError> {
+    let mut alone = key.clone();
+    for field in ["chain", "network", "gap_limit"] {
+        alone[field] = w.config[field].clone();
+    }
+    let Some(plan) = descriptors::load(&alone).map_err(descriptors::Error::into_app)? else {
+        return Ok(false);
+    };
+    let scripts = plan
+        .derive(None, 0, plan.gap_limit)
+        .map_err(descriptors::Error::into_app)?;
+    let scripts: Vec<&str> = scripts
         .iter()
-        .map(|key| {
-            describe(config, key).map(|(id, types)| json!({"id": id, "script_types": types}))
-        })
-        .collect()
+        .filter_map(|target| target["script_pubkey"].as_str())
+        .collect();
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transactions t
+           JOIN json_each(t.raw_json,'$.observer_owned_scripts') owned
+           WHERE t.wallet_id=?1 AND json_valid(t.raw_json)
+             AND owned.value IN (SELECT value FROM json_each(?2)))",
+        params![w.id, json!(scripts).to_string()],
+        |r| r.get(0),
+    )
+    .map_err(database_error)
 }
 
 pub(super) fn add(
@@ -149,10 +195,13 @@ pub(super) fn remove(
     conn: &Connection,
     profile_id: &str,
     wallet: &str,
-    id: &str,
+    id: Option<&str>,
 ) -> Result<Py, AppError> {
     let w = load(conn, profile_id, wallet)?;
     let mut keys = stored(&w.config);
+    let Some(id) = id else {
+        return store_keys(conn, &w, vec![]);
+    };
     let mut found = None;
     for (n, key) in keys.iter().enumerate() {
         if describe(&w.config, key)?.0 == id {
@@ -163,7 +212,20 @@ pub(super) fn remove(
         return Err(AppError::new("not_found", "This wallet has no such key")
             .with_hint("Open the wallet again to see its current sources."));
     };
+    if keys.len() > 1 && !histories(conn, &w)?.is_empty() && used(conn, &w, &keys[found])? {
+        return Err(
+            AppError::new("validation", "This wallet's history needs all of its keys").with_hint(
+                "Remove all keys to keep only the imported history, or delete the wallet.",
+            ),
+        );
+    }
     keys.remove(found);
+    store_keys(conn, &w, keys)
+}
+
+/// Stores the wallet with exactly `keys`; without any, as the file wallet its
+/// histories make it.
+fn store_keys(conn: &Connection, w: &Wallet, keys: Vec<Value>) -> Result<Py, AppError> {
     let left = !keys.is_empty();
     let mut config = with(&w.config, keys);
     let kind = if left {
@@ -173,7 +235,7 @@ pub(super) fn remove(
             "xpub"
         }
     } else {
-        let Some(format) = histories(conn, &w)?.pop() else {
+        let Some(format) = histories(conn, w)?.pop() else {
             return Err(
                 AppError::new("validation", "This key is the wallet's only source")
                     .with_hint("Delete the wallet instead, or add another source first."),
@@ -191,7 +253,7 @@ pub(super) fn remove(
             _ => "custom",
         }
     };
-    store(conn, &w, kind, config)
+    store(conn, w, kind, config)
 }
 
 /// The formats of the histories imported into the wallet, oldest first. A run

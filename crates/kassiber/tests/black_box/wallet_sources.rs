@@ -402,33 +402,54 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
         assert_eq!(marked, ["wallet-keys-v1"]);
         // Each source can go on its own; the last one goes with the wallet.
         let keys = || run(&book, &["wallets", "keys", "--wallet", "Everyday"]);
-        let ids: Vec<String> = keys()
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|key| key["id"].as_str().unwrap().to_owned())
-            .collect();
+        let sources = keys();
+        assert_eq!(sources["histories"], json!(["wasabi_bundle"]));
+        assert_eq!(sources["unexplained"], 0, "{sources}");
+        let ids = sources["keys"].as_array().unwrap();
         assert_eq!(ids.len(), 2);
-        let twice = book.machine(&[
-            "wallets",
-            "add-key",
-            "--wallet",
-            "Everyday",
-            "--descriptor-file",
-            book.path("taproot.txt").to_str().unwrap(),
-            "--script-type",
-            "p2tr",
-        ]);
-        assert_ne!(twice.code, 0, "the same key twice");
-        for id in &ids {
-            run(
-                &book,
-                &["wallets", "remove-key", "--wallet", "Everyday", "--key", id],
+        assert!(ids.iter().all(|key| key["used"] == true), "{sources}");
+        let refused = |args: &[&str], why: &str| {
+            let out = book.machine(args);
+            assert!(
+                out.code != 0 && out.text().contains(why),
+                "{args:?}: {}",
+                out.text()
             );
-        }
-        assert_eq!(keys(), json!([]));
-        let kind = book.query_strings("SELECT kind FROM wallets WHERE label='Everyday'");
-        assert_eq!(kind, ["wasabi"]);
+        };
+        refused(
+            &[
+                "wallets",
+                "add-key",
+                "--wallet",
+                "Everyday",
+                "--descriptor-file",
+                book.path("taproot.txt").to_str().unwrap(),
+                "--script-type",
+                "p2tr",
+            ],
+            "already has that key",
+        );
+        // One of two keys alone would misstate the payments between them.
+        refused(
+            &[
+                "wallets",
+                "remove-key",
+                "--wallet",
+                "Everyday",
+                "--key",
+                ids[0]["id"].as_str().unwrap(),
+            ],
+            "needs all of its keys",
+        );
+        run(
+            &book,
+            &["wallets", "remove-key", "--wallet", "Everyday", "--all"],
+        );
+        assert_eq!(keys()["keys"], json!([]));
+        assert_eq!(
+            book.query_strings("SELECT kind FROM wallets WHERE label='Everyday'"),
+            ["wasabi"]
+        );
         // Deleting the wallet leaves nothing behind.
         run(
             &book,
@@ -442,4 +463,214 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
         );
     }
     assert_eq!(outcomes[0], outcomes[1]);
+}
+
+/// With only one of the wallet's two keys the chain view is incomplete: the
+/// round into the other account looks like a million sat leaving. Wasabi knows
+/// both accounts, so its net change stands and the missing key is named.
+#[test]
+fn a_missing_key_never_overrules_the_wallets_own_history() {
+    let mut book = crate::desktop::book();
+    book.unset("KASSIBER_NO_EGRESS");
+    run(
+        &book,
+        &[
+            "profiles",
+            "create",
+            "Home",
+            "--tax-country",
+            "generic",
+            "--fiat-currency",
+            "EUR",
+        ],
+    );
+    run(&book, &["context", "set", "--profile", "Home"]);
+    run(
+        &book,
+        &[
+            "wallets", "create", "--label", "Everyday", "--kind", "wasabi",
+        ],
+    );
+    let history: Vec<Value> = [1_000_000, -500]
+        .iter()
+        .enumerate()
+        .map(|(n, sats)| {
+            json!({"tx": txid(n), "datetime": 1_736_000_000 + n * 86_400, "height": 878_000 + n,
+            "amount": sats, "label": "", "islikelycoinjoin": n == 1})
+        })
+        .collect();
+    let path = book.path("history.json");
+    std::fs::write(&path, json!({"gethistory": history}).to_string()).unwrap();
+    run(
+        &book,
+        &[
+            "wallets",
+            "import-wasabi",
+            "--wallet",
+            "Everyday",
+            "--file",
+            path.to_str().unwrap(),
+        ],
+    );
+    let add_key = |name: &str, key: &str, script: &str| {
+        let path = book.path(name);
+        std::fs::write(&path, key).unwrap();
+        run(
+            &book,
+            &[
+                "wallets",
+                "add-key",
+                "--wallet",
+                "Everyday",
+                "--descriptor-file",
+                path.to_str().unwrap(),
+                "--script-type",
+                script,
+            ],
+        );
+    };
+    add_key("segwit.txt", SEGWIT, "p2wpkh");
+    run(
+        &book,
+        &[
+            "wallets",
+            "update",
+            "--wallet",
+            "Everyday",
+            "--gap-limit",
+            "5",
+        ],
+    );
+    let derive = |n: usize| {
+        run(
+            &book,
+            &["wallets", "derive", "--wallet", "Everyday", "--count", "1"],
+        )[n]["script_pubkey"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let segwit = derive(0);
+    // The published BIP 86 vector's first receive script.
+    let taproot = "5120a60869f0dbcf1dc659c9cecbaf8050135ea9e8cdc487053f1dc6880949dc684c".to_owned();
+    let server = server(vec![
+        (
+            vec![(99, 0, FOREIGN.into(), 1_001_000)],
+            vec![(segwit.clone(), 1_000_000)],
+        ),
+        (
+            vec![
+                (0, 0, segwit, 1_000_000),
+                (99, 2, FOREIGN.into(), 2_000_000),
+            ],
+            vec![
+                (taproot, 999_500),
+                (FOREIGN.into(), 999_500),
+                (FOREIGN.into(), 1_000_000),
+            ],
+        ),
+    ]);
+    run(
+        &book,
+        &[
+            "backends",
+            "create",
+            "node",
+            "--kind",
+            "esplora",
+            "--url",
+            server.base(),
+            "--chain",
+            "bitcoin",
+            "--network",
+            "main",
+        ],
+    );
+    run(
+        &book,
+        &[
+            "wallets",
+            "update",
+            "--wallet",
+            "Everyday",
+            "--backend",
+            "node",
+        ],
+    );
+    let rows = || {
+        book.query_strings("SELECT substr(external_id,1,2)||' '||direction||' '||((amount+fee)/1000) FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.label='Everyday' ORDER BY 1")
+    };
+    let sync = || run(&book, &["wallets", "sync", "--wallet", "Everyday"]);
+    let unexplained =
+        || run(&book, &["wallets", "keys", "--wallet", "Everyday"])["unexplained"].clone();
+    for _ in 0..2 {
+        sync();
+        assert_eq!(rows(), ["0a inbound 1000000", "1a outbound 500"]);
+        assert_eq!(unexplained(), 1);
+    }
+    // The second key explains everything.
+    add_key("taproot.txt", TAPROOT, "p2tr");
+    sync();
+    assert_eq!(rows(), ["0a inbound 1000000", "1a outbound 500"]);
+    assert_eq!(unexplained(), 0);
+    // The history read after such a sync names the missing key too.
+    run(
+        &book,
+        &["wallets", "delete", "--wallet", "Everyday", "--cascade"],
+    );
+    let fresh = || {
+        run(
+            &book,
+            &[
+                "wallets",
+                "create",
+                "--label",
+                "Keys first",
+                "--kind",
+                "wasabi",
+            ],
+        )
+    };
+    fresh();
+    let path_of = |name: &str| book.path(name).to_str().unwrap().to_owned();
+    run(
+        &book,
+        &[
+            "wallets",
+            "add-key",
+            "--wallet",
+            "Keys first",
+            "--descriptor-file",
+            &path_of("segwit.txt"),
+            "--script-type",
+            "p2wpkh",
+        ],
+    );
+    run(
+        &book,
+        &[
+            "wallets",
+            "update",
+            "--wallet",
+            "Keys first",
+            "--gap-limit",
+            "5",
+            "--backend",
+            "node",
+        ],
+    );
+    run(&book, &["wallets", "sync", "--wallet", "Keys first"]);
+    let refused = book.machine(&[
+        "wallets",
+        "import-wasabi",
+        "--wallet",
+        "Keys first",
+        "--file",
+        path.to_str().unwrap(),
+    ]);
+    assert!(
+        refused.text().contains("wallet_key_missing"),
+        "{}",
+        refused.text()
+    );
 }

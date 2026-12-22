@@ -281,7 +281,13 @@ pub fn execute(
         "remove-key" => Operation::RemoveKey {
             profile_id,
             wallet,
-            key: namespace.text("key").unwrap_or_default().into(),
+            key: match (namespace.text("key"), namespace.get("all")) {
+                (Some(key), Some(Value::Bool(false)) | None) => Some(key.into()),
+                (None, Some(Value::Bool(true))) => None,
+                _ => {
+                    return Err(AppError::new("validation", "Pass either --key or --all"));
+                }
+            },
         },
         "delete" => Operation::Delete {
             profile_id,

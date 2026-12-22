@@ -2914,6 +2914,37 @@ fn lookup(
         .filter(|row| row.get("external_id").is_none_or(|v| *v == Sql::Null)))
 }
 
+/// Wasabi knows every account of its wallet. A different net change for a
+/// transaction the chain already showed means the wallet lacks a key.
+fn keys_complete(
+    conn: &Connection,
+    wallet: &str,
+    found: &BTreeMap<usize, changed::Found>,
+) -> Result<(), AppError> {
+    for item in found.values() {
+        let changed::Conflict::Corrected(stored) = &item.conflict else {
+            continue;
+        };
+        let observed: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM chain_observation_provenance WHERE transaction_id=? AND wallet_id=?)",
+                [string(stored, "id").as_str(), wallet],
+                |r| r.get(0),
+            )
+            .map_err(database_error)?;
+        if observed {
+            return Err(AppError::new(
+                "wallet_key_missing",
+                "The wallet's keys do not explain all of this history",
+            )
+            .with_hint(
+                "Add the wallet's other key first. Wasabi has one for SegWit and one for Taproot.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// `insert_wallet_records`' row loop: enrich a matching transaction or insert
 /// a new one. `match_existing_only` never inserts; unmatched rows are skipped.
 #[allow(clippy::too_many_arguments)]
@@ -3164,6 +3195,9 @@ fn insert_settled_records(
     };
     let records = resolved.as_ref();
     if let Some(screen) = screen {
+        if screen.format == Some(Format::Wasabi.name()) {
+            keys_complete(conn, &wallet.id, &found)?;
+        }
         changed::review(&wallet.id, screen, records, &found)?;
     }
     let choice = screen.and_then(|screen| screen.changed_rows);
