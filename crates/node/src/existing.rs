@@ -65,6 +65,17 @@ pub fn prune_target(data: &Path) -> Result<u64> {
     }
 }
 
+/// The target for this start. The owner may have run their own Core and changed
+/// its limit since the last one, and an old, lower limit would delete the blocks
+/// kept since. A folder that changed between archive and pruned is refused.
+pub fn current_target(data: &Path, saved: u64) -> Result<u64> {
+    let target = prune_target(data)?;
+    if (target > 0) != (saved > 0) {
+        return Err("existing_settings");
+    }
+    Ok(target)
+}
+
 /// Options the folder's own Core ran with: `settings.json` (written by the Core
 /// app) over the `bitcoin.conf` in the folder or the one that names it.
 fn settings(data: &Path) -> Result<BTreeMap<String, String>> {
@@ -232,6 +243,26 @@ mod tests {
             indexes(&data, 1),
             Ok(vec!["-blockfilterindex=1", "-coinstatsindex=1"])
         );
+    }
+
+    #[test]
+    fn every_start_follows_the_owners_current_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = node(temp.path(), &["blk00007.dat"]);
+        let conf = |text: &str| fs::write(data.join("bitcoin.conf"), text).unwrap();
+        conf("prune=10000\n");
+        let saved = prune_target(&data).unwrap();
+        assert_eq!(current_target(&data, saved), Ok(10000));
+        conf("prune=50000\n");
+        assert_eq!(current_target(&data, saved), Ok(50000));
+        conf("");
+        assert_eq!(current_target(&data, saved), Ok(1), "no limit, no pruning");
+        // Rebuilt as an archive, and the other way round.
+        fs::write(data.join("regtest/blocks/blk00000.dat"), [0; 64]).unwrap();
+        assert_eq!(current_target(&data, saved), Err("existing_settings"));
+        assert_eq!(current_target(&data, 0), Ok(0));
+        conf("prune=50000\n");
+        assert_eq!(current_target(&data, 0), Err("existing_settings"));
     }
 
     #[test]
