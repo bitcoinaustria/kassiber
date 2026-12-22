@@ -8,6 +8,13 @@ use serde_json::{json, Value};
 mod tests;
 
 pub(crate) mod keys;
+mod merge;
+mod same;
+pub use merge::{join_new_wallets, price_sql};
+pub use same::{
+    counted, duplicate_wallets, wallets_with_copies, Carry, Counted, CARRY_REASON, COPY_REASON,
+    EXCLUDED_BY, PRICE, QUOTE,
+};
 
 pub enum Operation {
     List {
@@ -54,6 +61,12 @@ pub enum Operation {
         profile_id: String,
         wallet: String,
         key: Option<String>,
+    },
+    /// Two wallets that hold one wallet's history become one.
+    Merge {
+        profile_id: String,
+        wallet: String,
+        into: String,
     },
     StoreArchive {
         profile_id: String,
@@ -621,6 +634,7 @@ fn write(
             let id = identity.id;
             let created_at = identity.created_at;
             conn.execute("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES(?,?,?,?,?,?,?,?)",params![id,workspace_id,profile_id,account,label,kind,config::stored_json(&config),created_at]).map_err(|e|if matches!(e,kassiber_store::rusqlite::Error::SqliteFailure(ref e,_) if e.code==kassiber_store::rusqlite::ErrorCode::ConstraintViolation){conflict(conn,&profile_id,&label,false)}else{database_error(e)})?;
+            keys::mark(conn, &profile_id, &config)?;
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &id)?)
         }
@@ -634,6 +648,11 @@ fn write(
             wallet,
             key,
         } => keys::remove(conn, &profile_id, &wallet, key.as_deref()),
+        Operation::Merge {
+            profile_id,
+            wallet,
+            into,
+        } => merge::merge(conn, &profile_id, &wallet, &into),
         Operation::StoreArchive {
             profile_id,
             wallet,
@@ -746,6 +765,7 @@ fn write(
             }
             let label = label.unwrap_or_else(|| w.label.clone());
             conn.execute("UPDATE wallets SET label=?,account_id=?,config_json=? WHERE id=?",params![label,account,config::stored_json(&config),w.id]).map_err(|e|if matches!(e,kassiber_store::rusqlite::Error::SqliteFailure(ref e,_) if e.code==kassiber_store::rusqlite::ErrorCode::ConstraintViolation){conflict(conn,&profile_id,&label,true)}else{database_error(e)})?;
+            keys::mark(conn, &profile_id, &config)?;
             refresh(conn, &w, &config)?;
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &w.id)?)

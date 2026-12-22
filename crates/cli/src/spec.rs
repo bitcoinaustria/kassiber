@@ -147,6 +147,7 @@ pub const RUST_ONLY_NEW_COMMANDS: &[&str] = &[
     "wallets.keys",
     "wallets.add-key",
     "wallets.remove-key",
+    "wallets.merge",
     "reports.key-exposure",
     "reports.private-origins",
     "backends.query",

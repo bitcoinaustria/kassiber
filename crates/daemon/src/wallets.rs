@@ -19,6 +19,7 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.keys",
     "ui.wallets.add_key",
     "ui.wallets.remove_key",
+    "ui.wallets.merge",
 ];
 
 pub(super) fn handle(
@@ -113,6 +114,7 @@ pub(super) fn handle(
         "ui.wallets.keys",
         "ui.wallets.add_key",
         "ui.wallets.remove_key",
+        "ui.wallets.merge",
     ]
     .contains(&kind)
     {
@@ -526,6 +528,11 @@ fn keys(daemon: &mut Daemon, kind: &str, args: Option<&Value>, request_id: &Requ
     }
     let operation = match kind {
         "ui.wallets.keys" => Operation::Keys { profile_id, wallet },
+        "ui.wallets.merge" => Operation::Merge {
+            profile_id,
+            wallet,
+            into: required(args, "into", "Wallet")?,
+        },
         "ui.wallets.remove_key" => Operation::RemoveKey {
             profile_id,
             wallet,

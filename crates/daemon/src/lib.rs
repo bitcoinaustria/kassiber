@@ -201,6 +201,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.keys",
     "ui.wallets.add_key",
     "ui.wallets.remove_key",
+    "ui.wallets.merge",
 ];
 
 /// Every kind `daemon.ready` advertises.
@@ -373,6 +374,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
             "ui.wallets.keys",
             "ui.wallets.add_key",
             "ui.wallets.remove_key",
+            "ui.wallets.merge",
         ]
         .contains(k)
     }));
@@ -1070,6 +1072,7 @@ impl Daemon {
                 "ui.wallets.read_public_export"
                     | "ui.wallets.add_key"
                     | "ui.wallets.remove_key"
+                    | "ui.wallets.merge"
                     | "ui.wallets.output_descriptor"
                     | "ui.profiles.separate_plan"
                     | "ui.profiles.separate"
@@ -1122,6 +1125,7 @@ impl Daemon {
                         | "ui.wallets.delete"
                         | "ui.wallets.add_key"
                         | "ui.wallets.remove_key"
+                        | "ui.wallets.merge"
                 ) {
                     args = Some(Value::Dict(
                         pairs

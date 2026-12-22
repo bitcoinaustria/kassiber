@@ -315,6 +315,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.keys",
     "ui.wallets.add_key",
     "ui.wallets.remove_key",
+    "ui.wallets.merge",
     "ui.wallets.sync",
     "ui.wallets.sync_checked",
     "ui.freshness.status",

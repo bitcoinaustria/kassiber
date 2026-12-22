@@ -5,7 +5,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 /// Wallets that can take a key: they are on chain and fill from files or keys.
-const TAKES_KEYS: [&str; 5] = ["wasabi", "custom", "ledgerlive", "descriptor", "xpub"];
+pub(super) const TAKES_KEYS: [&str; 5] = ["wasabi", "custom", "ledgerlive", "descriptor", "xpub"];
 const HISTORIES: &str = "histories";
 const KEY_FIELDS: [&str; 6] = [
     "descriptor",
@@ -28,7 +28,7 @@ pub fn public_key(material: &Value) -> Value {
 }
 
 /// The keys in `config`, the wallet's first one before `more_keys`.
-fn stored(config: &Value) -> Vec<Value> {
+pub(super) fn stored(config: &Value) -> Vec<Value> {
     let first = public_key(config);
     let known = ["descriptor", "xpub"]
         .iter()
@@ -59,8 +59,8 @@ fn with(config: &Value, keys: Vec<Value>) -> Value {
     config
 }
 
-/// A key's public identity: what it watches, never the key.
-fn describe(config: &Value, key: &Value) -> Result<(String, Vec<&'static str>), AppError> {
+/// The descriptors one key of the wallet watches.
+fn watches(config: &Value, key: &Value) -> Result<Vec<String>, AppError> {
     let mut alone = key.clone();
     for field in ["chain", "network"] {
         alone[field] = config[field].clone();
@@ -73,10 +73,18 @@ fn describe(config: &Value, key: &Value) -> Result<(String, Vec<&'static str>), 
                 "A bare extended public key needs its script type",
             )
         })?;
+    Ok(plan
+        .branches
+        .iter()
+        .map(descriptors::Branch::selected_descriptor)
+        .collect())
+}
+
+/// A key's public identity: what it watches, never the key.
+fn describe(config: &Value, key: &Value) -> Result<(String, Vec<&'static str>), AppError> {
     let mut hash = Sha256::new();
     let mut types = vec![];
-    for branch in &plan.branches {
-        let text = branch.selected_descriptor();
+    for text in watches(config, key)? {
         let kind = script_type(&text);
         if !types.contains(&kind) {
             types.push(kind);
@@ -147,9 +155,9 @@ fn used(conn: &Connection, w: &Wallet, key: &Value) -> Result<bool, AppError> {
         .collect();
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM transactions t
-           JOIN json_each(t.raw_json,'$.observer_owned_scripts') owned
-           WHERE t.wallet_id=?1 AND json_valid(t.raw_json)
-             AND owned.value IN (SELECT value FROM json_each(?2)))",
+           JOIN json_each(CASE WHEN typeof(t.raw_json)='text' AND json_valid(t.raw_json)
+             THEN t.raw_json ELSE '{}' END,'$.observer_owned_scripts') owned
+           WHERE t.wallet_id=?1 AND owned.value IN (SELECT value FROM json_each(?2)))",
         params![w.id, json!(scripts).to_string()],
         |r| r.get(0),
     )
@@ -310,7 +318,102 @@ pub(crate) fn remember_history(
     Ok(())
 }
 
-fn store(conn: &Connection, w: &Wallet, kind: &str, config: Value) -> Result<Py, AppError> {
+/// `into`'s configuration with the sources of `from` as well.
+pub(super) fn union(conn: &Connection, into: &Wallet, from: &Wallet) -> Result<Value, AppError> {
+    let mut all = stored(&into.config);
+    let mut known = vec![];
+    for key in &all {
+        known.push(describe(&into.config, key)?.0);
+    }
+    for key in stored(&from.config) {
+        if !known.contains(&describe(&from.config, &key)?.0) {
+            all.push(key);
+        }
+    }
+    let keyed = !all.is_empty();
+    let mut config = with(&into.config, all);
+    if keyed {
+        let mut formats = histories(conn, into)?;
+        for format in histories(conn, from)? {
+            if !formats.contains(&format) {
+                formats.push(format);
+            }
+        }
+        config[HISTORIES] = json!(formats);
+        for field in ["source_file", "source_format"] {
+            config.as_object_mut().expect("wallet config").remove(field);
+        }
+    }
+    for field in ["wasabi_metadata", "backend", "birthday"] {
+        if config.get(field).is_none_or(Value::is_null) {
+            if let Some(value) = from.config.get(field).filter(|v| !v.is_null()) {
+                config[field] = value.clone();
+            }
+        }
+    }
+    Ok(config)
+}
+
+/// Keeps builds out of the book that would read only the first key.
+pub(super) fn mark(conn: &Connection, profile_id: &str, config: &Value) -> Result<(), AppError> {
+    if config.get("more_keys").is_some_and(descriptors::truthy) {
+        kassiber_store::semantics::mark_wallet_keys(conn, profile_id).map_err(database_error)?;
+    }
+    Ok(())
+}
+
+/// Whether the wallet still has every key it ever watched. A retired one
+/// proves ownership of its addresses, so it must not go with the wallet.
+pub(super) fn all_current(conn: &Connection, w: &Wallet) -> Result<bool, AppError> {
+    let current = stored(&w.config);
+    let retired: Vec<String> = conn
+        .prepare("SELECT private_material_json FROM wallet_policy_epochs WHERE wallet_id=? AND status='retired'")
+        .map_err(database_error)?
+        .query_map([&w.id], |r| r.get(0))
+        .map_err(database_error)?
+        .collect::<Result<_, _>>()
+        .map_err(database_error)?;
+    Ok(retired.iter().all(|text| {
+        serde_json::from_str::<Value>(text)
+            .is_ok_and(|config| stored(&config).iter().all(|key| current.contains(key)))
+    }))
+}
+
+/// Everything the wallet's readable keys watch.
+pub(super) fn watched(config: &Value) -> std::collections::BTreeSet<String> {
+    stored(config)
+        .iter()
+        .filter_map(|key| watches(config, key).ok())
+        .flatten()
+        .collect()
+}
+
+/// `config` and the kind it gives `w`, when it is one [`store`] takes.
+pub(super) fn accepted(
+    conn: &Connection,
+    w: &Wallet,
+    config: Value,
+) -> Result<(String, Value), AppError> {
+    let has = |field: &str| config.get(field).is_some_and(descriptors::truthy);
+    let kind = if has("descriptor") {
+        "descriptor"
+    } else if has("xpub") {
+        "xpub"
+    } else {
+        &w.kind
+    };
+    let checked = network::new_config(conn, &w.profile_id, kind, config.clone())?;
+    config::validate(kind, &checked)?;
+    descriptors::load(&checked).map_err(descriptors::Error::into_app)?;
+    Ok((kind.to_owned(), config))
+}
+
+pub(super) fn store(
+    conn: &Connection,
+    w: &Wallet,
+    kind: &str,
+    config: Value,
+) -> Result<Py, AppError> {
     let config = network::new_config(conn, &w.profile_id, kind, config)?;
     let config = config::validate(kind, &config)?;
     let has_history: bool = conn

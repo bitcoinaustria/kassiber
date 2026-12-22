@@ -83,6 +83,7 @@ fn tables_match_python() {
         ("wallets.keys", "wallets.list"),
         ("wallets.add-key", "wallets.update"),
         ("wallets.remove-key", "wallets.update"),
+        ("wallets.merge", "wallets.update"),
         ("journals.verify", "journals.list"),
         // One quarantined row's explanation, a read like `quarantine show`.
         ("journals.quarantine.explain", "journals.quarantine.show"),
@@ -228,6 +229,7 @@ fn tables_match_python() {
         ("ui.wallets.keys", "ui.wallets.list"),
         ("ui.wallets.add_key", "ui.wallets.update"),
         ("ui.wallets.remove_key", "ui.wallets.update"),
+        ("ui.wallets.merge", "ui.wallets.update"),
         ("ui.backends.wasabi.history", "ui.backends.detect_core"),
         ("ui.backends.certificate.fetch", "ui.backends.electrum.test"),
         ("ui.backends.certificate.trust", "ui.backends.delete"),
