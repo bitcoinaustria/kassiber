@@ -620,10 +620,12 @@ fn limiters_choose_the_visible_range_and_change_the_period_past_its_limits() {
             .slot
     };
     let before = visible(&rt);
+    let home = rt.presented("history-overview").unwrap().0;
     // Eight equal years of twelve months share the track.
     let month = rt.presented("brush-track-history").unwrap().0[2] / 96.;
     drag(&mut rt, "brush-traveller-history-start", 3. * month);
     assert_eq!(visible(&rt), before - 3);
+    assert_eq!(rt.presented("history-overview").unwrap().0, home);
     let h = &rt.state.txs.timeline;
     assert_eq!(
         h.position(h.index(&rt.state.txs), before - 3) as usize,
@@ -779,17 +781,19 @@ fn pinch_changes_density_even_at_one_period_and_keeps_the_selection() {
     let mut rt = scene(870., Lang::De);
     press(&mut rt, "history-cell-0-0");
     let selection = rt.state.txs.timeline.selected.clone();
-    let height = |rt: &Runtime<App>| rt.presented("history-grid").unwrap().0[3];
-    let initial = height(&rt);
+    let height = |rt: &Runtime<App>, key: &str| rt.presented(key).unwrap().0[3];
+    let card = height(&rt, "history-cell-0-0");
+    let board = height(&rt, "history-grid");
     let (x, y) = rt.find("history-cell-0-0").unwrap();
     rt.magnify_event(rune::MagnifyEvent::new(0.08).at(x, y));
     settle(&mut rt);
     assert!((0.01..ZOOM_STEP).contains(&rt.state.txs.timeline.zoom));
-    assert!(height(&rt) > initial);
     rt.magnify_event(rune::MagnifyEvent::new(-0.75).at(x, y));
     settle(&mut rt);
     assert_eq!(rt.state.txs.timeline.zoom, MIN_ZOOM);
-    assert!(height(&rt) < initial);
+    assert!(height(&rt, "history-cell-0-0") < card);
+    // Whatever sits below the board stays under the hand.
+    assert_eq!(height(&rt, "history-grid"), board);
     assert_eq!(rt.state.txs.timeline.selected, selection);
     assert!(rt.find("history-selection").is_some());
     assert!(rt.state.sent.is_empty());

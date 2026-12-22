@@ -711,8 +711,10 @@ impl Board<'_> {
         let tk = self.tk;
         let zoom = self.ui.timeline.zoom;
         let unit = self.gutter() / 28.;
-        let band = tk.r(2.625 + 0.375 * zoom);
-        let header = tk.r(2.25 + 0.25 * zoom);
+        // The board's height ignores the zoom. The navigator below it must not
+        // move away from the hand that is resizing the window.
+        let band = tk.r(2.625);
+        let header = tk.r(2.25);
         // Measure from the page origin, independent of the page's scroll offset.
         // Leave the navigator and the first few selected events within reach.
         let available = match (
@@ -745,7 +747,7 @@ impl Board<'_> {
             let rows = ((room + band) / min_pitch).floor();
             (room + band) / rows
         } else {
-            (room / count).min(tk.r(6. + 1.25 * zoom))
+            (room / count).min(tk.r(6.))
         };
         let full = self.detailed();
         let links = self.links();
