@@ -2829,6 +2829,39 @@ struct Inserted {
     elsewhere: i64,
 }
 
+/// The chain-observed send of this wallet a file states as one debit. The
+/// observation keeps the network fee apart; many wallet exports do not. What
+/// left the wallet is the same, so the file only adds to the observed row.
+fn observed_debit(conn: &Connection, wallet: &str, r: &Record) -> Result<Option<Fields>, AppError> {
+    let debit = |key: &str| match r.fields.get(key) {
+        Some(Sql::Integer(n)) => Some(*n),
+        Some(Sql::Null) | None => Some(0),
+        _ => None,
+    };
+    let (Some(amount), Some(fee)) = (debit("amount"), debit("fee")) else {
+        return Ok(None);
+    };
+    if string(&r.fields, "direction") != "outbound" {
+        return Ok(None);
+    }
+    Ok(query_fields(
+        conn,
+        "SELECT t.*,o.authority_version AS observation_authority_version,o.graph_hash AS observation_graph_hash,\
+           o.quantity_hash AS observation_quantity_hash \
+         FROM transactions t JOIN chain_observation_provenance o ON o.transaction_id=t.id \
+         WHERE t.wallet_id=? AND t.external_id=? AND t.direction='outbound' AND t.asset=? \
+           AND t.amount+t.fee=? ORDER BY t.created_at,t.id LIMIT 1",
+        params![
+            wallet,
+            string(&r.fields, "external_id"),
+            r.fields["asset"],
+            amount.saturating_add(fee),
+        ],
+    )?
+    .into_iter()
+    .next())
+}
+
 /// `find`, then for a row whose provider id is a chain txid the ID-less row
 /// an earlier export of the same history stored.
 fn lookup(
@@ -2837,7 +2870,10 @@ fn lookup(
     r: &Record,
     fp: &str,
 ) -> Result<Option<Fields>, AppError> {
-    let existing = find(conn, wallet, r, fp)?;
+    let mut existing = find(conn, wallet, r, fp)?;
+    if existing.is_none() {
+        existing = observed_debit(conn, wallet, r)?;
+    }
     if existing.is_some()
         || r.fingerprint_identity.is_none()
         || string(&r.fields, "external_id_kind") != "txid"

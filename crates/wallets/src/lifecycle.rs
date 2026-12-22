@@ -157,6 +157,7 @@ fn safe_projection(c: &Value) -> Result<Py, AppError> {
         "descriptor",
         "change_descriptor",
         "xpub",
+        "more_keys",
         "sp_descriptor",
     ]) {
         if let Some(value) = safe.get(key) {
