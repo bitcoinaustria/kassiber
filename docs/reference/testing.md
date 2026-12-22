@@ -463,8 +463,8 @@ and the Rust runtime step by step. The Python half is frozen in
 `tests/integration/goldens/` ([plan 22](../plan/22-python-removal.md), D5),
 recorded from the Python reference before its removal, and the Rust binary
 must match it: envelopes and every table of the store's schema manifest,
-with fresh identities, clocks, scratch paths and the per-run fixture URL
-masked, and export artifacts checked for validity only because they follow
+with fresh identities, clocks, scratch paths, the per-run fixture URL and
+the product version masked, and export artifacts checked for validity only because they follow
 the [shared report design](report-design.md). The tape test runs everything
 after sync on a frozen Python-synced book, so it compares identities and
 their order strictly; balance history gets a fixed `--end`, since a record
@@ -477,6 +477,11 @@ After a reviewed behaviour change, `KASSIBER_RECORD_GOLDENS=1` rewrites the
 goldens from the binary under test instead of comparing. Diff them and
 explain every change; tax numbers, stored data and exports need the owner's
 sign-off.
+
+The journal semantics version and the migration audit rows are compared on
+purpose, so raising `JOURNAL_CALCULATION_SEMANTICS_VERSION` or adding a
+migration marker changes these goldens too. Pull-request CI does not run
+this lane; run `./scripts/integration-harness.sh fast` with such a change.
 
 ## Pull-request CI
 

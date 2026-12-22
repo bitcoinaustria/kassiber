@@ -255,6 +255,16 @@ pub const SCENES: &[Scene] = &[
         super::open(a, fx("liquid"), "details");
         super::settle(a);
     }),
+    // SYNTHETIC: the raw bytes with an amount selected, and an input with its witness.
+    ("txd-raw", |a| {
+        open(a, fx("full"));
+        super::raw::scene(a, 14);
+    }),
+    ("txd-raw-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        open(a, fx("full"));
+        super::raw::scene(a, 23);
+    }),
     // Full local graph: lookup not needed, no explorer for regtest.
     ("txd-src-local", |a| open(a, fx("full"))),
     // Partial graph, online: the lookup is offered, with what it adds and whom it asks.
