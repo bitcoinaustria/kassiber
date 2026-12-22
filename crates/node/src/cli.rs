@@ -34,6 +34,12 @@ pub fn execute(command: &str, args: &Value) -> Reply {
         "node.stop" => stop(&mut supervisor),
         "node.sign-in" => {
             let enable = string(args, "enabled") == Some("on");
+            if enable && login::elsewhere(&managed_root()?) {
+                return Err(conflict(
+                    "Another Kassiber program already starts the node at sign-in",
+                    "Change it where it was turned on: in the app under Settings -> Bitcoin, or with that installation's kassiber command.",
+                ));
+            }
             supervisor
                 .execute(
                     "ui.node.login",
@@ -78,6 +84,10 @@ fn status(supervisor: &mut Supervisor) -> Reply {
             }
         }
         fields.push(("in_app".into(), Value::Bool(in_app)));
+        fields.push((
+            "autostart_elsewhere".into(),
+            Value::Bool(login::elsewhere(&managed_root()?)),
+        ));
     }
     Ok(status)
 }

@@ -537,6 +537,32 @@ fn node_commands_refuse_before_anything_is_written_or_fetched() {
     let stopped = run(&["stop"]);
     assert_eq!(kind_of(&stopped), "node.stop", "{stopped:?}");
     assert_eq!(kind_of(&run(&["sign-in", "on"])), "error");
+    // An entry the app made is reported and left alone, but can be turned off.
+    let elsewhere = |expected: bool| {
+        assert_eq!(
+            path(&run(&["status"]), &["data", "autostart_elsewhere"]),
+            Some(&kassiber_pyjson::Value::Bool(expected))
+        );
+    };
+    elsewhere(false);
+    let marker = {
+        let status = run(&["status"]);
+        let data = path(&status, &["data", "data_dir"]).and_then(text).unwrap();
+        let root = std::path::Path::new(data).parent().unwrap().to_owned();
+        std::fs::create_dir_all(&root).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        root.join("login-enabled")
+    };
+    std::fs::write(&marker, "another program").unwrap();
+    elsewhere(true);
+    assert_eq!(code(&run(&["sign-in", "on"])).as_deref(), Some("conflict"));
+    assert_eq!(kind_of(&run(&["sign-in", "off"])), "node.sign-in");
+    assert!(!marker.exists());
+    elsewhere(false);
     // The same test build refuses egress, so a permitted download stops there.
     let refused = run(&[
         "start",

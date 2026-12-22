@@ -1237,7 +1237,10 @@ a node. Nothing is downloaded without `--download`. `--tor` is `private`
 (default), `own` or `off` for that start only. A new node on a drive with too
 little space needs `--allow-low-space`. `start` returns at once; `status` shows
 the progress and any refusal such as `in_use`. A node that the open app runs
-without **Keep Core running** shows `in_app: true` and is controlled there. The
+without **Keep Core running** shows `in_app: true` and is controlled there.
+Sign-in belongs to the program that turned it on, the app or the command;
+`autostart_elsewhere: true` means the other one did. `sign-in off` works from
+both. The
 commands are refused offline like the app's, never go through the operator
 broker, and are not offered to the assistant or MCP. Save the node as a book's
 backend in the app, or with `kassiber backends create` using the URL and cookie
