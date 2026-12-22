@@ -32,8 +32,9 @@ APP_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
 
 
 def mask_app_version(value):
-    """Mask the product version wherever an envelope reports it, so a version
-    bump does not fail a golden that compares everything else."""
+    """Mask the product version wherever an envelope or the book's
+    ``app_version`` setting reports it, so a version bump does not fail a
+    golden that compares everything else."""
     if isinstance(value, dict):
         return {
             key: "<version>" if key == "version" and isinstance(item, str) and APP_VERSION.fullmatch(item)
@@ -41,8 +42,18 @@ def mask_app_version(value):
             for key, item in value.items()
         }
     if isinstance(value, (list, tuple)):
+        # A `settings` row: two (storage class, value) cells, in either order
+        # once `canonical` sorted them.
+        if len(value) == 2 and all(isinstance(cell, (list, tuple)) for cell in value) and any(
+                "app_version" in cell for cell in value):
+            return type(value)(
+                type(cell)("<version>" if isinstance(item, str) and APP_VERSION.fullmatch(item) else item
+                           for item in cell)
+                for cell in value)
         return type(value)(mask_app_version(item) for item in value)
     return value
+
+
 # Wall-clock durations; the service oracles normalize them too (rust-shell.md).
 WALL_CLOCK_KEYS = frozenset({"elapsed_ms"})
 
