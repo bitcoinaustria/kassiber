@@ -1212,7 +1212,15 @@ pub fn picked(app: &mut App, path: &std::path::Path) {
     // Choosing the current folder again does not restart its daemon.
     if app.onboarding.import_selection.as_ref() == Some(&sel) {
         app.onboarding.importing = false;
+        app.onboarding.import_error = None;
         app.onboarding.import_path_visible = true;
+        if app.onboarding.import_snapshot.is_none() {
+            if app.onboarding.import_unlocked {
+                refresh_import_profiles(app);
+            } else if !sel.encrypted {
+                unlock_import(app, None);
+            }
+        }
         return;
     }
     // Never submit a passphrase drafted for the previous folder.
@@ -2413,6 +2421,28 @@ mod folder_tests {
         assert_eq!(app.onboarding.import_snapshot, Some(snapshot));
         assert_eq!(app.onboarding.import_query.text, "Priv");
         assert!(app.onboarding.import_unlocked);
+        assert_eq!(app.sent.len(), sent);
+    }
+
+    #[test]
+    fn reselecting_the_open_folder_clears_a_bad_pick_without_reopening() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("books");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("kassiber.sqlite3"), [1; 16]).unwrap();
+        let mut app = encrypted_selection();
+        app.onboarding.approved = projects::Approved::default();
+        app.onboarding.import_selection = Some(projects::inspect(&folder).unwrap());
+        unlock_selection(&mut app);
+        let snapshot = json!({"workspaces":[{"profiles":[{"name":"Private"}]}]});
+        deliver(&mut app, TAG_PROFILES, snapshot.clone(), None);
+        let sent = app.sent.len();
+        picked(&mut app, root.path());
+        assert!(app.onboarding.import_error.is_some());
+        picked(&mut app, &folder);
+        assert!(app.onboarding.import_error.is_none());
+        assert!(app.onboarding.import_unlocked);
+        assert_eq!(app.onboarding.import_snapshot, Some(snapshot));
         assert_eq!(app.sent.len(), sent);
     }
 

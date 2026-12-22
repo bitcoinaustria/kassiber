@@ -2137,7 +2137,6 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
         ))
         .expanded(expanded)
         .focusable(true)
-        .help(sel.state_root.clone())
         .on_press(|a: &mut App| {
             a.onboarding.import_path_visible = !a.onboarding.import_path_visible
         })
@@ -2438,6 +2437,10 @@ fn profile_list(app: &App, tk: &Tk, count: usize) -> El {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         });
+    // Keep the search field under the pointer as results narrow or disappear.
+    if count >= 5 {
+        panel = panel.min_h(tk.r(24.));
+    }
     let groups = workspaces.len() > 1;
     let busy = ui.opening_profile.is_some();
     let mut shown = 0;
