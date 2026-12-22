@@ -11,7 +11,7 @@ const DIRECT: &str = "
     balance_checkpoints book_network_bindings book_reset_parked_rows book_reset_transactions
     btcpay_account_routes btcpay_store_sync_states chain_analysis_cases chain_analysis_datasets
     chain_analysis_labels chain_analysis_observations chain_analysis_reference_assertions
-    chain_analysis_watches chain_analysis_watch_inbox chain_observer_instances
+    chain_observer_instances
     custody_ai_assistance_audits custody_authored_migration_issues
     custody_component_transaction_memberships filed_report_snapshots
     custody_filed_report_impacts custody_filed_report_impact_resolutions
@@ -63,11 +63,15 @@ const OPTIONS: &[(&str, &[&str])] = &[
         ],
     ),
 ];
-const TAX_KEYS: &str = "key IN ('tax.calendar.profile.'||?1,'tax.rate_age.profile.'||?1,'tax.history.profile.'||?1,'tax.variants.profile.'||?1)";
+const TAX_KEYS: &str = "key IN ('tax.calendar.profile.'||?1,'tax.rate_age.profile.'||?1,
+    'tax.history.profile.'||?1,'tax.variants.profile.'||?1,'tax_country.ch.ks36:'||?1)";
 const BLOCKED: &[(&str, &str)] = &[
     ("ai_chat_sessions", "move_chats"),
     ("book_reset_parked_rows", "move_busy"),
     ("chain_analysis_acquisition_grants", "move_grants"),
+    // A watch and its inbox are bound to the original database instance.
+    ("chain_analysis_watches", "move_watches"),
+    ("chain_analysis_watch_inbox", "move_watches"),
     ("custody_component_purge_authorizations", "move_busy"),
 ];
 
@@ -211,7 +215,19 @@ fn transfer(
         while let Some(row) = stream.next().map_err(sql_error)? {
             hash.update([1]);
             let mut values = Vec::with_capacity(cols.len());
-            for i in 0..cols.len() {
+            for (i, column) in cols.iter().enumerate() {
+                if writer.is_some() && *table == "wallets" && column == "\"config_json\"" {
+                    let config = moved_config(
+                        row.get_ref(i)
+                            .map_err(sql_error)?
+                            .as_str()
+                            .map_err(|_| invalid())?,
+                    )?;
+                    hash.update([3]);
+                    write_bytes(&mut hash, config.as_bytes());
+                    values.push(rusqlite::types::Value::Text(config));
+                    continue;
+                }
                 let v = row.get_ref(i).map_err(sql_error)?;
                 match v {
                     ValueRef::Null => hash.update([0]),
@@ -268,33 +284,61 @@ fn validate(db: &Connection, id: &str) -> Result<()> {
         "SELECT config_json FROM wallets WHERE profile_id=?",
         [id],
     )? {
-        let config =
-            kassiber_pytext::loads(&text(&wallet, "config_json")).map_err(|_| invalid())?;
-        let public = networks::partition::public_wallet_config(&config)?;
-        let Value::Dict(fields) = &config else {
-            return Err(invalid());
-        };
-        // Public scalar options and lists of strings only. An unknown object
-        // inside an otherwise allowed key can itself contain credentials.
-        let nested = fields.iter().any(|(_, v)| match v {
+        moved_config(&text(&wallet, "config_json"))?;
+    }
+    check(db)
+}
+
+/// Rebuild the destination config from known public keys. A backend name is
+/// local to its set and must never select a same-named server in the new set.
+fn moved_config(raw: &str) -> Result<String> {
+    let refused = || {
+        AppError::new(
+            "move_config",
+            "A connection needs settings that cannot be transferred safely.",
+        )
+    };
+    let config = kassiber_pytext::loads(raw).map_err(|_| invalid())?;
+    let Value::Dict(fields) = &config else {
+        return Err(invalid());
+    };
+    let mut public = networks::partition::public_wallet_config(&config)?;
+    for key in [
+        "last_synced_at",
+        "birthday",
+        "source_format",
+        "asset_scope",
+        "exchange_platform_binding",
+    ] {
+        if let Some(value) = get(&config, key) {
+            if !matches!(value, Value::Str(_) | Value::Null) {
+                return Err(refused());
+            }
+            replace(&mut public, key, value.clone());
+        }
+    }
+    if let Some(value) = get(&config, "ownership_scan_to_index") {
+        if !matches!(value, Value::Int(_)) {
+            return Err(refused());
+        }
+        replace(&mut public, "ownership_scan_to_index", value.clone());
+    }
+    let backend = get(&config, "backend");
+    let Value::Dict(allowed) = &public else {
+        return Err(invalid());
+    };
+    // Never carry nested settings, unknown keys or private descriptor material.
+    if fields.len() != allowed.len() + usize::from(backend.is_some())
+        || !matches!(backend, None | Some(Value::Str(_) | Value::Null))
+        || fields.iter().any(|(_, v)| match v {
             Value::Dict(_) => true,
             Value::List(items) => items.iter().any(|v| !matches!(v, Value::Str(_))),
             _ => false,
-        });
-        if nested
-            || fields.len()
-                != match &public {
-                    Value::Dict(items) => items.len(),
-                    _ => 0,
-                }
-        {
-            return Err(AppError::new(
-                "move_config",
-                "A connection needs settings that cannot be transferred safely.",
-            ));
-        }
+        })
+    {
+        return Err(refused());
     }
-    check(db)
+    kassiber_pyjson::dumps(&public, &Default::default()).map_err(|_| invalid())
 }
 
 fn other_books(db: &Connection, id: &str, list: &[Query]) -> Result<Vec<(String, String)>> {
@@ -556,9 +600,9 @@ pub fn execute(
     set_setting(&dest, "context_workspace", &ws)?;
     set_setting(&dest, "context_profile", &id)?;
     set_setting(&dest, "backend_bootstrap_mode", "manual")?;
-    if transfer(db, &id, &list, Some(&dest))? != digest {
-        return Err(invalid());
-    }
+    // The reviewed revision above binds all original bytes, including the
+    // backend choice. Verify both reopens against the projected bytes written.
+    let digest = transfer(db, &id, &list, Some(&dest))?;
     dest.commit().map_err(sql_error)?;
     target.close().map_err(|_| invalid())?;
     let target = reopen(&data, pass, &identity)?;
@@ -686,6 +730,36 @@ mod tests {
     }
 
     #[test]
+    fn sync_metadata_never_allows_nested_credentials_or_private_material() {
+        for raw in [
+            r#"{"last_synced_at":"2026","backend":{"token":"secret"}}"#,
+            r#"{"source_format":{"password":"secret"}}"#,
+            r#"{"addresses":[{"secret":"value"}]}"#,
+            r#"{"last_synced_at":"2026","xpub":"xprvFakeMaterial"}"#,
+            r#"{"backend":"local","unknown":"other"}"#,
+        ] {
+            assert_eq!(moved_config(raw).unwrap_err().code, "move_config");
+        }
+    }
+
+    #[test]
+    fn database_bound_watches_block_both_planning_and_removal() {
+        let (_home, ctx, book, root) = fixture();
+        let db = book.connection();
+        let args = plan(db, &ctx, &root);
+        db.execute("INSERT INTO chain_analysis_watches(id,profile_id,book_id,domain_json,definition_json,baseline_json,checkpoint,checked_at,created_at)
+            VALUES('watch','a','database','{}','{}','{}','fixed','fixed','fixed')", []).unwrap();
+        for apply in [false, true] {
+            assert_eq!(
+                execute(db, &ctx, &root, &args, apply).unwrap_err().code,
+                "move_watches"
+            );
+        }
+        assert!(get_project(&ctx, "destination").is_err());
+        assert_eq!(rows(db, "SELECT * FROM profiles", []).unwrap().len(), 2);
+    }
+
+    #[test]
     fn chats_credentials_and_changed_scope_prevent_removal() {
         let (_home, ctx, book, root) = fixture();
         let db = book.connection();
@@ -773,6 +847,16 @@ mod tests {
         let (_home, ctx, book, root) = fixture_with(Some("source passphrase"));
         groups::ensure(book.connection(), groups::BANK_STATEMENTS).unwrap();
         let db = book.connection();
+        let inputs = r#"{"canton":"ZH","net_income_chf":{"2026":"55000"}}"#;
+        set_setting(db, "tax_country.ch.ks36:a", inputs).unwrap();
+        set_setting(db, "tax_country.ch.ks36:b", "sibling").unwrap();
+        db.execute("UPDATE wallets SET config_json=? WHERE id='wa'", [r#"{"backend":"old server","last_synced_at":"2026-01-02","addresses":["example"],"birthday":"2025-01-01","source_format":"address","asset_scope":"bitcoin"}"#]).unwrap();
+        let old = plan(db, &ctx, &root);
+        db.execute("UPDATE wallets SET config_json=json_set(config_json,'$.backend','other server') WHERE id='wa'", []).unwrap();
+        assert_eq!(
+            execute(db, &ctx, &root, &old, true).unwrap_err().code,
+            "stale_context"
+        );
         let args = plan(db, &ctx, &root);
         execute(db, &ctx, &root, &args, true).unwrap();
         assert_eq!(text(&context::snapshot(db).unwrap(), "profile_id"), "b");
@@ -782,6 +866,11 @@ mod tests {
             "wb"
         );
         assert_eq!(setting(db, "tax.rate_age.profile.a").unwrap(), None);
+        assert_eq!(setting(db, "tax_country.ch.ks36:a").unwrap(), None);
+        assert_eq!(
+            setting(db, "tax_country.ch.ks36:b").unwrap().as_deref(),
+            Some("sibling")
+        );
         let target = get_project(&ctx, "destination").unwrap().path.join("data");
         let other = Book::open(
             &target,
@@ -796,6 +885,18 @@ mod tests {
         assert_ne!(other.instance_id(), book.instance_id());
         assert!(other.encrypted());
         let copy = other.connection();
+        let wallet = one(copy, "SELECT * FROM wallets", []).unwrap();
+        let config = kassiber_pytext::loads(&text(&wallet, "config_json")).unwrap();
+        assert!(get(&config, "backend").is_none());
+        assert_eq!(text(&config, "last_synced_at"), "2026-01-02");
+        assert_eq!(text(&config, "birthday"), "2025-01-01");
+        assert_eq!(text(&config, "asset_scope"), "bitcoin");
+        assert_eq!(text(&config, "source_format"), "address");
+        assert_eq!(
+            setting(copy, "tax_country.ch.ks36:a").unwrap().as_deref(),
+            Some(inputs)
+        );
+        assert_eq!(setting(copy, "tax_country.ch.ks36:b").unwrap(), None);
         assert!(!groups::present(copy, groups::BANK_STATEMENTS).unwrap());
         assert_eq!(
             text(&context::snapshot(copy).unwrap(), "workspace_label"),

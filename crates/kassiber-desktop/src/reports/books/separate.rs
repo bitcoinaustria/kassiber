@@ -80,6 +80,7 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
             "move_files" => "files",
             "move_config" => "config",
             "move_grants" => "grants",
+            "move_watches" => "watches",
             "move_interrupted" => "interrupted",
             "project_exists" => "exists",
             "stale_context" => "stale",

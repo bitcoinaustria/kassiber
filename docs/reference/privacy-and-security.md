@@ -852,9 +852,12 @@ a fresh encrypted database under a new public catalog name. The selected
 book keeps its history, tax settings, wallet data and evidence. Only files
 referenced by that book are copied, with size and digest checks. Files
 remain outside SQLCipher in the attachments directory. Shared servers,
-credentials from backend configuration, AI settings and rate caches stay
-behind. Set up servers again in the destination. Saved chats, database-bound
-acquisition grants, unsupported source configurations, pending reset data,
+credentials from backend configuration, AI settings and shared rates (including
+manually entered rates) stay behind. The book keeps its Swiss KS 36 inputs,
+wallet sync times and transaction prices. The copy drops wallet backend
+names. Set up servers again in the destination. Saved chats, database-bound
+acquisition grants, chain analysis watches (including paused watches) or
+their inbox entries, unsupported source configurations, pending reset data,
 legacy ledger records or unverifiable attachments can block a move.
 
 For an encrypted source, moving a book requires fresh confirmation even in
