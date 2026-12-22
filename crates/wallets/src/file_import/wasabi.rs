@@ -1210,7 +1210,13 @@ pub fn same_wallet(conn: &Connection, profile: &str, bundle: &Json) -> Result<Js
         .flatten()
         .filter_map(|row| {
             let msat = row["amount"].as_i64()?.checked_mul(1000)?;
-            let direction = if msat < 0 { "outbound" } else { "inbound" };
+            // As `history` stores it: a CoinJoin that changed nothing is outbound.
+            let joined = msat == 0 && row["islikelycoinjoin"] == true;
+            let direction = if msat < 0 || joined {
+                "outbound"
+            } else {
+                "inbound"
+            };
             let id = row["tx"].as_str()?.to_ascii_lowercase();
             Some(json!([id, direction, msat.checked_abs()?]))
         })

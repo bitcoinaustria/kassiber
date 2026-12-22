@@ -80,7 +80,7 @@ fn a_running_wasabi_lists_its_wallets_and_returns_one_history() {
     assert_eq!(read["bundle"]["gethistory"].as_array().unwrap().len(), 2);
     assert_eq!(
         read["bundle"]["listcoins"],
-        json!([{"txid": "aa", "index": 0}])
+        json!([{"txid": "aa", "index": 0, "keyPath": "0/1"}])
     );
     // Only reads, the name as one encoded path segment, and never the login.
     assert_eq!(
@@ -101,6 +101,25 @@ fn a_running_wasabi_lists_its_wallets_and_returns_one_history() {
     for answer in [&found, &read] {
         let text = answer.to_string();
         assert!(!text.contains(USER) && !text.contains(PASSWORD), "{text}");
+    }
+}
+
+/// The heights the importer takes as blocks, and no others.
+#[test]
+fn only_block_heights_count_as_confirmed() {
+    let max = i64::from(i32::MAX);
+    for height in [json!(1), json!("608514"), json!(max - 2)] {
+        assert!(mined(&height), "{height}");
+    }
+    for height in [
+        json!(0),
+        json!(-1),
+        json!(max - 1),
+        json!((max).to_string()),
+        json!("Mempool"),
+        json!(null),
+    ] {
+        assert!(!mined(&height), "{height}");
     }
 }
 
