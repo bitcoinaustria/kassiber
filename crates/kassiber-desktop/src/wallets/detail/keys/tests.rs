@@ -98,26 +98,45 @@ fn a_key_is_added_once_bound_to_the_wallet_and_never_kept() {
     );
     assert!(args.get("expected_scope").is_some());
 
-    // The daemon's refusal stays in the dialog; a closed dialog takes no answer.
+    // The daemon's refusal stays in the dialog.
+    let id = pending(&mut a);
+    let refused = json!({"code": "validation", "message": "This wallet already has that key"});
+    answer_error(&mut a, &id, refused);
+    a.pump();
+    let d = a.wallets.detail.keys.dialog.as_ref().unwrap();
+    assert!(d.pending.is_none() && d.error.as_ref().unwrap() == &t(&k("badKey")));
+}
+
+/// Codex review on #1160: a change answered after its dialog closed is still the wallet's.
+#[test]
+fn a_change_outlives_its_dialog() {
+    let mut a = opened();
+    open_merge(&mut a);
+    submit(&mut a);
+    assert!(close(&mut a));
+    // Another dialog, opened meanwhile, is not the one that asked.
+    open_add(&mut a);
+    respond(
+        &mut a,
+        MERGE,
+        json!({"wallet": {"id": "older", "label": "Older"}}),
+    );
+    assert_eq!(a.toasts.last().unwrap().tone, ToastTone::Success);
+    assert_eq!(a.route.0, "/connections/older");
+
+    let mut a = opened();
+    open(&mut a, Ask::Remove(None));
+    submit(&mut a);
+    assert!(close(&mut a));
     let id = pending(&mut a);
     answer_error(
         &mut a,
         &id,
-        json!({"code": "validation", "message": "This wallet already has that key"}),
+        json!({"code": "app_error", "message": "refused"}),
     );
     a.pump();
-    let d = a.wallets.detail.keys.dialog.as_ref().unwrap();
-    assert!(d.pending.is_none() && d.error.as_ref().unwrap() == &t(&k("badKey")));
-    submit(&mut a);
-    assert!(close(&mut a));
-    let toasts = a.toasts.len();
-    respond(
-        &mut a,
-        ADD,
-        json!({"wallet": {"id": "w", "label": "Everyday"}}),
-    );
-    assert_eq!(a.toasts.len(), toasts);
-    assert!(a.wallets.detail.keys.dialog.is_none());
+    assert_eq!(a.toasts.last().unwrap().tone, ToastTone::Error);
+    assert!(a.wallets.detail.source_changes.is_empty());
 }
 
 #[test]

@@ -295,6 +295,7 @@ pub struct State {
     addresses: addresses::State,
     signers: signers::State,
     keys: keys::State,
+    source_changes: Vec<keys::InFlight>,
     address_index: Option<u32>,
     pages: pages::State,
     pub txs: Read<Vec<Value>>,
@@ -520,6 +521,7 @@ impl State {
             dialogs: k.dialogs,
             asked: k.asked,
             archives: k.archives,
+            source_changes: k.source_changes,
             tx_visible: txs::PAGE,
             utxo_visible: coins::PAGE,
             ..State::default()
@@ -571,6 +573,7 @@ fn reset_target(app: &mut App, id: &str) {
         dialogs: old.dialogs,
         asked: old.asked,
         archives: old.archives,
+        source_changes: old.source_changes,
         ..State::default()
     };
 }

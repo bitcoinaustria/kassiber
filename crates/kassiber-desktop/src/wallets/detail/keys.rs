@@ -38,6 +38,16 @@ struct Dialog {
     error: Option<String>,
 }
 
+/// A change on its way. Kept apart from the dialog, which may close or reopen meanwhile, so the
+/// answer still refreshes the wallet it changed.
+pub(super) struct InFlight {
+    ticket: Ticket,
+    wallet: String,
+    /// The texts of its toast.
+    done: &'static str,
+    adds: bool,
+}
+
 enum Ask {
     Add(Box<TextEdit>),
     /// One key by its id, or all of them.
@@ -100,48 +110,55 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         }
         return;
     }
-    if !s.dialog.as_ref().is_some_and(|d| answers(&d.pending, a)) {
+    let changes = &a.wallets.detail.source_changes;
+    let Some(at) = changes.iter().position(|c| c.ticket.answers(a)) else {
         return;
-    }
+    };
+    let change = a.wallets.detail.source_changes.swap_remove(at);
+    // Only the dialog that sent this request takes its answer.
+    let dialog = &mut a.wallets.detail.keys.dialog;
+    let mine = dialog
+        .as_ref()
+        .is_some_and(|d| d.pending.as_ref() == Some(&change.ticket));
     if let Some(error) = &r.error {
         let code = r.error_detail["code"].as_str().unwrap_or_default();
-        if let Some(d) = &mut a.wallets.detail.keys.dialog {
-            d.pending = None;
-            d.error = Some(match (code, &d.ask) {
-                ("wallet_in_review", _) => t(&k("inReview")),
-                ("validation", Ask::Add(_)) => t(&k("badKey")),
-                _ => error.clone(),
-            });
+        let error = match code {
+            "wallet_in_review" => t(&k("inReview")),
+            "validation" if change.adds => t(&k("badKey")),
+            _ => error.clone(),
+        };
+        match dialog.as_mut().filter(|_| mine) {
+            Some(d) => {
+                d.pending = None;
+                d.error = Some(error);
+            }
+            None => a.toast(ToastTone::Error, &error, None, None),
         }
         return;
     }
-    let Some(done) = a.wallets.detail.keys.dialog.take() else {
-        return;
-    };
-    let (title, body) = match &done.ask {
-        Ask::Add(_) => ("addedTitle", t(&k("addedBody"))),
-        Ask::Remove(_) => ("removedTitle", t(&k("removedBody"))),
-        Ask::Merge(_, _) => {
-            let label = r.data["wallet"]["label"].as_str().unwrap_or_default();
-            ("mergedTitle", tr(&k("mergedBody"), &[("wallet", label)]))
-        }
-    };
+    if mine {
+        *dialog = None;
+    }
+    let label = r.data["wallet"]["label"].as_str().unwrap_or_default();
     a.toast(
         ToastTone::Success,
-        &t(&k(title)),
-        Some(body),
+        &t(&k(&format!("{}Title", change.done))),
+        Some(tr(
+            &k(&format!("{}Body", change.done)),
+            &[("wallet", label)],
+        )),
         Some("wallet-sources"),
     );
-    let kept = r.data["wallet"]["id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    if !kept.is_empty() && kept != a.wallets.detail.wallet {
+    let kept = r.data["wallet"]["id"].as_str().unwrap_or_default();
+    let shown = a.route.path() == format!("/connections/{}", change.wallet);
+    if shown && !kept.is_empty() && kept != change.wallet {
         // The older of two merged wallets stays; this page showed the other.
         a.refresh_reads();
         a.navigate(&format!("/connections/{kept}"));
-    } else {
+    } else if a.wallets.detail.wallet == change.wallet {
         super::reload(a);
+    } else {
+        a.refresh_reads();
     }
 }
 
@@ -183,7 +200,7 @@ fn submit(a: &mut App) {
     };
     let mut args = json!({"wallet": s.wallet, "expected_wallet_id": s.wallet,
         "expected_scope": a.expected_scope()});
-    let kind = match &d.ask {
+    let (kind, done) = match &d.ask {
         Ask::Add(key) if key.text.trim().is_empty() => {
             let error = Some(t(&k("empty")));
             if let Some(d) = &mut a.wallets.detail.keys.dialog {
@@ -193,22 +210,29 @@ fn submit(a: &mut App) {
         }
         Ask::Add(key) => {
             args["wallet_material"] = json!(key.text.trim());
-            ADD
+            (ADD, "added")
         }
         Ask::Remove(Some(id)) => {
             args["key"] = json!(id);
-            REMOVE
+            (REMOVE, "removed")
         }
         Ask::Remove(None) => {
             args["all"] = json!(true);
-            REMOVE
+            (REMOVE, "removed")
         }
         Ask::Merge(id, _) => {
             args["into"] = json!(id);
-            MERGE
+            (MERGE, "merged")
         }
     };
+    let wallet = s.wallet.clone();
     let ticket = a.send_ticket(kind, args, TAG);
+    a.wallets.detail.source_changes.push(InFlight {
+        ticket: ticket.clone(),
+        wallet,
+        done,
+        adds: kind == ADD,
+    });
     if let Some(d) = &mut a.wallets.detail.keys.dialog {
         d.pending = Some(ticket);
         d.error = None;
