@@ -43,6 +43,11 @@ pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
 mod twentyone;
+mod unclassified;
+pub use unclassified::{
+    quarantines as unclassified_movement_quarantines, KIND as UNCLASSIFIED_MOVEMENT_KIND,
+    REASON as UNCLASSIFIED_MOVEMENT_REASON,
+};
 mod wasabi;
 pub use wasabi::{same_wallet as wasabi_same_wallet, RECORDED as WASABI_RECORDED};
 pub mod workbook;
@@ -3669,6 +3674,10 @@ fn apply_records(
         exchange_api::account(request.format, api_source),
     )?;
     *selected = chosen;
+    if !inserted_ids.is_empty() {
+        kassiber_store::semantics::mark_unclassified_movements(conn, profile)
+            .map_err(database_error)?;
+    }
     if exchange_api::tags_same_second(request.format) {
         exchange_api::tag_same_second(conn, profile, &wallet.id, &inserted_ids, false, ids)?;
     }

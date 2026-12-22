@@ -331,6 +331,37 @@ mod tests {
         assert!(crate::schema::verify(conn).is_err());
     }
 
+    /// A book holding an unclassified movement is marked once, and still
+    /// opens in this build.
+    #[test]
+    fn an_unclassified_movement_marks_the_book_for_older_builds() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        let marked = || -> i64 {
+            let sql =
+                "SELECT count(*) FROM schema_migration_audits WHERE id='unclassified-movements-v1'";
+            conn.query_row(sql, [], |r| r.get(0)).unwrap()
+        };
+        let mark = || crate::semantics::mark_unclassified_movements(conn, "p");
+        conn.execute_batch(
+            "INSERT INTO workspaces(id,label,created_at) VALUES('ws','Main','2026-01-01');
+             INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','ws','Book','2026-01-01');
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w','ws','p','Kraken','kraken','2026-01-01');",
+        )
+        .unwrap();
+        mark().unwrap();
+        assert_eq!(marked(), 0);
+        conn.execute_batch(
+            "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,kind,raw_json,created_at)
+               VALUES('t','ws','p','w','f','2026-01-01T00:00:00Z','inbound','BTC',1,0,'unclassified_movement','{}','2026-01-01');",
+        )
+        .unwrap();
+        mark().unwrap();
+        mark().unwrap();
+        assert_eq!(marked(), 1);
+        crate::schema::verify(conn).unwrap();
+    }
+
     /// Older Rust builds stay out of books with groups they do not know:
     /// admission refuses a table this build does not know, as a Rust build
     /// that predates a group does with that group's table. A refactor that
