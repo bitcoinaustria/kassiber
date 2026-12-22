@@ -2201,7 +2201,7 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
         .pb(tk.r(1.5))
         .child(identity);
     if needs_pass {
-        let busy = ui.loading_profiles;
+        let busy = ui.loading_profiles || ui.importing || app.switching();
         let mut k = form_kit(tk);
         k.c.text_faint = tk.muted_fg;
         let revealed = ui.import_reveal;
@@ -2277,7 +2277,8 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
                 .w_full(),
         );
     }
-    let back_enabled = !ui.loading_profiles && ui.opening_profile.is_none();
+    let back_enabled =
+        !ui.loading_profiles && ui.opening_profile.is_none() && !ui.importing && !app.switching();
     let back_label = t("onboarding:import.backToSetup");
     let mut back = button(
         tk,
@@ -2291,14 +2292,30 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
     if back_enabled {
         back = back.on_press(super::cancel_import);
     }
+    let mut choose = button(
+        tk,
+        "onb-import-change",
+        Variant::Link,
+        Size::Sm,
+        Some(&I::FOLDER_OPEN),
+        &t("onboarding:import.changeFolder"),
+        back_enabled,
+    );
+    if back_enabled {
+        choose = choose.on_press(super::begin_import);
+    }
     let tray = row()
         .w_full()
-        .center()
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .px(tk.r(1.0))
         .py(tk.r(0.5))
         .fill(tk.fg.alpha(if tk.dark { 0.03 } else { 0.025 }))
         .border_sides([1., 0., 0., 0.], tk.border.alpha(tk.border.a * 0.7))
         .border_layout()
-        .child(back);
+        .child(back)
+        .child(choose);
     let card = crate::art::glass(
         tk,
         col()
@@ -2337,7 +2354,7 @@ fn profile_list(app: &App, tk: &Tk, count: usize) -> El {
             .border(1.0, tk.border.alpha(tk.border.a * 0.7))
             .fill(tk.card)
     };
-    if ui.loading_profiles {
+    if ui.loading_profiles || ui.importing || app.switching() {
         return surface().px(tk.r(1.0)).py(tk.r(2.0)).items_center().child(
             text(t("onboarding:import.loading"))
                 .font(tk.tsm(500.0))

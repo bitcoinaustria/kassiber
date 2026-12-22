@@ -515,6 +515,9 @@
   "import": {
     "title": "Open existing books",
     "selectedBooks": "Data folder",
+    "changeFolder": "Choose another folder",
+    "missingDatabase": "No book set found. Choose the folder containing kassiber.sqlite3 or its parent if the file is in data.",
+    "chooseFolder": "Choose a book set folder or its data folder",
     "search": "Search books or groups",
     "noMatches": "No matching books.",
     "encrypted": "Encrypted",

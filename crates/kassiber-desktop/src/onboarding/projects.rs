@@ -183,7 +183,8 @@ pub fn inspect(path: &Path) -> Result<Selection, String> {
     let canonical = expanduser(path)
         .canonicalize()
         .map_err(|e| format!("Kassiber project folder could not be opened: {e}"))?;
-    let (data_root, database, encrypted) = resolve_data_root(&canonical)?.ok_or_else(|| "Choose a Kassiber project folder containing data/kassiber.sqlite3, or choose the data folder itself.".to_owned())?;
+    let (data_root, database, encrypted) = resolve_data_root(&canonical)?
+        .ok_or_else(|| crate::i18n::t("onboarding:import.missingDatabase"))?;
     let state_root = if data_root.file_name().and_then(|n| n.to_str()) == Some(DEFAULT_DATA_DIR) {
         data_root
             .parent()
@@ -383,10 +384,9 @@ mod tests {
         );
         // Empty folder.
         std::fs::create_dir_all(d.join("x")).unwrap();
-        assert!(
-            inspect(&d.join("x"))
-                .unwrap_err()
-                .starts_with("Choose a Kassiber project folder")
+        assert_eq!(
+            inspect(&d.join("x")).unwrap_err(),
+            crate::i18n::t("onboarding:import.missingDatabase")
         );
         // Ambiguous unless managed.
         std::fs::create_dir_all(d.join("a/data")).unwrap();

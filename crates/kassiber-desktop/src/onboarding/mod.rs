@@ -1150,36 +1150,51 @@ fn finish_done(app: &mut App) {
 
 /// "Open existing books": the native folder picker, then `select_import_project_directory`.
 pub fn begin_import(app: &mut App, tx: &mut Tx) {
+    if app.switching() {
+        return;
+    }
     let ui = &mut app.onboarding;
-    if ui.importing || ui.submitting {
+    if ui.importing || ui.submitting || ui.loading_profiles || ui.opening_profile.is_some() {
         return;
     }
     ui.finish_error = None;
-    ui.import_error = None;
-    ui.import_snapshot = None;
-    ui.import_query = TextEdit::new("");
+    // Keep the current list until another folder is accepted. Cancel is a no-op.
     ui.importing = true;
     let options = rune::FileDialogOptions {
-        title: "Choose a Kassiber project folder".into(),
-        directory: projects::picker_root(),
+        title: t("onboarding:import.chooseFolder"),
+        directory: ui
+            .import_selection
+            .as_ref()
+            .map(|s| PathBuf::from(&s.state_root))
+            .or_else(projects::picker_root),
         ..Default::default()
     };
     tx.open_folder(
         options,
-        |a: &mut App, r: rune::FileDialogResult, _tx: &mut Tx| match r {
-            Ok(Some(path)) => picked(a, &path),
-            Ok(None) => a.onboarding.importing = false,
-            Err(e) => {
-                a.onboarding.importing = false;
-                a.onboarding.import_error = Some(e.0);
-            }
+        |a: &mut App, r: rune::FileDialogResult, _tx: &mut Tx| {
+            finish_picker(a, r);
         },
     );
+}
+
+fn finish_picker(app: &mut App, result: rune::FileDialogResult) {
+    if !std::mem::take(&mut app.onboarding.importing) || !shows(app) {
+        return;
+    }
+    match result {
+        Ok(Some(path)) => picked(app, &path),
+        Ok(None) => {}
+        Err(_) => {
+            app.onboarding.open_error = None;
+            app.onboarding.import_error = Some(t("onboarding:shell.errorImportProject"));
+        }
+    }
 }
 
 /// A folder came back from the picker (or a test injected one): inspect, approve, open. The
 /// "Open existing books" button keeps its spinner until the folder's daemon is ready.
 pub fn picked(app: &mut App, path: &std::path::Path) {
+    app.onboarding.open_error = None;
     let failed = |app: &mut App, e: String| {
         app.onboarding.importing = false;
         app.onboarding.import_error = Some(if e.is_empty() {
@@ -1194,16 +1209,30 @@ pub fn picked(app: &mut App, path: &std::path::Path) {
         Ok(sel) => sel,
         Err(e) => return failed(app, e),
     };
-    app.onboarding.importing = true;
+    // Choosing the current folder again does not restart its daemon.
+    if app.onboarding.import_selection.as_ref() == Some(&sel) {
+        app.onboarding.importing = false;
+        app.onboarding.import_path_visible = true;
+        return;
+    }
+    // Never submit a passphrase drafted for the previous folder.
+    let ui = &mut app.onboarding;
+    ui.importing = true;
+    ui.import_pass = TextEdit::new("");
+    ui.import_reveal = false;
+    ui.import_error = None;
     let opened = sel.clone();
     switch_to(
         app,
         &sel,
         move |app: &mut App, result: Result<(), String>| {
             if let Err(e) = result {
+                // A failed switch leaves the previous daemon and selection in place.
                 return failed(app, e);
             }
             app.onboarding.importing = false;
+            app.onboarding.import_snapshot = None;
+            app.onboarding.import_query = TextEdit::new("");
             let encrypted = opened.encrypted;
             app.encrypted = encrypted;
             app.onboarding.import_selection = Some(opened);
@@ -1235,7 +1264,11 @@ pub fn unlock_import(app: &mut App, passphrase: Option<String>) {
 
 pub fn submit_import_pass(app: &mut App) {
     let p = app.onboarding.import_pass.text.clone();
-    if p.is_empty() || app.onboarding.loading_profiles {
+    if p.is_empty()
+        || app.onboarding.loading_profiles
+        || app.onboarding.importing
+        || app.switching()
+    {
         return;
     }
     // `.finally(() => setPassphrase(""))`.
@@ -1253,7 +1286,7 @@ pub fn refresh_import_profiles(app: &mut App) {
 
 /// `openProfile`: switch to the book, then enter it.
 pub fn open_profile(app: &mut App, workspace: Value, profile: Value) {
-    if app.onboarding.opening_profile.is_some() {
+    if app.onboarding.opening_profile.is_some() || app.onboarding.importing || app.switching() {
         return;
     }
     let id = profile["id"].as_str().unwrap_or_default().to_owned();
@@ -2363,6 +2396,24 @@ mod folder_tests {
             json!({"status":{"database_encrypted": true}}),
             None,
         );
+    }
+
+    #[test]
+    fn cancelling_the_folder_picker_preserves_the_unlocked_list_and_filter() {
+        let mut app = encrypted_selection();
+        unlock_selection(&mut app);
+        let snapshot = json!({"workspaces":[{"profiles":[{"name":"Private"}]}]});
+        deliver(&mut app, TAG_PROFILES, snapshot.clone(), None);
+        app.onboarding.import_query = TextEdit::new("Priv");
+        let sent = app.sent.len();
+        begin_import(&mut app, &mut Tx::default());
+        assert!(app.onboarding.importing);
+        finish_picker(&mut app, Ok(None));
+        assert!(!app.onboarding.importing);
+        assert_eq!(app.onboarding.import_snapshot, Some(snapshot));
+        assert_eq!(app.onboarding.import_query.text, "Priv");
+        assert!(app.onboarding.import_unlocked);
+        assert_eq!(app.sent.len(), sent);
     }
 
     #[test]

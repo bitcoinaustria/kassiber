@@ -515,6 +515,9 @@
   "import": {
     "title": "Bestehende Bücher öffnen",
     "selectedBooks": "Datenordner",
+    "changeFolder": "Anderen Ordner wählen",
+    "missingDatabase": "Kein Buchset gefunden. Wähle den Ordner mit kassiber.sqlite3 oder den Buchset-Ordner, wenn die Datei im Unterordner data liegt.",
+    "chooseFolder": "Buchset-Ordner oder zugehörigen data-Ordner wählen",
     "search": "Buch oder Gruppe suchen",
     "noMatches": "Kein passendes Buch gefunden.",
     "encrypted": "Verschlüsselt",
