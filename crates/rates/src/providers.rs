@@ -134,13 +134,16 @@ impl Providers {
         &self,
         conn: &Connection,
         url: &str,
-        proxy: Option<&str>,
-        trust: Option<TlsTrust>,
-        timeout: i64,
+        route: Route<'_>,
         consent: Option<&FetchConsent>,
         scope: (FetchAction, &str, &str),
     ) -> Result<Value> {
         let (action, source, pair) = scope;
+        let Route {
+            proxy,
+            trust,
+            timeout,
+        } = route;
         if let Some(c) = consent {
             c.verify(conn, action, source, pair)?;
         }
@@ -296,6 +299,20 @@ impl Providers {
             AppError::new("upstream_error", "Rate provider returned invalid JSON").retryable(true)
         })
     }
+}
+/// How a price request reaches its server.
+struct Route<'a> {
+    proxy: Option<&'a str>,
+    /// The backend's own certificate rule; public roots without one.
+    trust: Option<TlsTrust>,
+    timeout: i64,
+}
+impl Route<'_> {
+    const PUBLIC: Self = Self {
+        proxy: None,
+        trust: None,
+        timeout: 30,
+    };
 }
 fn offline_preference() -> Offline {
     let path = if let Some(p) =
@@ -633,9 +650,7 @@ impl Providers {
             self.json(
                 conn,
                 url.as_str(),
-                None,
-                None,
-                30,
+                Route::PUBLIC,
                 consent,
                 (action, "coinbase-exchange", pair),
             )?,
@@ -655,9 +670,7 @@ impl Providers {
         let payload = self.json(
             conn,
             &url,
-            None,
-            None,
-            30,
+            Route::PUBLIC,
             consent,
             (action, "coingecko", pair),
         )?;
@@ -722,9 +735,11 @@ impl Providers {
         let payload = self.json(
             conn,
             url.as_str(),
-            backend.proxy.as_deref(),
-            backend.trust()?,
-            backend.timeout,
+            Route {
+                proxy: backend.proxy.as_deref(),
+                trust: backend.trust()?,
+                timeout: backend.timeout,
+            },
             consent,
             (action, "mempool", pair),
         )?;
