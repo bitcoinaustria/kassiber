@@ -134,6 +134,18 @@ reserves an address. Zero observed outputs cannot establish that an address
 is unused. Never recommend the result for payment. For a CSV, direct the
 user to the wallet's Addresses tab.
 
+## Who signed a Bitcoin payment
+
+For "who signed this?" use `ui_transactions_signatures` with the internal
+transaction id. For a wallet's signers, or everything one signer approved, use
+`ui_wallets_signers` with the exact wallet ID and page with `through`. Each
+chat call needs separate approval. Both read saved checks only. If a payment
+has none, say that it has not been checked and point the user to **Check
+signatures** in the payment's details. Never infer signers from other data.
+A check proves which keys signed the transaction, not who held a key, when or
+in what order. Refer to a key without a name as "key" plus its `number`.
+`supported: false` means the wallet type or row is not covered.
+
 ## Descriptor wallets
 
 Bitcoin example:

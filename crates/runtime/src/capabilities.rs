@@ -178,6 +178,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.wallets.groups.activity ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
     ui.wallets.addresses
+    ui.transactions.signatures ui.wallets.signers
     ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review
     ui.backends.list ui.backends.options ui.backends.public_defaults
     ui.backends.settings.list
@@ -304,8 +305,7 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.chat.sessions.delete ui.chat.sessions.clear ui.chat.history.configure
     ui.agent_access.configure ui.agent_access.unlock ui.agent_access.lock
     ui.agent_access.pairing
-    ui.transactions.signatures ui.transactions.signatures.verify
-    ui.wallets.signers ui.wallets.signers.rename
+    ui.transactions.signatures.verify ui.wallets.signers.rename
     ui.wallets.read_public_export ui.wallets.output_descriptor ui.transactions.raw
     wallets.reveal_descriptor backends.reveal_token daemon.shutdown
 ";

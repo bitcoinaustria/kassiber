@@ -252,7 +252,7 @@ impl Roster {
         let keys: Vec<_> = names
             .iter()
             .map(|(fp, name)| {
-                let mut key = json!({"fingerprint": fp, "name": name});
+                let mut key = json!({"number": self.number(fp), "fingerprint": fp, "name": name});
                 if name.is_empty() && !self.names[fp].is_empty() {
                     key["name"] = json!(self.names[fp]);
                     key["named_later"] = json!(true);
@@ -261,6 +261,15 @@ impl Roster {
             })
             .collect();
         Ok(json!({"source": source, "txid": txid, "wtxid": wtxid, "time": time, "keys": keys}))
+    }
+
+    /// A key's place on the wallet's **Signers** card, from 1. Agents tell
+    /// unnamed keys apart by it, because they never see a fingerprint.
+    fn number(&self, fingerprint: &str) -> Option<usize> {
+        self.names
+            .keys()
+            .position(|key| key == fingerprint)
+            .map(|index| index + 1)
     }
 
     /// `first_save` warns before a write that keeps older builds from opening
@@ -588,7 +597,7 @@ fn page(conn: &Connection, roster: &Roster, through: i64) -> Result<Value> {
     out["signers"] = json!(roster
         .names
         .iter()
-        .map(|(fp, name)| json!({"fingerprint": fp, "name": name}))
+        .map(|(fp, name)| json!({"number": roster.number(fp), "fingerprint": fp, "name": name}))
         .collect::<Vec<_>>());
     out["payments"] = json!([]);
     out["next"] = Value::Null;

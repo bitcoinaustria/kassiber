@@ -2022,3 +2022,120 @@ fn wallet_addresses_require_full_access_and_stay_in_the_pinned_book() {
     assert_eq!(read(false)["reason"], "consent_required");
     assert_eq!(read(true)["envelope"]["data"], *data);
 }
+
+#[test]
+fn signers_need_full_access_and_stay_in_the_pinned_book_without_fingerprints() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = sandbox("empty");
+    let config = json!({"descriptor":"wsh(sortedmulti(1,tpubD6NzVbkrYhZ4YNMyR58196b7FMyx5eXHTt7rzpoicpbcr3t1iwGbvm2HNfVHDbmGx9XNVHv7NxJoqago4HyeuuQAeen37uT6K3juYEJzjF6/<0;1>/*,tpubDCdXCCt6F9BvmsPk8R6rmZLiFz6jYKcgSNEGvmV7U44XTBe46A6kHMCrRg45ZoiQ3aPCFWczELYvhq66vp2GXRLZEXaTTJ4XcZiT21Uvy92/<0;1>/*))","chain":"bitcoin","network":"signet"});
+    let (txid, wtxid) = ("0a".repeat(32), "0b".repeat(32));
+    sandbox.sql(&format!("INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2026');
+        INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','Book','2026'),('q','w','Other','2026');
+        INSERT INTO settings(key,value) VALUES('context_workspace','w'),('context_profile','p');
+        INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at)
+        VALUES('p','network','signet','{{}}','{{}}','test','2026');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+        VALUES('safe','w','p','Safe','descriptor','{config}','2026');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,direction,asset,amount,created_at)
+        VALUES('pay','w','p','safe','{txid}','txid','a','2026','outbound','BTC',1000,'2026');"));
+
+    // The user names both keys in the desktop and has checked one payment.
+    let desktop = |kind: &str, mut args: Value| {
+        args["expected_scope"] = json!({"workspace_id":"w","profile_id":"p"});
+        sandbox
+            .daemon(&[json!({"kind":kind,"args":args,"request_id":"r"})])
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|reply| reply["request_id"] == "r")
+            .unwrap()["data"]
+            .clone()
+    };
+    let wallet = desktop("ui.wallets.signers", json!({"wallet":"safe"}));
+    let keys: Vec<String> = wallet["signers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|key| key["fingerprint"].as_str().unwrap().to_owned())
+        .collect();
+    let mut names = json!({});
+    names[&keys[0]] = json!("");
+    names[&keys[1]] = json!("Alice");
+    let policy = wallet["policy"].as_str().unwrap();
+    let named = desktop(
+        "ui.wallets.signers.rename",
+        json!({"wallet":"safe","policy":policy,"revision":wallet["revision"],"names":names}),
+    );
+    assert_eq!(named["signers"][1]["name"], "Alice", "{named}");
+    let evidence = json!([txid, wtxid, [keys[1]]]);
+    let mut signed = json!({});
+    signed[&keys[1]] = json!("Alice");
+    sandbox.sql(&format!("INSERT INTO bitcoin_signer_events(profile_id,wallet_id,policy,kind,evidence,txid,names_json,recorded_at)
+        VALUES('p','safe','{policy}','witness','{evidence}','{txid}','{signed}','2026-12-22T10:00:00Z')"));
+
+    let access = |mode: &str| {
+        let path = sandbox.path("agents.json");
+        std::fs::write(
+            &path,
+            json!({"agent_access":mode,"grant":"read","mcp_enabled":true,"schema_version":1})
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let full = state(REMOTE, "desktop", json!({"provider_full_access":true}));
+    let alice = json!([{"number":2,"name":"Alice"}]);
+    let time = "2026-12-22T10:00:00Z";
+    for (tool, args, expected) in [
+        (
+            "wallets_signers",
+            json!({"wallet":"safe"}),
+            json!({"supported":true,"wallet":"safe","required":1,"total":2,"next":null,
+                "signers":[{"number":1,"name":""},{"number":2,"name":"Alice"}],
+                "payments":[{"source":"witness","time":time,"count":1,"transaction":"pay","keys":alice}]}),
+        ),
+        (
+            "transactions_signatures",
+            json!({"transaction":"pay"}),
+            json!({"supported":true,"wallet":"safe","required":1,"total":2,"next":null,
+                "count":1,"versions":false,"unchecked":false,"transaction":"pay",
+                "checks":[{"source":"witness","time":time,"keys":alice}]}),
+        ),
+    ] {
+        let mcp = |profile: &str, args: &Value| {
+            sandbox
+                .machine(&[
+                    "mcp",
+                    "call",
+                    "--workspace",
+                    "w",
+                    "--profile",
+                    profile,
+                    "--tool",
+                    tool,
+                    "--arguments",
+                    &args.to_string(),
+                ])
+                .json()
+        };
+        access("restricted");
+        assert_eq!(mcp("p", &args)["error"]["code"], "agent_access_restricted");
+        access("full");
+        assert_eq!(mcp("Book", &args)["error"]["code"], "book_pin_required");
+        assert_eq!(mcp("q", &args)["data"]["data"], json!({"supported":false}));
+        let reply = mcp("p", &args);
+        assert_eq!(reply["data"]["data"], expected, "{reply}");
+        let chat = |consent| {
+            chat_file_call(
+                &sandbox,
+                &full,
+                &format!("ui_{tool}"),
+                args.clone(),
+                "signers",
+                consent,
+            )
+        };
+        assert_eq!(chat(false)["reason"], "consent_required");
+        assert_eq!(chat(true)["envelope"]["data"], expected);
+    }
+}

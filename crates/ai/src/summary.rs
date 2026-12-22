@@ -149,6 +149,19 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                 .py(wallet)
                 .done()
         }
+        "ui.transactions.signatures" | "ui.wallets.signers" => {
+            let invalid = || AppError::new("validation", "Invalid signature request");
+            crate::validate::validate_arguments(tool, arguments).map_err(|_| invalid())?;
+            let (field, prefix) = if name == "ui.wallets.signers" {
+                ("wallet", "Share the signer names and which of them signed the checked payments with the provider for wallet ")
+            } else {
+                ("transaction", "Share the names of the keys that signed with the provider for transaction ")
+            };
+            let id = string(arguments, field)
+                .filter(|id| id.as_str().is_some_and(|id| !id.chars().any(char::is_control)))
+                .ok_or_else(invalid)?;
+            Text::default().push(prefix).py(id).done()
+        }
         "ui.source_funds.evidence.inspect" => Text::default()
             .push("Compare the managed document locally and share matches and conflicts with the assistant. Attachment ")
             .py(&stripped(arguments,"attachment_id").unwrap_or_default())

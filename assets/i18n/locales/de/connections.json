@@ -2947,6 +2947,7 @@
     "invalidName": "Gib jedem Signer einen eigenen Namen mit höchstens 40 Zeichen.",
     "failed": "Die Signer konnten nicht aktualisiert werden. Öffne diese Wallet neu und versuche es noch einmal.",
     "empty": "Noch keine Zahlung geprüft. Öffne eine ausgehende Zahlung, um ihre Signaturen zu prüfen.",
-    "checked": "Geprüfte Zahlungen"
+    "checked": "Geprüfte Zahlungen",
+    "share": "Die Namen der Signer und wer von ihnen die geprüften Zahlungen signiert hat mit dem KI-Provider teilen? Wallet {{wallet}}"
   }
 }

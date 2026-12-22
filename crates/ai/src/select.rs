@@ -803,8 +803,10 @@ pub fn build_area_tools(areas: &[&str], profile: Option<&str>) -> Vec<&'static T
 
 /// Full agent access is required. The historical name also covers providers
 /// explicitly granted full access and full-access MCP sessions.
-pub const ON_DEVICE_WIRE_NAMES: [&str; 7] = [
+pub const ON_DEVICE_WIRE_NAMES: [&str; 9] = [
     "ui_wallets_addresses",
+    "ui_transactions_signatures",
+    "ui_wallets_signers",
     "ui_chain_analysis_acquire_plan",
     "ui_chain_analysis_acquire_apply",
     "ui_chain_analysis_datasets_preview",

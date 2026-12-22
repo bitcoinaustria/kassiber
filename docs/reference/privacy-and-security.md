@@ -1446,6 +1446,13 @@ An ordinary terminal lease can follow book switches and its default
 selection cannot authorize an address range.
 A host may automate calls and combine ranges within that book.
 Restricted providers and restricted MCP sessions cannot use this tool.
+
+The same gates cover two reads of saved
+[signature checks](daemon.md#signature-checks): one per payment and one per
+wallet. They disclose the names the user gave the wallet's keys, which often
+are people's names, how many keys must sign and which of them signed the
+checked payments. Key fingerprints, the wallet policy and the IDs of signed
+versions stay in the desktop. Agents cannot check a payment or name a key.
 Local loopback providers always have full access, so decline the prompt
 to keep the range private. Hiding the desktop tab does not change agent
 permissions. Neither path grants access to the CSV file,
@@ -1842,7 +1849,7 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   asks before every consented tool call. `auto` approves only tools another
   AI tool can undo that stay on this machine; anything that contacts the
   network still asks. `full_access` requires separate confirmation for sharing
-  an address range, saving or dissolving account groups, workbook wallet
+  an address range or signers, saving or dissolving account groups, workbook wallet
   ownership and private links.
   It automatically approves ordinary calls including wallet sync, live-rate fetches,
   maintenance refreshes and chain-analysis

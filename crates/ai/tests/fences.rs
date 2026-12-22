@@ -358,6 +358,118 @@ fn mutating_and_unknown_tools_never_reach_the_read_executor() {
     assert_eq!(fake.visits, 0);
 }
 
+/// Names and check results only: no fingerprint, policy, revision or signed
+/// version leaves the desktop, not even one a later build adds.
+#[test]
+fn signature_reads_share_names_without_key_material_after_the_same_gates() {
+    use kassiber_envelope::set;
+    let key = dict([
+        ("number", Value::from(2)),
+        ("fingerprint", s("private-fingerprint")),
+        ("name", s("Alice")),
+        ("named_later", Value::Bool(true)),
+        ("future_field", s("private-key")),
+    ]);
+    let check = |row: bool| {
+        let mut check = dict([
+            ("source", s("witness")),
+            ("txid", s("private-txid")),
+            ("wtxid", s("private-wtxid")),
+            ("time", s("2026-12-22T10:00:00Z")),
+            ("keys", Value::List(vec![key.clone()])),
+        ]);
+        if row {
+            set(&mut check, "row", s("t1"));
+            set(&mut check, "count", Value::from(3));
+        }
+        check
+    };
+    let payload = |list: &str, row: bool| {
+        dict([
+            ("supported", Value::Bool(true)),
+            ("wallet", s("w")),
+            ("policy", s("private-policy")),
+            ("required", Value::from(2)),
+            ("total", Value::from(3)),
+            ("first_save", Value::Bool(false)),
+            ("revision", s("private-revision")),
+            ("stored", s("private-stored")),
+            ("versions", Value::Bool(true)),
+            ("unchecked", Value::Bool(false)),
+            ("next", Value::from(7)),
+            (list, Value::List(vec![check(row)])),
+        ])
+    };
+    let mut signers = payload("payments", true);
+    set(&mut signers, "signers", Value::List(vec![key.clone()]));
+    let mut payment = payload("checks", false);
+    set(&mut payment, "row", s("t1"));
+
+    for (name, args, sent, payload, expected) in [
+        (
+            "ui.transactions.signatures",
+            dict([("transaction", s("t1")), ("through", Value::from(9))]),
+            dict([("through", Value::from(9)), ("row", s("t1"))]),
+            payment,
+            r#""versions":true,"unchecked":false,"transaction":"t1","checks":[{"source":"witness","time":"2026-12-22T10:00:00Z","keys":[{"number":2,"name":"Alice","named_later":true}]}]"#,
+        ),
+        (
+            "ui.wallets.signers",
+            dict([("wallet", s("w"))]),
+            dict([("wallet", s("w"))]),
+            signers,
+            r#""signers":[{"number":2,"name":"Alice"}],"payments":[{"source":"witness","time":"2026-12-22T10:00:00Z","count":3,"transaction":"t1","keys":[{"number":2,"name":"Alice","named_later":true}]}]"#,
+        ),
+    ] {
+        let wire = name.replace('.', "_");
+        let mut fake = book();
+        let mut state = dict([("consented_call_ids", Value::List(vec![]))]);
+        let denied = run(&mut fake, &mut state, &wire, args.clone(), true);
+        assert_eq!(reason(&denied).as_deref(), Some("agent_access_restricted"));
+        set(&mut state, "provider_full_access", Value::Bool(true));
+        let denied = run(&mut fake, &mut state, &wire, args.clone(), false);
+        assert_eq!(reason(&denied).as_deref(), Some("consent_required"));
+        set(
+            &mut state,
+            "consented_call_ids",
+            Value::List(vec![s("call_1")]),
+        );
+        for field in ["row", "expected_scope", "policy", "names"] {
+            let mut bad = args.clone();
+            set(&mut bad, field, s("t1"));
+            let denied = run(&mut fake, &mut state, &wire, bad, false);
+            assert_eq!(reason(&denied).as_deref(), Some("validation"), "{field}");
+        }
+        assert_eq!(fake.visits, 0);
+        let unbound = run(&mut fake, &mut state, &wire, args.clone(), false);
+        assert_eq!(reason(&unbound).as_deref(), Some("stale_context"));
+        set(&mut state, "scope_workspace_id", s("w1"));
+        set(&mut state, "scope_profile_id", s("p2"));
+        let switched = run(&mut fake, &mut state, &wire, args.clone(), false);
+        assert_eq!(reason(&switched).as_deref(), Some("stale_context"));
+        assert!(fake.reads.is_empty());
+        set(&mut state, "scope_profile_id", s("p1"));
+
+        fake.payload = Some(payload);
+        let output = model_output(&run(&mut fake, &mut state, &wire, args.clone(), false));
+        assert_eq!(fake.reads, [format!("{name}:gui")]);
+        assert_eq!(fake.read_args[0], sent);
+        assert!(output.contains(expected), "{output}");
+        assert!(output.contains(r#""required":2,"total":3"#), "{output}");
+        assert!(!output.contains("private-"), "{output}");
+        assert!(!output.contains("first_save"), "{output}");
+
+        // Another book's row or an uncovered wallet looks the same.
+        fake.payload = Some(dict([
+            ("supported", Value::Bool(false)),
+            ("wallet", s("private-wallet")),
+        ]));
+        let output = model_output(&run(&mut fake, &mut state, &wire, args, false));
+        assert!(output.contains(r#""supported":false"#), "{output}");
+        assert!(!output.contains("private-"), "{output}");
+    }
+}
+
 #[test]
 fn address_disclosure_needs_full_access_a_frozen_book_and_this_calls_consent() {
     use kassiber_envelope::set;
@@ -628,8 +740,10 @@ fn on_device_only_tools_are_never_offered_to_other_providers() {
         .filter(|tool| on_device_only(tool.provider_name()))
         .map(|tool| tool.name.as_str())
         .collect();
-    assert_eq!(stripped.len(), 12);
-    assert!(stripped.contains(&"ui.wallets.addresses"));
+    assert_eq!(stripped.len(), 14);
+    for name in kassiber_ai::consent::PRIVATE_WALLET_READS {
+        assert!(stripped.contains(&name), "{name}");
+    }
     assert_eq!(strip_on_device_only(all.clone(), true).len(), all.len());
     // The executor refuses them too: after the scope check, as Python does,
     // and before any analysis read or reference.
@@ -709,6 +823,8 @@ fn no_shell_filesystem_secret_or_configuration_tool_exists() {
                         "ui.wallets.list",
                         "ui.wallets.utxos",
                         "ui.wallets.addresses",
+                        // Saved checks and names, never a fingerprint.
+                        "ui.wallets.signers",
                         "ui.wallets.identify",
                         "ui.wallets.analyze_file",
                         "ui.wallets.sync",

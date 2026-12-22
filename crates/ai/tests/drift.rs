@@ -217,7 +217,7 @@ fn embedded_catalog_has_every_definition() {
                 == (tool.kind_class == KindClass::Mutating
                     || tool.egresses
                     || tool.name == "ui.source_funds.evidence.inspect"
-                    || tool.name == "ui.wallets.addresses"
+                    || kassiber_ai::consent::PRIVATE_WALLET_READS.contains(&tool.name.as_str())
                     || matches!(
                         tool.name.as_str(),
                         "ui.profiles.snapshot" | "ui.workspace.overview.snapshot"

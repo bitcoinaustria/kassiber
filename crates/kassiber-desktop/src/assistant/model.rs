@@ -146,7 +146,7 @@ pub struct Consent {
 impl Consent {
     /// Keep the card, notice and screen reader announcement in the same language.
     pub fn display_summary(&self) -> String {
-        use crate::i18n::{t, tc};
+        use crate::i18n::{t, tc, tr};
         match self.name.as_str() {
             "ui.wallets.addresses" => {
                 let args = &self.arguments_preview;
@@ -171,6 +171,17 @@ impl Consent {
                         ("index", &index.to_string()),
                     ],
                 )
+            }
+            "ui.wallets.signers" | "ui.transactions.signatures" => {
+                let (field, text) = if self.name == "ui.wallets.signers" {
+                    ("wallet", "connections:signers.share")
+                } else {
+                    ("transaction", "transactions:signatures.share")
+                };
+                match self.arguments_preview[field].as_str() {
+                    Some(id) => tr(text, &[(field, id)]),
+                    None => self.summary.clone(),
+                }
             }
             "ui.wallets.groups.save" if self.arguments_preview.get("group").is_none() => format!(
                 "{}. {}",

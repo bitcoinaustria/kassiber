@@ -91,6 +91,10 @@ executors, and result redaction, within the access the user grants.
   `balance_msat`. Repeated calls can link larger ranges. This tool cannot
   reserve an address or write a CSV. An address with no observed output
   may already have been used.
+  `transactions_signatures` and `wallets_signers` need the same full access and
+  pinned IDs. They share the names the user gave a Bitcoin wallet's keys and
+  which keys signed the checked payments, never a key fingerprint. Checking a
+  payment and naming keys stay in the desktop.
 - **Not chat-only tools.** Tools that need a chat attachment
   (workbook tools, `wallets_analyze_file`, attachment import, keeping a chat file as
   evidence), a desktop handoff card (the
@@ -301,13 +305,14 @@ neither is ever created.
   through a context-local override of the active-context settings. It never
   writes the database-wide active context the desktop and CLI share, and
   writing a pinned key fails closed. Without a pin, ordinary reads follow
-  the book active at call time. Writes and `wallets_addresses` return
-  `book_pin_required` before resolving the active book. For
-  `wallets_addresses`, both selectors must match the resolved IDs exactly.
+  the book active at call time. Writes, `wallets_addresses`,
+  `transactions_signatures` and `wallets_signers` return
+  `book_pin_required` before resolving the active book. For these three
+  reads, both selectors must match the resolved IDs exactly.
   A label that resolves to a different ID also returns `book_pin_required`.
   A desktop agent session supplies both IDs. A terminal operator lease
   can change its default book after `context set`, so a server relying on
-  that default gets `operator_scope_required` for `wallets_addresses`.
+  that default gets `operator_scope_required` for them.
   Other tools can still use the lease's default. Every result names the
   book it used.
 - **Plaintext and `unattended` books** open like an ordinary non-interactive
