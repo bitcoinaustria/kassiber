@@ -1966,9 +1966,14 @@ Behavior:
   height or CoinJoin status. When a matching confirmed CSV row first gains
   Wasabi CoinJoin evidence, it keeps its confirmation and receives the
   CoinJoin tags and review flag. Choosing to keep the stored fee or amount
-  also keeps a positive CoinJoin hint for that transaction ID. Completed
-  reviews stay completed. Fractional block heights are rejected in both
-  history and coin lists. Each pasted RPC response may start with a BOM.
+  also keeps a positive CoinJoin hint for that transaction ID. Skipping a
+  correction preserves notes, existing review flags and the stored confirmation
+  time. If the stored row was already confirmed, the Wasabi tag from a
+  confirmed match prevents an older pending export from reopening it.
+  Without a stored confirmation time, a pending CoinJoin hint can still
+  trigger review. Completed reviews stay completed. Fractional block heights
+  are rejected in both history and coin lists. Each pasted RPC response may
+  start with a BOM.
 - JSON numeric amounts must be integer tokens in satoshis. Decimal or exponent
   tokens, including `1.0` and `1e0`, are refused rather than guessed to be BTC or sats. Legacy
   decimal strings explicitly retain BTC units, while integer strings are sats.

@@ -965,7 +965,7 @@ pub(super) fn apply(
     request: &Request,
     wallet: &crate::Wallet,
     bundle: &Bundle,
-    selected: &[Option<String>],
+    selected: &[Option<Selected>],
     ids: &mut Ids<'_>,
     mut result: Py,
 ) -> Result<Py, AppError> {
@@ -1013,7 +1013,11 @@ pub(super) fn apply(
     // Follow the exact row accepted by the importer. A txid can occur on
     // several rows. Stale snapshots have no selected transaction.
     for (row, selected_id) in bundle.records.iter().zip(selected) {
-        let Some(selected_id) = selected_id else {
+        let Some(Selected {
+            id: selected_id,
+            kept,
+        }) = selected_id
+        else {
             continue;
         };
         let external = text(field(row, "txid"));
@@ -1030,7 +1034,7 @@ pub(super) fn apply(
             continue;
         };
         let label = text(field(row, "_wasabi_label"));
-        if !blank(&label) && note.as_deref().is_none_or(str::is_empty) {
+        if !kept && !blank(&label) && note.as_deref().is_none_or(str::is_empty) {
             conn.execute(
                 "UPDATE transactions SET note=? WHERE id=?",
                 params![py_str(&label), id],
@@ -1048,7 +1052,7 @@ pub(super) fn apply(
                 .map_err(database_error)?;
                 marked += 1;
             }
-        } else if boundary.as_deref().is_none_or(str::is_empty) {
+        } else if boundary.as_deref().is_none_or(str::is_empty) && !kept {
             let had:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM transaction_tags WHERE transaction_id=? AND tag_id=?)",[&id,&tags[2]],|r|r.get(0)).map_err(database_error)?;
             conn.execute(
                 "DELETE FROM transaction_tags WHERE transaction_id=? AND tag_id IN (?,?)",

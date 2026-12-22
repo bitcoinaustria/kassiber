@@ -677,6 +677,7 @@ fn eligible(r: &Record, format: Format) -> bool {
 pub(super) struct Alignment {
     pub positions: BTreeMap<usize, String>,
     pub corrections: BTreeMap<usize, Fields>,
+    pub excluded: BTreeMap<String, Py>,
 }
 
 pub(super) fn align(
@@ -760,6 +761,7 @@ pub(super) fn align(
     // Bound attempts to reconstruct old positional fingerprints. Direct
     // matches and the ordinary source-cell check do not spend this budget.
     let mut budget = 100_000usize.saturating_add(records.len().saturating_mul(64));
+    let mut excluded = BTreeMap::new();
     for (at, incoming) in groups {
         let mut rows = previous(conn, profile, Some(wallet), format, &at)?;
         if rows.is_empty() {
@@ -796,6 +798,16 @@ pub(super) fn align(
         for &i in &incoming {
             let r = &records[i];
             let hit = matched[i].as_ref().and_then(Option::as_ref);
+            // A receipt match bypasses the later fingerprint lookup. Keep
+            // the exclusion notice while the original row is available.
+            if let Some(id) = &slots[i] {
+                if let Some(notice) = by_id
+                    .get(id)
+                    .and_then(|row| legacy::excluded_notice(Some(format.name()), row))
+                {
+                    excluded.insert(id.clone(), notice);
+                }
+            }
             if hit.is_some_and(|id| claimed.get(id) == Some(&i)) {
                 continue;
             }
@@ -861,5 +873,6 @@ pub(super) fn align(
     Ok(Alignment {
         positions,
         corrections,
+        excluded,
     })
 }

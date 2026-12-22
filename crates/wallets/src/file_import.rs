@@ -2785,6 +2785,19 @@ fn import_progress(wallet: &str, processed: usize, total: usize, counts: Option<
     crate::progress::emit(event);
 }
 
+/// A match whose correction was declined can supply a review hint but
+/// cannot retract an earlier review or edit the owner's notes.
+struct Selected {
+    id: String,
+    kept: bool,
+}
+
+impl Selected {
+    fn accepted(id: String) -> Self {
+        Self { id, kept: false }
+    }
+}
+
 /// The rows one import inserted or enriched (`insert_wallet_records`).
 struct Inserted {
     imported: Vec<Py>,
@@ -2794,7 +2807,7 @@ struct Inserted {
     inserted_ids: Vec<String>,
     /// Per record, in order: the transaction it is now, inserted or matched
     /// (`None` for a row left out), so a later step names exactly that row.
-    selected: Vec<Option<String>>,
+    selected: Vec<Option<Selected>>,
     /// `reset_decisions` while the book keeps "Reset book data" records.
     reset: Option<Py>,
     /// Provider values the stored rows kept (`changed::ignored`).
@@ -2902,7 +2915,7 @@ fn insert_settled_records(
     let mut unchanged = 0;
     let mut skipped = 0;
     let mut inserted_ids = Vec::new();
-    let mut selected: Vec<Option<String>> = Vec::with_capacity(records.len());
+    let mut selected = Vec::with_capacity(records.len());
     let reset_active = kassiber_setup::book_reset::has_state(conn, profile)?;
     let mut reset_rebound = 0_i64;
     // Stored ID-less rows match by economic identity and occurrence number,
@@ -2992,6 +3005,7 @@ fn insert_settled_records(
             Ok(None)
         };
     let mut positions = BTreeMap::new();
+    let mut excluded = BTreeMap::new();
     let mut resolved = std::borrow::Cow::Borrowed(records);
     let found = match screen {
         Some(screen) => {
@@ -3028,6 +3042,7 @@ fn insert_settled_records(
                 screen.format,
             )?;
             positions = alignment.positions;
+            excluded = alignment.excluded;
             let records = resolved.as_ref();
             let mut found = changed::conflicts(
                 conn,
@@ -3118,10 +3133,13 @@ fn insert_settled_records(
         let position = index;
         let index = index + 1;
         if let Some(id) = slot {
-            // A hash-less row matched to the row an earlier export stored
-            // under its old positional id still takes the fee inclusion.
+            // A hash-less send matched by its old position still takes
+            // the fee correction unless the owner excluded it.
             let mut repaired = false;
-            if r.fee_inclusive_repair {
+            let notice = excluded.get(id);
+            if let Some(notice) = notice {
+                corrections.push(notice.clone());
+            } else if r.fee_inclusive_repair {
                 if let Some(existing) = stored_row(conn, id)? {
                     let format = screen.and_then(|screen| screen.format);
                     if repairs_fee_inclusion(
@@ -3145,7 +3163,7 @@ fn insert_settled_records(
                     }
                 }
             }
-            selected.push(slot.clone());
+            selected.push(notice.is_none().then(|| Selected::accepted(id.clone())));
             skipped += 1;
             if !repaired {
                 unchanged += 1;
@@ -3191,9 +3209,13 @@ fn insert_settled_records(
                 // CoinJoin signal for this txid or permit removing a review.
                 let select = format != Some(Format::Wasabi.name())
                     || (corrected
-                        && string(&r.fields, "kind") == "coinjoin"
+                        && (truthy(r.fields.get("confirmed_at"))
+                            || string(&r.fields, "kind") == "coinjoin")
                         && !wasabi::stale(conn, stored, r)?);
-                selected.push(select.then(|| string(stored, "id")));
+                selected.push(select.then(|| Selected {
+                    id: string(stored, "id"),
+                    kept: true,
+                }));
                 skipped += 1;
                 unchanged += 1;
                 if index % 200 == 0 || index == total {
@@ -3325,7 +3347,7 @@ fn insert_settled_records(
                 }
                 updated.push(change(&id, label, r, changes.keys().cloned().collect()));
             }
-            selected.push(accepted.then_some(id));
+            selected.push(accepted.then(|| Selected::accepted(id)));
             skipped += 1;
         } else if match_existing_only || r.bull.as_ref().is_some_and(|b| b.match_only) {
             selected.push(None);
@@ -3413,7 +3435,7 @@ fn insert_settled_records(
                 kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
             }
             imported.push(inserted);
-            selected.push(Some(id.clone()));
+            selected.push(Some(Selected::accepted(id.clone())));
             inserted_ids.push(id);
         }
         if index % 200 == 0 || index == total {
@@ -3568,7 +3590,7 @@ fn apply_records(
     api_source: Option<&str>,
     parsed: Option<ParsedFile<'_>>,
     // Out: the transaction each record is now (`Inserted::selected`).
-    selected: &mut Vec<Option<String>>,
+    selected: &mut Vec<Option<Selected>>,
 ) -> Result<Py, AppError> {
     let profile = &request.profile_id;
     let (workspace, currency): (String, String) = conn

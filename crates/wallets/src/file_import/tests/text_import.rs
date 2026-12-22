@@ -99,7 +99,18 @@ fn older_descriptive_columns_do_not_require_excluding_valid_bookings() {
             )
             .unwrap();
             let extra = if id.is_empty() { "" } else { ",b" };
-            let result = import(&conn, &format!("{csv}\nsecond{extra},2025-01-03,2")).unwrap();
+            // An ID-less repeat may be matched by receipt instead of
+            // fingerprint if the next export changes decimal padding.
+            let padding = if has_batch && id.is_empty() {
+                ".00"
+            } else {
+                ""
+            };
+            let result = import(
+                &conn,
+                &format!("{csv}{padding}\nsecond{extra},2025-01-03,2"),
+            )
+            .unwrap();
             assert_eq!(
                 scalar(&conn, "SELECT count(*) FROM transactions WHERE excluded=1"),
                 1
@@ -223,6 +234,50 @@ fn wasabi_skip_keeps_the_fee_and_marks_the_coinjoin_without_rebooking() {
     .unwrap();
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
     assert_eq!(scalar(&conn,"SELECT count(*) FROM transactions WHERE fee=1000 AND kind='deposit' AND review_status='review'"),1);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 3);
+}
+
+#[test]
+fn skipped_confirmed_wasabi_correction_blocks_a_stale_coinjoin_hint() {
+    let conn = fixture();
+    let tx = "ab".repeat(32);
+    let csv = format!("date,confirmed_at,txid,amount,fee,kind,description\n2025-01-02,2025-01-02,{tx},0.00012345,0.00000001,deposit,original");
+    import(&conn, &csv).unwrap();
+    let mined = WASABI_HISTORY
+        .replace("\"amount\":12345", "\"amount\":12345,\"height\":100")
+        .replace("true", "false");
+    for snapshot in [mined.as_str(), WASABI_HISTORY] {
+        import_with(
+            &conn,
+            snapshot,
+            Format::Wasabi,
+            "Source",
+            Some(ChangedRows::Skip),
+        )
+        .unwrap();
+    }
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+    assert_eq!(scalar(&conn,"SELECT count(*) FROM transactions WHERE fee=1000 AND kind='deposit' AND review_status IS NULL AND coalesce(note,'')=''"),1);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
+    // Keeping a later correction cannot clear a review the owner still needs.
+    let confirmed_coinjoin = mined.replace("false", "true");
+    for snapshot in [confirmed_coinjoin.as_str(), mined.as_str()] {
+        import_with(
+            &conn,
+            snapshot,
+            Format::Wasabi,
+            "Source",
+            Some(ChangedRows::Skip),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE review_status='review'"
+        ),
+        1
+    );
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 3);
 }
 
