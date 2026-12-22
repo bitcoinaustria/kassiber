@@ -2991,6 +2991,7 @@ name = "kassiber-rates"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "kassiber-chain",
  "kassiber-envelope",
  "kassiber-net",
  "kassiber-paths",

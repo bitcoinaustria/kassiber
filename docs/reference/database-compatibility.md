@@ -831,6 +831,16 @@ persists after the key is removed. Wallets with one key or none store nothing
 new, except that a wallet with a key remembers the formats of histories
 imported into it (`config_json` `histories`), which older builds ignore.
 
+## Unclassified exchange movements
+
+The first import that stores an `unclassified_movement` row
+([Kraken transfers](imports.md#kraken-transfers)) records the
+`unclassified-movements-v1` audit in the same transaction. Older Rust builds
+do not hold such a row and would book it as a purchase or a disposal, so they
+refuse to open that database. The audit persists after the rows are
+classified. It changes no stored row and needs no semantics bump, because no
+earlier build stored this kind.
+
 ## Remembered re-import answers
 
 A `--changed-rows skip` answer ([re-importing a newer export](imports.md#re-importing-a-newer-export))

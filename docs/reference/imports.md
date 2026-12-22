@@ -2895,8 +2895,9 @@ a third asset (`KFEE`) is left out and counted, as before. The mapping:
 | `trade` rows sharing a `refid`, two crypto legs (one out, one in) | `crypto` scope: two `swap` rows with `swap_ref` `kraken:<refid>`, paired by the import; unpriced, each with its own fee. `bitcoin` scope: a BTC leg against another crypto asset is refused |
 | `spend` + `receive` (Buy Crypto) sharing a `refid` | a buy valued at the fiat spent, or a sell valued at the fiat received net of its fee; two crypto legs are a swap |
 | a trade row with no amount and a fee in a third asset (`KFEE` fee credits) | `crypto` scope: its own outbound `fee` row in that asset; `bitcoin` scope: left out and counted, unless the fee is in BTC. The scope filters a trade by the assets it trades, never by such a fee row: another asset's trade with a BTC fee row books only that BTC `fee` row in the `bitcoin` scope, the same row the `crypto` scope books next to the trade |
-| `staking`, `earn` with subtype `reward` | `income`, unpriced until reviewed |
-| `transfer` (`spottostaking`, `stakingfromspot`, `stakingtospot`, `spotfromstaking`), `earn` (`allocation`, `deallocation`, `autoallocation`, `migration`) | skipped: moves between the user's own Kraken balances, counted in `skipped.internal_moves`; one that charges a fee is refused |
+| `staking`, `earn` or `transfer` with subtype `reward` | `income`, unpriced until reviewed |
+| `transfer` (`spottostaking`, `stakingfromspot`, `stakingtospot`, `spotfromstaking`, `useraccounttransfer`), `earn` or `transfer` (`allocation`, `deallocation`, `autoallocation`, `migration`) | skipped: moves between the user's own Kraken balances or accounts, counted in `skipped.internal_moves`; one that charges a fee is refused. See [transfers](#kraken-transfers) for a missing or differing side |
+| any other `transfer` (no subtype, `spottofutures`, `spotfromfutures`, a subtype Kassiber does not know) | stored as `unclassified_movement`, not booked, and held for the owner; see [transfers](#kraken-transfers) |
 | fiat rows outside a trade | skipped: fiat is not a holding |
 | `aclass` `tokenized_asset` (xStocks) | never imported, counted in `assets.excluded`; paid for with crypto, the trade is refused |
 
@@ -2908,6 +2909,34 @@ gets the same row in both scopes and turning the scope on re-imports nothing
 that was already stored. A BTC row of a type the table does not map is refused
 with the reference's own message (`Kraken BTC ledger row ... has unsupported
 type ...`).
+
+<a id="kraken-transfers"></a>
+**Transfers (2026-12-22).** Kraken uses `transfer` for airdrops, forks, OTC
+deals and moves to or from its Futures wallet, often without a subtype. The
+sign does not tell them apart: booking a Futures round trip as a withdrawal
+and a deposit would invent a sale at market value. Such a row is stored with
+its amount and the kind `unclassified_movement`, and the rest of the history
+syncs. `journals process` holds it as `exchange_movement_unclassified`, which
+blocks reports until the owner
+
+- records what it was (`metadata records kind set`, or "Recorded as" in the
+  desktop),
+- links it to its other side, for a move between their own accounts (a
+  Futures round trip can be linked to itself), or
+- excludes it.
+
+A later sync keeps that answer. No custody rule links the row by amount and
+time before it is classified. A row that moves nothing and costs nothing is
+counted as an internal move.
+
+Own moves leave the holdings alone, so they are skipped. When a `refid`
+shows both sides and they differ (Kraken redeems `ETH2` one for one for
+`ETH`, so these count as one balance), both rows are stored unclassified
+instead. When the ledger shows one side only, or for a
+`useraccounttransfer` to another of the user's accounts, whose ledger the
+sync does not read, `assets.next_step` names the net amount per asset. The
+first such row marks the project database so
+[older builds refuse it](database-compatibility.md#unclassified-exchange-movements).
 
 **On-chain txids (2026-11-30).** Kraken's ledger does not name the
 transaction a deposit or withdrawal moved in. When the ledger has a BTC
