@@ -855,9 +855,12 @@ remain outside SQLCipher in the attachments directory. Shared servers,
 credentials from backend configuration, AI settings and shared rates (including
 manually entered rates) stay behind. The book keeps its Swiss KS 36 inputs,
 wallet sync times and transaction prices. The copy drops wallet backend
-names. Set up servers again in the destination. Saved chats, database-bound
+names, local import paths and exchange sync status messages. Reconnect
+servers and import files in the destination. Filed report notices move
+with their reports. Saved chats, database-bound
 acquisition grants, chain analysis watches (including paused watches) or
-their inbox entries, unsupported source configurations, pending reset data,
+their inbox entries, unsupported source configurations (including private
+Liquid blinding keys), pending reset data,
 legacy ledger records or unverifiable attachments can block a move.
 
 For an encrypted source, moving a book requires fresh confirmation even in

@@ -11,7 +11,7 @@ const DIRECT: &str = "
     balance_checkpoints book_network_bindings book_reset_parked_rows book_reset_transactions
     btcpay_account_routes btcpay_store_sync_states chain_analysis_cases chain_analysis_datasets
     chain_analysis_labels chain_analysis_observations chain_analysis_reference_assertions
-    chain_observer_instances
+    chain_analysis_watch_inbox chain_observer_instances
     custody_ai_assistance_audits custody_authored_migration_issues
     custody_component_transaction_memberships filed_report_snapshots
     custody_filed_report_impacts custody_filed_report_impact_resolutions
@@ -69,9 +69,9 @@ const BLOCKED: &[(&str, &str)] = &[
     ("ai_chat_sessions", "move_chats"),
     ("book_reset_parked_rows", "move_busy"),
     ("chain_analysis_acquisition_grants", "move_grants"),
-    // A watch and its inbox are bound to the original database instance.
+    // Watches are database-bound. Filed report notices share their inbox
+    // but have no watch_id and must follow the report.
     ("chain_analysis_watches", "move_watches"),
-    ("chain_analysis_watch_inbox", "move_watches"),
     ("custody_component_purge_authorizations", "move_busy"),
 ];
 
@@ -279,6 +279,20 @@ fn validate(db: &Connection, id: &str) -> Result<()> {
             ));
         }
     }
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM chain_analysis_watch_inbox
+                           WHERE profile_id=? AND watch_id IS NOT NULL)",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(sql_error)?
+    {
+        return Err(AppError::new(
+            "move_watches",
+            "The book has database-bound watch notices.",
+        ));
+    }
     for wallet in rows(
         db,
         "SELECT config_json FROM wallets WHERE profile_id=?",
@@ -298,15 +312,33 @@ fn moved_config(raw: &str) -> Result<String> {
             "A connection needs settings that cannot be transferred safely.",
         )
     };
-    let config = kassiber_pytext::loads(raw).map_err(|_| invalid())?;
-    let Value::Dict(fields) = &config else {
+    let mut config = kassiber_pytext::loads(raw).map_err(|_| invalid())?;
+    // Never carry filesystem routing or a previous provider's response
+    // (older sync records could include free-form provider error messages).
+    let Value::Dict(fields) = &mut config else {
         return Err(invalid());
     };
+    fields.retain(|(key, _)| match key {
+        kassiber_pyjson::Key::Str(name) => !matches!(
+            name.as_str(),
+            Some("source_file" | "source_companion_file" | "exchange_sync")
+        ),
+        _ => true,
+    });
+    if fields.iter().any(|(_, v)| match v {
+        Value::Dict(_) => true,
+        Value::List(items) => items.iter().any(|v| !matches!(v, Value::Str(_))),
+        _ => false,
+    }) {
+        return Err(refused());
+    }
+    let field_count = fields.len();
     let mut public = networks::partition::public_wallet_config(&config)?;
     for key in [
         "last_synced_at",
         "birthday",
         "source_format",
+        "source_timezone",
         "asset_scope",
         "exchange_platform_binding",
     ] {
@@ -316,6 +348,12 @@ fn moved_config(raw: &str) -> Result<String> {
             }
             replace(&mut public, key, value.clone());
         }
+    }
+    if let Some(value) = get(&config, "source_amount_includes_fee") {
+        if !matches!(value, Value::Bool(_)) {
+            return Err(refused());
+        }
+        replace(&mut public, "source_amount_includes_fee", value.clone());
     }
     if let Some(value) = get(&config, "ownership_scan_to_index") {
         if !matches!(value, Value::Int(_)) {
@@ -327,14 +365,9 @@ fn moved_config(raw: &str) -> Result<String> {
     let Value::Dict(allowed) = &public else {
         return Err(invalid());
     };
-    // Never carry nested settings, unknown keys or private descriptor material.
-    if fields.len() != allowed.len() + usize::from(backend.is_some())
+    // Unknown keys and private descriptor material must not be silently lost.
+    if field_count != allowed.len() + usize::from(backend.is_some())
         || !matches!(backend, None | Some(Value::Str(_) | Value::Null))
-        || fields.iter().any(|(_, v)| match v {
-            Value::Dict(_) => true,
-            Value::List(items) => items.iter().any(|v| !matches!(v, Value::Str(_))),
-            _ => false,
-        })
     {
         return Err(refused());
     }
@@ -740,6 +773,65 @@ mod tests {
         ] {
             assert_eq!(moved_config(raw).unwrap_err().code, "move_config");
         }
+    }
+
+    #[test]
+    fn file_and_exchange_history_moves_without_local_paths_or_provider_responses() {
+        let raw = r#"{"source_file":"/private/path","source_companion_file":"/private/other","source_format":"csv","source_timezone":"UTC","source_amount_includes_fee":false,"exchange_sync":{"error":{"message":"private response"}},"backend":"old","last_synced_at":"2026"}"#;
+        let copy = kassiber_pytext::loads(&moved_config(raw).unwrap()).unwrap();
+        for key in [
+            "source_file",
+            "source_companion_file",
+            "exchange_sync",
+            "backend",
+        ] {
+            assert!(get(&copy, key).is_none());
+        }
+        assert_eq!(text(&copy, "source_format"), "csv");
+        assert_eq!(text(&copy, "source_timezone"), "UTC");
+        assert_eq!(
+            get(&copy, "source_amount_includes_fee"),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(text(&copy, "last_synced_at"), "2026");
+        assert_eq!(
+            moved_config(r#"{"blinding_key":"private"}"#)
+                .unwrap_err()
+                .code,
+            "move_config"
+        );
+    }
+
+    #[test]
+    fn a_filed_report_notice_without_a_watch_follows_its_book() {
+        let (_home, ctx, book, root) = fixture();
+        let db = book.connection();
+        db.execute_batch("INSERT INTO filed_report_snapshots
+            (id,workspace_id,profile_id,report_kind,report_state,period_start_year,period_end_year,content_sha256,created_at)
+            VALUES('report','w','a','income','filed',2025,2025,hex(zeroblob(32)),'now');
+            INSERT INTO chain_analysis_watch_inbox(id,watch_id,profile_id,sequence,code,observation_json,created_at)
+            VALUES('notice',NULL,'a',0,'changed','{}','now');
+            INSERT INTO filed_report_chain_impacts(id,snapshot_id,profile_id,transaction_id,inbox_id,created_at)
+            VALUES('impact','report','a','ta','notice','now');").unwrap();
+        let args = plan(db, &ctx, &root);
+        execute(db, &ctx, &root, &args, true).unwrap();
+        let count = |db: &Connection| {
+            db.query_row("SELECT count(*) FROM filed_report_chain_impacts i
+            JOIN chain_analysis_watch_inbox n ON i.inbox_id=n.id WHERE n.id='notice' AND n.watch_id IS NULL",
+            [], |r| r.get::<_,i64>(0)).unwrap()
+        };
+        assert_eq!(count(db), 0);
+        let data = get_project(&ctx, "destination").unwrap().path.join("data");
+        let moved = Book::open(
+            &data,
+            OpenOptions {
+                passphrase: Some(PASS),
+                expected_database_identity: None,
+                expected_project: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(count(moved.connection()), 1);
     }
 
     #[test]

@@ -228,7 +228,10 @@ returns to manual entry without moving the book. Other encrypted sets require
 their current passphrase. For a plaintext source, tick the confirmation box.
 Kassiber verifies the new encrypted database and its referenced files
 before committing removal. The original set stays open on another book.
-Open the new set with its own passphrase and configure its servers again.
+Open the new set with its own passphrase. Reconnect servers and select
+local import files again before the next sync. Manual rates stay in the
+original set. Filed report notices follow the book. Chain analysis watches
+and private Liquid blinding keys prevent a move.
 Previous backups still hold the original data. If interrupted, check both
 sets before retrying. [Storage and sharing limits](privacy-and-security.md#local-storage)
 apply even to a set with a single book.
