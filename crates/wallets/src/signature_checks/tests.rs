@@ -295,6 +295,7 @@ fn single_multisig_and_taproot_payments_name_exactly_the_keys_that_signed() {
         );
         assert_eq!(b.conn.total_changes(), before, "reading creates nothing");
         assert!(!present(&b.conn).unwrap());
+        assert_eq!(empty["first_save"], true);
         // Not observed yet: nothing to check, and no history is started.
         assert_eq!(b.verify().unwrap_err().code, "signature_invalid");
         assert!(!present(&b.conn).unwrap());
@@ -303,6 +304,7 @@ fn single_multisig_and_taproot_payments_name_exactly_the_keys_that_signed() {
         b.sync(&tx);
         let checked = b.verify().unwrap();
         assert_eq!(checked["count"], 1);
+        assert_eq!(checked["first_save"], false);
         assert_eq!(checked["verified"], tx.compute_wtxid().to_string());
         let check = &checked["checks"][0];
         assert_eq!(check["source"], "witness");

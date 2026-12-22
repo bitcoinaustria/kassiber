@@ -1526,6 +1526,7 @@
     "proposal": "Checked on an unsent proposal. The sent transaction can carry other signatures.",
     "versions": "Checked with different signers",
     "versionsBody": "This payment was checked in versions signed by different keys. They share a transaction ID, because it leaves out the signatures.",
+    "firstSave": "Saving the first check or signer name changes this project's file. Older Kassiber versions can't open it afterwards.",
     "syncFirst": "Sync this wallet, then check again. Saved checks stay as they are.",
     "mixedKeys": "Different keys signed different inputs, so no set of keys approved the whole payment.",
     "notVerified": "The stored transaction doesn't have valid signatures from this wallet's keys on every input.",

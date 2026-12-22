@@ -2267,8 +2267,10 @@ active book and contact nothing.
 
 Covered wallets are descriptor wallets with matching receive and change
 branches: native SegWit single-key and sorted multisig, and key-path Taproot.
-Others return `supported: false`. A changed rule or key set starts a new
-history. A saved check keeps the names of its time; a key named only later
+Others return `supported: false`. `first_save` is true until this project has
+a saved name or check; the desktop then says that
+[older builds cannot open it](database-compatibility.md#opt-in-schema-groups)
+afterwards. A changed rule or key set starts a new history. A saved check keeps the names of its time; a key named only later
 shows its current name with `named_later`. A check proves which keys signed the
 stored transaction, not who held them, when they signed or in what order, and
 anyone who can write to the book can alter it. The kinds change no balance,

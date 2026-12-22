@@ -1526,6 +1526,7 @@
     "proposal": "An einem nicht gesendeten Entwurf geprüft. Die gesendete Transaktion kann andere Signaturen enthalten.",
     "versions": "Mit verschiedenen Signern geprüft",
     "versionsBody": "Von dieser Zahlung wurden Versionen geprüft, die verschiedene Schlüssel signiert haben. Die Transaktions-ID ist gleich, weil sie die Signaturen nicht einschließt.",
+    "firstSave": "Die erste gespeicherte Prüfung oder der erste Signername ändert die Datei dieses Projekts. Ältere Kassiber-Versionen können sie danach nicht mehr öffnen.",
     "syncFirst": "Synchronisiere diese Wallet und prüfe dann nochmals. Gespeicherte Prüfungen bleiben unverändert.",
     "mixedKeys": "Verschiedene Schlüssel haben verschiedene Inputs signiert. Damit hat keine Gruppe von Schlüsseln die ganze Zahlung freigegeben.",
     "notVerified": "Die gespeicherte Transaktion trägt nicht auf jedem Input gültige Signaturen der Schlüssel dieser Wallet.",

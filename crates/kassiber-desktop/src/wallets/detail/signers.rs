@@ -304,6 +304,9 @@ pub(super) fn card(a: &App, tk: &Tk) -> Option<El> {
                 k["name"].as_str().unwrap_or_default(),
             )
         }));
+    if s.editing.is_some() && s.data["first_save"] == true {
+        body = body.child(ui::helper(tk, &t("transactions:signatures.firstSave")));
+    }
     if let Some(e) = &s.error {
         body = body.child(crate::ui::error_line(tk, e.clone()));
     }

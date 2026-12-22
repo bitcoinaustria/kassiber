@@ -261,9 +261,13 @@ impl Roster {
         Ok(json!({"source": source, "txid": txid, "wtxid": wtxid, "time": time, "keys": keys}))
     }
 
-    fn summary(&self) -> Value {
-        json!({"supported": true, "wallet": self.wallet, "policy": self.policy,
-            "required": self.required, "total": self.names.len()})
+    /// `first_save` warns before a write that keeps older builds from opening
+    /// the project.
+    fn summary(&self, conn: &Connection) -> Result<Value> {
+        Ok(
+            json!({"supported": true, "wallet": self.wallet, "policy": self.policy,
+            "required": self.required, "total": self.names.len(), "first_save": !present(conn)?}),
+        )
     }
 }
 
@@ -312,7 +316,7 @@ fn checks(
     txid: Txid,
     through: i64,
 ) -> Result<Value> {
-    let mut out = roster.summary();
+    let mut out = roster.summary(conn)?;
     out["row"] = json!(row);
     out["txid"] = json!(txid.to_string());
     out["checks"] = json!([]);
@@ -553,7 +557,7 @@ fn signers(conn: &Connection, args: &Value) -> Result<Value> {
 }
 
 fn page(conn: &Connection, roster: &Roster, through: i64) -> Result<Value> {
-    let mut out = roster.summary();
+    let mut out = roster.summary(conn)?;
     out["revision"] = json!(roster.revision);
     out["signers"] = json!(roster
         .names

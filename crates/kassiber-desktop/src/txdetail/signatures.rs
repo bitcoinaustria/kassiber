@@ -281,6 +281,9 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
             && item["wtxid"] == s.data["verified"];
         body = body.child(check(tk, item, stored).key(format!("txd-signature-{i}")));
     }
+    if s.data["first_save"] == true {
+        body = body.child(small(tk, t("transactions:signatures.firstSave")));
+    }
     if let Some(e) = &s.error {
         body = body.child(ui::error_line(tk, e.clone()));
     }
@@ -368,7 +371,7 @@ pub(super) fn scene(app: &mut App, versions: bool, empty: bool) {
         expanded: versions,
         data: json!({"supported": true, "row": o.id(), "wallet": "scene", "policy": "scene",
             "required": 2, "total": 3, "count": checks.len(), "versions": versions, "next": null,
-            "verified": "e0785c649a7fc83d".repeat(4), "checks": checks}),
+            "verified": "e0785c649a7fc83d".repeat(4), "checks": checks, "first_save": empty}),
         ..State::default()
     };
 }
