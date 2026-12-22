@@ -270,27 +270,11 @@ impl Span {
         if h.over.abs() < OVERSHOOT {
             return true;
         }
-        let mut start = slot;
-        if delta < 0. {
-            let mut slots: Vec<_> = index
-                .columns
-                .iter()
-                .map(|c| c.slot.at_scale(scale))
-                .collect();
-            slots.dedup();
-            let here = slots.partition_point(|s| *s < slot.at_scale(scale));
-            let shown = columns(
-                self.width,
-                self.rem,
-                min_column(self.rem, zoom),
-                slots.len(),
-            )
-            .0;
-            start = slots[here
-                .saturating_sub((share * shown as f32) as usize)
-                .min(slots.len() - shown)];
-        }
-        h.rescale(scale, Some(start), zoom);
+        // Those periods may still have to be read. Name the one under the
+        // pointer and how many belong on its left.
+        let room = columns(self.width, self.rem, min_column(self.rem, zoom), usize::MAX).0;
+        h.rescale(scale, Some(slot), zoom);
+        h.fraction = -(share * room as f32).floor();
         true
     }
 }

@@ -1822,8 +1822,19 @@ fn pinching_past_the_last_step_changes_the_period_under_the_pointer() {
     pinch(&mut rt, -0.6);
     pinch(&mut rt, -0.6);
     assert!(rt.state.txs.timeline.scale == Scale::Year);
+    // The year under the pointer stays there as its months open.
+    let under = |rt: &Runtime<App>| {
+        let h = &rt.state.txs.timeline;
+        let index = h.index(&rt.state.txs);
+        let [left, _, width, _] = rt.presented("history-dates").unwrap().0;
+        let share = (rt.find("history-plot").unwrap().0 - left) / width;
+        let n = h.position(index, h.visible.get()) + share * h.visible.get() as f32;
+        index.columns[n as usize].slot.at_scale(Scale::Year)
+    };
     pinch(&mut rt, 2.);
+    let year = under(&rt);
     pinch(&mut rt, 0.6);
     assert!(rt.state.txs.timeline.scale == Scale::Month);
+    assert!(under(&rt) == year);
     assert!(rt.state.sent.is_empty());
 }

@@ -110,7 +110,7 @@ impl Timeline {
         let mut x = self
             .start
             .map_or(last, |s| at(s) as f32 + self.fraction)
-            .min(last);
+            .clamp(0., last);
         if let Some((date, _)) = &self.selected {
             let n = at(*date);
             if index.columns.get(n).is_some_and(|c| c.slot == *date) {
