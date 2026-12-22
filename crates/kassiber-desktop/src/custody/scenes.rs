@@ -36,6 +36,10 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("matches-transfer", |a| {
         super::economics::sample_move(a, false)
     }),
+    ("matches-ark", |a| super::economics::sample_ark(a, Some(0))),
+    ("matches-ark-list", |a| {
+        super::economics::sample_ark(a, None)
+    }),
     ("matches-payout", |a| super::economics::sample_move(a, true)),
     ("matches-swap", |a| super::economics::sample(a, Some(3))),
     ("matches-route", |a| {

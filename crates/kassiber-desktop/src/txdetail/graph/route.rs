@@ -100,9 +100,17 @@ fn rail(leg: &Leg) -> Rail {
     rail_for_leg(leg.asset.as_deref(), leg.wallet.kind.as_deref())
 }
 
-fn rail_logo_of(c: &Ctx, rail: Rail) -> crate::logos::RailLogo {
-    let _ = c;
-    match rail {
+/// The network a leg's wallet is on, which for an Ark wallet differs from its asset's chain.
+fn logo_of(c: &Ctx, leg: &Leg) -> crate::logos::RailLogo {
+    if let Some(plugin) = leg
+        .wallet
+        .id
+        .as_deref()
+        .and_then(|id| crate::wallets::common::wallet_plugin(c.app, id))
+    {
+        return plugin;
+    }
+    match rail(leg) {
         Rail::Onchain => crate::logos::RailLogo::Onchain,
         Rail::Lightning => crate::logos::RailLogo::Lightning,
         Rail::Liquid => crate::logos::RailLogo::Liquid,
@@ -215,12 +223,7 @@ fn lead(c: &Ctx, leg: &Leg) -> El {
     if model::is_exchange(leg.wallet.kind.as_deref()) {
         return slot.child(ic(&I::BUILDING_2, tk.r(1.0), tk.muted_fg).a11y_hidden());
     }
-    slot.child(rail_logo(
-        c.app,
-        tk,
-        rail_logo_of(c, rail(leg)),
-        &network(leg),
-    ))
+    slot.child(rail_logo(c.app, tk, logo_of(c, leg), &network(leg)))
 }
 
 fn fee_percent(fee: f64, base: Option<f64>) -> Option<String> {
@@ -556,11 +559,7 @@ fn title_line(
 /// pixels lights up towards the selected wallet, independent of payment direction.
 fn swap_bridge(c: &Ctx, route: &SwapRoute, stacked: bool, pulse: Option<(LegKey, u8)>) -> El {
     let tk = c.tk;
-    let color = |leg: &Leg| match rail(leg) {
-        Rail::Onchain => tk.chart_btc,
-        Rail::Liquid => rune::color::hex(if tk.dark { "#32ded6" } else { "#008783" }).unwrap(),
-        Rail::Lightning => bridge::lightning(tk),
-    };
+    let color = |leg: &Leg| crate::ui::pixels::rail(tk, logo_of(c, leg));
     let colors = [color(&route.out_leg), color(&route.in_leg)];
     let reverse = matches!(pulse, Some((LegKey::Out, _)));
     bridge::pixels(
@@ -723,6 +722,10 @@ pub fn card(
         .min_w(0.)
         .gap(tk.r(0.5));
     let mut middle = row().center().gap(tk.r(0.25));
+    // One transaction from one network to another, as when an Ark wallet pays on the chain, gets
+    // the coloured link too. Bark's own row names that transaction under another ID.
+    let crosses = (shape == Case::SameTransaction || r.kind.as_deref() == Some("bark_txid_exact"))
+        && logo_of(c, &r.out_leg) != logo_of(c, &r.in_leg);
     if shape == Case::Swap {
         let bridge = swap_bridge(
             c,
@@ -739,6 +742,9 @@ pub fn card(
                 .help(format!("{title}\n{}", notes.join("\n")))
                 .child(bridge.a11y_hidden()),
         );
+    } else if crosses {
+        route = route.child(title_line(c, glyph, title, &notes, warn));
+        middle = middle.child(swap_bridge(c, r, stacked, None).a11y_hidden());
     } else {
         if shape == Case::Linked {
             middle = middle.child(gap_marker(c));
