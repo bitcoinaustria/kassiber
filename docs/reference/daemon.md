@@ -276,9 +276,8 @@ without probing. Before first start, `ui.node.location` (operator) accepts
 only `folder`, an existing absolute local directory from the native picker or
 null for the default. It previews the location in memory. A directory that
 already holds a mainnet node's `blocks` and `chainstate` is used itself and
-reported as `existing: true` with its `pruned` mode; any other becomes the
-parent of the fixed child folder. Settings Kassiber cannot keep fail with
-`node_existing_settings`. Only Start may create the child or the marker file
+reported as `existing: true` with its `pruned` mode, read from its blocks each
+time; any other becomes the parent of the fixed child folder. Only Start may create the child or the marker file
 and save the binding (`configured: true`); it refuses an existing folder's
 other mode.
 `ui.node.start` (operator) requires `confirm: true`,

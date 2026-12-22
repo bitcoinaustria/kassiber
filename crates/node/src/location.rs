@@ -14,12 +14,12 @@ pub(super) enum Location {
     Picked {
         data: PathBuf,
         identity: String,
-        /// The prune target of a folder that already holds a node.
-        existing: Option<u64>,
+        /// Set when the folder already holds a node: whether old blocks are gone.
+        existing: Option<bool>,
     },
     Bound {
         volume: Volume,
-        existing: Option<u64>,
+        existing: Option<bool>,
     },
 }
 
@@ -32,9 +32,10 @@ impl Location {
         {
             return Err("storage");
         }
-        let existing = existing::holds_node(folder)
-            .then(|| existing::prune_target(folder))
-            .transpose()?;
+        let existing = existing::holds_node(folder).then(|| existing::pruned(folder));
+        if existing.is_some() && !existing::has_blocks(folder) {
+            return Err("storage");
+        }
         let data = match existing {
             Some(_) => folder.to_owned(),
             None => folder.join(DIR),
@@ -53,8 +54,8 @@ impl Location {
         }
         let mut digest = Sha256::new();
         digest.update(data.as_os_str().as_encoded_bytes());
-        if let Some(target) = existing {
-            digest.update(target.to_le_bytes());
+        if let Some(pruned) = existing {
+            digest.update([u8::from(pruned)]);
         }
         #[cfg(unix)]
         {
@@ -95,8 +96,8 @@ impl Location {
         }
     }
 
-    /// The prune target a folder from another Core keeps.
-    pub fn existing(&self) -> Option<u64> {
+    /// For a folder from another Core: whether old blocks are gone.
+    pub fn existing(&self) -> Option<bool> {
         match self {
             Self::Local => None,
             Self::Picked { existing, .. } | Self::Bound { existing, .. } => *existing,
@@ -134,7 +135,7 @@ impl Location {
 
     // Called with the machine supervisor lock held, after the binary check.
     pub fn bind(&self, root: &Path, pruned: bool) -> Result<Self> {
-        if self.existing().is_some_and(|target| (target > 0) != pruned) {
+        if self.existing().is_some_and(|now| now != pruned) {
             return Err("storage");
         }
         let saved = storage(root)?;
@@ -180,7 +181,7 @@ impl Location {
                     &Storage {
                         pruned,
                         volume: Some(volume.clone()),
-                        existing: *existing,
+                        existing: existing.is_some(),
                     },
                 )
                 .map_err(|_| "storage")?;
@@ -225,14 +226,21 @@ impl From<Storage> for Location {
             None => Self::Local,
             Some(volume) => Self::Bound {
                 volume,
-                existing: storage.existing,
+                existing: storage.existing.then_some(storage.pruned),
             },
         }
     }
 }
 
 pub(super) fn storage(root: &Path) -> Result<Option<Storage>> {
-    Storage::read(root).map_err(|_| "storage")
+    let mut storage = Storage::read(root).map_err(|_| "storage")?;
+    if let Some(storage) = storage.as_mut().filter(|s| s.existing) {
+        // The owner's Core may have changed it since the last start.
+        if let Some(volume) = storage.volume.as_ref().filter(|v| v.connected()) {
+            storage.pruned = existing::pruned(&volume.data);
+        }
+    }
+    Ok(storage)
 }
 
 #[cfg(test)]
