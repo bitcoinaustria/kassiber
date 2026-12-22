@@ -142,6 +142,7 @@ fn the_platform_default_a_moved_datadir_and_a_picked_folder_are_all_found() {
     let home = kassiber_paths::canonicalize(temp.path()).unwrap();
     let mut context = kassiber_paths::Context::from_env().unwrap();
     context.home = home.clone();
+    context.environ.clear();
     let cookies = |picked: Option<&str>| -> Vec<String> {
         candidates(&home, picked)
             .unwrap()
@@ -152,12 +153,6 @@ fn the_platform_default_a_moved_datadir_and_a_picked_folder_are_all_found() {
     let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
     // Core's own default folder on this platform.
     let default = context.bitcoin_core_dirs().remove(0);
-    #[cfg(windows)]
-    let default = {
-        // The process's APPDATA is not under this test's home.
-        let _ = default;
-        home.join(".bitcoin")
-    };
     std::fs::create_dir_all(&default).unwrap();
     std::fs::write(default.join(".cookie"), "__cookie__:a").unwrap();
     assert_eq!(cookies(None), [text(default.join(".cookie"))]);
