@@ -193,7 +193,12 @@ fn rpc_url(network: &str, settings: &BTreeMap<String, String>) -> String {
 /// The folders under `home`, or the one the user picked.
 fn search_dirs(home: &Path, picked: Option<&str>) -> Result<Vec<PathBuf>> {
     let mut context = kassiber_paths::Context::from_env().map_err(storage_error)?;
-    context.home = home.to_owned();
+    if context.home != home {
+        // Another home's folders, not this user's, which Windows names apart
+        // from the home folder.
+        context.home = home.to_owned();
+        context.environ.clear();
+    }
     context
         .bitcoin_core_search(picked.map(Path::new))
         .ok_or_else(|| {
