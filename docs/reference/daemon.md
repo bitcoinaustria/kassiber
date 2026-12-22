@@ -2289,6 +2289,73 @@ returning the parser input. Liquid, Silent Payments and spending keys are
 excluded. There is no backend request, file argument, AI tool or MCP tool.
 The desktop excludes this reply from its shared cache.
 
+## Signature checks
+
+Four desktop-only, admin-class kinds report which keys signed a Bitcoin payment
+and hold the user's names for them. All require `expected_scope`, read only the
+active book and contact nothing.
+
+- `ui.transactions.signatures` takes an outgoing Bitcoin `row` and returns its
+  wallet's rule (`required` of `total`, and `policy`, a hash of the network,
+  threshold and keys), the saved `checks` newest first, their `count` and
+  `next` for the following page (`through`). Each check has `source`
+  (`witness`, or `psbt` for one recorded on a proposal by another build),
+  `wtxid`, the time of the first check and the `keys` that signed. `versions`
+  says that the payment was checked with different signer sets; a transaction
+  ID leaves out the signatures, so both can be valid. Once there is a check,
+  `stored` is the `wtxid` of the version in the book. `unchecked` is true until
+  that version has a check: a verified signature stays valid, so the desktop
+  offers no second one.
+- `ui.transactions.signatures.verify` takes `row` and the `policy` just shown.
+  It needs a current sync (`signature_sync_required`). It takes every previous
+  output and key origin from the wallet, verifies each signature over the
+  whole transaction (`SIGHASH_ALL`, or a Taproot key-path signature with the
+  default hash and no annex) and runs each script on its witness. A foreign
+  input, a missing or invalid signature (`signature_invalid`) or different keys
+  on different inputs (`signature_mixed_keys`) saves nothing.
+  Checking the same version again adds no entry.
+- `ui.wallets.signers` takes a `wallet` and returns its rule, `signers`
+  (master `fingerprint` and `name`), a `revision` and the checked `payments`
+  by latest check.
+- `ui.wallets.signers.rename` takes `wallet`, `policy`, `revision` and all
+  `names` by fingerprint. Names are distinct, at most 40 characters, or empty.
+
+Covered wallets are descriptor wallets with matching receive and change
+branches: native SegWit single-key and sorted multisig, and key-path Taproot.
+Others return `supported: false`. `first_save` is true until this project has
+a saved name or check; the desktop then says that
+[older builds cannot open it](database-compatibility.md#opt-in-schema-groups)
+afterwards. A changed rule or key set starts a new history. A saved check keeps
+the names of its time; a key named only later shows its current name with
+`named_later`. A check proves which keys signed the
+stored transaction, not who held them, when they signed or in what order, and
+anyone who can write to the book can alter it. The kinds change no balance,
+journal, tax or ownership data and have no AI or MCP tool.
+
+## Raw transaction bytes
+
+`ui.transactions.raw` is an explicit desktop-only, admin-class read. It
+requires `expected_scope` and takes a transaction `row` of the active book. The
+row must be a Bitcoin observation with a transaction ID. The bytes come from
+the row's own stored observation or the wallet's stored BDK history, which
+needs no current sync. They must hash to the row's transaction ID. Stored
+copies, or a stored `wtxid`, that disagree on the witness are refused with
+`transaction_bytes_inconsistent`.
+
+`lookup: "wallet_electrum"` additionally allows one request to the wallet's own
+Electrum server when no bytes are stored
+([conditions](privacy-and-security.md#external-requests-complete-list)). A
+failed request returns `supported: false` with `reason: "electrum_failed"`.
+Other rows without bytes return just `supported: false`. The read never writes.
+
+A result holds `row`, `txid`, `wtxid`, `hex`, `source` (`local` or
+`wallet_electrum`) and `fields`. Fields cover every byte once, in wire order:
+`at` and `len` count bytes, `kind` names the field and `value` holds its
+decoded number, address or signature hash type. `part` (`input`, `output` or
+`witness`), `index` and a witness `item` locate it. A witness stack past the
+item limit stays one `witness_data` field. The desktop only displays these; it
+does not parse transactions. The reply is excluded from its shared cache.
+
 ## Reveal kinds (local-auth round-trip)
 
 `wallets.reveal_descriptor` and `backends.reveal_token` return raw secret

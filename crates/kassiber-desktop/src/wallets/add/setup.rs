@@ -240,7 +240,7 @@ fn label_field(app: &App, tk: &Tk) -> El {
 
 /// A native `<select>`: the trigger here, its option list mounted into `layer` while open.
 #[allow(clippy::too_many_arguments)]
-fn native_select(
+pub(super) fn native_select(
     app: &App,
     tk: &Tk,
     layer: &mut Vec<El>,
@@ -1240,7 +1240,15 @@ fn review_card(a: &App, tk: &Tk, account: &public::Account) -> El {
     body
 }
 
-fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
+/// The single-key address types, for a select.
+pub(super) fn script_options() -> Vec<(String, String, bool)> {
+    wallet_material::BARE_XPUB_SCRIPT_TYPES
+        .iter()
+        .map(|v| ((*v).to_owned(), script_label(v), true))
+        .collect()
+}
+
+fn descriptor_fields(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let f = &st(app).form;
     let importing = selected(app).id == "descriptor";
     let mut out = Vec::new();
@@ -1327,6 +1335,13 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
             }
             return out;
         }
+    }
+    if importing && let Some(card) = super::usb::panel(app, cx, tk, layer) {
+        out.push(card);
+        if super::usb::busy(app) {
+            return out;
+        }
+        out.push(xs(tk, t("connections:usb.orExport"), tk.muted_fg));
     }
     let wm_name = t("connections:add.descriptor.walletExport");
     let title = tr(
@@ -3750,7 +3765,7 @@ fn fields(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> 
     let src = selected(app);
     let m = meta(src.id);
     match m.kind() {
-        SetupKind::Descriptor => descriptor_fields(app, tk, layer),
+        SetupKind::Descriptor => descriptor_fields(app, cx, tk, layer),
         SetupKind::AddressList => address_list_fields(app, tk, layer),
         SetupKind::SilentPayment => silent_payment_fields(app, tk, layer),
         SetupKind::Samourai => samourai_fields(app, tk, layer),

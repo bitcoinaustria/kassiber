@@ -113,11 +113,24 @@ pub(super) fn open_device(a: &mut App, id: &'static str) {
     s.step = super::Step::Setup;
 }
 
+/// A catalog device's logo at the size of its tile.
+pub(super) fn device_art(app: &App, cx: &Cx<App>, tk: &Tk, id: &str) -> El {
+    devices().find(|src| src.id == id).map_or_else(el, |src| {
+        art(app, cx, tk, src, tk.r(1.7), tk.r(2.), tk.r(1.4))
+    })
+}
+
 fn hardware(app: &App, cx: &Cx<App>, tk: &Tk, query: &str) -> El {
     let all = super::st(app).hardware;
     let mut grid = col().w_full().gap(tk.r(0.65));
     let models: Vec<_> = devices()
-        .filter(|d| all || matches_device(d, query))
+        .filter(|d| {
+            if all {
+                !super::usb::listed(app, d.id)
+            } else {
+                matches_device(d, query)
+            }
+        })
         .collect();
     let columns = if all && (app.shell.window_w <= 0. || app.shell.window_w >= tk.r(45.)) {
         3
@@ -131,7 +144,11 @@ fn hardware(app: &App, cx: &Cx<App>, tk: &Tk, query: &str) -> El {
         for &src in group {
             let id = src.id;
             let name = src.title();
-            let label = t("connections:walletImport.title");
+            let label = t(if super::usb::Device::of(id).is_some() {
+                "connections:usb.tile"
+            } else {
+                "connections:usb.tileExport"
+            });
             let tile = row()
                 .key(format!("add-hardware-{id}"))
                 .role("button")
@@ -502,6 +519,9 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 col()
                     .w_full()
                     .padding(tk.r(1.25))
+                    .gap(tk.r(0.85))
+                    .child(row().w_full().child(super::usb::search_button(app, tk)))
+                    .children(super::usb::found(app, cx, tk))
                     .child(hardware(app, cx, tk, "")),
             );
     }
