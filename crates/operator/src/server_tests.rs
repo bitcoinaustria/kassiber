@@ -1291,7 +1291,7 @@ fn terminal_status_readers_cannot_discard_another_callers_result() {
         .unwrap();
     let id = text(&accepted, "operation_id");
     let result = crate::service::tests::wait(&service, &id);
-    service.lock(&path, None, false).unwrap();
+    crate::service::tests::lock_and_join_worker(&service, &path);
     for action in ["operation_status", "operation_cancel", "operation_status"] {
         let mut channel = channel();
         channel.0.json.push_back(request(vec![
@@ -1304,7 +1304,7 @@ fn terminal_status_readers_cannot_discard_another_callers_result() {
         assert_eq!(data(&channel.0.sent[0]), result);
         assert!(!server.retire_if_idle(0));
     }
-    crate::service::tests::once_idle(|| service.prepare_idle_restart());
+    service.prepare_idle_restart().unwrap();
 }
 
 #[test]

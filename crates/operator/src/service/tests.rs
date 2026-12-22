@@ -535,13 +535,15 @@ pub(crate) fn code(result: Result<impl std::fmt::Debug>) -> String {
     }
 }
 
-/// The worker reports a final state just before it finishes cleaning up, so the
-/// first attempt right after that state can still find the broker busy.
-pub(crate) fn once_idle(mut prepare: impl FnMut() -> Result<Value>) {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while let Err(error) = prepare() {
-        assert!(Instant::now() < deadline, "{error:?}");
-        std::thread::sleep(Duration::from_millis(5));
+/// Locks the project and waits for its worker thread to end. An operation
+/// reports its final state before the worker has finished cleaning up.
+pub(crate) fn lock_and_join_worker(service: &OperatorService, data_root: &str) {
+    let workers: Vec<_> = service.state().workers.values().cloned().collect();
+    assert_eq!(workers.len(), 1);
+    service.lock(data_root, None, false).unwrap();
+    for worker in workers {
+        let thread = locked(&worker.thread).take().expect("worker thread");
+        thread.join().unwrap();
     }
 }
 
@@ -1801,11 +1803,7 @@ fn test_admin_authentication_is_rechecked_after_owner_inheritance() {
         "cancelled"
     );
     assert!(locked(&calls).is_empty());
-    // The worker closes its copy just after it reports the operation as cancelled.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while owner.child_closes.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    lock_and_join_worker(&service, &data_root);
     assert_eq!(owner.child_closes.load(Ordering::SeqCst), 1);
 }
 
@@ -3449,7 +3447,7 @@ fn revoked_agent_can_collect_only_the_final_state_before_retirement() {
     let operation =
         id(&agent_submit(&service, &path, Some(AGENT_PID), Some(&session.token)).unwrap());
     wait_terminal(&service, &operation);
-    service.lock(&path, None, false).unwrap();
+    lock_and_join_worker(&service, &path);
     assert_eq!(
         code(service.prepare_desktop_retirement()),
         "operator_broker_busy"
@@ -3469,7 +3467,7 @@ fn revoked_agent_can_collect_only_the_final_state_before_retirement() {
         .get_mut(&operation)
         .unwrap()
         .agent_status_deadline = Some(Instant::now());
-    once_idle(|| service.prepare_desktop_retirement());
+    service.prepare_desktop_retirement().unwrap();
 }
 
 #[test]
