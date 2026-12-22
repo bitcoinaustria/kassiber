@@ -1612,6 +1612,50 @@ fn public_output_requires_the_active_book_and_returns_only_a_checked_policy() {
 }
 
 #[test]
+fn signature_kinds_need_the_active_book_and_reading_them_starts_no_history() {
+    let desk = Desk::new("desktop_sources_unrecorded");
+    let row: String = desk
+        .connection()
+        .query_row("SELECT id FROM transactions LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    let ask = |kind: &str, args: serde_json::Value| desk.ask(kind, &args.to_string());
+    let scope = serde_json::json!({"workspace_id":"w","profile_id":"p"});
+    let before = desk.tables();
+    for (kind, args) in [
+        ("ui.transactions.signatures", serde_json::json!({"row":row})),
+        (
+            "ui.wallets.signers",
+            serde_json::json!({"wallet":"exchange"}),
+        ),
+    ] {
+        assert_eq!(kind_of(&ask(kind, args.clone())), "error", "no scope");
+        let mut other = args.clone();
+        other["expected_scope"] = serde_json::json!({"workspace_id":"w","profile_id":"other"});
+        assert_eq!(kind_of(&ask(kind, other)), "error", "another book");
+        let mut args = args;
+        args["expected_scope"] = scope.clone();
+        let reply = ask(kind, args);
+        assert!(
+            matches!(get(data(&reply), "supported"), Some(Value::Bool(false))),
+            "{kind}: {reply:?}"
+        );
+    }
+    for (kind, args) in [
+        (
+            "ui.transactions.signatures.verify",
+            serde_json::json!({"row":row,"policy":"x","expected_scope":scope}),
+        ),
+        (
+            "ui.wallets.signers.rename",
+            serde_json::json!({"wallet":"exchange","policy":"x","revision":0,"names":{},"expected_scope":scope}),
+        ),
+    ] {
+        assert_eq!(kind_of(&ask(kind, args)), "error", "{kind}");
+    }
+    assert_eq!(desk.tables(), before);
+}
+
+#[test]
 fn liquid_descriptor_json_preview_and_save_follow_the_selected_chain() {
     use serde_json::json;
     let desk = Desk::new("desktop_sources_unrecorded");

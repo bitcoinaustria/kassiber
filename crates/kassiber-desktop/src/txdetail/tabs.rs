@@ -258,6 +258,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         .gap(tk.r(0.75))
         .child(body)
         .children(super::rail::commercial(app, tk, o))
+        .children(super::signatures::view(app, tk, o))
         .children(super::raw::view(app, tk, o))
 }
 
