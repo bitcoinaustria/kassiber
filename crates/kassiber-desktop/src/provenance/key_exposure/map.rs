@@ -1,6 +1,6 @@
 //! The coin map, inside the summary card: the funded coins split by how their keys got out (one
-//! bar and its legend, whose entries filter the list), the Taproot switch, then one square per
-//! funded address grouped by wallet. A square's press opens its row in the list. Colours follow
+//! bar and its legend, whose entries filter the list), the Taproot counting rule, then one square per
+//! funded address grouped by wallet. A square opens evidence in place. Colours follow
 //! the address's [`Risk`]; the bar's totals are the report's own summary fields. Nothing is red:
 //! this is optional Q-day preparation, not an alarm.
 
@@ -10,14 +10,17 @@ use rune::{Color, El, col, el, row, text};
 use serde_json::Value;
 
 use super::{
-    Risk, btc, is_open, middle, risk, row_id, select, toggle, toggle_filter, toggle_taproot,
+    Filter, Risk, btc, is_open, middle, open_list, risk, row_id, select, set_taproot_hidden, toggle,
 };
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::sensitive;
 use crate::ui::table::{self as tb, Tone};
+use crate::ui::{
+    button::{Size, Variant, button_trailing},
+    sensitive,
+};
 
 fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
@@ -61,13 +64,13 @@ pub fn swatch(tk: &Tk, r: Risk, size: f32) -> El {
 /// The funded coins as one bar, a segment per funded kind (at least a sliver when non-zero).
 fn bar(tk: &Tk, parts: &[(Risk, i128, u64)]) -> El {
     let total: i128 = parts.iter().map(|p| p.1).sum();
-    let h = tk.r(0.75);
+    let h = tk.r(1.125);
     row()
         .key("ke-map-bar")
         .w_full()
         .h(h)
         .gap(2.0)
-        .clip_rounded(h / 2.0)
+        .clip_rounded(tk.r(0.375))
         .a11y_hidden()
         .children(parts.iter().filter(|p| p.1 > 0).map(|&(r, m, _)| {
             el().w(0.0)
@@ -79,148 +82,154 @@ fn bar(tk: &Tk, parts: &[(Risk, i128, u64)]) -> El {
 }
 
 /// The bar's legend: per funded kind its total, address count and what to do about it. Each
-/// entry with addresses narrows the list to its kind (a second press clears the filter).
-fn legend(app: &App, tk: &Tk, parts: &[(Risk, Option<i128>, u64)], hide: bool) -> El {
-    let filter = app.provenance.key_exposure.filter;
-    row()
-        .key("ke-map-legend")
-        .w_full()
-        .flex_wrap()
-        .gap(tk.r(0.25))
-        .role("group")
-        .label(t("keyExposure:map.barLabel"))
-        .children(parts.iter().map(|&(r, m, count)| {
-            // A kind holding an output of unknown amount has no total (`null`), never ₿0.
-            let amount = m.map(crate::custody::model::msat_btc);
-            let label = risk_label(r);
-            let muted = count == 0;
-            let on = filter == Some(r);
-            let mut entry = col()
-                .key(format!("ke-legend-{}", r.code()))
-                .w(0.0)
-                .grow(1.0)
-                .min_w(tk.r(10.0))
-                .px(tk.r(0.625))
-                .py(tk.r(0.5))
-                .gap(tk.r(0.25))
-                .radius(tk.r(0.5))
-                .border(1.0, if on { tk.ring } else { Color::TRANSPARENT })
-                .border_layout()
-                .opacity(if muted { 0.55 } else { 1.0 });
-            if on {
-                entry = entry.fill(tk.muted.alpha(0.6));
-            }
-            if !muted {
-                let aria = if on {
-                    tr("keyExposure:filter.clear", &[("kind", &label)])
-                } else {
-                    tr("keyExposure:filter.show", &[("kind", &label)])
-                };
-                entry = entry
-                    .role("button")
-                    .label(aria.clone())
-                    .help(aria)
-                    .checked(on)
-                    .cursor(rune::Cursor::Pointer)
-                    .focusable(true)
-                    .hover(tk.muted.alpha(0.35))
-                    .focus_highlight(tk.muted.alpha(0.35))
-                    .on_press(move |a: &mut App| toggle_filter(a, r));
-            }
-            entry
-                .child(
-                    row()
-                        .gap(tk.r(0.5))
-                        .center_y()
-                        .child(swatch(tk, r, tk.r(0.625)))
-                        .child(
-                            text(label)
-                                .font(tk.txs(500.0))
-                                .color(tk.muted_fg)
-                                .single_line()
-                                .truncate()
-                                .min_w(0.0),
-                        ),
-                )
-                .child(match amount {
-                    Some(amount) => sensitive(
-                        amount,
-                        crate::overview::grid::frame::figure(tk, 1.375),
-                        if muted { tk.muted_fg } else { tk.fg },
-                        hide,
-                    )
-                    .single_line(),
-                    None => {
-                        let unknown = t("keyExposure:amountUnknown");
-                        text(unknown.clone())
-                            .font(crate::overview::grid::frame::figure(tk, 1.375))
+/// entry with addresses opens the list for that kind.
+fn legend(app: &App, tk: &Tk, parts: &[(Risk, Option<i128>, u64)], width: f32) -> El {
+    let hide = app.prefs.hide_sensitive();
+    // Wrap into even rows. Never shorten an amount to make the legend fit.
+    let figure = crate::overview::grid::frame::figure(tk, 1.25);
+    let mut min = parts
+        .iter()
+        .map(|p| rune::text::measure(&risk_label(p.0), &[], tk.txs(500.), None).0 + tk.r(2.25))
+        .fold(tk.r(10.25), f32::max);
+    if !hide {
+        for amount in parts.iter().filter_map(|p| p.1) {
+            let value = crate::custody::model::msat_btc(amount);
+            min = min.max(rune::text::measure(&value, &[], figure, None).0 + tk.r(1.25));
+        }
+    }
+    let gap = tk.r(0.25);
+    let per = crate::overview::grid::stat::per_row(parts.len(), width, min, gap);
+    let entry = |&(r, m, count): &(Risk, Option<i128>, u64)| {
+        // A kind holding an output of unknown amount has no total (`null`), never ₿0.
+        let amount = m.map(crate::custody::model::msat_btc);
+        let label = risk_label(r);
+        let muted = count == 0;
+        let mut entry = col()
+            .key(format!("ke-legend-{}", r.code()))
+            .w(0.)
+            .grow(1.)
+            .min_w(0.)
+            .px(tk.r(0.375))
+            .py(tk.r(0.25))
+            .gap(tk.r(0.25))
+            .radius(tk.r(0.5))
+            .opacity(if muted { 0.55 } else { 1.0 });
+        if !muted {
+            let aria = tr("keyExposure:filter.show", &[("kind", &label)]);
+            let hint = t(&format!("keyExposure:map.hint.{}", r.code()));
+            entry = entry
+                .role("button")
+                .label(aria)
+                .description(hint.clone())
+                .help(hint)
+                .cursor(rune::Cursor::Pointer)
+                .focusable(true)
+                .hover(tk.muted.alpha(0.35))
+                .focus_highlight(tk.muted.alpha(0.35))
+                .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+                    open_list(a, tx, Some(Filter::Kind(r)))
+                });
+        }
+        entry
+            .child(
+                row()
+                    .gap(tk.r(0.5))
+                    .center_y()
+                    .child(swatch(tk, r, tk.r(0.625)))
+                    .child(
+                        text(label)
+                            .font(tk.txs(500.0))
                             .color(tk.muted_fg)
-                            .single_line()
-                            .truncate()
-                            .min_w(0.0)
-                            .help_when_truncated(unknown)
-                    }
-                })
-                .child(
-                    text(tr(
-                        "keyExposure:map.entryNote",
-                        &[
-                            (
-                                "addresses",
-                                &tc("keyExposure:map.addresses", count as usize, &[]),
-                            ),
-                            ("hint", &t(&format!("keyExposure:map.hint.{}", r.code()))),
-                        ],
-                    ))
+                            .wrap()
+                            .min_w(0.0),
+                    ),
+            )
+            .child(match amount {
+                Some(amount) => sensitive(
+                    amount,
+                    figure,
+                    if muted { tk.muted_fg } else { tk.fg },
+                    hide,
+                )
+                .single_line(),
+                None => {
+                    let unknown = t("keyExposure:amountUnknown");
+                    text(unknown.clone())
+                        .font(figure)
+                        .color(tk.muted_fg)
+                        .single_line()
+                        .truncate()
+                        .min_w(0.0)
+                        .help_when_truncated(unknown)
+                }
+            })
+            .child(
+                text(tc("keyExposure:map.addresses", count as usize, &[]))
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg)
                     .wrap()
                     .min_w(0.0),
-                )
+            )
+    };
+    col()
+        .key("ke-map-legend")
+        .w_full()
+        .gap(gap)
+        .role("group")
+        .label(t("keyExposure:map.barLabel"))
+        .children(parts.chunks(per).map(|items| {
+            row()
+                .w_full()
+                .gap(gap)
+                .items_stretch()
+                .children(items.iter().map(entry))
         }))
 }
 
-/// "Count Taproot keys as exposed" (on by default, as in Keyhole); pressing it reads again.
-fn taproot_switch(app: &App, tk: &Tk) -> El {
-    let s = &app.provenance.key_exposure;
-    let on = !s.taproot_hidden;
+/// Both counting rules are visible so the alternative to the default is unambiguous.
+fn taproot_choice(app: &App, tk: &Tk) -> El {
+    let state = &app.provenance.key_exposure;
     let label = t("keyExposure:map.taproot.label");
-    let busy = s.loading;
-    let sw = crate::ui::switch(tk, "ke-taproot-switch", on, &label)
-        .description(t("keyExposure:map.taproot.hint"))
-        .disabled(busy)
-        .opacity(if busy { 0.5 } else { 1.0 });
-    let sw = if busy {
-        sw
-    } else {
-        sw.on_press(toggle_taproot)
+    let hint = t("keyExposure:map.taproot.hint");
+    let choice = |key: &str, name: &str, hidden: bool| {
+        let selected = state.taproot_hidden == hidden;
+        let item = crate::ui::segment(tk, key, t(name), selected)
+            .description(hint.clone())
+            .help(hint.clone())
+            .disabled(state.loading);
+        let item = if selected && tk.dark {
+            item.fill(tk.fg.alpha(0.14))
+        } else {
+            item
+        };
+        if state.loading {
+            item.opacity(0.6)
+        } else {
+            item.on_press(move |a: &mut App| set_taproot_hidden(a, hidden))
+        }
     };
+    let choices = crate::ui::segmented(
+        tk,
+        vec![
+            choice(
+                "ke-taproot-receive",
+                "keyExposure:map.taproot.receive",
+                false,
+            ),
+            choice("ke-taproot-spend", "keyExposure:map.taproot.spend", true),
+        ],
+    )
+    .label(label.clone());
     row()
         .key("ke-taproot")
-        .w_full()
-        .pt(tk.r(1.0))
-        .gap(tk.r(0.75))
-        .items_start()
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-        .border_layout()
-        .child(sw.mt(tk.r(0.125)))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(tk.r(0.125))
-                .child(text(label).font(tk.tsm(500.0)).color(tk.fg).wrap())
-                .child(
-                    text(t("keyExposure:map.taproot.hint"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap()
-                        .max_w(tk.r(52.0)),
-                ),
-        )
+        .gap(tk.r(0.5))
+        .center_y()
+        .flex_wrap()
+        .child(text(label).font(tk.txs(500.)).color(tk.muted_fg).help(hint))
+        .child(choices)
 }
 
-/// One address as a square: its colour by risk, outlined when picked; the press opens its row.
+/// One address as a square: its colour by risk, outlined when picked; the press opens its evidence.
 /// `key` is positional: an address or script never becomes an element id.
 fn cell(app: &App, tk: &Tk, a: &Value, hide: bool, el_key: String) -> El {
     let r = risk(a);
@@ -249,16 +258,20 @@ fn cell(app: &App, tk: &Tk, a: &Value, hide: bool, el_key: String) -> El {
         ),
     };
     let size = tk.r(0.875);
-    let key = id.clone();
+    let key = id;
     let mut c = el()
         .key(el_key)
         .size(size, size)
         .radius(tk.r(0.1875))
-        .role("button")
         .label(label.clone())
-        .help(label)
-        .focusable(true)
-        .on_press(move |a: &mut App| select(a, &key));
+        .help(label);
+    if !hide {
+        c = c
+            .role("button")
+            .cursor(rune::Cursor::Pointer)
+            .focusable(true)
+            .on_press(move |a: &mut App| select(a, &key));
+    }
     c = match r {
         Risk::EmptyClean => c
             .border(1.0, ink(tk, r))
@@ -272,14 +285,17 @@ fn cell(app: &App, tk: &Tk, a: &Value, hide: bool, el_key: String) -> El {
     c.focus_highlight(tk.fg.alpha(0.35))
 }
 
-/// The squares a wallet shows before "+N more": about three lines at a common width, so a wallet
-/// with thousands of funded addresses stays a short row (the list has them all).
-const CELLS: usize = 120;
+/// Leave room for the wallet, count and expansion button. Two lines
+/// per wallet keep a multi-wallet map readable at narrower widths.
+fn cell_limit(tk: &Tk, inner: f32) -> usize {
+    let line = ((inner - tk.r(21.)) / tk.r(0.875 + 0.1875)).max(0.).floor() as usize;
+    (line * 2).saturating_sub(7).clamp(8, 120)
+}
 
 /// The funded addresses grouped by their first wallet (its id, label and addresses), most
 /// funded wallet first; inside a wallet the most exposed kind first, then the larger amount,
 /// so a capped row shows what matters.
-fn by_wallet(p: &Value) -> Vec<(String, String, Vec<&Value>)> {
+fn by_wallet(p: &Value) -> Vec<WalletGroup<'_>> {
     let mut groups: BTreeMap<String, (String, i128, Vec<&Value>)> = BTreeMap::new();
     for a in p
         .get("addresses")
@@ -316,19 +332,26 @@ fn by_wallet(p: &Value) -> Vec<(String, String, Vec<&Value>)> {
         .collect()
 }
 
-fn wallet_row(app: &App, tk: &Tk, i: usize, id: &str, label: String, addresses: &[&Value]) -> El {
+fn wallet_row(
+    app: &App,
+    tk: &Tk,
+    i: usize,
+    id: &str,
+    label: String,
+    addresses: &[&Value],
+    limit: usize,
+) -> El {
     let hide = app.prefs.hide_sensitive();
     let more_key = format!("ke-wallet-{id}");
     let all = is_open(app, &more_key);
     let shown = if all {
         addresses.len()
     } else {
-        addresses.len().min(CELLS)
+        addresses.len().min(limit)
     };
     let mut cells = row()
         .grow(1.0)
         .min_w(0.0)
-        .mt(tk.r(0.1875))
         .flex_wrap()
         .gap(tk.r(0.1875))
         .center_y()
@@ -338,11 +361,11 @@ fn wallet_row(app: &App, tk: &Tk, i: usize, id: &str, label: String, addresses: 
                 .enumerate()
                 .map(|(j, a)| cell(app, tk, a, hide, format!("ke-cell-{i}-{j}"))),
         );
-    if addresses.len() > CELLS {
+    if addresses.len() > limit {
         let label = if all {
             t("keyExposure:map.fewer")
         } else {
-            tc("keyExposure:map.more", addresses.len() - CELLS, &[])
+            tc("keyExposure:map.more", addresses.len() - limit, &[])
         };
         cells = cells.child(
             crate::txdetail::widgets::button(
@@ -357,79 +380,168 @@ fn wallet_row(app: &App, tk: &Tk, i: usize, id: &str, label: String, addresses: 
             .on_press(move |a: &mut App| toggle(a, &more_key)),
         );
     }
-    let mut name = row().w_full().center_y().gap(tk.r(0.25)).child(
-        text(label.clone())
-            .font(tk.tsm(500.0))
-            .color(tk.fg)
-            .single_line()
-            .truncate()
-            .min_w(0.0)
-            .help_when_truncated(label.clone()),
-    );
+    let mut name = row()
+        .w(tk.r(12.))
+        .gap(tk.r(0.5))
+        .center_y()
+        .child(crate::ui::ic(&I::WALLET, tk.r(0.875), tk.muted_fg).a11y_hidden())
+        .child(
+            text(label.clone())
+                .max_w(tk.r(9.))
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .single_line()
+                .truncate()
+                .min_w(0.)
+                .help_when_truncated(label.clone()),
+        );
     if crate::wallets::detail::exposure_target(app, id) {
         let wallet = id.to_owned();
         let action = tr("keyExposure:explorer.open", &[("wallet", &label)]);
         name = name
             .key(format!("ke-wallet-open-{i}"))
-            .role("link")
+            .role("button")
             .label(action.clone())
             .help(action)
             .focusable(true)
             .cursor(rune::Cursor::Pointer)
             .hover(tk.accent)
             .focus_highlight(tk.accent)
+            .radius(tk.r(0.25))
             .child(crate::ui::ic(&I::CHEVRON_RIGHT, tk.r(0.85), tk.muted_fg).a11y_hidden())
             .on_press(move |a: &mut App| crate::wallets::detail::open_exposure(a, &wallet));
     }
     row()
         .key(format!("ke-map-wallet-{i}"))
         .w_full()
-        .gap(tk.r(1.0))
-        .items_start()
+        .gap(tk.r(0.75))
+        .center_y()
         .role("group")
         .label(label.clone())
-        .child(
-            col()
-                .w(tk.r(10.0))
-                .min_w(tk.r(10.0))
-                .gap(tk.r(0.0625))
-                .child(name)
-                .child(
-                    text(tc("keyExposure:map.addresses", addresses.len(), &[]))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .single_line(),
-                ),
-        )
+        .child(name)
         .child(cells)
+        .child(
+            text(tc("keyExposure:map.addresses", addresses.len(), &[]))
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .single_line(),
+        )
 }
 
-/// A card's caption, as on the Overview tiles: a glyph and a small muted name, with an optional
-/// note at the right.
-pub fn caption(tk: &Tk, glyph: &'static rune::Icon, title: &str, right: Option<El>) -> El {
-    let mut r = row().w_full().gap(tk.r(0.75)).center_y().child(
-        crate::overview::grid::frame::caption(tk, glyph, title)
-            .w(0.0)
-            .grow(1.0),
-    );
-    if let Some(x) = right {
-        r = r.child(x);
+/// Display one decimal without rounding a small positive share to zero,
+/// or a near-full share to 100%. The BTC amounts remain exact.
+fn share(exposed: i128, total: i128) -> Option<String> {
+    use crate::overview::percent;
+    if total <= 0 || !(0..=total).contains(&exposed) {
+        return None;
     }
-    r
+    let tenths = exposed.checked_mul(1000)?.checked_add(total / 2)? / total;
+    Some(match tenths {
+        0 if exposed > 0 => format!("<{}", percent(0.1, 1)),
+        1000 if exposed < total => format!(">{}", percent(99.9, 1)),
+        n => percent(n as f64 / 10., usize::from(n % 10 != 0)),
+    })
 }
 
-/// The funded coins by kind: amount and count per kind, the bar and its legend (whose entries
-/// filter the list), and the Taproot switch.
-pub fn coins_card(app: &App, tk: &Tk, p: &Value) -> El {
-    let hide = app.prefs.hide_sensitive();
-    let summary = p.get("summary").cloned().unwrap_or(Value::Null);
+#[test]
+fn shares_preserve_small_positive_amounts_and_require_a_valid_total() {
+    assert_eq!(share(0, 0), None);
+    assert_eq!(share(11, 10), None);
+    assert_eq!(share(300, 355), Some(crate::overview::percent(84.5, 1)));
+    assert!(share(1, 100000).unwrap().starts_with('<'));
+    assert!(share(99999, 100000).unwrap().starts_with('>'));
+    assert_eq!(share(0, 10), Some(crate::overview::percent(0., 0)));
+    assert_eq!(share(10, 10), Some(crate::overview::percent(100., 0)));
+}
+
+fn totals(app: &App, tk: &Tk, summary: &Value) -> El {
+    let exposed = msat(summary, "in_danger_msat");
+    let total = msat(summary, "funded_msat");
+    let mut figures = row()
+        .key("ke-totals")
+        .w_full()
+        .center_y()
+        .flex_wrap()
+        .gap(tk.r(1.5));
+    let metric = |name: &str, value: Option<String>| {
+        let amount = match value {
+            Some(v) => sensitive(
+                v,
+                crate::overview::grid::frame::figure(tk, 1.55),
+                tk.fg,
+                app.prefs.hide_sensitive(),
+            ),
+            None => text(t("keyExposure:amountUnknown"))
+                .font(tk.tsm(500.))
+                .color(tk.muted_fg),
+        };
+        col()
+            .gap(tk.r(0.25))
+            .child(text(t(name)).font(tk.txs(500.)).color(tk.muted_fg))
+            .child(amount)
+    };
+    figures = figures
+        .child(metric(
+            "keyExposure:map.total",
+            total.map(crate::custody::model::msat_btc),
+        ))
+        .child(metric(
+            "keyExposure:map.exposed",
+            exposed.map(crate::custody::model::msat_btc),
+        ));
+    if !app.prefs.hide_shares()
+        && let Some(pct) = exposed.zip(total).and_then(|(x, y)| share(x, y))
+    {
+        figures = figures.child(
+            col()
+                .gap(tk.r(0.25))
+                .child(
+                    text(t("keyExposure:map.share"))
+                        .font(tk.txs(500.))
+                        .color(tk.muted_fg),
+                )
+                .child(
+                    text(pct)
+                        .key("ke-share")
+                        .font(crate::overview::grid::frame::figure(tk, 1.55))
+                        .color(tk.fg),
+                ),
+        );
+    }
+    figures
+}
+
+/// The list is an explicit drill-down, including for wallets without a derivation explorer.
+fn list_action(tk: &Tk, has_exposed: bool) -> El {
+    let label = t(if has_exposed {
+        "keyExposure:map.openExposed"
+    } else {
+        "keyExposure:map.openAll"
+    });
+    button_trailing(
+        tk,
+        "ke-open-list",
+        Variant::Outline,
+        Size::Xs,
+        None,
+        &label,
+        &I::ARROW_RIGHT,
+        true,
+    )
+    .on_press(move |app: &mut App, tx: &mut rune::Tx| {
+        open_list(app, tx, has_exposed.then_some(Filter::Exposed))
+    })
+}
+
+pub fn coins_card(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
+    let summary = &p["summary"];
     let n = |k: &str| summary.get(k).and_then(Value::as_u64).unwrap_or(0);
     let parts: Vec<(Risk, Option<i128>, u64)> = Risk::FUNDED
         .iter()
         .map(|&(r, field)| {
             (
                 r,
-                msat(&summary, &format!("{field}_msat")),
+                msat(summary, &format!("{field}_msat")),
                 n(&format!("{field}_count")),
             )
         })
@@ -437,18 +549,39 @@ pub fn coins_card(app: &App, tk: &Tk, p: &Value) -> El {
     // Funded by count: an address holding an output of unknown amount is funded too.
     let funded = parts.iter().any(|p| p.2 > 0);
     let title = t("keyExposure:map.barLabel");
+    let inner = (width - 2. * tk.card_pad() - 2.).max(0.);
+    let caption = crate::overview::grid::frame::caption(tk, &I::KEY_ROUND, &title);
+    let controls = taproot_choice(app, tk);
+    let head = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(caption.w(0.).grow(1.));
+    let actions = super::view::actions(app, tk);
+    let head = if inner >= tk.r(40.) {
+        head.child(controls).child(actions)
+    } else {
+        col()
+            .w_full()
+            .gap(tk.r(0.5))
+            .child(head.child(actions))
+            .child(controls)
+    };
     let mut card = crate::ui::surface(tk)
         .key("ke-summary")
         .w_full()
         .padding(tk.card_pad())
-        .gap(tk.r(1.0))
+        .gap(tk.r(0.75))
         .role("region")
-        .label(title.clone())
-        .child(caption(tk, &I::KEY_ROUND, &title, None));
+        .label(title)
+        .child(head);
     card = if funded {
-        let card = card.child(legend(app, tk, &parts, hide));
+        let card = card.child(totals(app, tk, summary));
         // The bar shows shares: none while shares are hidden, and only over known totals.
-        if app.prefs.hide_shares() || parts.iter().any(|p| p.2 > 0 && p.1.is_none()) {
+        if app.prefs.hide_shares()
+            || msat(summary, "funded_msat").is_none_or(|v| v <= 0)
+            || parts.iter().any(|p| p.2 > 0 && p.1.is_none())
+        {
             card
         } else {
             let known: Vec<(Risk, i128, u64)> = parts
@@ -457,6 +590,7 @@ pub fn coins_card(app: &App, tk: &Tk, p: &Value) -> El {
                 .collect();
             card.child(bar(tk, &known))
         }
+        .child(legend(app, tk, &parts, inner))
     } else {
         card.child(
             text(t("keyExposure:map.noFunds"))
@@ -465,41 +599,40 @@ pub fn coins_card(app: &App, tk: &Tk, p: &Value) -> El {
                 .wrap(),
         )
     };
-    card.child(taproot_switch(app, tk))
+    let groups = by_wallet(p);
+    let mut section = row().w_full().center_y().flex_wrap().gap(tk.r(0.5));
+    if !groups.is_empty() {
+        section = section.child(
+            crate::overview::grid::frame::caption(tk, &I::WALLET, &t("keyExposure:map.grid"))
+                .w(tk.r(12.)),
+        );
+    }
+    card.child(
+        section
+            .child(el().grow(1.))
+            .child(list_action(tk, n("in_danger_count") > 0))
+            .pt(tk.r(0.75))
+            .border_sides([1., 0., 0., 0.], tk.border),
+    )
+    .child(wallet_map(app, tk, groups, cell_limit(tk, inner)))
 }
 
-/// One square per funded address, grouped by wallet; `None` when nothing is funded.
-pub fn wallets_card(app: &App, tk: &Tk, p: &Value) -> Option<El> {
-    let groups = by_wallet(p);
-    if groups.is_empty() {
-        return None;
-    }
-    let empty = p
-        .get("addresses")
-        .and_then(Value::as_array)
-        .map_or(0, |v| v.iter().filter(|a| !risk(a).funded()).count());
-    let note = (empty > 0).then(|| {
-        text(tc("keyExposure:map.emptyLeftOut", empty, &[]))
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg)
-            .single_line()
-    });
+type WalletGroup<'a> = (String, String, Vec<&'a Value>);
+
+fn wallet_map(app: &App, tk: &Tk, groups: Vec<WalletGroup<'_>>, limit: usize) -> El {
     let title = t("keyExposure:map.grid");
     let rows = col().key("ke-map-grid").w_full().gap(tk.r(0.75)).children(
         groups
             .into_iter()
             .enumerate()
-            .map(|(i, (id, label, addresses))| wallet_row(app, tk, i, &id, label, &addresses)),
+            .map(|(i, (id, label, addresses))| {
+                wallet_row(app, tk, i, &id, label, &addresses, limit)
+            }),
     );
-    Some(
-        crate::ui::surface(tk)
-            .key("ke-map")
-            .w_full()
-            .padding(tk.card_pad())
-            .gap(tk.r(1.0))
-            .role("region")
-            .label(title.clone())
-            .child(caption(tk, &I::WALLET, &title, note))
-            .child(rows),
-    )
+    col()
+        .key("ke-map")
+        .w_full()
+        .role("region")
+        .label(title)
+        .child(rows)
 }
