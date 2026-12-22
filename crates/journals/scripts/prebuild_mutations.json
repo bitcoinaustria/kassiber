@@ -222,8 +222,8 @@
   {
     "id": "JS-audit-history",
     "file": "crates/journals/src/prebuild/overlap.rs",
-    "find": "VALUES(?,?,'excluded','false','true','{}')",
-    "replace": "VALUES(?,?,'excluded','true','false','{}')",
+    "find": "(\"excluded\", (!excluded).to_string(), excluded.to_string())",
+    "replace": "(\"excluded\", excluded.to_string(), (!excluded).to_string())",
     "expect_failing": [
       "prebuild_sources_full_python_dumps_and_refusals"
     ],
