@@ -735,8 +735,11 @@ transactions to review or when gap details are hidden.
 
 A payment is **unexplained** without a name, note, tag, classification,
 commercial match or link to another own wallet. Among these the core looks
-for likely transfers between own wallets: the same asset, at most a day
-apart, a plausible fee, and no second payment that fits either side. The
+for likely transfers between own wallets: the same asset, at most 72 hours
+apart, a plausible fee, and no second payment that fits either side. An
+arrival up to 30 days later still counts if next to nothing is missing beside
+the recorded fee. The card then asks more carefully whether the
+payment arrived here. The
 timeline draws such a match as a dashed arrow without waiting for the
 pointer, and a button counts them, because without the link the payment
 books as a sale.
@@ -750,7 +753,7 @@ manually** with every figure. A match is never booked without an answer.
 
 **May be missing** is an extra lane for coins that seem to have gone to a
 wallet Kassiber does not know. It appears for two findings. An exchange paid
-out Bitcoin that arrived in none of the wallets. Or coins left for an unknown
+out Bitcoin and no matching receipt was found in any wallet. Or coins left for an unknown
 address and came back, and observed spends prove the way there and back. The
 dashed box then spans the time in between. The card asks **Is a wallet
 missing here?** and offers to add that wallet, to find the receipt yourself

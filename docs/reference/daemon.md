@@ -361,10 +361,12 @@ withdrawal with no name, note, tag, tax or kind classification, loan mark,
 commercial link or reviewed movement. Rows then carry `question: true`,
 the overview the labels of all matching `wallets`, buckets a `questions` count, cells a `firstQuestion` position and events a
 `nextQuestion`. Two such payments that fit only each other as a move between
-own wallets (same asset, received between one hour before and one day after
-the send, a fee of at most 1% or 2,500 sats, not declined) also carry a
-`match` with the other side's `id`, `account`, `occurredAt`, `amountSat` and
-`feeSat`, inside the filter or not. They count once, where the payment left,
+own wallets (same asset, received between two hours before and 72 hours after
+the send, at most 1% or 2,500 sats missing beside the recorded fee, not
+declined) also carry a `match` with the other side's `id`, `account`,
+`occurredAt`, `amountSat`, `feeSat` and `late`, inside the filter or not. Payments
+without such a match can still have a late one: received up to 30 days after
+the send with at most 1% and at most 2,500 sats missing, `late: true`. They count once, where the payment left,
 as `matches`, `firstMatch` and `nextMatch` instead of as questions. An exchange withdrawal
 without any arrival, note, tag or classification carries `missing: true` as
 well and is counted as `missing`, `firstMissing` and `nextMissing` instead,

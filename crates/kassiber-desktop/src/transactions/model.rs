@@ -374,6 +374,8 @@ pub struct Match {
     pub at: String,
     pub amount_sat: f64,
     pub fee_sat: f64,
+    /// It arrived later than transfers usually do.
+    pub late: bool,
 }
 
 /// `pairedTransferRow`: how the table shows a reviewed same-asset move. The daemon collapses
@@ -598,6 +600,7 @@ impl Row {
                     at: s(m, "occurredAt"),
                     amount_sat: n(m, "amountSat").abs(),
                     fee_sat: n(m, "feeSat").abs(),
+                    late: m["late"] == true,
                 })
             }),
         }

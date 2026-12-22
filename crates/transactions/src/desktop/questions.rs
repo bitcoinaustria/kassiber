@@ -3,11 +3,25 @@
 //! both payments to have no other counterpart that fits.
 use super::*;
 
-/// The same limits as the desktop's "close match" when linking by hand.
-const BEFORE_US: i64 = 60 * 60 * 1_000_000;
-const AFTER_US: i64 = 24 * BEFORE_US;
+const HOUR_US: i64 = 60 * 60 * 1_000_000;
+/// How long after the send the arrival may come. A step only looks at payments
+/// without any candidate in the steps before, so that equal amounts moved
+/// every other day still find their own arrival. 72 hours is also how far the
+/// custody engine links exchange movements by amount and time. In the last
+/// step next to nothing may be missing, and beyond it two equal amounts are
+/// too often a coincidence.
+const STEPS_US: [i64; 3] = [24 * HOUR_US, 72 * HOUR_US, 30 * 24 * HOUR_US];
+/// Clocks and time zones of imported files differ.
+const BEFORE_US: i64 = 2 * HOUR_US;
 const FEE_SHARE: i64 = 100; // 1 %
 const FEE_FLOOR_MSAT: i64 = 2_500_000;
+
+pub(super) struct Pair {
+    pub out: String,
+    pub input: String,
+    /// Arrived after the usual time: a weaker finding, asked more carefully.
+    pub late: bool,
+}
 
 struct Payment {
     id: String,
@@ -18,20 +32,17 @@ struct Payment {
     fee: i64,
 }
 
-fn fits(out: &Payment, input: &Payment) -> bool {
-    let gap = input.at - out.at;
-    let cost = out.amount + out.fee - input.amount;
-    out.wallet != input.wallet
-        && out.asset == input.asset
-        && (-BEFORE_US..=AFTER_US).contains(&gap)
-        && cost >= 0
-        && cost <= (out.amount / FEE_SHARE).max(FEE_FLOOR_MSAT)
+/// The part of `order` whose key lies in the range.
+fn within(order: &[usize], key: impl Fn(usize) -> i64, [from, to]: [i64; 2]) -> &[usize] {
+    let start = order.partition_point(|&j| key(j) < from);
+    let len = order[start..].partition_point(|&j| key(j) <= to);
+    &order[start..start + len]
 }
 
-/// Outbound id to inbound id for every unambiguous match in the book, whatever
-/// the current filter hides: a competing payment outside it still competes.
+/// Every unambiguous match in the book, whatever the current filter hides: a
+/// competing payment outside it still competes.
 /// One that the journals already moved or converted is taken and never fits.
-pub(super) fn matches(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<(String, String)>> {
+pub(super) fn matches(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<Pair>> {
     let found = rows(
         conn,
         &format!(
@@ -81,35 +92,50 @@ pub(super) fn matches(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<(Strin
         )
     })
     .collect();
-    input.sort_unstable_by_key(|p| p.at);
-    let mut partner = vec![None; out.len()];
-    let mut claims = vec![0usize; input.len()];
-    for (i, sent) in out.iter().enumerate() {
-        let start = input.partition_point(|p| p.at < sent.at - BEFORE_US);
-        let mut fitting = 0;
-        for (j, received) in input.iter().enumerate().skip(start) {
-            if received.at > sent.at + AFTER_US {
-                break;
-            }
-            if fits(sent, received) && !dismissed.contains(&(sent.id.clone(), received.id.clone()))
-            {
-                claims[j] += 1;
-                fitting += 1;
-                partner[i] = Some(j);
+    // Few payments share an amount, many share a month.
+    let mut order: Vec<_> = (0..input.len()).collect();
+    order.sort_unstable_by_key(|&j| input[j].amount);
+    let mut found = vec![];
+    let mut sent = vec![0usize; out.len()];
+    let mut received = vec![0usize; input.len()];
+    for (step, &until) in STEPS_US.iter().enumerate() {
+        let late = step == STEPS_US.len() - 1;
+        let (open_out, open_in) = (sent.clone(), received.clone());
+        let mut partner = vec![0; out.len()];
+        for (i, a) in out.iter().enumerate().filter(|(i, _)| open_out[*i] == 0) {
+            let share = a.amount / FEE_SHARE;
+            let slack = if late {
+                share.min(FEE_FLOOR_MSAT)
+            } else {
+                share.max(FEE_FLOOR_MSAT)
+            };
+            // The recorded fee is known, so it is not what may be missing.
+            let range = [a.amount - slack, a.amount + a.fee.max(0)];
+            for &j in within(&order, |j| input[j].amount, range) {
+                let b = &input[j];
+                if open_in[j] == 0
+                    && a.wallet != b.wallet
+                    && a.asset == b.asset
+                    && (-BEFORE_US..=until).contains(&(b.at - a.at))
+                    && (dismissed.is_empty() || !dismissed.contains(&(a.id.clone(), b.id.clone())))
+                {
+                    sent[i] += 1;
+                    received[j] += 1;
+                    partner[i] = j;
+                }
             }
         }
-        if fitting != 1 {
-            partner[i] = None;
+        for (i, a) in out.iter().enumerate() {
+            if open_out[i] == 0 && sent[i] == 1 && received[partner[i]] == 1 {
+                found.push(Pair {
+                    out: a.id.clone(),
+                    input: input[partner[i]].id.clone(),
+                    late,
+                });
+            }
         }
     }
-    Ok(out
-        .into_iter()
-        .zip(partner)
-        .filter_map(|(sent, j)| {
-            let j = j.filter(|&j| claims[j] == 1)?;
-            Some((sent.id, input[j].id.clone()))
-        })
-        .collect())
+    Ok(found)
 }
 
 /// Which of these transactions still ask the owner something: `question`, or
@@ -151,17 +177,17 @@ pub fn asking(
 pub(super) fn attach(
     conn: &Connection,
     scope: &Scope<'_>,
-    pairs: &[(String, String)],
+    pairs: &[Pair],
     list: &mut [Value],
 ) -> Result<()> {
     let shown: BTreeSet<_> = list.iter().map(|row| text(row, "id").to_owned()).collect();
     let mut wanted = BTreeMap::new();
-    for (out, input) in pairs {
+    for Pair { out, input, late } in pairs {
         if shown.contains(out) {
-            wanted.insert(input.as_str(), out.as_str());
+            wanted.insert(input.as_str(), (out.as_str(), *late));
         }
         if shown.contains(input) {
-            wanted.insert(out.as_str(), input.as_str());
+            wanted.insert(out.as_str(), (input.as_str(), *late));
         }
     }
     if wanted.is_empty() {
@@ -176,14 +202,16 @@ pub(super) fn attach(
     let sides: BTreeMap<_, _> = found
         .iter()
         .map(|row| {
+            let (id, late) = wanted[text(row, "id")];
             let side = dict([
                 ("id", val(row, "id")),
                 ("account", val(row, "wallet")),
                 ("occurredAt", val(row, "occurred_at")),
                 ("amountSat", render::sat(num(row, "amount"))),
                 ("feeSat", render::sat(num(row, "fee"))),
+                ("late", Value::Bool(late)),
             ]);
-            (wanted[text(row, "id")], side)
+            (id, side)
         })
         .collect();
     for row in list {

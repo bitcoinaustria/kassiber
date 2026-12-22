@@ -164,6 +164,52 @@ fn a_match_shows_reasons_and_effect_and_is_linked_with_one_press() {
 }
 
 #[test]
+fn a_late_match_asks_carefully_and_says_how_much_later() {
+    let mut rt = asking();
+    let side = |id: &str, wallet: &str, at: &str, late: bool| json!({"match":{"id":id,"account":wallet,"occurredAt":at,"amountSat":3400000,"feeSat":0,"late":late}});
+    for (arrived, late, title, apart) in [
+        (
+            "2024-09-17T17:05:00Z",
+            true,
+            "Kam das hier an?",
+            "Kam 5 Tage später an",
+        ),
+        (
+            "2024-09-15T16:00:00Z",
+            false,
+            "Vermutlich dein eigener Übertrag",
+            "Kam 3 Tage später an",
+        ),
+        (
+            "2024-09-13T22:45:00Z",
+            false,
+            "Vermutlich dein eigener Übertrag",
+            "Nur 30 Stunden Abstand",
+        ),
+    ] {
+        rt.update(|a, _| {
+            a.txs.answers.close();
+            let mut got = side("sent", "Vault", "2024-09-12T16:45:00Z", late);
+            got["date"] = json!(arrived.replace('T', " ").trim_end_matches(":00Z"));
+            page(
+                a,
+                rows(&[
+                    ("sent", side("got", "Sparrow", arrived, late)),
+                    ("got", got),
+                ]),
+                false,
+            );
+        });
+        settle(&mut rt);
+        press(&mut rt, "history-gap-next");
+        assert_eq!(current(&rt), "sent");
+        let q = rt.state.txs.answers.open.as_ref().unwrap();
+        assert_eq!(super::title(q), title);
+        assert_eq!(reasons(q, q.row.matched.as_ref().unwrap())[1], apart);
+    }
+}
+
+#[test]
 fn declining_a_match_asks_the_open_question_and_never_expires() {
     let mut rt = asking();
     // The arrow's other end asks the same thing.

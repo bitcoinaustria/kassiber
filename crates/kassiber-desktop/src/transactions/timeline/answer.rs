@@ -986,6 +986,19 @@ fn strip(a: &App, tk: &Tk, sides: [(String, String); 2], colors: [Color; 2]) -> 
         .child(side(to, true))
 }
 
+fn title(q: &Question) -> String {
+    let incoming = q.row.flow == Flow::Incoming;
+    let late = q.row.matched.as_ref().is_some_and(|m| m.late);
+    t(match (&q.step, incoming) {
+        (Step::Match(_), true) if late => "transactions:timeline.answer.lateFrom",
+        (Step::Match(_), false) if late => "transactions:timeline.answer.lateTo",
+        (Step::Match(_), _) => "transactions:timeline.answer.matchTitle",
+        (Step::Missing | Step::Bridge(_), _) => "transactions:timeline.answer.missingTitle",
+        (_, true) => "transactions:timeline.answer.fromTitle",
+        _ => "transactions:timeline.answer.toTitle",
+    })
+}
+
 pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
     let Some(q) = &a.txs.answers.open else {
         return;
@@ -1005,12 +1018,7 @@ pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
         Slot::Dated(_) => Slot::new(&q.row.date, super::Scale::Day).label(super::Scale::Day),
     };
     let incoming = q.row.flow == Flow::Incoming;
-    let title = t(match (&q.step, incoming) {
-        (Step::Match(_), _) => "transactions:timeline.answer.matchTitle",
-        (Step::Missing | Step::Bridge(_), _) => "transactions:timeline.answer.missingTitle",
-        (_, true) => "transactions:timeline.answer.fromTitle",
-        _ => "transactions:timeline.answer.toTitle",
-    });
+    let title = title(q);
     let close = ui::button::icon_button(
         tk,
         "history-answer-close",
@@ -1123,9 +1131,12 @@ fn reasons(q: &Question, other: &Match) -> Vec<String> {
         let minutes = ((x - y).abs() / 60.).round() as usize;
         found.push(if minutes < 60 {
             crate::i18n::tc("transactions:timeline.answer.minutes", minutes.max(1), &[])
-        } else {
+        } else if minutes < 48 * 60 {
             let hours = (minutes as f64 / 60.).round() as usize;
             crate::i18n::tc("transactions:timeline.answer.hours", hours, &[])
+        } else {
+            let days = (minutes as f64 / 1440.).round() as usize;
+            crate::i18n::tc("transactions:timeline.answer.days", days, &[])
         });
     }
     found.push(t("transactions:timeline.answer.only"));
@@ -1761,6 +1772,7 @@ pub(in crate::transactions) fn scene(a: &mut App) {
                 at: "2025-06-07 17:40".into(),
                 amount_sat: 500_000.,
                 fee_sat: 0.,
+                late: false,
             });
         }
     }
@@ -1771,6 +1783,7 @@ pub(in crate::transactions) fn scene(a: &mut App) {
             at: r.timeline_at,
             amount_sat: 500_000.,
             fee_sat: 0.,
+            late: false,
         });
         r.id = "moved".into();
         r.wallet = "Vault".into();

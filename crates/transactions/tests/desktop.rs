@@ -876,7 +876,7 @@ fn a_match_needs_one_plausible_counterpart_on_both_sides() {
         ('same','w','p','cold','m6','BTC','outbound',600000000,0,'2026-03-01T10:00:00Z','2026','withdrawal'),
         ('same-in','w','p','cold','m7','BTC','inbound',600000000,0,'2026-03-01T11:00:00Z','2026','deposit'),
         ('late','w','p','cold','m8','BTC','outbound',700000000,0,'2026-04-01T10:00:00Z','2026','withdrawal'),
-        ('late-in','w','p','ln','m9','BTC','inbound',700000000,0,'2026-04-02T10:00:01Z','2026','deposit'),
+        ('late-in','w','p','ln','m9','BTC','inbound',700000000,0,'2026-05-01T10:00:01Z','2026','deposit'),
         ('short','w','p','cold','m10','BTC','outbound',900000000,0,'2026-05-01T10:00:00Z','2026','withdrawal'),
         ('short-in','w','p','ln','m11','BTC','inbound',890000000,0,'2026-05-01T11:00:00Z','2026','deposit'),
         ('more','w','p','cold','m12','BTC','outbound',100000000,0,'2026-06-01T10:00:00Z','2026','withdrawal'),
@@ -924,6 +924,105 @@ fn a_match_needs_one_plausible_counterpart_on_both_sides() {
             .any(|row| py_id(row) == id && get(row, "question") == Some(&Value::Bool(true)))
     };
     assert!(asks("sent") && asks("got"));
+}
+
+#[test]
+fn a_late_arrival_is_matched_more_strictly_and_never_against_a_timely_one() {
+    use kassiber_envelope::dict;
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    reviewed_move(conn);
+    // Sats sent, its fee and sats received, and the hours in between.
+    let cases = [
+        // The recorded fee is known, so it is no difference, however large.
+        ("fee", 100_000, 5_000, 100_000, 1, Some(false)),
+        ("net", 100_000, 5_000, 95_000, 1, None),
+        ("gross", 100_000, 5_000, 105_000, 1, Some(false)),
+        ("above", 100_000, 5_000, 105_001, 1, None),
+        ("early", 201_000, 0, 201_000, -2, Some(false)),
+        ("tooearly", 202_000, 0, 202_000, -3, None),
+        ("days", 303_000, 0, 303_000, 72, Some(false)),
+        ("late", 404_000, 9_000, 404_000, 73, Some(true)),
+        ("month", 505_000, 0, 505_000, 720, Some(true)),
+        ("lost", 606_000, 0, 606_000, 721, None),
+        // A late one may miss 1% and 2,500 sats at most.
+        ("share", 50_000, 0, 49_500, 100, Some(true)),
+        ("overshare", 60_000, 0, 59_399, 100, None),
+        ("floor", 9_000_000, 0, 8_997_500, 100, Some(true)),
+        ("overfloor", 8_000_000, 0, 7_997_499, 100, None),
+    ];
+    let add = |id: &str, wallet: &str, way: &str, sats: i64, fee: i64, hour: i64| {
+        let kind = if way == "inbound" {
+            "deposit"
+        } else {
+            "withdrawal"
+        };
+        conn.execute_batch(&format!("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,kind)
+            VALUES('{id}','w','p','{wallet}','{id}','BTC','{way}',{sats}*1000,{fee}*1000,strftime('%Y-%m-%dT%H:%M:%SZ','2010-01-01','{hour} hours'),'2026','{kind}')")).unwrap();
+    };
+    for (n, (id, sent, fee, got, hours, _)) in cases.iter().enumerate() {
+        let start = n as i64 * 2_000;
+        add(id, "cold", "outbound", *sent, *fee, start);
+        add(&format!("{id}-in"), "ln", "inbound", *got, 0, start + hours);
+    }
+    // Two equal moves ten days apart: each arrival belongs to its own send.
+    // The third send never arrived and must not claim the next one's receipt.
+    for (n, id) in ["one", "two", "three", "four"].iter().enumerate() {
+        let start = 100_000 + n as i64 * 240;
+        add(id, "cold", "outbound", 700_000, 0, start);
+        if *id != "three" {
+            add(&format!("{id}-in"), "ln", "inbound", 700_000, 0, start + 1);
+        }
+    }
+    // The same amount every other day still finds its own arrival.
+    for n in 0..3 {
+        add(
+            &format!("dca{n}"),
+            "exchange",
+            "outbound",
+            900_000,
+            0,
+            300_000 + n * 48,
+        );
+        add(
+            &format!("dca{n}-in"),
+            "ln",
+            "inbound",
+            900_000,
+            0,
+            300_003 + n * 48,
+        );
+    }
+    // Two late arrivals fit, so neither is suggested.
+    add("both", "cold", "outbound", 800_000, 0, 200_000);
+    add("both-in", "ln", "inbound", 800_000, 0, 200_100);
+    add("both-too", "exchange", "inbound", 800_000, 0, 200_200);
+    conn.execute_batch("UPDATE profiles SET last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id='p' AND excluded=0) WHERE id='p';").unwrap();
+    let args = dict([
+        ("questions", Value::Bool(true)),
+        ("limit", Value::Int(500.into())),
+    ]);
+    let list = timeline_read(conn, &args).unwrap();
+    let found: std::collections::BTreeMap<_, _> = records(&list, "txs")
+        .iter()
+        .filter_map(|row| {
+            let side = get(row, "match")?;
+            Some((
+                py_id(row),
+                (py_id(side), get(side, "late") == Some(&Value::Bool(true))),
+            ))
+        })
+        .collect();
+    let mut expected = std::collections::BTreeMap::new();
+    let timely = ["one", "two", "four", "dca0", "dca1", "dca2"].map(|id| (id, false));
+    let single = cases.iter().filter_map(|c| Some((c.0, c.5?)));
+    for (id, late) in single.chain(timely) {
+        let arrival = format!("{id}-in");
+        expected.insert(id.to_owned(), (arrival.clone(), late));
+        expected.insert(arrival, (id.to_owned(), late));
+    }
+    assert_eq!(found, expected);
 }
 
 #[test]
@@ -1030,7 +1129,7 @@ fn an_exchange_payout_without_an_arrival_is_missing_not_just_unexplained() {
         ids.sort();
         ids
     };
-    // An arrival a day later at most settles it, even past the importer's text.
+    // A matching arrival settles it, even past the importer's text.
     assert_eq!(flagged("match"), ["arrival", "landed"]);
     assert_eq!(flagged("missing"), ["gone", "landed"]);
     let mut args = base.clone();
