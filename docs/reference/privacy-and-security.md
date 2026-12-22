@@ -11,7 +11,7 @@ Installed desktop and interactive CLI builds make a minimal GitHub release
 check only after the app-wide permission is enabled; they do not download or
 install updates. Outbound traffic is limited to the requests listed below.
 
-Kassiber is pre-release (`0.1.x`) — treat this as a description of
+Kassiber is pre-release — treat this as a description of
 current behavior, not a long-term contract.
 
 ## The big gotcha: not running your own node

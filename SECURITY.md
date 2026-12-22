@@ -7,7 +7,7 @@ there are no maintenance branches for older versions.
 
 | Version | Supported |
 | --- | --- |
-| latest release (`0.22.x`) | yes |
+| latest published release, pre-releases included | yes |
 | anything older | no — upgrade first |
 
 ## Reporting a vulnerability
