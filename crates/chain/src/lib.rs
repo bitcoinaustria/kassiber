@@ -15,7 +15,7 @@ pub mod shipped_certificates;
 mod time;
 mod wasabi;
 
-pub use config::Backend;
+pub use config::{backend_certificate_trust, Backend};
 pub use core::CoreClient;
 pub use electrum::{header_fingerprint as electrum_header_fingerprint, ElectrumClient};
 pub use http::{
