@@ -168,7 +168,7 @@ pub(super) fn list(conn: &Connection, w: &Wallet) -> Result<Value, AppError> {
             |r| r.get(0),
         )
         .map_err(database_error)?;
-    let twice = merge::duplicate_wallets(conn, &w.profile_id)?
+    let twice = same::duplicate_wallets(conn, &w.profile_id)?
         .into_iter()
         .find_map(|double| {
             let other =
