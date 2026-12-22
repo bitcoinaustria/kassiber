@@ -411,14 +411,14 @@ fn signature_reads_share_names_without_key_material_after_the_same_gates() {
             dict([("transaction", s("t1")), ("through", Value::from(9))]),
             dict([("through", Value::from(9)), ("row", s("t1"))]),
             payment,
-            r#""versions":true,"unchecked":false,"transaction":"t1","checks":[{"source":"witness","time":"2026-12-22T10:00:00Z","keys":[{"number":2,"name":"Alice","named_later":true}]}]"#,
+            r#""data":{"checks":[{"keys":[{"name":"Alice","named_later":true,"number":2}],"source":"witness","time":"2026-12-22T10:00:00Z"}],"next":7,"required":2,"supported":true,"total":3,"transaction":"t1","unchecked":false,"versions":true,"wallet":"w"}"#,
         ),
         (
             "ui.wallets.signers",
             dict([("wallet", s("w"))]),
             dict([("wallet", s("w"))]),
             signers,
-            r#""signers":[{"number":2,"name":"Alice"}],"payments":[{"source":"witness","time":"2026-12-22T10:00:00Z","count":3,"transaction":"t1","keys":[{"number":2,"name":"Alice","named_later":true}]}]"#,
+            r#""data":{"next":7,"payments":[{"count":3,"keys":[{"name":"Alice","named_later":true,"number":2}],"source":"witness","time":"2026-12-22T10:00:00Z","transaction":"t1"}],"required":2,"signers":[{"name":"Alice","number":2}],"supported":true,"total":3,"unchecked":false,"versions":true,"wallet":"w"}"#,
         ),
     ] {
         let wire = name.replace('.', "_");
@@ -455,9 +455,7 @@ fn signature_reads_share_names_without_key_material_after_the_same_gates() {
         assert_eq!(fake.reads, [format!("{name}:gui")]);
         assert_eq!(fake.read_args[0], sent);
         assert!(output.contains(expected), "{output}");
-        assert!(output.contains(r#""required":2,"total":3"#), "{output}");
         assert!(!output.contains("private-"), "{output}");
-        assert!(!output.contains("first_save"), "{output}");
 
         // Another book's row or an uncovered wallet looks the same.
         fake.payload = Some(dict([
