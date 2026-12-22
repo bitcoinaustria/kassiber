@@ -709,8 +709,8 @@ window. A dot marks a stretch with a history gap. For a single year or when
 year labels would not fit, the bars group active periods into smaller
 intervals.
 
-The **history gaps** count covers matching transactions with a journal
-reason for missing wallet or acquisition history. It skips excluded rows
+History gaps are part of the **gaps** count. They cover matching transactions with a journal
+reason for missing wallet or acquisition history. They skip excluded rows
 and reasons that need more evidence to interpret. Use the count to step
 through affected transactions. The explanation offers **Import history** or
 **Connect wallet**. Choose the source and target in setup. Closing setup
@@ -731,6 +731,25 @@ what a link would change in the estimated tax or gain, calculated on a copy
 of the book. **That's right** links the two. **No** declines the match for
 good, and both payments ask on their own again. **Details** opens **Link
 manually** with every figure. A match is never booked without an answer.
+
+**May be missing** is an extra lane for coins that seem to have gone to a
+wallet Kassiber does not know. It appears for two findings. An exchange paid
+out Bitcoin that arrived in none of the wallets. Or coins left for an unknown
+address and came back, and observed spends prove the way there and back. The
+dashed box then spans the time in between. The card asks **Is a wallet
+missing here?** and offers to add that wallet, to find the receipt yourself
+or to record a payment. For a proven way back you can also join both ends if
+you no longer have the wallet. The card names the difference that then
+counts as network fees and shows the effect before you confirm.
+
+A lane is hatched after the last row of an imported file. An empty stretch
+there means that nobody knows, not that nothing happened. Select it to
+import a newer file or to note that nothing has happened since. Live
+connections and wallets sharing a name are not hatched.
+
+The **gaps** button counts and steps through likely own transfers first,
+then missing wallets, then missing history. Hatched stretches are not
+counted.
 
 Other unexplained payments ask quietly beside their arrow, **From?** or
 **To?**. The tag button goes through them one after another. The card shows

@@ -12,6 +12,8 @@ pub(super) struct Query<'a> {
     pub current: bool,
     /// SQL for an unexplained payment, or `0` when the caller did not ask.
     pub question: &'static str,
+    /// SQL for an exchange payout that arrived nowhere, or `0`.
+    pub missing: &'static str,
     /// Outbound and inbound ids of likely moves between own wallets.
     pub matches: Vec<(String, String)>,
     pub limit: i64,
@@ -170,7 +172,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
             SqlValue::Text(format!("{last}{suffix}")),
         ]);
     }
-    let (status, question) = (sql::STATUS, q.question);
+    let (status, question, missing) = (sql::STATUS, q.question, q.missing);
     let conditions = &q.conditions;
     // A match is one question. It is counted where the payment left.
     let ids = |pick: fn(&(String, String)) -> &String| {
@@ -184,10 +186,11 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     let (sent, received) = (ids(|p| &p.0)?, ids(|p| &p.1)?);
     q.bind.splice(0..0, [sent, received]);
     let base = format!(
-        "SELECT *,{slot} AS slot,(unexplained AND NOT sent AND NOT received AND item_key LIKE 'tx:%') AS question,
-            (unexplained AND sent) AS matched FROM (
+        "SELECT *,{slot} AS slot,(asks AND NOT sent AND NOT received AND NOT unarrived AND item_key LIKE 'tx:%') AS question,
+            (asks AND unarrived AND NOT sent AND item_key LIKE 'tx:%') AS missing,
+            (asks AND sent) AS matched FROM (
         SELECT t.id, kassiber_timestamp_us(t.occurred_at) AS stamp, t.created_at AS created, w.label AS wallet,
-        {GAP} AS gap, ({status})='review' AS review, {question} AS unexplained,
+        {GAP} AS gap, ({status})='review' AS review, (1 IN ({question},{missing})) AS asks, {missing} AS unarrived,
         t.id IN (SELECT value FROM json_each(?)) AS sent, t.id IN (SELECT value FROM json_each(?)) AS received, {} AS item_key
         {FROM} WHERE {conditions})",
         group(grouped)
@@ -203,7 +206,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     };
     if slots.is_empty() {
         sql.push_str(
-            " SELECT slot,COUNT(*) AS count,SUM(gap) AS gaps,SUM(review) AS reviews,SUM(question) AS questions,SUM(matched) AS matches
+            " SELECT slot,COUNT(*) AS count,SUM(gap) AS gaps,SUM(review) AS reviews,SUM(question) AS questions,SUM(matched) AS matches,SUM(missing) AS missing
             FROM items GROUP BY slot ORDER BY slot='?',slot",
         );
     } else {
@@ -240,7 +243,8 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
                 MIN(CASE WHEN gap AND principal THEN pos END) OVER following_events AS nextGap,
                 MIN(CASE WHEN review AND principal THEN pos END) OVER following_events AS nextReview,
                 MIN(CASE WHEN question THEN pos END) OVER following_events AS nextQuestion,
-                MIN(CASE WHEN matched THEN pos END) OVER following_events AS nextMatch
+                MIN(CASE WHEN matched THEN pos END) OVER following_events AS nextMatch,
+                MIN(CASE WHEN missing THEN pos END) OVER following_events AS nextMissing
                 FROM numbered WINDOW following_events AS (ORDER BY pos ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) ORDER BY pos");
             q.bind.push(SqlValue::Text(name.clone()));
         } else {
@@ -252,10 +256,11 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
                     MIN(CASE WHEN gap AND principal THEN pos END) AS jumpGap,
                     MIN(CASE WHEN review AND principal THEN pos END) AS jumpReview,
                     MIN(CASE WHEN question THEN pos END) AS firstQuestion,
-                    MIN(CASE WHEN matched THEN pos END) AS firstMatch
+                    MIN(CASE WHEN matched THEN pos END) AS firstMatch,
+                    MIN(CASE WHEN missing THEN pos END) AS firstMissing
                 FROM numbered GROUP BY slot,lane)
                 SELECT c.*,n.id FROM cells c JOIN numbered n ON n.lane=c.lane AND n.slot=c.slot
-                    AND n.pos=COALESCE(c.firstGap,0) ORDER BY c.slot,c.lane");
+                    AND n.pos=COALESCE(c.firstGap,c.firstMissing,0) ORDER BY c.slot,c.lane");
         }
     }
     sql.push_str(" LIMIT ? OFFSET ?");
@@ -279,7 +284,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     } else {
         let ids: BTreeSet<_> = result.iter().map(|row| text(row, "id")).collect();
         let terms = vec!["?"; ids.len()].join(",");
-        let raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{} AS question {FROM} WHERE t.profile_id=? AND t.id IN ({terms})",sql::PAYMENT,question),
+        let raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{} AS question,{} AS missing {FROM} WHERE t.profile_id=? AND t.id IN ({terms})",sql::PAYMENT,question,missing),
             params_from_iter(std::iter::once(scope.profile_id).chain(ids)))?;
         let pairs = render::pairs(conn, &raw, q.current)?;
         let mut shown = raw

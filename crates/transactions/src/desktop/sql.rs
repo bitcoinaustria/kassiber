@@ -204,3 +204,21 @@ pub(super) const QUESTION: &str = r#"(CASE
             AND NOT EXISTS(SELECT 1 FROM commercial_links x WHERE x.transaction_id=t.id AND x.state!='rejected')
             THEN 1 ELSE 0
         END)"#;
+
+/// Paid out by an exchange, with nothing in the book that received it. The
+/// importer's own wording is no explanation here: it names the exchange.
+/// Bisq's payouts leave a trade escrow and are matched by its import.
+pub(super) const UNARRIVED: &str = r#"(CASE
+          WHEN t.excluded=0 AND jq.reason IS NULL AND COALESCE(t.amount,0)>0
+            AND t.direction='outbound' AND lower(trim(COALESCE(t.kind,'')))='withdrawal'
+            AND lower(w.kind) IN (
+              'kraken', 'bitstamp', 'coinbase', 'bitpanda', 'bitvavo', 'bitfinex', 'bitcoinde', 'river', 'binance',
+              'bullbitcoin', 'coinfinity', 'strike', 'exchange', '21bitcoin', 'pocketbitcoin')
+            AND trim(COALESCE(t.kind_override,''))=''
+            AND t.taxability_override IS NULL
+            AND trim(COALESCE(t.at_category_override,''))='' AND trim(COALESCE(t.note,''))=''
+            AND NOT EXISTS(SELECT 1 FROM transaction_tags x WHERE x.transaction_id=t.id)
+            AND NOT EXISTS(SELECT 1 FROM loan_legs x WHERE x.transaction_id=t.id AND x.deleted_at IS NULL)
+            AND NOT EXISTS(SELECT 1 FROM commercial_links x WHERE x.transaction_id=t.id AND x.state!='rejected')
+            THEN 1 ELSE 0
+        END)"#;

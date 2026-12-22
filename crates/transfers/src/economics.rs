@@ -334,12 +334,24 @@ fn read(
         preflight,
     )?;
     if paths_only {
+        let sent = |e: &Event| field(&e.body["out"], "transaction_id").to_owned();
+        let asking = kassiber_transactions::desktop::asking(
+            conn,
+            &kassiber_transactions::Scope {
+                workspace_id: scope.workspace_id,
+                profile_id: scope.profile_id,
+            },
+            &events.iter().map(sent).collect(),
+        )?;
         let paths: Vec<_> = events
             .iter()
             .map(|event| {
                 let e = &event.body;
                 json!({"out_id":e["out"]["transaction_id"],"in_id":e["in"]["transaction_id"],
-                "hops":e["hops"],"competing":e["competing"]})
+                "hops":e["hops"],"competing":e["competing"],"gap_id":e["gap_id"],
+                "difference_msat":e["difference_msat"],
+                "out_at":e["occurred_at"],"in_at":e["received_at"],
+                "asks":asking.get(&sent(event))})
             })
             .collect();
         return codec::from_json(

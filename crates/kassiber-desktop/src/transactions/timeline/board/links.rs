@@ -3,9 +3,15 @@ use super::*;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Cell {
+pub(in crate::transactions::timeline) struct Cell {
     pub(super) col: usize,
     pub(super) lane: usize,
+}
+/// A stretch in an unknown wallet, and where the coins came back if they did.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::transactions::timeline) struct Void {
+    pub(super) from: Cell,
+    pub(super) to: Option<Cell>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Link {
@@ -102,7 +108,12 @@ impl Board<'_> {
         }
         if !self.hide {
             // A match is the stricter finding, so it replaces a hint for the same payment.
-            for (out, input, hint) in paths::hints(self.ui).into_iter().chain(matches) {
+            // A detour that still asks is drawn through the missing wallet instead.
+            let detours = paths::detours(self.ui);
+            let hints = paths::hints(self.ui)
+                .into_iter()
+                .filter(|(out, ..)| !detours.iter().any(|d| d.out == *out));
+            for (out, input, hint) in hints.chain(matches) {
                 let (Some(&Some((from, a))), Some(&Some((to, b)))) =
                     (singles.get(out), singles.get(input))
                 else {
@@ -120,6 +131,34 @@ impl Board<'_> {
             }
         }
         links
+    }
+
+    /// Payments that left for a wallet the book does not seem to have.
+    pub(in crate::transactions::timeline) fn find_voids(&self) -> Vec<Void> {
+        if self.hide {
+            return vec![];
+        }
+        let detours = paths::detours(self.ui);
+        let cells = || {
+            self.columns
+                .iter()
+                .enumerate()
+                .flat_map(|(col, column)| column.lanes.keys().map(move |&lane| Cell { col, lane }))
+        };
+        cells()
+            .filter_map(|from| {
+                let r = self.shown(from);
+                if !r.question || r.matched.is_some() || r.amount_sat >= 0. {
+                    return None;
+                }
+                let detour = detours.iter().find(|d| d.out == r.id);
+                if !r.missing && detour.is_none() {
+                    return None;
+                }
+                let to = detour.and_then(|d| cells().find(|&c| self.shown(c).id == d.input));
+                Some(Void { from, to })
+            })
+            .collect()
     }
 
     pub(super) fn leg(&self, cell: Cell) -> (String, String) {

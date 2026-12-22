@@ -66,6 +66,7 @@ pub struct Dash {
 pub struct TxUi {
     timeline: timeline::Timeline,
     answers: timeline::answer::Answers,
+    tails: timeline::tail::Tails,
     pub period: Period,
     pub filters: Filters,
     pub rows: Vec<Row>,
@@ -129,6 +130,7 @@ impl Default for TxUi {
         TxUi {
             timeline: Default::default(),
             answers: Default::default(),
+            tails: Default::default(),
             period: Period::Auto,
             filters: Filters::default(),
             rows: vec![],
@@ -580,7 +582,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let changed = step(app);
     let prefetched = timeline::poll(app);
     let paths = timeline::paths::poll(app);
-    let answers = timeline::answer::poll(app, tx);
+    let answers = timeline::answer::poll(app, tx) | timeline::tail::poll(app);
     let folded = if app.txs.timeline.open
         && !app.txs.answers.showing()
         && !app.txs.expanded
@@ -774,6 +776,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "txs.list" => on_list(app, r),
         "txs.timeline" => timeline::reply(app, r),
         "txs.timeline.paths" => timeline::paths::reply(app, r),
+        other if other.starts_with(timeline::tail::TAG) => timeline::tail::reply(app, other, r),
         other if other.starts_with(timeline::answer::TAG) => timeline::answer::reply(app, other, r),
         "txs.dash" => on_dash(app, r),
         "txs.loans" if r.error.is_none() => {
@@ -1034,7 +1037,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         app.txs.export.open = false;
         return true;
     }
-    if app.txs.answers.close() || app.txs.timeline.fold.clear() {
+    if app.txs.answers.close() || app.txs.tails.close() || app.txs.timeline.fold.clear() {
         return true;
     }
     if app.txs.expanded {

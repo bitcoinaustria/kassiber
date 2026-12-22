@@ -10,6 +10,7 @@ mod sql;
 mod timeline;
 
 pub use dashboard::Zones;
+pub use questions::asking;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -799,10 +800,10 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     };
     let current = current(conn, scope)? || questions && only_edited(conn, scope)?;
     // An unprocessed book cannot tell a payment from a move between own wallets.
-    let question = if questions && current {
-        sql::QUESTION
+    let (question, missing) = if questions && current {
+        (sql::QUESTION, sql::UNARRIVED)
     } else {
-        "0"
+        ("0", "0")
     };
     let matches = if question == "0" {
         vec![]
@@ -1031,6 +1032,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
                 bind,
                 current,
                 question,
+                missing,
                 matches,
                 limit,
                 cursor: optional(args, "cursor")?,
@@ -1072,7 +1074,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     };
     let raw_limit = (limit * 6).max(limit + 20);
     bind.push(SqlValue::Integer(raw_limit + 1));
-    let mut raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{column} AS _sort_value,{question} AS question {FROM} WHERE {} ORDER BY {ordering} LIMIT ?",sql::PAYMENT,conditions.join(" AND ")),params_from_iter(bind))?;
+    let mut raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{column} AS _sort_value,{question} AS question,{missing} AS missing {FROM} WHERE {} ORDER BY {ordering} LIMIT ?",sql::PAYMENT,conditions.join(" AND ")),params_from_iter(bind))?;
     let raw_more = raw.len() > raw_limit as usize;
     raw.truncate(raw_limit as usize);
     let pairs = render::pairs(conn, &raw, current)?;

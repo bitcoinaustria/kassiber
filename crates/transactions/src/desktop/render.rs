@@ -227,8 +227,12 @@ pub(super) fn row(conn: &Connection, row: &Value, pair: Option<&Value>) -> Resul
 /// explained by its other leg, whatever its own columns still lack.
 pub(super) fn questioned(conn: &Connection, raw: &Value, pair: Option<&Value>) -> Result<Value> {
     let mut result = row(conn, raw, pair)?;
-    if pair.is_none() && num(raw, "question") == 1 {
+    let missing = num(raw, "missing") == 1;
+    if pair.is_none() && (missing || num(raw, "question") == 1) {
         set(&mut result, "question", Value::Bool(true));
+        if missing {
+            set(&mut result, "missing", Value::Bool(true));
+        }
     }
     Ok(result)
 }

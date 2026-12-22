@@ -960,3 +960,51 @@ fn matching_a_large_book_stays_quick() {
     println!("matched {total} pairs in {elapsed:?}");
     assert!(elapsed < std::time::Duration::from_secs(20), "{elapsed:?}");
 }
+
+#[test]
+fn an_exchange_payout_without_an_arrival_is_missing_not_just_unexplained() {
+    use kassiber_envelope::{dict, set};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    reviewed_move(conn);
+    conn.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,kind,description) VALUES
+        ('gone','w','p','exchange','p1','BTC','outbound',500000000,0,'2026-01-10T10:00:00Z','2026','withdrawal','Kraken withdrawal'),
+        ('landed','w','p','exchange','p2','BTC','outbound',700000000,0,'2026-02-10T10:00:00Z','2026','withdrawal','Kraken withdrawal'),
+        ('arrival','w','p','cold','p3','BTC','inbound',700000000,0,'2026-02-10T11:00:00Z','2026','deposit',''),
+        ('sold','w','p','exchange','p4','BTC','outbound',100000000,0,'2026-03-10T10:00:00Z','2026','sell',''),
+        ('told','w','p','exchange','p5','BTC','outbound',100000000,0,'2026-04-10T10:00:00Z','2026','withdrawal',''),
+        ('wallet','w','p','cold','p6','BTC','outbound',100000000,0,'2026-05-10T10:00:00Z','2026','withdrawal','');
+      UPDATE transactions SET note='Gift to a friend' WHERE id='told';
+      UPDATE profiles SET last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id='p' AND excluded=0) WHERE id='p';").unwrap();
+    let base = dict([("questions", Value::Bool(true))]);
+    let list = timeline_read(conn, &base).unwrap();
+    let flagged = |key: &str| {
+        let mut ids: Vec<_> = records(&list, "txs")
+            .iter()
+            .filter(|row| get(row, key).is_some())
+            .map(py_id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    // An arrival a day later at most settles it, even past the importer's text.
+    assert_eq!(flagged("match"), ["arrival", "landed"]);
+    assert_eq!(flagged("missing"), ["gone", "landed"]);
+    let mut args = base.clone();
+    set(&mut args, "timeline", dict([("scale", s("year"))]));
+    let summary = timeline_read(conn, &args).unwrap();
+    let year = &records(&summary, "buckets")[1];
+    for (key, n) in [("missing", 1), ("matches", 1), ("questions", 1)] {
+        assert_eq!(get(year, key), Some(&Value::Int(n.into())), "{key}");
+    }
+    let ids = ["gone", "sold", "wallet", "g"].map(str::to_owned).into();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let asking = desktop::asking(conn, &scope, &ids).unwrap();
+    assert_eq!(asking["gone"], "missing");
+    assert_eq!(asking["wallet"], "question");
+    assert!(!asking.contains_key("sold"));
+}

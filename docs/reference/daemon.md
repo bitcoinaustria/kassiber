@@ -362,7 +362,11 @@ own wallets (same asset, received between one hour before and one day after
 the send, a fee of at most 1% or 2,500 sats, not declined) also carry a
 `match` with the other side's `id`, `account`, `occurredAt`, `amountSat` and
 `feeSat`, inside the filter or not. They count once, where the payment left,
-as `matches`, `firstMatch` and `nextMatch` instead of as questions. A match
+as `matches`, `firstMatch` and `nextMatch` instead of as questions. An exchange withdrawal
+without any arrival, note, tag or classification carries `missing: true` as
+well and is counted as `missing`, `firstMissing` and `nextMissing` instead,
+whatever text the importer gave it. A period's preview shows a history gap
+first, then such a payment. A match
 is a display hint and never changes the books. With this flag, links from the last journal run stay visible
 while only transaction edits or declined matches wait for the next run. After an import, link
 change or upgrade the response behaves as without them and marks no questions.
@@ -627,7 +631,9 @@ may return no paths even when other economic activity is available.
 For the desktop timeline, `ui.transfers.list` accepts `economics: true`
 with `timeline_paths: true` and no paging, grouping or annual filter.
 This read returns `input_version`, `limited` and a bounded `paths` array
-with only `out_id`, `in_id`, `hops` and `competing`. It reuses the same
+with `out_id`, `in_id`, `hops`, `competing`, `gap_id`, `difference_msat` and
+the times `out_at` and `in_at`. `asks` is `question` or `missing` while the
+outgoing payment is unexplained (see `questions` below), otherwise null. It reuses the same
 local search and skips price comparisons and journal projections. The
 assistant continues to use the ordinary economics read.
 

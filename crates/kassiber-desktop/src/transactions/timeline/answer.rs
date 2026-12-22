@@ -10,8 +10,9 @@ use rune_kit::Placement;
 use serde_json::{Value, json};
 
 use super::board::Board;
-use super::index::{Goal, Slot};
-use super::{ListState, selected_row};
+use super::index::{Goal, Index, Slot};
+use super::paths::{self, Detour};
+use super::{ListState, TxUi, selected_row};
 use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::custody::unlink::common;
 use crate::i18n::{has, t, tr};
@@ -39,6 +40,8 @@ pub(in crate::transactions) struct Answers {
     arriving: bool,
     /// Started from the toolbar: an answer leads to the next of these.
     walk: Option<Goal>,
+    /// Where the walk through all gaps stands.
+    stage: Option<Goal>,
     /// Outlives the card, so an answer under way still lands after closing it.
     saving: Option<Save>,
     undoing: Option<(Ticket, Vec<Edit>)>,
@@ -52,6 +55,8 @@ struct Question {
     slot: Slot,
     wallet: String,
     row: Row,
+    /// The proven way back, when the coins returned from an unknown wallet.
+    detour: Option<Detour>,
     step: Step,
     error: Option<String>,
     /// App clock when it opened, for the short pulse along the strip.
@@ -69,6 +74,10 @@ enum Step {
     /// Is it the move the core found?
     Match(Plan),
     Ask,
+    /// The coins may have gone to a wallet the book does not know.
+    Missing,
+    /// Joining both ends without that wallet.
+    Bridge(Plan),
     /// The other side is one of the owner's wallets: linked or not yet added.
     Own,
     Income(Plan),
@@ -81,6 +90,7 @@ struct Save {
     wallet: String,
     pos: usize,
     kind: &'static str,
+    goal: Goal,
     stage: Stage,
 }
 
@@ -92,6 +102,7 @@ enum Stage {
     Event,
     Link,
     Decline,
+    Bridge,
 }
 
 impl Answers {
@@ -167,19 +178,135 @@ pub(super) fn walk(a: &mut App, goal: Goal) {
     let here = ui.answers.open.as_ref().map(|q| q.row.id.clone());
     let target = ui.timeline.next_review(ui.timeline.index(ui), goal);
     a.txs.answers.close();
-    a.txs.answers.walk = Some(goal);
-    let Some((slot, wallet, pos)) = target else {
+    let Some(target) = target else {
         return;
     };
-    if wallet.is_empty() {
-        a.txs.timeline.target(slot, wallet, pos, goal);
-        a.txs.answers.arriving = true;
-        return;
-    }
-    open(a, slot, &wallet, pos);
+    go(a, goal, target);
     // The only question left: skipping it closes the card.
     if here.is_some() && a.txs.answers.open.as_ref().map(|q| &q.row.id) == here.as_ref() {
         a.txs.answers.close();
+    }
+}
+
+fn go(a: &mut App, goal: Goal, (slot, wallet, pos): (Slot, String, usize)) {
+    a.txs.answers.close();
+    if goal == Goal::Gap {
+        // Missing history is explained beside the event below the board.
+        return a.txs.timeline.target(slot, wallet, pos, goal);
+    }
+    a.txs.answers.walk = Some(goal);
+    if !wallet.is_empty() {
+        return open(a, slot, &wallet, pos);
+    }
+    if a.txs.timeline.remote().is_some() {
+        a.txs.timeline.target(slot, wallet, pos, goal);
+        a.txs.answers.arriving = true;
+    } else {
+        a.txs.timeline.jump(slot);
+    }
+}
+
+/// A missing link is settled with one press, a missing wallet needs an import,
+/// and missing history needs a file. Offer them in that order.
+const GAPS: [Goal; 3] = [Goal::Match, Goal::Missing, Goal::Gap];
+
+/// Missing wallets include the detours, which arrive in a read of their own.
+fn targets(ui: &TxUi, index: &Index, goal: Goal) -> Vec<(Slot, usize, usize)> {
+    let mut found = index.targets(goal).to_vec();
+    if goal == Goal::Missing {
+        let rows = ui.timeline.rows(ui);
+        for d in paths::detours(ui).iter().filter(|d| !d.counted) {
+            let slot = Slot::new(&d.left.replace('T', " "), ui.timeline.scale);
+            let cell = index
+                .columns
+                .binary_search_by_key(&slot, |c| c.slot)
+                .ok()
+                .and_then(|col| {
+                    index.columns[col].lanes.iter().find_map(|(&lane, cell)| {
+                        let at = cell.rows.iter().position(|&i| rows[i].id == d.out)?;
+                        // A remote period previews one event.
+                        let pos = if ui.timeline.remote().is_some() {
+                            cell.shown()
+                        } else {
+                            at
+                        };
+                        rows[cell.rows[at]].question.then_some((lane, pos))
+                    })
+                });
+            match cell {
+                Some((lane, pos)) => found.push((slot, lane, pos)),
+                None if ui.timeline.remote().is_some() => found.push((slot, usize::MAX, 0)),
+                None => {}
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+    }
+    found
+}
+
+/// Matches to confirm, and everything else that is missing.
+pub(super) fn open_gaps(ui: &TxUi, index: &Index) -> (usize, usize) {
+    let counted = index.targets(Goal::Missing).len();
+    let detours = targets(ui, index, Goal::Missing)
+        .len()
+        .saturating_sub(counted);
+    (index.matches, index.missing + detours + index.gaps)
+}
+
+/// The next gap of any kind, from the last one back to the first.
+pub(super) fn next_gap(a: &mut App) {
+    if blocked(a) {
+        return;
+    }
+    let ui = &a.txs;
+    let index = ui.timeline.index(ui);
+    let name = |lane: usize| index.wallets.get(lane).cloned().unwrap_or_default();
+    let here = ui
+        .timeline
+        .selected
+        .as_ref()
+        .map(|(slot, wallet)| (*slot, wallet.clone(), ui.timeline.event_pos));
+    let start = ui
+        .answers
+        .stage
+        .and_then(|stage| GAPS.iter().position(|g| *g == stage));
+    let mut target = None;
+    if let (Some(i), Some(here)) = (start, &here) {
+        let goal = GAPS[i];
+        let inside = ui
+            .timeline
+            .remote()
+            .and_then(|c| c.next_event(&(here.0, here.1.clone()), here.2, goal));
+        target = match inside {
+            Some(pos) => Some((goal, (here.0, here.1.clone(), pos))),
+            None => targets(ui, index, goal)
+                .into_iter()
+                .map(|(slot, lane, pos)| (slot, name(lane), pos))
+                .find(|t| t > here)
+                .map(|t| (goal, t)),
+        };
+    }
+    if target.is_none() {
+        let first = start.map_or(0, |i| i + 1);
+        target = (0..GAPS.len()).find_map(|n| {
+            let goal = GAPS[(first + n) % GAPS.len()];
+            let &(slot, lane, pos) = targets(ui, index, goal).first()?;
+            Some((goal, (slot, name(lane), pos)))
+        });
+    }
+    let open = ui.answers.showing();
+    let Some((goal, target)) = target else {
+        a.txs.answers.close();
+        return;
+    };
+    let same = here.as_ref() == Some(&target);
+    a.txs.answers.stage = Some(goal);
+    if open && same {
+        // Nothing else is left to look at.
+        a.txs.answers.close();
+    } else {
+        go(a, goal, target);
     }
 }
 
@@ -200,11 +327,16 @@ fn arrive(a: &mut App) -> bool {
     if row.question {
         let clock = a.clock;
         let matched = row.matched.is_some();
+        let detour = paths::detours(&a.txs)
+            .into_iter()
+            .find(|d| d.out == row.id && !matched);
+        let missing = !matched && (row.missing || detour.is_some());
         a.txs.answers.open = Some(Question {
             slot,
             wallet,
             row,
-            step: Step::Ask,
+            detour,
+            step: if missing { Step::Missing } else { Step::Ask },
             error: None,
             since: clock,
         });
@@ -261,7 +393,7 @@ pub(in crate::transactions) fn poll(a: &mut App, tx: &mut Tx) -> bool {
             && let Some(q) = &mut a.txs.answers.open
         {
             q.row.matched = None;
-            q.step = Step::Ask;
+            q.step = unmatched(q);
             changed = true;
         }
         if !keep {
@@ -319,6 +451,7 @@ fn choose(a: &mut App, kind: &'static str) {
 }
 
 const UNKNOWN: &str = "unknown";
+const REOPEN: &str = "ui.custody.review.plan";
 
 fn remark(r: &Row) -> String {
     t(if r.flow == Flow::Incoming {
@@ -351,18 +484,41 @@ fn legs(q: &Question) -> Option<[&str; 2]> {
     })
 }
 
-fn operation(q: &Question) -> Option<Value> {
-    Some(match q.step {
-        Step::Income(_) => json!({"type":"kind_override", "transaction_id":q.row.id,
-            "kind":"income", "reason":"Answered on the timeline"}),
-        Step::Match(_) => {
-            let [out, input] = legs(q)?;
-            json!({"type":"pair", "out_transaction_id":out, "in_transaction_id":input,
+fn operations(q: &Question) -> Vec<Value> {
+    match q.step {
+        Step::Income(_) => vec![json!({"type":"kind_override", "transaction_id":q.row.id,
+            "kind":"income", "reason":"Answered on the timeline"})],
+        Step::Match(_) => legs(q).map_or(vec![], |[out, input]| {
+            vec![
+                json!({"type":"pair", "out_transaction_id":out, "in_transaction_id":input,
                 "pair_kind":"manual", "policy":"carrying-value",
-                "reason":"Confirmed on the timeline"})
-        }
-        _ => return None,
-    })
+                "reason":"Confirmed on the timeline"}),
+            ]
+        }),
+        Step::Bridge(_) => q.detour.as_ref().map_or(vec![], |d| {
+            let mut ops = vec![
+                json!({"type":"custody_gap", "action":"create", "gap_id":d.gap,
+                "reason":"Own wallet that is no longer available"}),
+            ];
+            // The card names this cost before it can be confirmed.
+            if d.cost > 0. {
+                ops.push(json!({"type":"custody_gap", "action":"classify_residual",
+                    "classification":"network_fee", "gap_id":d.gap,
+                    "reason":"Fees on the way through that wallet"}));
+            }
+            ops
+        }),
+        _ => vec![],
+    }
+}
+
+/// What a payment without a suggested counterpart asks.
+fn unmatched(q: &Question) -> Step {
+    if q.row.missing || q.detour.is_some() {
+        Step::Missing
+    } else {
+        Step::Ask
+    }
 }
 
 fn save(a: &mut App, request: &str, args: Value, kind: &'static str, stage: Stage) {
@@ -372,6 +528,13 @@ fn save(a: &mut App, request: &str, args: Value, kind: &'static str, stage: Stag
         return;
     };
     q.error = None;
+    let goal = if q.row.matched.is_some() {
+        Goal::Match
+    } else if q.row.missing || q.detour.is_some() {
+        Goal::Missing
+    } else {
+        Goal::Question
+    };
     a.txs.answers.saving = Some(Save {
         ticket,
         id: q.row.id.clone(),
@@ -379,6 +542,7 @@ fn save(a: &mut App, request: &str, args: Value, kind: &'static str, stage: Stag
         wallet: q.wallet.clone(),
         pos,
         kind,
+        goal,
         stage,
     });
 }
@@ -388,6 +552,7 @@ fn apply(a: &mut App) {
     let (plan, kind, stage) = match &q.step {
         Step::Match(plan) => (plan, "transfer", Stage::Link),
         Step::Income(plan) => (plan, "income", Stage::Income),
+        Step::Bridge(plan) => (plan, "transfer", Stage::Bridge),
         _ => return,
     };
     let (Some(book), Some(artifact)) = (&plan.book, &plan.artifact) else {
@@ -442,20 +607,21 @@ pub(in crate::transactions) fn reply(a: &mut App, tag: &str, r: &Reply) {
 
 fn planned(a: &mut App, r: &Reply) {
     let Some(q) = &a.txs.answers.open else { return };
-    let (Step::Match(plan) | Step::Income(plan)) = &q.step else {
+    let (Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan)) = &q.step else {
         return;
     };
     if !plan.ticket.as_ref().is_some_and(|ticket| ticket.answers(a)) {
         return;
     }
     let income = matches!(q.step, Step::Income(_));
-    let (book, operation) = (plan.book.clone(), operation(q));
+    let (book, operations) = (plan.book.clone(), operations(q));
     let fail = |a: &mut App, message: String| {
         if let Some(q) = &mut a.txs.answers.open {
             q.error = Some(message);
             match &mut q.step {
                 // The suggestion stands. The full dialog can still explain it.
                 Step::Match(plan) => plan.ticket = None,
+                Step::Bridge(_) => q.step = Step::Missing,
                 step => *step = Step::Ask,
             }
         }
@@ -470,11 +636,11 @@ fn planned(a: &mut App, r: &Reply) {
         });
         let args = json!({
             "expected_scope":{"workspace_id":book["workspace_id"], "profile_id":book["profile_id"]},
-            "expected_input_version":book["input_version"], "operations":[operation],
+            "expected_input_version":book["input_version"], "operations":operations,
         });
         let ticket = a.send_ticket("ui.review.plan", args, READ);
         if let Some(Question {
-            step: Step::Match(plan) | Step::Income(plan),
+            step: Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan),
             ..
         }) = &mut a.txs.answers.open
         {
@@ -495,7 +661,7 @@ fn planned(a: &mut App, r: &Reply) {
     // was the confirmation.
     let now = income && neutral(&artifact);
     if let Some(Question {
-        step: Step::Match(plan) | Step::Income(plan),
+        step: Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan),
         ..
     }) = &mut a.txs.answers.open
     {
@@ -525,7 +691,7 @@ fn saved(a: &mut App, r: &Reply) {
                 if stale && matched {
                     calculate(a, Step::Match);
                 } else if !matched {
-                    q.step = Step::Ask;
+                    q.step = unmatched(q);
                 }
                 if let Some(q) = &mut a.txs.answers.open {
                     q.error = Some(message(r));
@@ -563,6 +729,20 @@ fn saved(a: &mut App, r: &Reply) {
                 json!({"pair_id":id, "expected_scope":scope}),
             )
         }),
+        // Reopening is planned again, against the book as it is by then.
+        Stage::Bridge => a
+            .txs
+            .answers
+            .open
+            .as_ref()
+            .filter(|q| q.row.id == s.id)
+            .and_then(|q| Some(q.detour.as_ref()?.gap.clone()))
+            .map(|gap| {
+                (
+                    REOPEN,
+                    json!({"action":"reopen", "gap_id":gap, "reason":"Undone on the timeline"}),
+                )
+            }),
         Stage::Decline => r.data["id"].as_str().map(|id| {
             (
                 "ui.transfers.dismissals.delete",
@@ -600,7 +780,7 @@ fn finish(a: &mut App, s: Save, undo: Vec<Edit>, scope: Value) {
     if a.route.path() != "/transactions" {
         return a.refresh_reads();
     }
-    let linked = s.stage == Stage::Link;
+    let linked = matches!(s.stage, Stage::Link | Stage::Bridge);
     a.txs.answers.refresh_at = Some(a.clock + if linked { 0. } else { SETTLE });
     let current = a
         .txs
@@ -624,7 +804,7 @@ fn finish(a: &mut App, s: Save, undo: Vec<Edit>, scope: Value) {
         ui.timeline.invalidate();
         if let Some(q) = ui.answers.open.as_mut().filter(|_| current) {
             q.row.matched = None;
-            q.step = Step::Ask;
+            q.step = unmatched(q);
             q.error = None;
         }
         return;
@@ -633,7 +813,7 @@ fn finish(a: &mut App, s: Save, undo: Vec<Edit>, scope: Value) {
     // confirmed move as one.
     for r in ui.rows.iter_mut().filter(|r| r.id == s.id) {
         r.question = false;
-        if s.stage != Stage::Link && s.kind != UNKNOWN {
+        if !linked && s.kind != UNKNOWN {
             r.tx_type = capital(s.kind);
         } else if s.kind == UNKNOWN {
             r.counterparty = remark(r);
@@ -644,7 +824,7 @@ fn finish(a: &mut App, s: Save, undo: Vec<Edit>, scope: Value) {
             r.question = false;
         }
     }
-    let goal = if linked { Goal::Match } else { Goal::Question };
+    let goal = s.goal;
     let scale = ui.timeline.scale;
     let selection = (s.slot, s.wallet);
     let next = ui
@@ -663,6 +843,9 @@ fn finish(a: &mut App, s: Save, undo: Vec<Edit>, scope: Value) {
     if ui.answers.walk != Some(goal) {
         ui.answers.close();
         return;
+    }
+    if goal != Goal::Question {
+        return next_gap(a);
     }
     if let Some(pos) = next {
         ui.answers.open = None;
@@ -701,7 +884,7 @@ fn notify(a: &mut App, s: &Save, edits: Vec<Edit>, scope: Value) {
         }]
     };
     let title = match s.stage {
-        Stage::Link => t("transactions:timeline.answer.linked"),
+        Stage::Link | Stage::Bridge => t("transactions:timeline.answer.linked"),
         Stage::Decline => t("transactions:timeline.answer.declined"),
         _ if s.kind == UNKNOWN => t("transactions:timeline.answer.unknownSaved"),
         _ => tr(
@@ -731,7 +914,18 @@ fn undone(a: &mut App, r: &Reply) {
     {
         return;
     }
-    let (_, rest) = a.txs.answers.undoing.take().unwrap();
+    let (_, mut rest) = a.txs.answers.undoing.take().unwrap();
+    if r.kind == REOPEN && r.error.is_none() {
+        rest.insert(
+            0,
+            (
+                "ui.custody.review.apply",
+                json!({"action":"reopen", "gap_id":r.data["gap_id"],
+                    "expected_input_version":r.data["input_version"],
+                    "reason":"Undone on the timeline"}),
+            ),
+        );
+    }
     if let Some(e) = &r.error {
         let message = if r.error_detail["code"] == "conflict" {
             t("transactions:timeline.answer.undoStale")
@@ -806,6 +1000,7 @@ pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
     let incoming = q.row.flow == Flow::Incoming;
     let title = t(match (&q.step, incoming) {
         (Step::Match(_), _) => "transactions:timeline.answer.matchTitle",
+        (Step::Missing | Step::Bridge(_), _) => "transactions:timeline.answer.missingTitle",
         (_, true) => "transactions:timeline.answer.fromTitle",
         _ => "transactions:timeline.answer.toTitle",
     });
@@ -851,7 +1046,9 @@ pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
         .child(head);
     let mut body = match (&q.step, &q.row.matched) {
         (Step::Match(plan), Some(other)) => matched(a, tk, body, q, plan, other),
-        (Step::Own, _) => own(tk, body.child(booked(a, tk, q)), &q.row.id),
+        (Step::Missing, _) => missing(a, tk, body, q),
+        (Step::Bridge(plan), _) => bridge(a, tk, body, q, plan),
+        (Step::Own, _) => own(tk, body.child(booked(a, tk, q))),
         (Step::Income(plan), _) if plan.artifact.is_some() && a.txs.answers.saving.is_none() => {
             income(tk, body.child(booked(a, tk, q)), plan)
         }
@@ -898,7 +1095,7 @@ fn booked(a: &App, tk: &Tk, q: &Question) -> El {
     }
 }
 
-fn note(tk: &Tk, content: String) -> El {
+pub(super) fn note(tk: &Tk, content: String) -> El {
     text(content).font(tk.tsm(400.)).color(tk.muted_fg).wrap()
 }
 
@@ -963,28 +1160,9 @@ fn effect(plan: &Plan, artifact: &Value) -> Option<(String, bool)> {
     ))
 }
 
-fn matched(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan, other: &Match) -> El {
-    let amount = |sats: f64| super::board::units(sats, &q.row.asset);
-    let here = (q.wallet.clone(), amount(q.row.amount_sat));
-    let there = (other.wallet.clone(), amount(other.amount_sat));
-    let sides = if q.row.amount_sat < 0. {
-        [here, there]
-    } else {
-        [there, here]
-    };
-    let mut why = col().w_full().gap(tk.r(0.25));
-    for reason in reasons(q, other) {
-        why = why.child(
-            row()
-                .gap(tk.r(0.5))
-                .center_y()
-                .child(ui::ic(&I::CHECK, tk.r(0.875), tk.good.text))
-                .child(text(reason).font(tk.tsm(400.)).color(tk.fg).wrap().shrink()),
-        );
-    }
-    let saving = a.txs.answers.saving.is_some();
-    let ready = plan.artifact.is_some() && !saving;
-    let line = match &plan.artifact {
+/// How it counts now, and what the plan would change.
+fn outcome(tk: &Tk, plan: &Plan) -> El {
+    match &plan.artifact {
         Some(artifact) => {
             let mut line = col()
                 .w_full()
@@ -1013,7 +1191,20 @@ fn matched(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan, other: &Match)
             note(tk, t("transactions:timeline.answer.checking")).role("status")
         }
         None => note(tk, t("transactions:timeline.answer.asSale")),
+    }
+}
+
+fn matched(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan, other: &Match) -> El {
+    let amount = |sats: f64| super::board::units(sats, &q.row.asset);
+    let here = (q.wallet.clone(), amount(q.row.amount_sat));
+    let there = (other.wallet.clone(), amount(other.amount_sat));
+    let sides = if q.row.amount_sat < 0. {
+        [here, there]
+    } else {
+        [there, here]
     };
+    let saving = a.txs.answers.saving.is_some();
+    let ready = plan.artifact.is_some() && !saving;
     let yes = ui::button::button_busy(
         tk,
         format!("history-answer-yes-{}", q.row.id),
@@ -1043,9 +1234,9 @@ fn matched(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan, other: &Match)
         !saving,
     );
     body.child(strip(a, tk, sides, [tk.chart_btc; 2]))
-        .child(why)
+        .child(facts(tk, reasons(q, other)))
         .child(ui::hairline(tk.border))
-        .child(line)
+        .child(outcome(tk, plan))
         .child(
             row()
                 .w_full()
@@ -1060,6 +1251,192 @@ fn matched(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan, other: &Match)
                     details.on_press(look_closer)
                 }),
         )
+}
+
+/// Date and wallet of the way out, and back if there is one.
+fn way(a: &App, tk: &Tk, q: &Question) -> El {
+    let out = (
+        q.wallet.clone(),
+        super::board::units(q.row.amount_sat, &q.row.asset),
+    );
+    let other = q.detour.as_ref().map_or_else(
+        || {
+            (
+                t("transactions:timeline.answer.lane"),
+                t("transactions:timeline.answer.gone"),
+            )
+        },
+        |d| {
+            let wallet = a
+                .txs
+                .timeline
+                .rows(&a.txs)
+                .iter()
+                .find(|r| r.id == d.input)
+                .map(|r| r.wallet.clone())
+                .unwrap_or_else(|| t("transactions:timeline.answer.yours"));
+            (
+                wallet,
+                super::board::units(q.row.amount_sat.abs() - d.cost, &q.row.asset),
+            )
+        },
+    );
+    strip(a, tk, [out, other], [tk.chart_btc, tk.warn.text])
+}
+
+fn facts(tk: &Tk, found: Vec<String>) -> El {
+    let mut list = col().w_full().gap(tk.r(0.25));
+    for fact in found {
+        list = list.child(
+            row()
+                .gap(tk.r(0.5))
+                .center_y()
+                .child(ui::ic(&I::CHECK, tk.r(0.875), tk.good.text))
+                .child(text(fact).font(tk.tsm(400.)).color(tk.fg).wrap().shrink()),
+        );
+    }
+    list
+}
+
+fn missing(a: &App, tk: &Tk, body: El, q: &Question) -> El {
+    let working = a.txs.answers.saving.as_ref().map(|s| s.kind);
+    let enabled = working.is_none();
+    let id = &q.row.id;
+    let day =
+        |at: &str| Slot::new(&at.replace('T', " "), super::Scale::Day).label(super::Scale::Day);
+    let found = match &q.detour {
+        Some(d) => vec![
+            tr(
+                "transactions:timeline.answer.cameBack",
+                &[("date", &day(&d.back))],
+            ),
+            crate::i18n::tc("transactions:timeline.answer.proven", d.hops, &[]),
+        ],
+        None => vec![
+            tr(
+                "transactions:timeline.answer.paidOut",
+                &[("wallet", &q.wallet)],
+            ),
+            t("transactions:timeline.answer.nowhere"),
+        ],
+    };
+    let mut list = col()
+        .key("history-answer-choices")
+        .role("group")
+        .w_full()
+        .gap(tk.r(0.375));
+    let mut choice = |key: &str, label: &str, hint: &str, run: fn(&mut App), busy: bool| {
+        let el = option(
+            tk,
+            format!("history-answer-{key}-{id}"),
+            label,
+            t(hint),
+            busy,
+            enabled,
+        );
+        let el = if enabled { el.on_press(run) } else { el };
+        list = std::mem::replace(&mut list, col()).child(el);
+    };
+    choice(
+        "add",
+        "transactions:timeline.answer.addWallet",
+        "transactions:timeline.answer.addWalletHint",
+        connect,
+        false,
+    );
+    if q.detour.is_some() {
+        choice(
+            "bridge",
+            "transactions:timeline.answer.lost",
+            "transactions:timeline.answer.lostHint",
+            |a| calculate(a, Step::Bridge),
+            false,
+        );
+    } else {
+        choice(
+            "search",
+            "transactions:timeline.answer.here",
+            "transactions:timeline.answer.hereHint",
+            search,
+            false,
+        );
+    }
+    choice(
+        "spend",
+        "transactions:timeline.answer.wasPaid",
+        "transactions:timeline.answer.stays",
+        |a| choose(a, "spend"),
+        working == Some("spend"),
+    );
+    body.child(way(a, tk, q))
+        .child(facts(tk, found))
+        .child(note(tk, t("transactions:timeline.answer.asSale")))
+        .child(list)
+        .child(foot(a, tk, q, working))
+}
+
+fn bridge(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan) -> El {
+    let saving = a.txs.answers.saving.is_some();
+    let ready = plan.artifact.is_some() && !saving;
+    let mut body = body
+        .child(way(a, tk, q))
+        .child(note(tk, t("transactions:timeline.answer.bridgeText")));
+    if let Some(d) = q.detour.as_ref().filter(|d| d.cost > 0.) {
+        body = body.child(note(
+            tk,
+            tr(
+                "transactions:timeline.answer.bridgeFee",
+                &[("amount", &super::board::units(d.cost, &q.row.asset))],
+            ),
+        ));
+    }
+    let yes = ui::button::button_busy(
+        tk,
+        format!("history-answer-join-{}", q.row.id),
+        Variant::Default,
+        Size::Sm,
+        !ready,
+        None,
+        &t("transactions:timeline.answer.join"),
+        ready,
+    );
+    let undecided = button(
+        tk,
+        "history-answer-back",
+        Variant::Link,
+        Size::Sm,
+        None,
+        &t("transactions:timeline.answer.back"),
+        !saving,
+    );
+    body.child(ui::hairline(tk.border))
+        .child(outcome(tk, plan))
+        .child(
+            row()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(if ready { yes.on_press(apply) } else { yes })
+                .child(if saving {
+                    undecided
+                } else {
+                    undecided.on_press(|a: &mut App| step(a, Step::Missing))
+                }),
+        )
+}
+
+fn connect(a: &mut App) {
+    if !blocked(a) && !a.ov.add_open && !crate::wallets::add::submitting(a) {
+        a.txs.answers.close();
+        crate::wallets::add::open(a, Some("descriptor"));
+    }
+}
+
+fn search(a: &mut App) {
+    let id = a.txs.answers.open.as_ref().map(|q| q.row.id.clone());
+    if !blocked(a) && id.is_some() {
+        a.txs.answers.close();
+        crate::custody::page::open_link(a, id);
+    }
 }
 
 /// Every figure of the change, in the dialog that also handles odd cases.
@@ -1077,7 +1454,14 @@ fn look_closer(a: &mut App) {
 }
 
 /// One answer with what it changes. The whole row is the button.
-fn option(tk: &Tk, key: String, label: &str, hint: String, busy: bool, enabled: bool) -> El {
+pub(super) fn option(
+    tk: &Tk,
+    key: String,
+    label: &str,
+    hint: String,
+    busy: bool,
+    enabled: bool,
+) -> El {
     let name = t(label);
     let mut el = row()
         .key(key)
@@ -1110,6 +1494,50 @@ fn option(tk: &Tk, key: String, label: &str, hint: String, busy: bool, enabled: 
         ));
     }
     if enabled { el } else { el.opacity(0.6) }
+}
+
+fn foot(a: &App, tk: &Tk, q: &Question, working: Option<&str>) -> El {
+    let (id, enabled) = (&q.row.id, working.is_none());
+    let unknown = ui::button::button_busy(
+        tk,
+        format!("history-answer-unknown-{id}"),
+        Variant::Link,
+        Size::Sm,
+        working == Some(UNKNOWN),
+        None,
+        &t("transactions:timeline.answer.unknown"),
+        enabled,
+    );
+    let mut foot = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .child(if enabled {
+            unknown.on_press(|a: &mut App| choose(a, UNKNOWN))
+        } else {
+            unknown
+        });
+    if a.txs.answers.walk.is_some() && enabled {
+        foot = foot.child(
+            button(
+                tk,
+                format!("history-answer-skip-{id}"),
+                Variant::Link,
+                Size::Sm,
+                None,
+                &t("transactions:timeline.answer.skip"),
+                true,
+            )
+            .on_press(|a: &mut App| {
+                if a.txs.answers.walk == Some(Goal::Question) {
+                    walk(a, Goal::Question);
+                } else {
+                    next_gap(a);
+                }
+            }),
+        );
+    }
+    foot
 }
 
 fn ask(a: &App, tk: &Tk, body: El, q: &Question, incoming: bool) -> El {
@@ -1174,39 +1602,6 @@ fn ask(a: &App, tk: &Tk, body: El, q: &Question, incoming: bool) -> El {
     } else {
         el
     });
-    let unknown = ui::button::button_busy(
-        tk,
-        format!("history-answer-unknown-{id}"),
-        Variant::Link,
-        Size::Sm,
-        working == Some(UNKNOWN),
-        None,
-        &t("transactions:timeline.answer.unknown"),
-        enabled,
-    );
-    let mut foot = row()
-        .w_full()
-        .center_y()
-        .justify_between()
-        .child(if enabled {
-            unknown.on_press(|a: &mut App| choose(a, UNKNOWN))
-        } else {
-            unknown
-        });
-    if a.txs.answers.walk == Some(Goal::Question) && enabled {
-        foot = foot.child(
-            button(
-                tk,
-                format!("history-answer-skip-{id}"),
-                Variant::Link,
-                Size::Sm,
-                None,
-                &t("transactions:timeline.answer.skip"),
-                true,
-            )
-            .on_press(|a: &mut App| walk(a, Goal::Question)),
-        );
-    }
     body.child(note(
         tk,
         t(if incoming {
@@ -1216,7 +1611,7 @@ fn ask(a: &App, tk: &Tk, body: El, q: &Question, incoming: bool) -> El {
         }),
     ))
     .child(list)
-    .child(foot)
+    .child(foot(a, tk, q, working))
 }
 
 fn step(a: &mut App, to: Step) {
@@ -1241,8 +1636,7 @@ fn back(tk: &Tk) -> El {
     .on_press(|a: &mut App| step(a, Step::Ask))
 }
 
-fn own(tk: &Tk, body: El, id: &str) -> El {
-    let id = id.to_owned();
+fn own(tk: &Tk, body: El) -> El {
     let list = col().role("group").w_full().gap(tk.r(0.375));
     body.child(note(tk, t("transactions:timeline.answer.noMatch")))
         .child(
@@ -1255,12 +1649,7 @@ fn own(tk: &Tk, body: El, id: &str) -> El {
                     false,
                     true,
                 )
-                .on_press(move |a: &mut App| {
-                    if !blocked(a) {
-                        a.txs.answers.close();
-                        crate::custody::page::open_link(a, Some(id.clone()));
-                    }
-                }),
+                .on_press(search),
             )
             .child(
                 option(
@@ -1271,12 +1660,7 @@ fn own(tk: &Tk, body: El, id: &str) -> El {
                     false,
                     true,
                 )
-                .on_press(|a: &mut App| {
-                    if !blocked(a) && !a.ov.add_open && !crate::wallets::add::submitting(a) {
-                        a.txs.answers.close();
-                        crate::wallets::add::open(a, Some("descriptor"));
-                    }
-                }),
+                .on_press(connect),
             ),
         )
         .child(row().child(back(tk)))
@@ -1390,7 +1774,7 @@ pub(in crate::transactions) fn scene(a: &mut App) {
     }
     a.txs.invalidate_wallet_labels();
     a.txs.refilter(fiat);
-    walk(a, Goal::Match);
+    next_gap(a);
     // The book behind the scene does not have these payments.
     if let Some(q) = &mut a.txs.answers.open {
         q.step = Step::Match(Plan {

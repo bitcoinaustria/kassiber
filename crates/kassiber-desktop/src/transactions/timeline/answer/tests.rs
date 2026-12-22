@@ -130,7 +130,7 @@ fn a_match_shows_reasons_and_effect_and_is_linked_with_one_press() {
     let index = rt.state.txs.timeline.index(&rt.state.txs);
     // The two payments are one question, apart from those without a match.
     assert_eq!((index.matches, index.questions), (1, 2));
-    press(&mut rt, "history-match-next");
+    press(&mut rt, "history-gap-next");
     assert_eq!(current(&rt), "sent");
     // Nothing can be confirmed before its effect is known.
     rt.update(|a, _| apply(a));
@@ -247,7 +247,7 @@ fn failures_keep_the_question_and_a_changed_book_is_calculated_again() {
         ("in", Some("busy"))
     );
     assert!(rt.state.txs.rows[0].question);
-    press(&mut rt, "history-match-next");
+    press(&mut rt, "history-gap-next");
     respond(&mut rt, "ui.review.cases", Ok(cases()));
     respond(&mut rt, "ui.review.plan", Ok(plan(json!([]))));
     press(&mut rt, "history-answer-yes-sent");
@@ -298,7 +298,7 @@ fn income_shows_its_effect_unless_there_is_none() {
 #[test]
 fn a_reread_keeps_the_card_until_the_payment_is_explained() {
     let mut rt = asking();
-    press(&mut rt, "history-match-next");
+    press(&mut rt, "history-gap-next");
     rt.update(|a, _| a.txs.refreshing = true);
     tick(&mut rt);
     assert!(rt.find(CARD).is_some() && rt.find("history-plot").is_some());
@@ -328,10 +328,10 @@ fn skipping_escape_and_privacy_leave_no_card_behind() {
         assert!(crate::transactions::on_key(a, &key, tx));
     });
     assert!(!rt.state.txs.answers.showing());
-    press(&mut rt, "history-match-next");
+    press(&mut rt, "history-gap-next");
     rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
     settle(&mut rt);
-    for key in [CARD, "history-question-next", "history-match-next"] {
+    for key in [CARD, "history-question-next", "history-gap-next"] {
         assert!(rt.find(key).is_none(), "{key}");
     }
     tick(&mut rt);
@@ -388,4 +388,137 @@ fn a_question_outside_the_loaded_dates_is_read_before_it_is_asked() {
         assert!(h.retained.is_some());
         assert_eq!(h.index(&a.txs).columns.len(), 27);
     });
+}
+
+/// A payout that never arrived, and one that came back over an unknown wallet.
+fn with_gaps() -> Runtime<App> {
+    let mut rt = asking();
+    rt.update(|a, _| {
+        let mut list = rows(&[]);
+        list.as_array_mut().unwrap().extend([
+            json!({"id":"buy","account":"Kraken","amountSat":9000000,"asset":"BTC","counter":"Kraken","type":"Buy","date":"2025-01-09 10:00","conf":1}),
+            json!({"id":"gone","account":"Kraken","amountSat":-5000000,"asset":"BTC","type":"Withdrawal","date":"2025-01-12 10:00","conf":1,"question":true,"missing":true}),
+            json!({"id":"away","account":"Sparrow","amountSat":-900000,"asset":"BTC","type":"Withdrawal","date":"2024-10-08 09:00","conf":1,"question":true}),
+            json!({"id":"back","account":"Vault","amountSat":895000,"asset":"BTC","type":"Deposit","date":"2025-03-20 18:20","conf":1,"question":true}),
+        ]);
+        page(a, list, false);
+        a.txs.list_key = "{}".into();
+        paths::poll(a);
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == "txs.timeline.paths")
+            .expect("path read")
+            .0
+            .clone();
+        drop_answers(a);
+        let path = |out: &str, input: &str, asks: Value| {
+            json!({"out_id":out,"in_id":input,"hops":2,"competing":true,"gap_id":format!("cg_{out}"),
+                "difference_msat":"5000000","asks":asks,
+                "out_at":"2024-10-08T09:00:00Z","in_at":"2025-03-20T18:20:00Z"})
+        };
+        answer(
+            a,
+            &id,
+            "ui.transfers.list",
+            json!({"input_version":7,"limited":false,"paths":[
+                path("away", "back", json!("question")),
+                // Settled already, and two ways to one receipt.
+                path("told", "x", Value::Null),
+                path("either", "same", json!("question")),
+                path("or", "same", json!("question")),
+            ]}),
+        );
+        a.pump();
+        a.sent.clear();
+    });
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn missing_wallets_get_a_lane_and_one_button_leads_through_every_gap() {
+    let mut rt = with_gaps();
+    assert!(rt.find("history-lane-missing").is_some());
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!(open_gaps(&rt.state.txs, index), (1, 2));
+    // The payout stands for its month, although a purchase came first.
+    let keys: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.key.as_deref())
+        .filter(|k| k.starts_with("history-void-"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    let mut seen = vec![];
+    for _ in 0..4 {
+        press(&mut rt, "history-gap-next");
+        seen.push(current(&rt).to_owned());
+    }
+    assert_eq!(seen, ["sent", "away", "gone", "sent"]);
+    // The receipt at the other end opens the same question.
+    rt.update(|a, _| {
+        a.txs.answers.close();
+    });
+    settle(&mut rt);
+    press(&mut rt, &keys[0]);
+    assert!(["away", "gone"].contains(&current(&rt)));
+    rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
+    settle(&mut rt);
+    assert!(rt.find("history-lane-missing").is_none());
+}
+
+#[test]
+fn a_proven_detour_is_joined_with_its_cost_and_reopened_against_the_current_book() {
+    let mut rt = with_gaps();
+    rt.update(|a, _| {
+        let slot = Slot::new("2024-10-08", super::super::Scale::Month);
+        open(a, slot, "Sparrow", 0);
+    });
+    settle(&mut rt);
+    press(&mut rt, "history-answer-bridge-away");
+    respond(&mut rt, "ui.review.cases", Ok(cases()));
+    let args = respond(&mut rt, "ui.review.plan", Ok(plan(json!([]))));
+    let ops = args["operations"].as_array().unwrap();
+    assert_eq!(ops.len(), 2);
+    assert_eq!(
+        (&ops[0]["action"], &ops[0]["gap_id"]),
+        (&json!("create"), &json!("cg_away"))
+    );
+    assert_eq!(ops[1]["classification"], "network_fee");
+    press(&mut rt, "history-answer-join-away");
+    respond(&mut rt, "ui.review.apply", Ok(json!({})));
+    assert!(!rt.state.txs.answers.showing());
+    undo(&mut rt);
+    let args = respond(
+        &mut rt,
+        "ui.custody.review.plan",
+        Ok(json!({"gap_id":"cg_away","input_version":12})),
+    );
+    assert_eq!(args["action"], "reopen");
+    let args = respond(&mut rt, "ui.custody.review.apply", Ok(json!({})));
+    assert_eq!(
+        (&args["gap_id"], &args["expected_input_version"]),
+        (&json!("cg_away"), &json!(12))
+    );
+}
+
+#[test]
+fn an_unarrived_payout_offers_no_shortcut_without_the_other_end() {
+    let mut rt = with_gaps();
+    rt.update(|a, _| {
+        let slot = Slot::new("2025-01-12", super::super::Scale::Month);
+        open(a, slot, "Kraken", 1);
+    });
+    settle(&mut rt);
+    assert_eq!(current(&rt), "gone");
+    assert!(rt.find("history-answer-bridge-gone").is_none());
+    assert!(rt.find("history-answer-add-gone").is_some());
+    press(&mut rt, "history-answer-spend-gone");
+    let done = json!({"transaction_id":"gone","history_event_id":"e"});
+    let args = respond(&mut rt, UPDATE, Ok(done));
+    assert_eq!(args["kind"], "spend");
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!(open_gaps(&rt.state.txs, index), (1, 1));
 }

@@ -360,6 +360,8 @@ pub struct Row {
     pub paired: Option<Paired>,
     /// The core found no explanation for this payment (`questions` on the list).
     pub question: bool,
+    /// An exchange paid it out and nothing in the book received it.
+    pub missing: bool,
     /// The one other unexplained payment it fits as a move between own wallets.
     pub matched: Option<Match>,
 }
@@ -588,6 +590,7 @@ impl Row {
             chain,
             paired,
             question: v["question"] == true,
+            missing: v["missing"] == true,
             matched: v.get("match").and_then(|m| {
                 Some(Match {
                     id: os(m, "id")?,

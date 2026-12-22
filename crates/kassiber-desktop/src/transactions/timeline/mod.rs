@@ -7,6 +7,7 @@ mod index;
 mod navigation;
 mod overview;
 pub(super) mod paths;
+pub(super) mod tail;
 #[cfg(test)]
 use navigation::prefetch;
 
@@ -324,7 +325,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(time);
     let mut actions = row().gap(tk.r(0.5)).center_y().justify_end().flex_wrap();
     if ready {
-        actions = actions.child(board::tools(tk, h, h.index(ui), hide));
+        actions = actions.child(board::tools(tk, ui, h.index(ui), hide));
     }
     if !hide {
         actions = actions.child(table::filters_menu(app, tk, layer));
@@ -493,12 +494,15 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         label_w,
         cell_w,
         node_limit: min_w * 1.12,
+        voids: vec![],
     };
+    board.voids = board.find_voids();
     board.fit_amounts();
     board.offset = position.fract() * board.cell_w;
     board.width = board.width.max(label_w + board.cell_w * visible as f32);
     let (graph, details, vertical) = board.render();
     answer::card(app, tk, &board, layer);
+    tail::card(app, tk, &board, layer);
     card = card
         .child(
             col()
@@ -679,7 +683,7 @@ fn selected_row(ui: &TxUi, pos: usize) -> Option<&Row> {
             return Some(row);
         }
         // The representative the calendar picks for a period.
-        if pos == activity.first_gap.unwrap_or(0) {
+        if pos == activity.shown() {
             return c.previews.get(*activity.rows.first()?);
         }
         return None;

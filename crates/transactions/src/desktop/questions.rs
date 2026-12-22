@@ -35,8 +35,9 @@ pub(super) fn matches(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<(Strin
         conn,
         &format!(
             "SELECT t.id,t.wallet_id,upper(t.asset) AS asset,t.occurred_at,t.direction,t.amount,t.fee
-             {FROM} WHERE t.profile_id=? AND {}=1",
-            sql::QUESTION
+             {FROM} WHERE t.profile_id=? AND 1 IN ({},{})",
+            sql::QUESTION,
+            sql::UNARRIVED
         ),
         [scope.profile_id],
     )?;
@@ -104,6 +105,41 @@ pub(super) fn matches(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<(Strin
         .filter_map(|(sent, j)| {
             let j = j.filter(|&j| claims[j] == 1)?;
             Some((sent.id, input[j].id.clone()))
+        })
+        .collect())
+}
+
+/// Which of these transactions still ask the owner something: `question`, or
+/// `missing` for an exchange payout that arrived nowhere in the book.
+pub fn asking(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    ids: &BTreeSet<String>,
+) -> Result<BTreeMap<String, &'static str>> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let list = Value::List(ids.iter().map(|id| s(id.as_str())).collect());
+    let found = rows(
+        conn,
+        &format!(
+            "SELECT t.id,{} AS missing {FROM} WHERE t.profile_id=? AND 1 IN ({},{})
+             AND t.id IN (SELECT value FROM json_each(?))",
+            sql::UNARRIVED,
+            sql::QUESTION,
+            sql::UNARRIVED
+        ),
+        [scope.profile_id, &crate::metadata::json(&list)?],
+    )?;
+    Ok(found
+        .iter()
+        .map(|row| {
+            let state = if num(row, "missing") == 1 {
+                "missing"
+            } else {
+                "question"
+            };
+            (text(row, "id").to_owned(), state)
         })
         .collect())
 }

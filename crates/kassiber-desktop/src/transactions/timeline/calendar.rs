@@ -60,6 +60,7 @@ struct Bucket {
     reviews: usize,
     questions: usize,
     matches: usize,
+    missing: usize,
 }
 #[derive(Clone, PartialEq)]
 enum Read {
@@ -93,7 +94,7 @@ pub(super) struct Calendar {
     pub previews: Vec<Row>,
     slice: Option<(Slot, String, usize)>,
     events: Vec<Row>,
-    next: Vec<[Option<usize>; 4]>,
+    next: Vec<[Option<usize>; 5]>,
     pub wanted: Option<usize>,
 }
 
@@ -143,6 +144,7 @@ impl Calendar {
             let b = &mut self.buckets[i];
             let open = match goal {
                 Goal::Match => &mut b.matches,
+                Goal::Missing => &mut b.missing,
                 _ => &mut b.questions,
             };
             *open = open.saturating_sub(1);
@@ -150,6 +152,7 @@ impl Calendar {
         let slot = selection.0.key(scale);
         let first = match goal {
             Goal::Match => "firstMatch",
+            Goal::Missing => "firstMissing",
             _ => "firstQuestion",
         };
         for cell in &mut self.cells {
@@ -168,6 +171,7 @@ impl Calendar {
             index.reviews += b.reviews;
             index.questions += b.questions;
             index.matches += b.matches;
+            index.missing += b.missing;
             index.columns.push(Column {
                 slot: b.slot,
                 through_events: total,
@@ -209,6 +213,7 @@ impl Calendar {
                 first_gap: number(&cell["firstGap"]),
                 first_question: number(&cell["firstQuestion"]),
                 first_match: number(&cell["firstMatch"]),
+                first_missing: number(&cell["firstMissing"]),
                 ..Default::default()
             };
             activity.rows.push(row);
@@ -225,6 +230,9 @@ impl Calendar {
             }
             if let Some(pos) = number(&cell["firstMatch"]) {
                 index.match_targets.push((slot, lane, pos));
+            }
+            if let Some(pos) = number(&cell["firstMissing"]) {
+                index.missing_targets.push((slot, lane, pos));
             }
         }
         // Unloaded dates are navigable immediately. Resolve the wallet only
@@ -245,11 +253,15 @@ impl Calendar {
             if b.matches > 0 {
                 index.match_targets.push((b.slot, usize::MAX, 0));
             }
+            if b.missing > 0 {
+                index.missing_targets.push((b.slot, usize::MAX, 0));
+            }
         }
         index.gap_targets.sort_unstable();
         index.review.sort_unstable();
         index.question_targets.sort_unstable();
         index.match_targets.sort_unstable();
+        index.missing_targets.sort_unstable();
         index
     }
 
@@ -369,10 +381,11 @@ impl Calendar {
                     let reviews = number(&item["reviews"])?;
                     let questions = number(&item["questions"]).unwrap_or(0);
                     let matches = number(&item["matches"]).unwrap_or(0);
+                    let missing = number(&item["missing"]).unwrap_or(0);
                     if count == 0
                         || gaps > reviews
                         || reviews > count
-                        || questions + matches > count
+                        || questions + matches + missing > count
                         || buckets.last().is_some_and(|b: &Bucket| b.slot >= slot)
                     {
                         return None;
@@ -385,6 +398,7 @@ impl Calendar {
                         reviews,
                         questions,
                         matches,
+                        missing,
                     });
                 }
                 self.buckets = buckets;
@@ -413,8 +427,14 @@ impl Calendar {
                     }
                     events.push(rows.remove(item["id"].as_str()?)?);
                     next.push(
-                        ["nextGap", "nextReview", "nextQuestion", "nextMatch"]
-                            .map(|name| number(&item[name])),
+                        [
+                            "nextGap",
+                            "nextReview",
+                            "nextQuestion",
+                            "nextMatch",
+                            "nextMissing",
+                        ]
+                        .map(|name| number(&item[name])),
                     );
                 }
                 if events.is_empty() {

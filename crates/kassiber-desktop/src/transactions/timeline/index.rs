@@ -28,6 +28,7 @@ pub(super) enum Goal {
     Review,
     Question,
     Match,
+    Missing,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -101,6 +102,7 @@ pub(super) struct Activity {
     pub first_gap: Option<usize>,
     pub first_question: Option<usize>,
     pub first_match: Option<usize>,
+    pub first_missing: Option<usize>,
     pub flows: [bool; 5],
 }
 
@@ -111,6 +113,11 @@ impl Activity {
         self.review |= row.status == Status::Review;
         // A suggested pairing must not turn an observed receipt into an internal move.
         self.flows[row.flow as usize] = true;
+    }
+
+    /// The event that stands for the period: what is missing comes first.
+    pub fn shown(&self) -> usize {
+        self.first_gap.or(self.first_missing).unwrap_or(0)
     }
 
     pub fn kinds(&self) -> impl Iterator<Item = Flow> + '_ {
@@ -135,10 +142,12 @@ pub(super) struct Index {
     pub gap_targets: Vec<(Slot, usize, usize)>,
     pub question_targets: Vec<(Slot, usize, usize)>,
     pub match_targets: Vec<(Slot, usize, usize)>,
+    pub missing_targets: Vec<(Slot, usize, usize)>,
     pub gaps: usize,
     pub reviews: usize,
     pub questions: usize,
     pub matches: usize,
+    pub missing: usize,
 }
 
 impl Index {
@@ -167,6 +176,7 @@ impl Index {
             Goal::Review => &self.review,
             Goal::Question => &self.question_targets,
             Goal::Match => &self.match_targets,
+            Goal::Missing => &self.missing_targets,
         }
     }
 
@@ -214,6 +224,7 @@ impl Index {
         let mut gap_targets = Vec::new();
         let mut question_targets = Vec::new();
         let mut match_targets = Vec::new();
+        let mut missing_targets = Vec::new();
         let mut gaps = 0;
         let mut events = 0;
         let columns = columns
@@ -230,9 +241,13 @@ impl Index {
                         }
                         // A match is one question, asked where the payment left.
                         let (asks, matched) = (
-                            row.question && row.matched.is_none(),
+                            row.question && row.matched.is_none() && !row.missing,
                             row.question && row.matched.is_some() && row.amount_sat < 0.,
                         );
+                        let missing = row.question && row.missing && row.matched.is_none();
+                        if missing {
+                            cell.first_missing.get_or_insert(pos);
+                        }
                         if asks {
                             cell.first_question.get_or_insert(pos);
                         }
@@ -258,6 +273,9 @@ impl Index {
                         if matched {
                             match_targets.push(destination);
                         }
+                        if missing {
+                            missing_targets.push(destination);
+                        }
                     }
                 }
                 Column {
@@ -277,6 +295,8 @@ impl Index {
             question_targets,
             matches: match_targets.len(),
             match_targets,
+            missing: missing_targets.len(),
+            missing_targets,
             columns,
             wallets: by_name.keys().map(|s| (*s).to_owned()).collect(),
         }
