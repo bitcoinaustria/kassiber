@@ -7,7 +7,7 @@
 //! that holds nothing but what its source brought. The other wallet keeps its
 //! rows, amounts, notes, prices and reviews exactly as they are, and gains the
 //! source. Everything else stays two wallets, and the owner is told.
-use super::same::{groups, members, net, same, Member, Same, CARRY_REASON, COPY_REASON};
+use super::same::{groups, members, moved, same, Member, Same, CARRY_REASON, COPY_REASON};
 use super::*;
 
 /// Tables that hold what a source brought for a wallet or its transactions.
@@ -178,7 +178,7 @@ fn fits(from: &Member, into: &Member) -> bool {
                     if !rows[0].facts.iter().all(told) {
                         return false;
                     }
-                    net(kept) == net(rows)
+                    moved(kept) == moved(rows)
                         || from.keyed && !from.wasabi() && kept.iter().all(|row| row.wasabi)
                 })
         })
@@ -275,8 +275,8 @@ fn dissolve(
         .and_then(|config| keys::accepted(conn, &into.wallet, config))
     {
         Ok(config) => config,
-        Err(error) if error.code == "validation" => return Ok(false),
-        Err(error) => return Err(error),
+        Err(error) if error.code == "internal_error" => return Err(error),
+        Err(_) => return Ok(false),
     };
     let run = |sql: &str, args: [&str; 2]| conn.execute(sql, args).map_err(database_error);
     let (gone, kept) = (from.wallet.id.as_str(), into.wallet.id.as_str());
@@ -298,6 +298,9 @@ fn dissolve(
                 ),
                 [&row.id, &other.id],
             )?;
+        }
+        if row.priced && !other.priced {
+            run(&price_sql(), [&row.id, &other.id])?;
         }
         for table in ["transaction_tags", "import_batch_transactions"] {
             run(
@@ -323,4 +326,19 @@ fn dissolve(
     let (kind, config) = config;
     keys::store(conn, &into.wallet, &kind, config)?;
     Ok(true)
+}
+
+/// Puts the price stated on row `?1` on row `?2`. A value follows from the
+/// rate where the amounts differ by the fee.
+pub fn price_sql() -> String {
+    const COLUMNS: &str = "fiat_currency,fiat_rate,fiat_price_source,fiat_rate_exact,\
+        pricing_source_kind,pricing_provider,pricing_pair,pricing_timestamp,pricing_fetched_at,\
+        pricing_granularity,pricing_method,pricing_external_ref,pricing_quality";
+    let value = |name: &str| format!("CASE WHEN c.amount=transactions.amount THEN c.{name} END");
+    format!(
+        "UPDATE transactions SET ({COLUMNS},fiat_value,fiat_value_exact)=(SELECT {COLUMNS},{},{}
+         FROM transactions c WHERE c.id=?1) WHERE id=?2",
+        value("fiat_value"),
+        value("fiat_value_exact")
+    )
 }

@@ -610,9 +610,11 @@ Processing the journals compares on-chain wallets that fill from files or keys
 net change in at least two transactions and half of the shorter history, with
 at least one of them a spend; the fee counts however a source states it. The
 other side of a payment between two own wallets has the opposite sign. Wasabi
-states one change for all its accounts, so wallets whose changes add up to it
-exactly are its accounts. A copy an earlier run left out keeps a proof that has
-gone since. Receipts alone prove nothing, because two wallets can be paid by
+states one change for all its accounts, so wallets of its accounts belong to it
+when their changes in one transaction add up to it exactly, one of them spends
+there, and it knows all they did until then. A copy an earlier run left out
+names the row it repeats, which keeps a proof that has gone since.
+Receipts alone prove nothing, because two wallets can be paid by
 the same payouts. If all of them agree, `wallet_twice` only mentions it.
 
 **An untouched entry dissolves.** It holds nothing but what its source brought:
@@ -638,11 +640,12 @@ entry, so a receipt in one and its spend in the other would not meet.
 - A row without a transaction id is the one with the same time, direction,
   amount and fee, one for one.
 - A classification, price or tax treatment the owner stated on the copy goes
-  into the blank field of the counted row, once and as an audited edit. A
-  contradiction, or a loan mark or custody review that only the copy has,
+  into the blank field of the counted row as an audited edit, and follows when
+  the owner changes it there. The owner's own later word on the counted row
+  stands. A price from a file fills a blank as well. A contradiction, or a loan mark or custody review that only the copy has,
   blocks the reports (`wallet_twice_conflict`) until the owner states both
   alike or clears one.
-- Excluding one copy excludes the transaction.
+- Excluding the copy that counts excludes the transaction.
 - The choice is made again at every run, so a copy counts again when its
   counterpart goes away. Archiving an entry changes nothing.
 - An address the keys watch leaves the file's coin list. An entry with copies

@@ -10,10 +10,10 @@ mod tests;
 pub(crate) mod keys;
 mod merge;
 mod same;
-pub use merge::join_new_wallets;
+pub use merge::{join_new_wallets, price_sql};
 pub use same::{
-    counted, duplicate_wallets, wallets_with_copies, Counted, CARRY_REASON, COPY_REASON,
-    EXCLUDED_BY, PRICE,
+    counted, duplicate_wallets, wallets_with_copies, Carry, Counted, CARRY_REASON, COPY_REASON,
+    EXCLUDED_BY, PRICE, QUOTE,
 };
 
 pub enum Operation {

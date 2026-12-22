@@ -6,7 +6,7 @@ use super::overlap::set_excluded;
 use super::sources::{rows, text};
 use crate::Refusal;
 use kassiber_store::rusqlite::Connection;
-use kassiber_wallets::{CARRY_REASON, COPY_REASON, EXCLUDED_BY};
+use kassiber_wallets::{Carry, CARRY_REASON, COPY_REASON, EXCLUDED_BY, PRICE, QUOTE};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,18 +30,24 @@ pub(super) fn count_once(
     .map(|row| text(&row["id"]))
     .collect();
     let counted = kassiber_wallets::counted(conn, profile).map_err(super::app)?;
-    let wanted = &counted.copies;
+    let wanted: BTreeSet<String> = counted.copies.keys().cloned().collect();
     let (mut left_out, mut restored) = (0, 0);
     for id in wanted.difference(&now) {
         set_excluded(conn, profile, id, true, COPY_REASON, clock, identity)?;
+        // The proof for later runs, whatever becomes of the coins.
+        conn.execute(
+            "UPDATE transaction_edit_fields SET diff_json=?1 WHERE field='excluded' AND event_id=
+               (SELECT id FROM transaction_edit_events WHERE transaction_id=?2 ORDER BY rowid DESC LIMIT 1)",
+            [json!({"copy_of": counted.copies[id]}).to_string(), id.clone()],
+        )?;
         left_out += 1;
     }
-    for id in now.difference(wanted) {
+    for id in now.difference(&wanted) {
         set_excluded(conn, profile, id, false, COPY_REASON, clock, identity)?;
         restored += 1;
     }
-    for (from, to, fact) in &counted.carry {
-        carry(conn, profile, from, to, fact, clock, identity)?;
+    for fact in &counted.carry {
+        carry(conn, profile, fact, clock, identity)?;
     }
     let carried = counted.carry.len();
     if !wanted.is_empty() {
@@ -51,46 +57,34 @@ pub(super) fn count_once(
         .then(|| json!({"left_out": left_out, "restored": restored, "carried": carried})))
 }
 
-/// Puts a tax fact the owner stated on a copy into the blank field of the row
-/// that counts.
+/// Puts what the owner or a file stated on a copy on the row that counts.
 fn carry(
     conn: &Connection,
     profile: &str,
-    from: &str,
-    to: &str,
-    fact: &str,
+    new: &Carry,
     clock: &mut impl FnMut() -> Result<String, Refusal>,
     identity: &mut impl FnMut() -> Result<String, Refusal>,
 ) -> Result<(), Refusal> {
-    // A value follows from the rate where the amounts differ by the fee.
-    const PRICE_COLUMNS: &str = "fiat_currency,fiat_rate,fiat_price_source,fiat_rate_exact,\
-        pricing_source_kind,pricing_provider,pricing_pair,pricing_timestamp,pricing_fetched_at,\
-        pricing_granularity,pricing_method,pricing_external_ref,pricing_quality";
-    let (columns, more, values) = if fact == kassiber_wallets::PRICE {
-        let value =
-            |name: &str| format!(",CASE WHEN c.amount=transactions.amount THEN c.{name} END");
-        (
-            PRICE_COLUMNS,
-            ",fiat_value,fiat_value_exact",
-            value("fiat_value") + &value("fiat_value_exact"),
-        )
+    let sql = if [PRICE, QUOTE].contains(&new.fact) {
+        kassiber_wallets::price_sql()
     } else {
-        (fact, "", String::new())
+        let fact = new.fact;
+        format!(
+            "UPDATE transactions SET {fact}=(SELECT {fact} FROM transactions WHERE id=?1) WHERE id=?2"
+        )
     };
-    conn.execute(
-        &format!(
-            "UPDATE transactions SET ({columns}{more})=(SELECT {columns}{values}
-             FROM transactions c WHERE c.id=?1) WHERE id=?2"
-        ),
-        [from, to],
-    )?;
+    conn.execute(&sql, [&new.from, &new.to])?;
     let tx = rows(
         conn,
         "SELECT id,wallet_id,external_id,occurred_at FROM transactions WHERE id=?",
-        [to],
+        [&new.to],
     )?
     .remove(0);
-    let edit = [(fact, String::new(), format!("as on {from}"))];
+    let edit = [(
+        new.fact,
+        json!("").to_string(),
+        json!(new.value).to_string(),
+    )];
     super::overlap::record_edit(conn, profile, &tx, CARRY_REASON, &edit, clock, identity)?;
     Ok(())
 }
