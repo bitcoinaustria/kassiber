@@ -1,5 +1,6 @@
 //! One explicit USB action at a time. Never use service discovery, simulator
 //! fallbacks, host PIN/passphrase collection, or a Jade network unlock.
+mod hid;
 #[cfg(feature = "pro")]
 mod trezor_witness;
 use super::detail::ui;
@@ -83,7 +84,7 @@ pub const DEVICES: &[Device] = &[
 /// Serial ports are candidates only. Never use Trezor's UDP emulator discovery.
 pub(super) fn candidates() -> Vec<(Device, usize)> {
     use trezor_client::transport::webusb::WebUsbTransport;
-    let hid = ledger::HidApi::new().ok();
+    let hid = hid::devices();
     DEVICES
         .iter()
         .copied()
@@ -96,7 +97,7 @@ pub(super) fn candidates() -> Vec<(Device, usize)> {
                     .filter(|d| bitbox::is_bitbox02(d))
                     .count(),
                 Device::Trezor => WebUsbTransport::find_devices(false).ok()?.len(),
-                Device::Coldcard => coldcard::api::Api::new().ok()?.detect().ok()?.len(),
+                Device::Coldcard => hid::coldcards()?.1.len(),
                 Device::Jade => jade::SerialTransport::enumerate_potential_ports()
                     .ok()?
                     .len(),
@@ -481,7 +482,7 @@ async fn run(
     let device: Box<dyn HWI> = match model {
         Device::Trezor => return trezor(network_id, action, live),
         Device::Ledger => {
-            let api = ledger::HidApi::new().ok()?;
+            let api = hid::devices()?;
             #[cfg_attr(not(feature = "pro"), allow(unused_mut))]
             let mut dev =
                 ledger::Ledger::connect(&api, one(ledger::Ledger::enumerate(&api))?).ok()?;
@@ -514,8 +515,8 @@ async fn run(
             Box::new(dev)
         }
         Device::Coldcard => {
-            let mut api = coldcard::api::Api::new().ok()?;
-            let serial = one(api.detect().ok()?.into_iter())?;
+            let (api, serials) = hid::coldcards()?;
+            let serial = one(serials.into_iter())?;
             Box::new(coldcard::Coldcard::from(api.open(serial, None).ok()?.0))
         }
         Device::Jade => {
@@ -534,7 +535,7 @@ async fn run(
             Box::new(specter::Specter::new(port).ok()?)
         }
         Device::BitBox => {
-            let api = ledger::HidApi::new().ok()?;
+            let api = hid::devices()?;
             let info = one(api.device_list().filter(|d| bitbox::is_bitbox02(d)))?;
             let bb = bitbox::PairingBitbox02::<bitbox::api::runtime::TokioRuntime>::connect(
                 info.open_device(&api).ok()?,
