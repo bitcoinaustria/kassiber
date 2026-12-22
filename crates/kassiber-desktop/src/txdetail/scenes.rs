@@ -422,6 +422,30 @@ pub const SCENES: &[Scene] = &[
         .unwrap();
         graph::scene_local(a, id, Entry::Ready(Rc::new(p)));
     }),
+    // SYNTHETIC: an Ark receipt. Its reference is a VTXO, not a transaction.
+    ("txd-ark", |a| {
+        let id = fx("graphless");
+        open(a, id);
+        if let Some(r) = a.detail.open.as_mut().and_then(|o| o.record.as_mut()) {
+            r["paymentMethod"] = json!("Ark");
+            r["externalId"] = Value::Null;
+            r["explorerId"] = Value::Null;
+            r["account"] = json!("Café · Bark");
+            r["counter"] = Value::Null;
+            r["kind"] = json!("income");
+            r["type"] = json!("Income");
+            r["amountSat"] = json!(18400);
+            r["feeSat"] = json!(0);
+            r["eur"] = Value::Null;
+            r["rate"] = Value::Null;
+        }
+        let p = Payload::parse(&json!({"supportLevel":"graphless","transaction":{
+            "id":id,"asset":"BTC","direction":"inbound","amountMsat":18_400_000,
+            "feeMsat":0,"wallet":{"label":"Café · Bark","kind":"custom"}
+        }}))
+        .unwrap();
+        graph::scene_local(a, id, Entry::Ready(Rc::new(p)));
+    }),
     // Privacy mode: explorer links hidden.
     ("txd-src-hidden", |a| {
         a.prefs.privacy = crate::app::Privacy::HideAmounts;

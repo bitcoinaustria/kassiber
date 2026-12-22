@@ -14,6 +14,7 @@ pub mod more;
 pub mod navigator;
 pub mod oneline;
 pub mod pairing;
+pub mod pixels;
 pub mod popup;
 pub mod reveal;
 pub mod table;

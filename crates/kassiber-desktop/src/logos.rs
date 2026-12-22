@@ -344,8 +344,19 @@ impl AssetMark {
         match (symbol, rail) {
             (_, "lightning") => Self::Rail(RailLogo::Lightning),
             (_, "liquid") | ("LBTC" | "L-BTC", _) => Self::Rail(RailLogo::Liquid),
+            (_, "ark") => Self::Rail(RailLogo::Ark),
             ("BTC", _) => Self::Rail(RailLogo::Onchain),
             _ => Self::Other,
+        }
+    }
+
+    /// Its colour on a link between two amounts.
+    pub fn color(self, tk: &crate::theme::Tk) -> rune::Color {
+        match self {
+            Self::Rail(rail) => crate::ui::pixels::rail(tk, rail),
+            Self::Tether => crate::ui::pixels::tether(tk),
+            Self::Fiat => tk.sky.solid,
+            Self::Other => tk.muted_fg,
         }
     }
 }

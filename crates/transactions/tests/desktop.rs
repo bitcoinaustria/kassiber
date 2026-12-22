@@ -747,6 +747,38 @@ fn timeline_validates_window_bounds_even_inside_a_callers_read_transaction() {
 }
 
 #[test]
+fn a_coinos_spending_row_is_listed_under_the_rail_it_used() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(
+        r#"INSERT INTO workspaces(id,label,created_at) VALUES('w','W','2025');
+        INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','P','2025');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+            VALUES('wal','w','p','Spending','coinosv3','{}','2025');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,raw_json,created_at) VALUES
+            ('a','w','p','wal','a','2025-01-03T00:00:00Z','inbound','BTC',1000,0,'{"source":"coinosv3_csv","rail":"ark"}','2025'),
+            ('l','w','p','wal','l','2025-01-02T00:00:00Z','inbound','BTC',1000,0,'{"source":"coinosv3_csv","rail":"lightning"}','2025'),
+            ('o','w','p','wal','o','2025-01-01T00:00:00Z','inbound','BTC',1000,0,'{"source":"coinosv3_csv","rail":"onchain"}','2025');"#,
+    )
+    .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    for (method, id) in [("Ark", "a"), ("Lightning", "l"), ("On-chain", "o")] {
+        let args = kassiber_envelope::dict([("payment_method", s(method))]);
+        let page = execute(conn, &scope, "ui.transactions.list", Some(&args)).unwrap();
+        let Some(Value::List(txs)) = get(&page, "txs") else {
+            panic!("missing rows")
+        };
+        assert_eq!(txs.len(), 1, "{method}");
+        assert_eq!(get(&txs[0], "id"), Some(&s(id)));
+        assert_eq!(get(&txs[0], "paymentMethod"), Some(&s(method)));
+    }
+}
+
+#[test]
 fn questions_are_unexplained_payments_and_an_answer_keeps_the_last_links() {
     use kassiber_envelope::{dict, set};
     let tmp = tempfile::tempdir().unwrap();

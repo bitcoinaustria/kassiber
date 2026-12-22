@@ -19,10 +19,10 @@ use crate::i18n::{has, t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::transactions::model::{Flow, Match, Row, Side};
-use crate::txdetail::graph::{SWAP_FRAMES, bridge};
 use crate::ui::{
     self,
     button::{Size, Variant, button},
+    pixels,
 };
 
 pub(in crate::transactions) const TAG: &str = "txs.timeline.answer";
@@ -425,9 +425,8 @@ pub(in crate::transactions) fn leave(a: &mut App) {
 /// The pulse along the strip runs once when the card opens.
 fn frame(a: &App) -> Option<u8> {
     let q = a.txs.answers.open.as_ref()?;
-    let at = (a.clock - q.since) / 0.020;
-    (!a.shell.marks.reduced_motion() && (0. ..f64::from(SWAP_FRAMES)).contains(&at))
-        .then_some(at as u8)
+    let still = a.shell.marks.reduced_motion();
+    pixels::frame_at(a.clock - q.since).filter(|_| !still)
 }
 
 fn choose(a: &mut App, kind: &'static str) {
@@ -1040,7 +1039,19 @@ fn arrivals(a: &App, tk: &Tk, from: Named, to: Vec<Named>, colors: [Color; 2]) -
         .fill(tk.muted.alpha(0.5))
         .child(side(vec![from], false))
         .child(
-            bridge::pixels(a, tk, colors, bridge::Strip::Trade, tk.r(6.), frame(a)).a11y_hidden(),
+            pixels::Strip {
+                colors,
+                pitch: tk.r(0.25),
+                columns: pixels::Strip::columns(tk.r(6.), tk.r(0.25), 17, 61),
+                dense: false,
+                vertical: false,
+                reverse: false,
+                clear: None,
+                dashed: false,
+                frame: frame(a),
+            }
+            .view(tk)
+            .a11y_hidden(),
         )
         .child(side(to, true))
 }

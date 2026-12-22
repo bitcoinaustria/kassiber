@@ -182,7 +182,7 @@ fn sequence(tk: &Tk, marks: AssetMarks<'_>, path: &Value, selected: &Value, widt
         }
         points.push(point);
     }
-    let path_view = track::view(tk, points, width, None);
+    let path_view = track::view(tk, points, width, None, pulse(marks.app));
     if path["grouped"] == true {
         return path_view;
     }

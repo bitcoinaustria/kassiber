@@ -201,7 +201,7 @@ fn target(app: &App, o: &Open) -> Option<String> {
     let txid = r["externalId"].as_str()?;
     (r["asset"] == "BTC"
         && r["chain"] == "bitcoin"
-        && r["paymentMethod"] != "Lightning"
+        && !super::off_chain(r)
         && txid.len() == 64
         && txid.bytes().all(|b| b.is_ascii_hexdigit()))
     .then(|| o.id().map(str::to_owned))
