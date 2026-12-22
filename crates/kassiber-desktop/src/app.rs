@@ -1820,6 +1820,8 @@ impl App {
         self.settings.open = open;
         let mut c = std::mem::take(&mut self.chart);
         self.chart.period = c.period;
+        self.chart.lens = c.lens;
+        self.chart.price_fit = c.price_fit;
         self.chart.vis = c.vis;
         self.chart.inc_min = c.inc_min;
         self.chart.out_min = c.out_min;

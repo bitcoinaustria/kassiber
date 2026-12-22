@@ -314,7 +314,8 @@
       "portfolioValue": "Portfolio Value",
       "btcPrice": "BTC Price",
       "avgBasis": "Avg cost / BTC",
-      "activity": "Activity"
+      "activity": "Activity",
+      "trades": "Received and sent"
     },
     "chartLabel": "BTC activity chart",
     "marker": {
@@ -325,6 +326,15 @@
     "title": "BTC activity",
     "asOf": "As of {{date}}",
     "currentSnapshot": "Current snapshot",
+    "lens": {
+      "label": "Chart shows",
+      "balance": "Balance",
+      "price": "Price"
+    },
+    "priceHigh": "High {{price}}",
+    "priceLow": "Low {{price}}",
+    "valueFromPrice": "value change from price",
+    "valueFromCoins": "from coins in and out",
     "priced": "priced {{time}}",
     "events_one": "{{count}} event",
     "events_other": "{{count}} events",

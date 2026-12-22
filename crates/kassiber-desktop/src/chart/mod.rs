@@ -79,6 +79,30 @@ impl Visible {
     }
 }
 
+/// What the chart is about: the balance with the activity on it, or the BTC price with the
+/// book's own receipts and payments on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Lens {
+    #[default]
+    Balance,
+    Price,
+}
+
+impl Lens {
+    /// The `chartLens` preference.
+    pub fn id(self) -> &'static str {
+        match self {
+            Lens::Balance => "balance",
+            Lens::Price => "price",
+        }
+    }
+    pub fn from_id(id: &str) -> Option<Lens> {
+        [Lens::Balance, Lens::Price]
+            .into_iter()
+            .find(|l| l.id() == id)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum View {
     Compact = 0,
@@ -117,6 +141,7 @@ type GeoSlot = Option<((SnapKey, PlotSettings), Rc<Geo>)>;
 
 pub struct ChartUi {
     pub period: Period,
+    pub lens: Lens,
     pub vis: Visible,
     pub active: Option<SeriesKey>,
     pub inc_min: f64,
@@ -125,6 +150,8 @@ pub struct ChartUi {
     pub log_y: bool,
     pub log_x: bool,
     pub fit: bool,
+    /// The Price lens' own fit: a price has no meaningful zero, so it starts fitted.
+    pub price_fit: bool,
     pub show_last: bool,
     /// The visible time window per view; `None` is the range chip's.
     pub brush: [Option<Win>; 2],
@@ -165,6 +192,7 @@ impl Default for ChartUi {
     fn default() -> Self {
         ChartUi {
             period: Period::Auto,
+            lens: Lens::Balance,
             vis: Visible {
                 primary: true,
                 portfolio_value: false,
@@ -179,6 +207,7 @@ impl Default for ChartUi {
             log_y: false,
             log_x: false,
             fit: false,
+            price_fit: true,
             show_last: true,
             brush: [None; 2],
             drag: [None; 2],
@@ -204,7 +233,41 @@ impl Default for ChartUi {
     }
 }
 
+impl Visible {
+    /// The series a lens draws: the Price lens leaves out the balance and the portfolio value,
+    /// and its price line is always on.
+    fn through(self, lens: Lens) -> Visible {
+        match lens {
+            Lens::Balance => self,
+            Lens::Price => Visible {
+                primary: false,
+                portfolio_value: false,
+                price: true,
+                ..self
+            },
+        }
+    }
+}
+
 impl ChartUi {
+    pub fn fitted(&self) -> bool {
+        match self.lens {
+            Lens::Balance => self.fit,
+            Lens::Price => self.price_fit,
+        }
+    }
+    pub fn toggle_fit(&mut self) {
+        match self.lens {
+            Lens::Balance => self.fit = !self.fit,
+            Lens::Price => self.price_fit = !self.price_fit,
+        }
+    }
+    pub fn set_lens(&mut self, lens: Lens) {
+        self.lens = lens;
+        // A legend entry of the other lens can no longer report that the pointer left it.
+        self.active = None;
+        self.hover_dot = [None; 2];
+    }
     pub fn set_period(&mut self, p: Period) {
         self.period = p;
         self.brush = [None; 2];
@@ -256,6 +319,8 @@ struct Timeline {
     display: Arc<Vec<Pt>>,
     times: Arc<Vec<f64>>,
     mini: Arc<Vec<(f64, f64)>>,
+    /// The navigator's line in the Price lens.
+    mini_price: Arc<Vec<(f64, f64)>>,
     has_fiat: bool,
     /// (display column, index into the shared intraday history), in column order.
     activity: Vec<(usize, usize)>,
@@ -266,6 +331,11 @@ impl Timeline {
         let times: Vec<_> = display.iter().map(|p| p.sort_ms).collect();
         let bal: Vec<_> = display.iter().map(|p| p.brush_bal).collect();
         let mini = data::mini_series(&times, &bal, brush::MINI_BUCKETS);
+        let (price_times, prices): (Vec<_>, Vec<_>) = display
+            .iter()
+            .filter_map(|p| Some((p.sort_ms, p.l_price.filter(|v| v.is_finite() && *v > 0.0)?)))
+            .unzip();
+        let mini_price = data::mini_series(&price_times, &prices, brush::MINI_BUCKETS);
         let has_fiat = display.iter().any(|p| {
             [p.l_price, p.l_val, p.l_avg]
                 .into_iter()
@@ -278,6 +348,7 @@ impl Timeline {
             display,
             times: Arc::new(times),
             mini: Arc::new(mini),
+            mini_price: Arc::new(mini_price),
             has_fiat,
             activity,
         }
@@ -288,6 +359,7 @@ impl Timeline {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PlotSettings {
     view: View,
+    lens: Lens,
     period: Period,
     vis: Visible,
     inc_min: f64,
@@ -303,6 +375,8 @@ pub(crate) struct PlotSettings {
 /// One view's plotted geometry (everything but pixel positions).
 pub struct Geo {
     pub resolved: Period,
+    /// The lens drawn: Balance while the history has no fiat figure to draw a price from.
+    pub lens: Lens,
     /// All plotted points (`plottedData`).
     pub all_len: usize,
     pub last_date: Option<String>,
@@ -344,6 +418,11 @@ pub struct Geo {
     pub counts: Counts,
     pub sums: Sums,
     pub range_change: Option<(i128, Option<f64>)>,
+    /// The Price lens: how the price moved over the range, and its highest and lowest close.
+    pub price_change: Option<data::PriceChange>,
+    pub extremes: Option<[data::Extreme; 2]>,
+    /// The average cost lies beyond the fitted price scale, on this side of it.
+    pub basis_off: Option<data::Beyond>,
     pub years: Vec<(i32, usize)>,
     pub selectable: Vec<Period>,
 }
@@ -481,6 +560,7 @@ impl ChartUi {
     pub(crate) fn settings(&self, view: View) -> PlotSettings {
         PlotSettings {
             view,
+            lens: self.lens,
             period: self.period,
             vis: self.vis,
             inc_min: self.inc_min,
@@ -488,7 +568,7 @@ impl ChartUi {
             group: self.group,
             log_y: self.log_y,
             log_x: self.log_x,
-            fit: self.fit,
+            fit: self.fitted(),
             pct: self.pct,
             brush: self.brush[view as usize],
         }
@@ -552,6 +632,14 @@ fn geo(ui: &ChartUi, s: &Snapshot, view: View) -> Rc<Geo> {
 
 fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
     let expanded = ui.view == View::Expanded;
+    // Prices exist for every timeline or for none: both are built from the same history.
+    let lens = if c.daily.has_fiat {
+        ui.lens
+    } else {
+        Lens::Balance
+    };
+    let price_lens = lens == Lens::Price;
+    let vis = ui.vis.through(lens);
     let resolved = if ui.period == Period::Auto {
         c.auto
     } else {
@@ -592,8 +680,10 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
     for &(col, i) in &events[first..end] {
         let p = &plotted[i];
         let e = p.ev.as_ref().unwrap();
-        let visible = ui.vis.events
+        let visible = vis.events
             && e.flow != AFlow::Fee
+            // A move between own wallets or layers was no trade at that price.
+            && !(price_lens && e.flow == AFlow::Movement)
             && (if e.size > 0.0 { e.size } else { e.activity_btc }) >= ui.min_for(e.flow);
         match e.flow {
             AFlow::Incoming => {
@@ -618,17 +708,27 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
         if visible {
             counts.visible += 1;
             let balance = if intraday { p.balance } else { e.marker_bal };
-            if !ui.log_y || balance > 0.0 {
+            if price_lens || !ui.log_y || balance > 0.0 {
                 drawable.push((col - span.first, p));
             }
         }
     }
-    let cols = plot_columns(
-        &display,
-        &display_times,
-        win,
-        data::sample_max(resolved, expanded),
-    );
+    let mut sample = data::sample_max(resolved, expanded);
+    let extremes = price_lens
+        .then(|| data::price_extremes(selected, span.first))
+        .flatten();
+    if price_lens {
+        // Daily closes over a year stay whole: the price turns where the balance only steps.
+        sample = sample.max(420);
+    }
+    let mut cols = plot_columns(&display, &display_times, win, sample);
+    for e in extremes.iter().flatten() {
+        // The labelled close is a point of the line, also where the line is thinned.
+        if cols.iter().all(|c| c.0 != e.at) {
+            let ms = display_times[e.at];
+            cols.insert(cols.partition_point(|c| c.1 < ms), (e.at, ms));
+        }
+    }
     let plot_idx: Vec<usize> = cols.iter().map(|c| c.0).collect();
     let pos = |v: Option<f64>| v.filter(|v| v.is_finite() && *v > 0.0);
     // Over the whole history, so zooming into a flat stretch doesn't flip the axis.
@@ -650,7 +750,13 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
             .collect()
     };
     let target = if ui.group {
-        if expanded { 56 } else { 32 }
+        // Dots merged over weeks would stand at one price for trades at many.
+        match (price_lens, expanded) {
+            (false, false) => 32,
+            (false, true) => 56,
+            (true, false) => 60,
+            (true, true) => 110,
+        }
     } else {
         selected.len()
     };
@@ -659,22 +765,30 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
     if pct {
         rebase_percent(&mut plot, &mut markers);
     }
+    if price_lens {
+        data::ride_price(&mut markers, &plot);
+    }
     // Axes.
     let mut btc_values: Vec<Option<f64>> = Vec::new();
-    if ui.vis.primary {
+    if vis.primary {
         btc_values.extend(plot.iter().map(|p| p.l_bal));
     }
-    if ui.vis.events {
+    if vis.events && !price_lens {
         btc_values.extend(markers.iter().map(|p| p.ev.as_ref().map(|e| e.marker_bal)));
     }
     let mut price_values: Vec<Option<f64>> = Vec::new();
-    if ui.vis.portfolio_value {
+    if vis.portfolio_value {
         price_values.extend(plot.iter().map(|p| p.l_val));
     }
-    if ui.vis.price {
+    if vis.price {
         price_values.extend(plot.iter().map(|p| p.l_price));
     }
-    if ui.vis.basis {
+    // A price that barely moved far above the average cost would be a flat line over empty
+    // space: the fitted price keeps its scale, and the cost only its tag at the edge.
+    let basis_off = (price_lens && ui.fit && !pct && vis.basis)
+        .then(|| data::off_scale(&plot))
+        .flatten();
+    if vis.basis && basis_off.is_none() {
         price_values.extend(plot.iter().map(|p| p.l_avg));
     }
     let (btc_axis, price_axis) = if pct {
@@ -709,9 +823,10 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
     };
     let completeness = &s.fiat.completeness;
     let range_change = data::range_change(with_carry);
+    let price_change = price_lens.then(|| data::price_change(selected)).flatten();
     // Inspect the unsampled window. A qualified close does not repair earlier gaps.
     let region = data::basis_from_ms(s).filter(|_| {
-        ui.vis.basis
+        vis.basis
             && with_carry
                 .iter()
                 .any(|q| q.coverage == data::BasisCoverage::Incomplete)
@@ -722,6 +837,7 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
         .fold(0.0, f64::max);
     Geo {
         resolved,
+        lens,
         all_len: plotted.len(),
         last_date: plotted.last().map(|p| {
             if !intraday && let Some(i) = p.ev.as_ref().and_then(|e| e.daily_anchor) {
@@ -736,7 +852,11 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
         chip,
         range,
         plot_idx,
-        mini: timeline.mini.clone(),
+        mini: if price_lens {
+            timeline.mini_price.clone()
+        } else {
+            timeline.mini.clone()
+        },
         pct,
         markers,
         max_size,
@@ -755,6 +875,9 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
         counts,
         sums,
         range_change,
+        price_change,
+        extremes,
+        basis_off,
         plot,
         years: c.years.clone(),
         selectable: c.selectable.clone(),
@@ -1129,7 +1252,7 @@ pub(crate) fn card(
     let g = geo(&app.chart, s, view);
     card = card
         .child(header(app, tk, s, Some(&g), view, true))
-        .child(legend(app, tk, view));
+        .child(legend(app, tk, view, g.lens));
     let w_key = if expanded {
         "chart-plot-x"
     } else {
@@ -1178,7 +1301,7 @@ pub(crate) fn card(
         );
     }
     let brush_on = g.navigable();
-    let frame = plot::Frame::new(w, plot_h, expanded, g.region.is_some(), brush_on);
+    let frame = plot::Frame::new(w, plot_h, expanded, g.region.is_some(), brush_on).through(g.lens);
     let hide = app.prefs.hide_sensitive();
     let cur = s.fiat_currency();
     let ctx = plot::Ctx {
@@ -1188,7 +1311,7 @@ pub(crate) fn card(
         view,
         frame,
         hide,
-        vis: plot::drawn_series(app.chart.vis, g.has_fiat),
+        vis: plot::drawn_series(app.chart.vis, g.has_fiat).through(g.lens),
         active: app.chart.active,
         cur: &cur,
         backing,
@@ -1229,35 +1352,34 @@ pub(crate) fn card(
     }
     let mut block = col().w_full().min_w(0.0).child(plot_el);
     if brush_on {
-        block = block.child(brush::brush(app, cx, tk, &g, view, backing));
+        block = block.child(brush::brush(app, cx, tk, &g, frame, view, backing));
     }
     let toolbar = toolbar::toolbar(app, tk, &g, view, layer);
-    let body = if expanded {
-        col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(
-                row()
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .child(rotated(
-                        tk,
-                        &t("overview:treasury.series.bitcoinBalance"),
-                        false,
-                    ))
-                    .child(block.grow(1.0))
-                    .child(rotated(
-                        tk,
-                        &tr("overview:treasury.btcPriceAxis", &[("currency", &cur)]),
-                        true,
-                    )),
-            )
-            .child(col().key("chart-toolbar-x").w_full().child(toolbar))
-    } else {
-        block.child(toolbar)
-    };
+    let body =
+        if expanded {
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(
+                    row()
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .children((g.lens == Lens::Balance).then(|| {
+                            rotated(tk, &t("overview:treasury.series.bitcoinBalance"), false)
+                        }))
+                        .child(block.grow(1.0))
+                        .child(rotated(
+                            tk,
+                            &tr("overview:treasury.btcPriceAxis", &[("currency", &cur)]),
+                            true,
+                        )),
+                )
+                .child(col().key("chart-toolbar-x").w_full().child(toolbar))
+        } else {
+            block.child(toolbar)
+        };
     card.child(body)
 }
 
@@ -1427,32 +1549,36 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
             .flex_wrap()
             .center_y()
             .instant_changes();
-        sum = sum.child(run(
-            &t("overview:treasury.net"),
-            format::btc(net_btc, 4, true),
-            if net_btc >= 0.0 { good } else { bad },
-        ));
-        if let Some((delta, pct)) = g.range_change {
-            let color = if delta > 0 {
-                good
-            } else if delta < 0 {
-                bad
-            } else {
-                tk.fg
-            };
-            let mut v = format::signed_msat_btc(delta);
-            if let Some(p) = pct {
-                let pct = format!("{}{:.2}", if p >= 0.0 { "+" } else { "\u{2212}" }, p.abs());
-                v.push_str(&format!(
-                    " ({})",
-                    tr("overview:treasury.rangeChangePercent", &[("percent", &pct)])
-                ));
+        if g.lens == Lens::Price {
+            sum = price_figures(sum, tk, s, g, &run);
+        } else {
+            sum = sum.child(run(
+                &t("overview:treasury.net"),
+                format::btc(net_btc, 4, true),
+                if net_btc >= 0.0 { good } else { bad },
+            ));
+            if let Some((delta, pct)) = g.range_change {
+                let color = if delta > 0 {
+                    good
+                } else if delta < 0 {
+                    bad
+                } else {
+                    tk.fg
+                };
+                let mut v = format::signed_msat_btc(delta);
+                if let Some(p) = pct {
+                    let pct = format!("{}{:.2}", if p >= 0.0 { "+" } else { "\u{2212}" }, p.abs());
+                    v.push_str(&format!(
+                        " ({})",
+                        tr("overview:treasury.rangeChangePercent", &[("percent", &pct)])
+                    ));
+                }
+                let mut e = run(&t("overview:treasury.rangeChange"), v, color);
+                if !hide {
+                    e = e.help(format::signed_msat_sats(delta));
+                }
+                sum = sum.child(e);
             }
-            let mut e = run(&t("overview:treasury.rangeChange"), v, color);
-            if !hide {
-                e = e.help(format::signed_msat_sats(delta));
-            }
-            sum = sum.child(e);
         }
         sum = sum.child(
             text(tc("overview:treasury.events", g.counts.visible, &[]))
@@ -1470,7 +1596,7 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
                 format::btc(g.sums.spent, 4, false),
                 tk.fg,
             ));
-            if g.sums.movement > 0.0 {
+            if g.sums.movement > 0.0 && g.lens == Lens::Balance {
                 sum = sum.child(run(
                     &t("overview:treasury.swap"),
                     format::btc(g.sums.movement, 4, false),
@@ -1549,12 +1675,15 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
         }
         left = left.child(sum);
     }
+    // Without any rate there is no price to look at.
+    let lens = g.filter(|g| g.has_fiat).map(|_| lens_switch(app, tk, view));
     let right = if expanded {
         row()
             .gap(tk.r(0.5))
             .items_start()
             .justify_end()
             .min_w(0.0)
+            .children(lens)
             .children(g.map(|g| expanded::inspector(app, tk, s, g)))
             .child(
                 crate::ui::icon_button(
@@ -1569,7 +1698,7 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
                 }),
             )
     } else {
-        crate::overview::chart_actions(
+        let actions = crate::overview::chart_actions(
             app,
             tk,
             crate::ui::icon_button(
@@ -1582,7 +1711,12 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
                 a.chart.expanded = true;
                 a.chart.inspect_col = None;
             }),
-        )
+        );
+        row()
+            .gap(tk.r(0.5))
+            .center_y()
+            .children(lens)
+            .child(actions)
     };
     let head = row()
         .w_full()
@@ -1599,7 +1733,83 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
     }
 }
 
-fn legend(app: &App, tk: &Tk, view: View) -> El {
+/// The Price lens' figures: the price, how it moved over the range, and what that and the
+/// coins received and spent did to the holdings' value.
+fn price_figures(
+    mut sum: El,
+    tk: &Tk,
+    s: &Snapshot,
+    g: &Geo,
+    run: &dyn Fn(&str, String, Color) -> El,
+) -> El {
+    let Some(p) = &g.price_change else { return sum };
+    let cur = s.fiat_currency();
+    let tone = |v: f64| {
+        if v > 0.0 {
+            tk.good.solid
+        } else if v < 0.0 {
+            tk.kb_accent
+        } else {
+            tk.fg
+        }
+    };
+    let strong = tk.txs(600.0).features("'tnum' 1");
+    let delta = p.to - p.from;
+    let pct = delta / p.from * 100.0;
+    let pct = tr(
+        "overview:treasury.rangeChangePercent",
+        &[(
+            "percent",
+            &format!(
+                "{}{:.2}",
+                if pct >= 0.0 { "+" } else { "\u{2212}" },
+                pct.abs()
+            ),
+        )],
+    );
+    // A market price says nothing about the book, so it stays readable with amounts hidden, as
+    // in the hover card.
+    sum = sum
+        .child(text(format::fiat(p.to, &cur)).font(strong).color(tk.fg))
+        .child(
+            text(format!("{} ({pct})", format::signed_fiat(delta, &cur)))
+                .font(strong)
+                .color(tone(delta)),
+        );
+    if let Some([price, coins]) = p.value {
+        for (key, v) in [
+            ("overview:treasury.valueFromPrice", price),
+            ("overview:treasury.valueFromCoins", coins),
+        ] {
+            sum = sum.child(run(&t(key), format::signed_fiat(v, &cur), tone(v)));
+        }
+    }
+    sum
+}
+
+/// Balance or price: which of the two the chart is about.
+fn lens_switch(app: &App, tk: &Tk, view: View) -> El {
+    let v = view as usize;
+    let item = |lens: Lens, key: &str| {
+        crate::ui::segment(
+            tk,
+            &format!("chart-lens-{}-{v}", lens.id()),
+            t(key),
+            app.chart.lens == lens,
+        )
+        .on_press(move |a: &mut App| a.chart.set_lens(lens))
+    };
+    crate::ui::segmented(
+        tk,
+        vec![
+            item(Lens::Balance, "overview:treasury.lens.balance"),
+            item(Lens::Price, "overview:treasury.lens.price"),
+        ],
+    )
+    .label(t("overview:treasury.lens.label"))
+}
+
+fn legend(app: &App, tk: &Tk, view: View, lens: Lens) -> El {
     // Keys stay script-stable on the compact card (`legend-Price`); the expanded dialog's copy
     // takes a `-x` suffix so keys stay unique while both are mounted.
     let sfx = if view == View::Expanded { "-x" } else { "" };
@@ -1619,7 +1829,11 @@ fn legend(app: &App, tk: &Tk, view: View) -> El {
         ),
         (
             SeriesKey::Events,
-            t("overview:treasury.series.activity"),
+            t(if lens == Lens::Price {
+                "overview:treasury.series.trades"
+            } else {
+                "overview:treasury.series.activity"
+            }),
             tk.flow_in,
             false,
         ),
@@ -1642,12 +1856,20 @@ fn legend(app: &App, tk: &Tk, view: View) -> El {
         .flex_wrap()
         .center_y();
     for (k, label, color, dashed) in items {
+        // The Price lens' own line needs no toggle; the balance and the value are not in it.
+        if lens == Lens::Price && !matches!(k, SeriesKey::Events | SeriesKey::Basis) {
+            continue;
+        }
         let on = ui.vis.get(k);
         let swatch: El = if k == SeriesKey::Events {
             // ActivityLegendSwatch: `flex w-11 gap-0.5` holding three `size-1.5` dots.
-            row().w(tk.r(2.75)).gap(tk.r(0.125)).center_y().children(
-                [tk.flow_in, tk.flow_out, tk.flow_move].map(|c| crate::ui::dot(tk.r(0.375), c)),
-            )
+            let flows = [tk.flow_in, tk.flow_out, tk.flow_move];
+            let n = if lens == Lens::Price { 2 } else { 3 };
+            row()
+                .w(tk.r(if lens == Lens::Price { 0.875 } else { 2.75 }))
+                .gap(tk.r(0.125))
+                .center_y()
+                .children(flows[..n].iter().map(|c| crate::ui::dot(tk.r(0.375), *c)))
         } else if dashed {
             let mut s = Shape::new();
             for d in plot::dashed(&[[0.0, 1.0], [20.0, 1.0]], 3.0, 2.0) {
@@ -1723,7 +1945,8 @@ pub fn scene_hover_at(a: &mut App, x: f32, y: f32) {
         false,
         g.region.is_some(),
         g.navigable(),
-    );
+    )
+    .through(g.lens);
     let cols: Vec<f32> = g
         .plot
         .iter()
@@ -1736,6 +1959,11 @@ pub fn scene_hover_at(a: &mut App, x: f32, y: f32) {
         .map(|(i, _)| i);
     a.chart.hover[0] = i;
     a.chart.tip_pos.set([x, y]);
+}
+
+fn scene_price(a: &mut App, period: Period) {
+    a.chart.set_period(period);
+    a.chart.set_lens(Lens::Price);
 }
 
 /// SYNTHETIC scene state: ungrouped dots, the last transaction's wallet renamed in the scene
@@ -1755,6 +1983,7 @@ pub fn scene_hover_event(a: &mut App, hidden: bool) {
             g.region.is_some(),
             g.navigable(),
         )
+        .through(g.lens)
     };
     // The newest dot of a transaction with a long id.
     let Some(s) = a.snapshot() else { return };
@@ -1806,7 +2035,8 @@ fn scene_hover_view(a: &mut App, view: View, x: f32, y: f32) {
             g.navigable(),
         ),
         View::Expanded => plot::Frame::new(1378.0, 610.0, true, g.region.is_some(), g.navigable()),
-    };
+    }
+    .through(g.lens);
     let cols: Vec<f32> = g
         .plot
         .iter()
@@ -1880,6 +2110,32 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_hover_at(a, 430.0, 150.0);
         a.chart.cross_y[0] = Some(150.0);
     }),
+    // The Price lens: the year, all of it, percent, hidden amounts, the hover card on the
+    // newest dot, the full window, and light German.
+    ("chart-price", |a| scene_price(a, Period::Y1)),
+    ("chart-price-all", |a| scene_price(a, Period::All)),
+    ("chart-price-30d", |a| scene_price(a, Period::D30)),
+    ("chart-price-pct", |a| {
+        scene_price(a, Period::Y1);
+        a.chart.set_pct(true);
+    }),
+    ("chart-price-hidden", |a| {
+        scene_price(a, Period::Y1);
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    }),
+    ("chart-price-hover", |a| {
+        scene_price(a, Period::Y1);
+        scene_hover_event(a, false);
+    }),
+    ("chart-price-expanded", |a| {
+        scene_price(a, Period::Y4);
+        a.chart.expanded = true;
+    }),
+    ("chart-price-light-de", |a| {
+        scene_price(a, Period::Y1);
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        a.prefs.lang = crate::i18n::Lang::De;
+    }),
     ("chart-pct", |a| a.chart.set_pct(true)),
     ("chart-pct-zoomed", |a| {
         a.chart.set_pct(true);
@@ -1942,3 +2198,117 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.chart.brush[1] = scene_win(a, View::Expanded, 0.45, 0.8);
     }),
 ];
+
+#[test]
+fn the_price_lens_puts_receipts_and_payments_on_the_price_line() {
+    let s = Snapshot::parse(&serde_json::json!({
+        "priceEur": 90_000.0,
+        "portfolioSeries": [
+            {"date": "2026-03-01", "balanceBtc": 1.0, "valueEur": 80_000.0, "costBasisEur": 50_000.0, "priceEur": 80_000.0},
+            {"date": "2026-03-02", "balanceBtc": 1.5, "valueEur": 90_000.0, "costBasisEur": 80_000.0, "priceEur": 60_000.0},
+            {"date": "2026-03-03", "balanceBtc": 1.5, "valueEur": 150_000.0, "costBasisEur": 80_000.0, "priceEur": 100_000.0},
+            {"date": "2026-03-05", "balanceBtc": 1.0, "valueEur": 90_000.0, "costBasisEur": 53_000.0, "priceEur": 90_000.0}
+        ],
+        "activityTxs": [
+            {"id": "buy", "date": "2026-03-02 09:00", "amountSat": 50_000_000, "balanceBtc": 1.5, "rate": 60_000.0, "conf": 1},
+            {"id": "move", "date": "2026-03-03 09:00", "type": "Transfer", "internal": true, "amountSat": 0, "balanceBtc": 1.5, "conf": 1,
+             "pair": {"type": "transfer", "outAmountSat": 10_000_000, "inAmountSat": 10_000_000}},
+            {"id": "sale", "date": "2026-03-05 09:00", "amountSat": -50_000_000, "balanceBtc": 1.0, "rate": 90_000.0, "conf": 1}
+        ]
+    }))
+    .unwrap();
+    let mut ui = ChartUi {
+        period: Period::All,
+        group: false,
+        ..Default::default()
+    };
+    ui.set_lens(Lens::Price);
+    let g = geo(&ui, &s, View::Compact);
+    let dots: Vec<(String, f64)> = g
+        .markers
+        .iter()
+        .map(|m| {
+            let e = m.ev.as_ref().unwrap();
+            (e.tx_id.clone().unwrap(), e.marker_bal)
+        })
+        .collect();
+    assert_eq!(
+        dots,
+        [("buy".to_owned(), 60_000.0), ("sale".to_owned(), 90_000.0)]
+    );
+    let [high, low] = g.extremes.unwrap();
+    assert_eq!((high.price, low.price), (100_000.0, 60_000.0));
+    let change = g.price_change.unwrap();
+    assert_eq!((change.from, change.to), (80_000.0, 90_000.0));
+    // One coin fell 20k, one and a half rose 40k and fell 10k; half a coin came in at 60k and
+    // left at 90k. Together: 80k to 90k.
+    assert_eq!(change.value, Some([25_000.0, -15_000.0]));
+    // Percent rebases the line and its dots together, from the close the header starts at.
+    ui.set_pct(true);
+    let g = geo(&ui, &s, View::Compact);
+    assert_eq!(g.markers[0].ev.as_ref().unwrap().marker_bal, -25.0);
+    // A history without any rate has no price line: the balance stays.
+    let bare = Snapshot::parse(&serde_json::json!({
+        "portfolioSeries": [{"date": "2026-03-01", "balanceBtc": 1.0}, {"date": "2026-03-02", "balanceBtc": 2.0}]
+    }))
+    .unwrap();
+    assert_eq!(geo(&ui, &bare, View::Compact).lens, Lens::Balance);
+}
+
+#[test]
+fn a_thinned_price_line_keeps_its_high_and_low() {
+    let series: Vec<_> = (0..3_000)
+        .map(|i| {
+            let price = match i {
+                1_234 => 120_000.0,
+                2_345 => 9_000.0,
+                _ => 50_000.0 + (i % 7) as f64,
+            };
+            serde_json::json!({"date": format::Day::from_epoch_days(17_000 + i).iso(), "balanceBtc": 1.0, "valueEur": price, "priceEur": price})
+        })
+        .collect();
+    let s = Snapshot::parse(&serde_json::json!({"portfolioSeries": series})).unwrap();
+    let ui = ChartUi {
+        period: Period::All,
+        lens: Lens::Price,
+        ..Default::default()
+    };
+    let g = geo(&ui, &s, View::Compact);
+    assert!(g.plot.len() < 600, "{}", g.plot.len());
+    for (e, price) in g.extremes.unwrap().into_iter().zip([120_000.0, 9_000.0]) {
+        assert_eq!(e.price, price);
+        let col = g.plot_idx.iter().position(|i| *i == e.at).unwrap();
+        assert_eq!(g.plot[col].l_price, Some(price));
+    }
+    assert!(g.plot.windows(2).all(|w| w[0].sort_ms <= w[1].sort_ms));
+}
+
+#[test]
+fn a_distant_average_cost_does_not_flatten_the_fitted_price() {
+    let book = |cost: f64| {
+        let series: Vec<_> = (1..=9)
+            .map(|d| {
+                serde_json::json!({"date": format!("2026-03-0{d}"), "balanceBtc": 1.0, "valueEur": 80_000.0,
+                    "costBasisEur": cost, "priceEur": 80_000.0 + 500.0 * d as f64})
+            })
+            .collect();
+        Snapshot::parse(&serde_json::json!({
+            "portfolioSeries": series,
+            "fiat": {"completeness": {"costBasisComplete": true}}
+        }))
+        .unwrap()
+    };
+    let mut ui = ChartUi {
+        period: Period::All,
+        lens: Lens::Price,
+        ..Default::default()
+    };
+    let g = geo(&ui, &book(20_000.0), View::Compact);
+    assert_eq!(g.basis_off, Some(data::Beyond::Below));
+    assert!(g.price_axis.lo > 70_000.0);
+    let g = geo(&ui, &book(200_000.0), View::Compact);
+    assert_eq!(g.basis_off, Some(data::Beyond::Above));
+    assert_eq!(geo(&ui, &book(79_000.0), View::Compact).basis_off, None);
+    ui.toggle_fit();
+    assert_eq!(geo(&ui, &book(20_000.0), View::Compact).basis_off, None);
+}

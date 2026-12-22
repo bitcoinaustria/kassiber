@@ -10,9 +10,9 @@ use std::rc::Rc;
 use rune::{Color, El, LineCap, Shape, Tx, canvas, col, el, row, text};
 
 use super::axes::{XAxis, pct_label};
-use super::data::{BasisCoverage, Pt};
+use super::data::{BasisCoverage, Beyond, Pt};
 use super::interact::GestureKind;
-use super::{Geo, SeriesKey, View, Visible, flow_color, strings};
+use super::{Geo, Lens, SeriesKey, View, Visible, flow_color, strings};
 use crate::app::App;
 use crate::format::{self, Day};
 use crate::i18n::{tc, tr};
@@ -46,6 +46,14 @@ impl Frame {
             top,
             bottom: h - bottom_margin - 30.0,
         }
+    }
+
+    /// The Price lens has one axis, on the right: the plot takes the balance axis' gutter.
+    pub fn through(mut self, lens: Lens) -> Frame {
+        if lens == Lens::Price {
+            self.left -= 60.0;
+        }
+        self
     }
 }
 
@@ -235,7 +243,33 @@ impl Ctx<'_> {
     fn y_price(&self, v: f64) -> f32 {
         self.geo
             .price_axis
-            .y(v, self.frame.top as f64, self.frame.bottom as f64) as f32
+            .y(v, self.price_band().0, self.price_band().1) as f32
+    }
+    /// The heights the fiat axis spans. The Price lens leaves room over and under the line for
+    /// the labels of its high and low.
+    fn price_band(&self) -> (f64, f64) {
+        let (over, under) = match self.geo.lens {
+            Lens::Balance => (0.0, 0.0),
+            Lens::Price => (14.0, 22.0),
+        };
+        (
+            (self.frame.top + over) as f64,
+            (self.frame.bottom - under) as f64,
+        )
+    }
+    /// The height of an activity dot, on the line its lens is about.
+    fn y_marker(&self, e: &super::data::Ev) -> f32 {
+        match self.geo.lens {
+            Lens::Balance => self.y_btc(e.marker_bal),
+            Lens::Price => self.y_price(e.marker_bal),
+        }
+    }
+    /// The price is a quiet companion of the balance, and the leading line in its own lens.
+    fn price_ink(&self) -> Color {
+        match self.geo.lens {
+            Lens::Balance => self.tk.chart_price,
+            Lens::Price => self.tk.chart_btc,
+        }
     }
     fn dim(&self, key: SeriesKey, rest: f32, dimmed: f32) -> f32 {
         if self.active.is_none() || self.active == Some(key) {
@@ -255,11 +289,7 @@ impl Ctx<'_> {
     /// moment in the 30-day view, where it is a stop on the line.
     pub fn marker_x(&self, m: &Pt) -> f32 {
         match &self.geo.xaxis {
-            XAxis::Time { .. } => match Day::parse(&m.date).filter(|_| m.date.len() == 10) {
-                Some(d) => self
-                    .x_ms(d.epoch_days() as f64 * super::data::DAY_MS + super::data::DAY_MS - 1.0),
-                None => self.x_ms(m.sort_ms),
-            },
+            XAxis::Time { .. } => self.x_ms(super::data::marker_ms(m)),
             XAxis::PowerLaw { .. } => self.geo.xaxis.x_days(
                 m.power_days,
                 self.frame.left as f64,
@@ -282,9 +312,14 @@ pub fn plot(
     let vk = c.view as usize;
     let mut shape = Shape::new();
     let grid = tk.border.alpha(tk.border.a * 0.5 * 0.45);
-    // Grid: horizontal at the BTC ticks, vertical at the x ticks.
-    for t in &geo.btc_axis.ticks {
-        let y = c.y_btc(*t);
+    let price_lens = geo.lens == Lens::Price;
+    // Grid: horizontal at the leading axis' ticks, vertical at the x ticks.
+    let rows: Vec<f32> = if price_lens {
+        geo.price_axis.ticks.iter().map(|t| c.y_price(*t)).collect()
+    } else {
+        geo.btc_axis.ticks.iter().map(|t| c.y_btc(*t)).collect()
+    };
+    for y in rows {
         if y.is_finite() {
             shape = shape.line([f.left, y], [f.right, y], 1.0, LineCap::Butt, grid);
         }
@@ -352,13 +387,19 @@ pub fn plot(
     };
     // Percent change is not an amount: it stays readable with amounts hidden.
     let values_shown = !c.hide || geo.pct;
+    // The Price lens' one axis is on the right, percent included.
+    let right_axis = values_shown && (geo.fiat_axis || price_lens);
     if values_shown && c.app.chart.show_last {
         let mut tag =
             |series: &str, v: Option<f64>, y: f32, color: Color, label: String, left: bool| {
                 if v.is_none() || !y.is_finite() {
                     return;
                 }
-                for d in dashed(&[[f.left, y], [f.right, y]], 2.0, 4.0) {
+                let beyond = series == "basis" && geo.basis_off.is_some();
+                for d in dashed(&[[f.left, y], [f.right, y]], 2.0, 4.0)
+                    .into_iter()
+                    .filter(|_| !beyond)
+                {
                     shape = std::mem::take(&mut shape).stroke_with(
                         d,
                         false,
@@ -398,7 +439,7 @@ pub fn plot(
                 "price",
                 Some(v),
                 c.y_price(v),
-                tk.chart_price,
+                c.price_ink(),
                 fiat_label(v),
                 false,
             );
@@ -422,9 +463,17 @@ pub fn plot(
             tag(
                 "basis",
                 Some(v),
-                c.y_price(v),
+                match geo.basis_off {
+                    None => c.y_price(v),
+                    Some(Beyond::Below) => f.bottom - 7.5,
+                    Some(Beyond::Above) => f.top + 7.5,
+                },
                 tk.chart_basis,
-                fiat_label(v),
+                match geo.basis_off {
+                    None => fiat_label(v),
+                    Some(Beyond::Below) => format!("\u{2193} {}", fiat_label(v)),
+                    Some(Beyond::Above) => format!("\u{2191} {}", fiat_label(v)),
+                },
                 false,
             );
         }
@@ -457,16 +506,21 @@ pub fn plot(
             .into_iter()
             .map(|(x, y)| [x, y])
             .collect();
-        let col = tk.chart_price.alpha(c.dim(SeriesKey::Price, 0.72, 0.2));
+        let (rest, dash, width) = if price_lens {
+            (1.0, None, 2.0)
+        } else {
+            (0.72, Some((3.0, 5.0)), 1.6)
+        };
+        let col = c.price_ink().alpha(c.dim(SeriesKey::Price, rest, 0.2));
         shape = stroke_dashed(
             shape,
             &xy,
-            Some((3.0, 5.0)),
-            c.width(SeriesKey::Price, 1.6, 2.4),
+            dash,
+            c.width(SeriesKey::Price, width, 2.4),
             over_card(col, c.backing),
         );
     }
-    if c.vis.basis {
+    if c.vis.basis && geo.basis_off.is_none() {
         let col = tk.chart_basis.alpha(c.dim(SeriesKey::Basis, 1.0, 0.32));
         // Never bridge an unknown interval, even if sampling skipped its points.
         for run in pts.chunk_by(|a, b| a.coverage == b.coverage) {
@@ -585,7 +639,11 @@ pub fn plot(
         if let (Some((x0, x1)), Some(p0), Some(p1)) =
             (band_x(lo, hi), geo.display.get(lo), geo.display.get(hi))
         {
-            let up = p1.balance >= p0.balance;
+            let up = if price_lens {
+                p1.price >= p0.price
+            } else {
+                p1.balance >= p0.balance
+            };
             shape = band(shape, x0, x1, if up { tk.good.solid } else { tk.kb_accent });
             cursor_els.push(measure_card(c, p0, p1, &day(lo), &day(hi), (x0 + x1) / 2.0));
         }
@@ -620,9 +678,10 @@ pub fn plot(
             dot(p.l_val, &|v| c.y_price(v), tk.chart_value, r);
         }
         if c.vis.price {
-            dot(p.l_price, &|v| c.y_price(v), tk.chart_price, r - 1.0);
+            let r = if price_lens { r } else { r - 1.0 };
+            dot(p.l_price, &|v| c.y_price(v), c.price_ink(), r);
         }
-        if c.vis.basis {
+        if c.vis.basis && geo.basis_off.is_none() {
             dot(p.l_avg, &|v| c.y_price(v), tk.chart_basis, r);
         }
         // Crosshair: the horizontal line at the pointer, its value on each axis, and the date.
@@ -652,7 +711,7 @@ pub fn plot(
                             .color(tk.background),
                     )
             };
-            if values_shown && (c.vis.primary || c.vis.events) {
+            if values_shown && !price_lens && (c.vis.primary || c.vis.events) {
                 let val = geo
                     .btc_axis
                     .value_at(y as f64, f.top as f64, f.bottom as f64);
@@ -663,17 +722,10 @@ pub fn plot(
                 };
                 cursor_els.push(tag(label, f.left - 4.0, y, true, false));
             }
-            if !c.hide && geo.fiat_axis && (c.vis.price || c.vis.portfolio_value || c.vis.basis) {
-                let val = geo
-                    .price_axis
-                    .value_at(y as f64, f.top as f64, f.bottom as f64);
-                cursor_els.push(tag(
-                    format::plain_number(val, c.cur),
-                    f.right + 2.0,
-                    y,
-                    false,
-                    false,
-                ));
+            if right_axis && (c.vis.price || c.vis.portfolio_value || c.vis.basis) {
+                let (top, bottom) = c.price_band();
+                let val = geo.price_axis.value_at(y as f64, top, bottom);
+                cursor_els.push(tag(fiat_label(val), f.right + 2.0, y, false, false));
             }
             cursor_els.push(tag(
                 day(geo.display_of(i)),
@@ -712,7 +764,7 @@ pub fn plot(
     };
     if values_shown {
         let btc_tick_decimals = super::axes::tick_decimals(&geo.btc_axis.ticks);
-        for t in &geo.btc_axis.ticks {
+        for t in geo.btc_axis.ticks.iter().filter(|_| !price_lens) {
             let y = c.y_btc(*t);
             if y.is_finite() && !covered(0, y, 1) {
                 let n = labels.len();
@@ -735,13 +787,18 @@ pub fn plot(
                 );
             }
         }
-        if geo.fiat_axis {
+        if right_axis {
             for t in &geo.price_axis.ticks {
                 let y = c.y_price(*t);
                 if y.is_finite() {
                     // Recharts' `Text` wraps at spaces when the label is wider than the axis
                     // (64 − 6 − 4 = 54 pt): `120 000` over `EUR`, centred on the value.
-                    let lines = super::metrics::wrap(&format::fiat_price(*t, c.cur), 10.0, 54.0);
+                    let label = if geo.pct {
+                        pct_label(*t, pct_span)
+                    } else {
+                        format::fiat_price(*t, c.cur)
+                    };
+                    let lines = super::metrics::wrap(&label, 10.0, 54.0);
                     if covered(1, y, lines.len()) {
                         continue;
                     }
@@ -759,9 +816,17 @@ pub fn plot(
         }
     }
 
+    // The range's high and low, which the dots' counts keep clear of.
+    let extremes = if values_shown {
+        extreme_labels(c)
+    } else {
+        vec![]
+    };
+
     // Activity dots.
     let dots: Vec<El> = if c.vis.events {
-        let counts = shown_counts(c, &geo.markers);
+        let taken: Vec<CountLabel> = extremes.iter().map(|(l, _)| *l).collect();
+        let counts = shown_counts(c, &geo.markers, &taken);
         geo.markers
             .iter()
             .enumerate()
@@ -851,6 +916,7 @@ pub fn plot(
                 .inert(),
         )
         .children(labels)
+        .children(extremes.into_iter().map(|(_, el)| el))
         .children(dots)
         // The last-value tags sit in the gutters, off the lines and dots.
         .children(tags)
@@ -1002,11 +1068,20 @@ fn measure_card(c: &Ctx, p0: &Pt, p1: &Pt, from: &str, to: &str, cx: f32) -> El 
         .fill(tk.popover)
         .border(1.0, tk.border)
         .inert()
-        .child(line(
-            strings::measure_balance(),
-            format!("{}{}", format::btc(db, 8, true), pct(db, p0.balance)),
-            tone(db),
-        ))
+        .child(if c.geo.lens == Lens::Price {
+            let dp = p1.price - p0.price;
+            line(
+                crate::i18n::t("overview:treasury.series.btcPrice"),
+                format!("{}{}", format::signed_fiat(dp, c.cur), pct(dp, p0.price)),
+                tone(dp),
+            )
+        } else {
+            line(
+                strings::measure_balance(),
+                format!("{}{}", format::btc(db, 8, true), pct(db, p0.balance)),
+                tone(db),
+            )
+        })
         .child(line(
             strings::measure_value(),
             format!(
@@ -1069,19 +1144,68 @@ fn region_x(c: &Ctx, from: f64) -> f32 {
     }
 }
 
+/// The labels of the range's highest and lowest close, above and below the price line, with the
+/// room each takes.
+fn extreme_labels(c: &Ctx) -> Vec<(CountLabel, El)> {
+    let (tk, f, geo) = (c.tk, c.frame, c.geo);
+    let Some(extremes) = geo.extremes else {
+        return vec![];
+    };
+    let st = tk.t2xs(500.0).features("'tnum' 1");
+    ["overview:treasury.priceHigh", "overview:treasury.priceLow"]
+        .into_iter()
+        .zip(extremes)
+        .enumerate()
+        .filter_map(|(i, (key, e))| {
+            // The line's own point: rebased to percent with it.
+            let p = geo
+                .plot
+                .iter()
+                .zip(&geo.plot_idx)
+                .find(|(_, d)| **d == e.at)?
+                .0;
+            let (x, y) = (c.x(0, p), c.y_price(p.l_price?));
+            if !y.is_finite() {
+                return None;
+            }
+            let label = tr(key, &[("price", &format::fiat_price(e.price, c.cur))]);
+            let (w, h) = (count_w(&label, st), st.line_px());
+            // Clear of a dot on the same day.
+            let top = if i == 0 { y - h - 12.0 } else { y + 12.0 };
+            let left = (x - w / 2.0).clamp(f.left, (f.right - w).max(f.left));
+            Some((
+                CountLabel {
+                    x: left + w / 2.0,
+                    half: w / 2.0,
+                    top,
+                    bottom: top + h,
+                },
+                // On its own ground, or a line running through it (the average cost) strikes it out.
+                row()
+                    .key(format!("price-extreme-{i}-{}", c.view as usize))
+                    .absolute(left - 3.0, top)
+                    .px(3.0)
+                    .fill(c.backing)
+                    .inert()
+                    .child(text(label).font(st).color(tk.muted_fg)),
+            ))
+        })
+        .collect()
+}
+
 /// Which merged dots draw their count above them. Dense ranges put dots closer than their
 /// counts are wide ("1311" for 13 and 11), so the counts thin out left to right: a count closer
 /// than a digit to any drawn one at about the same height is skipped, and every drawn count
 /// stays whole. A skipped dot keeps its count in its name and hover card. Widths are measured
 /// in the count's style with the app's fonts, not estimated: the system UI font's tabular
 /// digits are wider than a fixed share of an em.
-fn shown_counts(c: &Ctx, markers: &[Pt]) -> Vec<bool> {
+fn shown_counts(c: &Ctx, markers: &[Pt], taken: &[CountLabel]) -> Vec<bool> {
     let st = count_style(c.tk);
     let labels: Vec<Option<CountLabel>> = markers
         .iter()
         .map(|m| {
             let e = m.ev.as_ref().filter(|e| e.count > 1)?;
-            let y = c.y_btc(e.marker_bal);
+            let y = c.y_marker(e);
             if !y.is_finite() {
                 return None;
             }
@@ -1097,7 +1221,7 @@ fn shown_counts(c: &Ctx, markers: &[Pt]) -> Vec<bool> {
         })
         .collect();
     // A digit apart: closer, two counts read as one number.
-    thin_counts(&labels, count_w("0", st))
+    thin_counts(&labels, count_w("0", st), taken)
 }
 
 /// The drawn width of `s` (a count, or a digit) in the count's style `st`.
@@ -1135,8 +1259,9 @@ struct CountLabel {
 /// Draws each label in order unless it comes within `gap` horizontally of a label already
 /// drawn whose vertical span it overlaps. Every drawn label counts, not only the last: labels
 /// at alternating heights would otherwise let the third run into the first.
-fn thin_counts(labels: &[Option<CountLabel>], gap: f32) -> Vec<bool> {
-    let mut drawn: Vec<CountLabel> = Vec::new();
+/// `taken` are other labels already on the plot.
+fn thin_counts(labels: &[Option<CountLabel>], gap: f32, taken: &[CountLabel]) -> Vec<bool> {
+    let mut drawn = taken.to_vec();
     labels
         .iter()
         .map(|l| {
@@ -1169,7 +1294,7 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
     let tk = c.tk;
     let e = m.ev.as_ref().unwrap();
     let x = c.marker_x(m);
-    let y = c.y_btc(e.marker_bal);
+    let y = c.y_marker(e);
     if !y.is_finite() {
         return el().size(0.0, 0.0);
     }

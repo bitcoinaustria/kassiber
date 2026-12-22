@@ -314,7 +314,8 @@
       "portfolioValue": "Portfoliowert",
       "btcPrice": "BTC-Kurs",
       "avgBasis": "Ø Anschaffungskosten / BTC",
-      "activity": "Aktivität"
+      "activity": "Aktivität",
+      "trades": "Ein- und Ausgänge"
     },
     "chartLabel": "BTC-Aktivitätsdiagramm",
     "marker": {
@@ -325,6 +326,15 @@
     "title": "BTC-Aktivität",
     "asOf": "Stand {{date}}",
     "currentSnapshot": "Aktueller Stand",
+    "lens": {
+      "label": "Diagramm zeigt",
+      "balance": "Bestand",
+      "price": "Kurs"
+    },
+    "priceHigh": "Hoch {{price}}",
+    "priceLow": "Tief {{price}}",
+    "valueFromPrice": "Wertänderung durch den Kurs",
+    "valueFromCoins": "durch Ein- und Ausgänge",
     "priced": "bewertet {{time}}",
     "events_one": "{{count}} Ereignis",
     "events_other": "{{count}} Ereignisse",

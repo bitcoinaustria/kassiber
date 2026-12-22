@@ -237,6 +237,7 @@ fn apply(app: &mut App, p: &UiPrefs) {
     for (table, sort) in &p.table_sorts {
         apply_sort(app, table, sort.as_ref());
     }
+    app.chart.lens = p.chart_lens;
     app.ov.holdings = p.holdings_view.clone();
     app.ov.layout = p.overview_layout.clone();
     app.star.prompt = p.star_prompt.clone();
@@ -436,6 +437,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         book_periods: store.book_periods.clone(),
         pinned_books: store.pinned_books.clone(),
         table_sorts,
+        chart_lens: app.chart.lens,
         holdings_view: app.ov.holdings.clone(),
         overview_layout: app.ov.layout.clone(),
         // The demo book is never remembered (`crate::demo`): the real book's route and launch target
