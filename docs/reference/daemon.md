@@ -988,8 +988,13 @@ request line may be. `ui.wallets.import_file` takes the id in `read` as
 `wasabi_read` instead of `source_bundle` and records the run. The daemon holds
 one history, for the book it was read in, until it is imported, another is read
 or the book closes; then the id answers `wasabi_read_expired`. Neither request
-stores anything, and no reply contains the RPC login or key paths. They are not
-AI tools.
+stores anything, and no reply contains the RPC login or key paths.
+
+`ui.backends.wasabi.keys` (`wallet` as Wasabi names it, `into` the wallet of the
+book, `expected_scope`) reads the public keys of that wallet's SegWit and
+Taproot accounts and adds those the book's wallet does not watch yet. It answers
+the same states, and `ready` with the number `added`, never a key. None of the
+three is an AI tool.
 
 `ui.wallets.read_public_export` is a local, desktop-only read requiring
 the unlocked book and matching `expected_scope`. Supply exactly one of

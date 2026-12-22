@@ -252,6 +252,43 @@ pub fn execute(
         }
         "list" => Operation::ListWithCompleteness { profile_id },
         "get" => Operation::Get { profile_id, wallet },
+        "keys" => Operation::Keys { profile_id, wallet },
+        "merge" => Operation::Merge {
+            profile_id,
+            wallet,
+            into: namespace.text("into").unwrap_or_default().into(),
+        },
+        "add-key" => {
+            let text = match secret(namespace, "descriptor", "Descriptor", stdin, stderr)? {
+                Some(text) if !text.is_empty() => text,
+                _ => match namespace.text("descriptor_file") {
+                    Some(path) => read_file(path, true)?,
+                    None => {
+                        return Err(AppError::new("validation", "A public key is required")
+                            .with_hint(
+                                "Pass --descriptor-file, --descriptor-stdin or --descriptor-fd.",
+                            ))
+                    }
+                },
+            };
+            Operation::AddKey {
+                profile_id,
+                wallet,
+                material: text,
+                script_type: namespace.text("script_type").map(Into::into),
+            }
+        }
+        "remove-key" => Operation::RemoveKey {
+            profile_id,
+            wallet,
+            key: match (namespace.text("key"), namespace.get("all")) {
+                (Some(key), Some(Value::Bool(false)) | None) => Some(key.into()),
+                (None, Some(Value::Bool(true))) => None,
+                _ => {
+                    return Err(AppError::new("validation", "Pass either --key or --all"));
+                }
+            },
+        },
         "delete" => Operation::Delete {
             profile_id,
             wallet,

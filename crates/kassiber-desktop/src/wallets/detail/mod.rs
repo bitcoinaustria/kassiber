@@ -22,6 +22,7 @@ mod hero;
 mod history;
 mod info;
 pub(crate) use info::rollback_warnings;
+mod keys;
 pub(crate) mod menu;
 mod notices;
 mod overview;
@@ -293,6 +294,8 @@ pub struct State {
     pub tab: Tab,
     addresses: addresses::State,
     signers: signers::State,
+    keys: keys::State,
+    source_changes: Vec<keys::InFlight>,
     address_index: Option<u32>,
     pages: pages::State,
     pub txs: Read<Vec<Value>>,
@@ -518,6 +521,7 @@ impl State {
             dialogs: k.dialogs,
             asked: k.asked,
             archives: k.archives,
+            source_changes: k.source_changes,
             tx_visible: txs::PAGE,
             utxo_visible: coins::PAGE,
             ..State::default()
@@ -569,6 +573,7 @@ fn reset_target(app: &mut App, id: &str) {
         dialogs: old.dialogs,
         asked: old.asked,
         archives: old.archives,
+        source_changes: old.source_changes,
         ..State::default()
     };
 }
@@ -810,6 +815,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed |= super::sources::poll(app, &c);
     changed |= super::checks::poll(app, &c);
     changed |= signers::poll(app);
+    changed |= keys::poll(app);
     if app.wallets.detail.tab == Tab::Addresses && !addresses::available(app, &c) {
         addresses::clear(app);
         changed = true;
@@ -892,6 +898,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.detail.txs_more" => txs::on_more(app, r),
         addresses::TAG => addresses::reply(app, r),
         signers::TAG => signers::reply(app, r),
+        keys::TAG => keys::reply(app, r),
         addresses::exposure::TAG => addresses::exposure::reply(app, r),
         addresses::export::TAG => addresses::export::reply(app, r),
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
@@ -931,6 +938,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(ev.key, Key::Escape) && app.wallets.detail.cert.open {
         // The trust dialog is the innermost overlay (it stays while a request runs).
         crate::settings::certtrust::close(app, &CERT_HOST);
+        return true;
+    }
+    if matches!(ev.key, Key::Escape) && keys::close(app) {
         return true;
     }
     let d = &mut app.wallets.detail;
@@ -1007,6 +1017,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     let quiet =
         rows.len() == usize::from(header.is_some()) && !super::sources::needs_attention(app, c);
     rows.extend(archive::status_rows(app, tk, c));
+    rows.extend(keys::status_rows(app, tk));
     // Keep sync failures, certificate checks and backend setup actionable
     // directly on the tab where the user tried to refresh.
     let details = workspace && tab == Tab::Details;
@@ -1091,6 +1102,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     addresses::exposure::mount(app, tk, layer);
     addresses::export::mount(app, tk, layer);
     archive::mount(app, tk, layer, c);
+    keys::mount(app, tk, layer, c);
     super::sources::mount(app, tk, layer);
     super::checks::mount(app, tk, layer);
     page
@@ -1260,6 +1272,7 @@ fn open_by_label(a: &mut App, label: &str) {
 pub fn scene_wallet(scene: &str) -> Option<&'static str> {
     (scene.starts_with("wallets-detail-long")
         || scene.starts_with("wallets-detail-signers")
+        || scene.starts_with("wallets-detail-sources")
         || scene == "wallets-detail-spending-exposure")
         .then_some(SPENDING)
 }
@@ -1455,6 +1468,11 @@ fn open_as_descriptor(a: &mut App) {
     }
 }
 
+fn sources_scene(a: &mut App, missing: bool, twice: bool) {
+    open_as_descriptor(a);
+    keys::scene(a, missing, twice);
+}
+
 fn signers_scene(a: &mut App) {
     open_as_descriptor(a);
     signers::scene(a);
@@ -1523,6 +1541,19 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-detail-signers-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         signers_scene(a);
+    }),
+    // SYNTHETIC: the demo wallet as a Wasabi wallet with a history and keys.
+    ("wallets-detail-sources", |a| sources_scene(a, false, false)),
+    ("wallets-detail-sources-missing", |a| {
+        sources_scene(a, true, true)
+    }),
+    ("wallets-detail-sources-add", |a| {
+        sources_scene(a, true, false);
+        keys::open_add(a);
+    }),
+    ("wallets-detail-sources-merge", |a| {
+        sources_scene(a, false, true);
+        keys::open_merge(a);
     }),
     ("wallets-detail-liquid", |a| open_by_label(a, LIQUID)),
     ("wallets-detail-liquid-coins", |a| {

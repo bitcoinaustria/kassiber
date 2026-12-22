@@ -1287,6 +1287,37 @@ impl RealBook {
         });
         Ok(())
     }
+    /// Adds the accounts Wasabi named to the wallet `into`. The reply says how
+    /// many were new and contains no key.
+    fn store_wasabi_keys(
+        &self,
+        args: &serde_json::Value,
+        answer: &serde_json::Value,
+    ) -> Result<serde_json::Value, AppError> {
+        let into = args["into"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| AppError::new("validation", "Wallet is required"))?;
+        let keys = answer["keys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|account| {
+                let text = |name: &str| account[name].as_str().unwrap_or_default();
+                kassiber_wallets::key_material(text("key"), Some(text("script_type")), Some("main"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let stored = self.execute_wallet(kassiber_wallets::Operation::CompleteKeys {
+            profile_id: self.context()?.profile_id,
+            wallet: into.into(),
+            keys,
+        })?;
+        let added = match kassiber_envelope::get(&stored, "added") {
+            Some(Value::Int(n)) => i64::try_from(n.clone()).unwrap_or_default(),
+            _ => 0,
+        };
+        Ok(serde_json::json!({"state": "ready", "added": added}))
+    }
     /// `ui.backends.query`: one fixed network question for one Bitcoin
     /// backend (the named one, else the book's default). Reached only for one
     /// explicit registered daemon request (the desktop's action, or a
@@ -2178,6 +2209,9 @@ impl Book for RealBook {
                 if value["state"] == "ready" {
                     self.hold_wasabi_read(&mut value)?;
                 }
+            }
+            if operation == "ui.backends.wasabi.keys" && value["state"] == "ready" {
+                value = self.store_wasabi_keys(&args, &value)?;
             }
             return Ok(kassiber_chain::probes::python_payload(operation, &value));
         }

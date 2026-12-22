@@ -2629,6 +2629,14 @@ fn run(
                 Ok(result)
             }
         })
+        .and_then(|result| {
+            let history =
+                [Format::Wasabi, Format::LedgerLive, Format::Csv].contains(&request.format);
+            if let Some(wallet) = wallet.as_ref().filter(|_| history) {
+                crate::lifecycle::keys::remember_history(conn, &wallet.id, request.format.name())?;
+            }
+            Ok(result)
+        })
     };
     // Bisq: record held trades, pair legs by the txids Bisq names.
     let result = match (&bisq_escrow, result) {
@@ -2834,6 +2842,47 @@ struct Inserted {
     elsewhere: i64,
 }
 
+/// The chain-observed send of this wallet a file states as one debit. The
+/// observation keeps the network fee apart; many wallet exports do not. What
+/// left the wallet is the same, so the file only adds to the observed row.
+fn observed_debit(conn: &Connection, wallet: &str, r: &Record) -> Result<Option<Fields>, AppError> {
+    let debit = |key: &str| match r.fields.get(key) {
+        Some(Sql::Integer(n)) => Some(*n),
+        Some(Sql::Null) | None => Some(0),
+        _ => None,
+    };
+    let (Some(amount), Some(fee), Some(included)) =
+        (debit("amount"), debit("fee"), debit("amount_includes_fee"))
+    else {
+        return Ok(None);
+    };
+    let debit = if included == 0 {
+        amount.saturating_add(fee)
+    } else {
+        amount
+    };
+    if string(&r.fields, "direction") != "outbound" {
+        return Ok(None);
+    }
+    Ok(query_fields(
+        conn,
+        "SELECT t.*,o.authority_version AS observation_authority_version,o.graph_hash AS observation_graph_hash,\
+           o.quantity_hash AS observation_quantity_hash \
+         FROM transactions t JOIN chain_observation_provenance o ON o.transaction_id=t.id \
+         WHERE t.wallet_id=? AND t.external_id=? AND t.direction='outbound' AND t.asset=? \
+           AND t.amount+CASE WHEN coalesce(t.amount_includes_fee,0) THEN 0 ELSE t.fee END=? \
+         ORDER BY t.created_at,t.id LIMIT 1",
+        params![
+            wallet,
+            string(&r.fields, "external_id"),
+            r.fields["asset"],
+            debit,
+        ],
+    )?
+    .into_iter()
+    .next())
+}
+
 /// `find`, then for a row whose provider id is a chain txid the ID-less row
 /// an earlier export of the same history stored.
 fn lookup(
@@ -2842,7 +2891,10 @@ fn lookup(
     r: &Record,
     fp: &str,
 ) -> Result<Option<Fields>, AppError> {
-    let existing = find(conn, wallet, r, fp)?;
+    let mut existing = find(conn, wallet, r, fp)?;
+    if existing.is_none() {
+        existing = observed_debit(conn, wallet, r)?;
+    }
     if existing.is_some()
         || r.fingerprint_identity.is_none()
         || string(&r.fields, "external_id_kind") != "txid"
@@ -2873,6 +2925,37 @@ fn lookup(
         .insert("external_id".into(), Sql::Text(String::new()));
     Ok(find(conn, wallet, &idless, &fingerprint(wallet, &idless))?
         .filter(|row| row.get("external_id").is_none_or(|v| *v == Sql::Null)))
+}
+
+/// Wasabi knows every account of its wallet. A different net change for a
+/// transaction the chain already showed means the wallet lacks a key.
+fn keys_complete(
+    conn: &Connection,
+    wallet: &str,
+    found: &BTreeMap<usize, changed::Found>,
+) -> Result<(), AppError> {
+    for item in found.values() {
+        let changed::Conflict::Corrected(stored) = &item.conflict else {
+            continue;
+        };
+        let observed: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM chain_observation_provenance WHERE transaction_id=? AND wallet_id=?)",
+                [string(stored, "id").as_str(), wallet],
+                |r| r.get(0),
+            )
+            .map_err(database_error)?;
+        if observed {
+            return Err(AppError::new(
+                "wallet_key_missing",
+                "The wallet's keys do not explain all of this history",
+            )
+            .with_hint(
+                "Add the wallet's other key first. Wasabi has one for SegWit and one for Taproot.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `insert_wallet_records`' row loop: enrich a matching transaction or insert
@@ -3125,6 +3208,9 @@ fn insert_settled_records(
     };
     let records = resolved.as_ref();
     if let Some(screen) = screen {
+        if screen.format == Some(Format::Wasabi.name()) {
+            keys_complete(conn, &wallet.id, &found)?;
+        }
         changed::review(&wallet.id, screen, records, &found)?;
     }
     let choice = screen.and_then(|screen| screen.changed_rows);

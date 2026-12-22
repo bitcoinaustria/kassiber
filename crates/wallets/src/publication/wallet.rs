@@ -1152,14 +1152,24 @@ fn apply_pass(
         Some(Value::List(items)) => items.clone(),
         _ => vec![],
     };
+    let unexplained = match get(&outcome, "_observer_unexplained") {
+        Some(Value::List(items)) => items.clone(),
+        _ => vec![],
+    };
     if let Value::Dict(pairs) = &mut outcome {
-        pairs.retain(|(key, _)| !matches!(key, Key::Str(k) if k.as_str() == Some("_observer_resolved_records")));
+        pairs.retain(|(key, _)| !matches!(key, Key::Str(k) if matches!(k.as_str(), Some("_observer_resolved_records" | "_observer_unexplained"))));
     }
     if let Some(observation) = observation.filter(|v| v.is_object()) {
-        let entries: Vec<Value> = match py(&observation["entries"])? {
+        let mut entries: Vec<Value> = match py(&observation["entries"])? {
             Value::List(items) => items,
             _ => vec![],
         };
+        // The history's row stands, so there is nothing to attest.
+        entries.retain(|entry| {
+            !unexplained
+                .iter()
+                .any(|id| py_str(id).eq_ignore_ascii_case(&py_str(field(entry, "external_id"))))
+        });
         let current = provenance::journal_current(conn, request.profile_id)?;
         let previous = if current {
             Some(provenance::accounting_inputs(

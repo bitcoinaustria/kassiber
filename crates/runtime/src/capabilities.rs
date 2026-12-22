@@ -40,7 +40,7 @@ const CLI_READ_PATHS: &str = "
     chats.list chats.show secrets.status
     networks.inventory networks.plan networks.split-plan
     backends.list backends.kinds backends.get context.show context.current
-    workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list
+    workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list wallets.keys
     wallets.kinds wallets.get wallets.preview-document wallets.identify
     wallets.analyze-file wallets.inbox-preview wallets.inbox-plan wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
     wallets.merchant-evidence
@@ -81,7 +81,7 @@ const CLI_OPERATOR_PATHS: &str = "
     networks.bind networks.split offline.on offline.off
     projects.select chat backends.create backends.update backends.set-default backends.query
     backends.clear-default context.set workspaces.create profiles.create
-    accounts.create wallets.create wallets.update
+    accounts.create wallets.create wallets.update wallets.add-key wallets.remove-key wallets.merge
     wallets.import-json wallets.import-csv wallets.import-btcpay
     wallets.import-phoenix wallets.import-coinosv3 wallets.import-wasabi wallets.import-river
     wallets.import-bull wallets.import-bullbitcoin wallets.import-coinfinity
@@ -173,7 +173,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.transactions.graph
     ui.transactions.search ui.transactions.ledger_template
     ui.transactions.history ui.activity.history ui.activity.stale
-    ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.utxos ui.sources.coverage
+    ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.keys ui.wallets.utxos ui.sources.coverage
     ui.sources.groups
     ui.wallets.groups.activity ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
@@ -271,7 +271,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.connections.btcpay.discover ui.connections.btcpay.test
     ui.connections.exchange.test ui.connections.exchange.preview ui.connections.exchange.cancel ui.connections.exchange.create ui.connections.exchange.sync
     ui.connections.coinos.test ui.connections.coinos.discover ui.connections.coinos.create
-    ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update
+    ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update ui.backends.wasabi.keys ui.wallets.add_key ui.wallets.remove_key ui.wallets.merge
     ui.wallets.sync ui.wallets.sync_checked
     ai.chat ai.chat.cancel ai.chat.permission_mode ai.tool_call.consent ui.chat.attachments.upload
 ";
