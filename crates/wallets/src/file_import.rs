@@ -42,6 +42,11 @@ pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
 mod twentyone;
+mod unclassified;
+pub use unclassified::{
+    quarantines as unclassified_transfer_quarantines, KIND as UNCLASSIFIED_TRANSFER_KIND,
+    REASON as UNCLASSIFIED_TRANSFER_REASON,
+};
 mod wasabi;
 pub mod workbook;
 use crate::{config, database_error, invalidate_journals, lifecycle, network, resolve};
@@ -3602,6 +3607,10 @@ fn apply_records(
         exchange_api::account(request.format, api_source),
     )?;
     *selected = chosen;
+    if !inserted_ids.is_empty() {
+        kassiber_store::semantics::mark_unclassified_transfers(conn, profile, unclassified::KIND)
+            .map_err(database_error)?;
+    }
     if exchange_api::tags_same_second(request.format) {
         exchange_api::tag_same_second(conn, profile, &wallet.id, &inserted_ids, false, ids)?;
     }

@@ -431,6 +431,7 @@ fn reason_cause(reason: &str) -> Option<&'static str> {
         "exchange_transfer_ambiguous" => "exchangeTransferAmbiguous",
         "exchange_lightning_hash_ambiguous" => "exchangeLightningHashAmbiguous",
         "coinbase_movement_repair_required" => "coinbaseMovementRepair",
+        "exchange_transfer_unclassified" => "exchangeTransferUnclassified",
         "btcpay_send_unproven" => "btcpaySendUnproven",
         "book_reset_decision_held" => "resetDecisionHeld",
         "custody_basis_barrier" => "basisBarrier",
@@ -863,6 +864,7 @@ pub fn exclusion_fits_reason(reason: &str, category: &str, evidence: &Value) -> 
         Some(
             "unclassifiedIncome"
                 | "nonSaleDisposal"
+                | "exchangeTransferUnclassified"
                 | "ownershipDuplicateOutbound"
                 | "importDuplicate"
                 | "importDuplicateRefill"

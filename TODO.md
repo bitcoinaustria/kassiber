@@ -835,6 +835,10 @@ projections stay Python. Progress and remaining work for this slice:
   transaction's withdrawal `amount` is the user transaction's amount plus
   its fee (rotki's pairing; otherwise no row learns its txid) and that the
   `User transactions` permission reads it.
+- [ ] Kraken fee on a credit in BTC: a reward or deposit that charges its fee in
+  BTC stores the gross amount as received (0.001 for 0.001 less 0.0002),
+  where other assets store the net. Fix the shared BTC reading for every
+  exchange that charges fees on credits, with a test and a re-sync path.
 - [ ] Kraken reversed funding: confirm with a real ledger that Kraken books
   a failed BTC withdrawal back as rotki reads it (its regression uses EUR);
   Kassiber already stores such a pair excluded.

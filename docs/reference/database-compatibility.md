@@ -820,6 +820,16 @@ the other account's fingerprint. Use the current build for these databases.
 The audit persists after a batch rollback. A single movement or its replay
 does not add it. The marker changes no amounts or journal semantics.
 
+## Unclassified exchange transfers
+
+The first import that stores an `unclassified_transfer` row
+([Kraken transfers](imports.md#kraken-transfers)) records the
+`unclassified-transfers-v1` audit in the same transaction. Older Rust builds
+do not hold such a row and would book it as a purchase or a disposal, so they
+refuse to open that database. The audit persists after the rows are
+classified. It changes no stored row and needs no semantics bump, because no
+earlier build stored this kind.
+
 ## Remembered re-import answers
 
 A `--changed-rows skip` answer ([re-importing a newer export](imports.md#re-importing-a-newer-export))

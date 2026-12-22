@@ -1429,24 +1429,64 @@
     "rule": "A reward that is not a positive credit is refused."
   },
   {
-    "id": "kraken-internal-subtypes",
+    "id": "kraken-own-moves-by-name",
     "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
-    "find": "\"spottostaking\" | \"stakingfromspot\" | \"stakingtospot\" | \"spotfromstaking\"",
-    "replace": "_",
+    "find": "        token if own_move(token, &leg.subtype) => {",
+    "replace": "        \"transfer\" => {",
     "expect_failing": [
-      "kraken_crypto_scope_refuses_rows_it_cannot_map_exactly"
+      "kraken_transfers_without_a_reason_are_stored_unclassified"
     ],
-    "rule": "Only spot/staking moves are skipped; other transfers (futures) are refused."
+    "rule": "Only moves Kraken names as the user's own are skipped; any other transfer is stored for review."
   },
   {
-    "id": "kraken-internal-move-fee",
+    "id": "kraken-own-move-fee",
     "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
-    "find": "    if !is_zero(&leg.parsed.fee)? {\n        return Err(refused(",
-    "replace": "    if false {\n        return Err(refused(",
+    "find": "        if !is_zero(&leg.parsed.fee)? {\n            return Err(refused(",
+    "replace": "        if false {\n            return Err(refused(",
     "expect_failing": [
       "kraken_crypto_scope_refuses_rows_it_cannot_map_exactly"
     ],
     "rule": "A move between Kraken balances that costs a fee is refused."
+  },
+  {
+    "id": "kraken-uneven-move-held",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "            [leg] if uneven.contains(&event[0]) => mapper.push(unclassified(leg)?)?,\n",
+    "replace": "",
+    "expect_failing": [
+      "kraken_own_moves_are_skipped_only_when_nothing_goes_missing"
+    ],
+    "rule": "An own move whose two sides differ is stored for review, not skipped."
+  },
+  {
+    "id": "kraken-one-sided-move-named",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "    moves.notices(mapper);\n",
+    "replace": "",
+    "expect_failing": [
+      "kraken_own_moves_are_skipped_only_when_nothing_goes_missing"
+    ],
+    "rule": "A skipped move whose other side is not shown is named in next_step."
+  },
+  {
+    "id": "kraken-unclassified-kind",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "        kind: crate::file_import::UNCLASSIFIED_TRANSFER_KIND,",
+    "replace": "        kind: \"deposit\",",
+    "expect_failing": [
+      "kraken_transfers_without_a_reason_are_stored_unclassified"
+    ],
+    "rule": "A transfer without a stated reason is never booked by its sign."
+  },
+  {
+    "id": "unclassified-transfer-owner-answer",
+    "file": "crates/wallets/src/file_import/unclassified.rs",
+    "find": "               AND trim(coalesce(t.kind_override,''))=''\n",
+    "replace": "",
+    "expect_failing": [
+      "kraken_transfers_without_a_reason_are_stored_unclassified"
+    ],
+    "rule": "The owner's classification releases an unclassified transfer."
   },
   {
     "id": "kraken-exact-units-named",

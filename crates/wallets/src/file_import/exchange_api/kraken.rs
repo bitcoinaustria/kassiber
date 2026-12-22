@@ -468,6 +468,8 @@ pub(super) fn normalize(
     // a deposit or withdrawal and the row that reverses it.
     let reversed = reversals(&rows);
     let booked_back: BTreeSet<_> = reversed.values().copied().collect();
+    let uneven = uneven_moves(&rows);
+    let mut moves = Moves::default();
     let mut events: Vec<Vec<usize>> = vec![];
     let mut by_refid: BTreeMap<PyStr, usize> = BTreeMap::new();
     for (index, (_, row)) in rows.iter().enumerate() {
@@ -524,7 +526,8 @@ pub(super) fn normalize(
             .map(|&i| leg(&rows[i].0, &rows[i].1))
             .collect::<Result<Vec<_>, _>>()?;
         match legs.as_slice() {
-            [leg] => single(leg, &by_id, funding, mapper)?,
+            [leg] if uneven.contains(&event[0]) => mapper.push(unclassified(leg)?)?,
+            [leg] => single(leg, &by_id, funding, &mut moves, mapper)?,
             legs => {
                 let group: Vec<&Leg> = legs.iter().collect();
                 let refid = text(at(group[0].row, "refid"));
@@ -534,6 +537,7 @@ pub(super) fn normalize(
             }
         }
     }
+    moves.notices(mapper);
     Ok(())
 }
 
@@ -672,6 +676,7 @@ fn single(
     leg: &Leg,
     by_id: &BTreeMap<PyStr, Py>,
     funding: &Funding,
+    moves: &mut Moves,
     mapper: &mut Mapper,
 ) -> Result<(), AppError> {
     let bitcoin = leg.class == Class::Bitcoin;
@@ -704,24 +709,16 @@ fn single(
             Ok(())
         }
         "staking" => mapper.push(reward(leg)?),
-        "earn" if leg.subtype == "reward" => mapper.push(reward(leg)?),
-        "earn"
-            if matches!(
-                leg.subtype.as_str(),
-                "allocation" | "deallocation" | "autoallocation" | "migration"
-            ) =>
-        {
-            moved(leg)?;
+        "earn" | "transfer" if leg.subtype == "reward" => mapper.push(reward(leg)?),
+        token if own_move(token, &leg.subtype) => {
+            moves.add(leg)?;
             mapper.internal();
             Ok(())
         }
-        "transfer"
-            if matches!(
-                leg.subtype.as_str(),
-                "spottostaking" | "stakingfromspot" | "stakingtospot" | "spotfromstaking"
-            ) =>
-        {
-            moved(leg)?;
+        // Any other `transfer` changed the balance for a reason the row does
+        // not state: an airdrop, a fork, an OTC deal, a Futures move.
+        "transfer" if !is_zero(&leg.parsed.amount)? => mapper.push(unclassified(leg)?),
+        "transfer" if is_zero(&leg.parsed.fee)? => {
             mapper.internal();
             Ok(())
         }
@@ -1027,7 +1024,7 @@ impl Leg<'_> {
 fn refused(message: String, hint: &str) -> AppError {
     AppError::new("validation", message).with_hint(hint.to_owned())
 }
-const MAPPED: &str = "Kassiber imports Kraken deposits, withdrawals, trades, Buy Crypto (spend/receive), staking and earn rewards, and spot/staking moves; anything else needs review: record it yourself with the generic CSV/JSON import (a swap as two rows sharing a swap_ref).";
+const MAPPED: &str = "Kassiber imports Kraken deposits, withdrawals, trades, Buy Crypto (spend/receive), staking and earn rewards, transfers, and moves between your own Kraken balances; anything else needs review: record it yourself with the generic CSV/JSON import (a swap as two rows sharing a swap_ref).";
 
 fn leg<'a>(ledger_id: &PyStr, row: &'a Py) -> Result<Leg<'a>, AppError> {
     let parsed = parse(ledger_id, row)?;
@@ -1055,19 +1052,22 @@ fn leg<'a>(ledger_id: &PyStr, row: &'a Py) -> Result<Leg<'a>, AppError> {
         }
     }
     .unwrap_or_else(|| assets::class(&code));
-    let subtype = at(row, "subtype");
-    let subtype = if truthy(subtype) {
-        kassiber_pytext::lower(kassiber_pytext::strip(&lossy(&text(subtype))))
-    } else {
-        String::new()
-    };
     Ok(Leg {
         parsed,
         row,
         class,
         code,
-        subtype,
+        subtype: subtype(row),
     })
+}
+
+fn subtype(row: &Py) -> String {
+    let subtype = at(row, "subtype");
+    if truthy(subtype) {
+        kassiber_pytext::lower(kassiber_pytext::strip(&lossy(&text(subtype))))
+    } else {
+        String::new()
+    }
 }
 
 /// A staking or earn reward: income, unpriced until reviewed.
@@ -1097,21 +1097,152 @@ fn reward(leg: &Leg) -> Result<Event, AppError> {
     })
 }
 
-/// A move between the user's own Kraken balances (spot, staking, earn):
-/// both rows name the same asset, so the book skips them. A move that costs
-/// a fee is not balance-neutral and is refused.
-fn moved(leg: &Leg) -> Result<i64, AppError> {
-    if !is_zero(&leg.parsed.fee)? {
-        return Err(refused(
-            format!(
-                "Kraken {} row '{}' charges a fee on a move between Kraken balances",
-                leg.token(),
-                leg.id()
-            ),
-            "Moves between Kraken spot, staking and earn balances are skipped only when they cost nothing.",
-        ));
+/// Kraken's own word for a transfer between two accounts of one user; the
+/// other account's ledger is not read.
+const ACCOUNT_TRANSFER: &str = "useraccounttransfer";
+
+/// Whether Kraken names the row a move between the user's own balances
+/// (spot, staking, earn) or accounts. Kraken files the earn moves under
+/// `earn` or under `transfer`.
+fn own_move(token: &str, subtype: &str) -> bool {
+    match subtype {
+        "allocation" | "deallocation" | "autoallocation" | "migration" => {
+            matches!(token, "earn" | "transfer")
+        }
+        "spottostaking" | "stakingfromspot" | "stakingtospot" | "spotfromstaking"
+        | ACCOUNT_TRANSFER => token == "transfer",
+        _ => false,
     }
-    Ok(1)
+}
+
+/// The own moves (by position) whose `refid` shows both sides, but not the
+/// same amount on each: skipping them would lose the difference. Kraken
+/// redeems `ETH2` one for one, so staked and unstaked ETH are one balance.
+fn uneven_moves(rows: &[(PyStr, Py)]) -> BTreeSet<usize> {
+    let mut by_refid: BTreeMap<PyStr, Vec<(usize, String, PriceNumber)>> = BTreeMap::new();
+    for (index, (_, row)) in rows.iter().enumerate() {
+        if !truthy(at(row, "refid")) || !own_move(&token(row), &subtype(row)) {
+            continue;
+        }
+        // A value that is no number is refused when its row is read.
+        let Ok(amount) = decimal(at(row, "amount"), "0") else {
+            continue;
+        };
+        let code = match head(row).0.as_str() {
+            "ETH2" => "ETH".to_owned(),
+            code => code.to_owned(),
+        };
+        by_refid
+            .entry(text(at(row, "refid")))
+            .or_default()
+            .push((index, code, amount));
+    }
+    let balanced = |group: &[(usize, String, PriceNumber)]| -> Result<bool, AppError> {
+        let mut net = BTreeMap::new();
+        let (mut incoming, mut outgoing) = (false, false);
+        for (_, code, amount) in group {
+            incoming |= positive(amount)?;
+            outgoing |= !at_least_zero(amount)?;
+            add(&mut net, code, amount)?;
+        }
+        for sum in net.values() {
+            if incoming && outgoing && !is_zero(sum)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    by_refid
+        .values()
+        .filter(|group| !balanced(group).unwrap_or(true))
+        .flat_map(|group| group.iter().map(|(index, ..)| *index))
+        .collect()
+}
+
+fn add(
+    net: &mut BTreeMap<String, PriceNumber>,
+    code: &str,
+    amount: &PriceNumber,
+) -> Result<(), AppError> {
+    let sum = match net.get(code) {
+        Some(sum) => arithmetic(sum, amount, '+')?,
+        None => amount.clone(),
+    };
+    net.insert(code.to_owned(), sum);
+    Ok(())
+}
+
+/// The net change per asset of the own moves a sync left out, so a side
+/// Kraken's history does not show is named instead of dropped silently.
+#[derive(Default)]
+struct Moves {
+    balances: BTreeMap<String, PriceNumber>,
+    accounts: BTreeMap<String, PriceNumber>,
+}
+impl Moves {
+    /// A move that costs a fee is not balance-neutral and is refused.
+    fn add(&mut self, leg: &Leg) -> Result<(), AppError> {
+        if !is_zero(&leg.parsed.fee)? {
+            return Err(refused(
+                format!(
+                    "Kraken {} row '{}' charges a fee on a move between Kraken balances",
+                    leg.token(),
+                    leg.id()
+                ),
+                "Moves between your own Kraken balances and accounts are skipped only when they cost nothing.",
+            ));
+        }
+        let net = match leg.subtype.as_str() {
+            ACCOUNT_TRANSFER => &mut self.accounts,
+            _ => &mut self.balances,
+        };
+        add(net, &leg.code, &leg.parsed.amount)
+    }
+
+    fn notices(&self, mapper: &mut Mapper) {
+        let open = |net: &BTreeMap<String, PriceNumber>| {
+            net.iter()
+                .filter(|(_, sum)| !is_zero(sum).unwrap_or(false))
+                .map(|(code, sum)| match sum.exact() {
+                    Ok(sum) => format!("{sum} {code}"),
+                    Err(_) => code.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let accounts = open(&self.accounts);
+        if !accounts.is_empty() {
+            mapper.notice(format!(
+                "Kraken moved funds between your own Kraken accounts (net {accounts}). Kassiber left these moves out, because the coins are still yours, but it does not read the other account: anything sold or sent from there is missing"
+            ));
+        }
+        let balances = open(&self.balances);
+        if !balances.is_empty() {
+            mapper.notice(format!(
+                "Kraken's ledger shows only one side of some moves between your spot, staking and earn balances (net {balances}). Kassiber left them out, so compare your Kraken balance"
+            ));
+        }
+    }
+}
+
+/// A `transfer` whose row does not say what it was, or an own move whose two
+/// sides differ: stored with its sign, never booked by it
+/// (`file_import::unclassified`).
+fn unclassified(leg: &Leg) -> Result<Event, AppError> {
+    let parsed = leg.parsed.clone();
+    emit(Entry {
+        provider: "Kraken",
+        external_id: parsed.external_id,
+        occurred_at: parsed.occurred_at,
+        inbound: at_least_zero(&parsed.amount)?,
+        asset: leg.code.clone(),
+        amount: parsed.amount,
+        fee: parsed.fee,
+        kind: crate::file_import::UNCLASSIFIED_TRANSFER_KIND,
+        raw: parsed.raw,
+        description: Some("Kraken transfer".into()),
+        pricing: None,
+    })
 }
 
 /// The legs of one `refid`: one crypto leg against fiat (a buy or a sell),
