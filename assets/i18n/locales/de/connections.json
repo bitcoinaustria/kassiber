@@ -1496,6 +1496,8 @@
         "sameOther": "Dieser Verlauf gehört zu deiner Wallet „{{wallet}}“. Importiere ihn dort.",
         "updatedTitle": "Wallet aktualisiert",
         "updatedBody": "Der Verlauf aus Wasabi ist in „{{wallet}}“ übernommen.",
+        "errorOffline": "Kassiber ist offline. Schalte den Offline-Modus aus, um Wasabi auf diesem Computer zu lesen.",
+        "errorSettings": "Wasabis Einstellungen lassen sich nicht lesen. Prüfe, ob Wasabi normal startet, und versuche es erneut.",
         "errorFirst": "Wähle zuerst eine Wallet aus Wasabi."
       }
     },

@@ -1944,8 +1944,10 @@ is imported.
 - Kassiber recognises a wallet that is already in the book, and asks nothing.
   Transactions are stored per wallet, so a second wallet with the same history
   would count its coins twice. A transaction agrees when its ID, direction and
-  amount do; the other side of a payment between two own wallets does not. When
-  at least half of the shorter history agrees, it is the same wallet. One
+  amount do; the other side of a payment between two own wallets does not. It
+  is the same wallet when both list one coin, or when at least two
+  transactions agree, one of them a spend, and they are half of the shorter
+  history. Receipts alone prove nothing: a payout can pay two wallets. One
   filled from files gets what is missing. One that syncs from its own backend
   needs no import, and the dialog says so. Otherwise a new wallet is made.
 - The coin list is left out when Wasabi did not return it or is still loading

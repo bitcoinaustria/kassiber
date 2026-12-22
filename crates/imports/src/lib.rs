@@ -428,7 +428,7 @@ const REIMPORT_RANGES: &str = "id <> ?1 AND (profile_id, wallet_id, file_sha256)
 
 /// The coins Wasabi reported for the wallet of a Wasabi run. They describe the
 /// history the run brought, so they go with it; the next read lists them again.
-const WASABI_COINS: &str = "backend_name='wasabi' AND wallet_id=
+const WASABI_COINS: &str = "backend_name='wasabi' AND backend_kind='wasabi_bundle' AND wallet_id=
     (SELECT wallet_id FROM import_batches WHERE id=?)";
 
 struct RollbackScope {
@@ -512,6 +512,13 @@ fn rollback_scope(
         }
         if row.wasabi() {
             coins = bind_rows(conn, &mut scope, "wallet_utxos", WASABI_COINS, [batch])?;
+            bind_rows(
+                conn,
+                &mut scope,
+                "wallet_utxo_refreshes",
+                WASABI_COINS,
+                [batch],
+            )?;
         }
         // SET NULL preserves the historical anchor but retracts the live
         // link. These legs survive, so keep them out of deletion counts.
