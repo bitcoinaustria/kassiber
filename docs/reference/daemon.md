@@ -273,9 +273,14 @@ The desktop manages [a single local Core session](backends.md#managed-bitcoin-co
 with five Rust-only machine operations. `ui.node.status` (read) takes no
 fields. It reads cached progress and local installation and storage metadata
 without probing. Before first start, `ui.node.location` (operator) accepts
-only `folder`, an existing absolute local parent directory from the native
-picker or null for the default. It previews the location in memory. Only
-Start may create the fixed child folder and save the binding.
+only `folder`, an existing absolute local directory from the native picker or
+null for the default. It previews the location in memory. A directory that
+already holds a mainnet node's `blocks` and `chainstate` is used itself and
+reported as `existing: true` with its `pruned` mode; any other becomes the
+parent of the fixed child folder. Settings Kassiber cannot keep fail with
+`node_existing_settings`. Only Start may create the child or the marker file
+and save the binding (`configured: true`); it refuses an existing folder's
+other mode.
 `ui.node.start` (operator) requires `confirm: true`,
 a boolean `download` authorizing installation if missing, and a boolean
 `pruned`. A custom folder requires the exact `location_id` from the last
@@ -301,7 +306,10 @@ only uses the cached, verified bundle and shares the original deadline.
 If bootstrap exceeds three minutes, `tor_timeout` ends the attempt without
 starting Core or switching to a direct connection.
 The SOCKS5 check precedes the Core download or launch. A missing or
-mismatched data folder yields `drive`. Rechecking never starts a job.
+mismatched data folder yields `drive`. Rechecking never starts a job. An
+existing folder can also yield `in_use` (another Core holds its lock; nothing
+was written) or `wrong_chain` (it follows the other side of the
+[2026 split](backends.md#the-2026-chain-split); Core was stopped).
 `ui.node.stop` (operator) takes no fields and requests cancellation
 or shutdown for the current foreground or background session. Daemon
 shutdown cancels only its own foreground worker. Responses contain stage, integer percent, installed flag,

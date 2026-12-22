@@ -1,8 +1,9 @@
 //! Preview a native picker choice without writing to it. Only a confirmed start
-//! can create the dedicated child. Never create a missing parent or reuse a
-//! pre-existing child, even if a different device has taken the same path.
+//! can create the dedicated child or mark an existing node's folder. Never create
+//! a missing parent or reuse a pre-existing child, even if a different device has
+//! taken the same path.
 use super::*;
-use kassiber_paths::core_storage::{local_path, Volume, DIR, MARKER};
+use kassiber_paths::core_storage::{local_path, Storage, Volume, DIR, MARKER};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 
@@ -13,32 +14,48 @@ pub(super) enum Location {
     Picked {
         data: PathBuf,
         identity: String,
+        /// The prune target of a folder that already holds a node.
+        existing: Option<u64>,
     },
-    Bound(Volume),
+    Bound {
+        volume: Volume,
+        existing: Option<u64>,
+    },
 }
 
 impl Location {
-    pub fn pick(root: &Path, parent: &Path) -> Result<Self> {
-        if !local_path(parent)
-            || parent.starts_with(root)
-            || !kassiber_paths::canonicalize(parent).is_ok_and(|p| p == parent)
+    /// A folder that holds a node is used as it is. Any other gets a new child.
+    pub fn pick(root: &Path, folder: &Path) -> Result<Self> {
+        if !local_path(folder)
+            || folder.starts_with(root)
+            || !kassiber_paths::canonicalize(folder).is_ok_and(|p| p == folder)
         {
             return Err("storage");
         }
-        let data = parent.join(DIR);
+        let existing = existing::holds_node(folder)
+            .then(|| existing::prune_target(folder))
+            .transpose()?;
+        let data = match existing {
+            Some(_) => folder.to_owned(),
+            None => folder.join(DIR),
+        };
         if root.starts_with(&data)
-            || !data
-                .symlink_metadata()
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            || (existing.is_none()
+                && !data
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))
         {
             return Err("storage");
         }
-        let meta = fs::metadata(parent).map_err(|_| "storage")?;
+        let meta = fs::metadata(folder).map_err(|_| "storage")?;
         if !meta.is_dir() || meta.permissions().readonly() {
             return Err("storage");
         }
         let mut digest = Sha256::new();
         digest.update(data.as_os_str().as_encoded_bytes());
+        if let Some(target) = existing {
+            digest.update(target.to_le_bytes());
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -53,14 +70,36 @@ impl Location {
         Ok(Self::Picked {
             data,
             identity: STANDARD.encode(digest.finalize()),
+            existing,
         })
     }
 
     pub fn data(&self, root: &Path) -> PathBuf {
         match self {
             Self::Picked { data, .. } => data.clone(),
-            Self::Bound(volume) => volume.data.clone(),
+            Self::Bound { volume, .. } => volume.data.clone(),
             Self::Local => root.join("main"),
+        }
+    }
+
+    /// The folder the user picked, until the first start binds it.
+    pub fn picked(&self) -> Option<&Path> {
+        match self {
+            Self::Picked {
+                data,
+                existing: Some(_),
+                ..
+            } => Some(data),
+            Self::Picked { data, .. } => data.parent(),
+            _ => None,
+        }
+    }
+
+    /// The prune target a folder from another Core keeps.
+    pub fn existing(&self) -> Option<u64> {
+        match self {
+            Self::Local => None,
+            Self::Picked { existing, .. } | Self::Bound { existing, .. } => *existing,
         }
     }
 
@@ -68,17 +107,17 @@ impl Location {
         match self {
             Self::Local => None,
             Self::Picked { identity, .. } => Some(identity.clone()),
-            Self::Bound(v) => Some(STANDARD.encode(Sha256::digest(v.id))),
+            Self::Bound { volume, .. } => Some(STANDARD.encode(Sha256::digest(volume.id))),
         }
     }
 
     pub fn connected(&self, root: &Path) -> bool {
         match self {
             Self::Local => true,
-            Self::Picked { data, .. } => data
-                .parent()
+            Self::Picked { .. } => self
+                .picked()
                 .is_some_and(|p| Self::pick(root, p).is_ok_and(|new| &new == self)),
-            Self::Bound(volume) => volume.connected(),
+            Self::Bound { volume, .. } => volume.connected(),
         }
     }
 
@@ -87,17 +126,20 @@ impl Location {
             return Value::Null;
         }
         match self {
-            Self::Picked { data, .. } => available_gb(data.parent().unwrap()),
-            Self::Bound(volume) => available_gb(&volume.data),
+            Self::Picked { .. } => available_gb(self.picked().unwrap()),
+            Self::Bound { volume, .. } => available_gb(&volume.data),
             Self::Local => available_gb(root.ancestors().find(|p| p.exists()).unwrap_or(root)),
         }
     }
 
     // Called with the machine supervisor lock held, after the binary check.
     pub fn bind(&self, root: &Path, pruned: bool) -> Result<Self> {
+        if self.existing().is_some_and(|target| (target > 0) != pruned) {
+            return Err("storage");
+        }
         let saved = storage(root)?;
         if let Some(saved) = saved {
-            if saved.pruned != pruned || Self::from(saved.volume) != *self {
+            if saved.pruned != pruned || Self::from(saved) != *self {
                 return Err("storage");
             }
             return self.connected(root).then(|| self.clone()).ok_or("drive");
@@ -113,10 +155,22 @@ impl Location {
                     .map_err(|_| "storage")?;
                 Self::Local
             }
-            Self::Bound(_) => return Err("storage"),
-            Self::Picked { data, .. } => {
+            Self::Bound { .. } => return Err("storage"),
+            Self::Picked { data, existing, .. } => {
                 let mut id = [0; 32];
                 getrandom::fill(&mut id).map_err(|_| "storage")?;
+                let marker = data.join(MARKER);
+                let mut marked = false;
+                if existing.is_some() {
+                    check_owned(data)?;
+                    // An earlier Kassiber folder keeps its marker.
+                    if let Some(saved) = kassiber_paths::read_small_regular_file(&marker, 32)
+                        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+                    {
+                        id = saved;
+                        marked = true;
+                    }
+                }
                 let volume = Volume {
                     data: data.clone(),
                     id,
@@ -126,27 +180,35 @@ impl Location {
                     &Storage {
                         pruned,
                         volume: Some(volume.clone()),
+                        existing: *existing,
                     },
                 )
                 .map_err(|_| "storage")?;
-                let builder = fs::DirBuilder::new();
-                #[cfg(unix)]
-                let mut builder = builder;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::DirBuilderExt;
-                    builder.mode(0o700);
+                if existing.is_none() {
+                    let builder = fs::DirBuilder::new();
+                    #[cfg(unix)]
+                    let mut builder = builder;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::DirBuilderExt;
+                        builder.mode(0o700);
+                    }
+                    builder.create(data).map_err(|_| "storage")?;
+                    check_private(data)?;
                 }
-                builder.create(data).map_err(|_| "storage")?;
-                check_private(data)?;
-                let mut file = fs::File::create_new(data.join(MARKER)).map_err(|_| "storage")?;
-                file.write_all(&id)
-                    .and_then(|_| file.sync_all())
-                    .map_err(|_| "storage")?;
+                if !marked {
+                    let mut file = fs::File::create_new(marker).map_err(|_| "storage")?;
+                    file.write_all(&id)
+                        .and_then(|_| file.sync_all())
+                        .map_err(|_| "storage")?;
+                }
                 if !volume.connected() {
                     return Err("drive");
                 }
-                Self::Bound(volume)
+                Self::Bound {
+                    volume,
+                    existing: *existing,
+                }
             }
         };
         config.as_file().sync_all().map_err(|_| "storage")?;
@@ -157,9 +219,15 @@ impl Location {
     }
 }
 
-impl From<Option<Volume>> for Location {
-    fn from(volume: Option<Volume>) -> Self {
-        volume.map(Self::Bound).unwrap_or_default()
+impl From<Storage> for Location {
+    fn from(storage: Storage) -> Self {
+        match storage.volume {
+            None => Self::Local,
+            Some(volume) => Self::Bound {
+                volume,
+                existing: storage.existing,
+            },
+        }
     }
 }
 
