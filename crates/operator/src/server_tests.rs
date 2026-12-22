@@ -1304,7 +1304,7 @@ fn terminal_status_readers_cannot_discard_another_callers_result() {
         assert_eq!(data(&channel.0.sent[0]), result);
         assert!(!server.retire_if_idle(0));
     }
-    service.prepare_idle_restart().unwrap();
+    crate::service::tests::once_idle(|| service.prepare_idle_restart());
 }
 
 #[test]
