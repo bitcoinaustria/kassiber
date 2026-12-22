@@ -147,13 +147,18 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     s.data = r.data.clone();
     if r.kind == RENAME {
         s.editing = None;
-        // The open payment shows these names too.
-        crate::txdetail::signatures::reload(a);
+        // Open payments show these names too.
+        let wallet = s.wallet.clone();
+        crate::txdetail::signatures::reload(a, &wallet);
     }
 }
 
 fn edit(a: &mut App, fingerprint: Option<String>) {
     let s = &mut a.wallets.detail.signers;
+    // The reply of a save on its way ends the edit it belongs to.
+    if s.pending.is_some() {
+        return;
+    }
     let name = s.data["signers"]
         .as_array()
         .into_iter()
@@ -169,8 +174,13 @@ fn edit(a: &mut App, fingerprint: Option<String>) {
 
 fn signer(tk: &Tk, s: &State, fingerprint: &str, name: &str) -> El {
     let line = row().w_full().min_w(0.).center_y().gap(tk.r(0.5));
+    let busy = s.pending.is_some();
     if s.editing.as_deref() == Some(fingerprint) {
-        let busy = s.pending.is_some();
+        if busy {
+            return line
+                .child(key_line(tk, fingerprint, s.name.text.trim()).w(0.).grow(1.))
+                .child(crate::ui::loading(tk.r(1.), tk.muted_fg));
+        }
         return line
             .flex_wrap()
             .child(
@@ -195,9 +205,9 @@ fn signer(tk: &Tk, s: &State, fingerprint: &str, name: &str) -> El {
                     Size::Sm,
                     None,
                     &t("common:actions.save"),
-                    !busy,
+                    true,
                 )
-                .press_if(!busy, save),
+                .on_press(save),
             )
             .child(
                 button(
@@ -207,9 +217,9 @@ fn signer(tk: &Tk, s: &State, fingerprint: &str, name: &str) -> El {
                     Size::Sm,
                     None,
                     &t("common:actions.cancel"),
-                    !busy,
+                    true,
                 )
-                .press_if(!busy, |a| edit(a, None)),
+                .on_press(|a: &mut App| edit(a, None)),
             );
     }
     let id = fingerprint.to_owned();
@@ -224,7 +234,8 @@ fn signer(tk: &Tk, s: &State, fingerprint: &str, name: &str) -> El {
                 tk.r(0.875),
                 tr("connections:signers.nameFor", &[("key", fingerprint)]),
             )
-            .on_press(move |a: &mut App| edit(a, Some(id.clone()))),
+            .disabled(busy)
+            .press_if(!busy, move |a| edit(a, Some(id.clone()))),
         )
 }
 
@@ -288,6 +299,27 @@ fn payment(tk: &Tk, p: &Value) -> El {
 
 pub(super) fn card(a: &App, tk: &Tk) -> Option<El> {
     let s = current(a)?;
+    if s.data.is_null() {
+        // The first read failed. Dropping the state asks again.
+        let retry = button(
+            tk,
+            "wd-signers-retry",
+            Variant::Outline,
+            Size::Xs,
+            None,
+            &t("common:actions.retry"),
+            true,
+        )
+        .on_press(|a: &mut App| a.wallets.detail.signers = State::default());
+        let body = col()
+            .w_full()
+            .padding(tk.r(1.))
+            .gap(tk.r(0.5))
+            .items_start()
+            .child(crate::ui::error_line(tk, s.error.clone()?))
+            .child(retry);
+        return Some(frame(tk, None, body));
+    }
     if s.data["supported"] != true {
         return None;
     }
@@ -339,21 +371,18 @@ pub(super) fn card(a: &App, tk: &Tk) -> Option<El> {
             .press_if(ready, older),
         );
     }
-    Some(
-        ui::card(tk)
-            .key("wd-signers")
-            .child(
-                ui::strip(tk)
-                    .justify_between()
-                    .child(
-                        text(t("connections:signers.title"))
-                            .font(tk.tsm(500.))
-                            .color(tk.fg),
-                    )
-                    .child(text(rule(&s.data)).font(tk.txs(450.)).color(tk.muted_fg)),
-            )
-            .child(body),
-    )
+    Some(frame(tk, Some(rule(&s.data)), body))
+}
+
+fn frame(tk: &Tk, rule: Option<String>, body: El) -> El {
+    let title = text(t("connections:signers.title"))
+        .font(tk.tsm(500.))
+        .color(tk.fg);
+    let rule = rule.map(|r| text(r).font(tk.txs(450.)).color(tk.muted_fg));
+    ui::card(tk)
+        .key("wd-signers")
+        .child(ui::strip(tk).justify_between().child(title).children(rule))
+        .child(body)
 }
 
 /// SYNTHETIC: a 2-of-3 wallet with one checked payment.

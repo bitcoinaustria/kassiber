@@ -1529,8 +1529,8 @@
     "firstSave": "Die erste gespeicherte Prüfung oder der erste Signername ändert die Datei dieses Projekts. Ältere Kassiber-Versionen können sie danach nicht mehr öffnen.",
     "namedLater": "{{name}} (später benannt)",
     "syncFirst": "Synchronisiere diese Wallet und prüfe dann nochmals. Gespeicherte Prüfungen bleiben unverändert.",
-    "mixedKeys": "Verschiedene Schlüssel haben verschiedene Inputs signiert. Damit hat keine Gruppe von Schlüsseln die ganze Zahlung freigegeben.",
-    "notVerified": "Die gespeicherte Transaktion trägt nicht auf jedem Input gültige Signaturen der Schlüssel dieser Wallet.",
+    "mixedKeys": "Verschiedene Schlüssel haben verschiedene Inputs signiert. Diese Zahlung lässt sich deshalb keiner einheitlichen Gruppe von Signern zuordnen.",
+    "notVerified": "Die gespeicherte Transaktion ließ sich nicht verifizieren. Kassiber prüft auf jedem Input Standardsignaturen dieser Wallet über die ganze Transaktion.",
     "failed": "Die Signaturen konnten nicht geprüft werden. Lade die Zahlung neu und versuche es noch einmal."
   },
   "raw": {

@@ -3,7 +3,7 @@
 //! Opening the panel reads the saved checks (`ui.transactions.signatures`).
 //! Only the button verifies the transaction stored in this book and saves
 //! the result. Neither asks a server, a device or another application.
-use super::{Open, Target, active_target, widgets};
+use super::{Open, Target, widgets};
 use crate::{
     app::{App, Reply, Ticket},
     i18n::{t, tc, tr},
@@ -119,10 +119,17 @@ fn ask(app: &mut App, what: Asked, kind: &str, key: &str, value: Value) {
     }
 }
 
-/// Reads the shown payment again after its wallet's key names changed.
-pub(crate) fn reload(app: &mut App) {
-    if app.detail.open.is_some() {
-        let to = active_target(app, Value::Null);
+/// Reads this wallet's open payments again after its key names changed, the
+/// ones parked behind other tabs too.
+pub(crate) fn reload(app: &mut App, wallet: &str) {
+    let parked = app.detail.tabs.iter().map(|t| t.parked.as_deref());
+    let panels: Vec<Target> = std::iter::once(app.detail.open.as_deref())
+        .chain(parked)
+        .flatten()
+        .filter(|o| o.signatures.data["wallet"] == wallet)
+        .map(|o| o.target(Value::Null))
+        .collect();
+    for to in panels {
         read(app, &to);
     }
 }

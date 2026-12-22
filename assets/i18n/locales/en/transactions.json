@@ -1529,8 +1529,8 @@
     "firstSave": "Saving the first check or signer name changes this project's file. Older Kassiber versions can't open it afterwards.",
     "namedLater": "{{name}} (named later)",
     "syncFirst": "Sync this wallet, then check again. Saved checks stay as they are.",
-    "mixedKeys": "Different keys signed different inputs, so no set of keys approved the whole payment.",
-    "notVerified": "The stored transaction doesn't have valid signatures from this wallet's keys on every input.",
+    "mixedKeys": "Different keys signed different inputs, so this payment can't be attributed to one set of signers.",
+    "notVerified": "The stored transaction couldn't be verified. Kassiber checks standard signatures by this wallet's keys over the whole transaction, on every input.",
     "failed": "The signatures couldn't be checked. Reload the payment and try again."
   },
   "raw": {

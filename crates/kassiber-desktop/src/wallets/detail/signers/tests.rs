@@ -68,6 +68,14 @@ fn the_card_reads_once_and_a_rename_sends_every_name_with_its_revision() {
     save(&mut a);
     save(&mut a);
     assert_eq!(a.sent.len(), 2, "one save at a time");
+    edit(&mut a, Some("ad9b6af1".into()));
+    edit(&mut a, None);
+    let s = &a.wallets.detail.signers;
+    assert_eq!(
+        s.editing.as_deref(),
+        Some("c7d82f40"),
+        "the save keeps its edit"
+    );
     let (kind, args) = (&a.sent[1].0, &a.sent[1].1);
     assert_eq!(kind, RENAME);
     assert_eq!(
@@ -123,4 +131,24 @@ fn wallets_without_a_supported_rule_show_no_card() {
     poll(&mut a);
     respond(&mut a, KIND, json!({"supported": false, "wallet": "w"}));
     assert!(card(&a, &a.tk()).is_none());
+}
+
+#[test]
+fn a_failed_first_read_says_so_and_can_be_repeated() {
+    let mut a = app();
+    poll(&mut a);
+    assert!(card(&a, &a.tk()).is_none(), "nothing while it reads");
+    let id = pending(&mut a);
+    answer_error(
+        &mut a,
+        &id,
+        json!({"code": "internal_error", "message": "x"}),
+    );
+    a.pump();
+    assert!(card(&a, &a.tk()).is_some());
+    assert!(!poll(&mut a), "never repeated on its own");
+    a.wallets.detail.signers = State::default();
+    assert!(poll(&mut a));
+    respond(&mut a, KIND, data(1, "Alice"));
+    assert_eq!(a.wallets.detail.signers.error, None);
 }

@@ -66,7 +66,7 @@ fn pending(a: &mut App) -> String {
 }
 
 fn open_read(a: &mut App) {
-    let to = active_target(a, Value::Null);
+    let to = a.detail.open.as_ref().unwrap().target(Value::Null);
     read(a, &to);
 }
 
@@ -261,4 +261,28 @@ fn a_name_given_after_the_check_says_so() {
     later["named_later"] = json!(true);
     let shown = key_name(&later);
     assert!(shown.contains("Alice") && shown != "Alice", "{shown}");
+}
+
+#[test]
+fn a_rename_reads_the_wallets_open_and_parked_payments_again() {
+    use crate::txdetail::TabSlot;
+    let mut a = app();
+    open_read(&mut a);
+    respond(&mut a, KIND, data(vec![check(1, "")], 1, Value::Null));
+    let parked = a.detail.open.take();
+    a.detail.tabs = vec![TabSlot {
+        parked,
+        pinned: true,
+    }];
+    let mut other = app();
+    a.detail.open = other.detail.open.take();
+    a.sent.clear();
+    reload(&mut a, "another");
+    assert!(a.sent.is_empty());
+    reload(&mut a, "w");
+    assert_eq!(a.sent.len(), 1);
+    respond(&mut a, KIND, data(vec![check(1, "Alice")], 1, Value::Null));
+    let slot = a.detail.tabs[0].parked.as_ref().unwrap();
+    let key = &slot.signatures.data["checks"][0]["keys"][0];
+    assert_eq!(key["name"], "Alice");
 }

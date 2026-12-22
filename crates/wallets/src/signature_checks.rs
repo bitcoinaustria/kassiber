@@ -48,7 +48,7 @@ fn stale() -> AppError {
 fn refused() -> AppError {
     AppError::new(
         "signature_invalid",
-        "The stored transaction does not carry valid signatures from this wallet's keys on every input",
+        "The stored transaction could not be verified with this wallet's keys: every input needs standard signatures over the whole transaction",
     )
 }
 fn sql<T>(result: kassiber_store::rusqlite::Result<T>) -> Result<T> {
@@ -466,7 +466,7 @@ fn observed(wallet: &Wallet, txid: Txid, required: usize) -> Result<(Wtxid, BTre
     if mixed {
         return Err(AppError::new(
             "signature_mixed_keys",
-            "Different keys signed different inputs, so no set of keys signed the whole payment",
+            "Different keys signed different inputs, so the payment has no single set of signers",
         ));
     }
     Ok((tx.compute_wtxid(), common.ok_or_else(refused)?))
