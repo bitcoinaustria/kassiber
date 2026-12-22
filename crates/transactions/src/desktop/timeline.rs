@@ -10,6 +10,8 @@ pub(super) struct Query<'a> {
     pub conditions: String,
     pub bind: Vec<SqlValue>,
     pub current: bool,
+    /// SQL for an unexplained payment, or `0` when the caller did not ask.
+    pub question: &'static str,
     pub limit: i64,
     pub cursor: Option<String>,
 }
@@ -166,12 +168,12 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
             SqlValue::Text(format!("{last}{suffix}")),
         ]);
     }
-    let status = sql::STATUS;
+    let (status, question) = (sql::STATUS, q.question);
     let conditions = &q.conditions;
     let base = format!(
-        "SELECT *,{slot} AS slot FROM (
+        "SELECT *,{slot} AS slot,(unexplained AND item_key LIKE 'tx:%') AS question FROM (
         SELECT t.id, kassiber_timestamp_us(t.occurred_at) AS stamp, t.created_at AS created, w.label AS wallet,
-        {GAP} AS gap, ({status})='review' AS review, {} AS item_key
+        {GAP} AS gap, ({status})='review' AS review, {question} AS unexplained, {} AS item_key
         {FROM} WHERE {conditions})",
         group(grouped)
     );
@@ -186,7 +188,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     };
     if slots.is_empty() {
         sql.push_str(
-            " SELECT slot,COUNT(*) AS count,SUM(gap) AS gaps,SUM(review) AS reviews
+            " SELECT slot,COUNT(*) AS count,SUM(gap) AS gaps,SUM(review) AS reviews,SUM(question) AS questions
             FROM items GROUP BY slot ORDER BY slot='?',slot",
         );
     } else {
@@ -221,7 +223,8 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
                 SELECT *,ROW_NUMBER() OVER (ORDER BY stamp,id)-1 AS pos FROM lanes WHERE lane=?)
                 SELECT id,slot,lane,pos,
                 MIN(CASE WHEN gap AND principal THEN pos END) OVER following_events AS nextGap,
-                MIN(CASE WHEN review AND principal THEN pos END) OVER following_events AS nextReview
+                MIN(CASE WHEN review AND principal THEN pos END) OVER following_events AS nextReview,
+                MIN(CASE WHEN question THEN pos END) OVER following_events AS nextQuestion
                 FROM numbered WINDOW following_events AS (ORDER BY pos ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) ORDER BY pos");
             q.bind.push(SqlValue::Text(name.clone()));
         } else {
@@ -231,7 +234,8 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
                 SELECT slot,lane,COUNT(*) AS count,MAX(review) AS review,
                     MIN(CASE WHEN gap THEN pos END) AS firstGap,
                     MIN(CASE WHEN gap AND principal THEN pos END) AS jumpGap,
-                    MIN(CASE WHEN review AND principal THEN pos END) AS jumpReview
+                    MIN(CASE WHEN review AND principal THEN pos END) AS jumpReview,
+                    MIN(CASE WHEN question THEN pos END) AS firstQuestion
                 FROM numbered GROUP BY slot,lane)
                 SELECT c.*,n.id FROM cells c JOIN numbered n ON n.lane=c.lane AND n.slot=c.slot
                     AND n.pos=COALESCE(c.firstGap,0) ORDER BY c.slot,c.lane");
@@ -258,11 +262,11 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     } else {
         let ids: BTreeSet<_> = result.iter().map(|row| text(row, "id")).collect();
         let terms = vec!["?"; ids.len()].join(",");
-        let raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method {FROM} WHERE t.profile_id=? AND t.id IN ({terms})",sql::PAYMENT),
+        let raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{} AS question {FROM} WHERE t.profile_id=? AND t.id IN ({terms})",sql::PAYMENT,question),
             params_from_iter(std::iter::once(scope.profile_id).chain(ids)))?;
         let pairs = render::pairs(conn, &raw, q.current)?;
         raw.iter()
-            .map(|row| render::row(conn, row, pairs.get(text(row, "id"))))
+            .map(|row| render::questioned(conn, row, pairs.get(text(row, "id"))))
             .collect::<Result<Vec<_>>>()?
     };
     let field = if slots.is_empty() {

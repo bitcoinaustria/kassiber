@@ -358,6 +358,8 @@ pub struct Row {
     pub chain: String,
     /// A reviewed same-asset move (`pairedTransferRow`).
     pub paired: Option<Paired>,
+    /// The core found no explanation for this payment (`questions` on the list).
+    pub question: bool,
 }
 
 /// `pairedTransferRow`: how the table shows a reviewed same-asset move. The daemon collapses
@@ -573,6 +575,7 @@ impl Row {
             flow,
             chain,
             paired,
+            question: v["question"] == true,
         }
     }
 

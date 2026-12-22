@@ -269,6 +269,23 @@ fn current(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
     let result = rows(conn, &format!("SELECT CASE WHEN (SELECT COUNT(*) FROM transactions WHERE profile_id=p.id AND excluded=0)=0 THEN 1 ELSE COALESCE(p.last_processed_at,'')<>'' AND p.last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id=p.id AND excluded=0) AND p.journal_input_version=p.last_processed_input_version AND {} END AS current FROM profiles p WHERE p.id=?",kassiber_store::semantics::current_sql("p")), [scope.profile_id])?;
     Ok(result.first().is_some_and(|r| truthy(&val(r, "current"))))
 }
+/// Whether only transaction edits separate the stored journals from the book.
+/// Each edit takes one input version and leaves one history event, so any
+/// import, link change or upgrade since the last run breaks the count. An
+/// edit clears the run's own marks on the profile; its entries still date it.
+/// Times are whole seconds and a reviewed answer writes its edit and its run
+/// in the same one, so events of that second may fall on either side.
+fn only_edited(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
+    let result = rows(conn, "WITH run AS (SELECT MAX(created_at) AS at FROM journal_entries WHERE profile_id=?1),
+        edits AS (SELECT SUM(e.changed_at>run.at) AS after, COUNT(*) AS since
+            FROM transaction_edit_events e, run WHERE e.profile_id=?1 AND e.changed_at>=run.at)
+        SELECT p.last_processed_input_version>0
+            AND p.journal_input_version-p.last_processed_input_version BETWEEN edits.after AND edits.since
+            AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.profile_id=?1 AND t.created_at>run.at)
+            AS edited
+        FROM profiles p, run, edits WHERE p.id=?1", [scope.profile_id])?;
+    Ok(result.first().is_some_and(|r| truthy(&val(r, "edited"))))
+}
 /// `transaction_review_queue_counts(conn, profile_id)` over the whole book.
 pub fn review_queue_counts(conn: &Connection, scope: &Scope<'_>) -> Result<Value> {
     let current = current(conn, scope)?;
@@ -737,6 +754,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             "quick",
             "sort",
             "order",
+            "questions",
             "timeline",
         ],
     )?;
@@ -767,7 +785,21 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             500
         },
     )?;
-    let current = current(conn, scope)?;
+    // Opt-in: the row shape of an ordinary list stays as recorded. Answering a
+    // question is itself an edit, which must not split every linked movement
+    // until the journals have run again.
+    let questions = match get(args, "questions") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        _ => return Err(invalid("questions must be a boolean")),
+    };
+    let current = current(conn, scope)? || questions && only_edited(conn, scope)?;
+    // An unprocessed book cannot tell a payment from a move between own wallets.
+    let question = if questions && current {
+        sql::QUESTION
+    } else {
+        "0"
+    };
     let direction = normalized(
         args,
         "direction",
@@ -989,6 +1021,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
                 conditions: conditions.join(" AND "),
                 bind,
                 current,
+                question,
                 limit,
                 cursor: optional(args, "cursor")?,
             },
@@ -1029,7 +1062,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     };
     let raw_limit = (limit * 6).max(limit + 20);
     bind.push(SqlValue::Integer(raw_limit + 1));
-    let mut raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{column} AS _sort_value {FROM} WHERE {} ORDER BY {ordering} LIMIT ?",sql::PAYMENT,conditions.join(" AND ")),params_from_iter(bind))?;
+    let mut raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{column} AS _sort_value,{question} AS question {FROM} WHERE {} ORDER BY {ordering} LIMIT ?",sql::PAYMENT,conditions.join(" AND ")),params_from_iter(bind))?;
     let raw_more = raw.len() > raw_limit as usize;
     raw.truncate(raw_limit as usize);
     let pairs = render::pairs(conn, &raw, current)?;
@@ -1066,7 +1099,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             }
             seen.insert(id, pair.unwrap());
         }
-        let mut payload = render::row(conn, row, pair)?;
+        let mut payload = render::questioned(conn, row, pair)?;
         if pair.is_some_and(|p| text(p, "kind") != "journal-derived") {
             if let Some(rank) = ranks.get(text(row, "id")) {
                 set(

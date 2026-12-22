@@ -21,6 +21,14 @@ pub(super) fn gap(row: &Row) -> Option<&'static str> {
     }
 }
 
+/// What a jump along the time axis looks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Goal {
+    Gap,
+    Review,
+    Question,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Scale {
     Year,
@@ -90,6 +98,7 @@ pub(super) struct Activity {
     pub total: usize,
     pub review: bool,
     pub first_gap: Option<usize>,
+    pub first_question: Option<usize>,
     pub flows: [bool; 5],
 }
 
@@ -122,8 +131,10 @@ pub(super) struct Index {
     // Sorted destinations, one per unresolved transaction.
     pub review: Vec<(Slot, usize, usize)>,
     pub gap_targets: Vec<(Slot, usize, usize)>,
+    pub question_targets: Vec<(Slot, usize, usize)>,
     pub gaps: usize,
     pub reviews: usize,
+    pub questions: usize,
 }
 
 impl Index {
@@ -146,17 +157,21 @@ impl Index {
         self.reviews > self.gaps
     }
 
+    pub fn targets(&self, goal: Goal) -> &[(Slot, usize, usize)] {
+        match goal {
+            Goal::Gap => &self.gap_targets,
+            Goal::Review => &self.review,
+            Goal::Question => &self.question_targets,
+        }
+    }
+
     pub fn next_review(
         &self,
         selected: Option<&(Slot, String)>,
         event_pos: usize,
-        gaps_only: bool,
+        goal: Goal,
     ) -> Option<(Slot, String, usize)> {
-        let targets = if gaps_only {
-            &self.gap_targets
-        } else {
-            &self.review
-        };
+        let targets = self.targets(goal);
         let start = selected.map_or(0, |(date, w)| {
             targets.partition_point(|&(d, lane, p)| {
                 (d, self.wallets.get(lane), p) <= (*date, Some(w), event_pos)
@@ -192,6 +207,7 @@ impl Index {
         }
         let mut review = Vec::new();
         let mut gap_targets = Vec::new();
+        let mut question_targets = Vec::new();
         let mut gaps = 0;
         let mut events = 0;
         let columns = columns
@@ -206,6 +222,9 @@ impl Index {
                         if is_gap {
                             cell.first_gap.get_or_insert(pos);
                         }
+                        if row.question {
+                            cell.first_question.get_or_insert(pos);
+                        }
                         let [a, b] = row.wallet_legs();
                         if a.or(b).is_none_or(|w| by_name[w] != lane) {
                             continue;
@@ -218,6 +237,9 @@ impl Index {
                         if is_gap {
                             gaps += 1;
                             gap_targets.push(destination);
+                        }
+                        if row.question {
+                            question_targets.push(destination);
                         }
                     }
                 }
@@ -234,6 +256,8 @@ impl Index {
             review,
             gaps,
             gap_targets,
+            questions: question_targets.len(),
+            question_targets,
             columns,
             wallets: by_name.keys().map(|s| (*s).to_owned()).collect(),
         }

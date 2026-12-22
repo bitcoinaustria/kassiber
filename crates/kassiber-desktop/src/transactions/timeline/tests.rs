@@ -5,7 +5,7 @@ use crate::transactions;
 use rune::{AppSpec, Env, Key, KeyEvent, Runtime};
 use serde_json::{Value, json};
 
-fn page(app: &mut App, rows: Value, more: bool) {
+pub(super) fn page(app: &mut App, rows: Value, more: bool) {
     app.txs
         .queue
         .push_back((Some(app.txs.list_key.clone()), more));
@@ -91,7 +91,7 @@ fn filtered_lanes_keep_real_legs_and_unknown_time_across_pages_and_replacements(
     assert_eq!(a.txs.timeline.index(&a.txs).wallets, ["Renamed"]);
 }
 
-fn scene(width: f32, lang: Lang) -> Runtime<App> {
+pub(super) fn scene(width: f32, lang: Lang) -> Runtime<App> {
     let size = (width, 850.);
     let mut spec = AppSpec::new("timeline", size, crate::app::tests::quiet_app, |a, cx| {
         i18n::set_lang(a.prefs.lang);
@@ -133,13 +133,13 @@ fn scene(width: f32, lang: Lang) -> Runtime<App> {
     rt
 }
 
-fn settle(rt: &mut Runtime<App>) {
+pub(super) fn settle(rt: &mut Runtime<App>) {
     for _ in 0..4 {
         rt.frame(1. / 60.);
     }
 }
 
-fn press(rt: &mut Runtime<App>, key: &str) {
+pub(super) fn press(rt: &mut Runtime<App>, key: &str) {
     assert!(
         rt.accessibility_action(key, rune::rune_a11y::Action::Focus, None),
         "{key} {:?}",
@@ -151,6 +151,18 @@ fn press(rt: &mut Runtime<App>, key: &str) {
     settle(rt);
     rt.key(KeyEvent {
         key: Key::Text(" ".into()),
+        mods: Default::default(),
+    });
+    settle(rt);
+}
+
+/// Slides the navigator's window to one end of the history.
+fn to_edge(rt: &mut Runtime<App>, key: Key) {
+    let window = "brush-window-history";
+    assert!(rt.accessibility_action(window, rune::rune_a11y::Action::Focus, None));
+    settle(rt);
+    rt.key(KeyEvent {
+        key,
         mods: Default::default(),
     });
     settle(rt);
@@ -553,22 +565,108 @@ fn navigator_sits_below_wallets_and_dragging_it_scrolls_forward_in_time() {
     let [_, grid_y, _, grid_h] = rt.presented("history-grid").unwrap().0;
     let [_, nav_y, _, _] = rt.presented("history-overview").unwrap().0;
     assert!(nav_y >= grid_y + grid_h);
-    let (x, y) = rt.find("history-strip-0").unwrap();
+    // A press on the dimmed history brings the window there and can slide on.
+    let [x, y, _, h] = rt.presented("brush-track-history").unwrap().0;
+    let (x, y) = (x + 4., y + h / 2.);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     settle(&mut rt);
     assert!(rt.find("history-cell-0-0").is_some());
-    rt.pointer_down(x, y);
-    rt.pointer_move(x + 170., y);
+    rt.frame(1.);
+    rt.pointer_move(x + 30., y);
     settle(&mut rt);
-    rt.pointer_up(x + 170., y);
+    rt.pointer_down(x + 30., y);
+    rt.pointer_move(x + 200., y);
+    settle(&mut rt);
+    rt.pointer_up(x + 200., y);
     settle(&mut rt);
     assert!(rt.find("history-cell-0-0").is_none());
-    assert!(rt.state.txs.timeline.navigator_drag.is_none());
-    assert_eq!(rt.state.txs.timeline.fraction, 0.);
-    assert!(rt.state.txs.timeline.selected.is_none());
+    let h = &rt.state.txs.timeline;
+    assert!(!h.brush.active());
+    assert_eq!(h.fraction, 0.);
+    assert!(h.selected.is_none());
     assert!(rt.state.sent.is_empty());
 }
+
+fn drag(rt: &mut Runtime<App>, key: &str, dx: f32) {
+    let (x, y) = rt.find(key).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + dx / 2., y);
+    settle(rt);
+    rt.pointer_move(x + dx, y);
+    settle(rt);
+    rt.pointer_up(x + dx, y);
+    settle(rt);
+}
+
+#[test]
+fn limiters_choose_the_visible_range_and_change_the_period_past_its_limits() {
+    let mut rt = scene(1080., Lang::De);
+    rt.update(|a, _| {
+        let rows: Vec<_> = (2019..=2026)
+            .flat_map(|year| (1..=12).map(move |month| (year, month)))
+            .map(|(year, month)| {
+                json!({"id":format!("{year}-{month}"),"account":"Savings","asset":"BTC","amountSat":100,
+                "date":format!("{year}-{month:02}-04 10:45")})
+            })
+            .collect();
+        page(a, json!(rows), false);
+    });
+    settle(&mut rt);
+    let visible = |rt: &Runtime<App>| rt.state.txs.timeline.visible.get();
+    let first = |rt: &Runtime<App>| {
+        let h = &rt.state.txs.timeline;
+        h.index(&rt.state.txs).columns[h.position(h.index(&rt.state.txs), h.visible.get()) as usize]
+            .slot
+    };
+    let before = visible(&rt);
+    // Eight equal years of twelve months share the track.
+    let month = rt.presented("brush-track-history").unwrap().0[2] / 96.;
+    drag(&mut rt, "brush-traveller-history-start", 3. * month);
+    assert_eq!(visible(&rt), before - 3);
+    let h = &rt.state.txs.timeline;
+    assert_eq!(
+        h.position(h.index(&rt.state.txs), before - 3) as usize,
+        96 - (before - 3)
+    );
+    // Double-click returns to the usual size at the latest dates.
+    let (x, y) = rt.find("brush-window-history").unwrap();
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+    settle(&mut rt);
+    assert_eq!((rt.state.txs.timeline.zoom, visible(&rt)), (0., before));
+    // Pressing a limiter without moving it changes nothing.
+    drag(&mut rt, "brush-traveller-history-start", 0.);
+    assert_eq!(visible(&rt), before);
+    // More months than fit become years, starting where the hand let go.
+    drag(&mut rt, "brush-traveller-history-start", -48. * month);
+    assert!(rt.state.txs.timeline.scale == Scale::Year);
+    assert_eq!(first(&rt).label(Scale::Year), "2022");
+    // The keyboard reaches shorter periods the same way.
+    rt.update(|a, _| {
+        a.txs.timeline.rescale(Scale::Month, None, MAX_ZOOM);
+    });
+    settle(&mut rt);
+    for _ in 0..MAX_COLUMNS_IN_TEST {
+        if rt.state.txs.timeline.scale == Scale::Day {
+            break;
+        }
+        let limiter = "brush-traveller-history-start";
+        assert!(rt.accessibility_action(limiter, rune::rune_a11y::Action::Focus, None));
+        settle(&mut rt);
+        rt.key(KeyEvent {
+            key: Key::Right,
+            mods: Default::default(),
+        });
+        settle(&mut rt);
+    }
+    assert!(rt.state.txs.timeline.scale == Scale::Day);
+    assert!(rt.find("brush-window-history").is_some());
+}
+
+const MAX_COLUMNS_IN_TEST: usize = 12;
 
 #[test]
 fn dragging_moves_the_window_wheel_keeps_the_target_and_click_pins() {
@@ -780,7 +878,7 @@ fn explicit_history_gaps_jump_to_the_affected_event_and_keep_the_target_open() {
     assert_eq!(index.gap_targets[2].0, Slot::Unknown);
     assert!(rt.find("history-more").is_none());
     assert!(rt.find("history-overview").is_some());
-    press(&mut rt, "history-strip-0");
+    press(&mut rt, "history-gap-next");
     assert!(rt.find("history-recover-1000").is_some());
     assert_eq!(rt.state.txs.timeline.event_pos, 1000);
     press(&mut rt, "history-gap-next");
@@ -865,7 +963,7 @@ fn gap_markers_do_not_infer_history_from_blank_dates_missing_prices_or_ambiguous
     assert!(rt.find("history-recover-0").is_none());
 }
 
-fn begin_stream(a: &mut App) {
+pub(super) fn begin_stream(a: &mut App) {
     a.txs.list_key = r#"{"limit":100}"#.into();
     a.txs.has_more = true;
     a.txs.next_cursor = Some("cursor".into());
@@ -933,7 +1031,7 @@ fn scrolling_prefetches_once_preserves_the_calendar_and_stops_at_a_stuck_cursor(
     });
     settle(&mut rt);
     assert!((rt.find("history-cell-0-3").unwrap().0 - before.0).abs() < 1.);
-    press(&mut rt, "history-strip-0");
+    to_edge(&mut rt, Key::Home);
     rt.update(|a, _| {
         assert!(prefetch(a));
         deliver(a, json!([]), Some("next"), None);
@@ -981,7 +1079,7 @@ fn ascending_history_grows_on_the_right_and_hidden_views_do_not_fetch() {
     settle(&mut rt);
     assert!(rt.find("history-cell-0-0").is_some());
     rt.update(|a, _| assert!(!prefetch(a)));
-    press(&mut rt, "history-strip-10");
+    to_edge(&mut rt, Key::End);
     rt.update(|a, _| assert!(prefetch(a)));
 }
 
@@ -1123,7 +1221,7 @@ fn empty_local_filter_continues_scanning_until_a_match_or_end() {
     assert!(rt.find("history-cell-0-0").is_some());
 }
 
-fn timeline_answer(a: &mut App, data: Value) {
+pub(super) fn timeline_answer(a: &mut App, data: Value) {
     let (id, _) = a
         .pending
         .iter()
@@ -1163,7 +1261,7 @@ fn whole_history_skips_the_table_cursor_and_opens_an_unloaded_gap_in_a_dense_yea
     let summary = rt.state.txs.timeline.index(&rt.state.txs);
     assert_eq!(summary.counts(0..14), (10013, 2));
     assert!(rt.find("history-gap-next").is_some());
-    press(&mut rt, "history-strip-0");
+    press(&mut rt, "history-gap-next");
     rt.update(|a,_|{
         assert!(poll(a));
         let sent=&a.sent.last().unwrap().1;

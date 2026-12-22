@@ -2873,6 +2873,9 @@ Remaining:
 
 ## Desktop and handoffs
 
+- [x] Answer unexplained payments on the timeline, one at a time, with undo.
+- [ ] Answer several alike payments at once from the timeline.
+- [ ] Color timeline payments by reviewed origin (KYC, no KYC, mixed).
 - [x] Browse the filtered transaction timeline and inspect exchange rates,
   matched movements and possible routes in [Matches](docs/reference/desktop.md#matches-and-transfers).
 

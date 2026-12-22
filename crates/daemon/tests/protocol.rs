@@ -220,7 +220,7 @@ fn expected_scope_guards_the_book() {
 }
 
 #[test]
-fn guarded_exclusion_undo_rejects_missing_scope_wrong_book_and_malformed_requests() {
+fn guarded_undo_rejects_missing_scope_wrong_book_and_malformed_requests() {
     let scope = r#""expected_scope":{"workspace_id":"ws-1","profile_id":"pf-1"}"#;
     for (fields, code) in [
         (r#""field":"excluded","require_current_exclusion":true"#.into(), "validation"),
@@ -229,6 +229,10 @@ fn guarded_exclusion_undo_rejects_missing_scope_wrong_book_and_malformed_request
         (format!(r#""require_current_exclusion":true,{scope}"#), "validation"),
         (format!(r#""field":"excluded","require_current_exclusion":"true",{scope}"#), "validation"),
         (format!(r#""field":"excluded","require_current_exclusion":false,{scope}"#), "validation"),
+        (r#""require_current":true"#.into(), "validation"),
+        (r#""require_current":true,"expected_scope":{"workspace_id":"ws-1","profile_id":"other"}"#.into(), "stale_context"),
+        (format!(r#""require_current":false,{scope}"#), "validation"),
+        (format!(r#""field":"kind","require_current":true,{scope}"#), "validation"),
     ] {
         let input = format!(r#"{{"request_id":"undo","kind":"ui.transactions.history.revert","args":{{"transaction":"tx","event":"event",{fields}}}}}"#);
         let (_, lines, _) = run(FakeConfig::default(), &input);

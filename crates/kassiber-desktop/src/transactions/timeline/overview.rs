@@ -1,21 +1,51 @@
-//! A bounded overview of matching active periods, including off-screen wallets.
-//! Each period is a jump target, never a claim about intervening calendar time.
-use super::{Index, Scale, Slot, Timeline};
+//! The whole filtered history below the board, on the Overview chart's navigator: drag the
+//! window to move through time and its limiters to choose how much of it the board shows.
+//! It counts transactions of matching active periods, including off-screen wallets, and
+//! makes no claim about the calendar time between them.
+use std::rc::Rc;
+
+use rune::{Drag, El, Key, KeyEvent, Phase, Shape, Tx, el};
+
+use super::{Index, MAX_ZOOM, MIN_ZOOM, Scale, Slot, Timeline, columns, min_column};
 use crate::{
     app::App,
-    i18n::{t, tc, tr},
+    i18n::{t, tr},
     theme::Tk,
     ui::{
         self,
-        navigator::{self, H},
+        navigator::{self, Frame, H, Part},
     },
 };
-use rune::{Cursor, El, Phase, Shape, Tx, el, row, text};
+
+/// A navigator gesture, in columns of the board.
+pub(super) struct Held {
+    part: Part,
+    /// The window and zoom at the press.
+    at: [f32; 2],
+    zoom: f32,
+    /// Where the hand holds the window now. The board can only follow in whole columns.
+    now: [f32; 2],
+}
+
+#[derive(Default)]
+pub(super) struct Brush {
+    held: Option<Held>,
+    hover: bool,
+    /// Window x of a press on the track, until the pointer moves away.
+    press: Option<f32>,
+}
+
+impl Brush {
+    pub fn active(&self) -> bool {
+        self.held.is_some()
+    }
+}
 
 // Years have equal width, but may contain different numbers of active periods.
 // Map both drawing and dragging through the same bounded list of boundaries.
+#[derive(Clone)]
 struct Axis {
-    bounds: Vec<usize>,
+    bounds: Rc<[usize]>,
     pitch: f32,
 }
 
@@ -37,7 +67,8 @@ impl Axis {
         self.bounds[i] as f32 + (at - i as f32) * (self.bounds[i + 1] - self.bounds[i]) as f32
     }
 
-    // Only the miniature uses a square-root scale. Tooltips show exact counts.
+    // Bars, unlike the Overview's line: these are counts, not a balance that
+    // carries over. The square-root scale keeps quiet periods visible.
     fn activity(&self, tk: &Tk, index: &Index) -> Shape {
         let mut bars = Vec::new();
         let mut peak = 1;
@@ -50,48 +81,244 @@ impl Axis {
                 let end = pair[0] + (j + 1) * len / samples;
                 let n = index.counts(start..end).0;
                 peak = peak.max(n);
-                let x = i as f32 * self.pitch + (j as f32 + 0.5) * step;
-                bars.push((x, step, n));
+                bars.push((i as f32 * self.pitch + (j as f32 + 0.5) * step, step, n));
             }
         }
-        let mut shape = Shape::new();
-        for (x, step, n) in bars {
-            let height = 3. + 13. * (n as f32 / peak as f32).sqrt();
-            shape = shape.line(
-                [x, H - 3.],
-                [x, H - 3. - height],
-                (step * 0.72).min(9.),
+        let (top, bottom) = (13., H - 3.);
+        bars.into_iter().fold(Shape::new(), |shape, (x, step, n)| {
+            let height = (bottom - top) * (n as f32 / peak as f32).sqrt();
+            shape.line(
+                [x, bottom],
+                [x, bottom - height],
+                (step * 0.72).min(8.),
                 rune::LineCap::Butt,
-                tk.chart_btc.alpha(0.8),
-            );
-        }
-        shape
+                tk.chart_btc.alpha(0.55),
+            )
+        })
     }
 }
 
+/// What the handlers need from the board that was built.
+#[derive(Clone)]
+struct Nav {
+    axis: Axis,
+    count: usize,
+    visible: usize,
+    width: f32,
+    rem: f32,
+    window: [f32; 2],
+}
+
+impl Nav {
+    fn fits(&self, zoom: f32) -> usize {
+        columns(self.width, self.rem, min_column(self.rem, zoom), self.count).0
+    }
+
+    /// The zoom at which the board shows `n` columns, as far as they stay readable.
+    fn zoom(&self, n: usize) -> f32 {
+        let names = columns(self.width, self.rem, self.width, 1).1;
+        ((self.width - names).max(1.) / (n as f32 + 0.5) / min_column(self.rem, 0.))
+            .log(1.4)
+            .clamp(MIN_ZOOM, MAX_ZOOM)
+    }
+
+    /// Shows about `lo..hi`, keeping the limiter that is not held in place.
+    fn resize(&self, h: &mut Timeline, part: Part, [lo, hi]: [f32; 2]) {
+        h.zoom = self.zoom(((hi - lo).round() as usize).clamp(1, self.count));
+        let visible = self.fits(h.zoom);
+        let first = if part == Part::Start {
+            (hi.round() as usize).saturating_sub(visible)
+        } else {
+            lo.round() as usize
+        }
+        .min(self.count - visible);
+        let Some(index) = h.index.get() else { return };
+        let slot = index.columns[first].slot;
+        let last = index.columns[first + visible - 1].slot;
+        h.fold.clear();
+        h.start = Some(slot);
+        h.fraction = 0.;
+        h.pending_jump = None;
+        if h.selected
+            .as_ref()
+            .is_some_and(|(at, _)| *at < slot || *at > last)
+        {
+            h.selected = None;
+            h.event_pos = 0;
+        }
+    }
+
+    /// Settles a resized window. A range the board cannot show in these
+    /// periods changes to longer ones, and a very short one to shorter ones.
+    fn commit(&self, h: &mut Timeline, part: Part, [lo, hi]: [f32; 2]) {
+        self.resize(h, part, [lo, hi]);
+        let Some(index) = h.index.get() else { return };
+        let wanted = hi - lo;
+        let range = lo.round() as usize..(hi.round() as usize).clamp(1, self.count);
+        let from = index.columns[range.start.min(range.end - 1)].slot;
+        if from == Slot::Unknown {
+            return;
+        }
+        let most = self.fits(MIN_ZOOM);
+        if wanted > most as f32 + 0.5 && h.scale != Scale::Year {
+            let periods = |scale: Scale| {
+                let mut slots: Vec<_> = index.columns[range.clone()]
+                    .iter()
+                    .map(|c| c.slot.at_scale(scale))
+                    .collect();
+                slots.dedup();
+                slots.len()
+            };
+            let scale = if h.scale == Scale::Day && periods(Scale::Month) <= most {
+                Scale::Month
+            } else {
+                Scale::Year
+            };
+            let zoom = self.zoom(periods(scale));
+            h.rescale(scale, Some(from), zoom);
+        } else if wanted < self.fits(MAX_ZOOM) as f32 - 0.5 && h.scale != Scale::Day {
+            let scale = if h.scale == Scale::Year {
+                Scale::Month
+            } else {
+                Scale::Day
+            };
+            h.rescale(scale, Some(from), MIN_ZOOM);
+        }
+    }
+
+    fn drag(self, part: Part) -> impl Fn(&mut App, &mut Drag, &mut Tx) + 'static {
+        move |a: &mut App, d: &mut Drag, tx: &mut Tx| {
+            let h = &mut a.txs.timeline;
+            // The board and the limiters follow the hand at once, never springing after it.
+            tx.instant();
+            let axis = &self.axis;
+            let span = self.visible as f32;
+            match d.phase {
+                Phase::Down => {
+                    let mut at = self.window;
+                    if part == Part::Track {
+                        let last = self.count as f32 - span;
+                        let lo = (axis.column(d.x) - span / 2.).clamp(0., last);
+                        h.pan(lo, self.visible);
+                        at = [lo, lo + span];
+                        h.brush.press = Some(d.window_point()[0]);
+                    }
+                    h.brush.held = Some(Held {
+                        part: if part == Part::Track {
+                            Part::Window
+                        } else {
+                            part
+                        },
+                        at,
+                        zoom: h.zoom,
+                        now: at,
+                    });
+                }
+                Phase::Move | Phase::Up => {
+                    let Some(mut held) = h.brush.held.take() else {
+                        return;
+                    };
+                    let [lo, hi] = held.at;
+                    if d.phase == Phase::Up && d.cancelled() {
+                        h.zoom = held.zoom;
+                        h.pan(lo, self.visible);
+                        return;
+                    }
+                    let shifted = |edge: f32| axis.column(axis.x(edge) + d.dx);
+                    held.now = match held.part {
+                        Part::Start => [shifted(lo).clamp(0., hi - 1.), hi],
+                        Part::End => [lo, shifted(hi).clamp(lo + 1., self.count as f32)],
+                        _ => {
+                            let lo = shifted(lo).clamp(0., self.count as f32 - span);
+                            [lo, lo + span]
+                        }
+                    };
+                    let up = d.phase == Phase::Up;
+                    match held.part {
+                        // Keep the movement continuous but leave the outer cards readable.
+                        Part::Window | Part::Track => {
+                            let lo = held.now[0];
+                            h.pan(if up { lo.round() } else { lo }, self.visible);
+                        }
+                        // A press without a movement must not switch the period.
+                        part if up && d.dx != 0. => self.commit(h, part, held.now),
+                        part if !up => self.resize(h, part, held.now),
+                        _ => {}
+                    }
+                    if !up {
+                        h.brush.held = Some(held);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Moves a limiter or the window by whole columns.
+    fn step(&self, h: &mut Timeline, part: Part, by: f32) {
+        let [lo, hi] = self.window;
+        let count = self.count as f32;
+        match part {
+            Part::Start => self.commit(h, part, [(lo + by).clamp(0., hi - 1.), hi]),
+            Part::End => self.commit(h, part, [lo, (hi + by).clamp(lo + 1., count)]),
+            _ => h.pan((lo + by).clamp(0., count), self.visible),
+        }
+    }
+
+    /// Shift + an arrow, which the slider keys pass over: half a window.
+    fn shift_key(self, part: Part) -> impl Fn(&mut App, &KeyEvent, &mut Tx) -> bool + 'static {
+        move |a: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+            let dir = match ev.key {
+                Key::Left | Key::Down => -1.,
+                Key::Right | Key::Up => 1.,
+                _ => return false,
+            };
+            if !ev.mods.shift || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
+                return false;
+            }
+            let half = (self.visible / 2).max(1) as f32;
+            self.step(&mut a.txs.timeline, part, dir * half);
+            tx.instant();
+            true
+        }
+    }
+}
+
+fn reset(a: &mut App, tx: &mut Tx) {
+    let h = &mut a.txs.timeline;
+    h.brush = Brush::default();
+    h.set_zoom(0., None);
+    h.start = None;
+    h.selected = None;
+    h.event_pos = 0;
+    tx.instant();
+}
+
+/// `left` is where the board's dates start, so both share one axis edge.
 pub(super) fn strip(
     tk: &Tk,
     h: &Timeline,
     index: &Index,
     visible: usize,
     width: f32,
+    left: f32,
     hide: bool,
 ) -> El {
     let count = index.columns.len();
-    let max = (width / tk.r(3.9)).clamp(4., 32.) as usize;
-    // Undated observations retain a dedicated jump target at every width.
+    let tw = (width - left).max(1.);
+    let max = (tw / tk.r(3.9)).clamp(4., 32.) as usize;
+    // Undated observations retain their own part of the track at every width.
     let tail = usize::from(
         index
             .columns
             .last()
             .is_some_and(|c| c.slot == Slot::Unknown),
     );
-    // Prefer actual year boundaries, keeping each label inside its jump
-    // target. At narrow widths fall back to compact, equally sized bins.
+    // Prefer actual year boundaries. At narrow widths fall back to compact,
+    // equally sized bins.
     let mut years = Vec::new();
     let mut start = 0;
-    let available = width - tail as f32 * tk.r(6.);
-    let capacity = (available / tk.r(3.4)).min(32.) as usize;
+    let available = tw - tail as f32 * tk.r(6.);
+    let capacity = (available / tk.r(3.4)).clamp(0., 32.) as usize;
     while !hide && start < count - tail && years.len() < capacity {
         let year = index.columns[start].slot.at_scale(Scale::Year);
         years.push(start);
@@ -124,12 +351,88 @@ pub(super) fn strip(
     };
     let axis = Axis {
         bounds: (0..=bins).map(extent).collect(),
-        pitch: width / bins as f32,
+        pitch: tw / bins as f32,
     };
     let position = h.position(index, visible);
-    let left = axis.x(position);
-    let right = axis.x(position + visible as f32);
-    let track = navigator::track(tk, axis.activity(tk, index), width, left, right, 15.);
+    let shown = [position, position + visible as f32];
+    let window = h.brush.held.as_ref().map_or(shown, |held| held.now);
+    let frame = Frame {
+        x0: left,
+        width: tw,
+        start: left + axis.x(window[0]),
+        end: left + axis.x(window[1]),
+        held: h.brush.held.as_ref().map(|held| held.part),
+        pressed: h.brush.press.is_some(),
+    };
+    let marks = axis.bounds[..bins]
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &c)| {
+            let label = if annual {
+                index.columns[c].slot.label(Scale::Year)
+            } else if !hide && axis.pitch >= tk.r(3.5) {
+                match (index.columns[c].slot, h.scale) {
+                    (Slot::Dated(day), Scale::Day) => day.month_day_ui(),
+                    _ => date(c),
+                }
+            } else {
+                return None;
+            };
+            Some((i as f32 * axis.pitch, label))
+        });
+    let (shape, labels) = navigator::scale(tk, axis.activity(tk, index), marks);
+    // A dot marks a stretch with documented gaps. The toolbar jumps to them.
+    let gaps = axis
+        .bounds
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| !hide && index.counts(pair[0]..pair[1]).1 > 0)
+        .map(|(i, _)| {
+            ui::dot(5., tk.warn.text)
+                .absolute((i + 1) as f32 * axis.pitch - 9., 4.)
+                .inert()
+                .a11y_hidden()
+        });
+    let track = navigator::track(tk, shape, &frame)
+        .children(labels)
+        .children(gaps);
+    let nav = Nav {
+        axis,
+        count,
+        visible,
+        width,
+        rem: tk.r(1.),
+        window: shown,
+    };
+    let first = |x: f32| (x.round() as usize).min(count - 1);
+    let last = |x: f32| (x.round() as usize).clamp(1, count) - 1;
+    let (from, to) = (date(first(window[0])), date(last(window[1])));
+    let attach = |part: Part, el: El| {
+        let el = el.on_drag(nav.clone().drag(part)).on_double_press(reset);
+        if part == Part::Track {
+            return el;
+        }
+        let (label, value, at) = match part {
+            Part::Start => ("brushStart", from.clone(), window[0]),
+            Part::End => ("brushEnd", to.clone(), window[1]),
+            _ => ("brushWindow", format!("{from} – {to}"), window[0]),
+        };
+        let (steps, limits) = (nav.clone(), nav.clone());
+        el.label(t(&format!("overview:chartTools.{label}")))
+            .a11y_value(value)
+            .range_value(at as f64, 0., count as f64)
+            .range_step(1.)
+            .on_step(move |a: &mut App, delta: i32, tx: &mut Tx| {
+                steps.step(&mut a.txs.timeline, part, delta as f32);
+                tx.instant();
+            })
+            .on_step_limit(move |a: &mut App, max: bool, tx: &mut Tx| {
+                let by = if max { count as f32 } else { -(count as f32) };
+                limits.step(&mut a.txs.timeline, part, by);
+                tx.instant();
+            })
+            .on_key(nav.clone().shift_key(part))
+    };
     let mut strip = el()
         .key("history-overview")
         .w_full()
@@ -137,111 +440,26 @@ pub(super) fn strip(
         .instant_changes()
         .role("group")
         .label(t("transactions:timeline.periods"))
-        .child(track.absolute(0., 0.));
-    for (i, pair) in axis.bounds.windows(2).enumerate() {
-        let (start, end) = (pair[0], pair[1]);
-        let active = position < end as f32 && position + visible as f32 > start as f32;
-        let mut label = date(start);
-        if end > start + 1 {
-            label.push_str(&format!(" – {}", date(end - 1)));
-        }
-        let (n, missing) = index.counts(start..end);
-        label.push_str(&format!(
-            " · {}",
-            tc("transactions:timeline.events", n, &[])
-        ));
-        let gap = !hide && missing > 0;
-        let mut target = None;
-        let slot = index.columns[start].slot;
-        if gap {
-            let at = index.gap_targets.partition_point(|(s, _, _)| *s < slot);
-            if let Some(&(day, lane, pos)) = index.gap_targets.get(at) {
-                target = Some((
-                    day,
-                    index.wallets.get(lane).cloned().unwrap_or_default(),
-                    pos,
-                ));
-            }
-            label.push_str(&format!(
-                " · {}",
-                tc("transactions:timeline.gaps", missing, &[])
-            ));
-        }
-        let tick = if annual {
-            Some(slot.label(Scale::Year))
-        } else if !hide && axis.pitch >= tk.r(3.5) {
-            Some(match (slot, h.scale) {
-                (Slot::Dated(day), Scale::Day) => day.month_day_ui(),
-                _ => date(start),
-            })
-        } else {
-            None
-        };
-        let item = row()
-            .key(format!("history-strip-{start}"))
-            .absolute(i as f32 * axis.pitch, 0.)
-            .size(axis.pitch, H)
-            .pt(3.)
-            .gap(3.)
-            .justify_center()
-            .hover(tk.fg.alpha(0.06))
-            .focus_highlight(tk.row_active)
-            .cursor(if h.navigator_drag.is_some() {
-                Cursor::Grabbing
-            } else if active {
-                Cursor::Grab
-            } else {
-                Cursor::Pointer
-            })
-            .role("button")
-            .checked(active)
-            .focusable(true)
-            .children(tick.map(|label| {
-                text(label)
-                    .font(tk.px(11., 500.).lh(12.))
-                    .color(if active { tk.fg } else { tk.muted_fg })
-                    .truncate()
-                    .shrink()
-            }))
-            .children(gap.then(|| ui::dot(5., tk.warn.text).mt(3.5).a11y_hidden()))
-            .label(label.clone())
-            .help(label)
-            .on_press(move |a: &mut App| {
-                let timeline = &mut a.txs.timeline;
-                if let Some((day, wallet, pos)) = &target
-                    && !a.prefs.hide_sensitive()
-                {
-                    timeline.target(*day, wallet.clone(), *pos, true);
-                } else {
-                    timeline.jump(slot);
-                }
-            });
-        strip = strip.child(item);
-    }
-    strip
-        .claims_drag_axis(true)
-        .on_drag(move |a: &mut App, d: &mut rune::Drag, tx: &mut Tx| {
-            let h = &mut a.txs.timeline;
-            match d.phase {
-                Phase::Down => h.navigator_drag = Some(left),
-                Phase::Move => {
-                    if let Some(origin) = h.navigator_drag {
-                        tx.instant();
-                        h.pan(axis.column(origin + d.dx), visible);
-                    }
-                }
-                Phase::Up => {
-                    if let Some(origin) = h.navigator_drag.take() {
-                        // Keep the movement continuous but leave the outer cards readable.
-                        let at = if d.cancelled() {
-                            axis.column(origin)
-                        } else {
-                            axis.column(origin + d.dx).round()
-                        };
-                        tx.instant();
-                        h.pan(at, visible);
-                    }
-                }
+        .help(t("overview:treasury.dragHint"))
+        .on_hover_change(|a: &mut App, on, _: &mut Tx| {
+            let brush = &mut a.txs.timeline.brush;
+            brush.hover = on;
+            if !on {
+                brush.press = None;
             }
         })
+        .on_pointer_move_local(|a: &mut App, e, tx: &mut Tx| {
+            // The double-click slop: further away, the window is the window again.
+            let brush = &mut a.txs.timeline.brush;
+            match brush.press {
+                Some(x) if (e.window_x - x).abs() > 4. => brush.press = None,
+                _ => tx.live_only(),
+            }
+        })
+        .child(track)
+        .children(navigator::controls(tk, "history", &frame, attach));
+    if h.brush.hover || h.brush.active() {
+        strip = strip.children(navigator::pills(tk, &frame, from, to));
+    }
+    strip
 }

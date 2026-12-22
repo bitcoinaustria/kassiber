@@ -1,4 +1,5 @@
 //! Filtered local history with a calendar overview and bounded detail reads.
+pub(super) mod answer;
 mod board;
 mod calendar;
 pub(super) use calendar::{poll, reply};
@@ -26,7 +27,7 @@ use crate::ui::{
     reveal::Reveal,
 };
 
-use index::{Activity, Index, Scale, Slot};
+use index::{Activity, Goal, Index, Scale, Slot};
 
 const GRID: &str = "history-grid";
 
@@ -41,15 +42,17 @@ pub(super) struct Timeline {
     start: Option<Slot>,
     fraction: f32,
     drag: Option<(Slot, f32, f32)>,
-    navigator_drag: Option<f32>,
+    brush: overview::Brush,
     visible: std::cell::Cell<usize>,
     index_version: u64,
     focus_version: u64,
     selected: Option<(Slot, String)>,
     event_pos: usize,
     calendar: Option<calendar::Calendar>,
+    /// Shown while a re-read of the same query is on its way.
+    retained: Option<calendar::Calendar>,
     paths: Option<paths::Paths>,
-    pending_jump: Option<(Slot, bool)>,
+    pending_jump: Option<(Slot, Goal)>,
     table_filter: Option<(String, Vec<String>)>,
 }
 
@@ -71,7 +74,9 @@ pub(super) fn restore_filter(a: &mut App) {
 
 impl Timeline {
     fn remote(&self) -> Option<&calendar::Calendar> {
-        self.calendar.as_ref().filter(|c| c.ready)
+        self.retained
+            .as_ref()
+            .or_else(|| self.calendar.as_ref().filter(|c| c.ready))
     }
 
     fn rows<'a>(&'a self, ui: &'a TxUi) -> &'a [Row] {
@@ -79,24 +84,24 @@ impl Timeline {
             .map_or(ui.rows.as_slice(), |c| c.previews.as_slice())
     }
 
-    fn target(&mut self, slot: Slot, wallet: String, pos: usize, gaps: bool) {
+    fn target(&mut self, slot: Slot, wallet: String, pos: usize, goal: Goal) {
         if wallet.is_empty() && self.remote().is_some() {
             self.jump(slot);
-            self.pending_jump = Some((slot, gaps));
+            self.pending_jump = Some((slot, goal));
         } else {
             self.select(slot, wallet, pos);
         }
     }
 
-    fn next_review(&self, index: &Index, gaps: bool) -> Option<(Slot, String, usize)> {
+    fn next_review(&self, index: &Index, goal: Goal) -> Option<(Slot, String, usize)> {
         if let Some(selection) = &self.selected
             && let Some(next) = self
                 .remote()
-                .and_then(|c| c.next_event(selection, self.event_pos, gaps))
+                .and_then(|c| c.next_event(selection, self.event_pos, goal))
         {
             return Some((selection.0, selection.1.clone(), next));
         }
-        index.next_review(self.selected.as_ref(), self.event_pos, gaps)
+        index.next_review(self.selected.as_ref(), self.event_pos, goal)
     }
 
     pub fn invalidate(&mut self) {
@@ -153,6 +158,17 @@ impl Timeline {
         self.event_pos = pos;
     }
 
+    fn rescale(&mut self, scale: Scale, start: Option<Slot>, zoom: f32) {
+        *self = Timeline {
+            open: true,
+            scale,
+            zoom,
+            paths: self.paths.take(),
+            start: start.map(|s| s.at_scale(scale)),
+            ..Default::default()
+        };
+    }
+
     fn set_zoom(&mut self, zoom: f32, first: Option<usize>) {
         self.fold.clear();
         self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
@@ -195,6 +211,7 @@ pub(super) fn toggle(app: &App, tk: &Tk) -> El {
         ui.timeline.open = !ui.timeline.open;
         if !ui.timeline.open {
             ui.timeline.calendar = None;
+            ui.timeline.retained = None;
             ui.timeline.invalidate();
         }
         ui.popup = None;
@@ -232,19 +249,8 @@ fn scales(tk: &Tk, selected: Scale) -> El {
         ui::chip(tk, key, &label, scale == selected).on_press(move |a: &mut App| {
             let h = &mut a.txs.timeline;
             if h.scale != scale {
-                *h = Timeline {
-                    open: true,
-                    scale,
-                    zoom: h.zoom,
-                    paths: h.paths.take(),
-                    start: h
-                        .selected
-                        .as_ref()
-                        .map(|(slot, _)| *slot)
-                        .or(h.start)
-                        .map(|s| s.at_scale(scale)),
-                    ..Default::default()
-                };
+                let start = h.selected.as_ref().map(|(slot, _)| *slot).or(h.start);
+                h.rescale(scale, start, h.zoom);
             }
         })
     });
@@ -301,7 +307,9 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let width = ui::table::viewport_w(GRID).unwrap_or(tk.r(60.));
     let total = h.remote().map_or(ui.filtered.len(), |c| c.total);
-    let ready = !ui.refreshing && ui.list == ListState::Ready && total > 0;
+    // A re-read of the same query keeps its rows on screen until they are replaced.
+    let refreshing = ui.refreshing && ui.shown_key != ui.list_key;
+    let ready = !refreshing && ui.list == ListState::Ready && total > 0;
     let time = row()
         .key("history-time")
         .center_y()
@@ -325,7 +333,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if !hide && let Some(chips) = table::chips(app, tk) {
         card = card.child(chips.w_full());
     }
-    if matches!(ui.list, ListState::Failed(_)) && !ui.refreshing {
+    if matches!(ui.list, ListState::Failed(_)) && !refreshing {
         return card.child(
             controls(tk)
                 .child(caption(tk, t("transactions:route.unavailable.title")).role("alert"))
@@ -343,7 +351,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
-    if ui.refreshing || ui.list != ListState::Ready {
+    if refreshing || ui.list != ListState::Ready {
         return card.child(caption(tk, t("transactions:table.virtual.refreshing")));
     }
     if h.calendar.as_ref().is_some_and(|c| c.failed) {
@@ -367,7 +375,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
-    if h.calendar.as_ref().is_some_and(|c| !c.ready && !c.fallback) {
+    if h.remote().is_none() && h.calendar.as_ref().is_some_and(|c| !c.ready && !c.fallback) {
         return card.child(caption(tk, t("transactions:table.virtual.refreshing")).role("status"));
     }
     let count = if h.remote().is_some() {
@@ -430,8 +438,10 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    let strip = (index.columns.len() > visible)
-        .then(|| overview::strip(tk, h, index, visible, width, hide));
+    // A zoomed board keeps the navigator that can zoom it back.
+    let count = index.columns.len();
+    let strip = (count > visible || count > 1 && (h.zoom != 0. || h.brush.active()))
+        .then(|| overview::strip(tk, h, index, visible, width, label_w, hide));
     if lanes.is_empty() {
         return card
             .child(
@@ -488,6 +498,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     board.offset = position.fract() * board.cell_w;
     board.width = board.width.max(label_w + board.cell_w * visible as f32);
     let (graph, details, vertical) = board.render();
+    answer::card(app, tk, &board, layer);
     card = card
         .child(
             col()
@@ -667,6 +678,7 @@ fn selected_row(ui: &TxUi, pos: usize) -> Option<&Row> {
         if let Some(row) = c.event(h.selected.as_ref()?, pos) {
             return Some(row);
         }
+        // The representative the calendar picks for a period.
         if pos == activity.first_gap.unwrap_or(0) {
             return c.previews.get(*activity.rows.first()?);
         }
@@ -749,7 +761,32 @@ fn event_row(ui: &TxUi, tk: &Tk, pos: usize, hide: bool) -> El {
             super::open_detail(a, &id, "classify");
         }
     });
-    let mut actions = row().gap(tk.r(0.25)).child(reveal);
+    let mut actions = row().gap(tk.r(0.25));
+    if !hide && r.question && !ui.answers.showing() {
+        let id = r.id.clone();
+        let name = t("transactions:timeline.answer.action");
+        actions = actions.child(
+            button(
+                tk,
+                format!("history-answer-{pos}"),
+                Variant::Outline,
+                Size::Xs,
+                Some(&I::CIRCLE_HELP),
+                &name,
+                true,
+            )
+            .label(format!("{name} · {} · {label}", pos + 1))
+            .on_press(move |a: &mut App| {
+                if valid(a)
+                    && selected_row(&a.txs, pos).is_some_and(|r| r.id == id)
+                    && let Some((slot, wallet)) = a.txs.timeline.selected.clone()
+                {
+                    answer::open(a, slot, &wallet, pos);
+                }
+            }),
+        );
+    }
+    actions = actions.child(reveal);
     if !hide {
         actions = actions.child(classify);
     }

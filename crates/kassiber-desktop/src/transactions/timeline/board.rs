@@ -11,8 +11,8 @@ use super::super::{
     model::{Flow, Row},
     style,
 };
-use super::index::{Activity, Column, Index};
-use super::{Timeline, caption, events};
+use super::index::{Activity, Column, Goal, Index};
+use super::{Timeline, answer, caption, events};
 use crate::{
     app::App,
     i18n::{t, tc, tr},
@@ -31,7 +31,7 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
         .center_y()
         .gap(tk.r(0.375))
         .flex_wrap();
-    if !hide && let Some((date, name, pos)) = h.next_review(index, true) {
+    if !hide && let Some((date, name, pos)) = h.next_review(index, Goal::Gap) {
         let label = tc("transactions:timeline.gaps", index.gaps, &[]);
         let next = t("transactions:timeline.nextGap");
         group = group.child(
@@ -56,16 +56,32 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
                 .on_press(move |a: &mut App| {
                     if !a.prefs.hide_sensitive() {
                         let h = &mut a.txs.timeline;
-                        h.target(date, name.clone(), pos, true);
+                        h.target(date, name.clone(), pos, Goal::Gap);
                     }
                 }),
+        );
+    }
+    if !hide && index.questions > 0 {
+        let label = tc("transactions:timeline.answer.open", index.questions, &[]);
+        group = group.child(
+            button(
+                tk,
+                "history-question-next",
+                Variant::Outline,
+                Size::Sm,
+                Some(&I::CIRCLE_HELP),
+                &label,
+                true,
+            )
+            .help(t("transactions:timeline.answer.next"))
+            .on_press(answer::next),
         );
     }
     // Gap targets are a subset of review targets. Only offer a second jump
     // when it can reach something the gap button cannot.
     let showing_gaps = !hide && index.gaps > 0;
     if (!showing_gaps || index.has_other_reviews())
-        && let Some((date, name, pos)) = h.next_review(index, false)
+        && let Some((date, name, pos)) = h.next_review(index, Goal::Review)
     {
         let label = t("transactions:timeline.nextReview");
         let review = if showing_gaps {
@@ -83,7 +99,7 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
         };
         group = group.child(review.on_press(move |a: &mut App| {
             let h = &mut a.txs.timeline;
-            h.target(date, name.clone(), pos, false);
+            h.target(date, name.clone(), pos, Goal::Review);
         }));
     }
     group
@@ -348,11 +364,11 @@ impl Board<'_> {
                         tc("transactions:workbench.meta.txCount", activity.total, &[])
                     } else {
                         amount(
-                            &self.ui.timeline.rows(self.ui)[self.preview(activity)],
+                            self.preview(column, lane, activity),
                             Some(&self.index.wallets[lane]),
                         )
                     };
-                    let icon = if summary && activity.review {
+                    let icon = if summary && self.flag(activity).is_some() {
                         self.tk.r(1.)
                     } else {
                         0.
@@ -369,12 +385,38 @@ impl Board<'_> {
 
     // Surface missing history even if a routine payment came first. Every
     // arrow, caption and local jump must refer to the same displayed event.
-    fn preview(&self, activity: &Activity) -> usize {
-        activity.rows[if self.hide || activity.rows.len() == 1 {
+    // While a question is open, its own payment stands for the period.
+    fn preview(&self, column: &Column, lane: usize, activity: &Activity) -> &Row {
+        if !self.hide
+            && let Some(row) = self
+                .ui
+                .answers
+                .asking(column.slot, &self.index.wallets[lane])
+        {
+            return row;
+        }
+        let at = if self.hide || activity.rows.len() == 1 {
             0
         } else {
             activity.first_gap.unwrap_or(0)
-        }]
+        };
+        &self.ui.timeline.rows(self.ui)[activity.rows[at]]
+    }
+
+    fn shown(&self, cell: Cell) -> &Row {
+        let column = &self.columns[cell.col];
+        self.preview(column, cell.lane, &column.lanes[&cell.lane])
+    }
+
+    // What still needs attention in a period, the most pressing first.
+    fn flag(&self, activity: &Activity) -> Option<&'static rune::Icon> {
+        if !self.hide && activity.first_gap.is_some() {
+            Some(&I::LINK_2_OFF)
+        } else if activity.review {
+            Some(&I::TRIANGLE_ALERT)
+        } else {
+            (!self.hide && activity.first_question.is_some()).then_some(&I::CIRCLE_HELP)
+        }
     }
 
     fn wallet(&self, lane: usize) -> String {
@@ -476,7 +518,7 @@ impl Board<'_> {
     ) -> El {
         let tk = self.tk;
         let Cell { lane, col } = cell;
-        let r = &self.ui.timeline.rows(self.ui)[self.preview(activity)];
+        let r = self.shown(cell);
         let gap = !self.hide && activity.first_gap.is_some();
         let pos = if gap {
             activity.first_gap.unwrap_or(0)
@@ -523,6 +565,9 @@ impl Board<'_> {
         if activity.review {
             parts.push(t("transactions:status.review"))
         }
+        if !self.hide && activity.first_question.is_some() {
+            parts.push(t("transactions:timeline.answer.unexplained"));
+        }
         let more = activity.total - 1;
         let full = self.detailed();
         let summary = self.summary();
@@ -549,16 +594,12 @@ impl Board<'_> {
                         .color(tk.fg),
                 );
             }
-            if activity.review {
-                footer = footer.child(ui::ic(
-                    if gap {
-                        &I::LINK_2_OFF
-                    } else {
-                        &I::TRIANGLE_ALERT
-                    },
-                    tk.r(0.875),
-                    tk.warn.text,
-                ));
+            // The displayed payment already asks beside its arrow.
+            if let Some(icon) = self
+                .flag(activity)
+                .filter(|_| activity.review || !r.question)
+            {
+                footer = footer.child(ui::ic(icon, tk.r(0.875), tk.warn.text));
             }
             footer
         });
@@ -575,11 +616,8 @@ impl Board<'_> {
         } else {
             top
         };
-        let icon = if summary && activity.review {
-            tk.r(1.)
-        } else {
-            0.
-        };
+        let flag = self.flag(activity).filter(|_| summary);
+        let icon = if flag.is_some() { tk.r(1.) } else { 0. };
         let font = self.amount_font(&top, width - icon);
         let icon_fits =
             ui::table::text_width(&top, font) + 2. * self.padding() + tk.r(1.125) <= width;
@@ -622,16 +660,8 @@ impl Board<'_> {
                     .w_full()
                     .gap(tk.r(0.25))
                     .center_y()
-                    .children(if summary && activity.review {
-                        Some(ui::ic(
-                            if gap {
-                                &I::LINK_2_OFF
-                            } else {
-                                &I::TRIANGLE_ALERT
-                            },
-                            tk.r(0.75),
-                            tk.warn.text,
-                        ))
+                    .children(if let Some(flag) = flag {
+                        Some(ui::ic(flag, tk.r(0.75), tk.warn.text))
                     } else if link.is_some() && r.pair.is_some() {
                         // The connector already gives the direction. A second
                         // right arrow inside either amount can contradict it.
@@ -922,9 +952,8 @@ impl Board<'_> {
                 if alpha == 0. {
                     continue;
                 }
-                let id = self.preview(activity);
-                let r = &self.ui.timeline.rows(self.ui)[id];
                 let here = Cell { col: c, lane };
+                let r = self.shown(here);
                 let link = links.get(&here).copied();
                 let emphasis = if link == fold.link { 1. } else { context };
                 let pinned = self.selected(column, lane)
@@ -1089,13 +1118,25 @@ impl Board<'_> {
                     },
                 );
                 let r = list[0].1;
-                let unknown = !self.hide && list.len() == 1 && r.counterparty.trim().is_empty();
+                let question = list.iter().find(|(_, r)| !self.hide && r.question);
+                // An answered payment without a name still says what it was.
+                let named = if r.counterparty.trim().is_empty() {
+                    answer::recorded(r)
+                } else {
+                    Some(r.counterparty.clone())
+                };
+                let unknown =
+                    question.is_some() || !self.hide && list.len() == 1 && named.is_none();
                 let title = if self.hide || list.len() > 1 {
                     tc("transactions:workbench.meta.txCount", list.len(), &[])
-                } else if unknown {
-                    t("transactions:timeline.unlabelled")
+                } else if question.is_some() {
+                    t(if incoming {
+                        "transactions:timeline.answer.from"
+                    } else {
+                        "transactions:timeline.answer.to"
+                    })
                 } else {
-                    r.counterparty.clone()
+                    named.unwrap_or_else(|| t("transactions:timeline.unlabelled"))
                 };
                 let color = if unknown { tk.warn.text } else { tone.fg };
                 let chip_h = if full { tk.r(1.75) } else { tk.r(1.375) };
@@ -1130,8 +1171,8 @@ impl Board<'_> {
                     }));
                 // Keep selecting a source local. Opening the existing editor
                 // is a separate, explicit action on the chosen transaction.
-                let chip = if list.len() == 1 {
-                    let lane = self.lanes[list[0].0];
+                let chip = if list.len() == 1 || question.is_some() {
+                    let lane = self.lanes[question.unwrap_or(&list[0]).0];
                     let direction = t(if incoming {
                         "transactions:timeline.sources"
                     } else {
@@ -1140,10 +1181,15 @@ impl Board<'_> {
                     let name = self.index.wallets[lane].clone();
                     let slot = column.slot;
                     let selected = self.selected(column, lane);
+                    let activity = &column.lanes[&lane];
+                    let asks = question.is_some();
                     let pos = if self.hide {
                         0
                     } else {
-                        column.lanes[&lane].first_gap.unwrap_or(0)
+                        activity
+                            .first_gap
+                            .or(activity.first_question.filter(|_| asks))
+                            .unwrap_or(0)
                     };
                     let label = format!("{direction} · {title} · {} · {date}", self.wallet(lane));
                     chip.key(format!("history-end-{}-{lane}", self.first + c))
@@ -1162,7 +1208,11 @@ impl Board<'_> {
                         }))
                         .hover_fill(color.alpha(0.18))
                         .on_press(move |a: &mut App| {
-                            a.txs.timeline.toggle_cell(slot, &name, pos);
+                            if asks {
+                                answer::open(a, slot, &name, pos);
+                            } else {
+                                a.txs.timeline.toggle_cell(slot, &name, pos);
+                            }
                         })
                 } else {
                     chip.key(format!("history-ends-{}-{incoming}", self.first + c))

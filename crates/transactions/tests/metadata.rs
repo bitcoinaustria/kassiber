@@ -1640,3 +1640,62 @@ fn price_reverts_bound_restored_values_and_implied_valuations() {
     }
     assert_eq!(count(&book, "transaction_edit_events"), 2);
 }
+
+#[test]
+fn guarded_undo_restores_a_whole_answer_until_one_of_its_fields_changes() {
+    let (tmp, book) = book();
+    let other = Book::open(tmp.path(), Default::default()).unwrap();
+    let answer = |name: &str| {
+        let result = run(
+            &book,
+            Command::Update(Box::new(kassiber_transactions::metadata::GroupedUpdate {
+                kind: Some(s("buy")),
+                note: Some(s(name)),
+                ..grouped()
+            })),
+        );
+        kassiber_envelope::py_str(get(&result, "history_event_id").unwrap())
+    };
+    let undo = |event: &str| Command::UndoEdit {
+        transaction: "tx".into(),
+        event: event.into(),
+        source: "gui".into(),
+        reason: None,
+    };
+    let event = answer("Kraken");
+    // Another field on the same transaction does not block it.
+    run(
+        &other,
+        Command::Update(Box::new(kassiber_transactions::metadata::GroupedUpdate {
+            tags: Some(Value::List(vec![s("travel")])),
+            ..grouped()
+        })),
+    );
+    let result = run(&book, undo(&event));
+    let tx = get(&result, "transaction").unwrap();
+    assert_eq!(get(tx, "note"), Some(&s("")));
+    assert_eq!(
+        get(&result, "reverted_fields"),
+        Some(&Value::List(vec![s("kind"), s("note")]))
+    );
+    let kind = || -> Option<String> {
+        book.connection()
+            .query_row(
+                "SELECT kind_override FROM transactions WHERE id='tx'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(kind(), None);
+
+    let event = answer("Bisq");
+    note(&other, Some("Corrected elsewhere"));
+    let before = count(&book, "transaction_edit_events");
+    let error = execute(book.connection(), &scope(), &undo(&event)).unwrap_err();
+    assert_eq!(error.code, "conflict");
+    let error = execute(book.connection(), &scope(), &undo("missing")).unwrap_err();
+    assert_eq!(error.code, "conflict");
+    assert_eq!(kind().as_deref(), Some("buy"));
+    assert_eq!(count(&book, "transaction_edit_events"), before);
+}

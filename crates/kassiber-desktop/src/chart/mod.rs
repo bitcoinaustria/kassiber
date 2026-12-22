@@ -15,6 +15,7 @@ mod expanded;
 mod interact;
 mod metrics;
 mod plot;
+pub(crate) use plot::over_card;
 mod strings;
 mod tip_place;
 mod toolbar;
@@ -92,14 +93,7 @@ pub struct BrushDrag {
     pub at_press: Win,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BrushPart {
-    Start,
-    End,
-    Window,
-    /// A press on the history outside the window, which brings the window there.
-    Track,
-}
+pub use crate::ui::navigator::Part as BrushPart;
 
 /// Which popover/menu of the chart is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -352,6 +352,15 @@ List and timeline rows keep the original `occurredAt`. When present,
   jump directly. `nextGap` and `nextReview` locate subsequent affected
   events in that lane and period.
 
+Pass the top-level `questions: true` on a list or timeline request to have the
+core mark unexplained payments: an included, unquarantined deposit or
+withdrawal with no name, note, tag, tax or kind classification, loan mark,
+commercial link or reviewed movement. Rows then carry `question: true`,
+buckets a `questions` count, cells a `firstQuestion` position and events a
+`nextQuestion`. With this flag, links from the last journal run stay visible
+while only transaction edits wait for the next run. After an import, link
+change or upgrade the response behaves as without them and marks no questions.
+
 All modes honor the top-level `limit` (maximum 500). For further records
 pass `nextCursor` as `cursor` on the same request, omitting `timeline.offset`.
 Restart from the overview on `stale_timeline` after a change of journal
@@ -739,6 +748,9 @@ order. A superseded exclusion returns `conflict` without a write. Edits to
 other fields do not invalidate the action. Older daemons reject the extra
 argument. Never retry a failed notification action as an unguarded revert.
 Explicit history restores, including CLI and assistant restores, omit this flag.
+To undo any other announced edit as a whole, pass `require_current=true`
+without `field`, again with `expected_scope`. It returns `conflict` once any
+field of that edit has been written again. The assistant cannot send it.
 
 `ai.providers.set_api_key` accepts
 `{"name":"provider","api_key":"..."}` or `{"name":"provider","api_key":null}`.

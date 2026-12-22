@@ -184,3 +184,23 @@ pub(super) const FIAT_VALUE: &str = r#"(CASE
     ))"#;
 
 pub(super) const FEE: &str = r#"COALESCE(t.fee, 0)"#;
+
+/// A payment nobody has explained yet. The desktop asks about exactly these.
+/// Any name, note, tag, classification, loan mark or commercial link counts
+/// as an explanation. A quarantined row already has its own review question.
+pub(super) const QUESTION: &str = r#"(CASE
+          WHEN t.excluded=0 AND jq.reason IS NULL AND COALESCE(t.amount,0)>0
+            AND trim(COALESCE(t.kind_override,''))=''
+            AND lower(trim(COALESCE(t.kind,''))) IN
+                ('','deposit','withdrawal','receive','received','send','sent')
+            AND t.taxability_override IS NULL
+            AND trim(COALESCE(t.at_category_override,''))=''
+            AND trim(COALESCE(t.counterparty,''))='' AND trim(COALESCE(t.note,''))=''
+            AND (trim(COALESCE(t.description,''))=''
+              OR t.description GLOB 'Synced from *'
+              OR t.description GLOB 'Silent Payment sync from *')
+            AND NOT EXISTS(SELECT 1 FROM transaction_tags x WHERE x.transaction_id=t.id)
+            AND NOT EXISTS(SELECT 1 FROM loan_legs x WHERE x.transaction_id=t.id AND x.deleted_at IS NULL)
+            AND NOT EXISTS(SELECT 1 FROM commercial_links x WHERE x.transaction_id=t.id AND x.state!='rejected')
+            THEN 1 ELSE 0
+        END)"#;

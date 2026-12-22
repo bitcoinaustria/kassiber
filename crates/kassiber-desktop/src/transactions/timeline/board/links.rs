@@ -39,8 +39,7 @@ impl Board<'_> {
         if link.hint.is_some() {
             return link.label();
         }
-        let id = self.preview(&self.columns[link.from.col].lanes[&link.from.lane]);
-        let pair = self.ui.timeline.rows(self.ui)[id].pair.as_ref()?;
+        let pair = self.shown(link.from).pair.as_ref()?;
         if pair["type"] != "transfer" || pair["outAsset"] != "BTC" || pair["inAsset"] != "BTC" {
             return None;
         }
@@ -56,14 +55,12 @@ impl Board<'_> {
     }
 
     pub(super) fn links(&self) -> BTreeMap<Cell, Link> {
-        let rows = self.ui.timeline.rows(self.ui);
         let mut singles = BTreeMap::new();
         let mut links = BTreeMap::new();
         for (col, column) in self.columns.iter().enumerate() {
-            for (&lane, activity) in &column.lanes {
-                let id = self.preview(activity);
-                let r = &rows[id];
+            for &lane in column.lanes.keys() {
                 let here = Cell { col, lane };
+                let r = self.shown(here);
                 if r.excluded {
                     continue;
                 }
@@ -81,12 +78,8 @@ impl Board<'_> {
                     else {
                         continue;
                     };
-                    if column
-                        .lanes
-                        .get(&other)
-                        .is_some_and(|cell| self.preview(cell) == id)
-                    {
-                        let to = Cell { col, lane: other };
+                    let to = Cell { col, lane: other };
+                    if column.lanes.contains_key(&other) && self.shown(to).id == r.id {
                         let link = Link {
                             from: here,
                             to,
@@ -125,8 +118,7 @@ impl Board<'_> {
     }
 
     pub(super) fn leg(&self, cell: Cell) -> (String, String) {
-        let id = self.preview(&self.columns[cell.col].lanes[&cell.lane]);
-        let r = &self.ui.timeline.rows(self.ui)[id];
+        let r = self.shown(cell);
         (
             self.wallet(cell.lane),
             amount(r, Some(&self.index.wallets[cell.lane])),

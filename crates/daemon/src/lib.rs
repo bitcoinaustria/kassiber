@@ -1039,12 +1039,11 @@ impl Daemon {
         }
         let mut args = get(request, "args").cloned();
         let mut checked_scope = None;
-        let exclusion_undo = kind_text == "ui.transactions.history.revert"
-            && args
-                .as_ref()
-                .and_then(|a| get(a, "require_current_exclusion"))
-                .is_some();
-        if (exclusion_undo
+        let guarded_undo = kind_text == "ui.transactions.history.revert"
+            && args.as_ref().is_some_and(|a| {
+                get(a, "require_current").is_some() || get(a, "require_current_exclusion").is_some()
+            });
+        if (guarded_undo
             || matches!(
                 kind_text.as_str(),
                 "ui.wallets.read_public_export"

@@ -626,6 +626,9 @@ pub const SCENES: &[crate::app::Scene] = &[
         super::timeline::scene(a, false)
     }),
     ("transactions-timeline-links", super::timeline::paths::scene),
+    ("transactions-timeline-answer", |a| {
+        super::timeline::answer::scene(a)
+    }),
     ("transactions-timeline-gap", |a| {
         super::timeline::scene(a, true)
     }),

@@ -696,13 +696,18 @@ An ellipsis skips periods without matching transactions. Undated rows,
 including placeholder timestamps, have a separate column. Neither an
 empty interval nor the end of the list establishes wallet coverage.
 
-When dates extend beyond the window, drag the highlighted range in the
-navigator below the wallet lanes. Select a year to jump to it. A dot marks
-a group with a history gap. Selecting it opens the first affected transaction.
-For a single year or when year labels would not fit, the navigator groups
-active periods into smaller intervals. Undated rows keep their own target.
-The bars show transaction counts on a square-root scale. Hover or focus a
-group for its exact count across all filtered wallets.
+A navigator below the wallet lanes shows the whole filtered history. It has
+the look and controls of the one under the Overview chart. Its bars count
+transactions on a square-root scale. Drag the window to move through time and
+the handles at its edges to choose how much the diagram shows. Press anywhere
+else to bring the window there, and double-click to return to the default
+zoom at the latest dates. If you pull a handle past what fits, days become
+months and months become years. A very short window changes to shorter
+periods. With a handle or the window focused, use the arrow keys, Shift with
+an arrow, Home and End. Hover over the navigator to read the dates of the
+window. A dot marks a stretch with a history gap. For a single year or when
+year labels would not fit, the bars group active periods into smaller
+intervals.
 
 The **history gaps** count covers matching transactions with a journal
 reason for missing wallet or acquisition history. It skips excluded rows
@@ -711,6 +716,26 @@ through affected transactions. The explanation offers **Import history** or
 **Connect wallet**. Choose the source and target in setup. Closing setup
 keeps your place. **Next review** appears when it reaches additional
 transactions to review or when gap details are hidden.
+
+**Open questions** counts payments without any explanation: no name, note,
+tag, classification, commercial match or link to another own wallet. The
+label beside such a payment asks **From?** or **To?**. Select it, or use the
+count to go from one question to the next, and answer on the card that opens
+at the payment. An optional name is saved as the transaction's note.
+
+| Answer | What happens |
+| --- | --- |
+| **Bought**, **Paid**, **Sold** | Saved at once as the recorded kind |
+| **Income** | The core previews it first. Changed yearly figures are shown for confirmation. Without a change it applies directly |
+| **My own wallet** | Opens **Link manually** for this payment, or adds the missing wallet |
+| **More** | Opens the full classification |
+
+After an answer the card moves to the next question. The notification offers
+**Undo** as long as nobody has changed the same fields again. Until the
+journals have been recalculated, the timeline keeps the links of the last
+run. A quarantined payment is not a question because Review already explains
+it. The timeline asks nothing before the first journal run, and nothing in
+either privacy mode.
 
 Select a card or an individual incoming or outgoing label to inspect
 events in chronological order. A card previews the first gap if present,

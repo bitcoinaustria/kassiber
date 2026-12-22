@@ -745,3 +745,116 @@ fn timeline_validates_window_bounds_even_inside_a_callers_read_transaction() {
     }
     tx.rollback().unwrap();
 }
+
+#[test]
+fn questions_are_unexplained_payments_and_an_answer_keeps_the_last_links() {
+    use kassiber_envelope::{dict, set};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    reviewed_move(conn);
+    conn.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,kind) VALUES
+        ('open-in','w','p','cold','q1','BTC','inbound',5000,0,'2026-05-01T10:00:00Z','2026','deposit'),
+        ('open-out','w','p','cold','q2','BTC','outbound',4000,1,'2026-05-02T10:00:00Z','2026','withdrawal'),
+        ('fee','w','p','cold','q3','BTC','outbound',0,9,'2026-05-03T10:00:00Z','2026','withdrawal'),
+        ('invoice','w','p','cold','q4','BTC','inbound',5000,0,'2026-05-04T10:00:00Z','2026','lnd_invoice'),
+        ('noted','w','p','cold','q5','BTC','inbound',5000,0,'2026-05-05T10:00:00Z','2026','deposit'),
+        ('named','w','p','cold','q6','BTC','inbound',5000,0,'2026-05-06T10:00:00Z','2026','deposit'),
+        ('tagged','w','p','cold','q7','BTC','inbound',5000,0,'2026-05-07T10:00:00Z','2026','deposit'),
+        ('booked','w','p','cold','q8','BTC','inbound',5000,0,'2026-05-08T10:00:00Z','2026','deposit'),
+        ('dropped','w','p','cold','q9','BTC','inbound',5000,0,'2026-05-09T10:00:00Z','2026','deposit'),
+        ('held','w','p','cold','q10','BTC','inbound',5000,0,'2026-05-10T10:00:00Z','2026','deposit'),
+        ('synced','w','p','cold','q11','BTC','inbound',5000,0,'2026-05-11T10:00:00Z','2026','deposit');
+      UPDATE transactions SET note='rent' WHERE id='noted';
+      UPDATE transactions SET counterparty='Shop' WHERE id='named';
+      UPDATE transactions SET kind_override='income' WHERE id='booked';
+      UPDATE transactions SET excluded=1 WHERE id='dropped';
+      UPDATE transactions SET description='Synced from electrum' WHERE id='synced';
+      INSERT INTO tags(id,workspace_id,profile_id,code,label,created_at) VALUES('q-tag','w','p','qt','Trip','2026');
+      INSERT INTO transaction_tags(transaction_id,tag_id) VALUES('tagged','q-tag');
+      INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,created_at) VALUES('held','w','p','missing_price','2026');
+      UPDATE profiles SET last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id='p' AND excluded=0) WHERE id='p';").unwrap();
+    let base = dict([("since", s("2026-01-01")), ("questions", Value::Bool(true))]);
+    let asked = |list: &Value| {
+        let mut ids = records(list, "txs")
+            .iter()
+            .filter(|row| get(row, "question") == Some(&Value::Bool(true)))
+            .map(py_id)
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids
+    };
+    let pairs = |list: &Value| {
+        records(list, "txs")
+            .iter()
+            .filter(|row| get(row, "pair").is_some())
+            .count()
+    };
+    let list = timeline_read(conn, &base).unwrap();
+    assert_eq!(asked(&list), ["open-in", "open-out", "synced"]);
+    // The ordinary list keeps its recorded shape.
+    let plain = timeline_read(conn, &dict([("since", s("2026-01-01"))])).unwrap();
+    assert!(asked(&plain).is_empty());
+
+    let everything = dict([("questions", Value::Bool(true))]);
+    let linked = pairs(&timeline_read(conn, &everything).unwrap());
+    assert!(linked > 0);
+    // A real run stamps its entries; a real answer clears the run's own marks.
+    conn.execute_batch("INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,occurred_at,entry_type,asset,quantity,created_at) VALUES('je','w','p','b','ln','2025-02-01','acquisition','BTC',1,'2026-06-01')").unwrap();
+    kassiber_transactions::metadata::execute(
+        conn,
+        &Scope {
+            workspace_id: "w",
+            profile_id: "p",
+        },
+        &kassiber_transactions::metadata::Command::Update(Box::new(
+            kassiber_transactions::metadata::GroupedUpdate {
+                transaction: "open-in".into(),
+                source: "gui".into(),
+                kind: Some(s("buy")),
+                ..Default::default()
+            },
+        )),
+    )
+    .unwrap();
+    // A reviewed answer stamps its own edit in the second of the run.
+    conn.execute_batch("INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,source,changed_at) VALUES('same','w','p','booked','gui','2026-06-01')").unwrap();
+    let edited = timeline_read(conn, &everything).unwrap();
+    assert_eq!(asked(&edited), ["open-out", "synced"]);
+    assert_eq!(pairs(&edited), linked);
+    assert_eq!(
+        pairs(&timeline_read(conn, &dict([("limit", Value::Int(100.into()))])).unwrap()),
+        0
+    );
+
+    let mut args = base.clone();
+    set(&mut args, "timeline", dict([("scale", s("year"))]));
+    let summary = timeline_read(conn, &args).unwrap();
+    let bucket = &records(&summary, "buckets")[0];
+    assert_eq!(get(bucket, "questions"), Some(&Value::Int(2.into())));
+    let opts = dict([
+        ("scale", s("year")),
+        ("slots", Value::List(vec![s("2026")])),
+        ("snapshot", get(&summary, "snapshot").unwrap().clone()),
+        ("wallet", s("Cold")),
+    ]);
+    set(&mut args, "timeline", opts);
+    let slice = timeline_read(conn, &args).unwrap();
+    assert_eq!(asked(&slice), ["open-out", "synced"]);
+    let events = records(&slice, "events");
+    let at = |id: &str| events.iter().position(|e| py_id(e) == id).unwrap();
+    assert_eq!(
+        get(&events[at("open-out")], "nextQuestion"),
+        Some(&Value::Int((at("synced") as i64).into()))
+    );
+
+    // New observations make the stored links incomplete: ask nothing.
+    conn.execute_batch("UPDATE profiles SET journal_input_version=journal_input_version+1 WHERE id='p';
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,occurred_at,created_at,kind)
+        VALUES('new','w','p','cold','q12','BTC','inbound',5000,'2026-06-02','2026-06-02','deposit')").unwrap();
+    assert!(asked(&timeline_read(conn, &base).unwrap()).is_empty());
+}
+
+fn py_id(row: &Value) -> String {
+    kassiber_envelope::py_str(get(row, "id").unwrap())
+}
