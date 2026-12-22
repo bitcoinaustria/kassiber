@@ -45,7 +45,8 @@ impl Board<'_> {
         if link.hint.is_some() {
             return link.label();
         }
-        let pair = self.shown(link.from).pair.as_ref()?;
+        // Where it left, the cell can show another move of the same period.
+        let pair = self.shown(link.to).pair.as_ref()?;
         if pair["type"] != "transfer" || pair["outAsset"] != "BTC" || pair["inAsset"] != "BTC" {
             return None;
         }
@@ -60,10 +61,14 @@ impl Board<'_> {
         })
     }
 
-    pub(super) fn links(&self) -> BTreeMap<Cell, Link> {
+    /// The arrow of each cell, and the further arrows that leave a cell: to the
+    /// other parts of a match, or for more moves out of one wallet and period.
+    pub(super) fn links(&self) -> (BTreeMap<Cell, Link>, Vec<Link>) {
         let mut singles = BTreeMap::new();
         let mut links = BTreeMap::new();
         let mut matches = vec![];
+        let mut more = vec![];
+        let mut arrivals = vec![];
         for (col, column) in self.columns.iter().enumerate() {
             for &lane in column.lanes.keys() {
                 let here = Cell { col, lane };
@@ -78,7 +83,19 @@ impl Board<'_> {
                     let [Some(a), Some(b)] = r.wallet_legs() else {
                         continue;
                     };
-                    if a == b || a != self.index.wallets[lane] {
+                    if a == b {
+                        continue;
+                    }
+                    if a != self.index.wallets[lane] {
+                        let source = self.index.wallets.binary_search_by(|s| s.as_str().cmp(a));
+                        if let Ok(lane) = source {
+                            let from = Cell { col, lane };
+                            arrivals.push(Link {
+                                from,
+                                to: here,
+                                hint: None,
+                            });
+                        }
                         continue;
                     }
                     let Ok(other) = self.index.wallets.binary_search_by(|s| s.as_str().cmp(b))
@@ -96,14 +113,22 @@ impl Board<'_> {
                         links.insert(to, link);
                     }
                 } else if !self.hide && r.tx_type != "Fee" && !r.wallet.trim().is_empty() {
-                    if let Some(other) = r.matched.as_ref().filter(|_| r.amount_sat < 0.) {
-                        matches.push((r.id.as_str(), other.id.as_str(), Hint::Match));
+                    if let Some(m) = r.matched.as_ref().filter(|m| m.sent.id == r.id) {
+                        let parts = m.received.iter();
+                        matches.extend(parts.map(|p| (r.id.as_str(), p.id.as_str(), Hint::Match)));
                     }
                     singles
                         .entry(r.id.as_str())
                         .and_modify(|v| *v = None)
                         .or_insert(Some((here, r.amount_sat)));
                 }
+            }
+        }
+        for link in arrivals {
+            let leaves = |l: &Link| l.from == link.from;
+            if !links.contains_key(&link.to) && links.get(&link.from).is_some_and(leaves) {
+                more.push(link);
+                links.insert(link.to, link);
             }
         }
         if !self.hide {
@@ -125,12 +150,19 @@ impl Board<'_> {
                         to,
                         hint: Some(hint),
                     };
-                    links.insert(from, link);
+                    let split = links
+                        .get(&from)
+                        .is_some_and(|l: &Link| l.from == from && l.hint == Some(Hint::Match));
+                    if split && hint == Hint::Match {
+                        more.push(link);
+                    } else {
+                        links.insert(from, link);
+                    }
                     links.insert(to, link);
                 }
             }
         }
-        links
+        (links, more)
     }
 
     /// Payments that left for a wallet the book does not seem to have.

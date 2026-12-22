@@ -5,14 +5,24 @@ use crate::app::tests::{answer, answer_error, drop_answers};
 use crate::i18n::Lang;
 use rune::{Key, KeyEvent, Runtime};
 
+/// The move of the payment `sent` with these arrivals.
+fn moved(late: bool, received: &[(&str, &str, &str, i64)]) -> Value {
+    let side = |(id, wallet, at, sats): (&str, &str, &str, i64)| json!({"id":id,"account":wallet,"occurredAt":at,"amountSat":sats,"feeSat":0});
+    json!({"sent":side(("sent", "Vault", "2024-09-12T16:45:00Z", -3400000)),
+        "received":received.iter().copied().map(side).collect::<Vec<_>>(), "late":late})
+}
+
 fn rows(changed: &[(&str, Value)]) -> Value {
-    let side = |id: &str, wallet: &str, at: &str| json!({"id":id,"account":wallet,"occurredAt":at,"amountSat":3400000,"feeSat":0});
+    let whole = moved(
+        false,
+        &[("got", "Sparrow", "2024-09-12T17:05:00Z", 3400000)],
+    );
     let mut rows = json!([
         {"id":"in","account":"Vault","amountSat":5100000,"asset":"BTC","type":"Deposit","date":"2023-04-20 14:20","eur":1310.0,"conf":1,"question":true},
         {"id":"sent","account":"Vault","amountSat":-3400000,"asset":"BTC","type":"Withdrawal","date":"2024-09-12 16:45","conf":1,"question":true,
-            "match":side("got","Sparrow","2024-09-12T17:05:00Z")},
+            "match":whole},
         {"id":"got","account":"Sparrow","amountSat":3400000,"asset":"BTC","type":"Deposit","date":"2024-09-12 17:05","conf":1,"question":true,
-            "match":side("sent","Vault","2024-09-12T16:45:00Z")},
+            "match":whole},
         {"id":"out","account":"Phoenix","amountSat":-240000,"asset":"BTC","type":"Withdrawal","date":"2024-11-22 18:05","conf":1,"question":true},
         {"id":"shop","account":"Phoenix","amountSat":-30000,"asset":"BTC","counter":"Café","type":"Spend","date":"2025-03-02 09:15","conf":1}
     ]);
@@ -150,7 +160,7 @@ fn a_match_shows_reasons_and_effect_and_is_linked_with_one_press() {
     };
     let (phrase, better) = effect(plan, plan.artifact.as_ref().unwrap()).unwrap();
     assert!(better && phrase.contains("247"), "{phrase}");
-    assert_eq!(reasons(q, q.row.matched.as_ref().unwrap()).len(), 3);
+    assert_eq!(reasons(q.row.matched.as_ref().unwrap()).len(), 3);
     press(&mut rt, "history-answer-yes-sent");
     let done = json!({"operations":[{"result":{"pair_id":"pair-1"}}]});
     respond(&mut rt, "ui.review.apply", Ok(done));
@@ -166,7 +176,6 @@ fn a_match_shows_reasons_and_effect_and_is_linked_with_one_press() {
 #[test]
 fn a_late_match_asks_carefully_and_says_how_much_later() {
     let mut rt = asking();
-    let side = |id: &str, wallet: &str, at: &str, late: bool| json!({"match":{"id":id,"account":wallet,"occurredAt":at,"amountSat":3400000,"feeSat":0,"late":late}});
     for (arrived, late, title, apart) in [
         (
             "2024-09-17T17:05:00Z",
@@ -189,14 +198,12 @@ fn a_late_match_asks_carefully_and_says_how_much_later() {
     ] {
         rt.update(|a, _| {
             a.txs.answers.close();
-            let mut got = side("sent", "Vault", "2024-09-12T16:45:00Z", late);
-            got["date"] = json!(arrived.replace('T', " ").trim_end_matches(":00Z"));
+            let whole = moved(late, &[("got", "Sparrow", arrived, 3400000)]);
+            let date = arrived.replace('T', " ");
+            let got = json!({"match":whole, "date":date.trim_end_matches(":00Z")});
             page(
                 a,
-                rows(&[
-                    ("sent", side("got", "Sparrow", arrived, late)),
-                    ("got", got),
-                ]),
+                rows(&[("sent", json!({"match":whole})), ("got", got)]),
                 false,
             );
         });
@@ -205,7 +212,108 @@ fn a_late_match_asks_carefully_and_says_how_much_later() {
         assert_eq!(current(&rt), "sent");
         let q = rt.state.txs.answers.open.as_ref().unwrap();
         assert_eq!(super::title(q), title);
-        assert_eq!(reasons(q, q.row.matched.as_ref().unwrap())[1], apart);
+        assert_eq!(reasons(q.row.matched.as_ref().unwrap())[1], apart);
+    }
+}
+
+/// The payment `sent` arrived in Sparrow and in Phoenix.
+fn in_parts() -> Runtime<App> {
+    let mut rt = asking();
+    rt.update(|a, _| {
+        let whole = moved(
+            false,
+            &[
+                ("got", "Sparrow", "2024-09-12T17:05:00Z", 2000000),
+                ("rest", "Phoenix", "2024-09-12T21:45:00Z", 1400000),
+            ],
+        );
+        let part = |sats: i64| json!({"match":whole, "amountSat":sats});
+        let mut list = rows(&[("sent", json!({"match":whole})), ("got", part(2000000))]);
+        let mut rest = list[2].clone();
+        rest["id"] = json!("rest");
+        rest["account"] = json!("Phoenix");
+        rest["amountSat"] = json!(1400000);
+        rest["date"] = json!("2024-09-12 21:45");
+        list.as_array_mut().unwrap().push(rest);
+        page(a, list, false);
+        a.sent.clear();
+    });
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn a_move_that_arrived_in_parts_is_one_question_with_one_answer() {
+    let mut rt = in_parts();
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!((index.matches, index.questions), (1, 2));
+    press(&mut rt, "history-gap-next");
+    // An arrow from the payment to each part.
+    let arrows = |rt: &Runtime<App>| {
+        let lanes = 0..rt.state.txs.timeline.index(&rt.state.txs).wallets.len();
+        let end = |lane| format!("history-path-{lane}-");
+        let all: Vec<_> = rt.elements().into_iter().filter_map(|e| e.key).collect();
+        lanes
+            .map(|lane| all.iter().filter(|k| k.starts_with(&end(lane))).count())
+            .max()
+    };
+    assert!(arrows(&rt) >= Some(2));
+    respond(&mut rt, "ui.review.cases", Ok(cases()));
+    let args = respond(&mut rt, "ui.review.plan", Ok(plan(json!([]))));
+    let pairs: Vec<_> = args["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|op| (&op["out_transaction_id"], &op["in_transaction_id"]))
+        .collect();
+    let (sent_id, got, rest) = (json!("sent"), json!("got"), json!("rest"));
+    assert_eq!(pairs, [(&sent_id, &got), (&sent_id, &rest)]);
+    let q = rt.state.txs.answers.open.as_ref().unwrap();
+    let why = reasons(q.row.matched.as_ref().unwrap());
+    assert_eq!(why[0], "2 Teile ergeben zusammen genau den Betrag");
+    assert_eq!(why[1], "Nur 5 Stunden Abstand");
+    // The dialog behind Details could only show one of the parts.
+    assert!(rt.find("history-answer-details").is_none());
+    press(&mut rt, "history-answer-yes-sent");
+    let done = json!({"operations":[{"result":{"pair_id":"one"}},{"result":{"pair_id":"two"}}]});
+    respond(&mut rt, "ui.review.apply", Ok(done));
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!((index.matches, index.questions), (0, 2));
+    // Undo takes both links back.
+    undo(&mut rt);
+    for id in ["one", "two"] {
+        let args = respond(&mut rt, "ui.transfers.unpair", Ok(json!({})));
+        assert_eq!(args["pair_id"], id);
+    }
+    assert!(rt.state.txs.answers.undoing.is_none());
+}
+
+#[test]
+fn declining_a_move_in_parts_declines_every_part_and_undo_restores_them() {
+    let mut rt = in_parts();
+    // Any part asks about the whole move.
+    rt.update(|a, _| {
+        let slot = Slot::new("2024-09-12", super::super::Scale::Month);
+        open(a, slot, "Phoenix", 0);
+    });
+    settle(&mut rt);
+    assert_eq!(current(&rt), "rest");
+    press(&mut rt, "history-answer-no-rest");
+    for (part, id) in [("got", "d1"), ("rest", "d2")] {
+        let args = respond(&mut rt, "ui.transfers.dismiss", Ok(json!({"id":id})));
+        assert_eq!(
+            (&args["tx_out"], &args["tx_in"]),
+            (&json!("sent"), &json!(part))
+        );
+    }
+    assert!(rt.state.txs.answers.saving.is_none());
+    assert_eq!(current(&rt), "rest");
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!((index.matches, index.questions), (0, 5));
+    undo(&mut rt);
+    for id in ["d1", "d2"] {
+        let args = respond(&mut rt, "ui.transfers.dismissals.delete", Ok(json!({})));
+        assert_eq!(args["dismissal_id"], id);
     }
 }
 

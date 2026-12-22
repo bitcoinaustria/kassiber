@@ -363,10 +363,14 @@ the overview the labels of all matching `wallets`, buckets a `questions` count, 
 `nextQuestion`. Two such payments that fit only each other as a move between
 own wallets (same asset, received between two hours before and 72 hours after
 the send, at most 1% or 2,500 sats missing beside the recorded fee, not
-declined) also carry a `match` with the other side's `id`, `account`,
-`occurredAt`, `amountSat`, `feeSat` and `late`, inside the filter or not. Payments
+declined) also carry a `match` with the whole move: `sent`, the `received`
+list and `late`. Each side has `id`, `account`, `occurredAt`, `amountSat` and
+`feeSat`, inside the filter or not. Payments
 without such a match can still have a late one: received up to 30 days after
-the send with at most 1% and at most 2,500 sats missing, `late: true`. They count once, where the payment left,
+the send with at most 1% and at most 2,500 sats missing, `late: true`. A send that no
+single payment fits can have arrived in two or three parts: `received` lists
+them when they add up to exactly what was sent (without its fee) within 72
+hours, in one way only, and no other send could use one of them. A match counts once, where the payment left,
 as `matches`, `firstMatch` and `nextMatch` instead of as questions. An exchange withdrawal
 without any arrival, note, tag or classification carries `missing: true` as
 well and is counted as `missing`, `firstMissing` and `nextMissing` instead,

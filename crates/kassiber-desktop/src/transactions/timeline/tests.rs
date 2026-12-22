@@ -232,6 +232,35 @@ fn tracing_a_movement_lights_its_two_wallets_and_pins_without_a_detail_read() {
 }
 
 #[test]
+fn several_moves_out_of_one_cell_each_keep_their_arrow() {
+    let mut rt = scene(1150., Lang::De);
+    let to = |id: &str, day: &str, wallet: &str| {
+        json!({"id":id,"type":"Transfer","date":format!("2025-01-{day} 08:15"),
+            "pair":{"type":"transfer","outWallet":"A","inWallet":wallet}})
+    };
+    let paths = |rt: &Runtime<App>| {
+        let keys = rt.elements().into_iter().filter_map(|e| e.key);
+        keys.filter(|k| k.starts_with("history-path-0-")).count()
+    };
+    for (rows, arrows) in [
+        (json!([to("one", "03", "B"), to("two", "04", "C")]), 2),
+        // The arrow to B already stands for both.
+        (json!([to("one", "03", "B"), to("two", "04", "B")]), 1),
+        // The cell shows a payment, so it cannot stand for the move.
+        (
+            json!([{"id":"paid","account":"A","type":"Spend","amountSat":-5,"date":"2025-01-02 08:15"},
+                to("two", "04", "C")]),
+            1,
+        ),
+    ] {
+        rt.update(|a, _| page(a, rows, false));
+        settle(&mut rt);
+        assert_eq!(paths(&rt), arrows);
+        assert!(rt.find("history-path-2-0").is_none());
+    }
+}
+
+#[test]
 fn traces_do_not_join_a_hidden_transfer_or_a_suggested_pair() {
     let mut rt = scene(1150., Lang::En);
     rt.update(|a, _| {

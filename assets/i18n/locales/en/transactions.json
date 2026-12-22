@@ -60,6 +60,8 @@
       "lateFrom": "Did it come from here?",
       "sameAmount": "Same amount",
       "nearAmount": "The amount fits, less the fee",
+      "sumAmount_one": "{{count}} part is exactly the amount",
+      "sumAmount_other": "{{count}} parts add up to exactly the amount",
       "minutes_one": "Only {{count}} minute apart",
       "minutes_other": "Only {{count}} minutes apart",
       "hours_one": "Only {{count}} hour apart",

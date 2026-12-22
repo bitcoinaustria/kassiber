@@ -739,17 +739,19 @@ for likely transfers between own wallets: the same asset, at most 72 hours
 apart, a plausible fee, and no second payment that fits either side. An
 arrival up to 30 days later still counts if next to nothing is missing beside
 the recorded fee. The card then asks more carefully whether the
-payment arrived here. The
+payment arrived here. A payment nothing fits on its own can also have arrived
+in two or three parts, if they add up to exactly what was sent within 72 hours
+and in no second way. The
 timeline draws such a match as a dashed arrow without waiting for the
 pointer, and a button counts them, because without the link the payment
 books as a sale.
 
 Select either end or use the button to open a card beside the payment. It
-names both wallets and amounts, gives the reasons for the match and shows
+names the wallets and amounts, every part of a split arrival included, gives the reasons for the match and shows
 what a link would change in the estimated tax or gain, calculated on a copy
-of the book. **That's right** links the two. **No** declines the match for
-good, and both payments ask on their own again. **Details** opens **Link
-manually** with every figure. A match is never booked without an answer.
+of the book. **That's right** links them all. **No** declines the match for
+good, and each payment asks on its own again. For two payments **Details**
+opens **Link manually** with every figure. A match is never booked without an answer.
 
 **May be missing** is an extra lane for coins that seem to have gone to a
 wallet Kassiber does not know. It appears for two findings. An exchange paid

@@ -5,7 +5,7 @@
 //! A likely move between own wallets comes first, with the reasons for it and
 //! its effect, because without the link it books as a sale. For the rest the
 //! card says how the payment is booked now and what each answer would change.
-use rune::{Color, El, Tx, col, row, text};
+use rune::{Color, El, Tx, col, el, row, text};
 use rune_kit::Placement;
 use serde_json::{Value, json};
 
@@ -18,7 +18,7 @@ use crate::custody::unlink::common;
 use crate::i18n::{has, t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::transactions::model::{Flow, Match, Row};
+use crate::transactions::model::{Flow, Match, Row, Side};
 use crate::txdetail::graph::{SWAP_FRAMES, bridge};
 use crate::ui::{
     self,
@@ -92,6 +92,10 @@ struct Save {
     kind: &'static str,
     goal: Goal,
     stage: Stage,
+    /// Declining a move in parts declines each part: what is still to be sent,
+    /// and how to take back what was.
+    rest: Vec<Value>,
+    undo: Vec<Edit>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -451,6 +455,7 @@ fn choose(a: &mut App, kind: &'static str) {
 }
 
 const UNKNOWN: &str = "unknown";
+const DISMISS: &str = "ui.transfers.dismiss";
 const REOPEN: &str = "ui.custody.review.plan";
 
 fn remark(r: &Row) -> String {
@@ -474,13 +479,11 @@ fn calculate(a: &mut App, step: fn(Plan) -> Step) {
     }
 }
 
-/// Out and in of the suggested move, whichever of them is open.
-fn legs(q: &Question) -> Option<[&str; 2]> {
-    let other = q.row.matched.as_ref()?.id.as_str();
-    Some(if q.row.amount_sat < 0. {
-        [&q.row.id, other]
-    } else {
-        [other, &q.row.id]
+/// Out and in of the suggested move, once for each part that arrived.
+fn legs(q: &Question) -> Vec<[&str; 2]> {
+    q.row.matched.as_ref().map_or(vec![], |m| {
+        let legs = m.received.iter().map(|p| [&*m.sent.id, &*p.id]);
+        legs.collect()
     })
 }
 
@@ -491,13 +494,14 @@ fn operations(q: &Question) -> Vec<Value> {
     match q.step {
         Step::Income(_) => vec![json!({"type":"kind_override", "transaction_id":q.row.id,
             "kind":"income", "reason":REASON})],
-        Step::Match(_) => legs(q).map_or(vec![], |[out, input]| {
-            vec![
+        Step::Match(_) => legs(q)
+            .into_iter()
+            .map(|[out, input]| {
                 json!({"type":"pair", "out_transaction_id":out, "in_transaction_id":input,
                 "pair_kind":"manual", "policy":"carrying-value",
-                "reason":"Confirmed on the timeline"}),
-            ]
-        }),
+                "reason":"Confirmed on the timeline"})
+            })
+            .collect(),
         Step::Bridge(_) => q.detour.as_ref().map_or(vec![], |d| {
             let mut ops = vec![
                 json!({"type":"custody_gap", "action":"create", "gap_id":d.gap,
@@ -547,6 +551,8 @@ fn save(a: &mut App, request: &str, args: Value, kind: &'static str, stage: Stag
         kind,
         goal,
         stage,
+        rest: vec![],
+        undo: vec![],
     });
 }
 
@@ -580,13 +586,23 @@ fn decline(a: &mut App) {
     if a.txs.answers.saving.is_some() {
         return;
     }
-    let Some([out, input]) = a.txs.answers.open.as_ref().and_then(legs) else {
-        return;
-    };
+    let Some(q) = &a.txs.answers.open else { return };
     // A clear "no" does not expire.
-    let args = json!({"tx_out":out, "tx_in":input, "expires_in_days":0,
-        "reason":"Declined on the timeline", "expected_scope":a.expected_scope()});
-    save(a, "ui.transfers.dismiss", args, "transfer", Stage::Decline);
+    let mut rest: Vec<_> = legs(q)
+        .into_iter()
+        .map(|[out, input]| {
+            json!({"tx_out":out, "tx_in":input, "expires_in_days":0,
+                "reason":"Declined on the timeline", "expected_scope":a.expected_scope()})
+        })
+        .collect();
+    if rest.is_empty() {
+        return;
+    }
+    let first = rest.remove(0);
+    save(a, DISMISS, first, "transfer", Stage::Decline);
+    if let Some(s) = &mut a.txs.answers.saving {
+        s.rest = rest;
+    }
 }
 
 /// Whether applying the plan would leave every reported figure as it is.
@@ -713,7 +729,7 @@ fn saved(a: &mut App, r: &Reply) {
             )
         })
     };
-    let undo = match s.stage {
+    let undo: Vec<Edit> = match s.stage {
         Stage::Income => {
             s.stage = Stage::Event;
             s.ticket = a.send_ticket(
@@ -728,14 +744,24 @@ fn saved(a: &mut App, r: &Reply) {
         Stage::Event => {
             let edit = &r.data["events"][0];
             revert(edit["id"].as_str().filter(|_| edit["reason"] == REASON))
+                .into_iter()
+                .collect()
         }
-        Stage::Edit => revert(r.data["history_event_id"].as_str()),
-        Stage::Link => common::applied_id(&r.data, "pair_id").map(|id| {
-            (
-                "ui.transfers.unpair",
-                json!({"pair_id":id, "expected_scope":scope}),
-            )
-        }),
+        Stage::Edit => revert(r.data["history_event_id"].as_str())
+            .into_iter()
+            .collect(),
+        Stage::Link => r.data["operations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|done| done["result"]["pair_id"].as_str())
+            .map(|id| {
+                (
+                    "ui.transfers.unpair",
+                    json!({"pair_id":id, "expected_scope":scope}),
+                )
+            })
+            .collect(),
         // Reopening is planned again, against the book as it is by then.
         Stage::Bridge => a
             .txs
@@ -749,15 +775,26 @@ fn saved(a: &mut App, r: &Reply) {
                     REOPEN,
                     json!({"action":"reopen", "gap_id":gap, "reason":"Undone on the timeline"}),
                 )
-            }),
-        Stage::Decline => r.data["id"].as_str().map(|id| {
-            (
-                "ui.transfers.dismissals.delete",
-                json!({"dismissal_id":id, "expected_scope":scope}),
-            )
-        }),
+            })
+            .into_iter()
+            .collect(),
+        Stage::Decline => {
+            s.undo.extend(r.data["id"].as_str().map(|id| {
+                (
+                    "ui.transfers.dismissals.delete",
+                    json!({"dismissal_id":id, "expected_scope":scope}),
+                )
+            }));
+            if !s.rest.is_empty() {
+                let next = s.rest.remove(0);
+                s.ticket = a.send_ticket(DISMISS, next, SAVE);
+                a.txs.answers.saving = Some(s);
+                return;
+            }
+            std::mem::take(&mut s.undo)
+        }
     };
-    finish(a, s, undo.into_iter().collect(), scope);
+    finish(a, s, undo, scope);
 }
 
 fn is_stale(r: &Reply) -> bool {
@@ -796,17 +833,16 @@ fn finish(a: &mut App, s: Save, undo: Vec<Edit>, scope: Value) {
         .as_ref()
         .is_some_and(|q| q.row.id == s.id);
     let ui = &mut a.txs;
-    let other = ui
+    let whole = ui
         .rows
         .iter()
         .find(|r| r.id == s.id)
-        .and_then(|r| Some(r.matched.as_ref()?.id.clone()));
+        .and_then(|r| r.matched.clone());
+    let involved = |r: &Row| whole.as_ref().is_some_and(|m| m.has(&r.id));
     if s.stage == Stage::Decline {
-        // Both payments ask on their own again.
-        for r in &mut ui.rows {
-            if r.id == s.id || Some(&r.id) == other.as_ref() {
-                r.matched = None;
-            }
+        // Each payment asks on its own again.
+        for r in ui.rows.iter_mut().filter(|r| involved(r)) {
+            r.matched = None;
         }
         ui.timeline.invalidate();
         if let Some(q) = ui.answers.open.as_mut().filter(|_| current) {
@@ -827,7 +863,7 @@ fn finish(a: &mut App, s: Save, undo: Vec<Edit>, scope: Value) {
         }
     }
     if linked {
-        for r in ui.rows.iter_mut().filter(|r| Some(&r.id) == other.as_ref()) {
+        for r in ui.rows.iter_mut().filter(|r| involved(r)) {
             r.question = false;
         }
     }
@@ -954,21 +990,44 @@ fn undone(a: &mut App, r: &Reply) {
     a.refresh_reads();
 }
 
+type Named = (String, String);
+
 /// The two sides of a movement around the pixel strip, as the transaction
 /// panel draws a purchase.
-fn strip(a: &App, tk: &Tk, sides: [(String, String); 2], colors: [Color; 2]) -> El {
-    let side = |(label, value): (String, String), right: bool| {
-        let side = col().min_w(0.).shrink().gap(tk.r(0.125));
-        let side = if right { side.items_end() } else { side };
-        side.child(text(label).font(tk.txs(400.)).color(tk.muted_fg).truncate())
-            .child(
+fn strip(a: &App, tk: &Tk, [from, to]: [Named; 2], colors: [Color; 2]) -> El {
+    arrivals(a, tk, from, vec![to], colors)
+}
+
+/// The same with everything that arrived. Parts in one wallet share its name.
+fn arrivals(a: &App, tk: &Tk, from: Named, to: Vec<Named>, colors: [Color; 2]) -> El {
+    let side = |found: Vec<Named>, right: bool| {
+        let mut side = col().min_w(0.).shrink().gap(tk.r(0.125));
+        if right {
+            side = side.items_end();
+        }
+        let mut above = None;
+        for (label, value) in found {
+            if above.as_ref() != Some(&label) {
+                if above.is_some() {
+                    side = side.child(el().size(1., tk.r(0.25)));
+                }
+                side = side.child(
+                    text(label.clone())
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .truncate(),
+                );
+            }
+            above = Some(label);
+            side = side.child(
                 text(value)
                     .font(tk.tsm(600.).features("'tnum' 1"))
                     .color(tk.fg)
                     .truncate(),
-            )
+            );
+        }
+        side
     };
-    let [from, to] = sides;
     row()
         .key("history-answer-strip")
         .w_full()
@@ -979,7 +1038,7 @@ fn strip(a: &App, tk: &Tk, sides: [(String, String); 2], colors: [Color; 2]) -> 
         .py(tk.r(0.625))
         .radius(tk.r(0.75))
         .fill(tk.muted.alpha(0.5))
-        .child(side(from, false))
+        .child(side(vec![from], false))
         .child(
             bridge::pixels(a, tk, colors, bridge::Strip::Trade, tk.r(6.), frame(a)).a11y_hidden(),
         )
@@ -1060,7 +1119,7 @@ pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
         .gap(tk.r(0.75))
         .child(head);
     let mut body = match (&q.step, &q.row.matched) {
-        (Step::Match(plan), Some(other)) => matched(a, tk, body, q, plan, other),
+        (Step::Match(plan), Some(m)) => matched(a, tk, body, q, plan, m),
         (Step::Missing, _) => missing(a, tk, body, q),
         (Step::Bridge(plan), _) => bridge(a, tk, body, q, plan),
         (Step::Own, _) => own(tk, body.child(booked(a, tk, q))),
@@ -1118,16 +1177,20 @@ fn time(at: &str) -> Option<f64> {
     crate::format::parse_ts(at)
 }
 
-/// Why the two payments look like one move, in the owner's terms.
-fn reasons(q: &Question, other: &Match) -> Vec<String> {
-    let mut found = vec![t(
-        if (q.row.amount_sat.abs() - other.amount_sat).abs() < 1. {
-            "transactions:timeline.answer.sameAmount"
-        } else {
-            "transactions:timeline.answer.nearAmount"
-        },
-    )];
-    if let (Some(x), Some(y)) = (time(&q.row.timeline_at), time(&other.at)) {
+/// Why the payments look like one move, in the owner's terms.
+fn reasons(m: &Match) -> Vec<String> {
+    let arrived: f64 = m.received.iter().map(|p| p.amount_sat).sum();
+    let parts = m.received.len();
+    let mut found = vec![if (m.sent.amount_sat - arrived).abs() >= 1. {
+        t("transactions:timeline.answer.nearAmount")
+    } else if parts > 1 {
+        crate::i18n::tc("transactions:timeline.answer.sumAmount", parts, &[])
+    } else {
+        t("transactions:timeline.answer.sameAmount")
+    }];
+    // The parts come in the order they arrived. The last one completes it.
+    let last = m.received.last().and_then(|p| time(&p.at));
+    if let (Some(x), Some(y)) = (time(&m.sent.at), last) {
         let minutes = ((x - y).abs() / 60.).round() as usize;
         found.push(if minutes < 60 {
             crate::i18n::tc("transactions:timeline.answer.minutes", minutes.max(1), &[])
@@ -1212,15 +1275,14 @@ fn outcome(tk: &Tk, plan: &Plan) -> El {
     }
 }
 
-fn matched(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan, other: &Match) -> El {
-    let amount = |sats: f64| super::board::units(sats, &q.row.asset);
-    let here = (q.wallet.clone(), amount(q.row.amount_sat));
-    let there = (other.wallet.clone(), amount(other.amount_sat));
-    let sides = if q.row.amount_sat < 0. {
-        [here, there]
-    } else {
-        [there, here]
+fn matched(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan, m: &Match) -> El {
+    let named = |side: &Side| {
+        (
+            side.wallet.clone(),
+            super::board::units(side.amount_sat, &q.row.asset),
+        )
     };
+    let arrived = m.received.iter().map(named).collect();
     let saving = a.txs.answers.saving.is_some();
     let ready = plan.artifact.is_some() && !saving;
     let yes = ui::button::button_busy(
@@ -1251,24 +1313,25 @@ fn matched(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan, other: &Match)
         &t("transactions:timeline.answer.details"),
         !saving,
     );
-    body.child(strip(a, tk, sides, [tk.chart_btc; 2]))
-        .child(facts(tk, reasons(q, other)))
+    let mut last = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(if ready { yes.on_press(apply) } else { yes })
+        .child(if saving { no } else { no.on_press(decline) });
+    // The dialog behind it opens on one sent and one received payment.
+    if m.received.len() == 1 {
+        last = last.child(col().grow(1.)).child(if saving {
+            details
+        } else {
+            details.on_press(look_closer)
+        });
+    }
+    body.child(arrivals(a, tk, named(&m.sent), arrived, [tk.chart_btc; 2]))
+        .child(facts(tk, reasons(m)))
         .child(ui::hairline(tk.border))
         .child(outcome(tk, plan))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(tk.r(0.5))
-                .child(if ready { yes.on_press(apply) } else { yes })
-                .child(if saving { no } else { no.on_press(decline) })
-                .child(col().grow(1.))
-                .child(if saving {
-                    details
-                } else {
-                    details.on_press(look_closer)
-                }),
-        )
+        .child(last)
 }
 
 /// Date and wallet of the way out, and back if there is one.
@@ -1459,7 +1522,8 @@ fn search(a: &mut App) {
 
 /// Every figure of the change, in the dialog that also handles odd cases.
 fn look_closer(a: &mut App) {
-    let Some([out, input]) = a.txs.answers.open.as_ref().and_then(legs) else {
+    let Some(q) = &a.txs.answers.open else { return };
+    let &[[out, input]] = legs(q).as_slice() else {
         return;
     };
     let start = crate::custody::link::LinkStart {
@@ -1759,32 +1823,28 @@ pub(in crate::transactions) fn scene(a: &mut App) {
     super::scene(a, false);
     let fiat = super::super::fiat_mode(a);
     let mut sent = None;
+    let side = |id: &str, wallet: &str, at: &str| Side {
+        id: id.into(),
+        wallet: wallet.into(),
+        at: at.into(),
+        amount_sat: 500_000.,
+        fee_sat: 0.,
+    };
     for r in &mut a.txs.rows {
         if ["old-2024-1", "sale"].contains(&r.id.as_str()) {
             r.question = true;
             r.counterparty.clear();
         }
         if r.id == "sale" {
-            sent = Some(r.clone());
             r.matched = Some(Match {
-                id: "moved".into(),
-                wallet: "Vault".into(),
-                at: "2025-06-07 17:40".into(),
-                amount_sat: 500_000.,
-                fee_sat: 0.,
+                sent: side(&r.id, &r.wallet, &r.timeline_at),
+                received: vec![side("moved", "Vault", "2025-06-07 17:40")],
                 late: false,
             });
+            sent = Some(r.clone());
         }
     }
     if let Some(mut r) = sent {
-        r.matched = Some(Match {
-            id: r.id,
-            wallet: r.wallet,
-            at: r.timeline_at,
-            amount_sat: 500_000.,
-            fee_sat: 0.,
-            late: false,
-        });
         r.id = "moved".into();
         r.wallet = "Vault".into();
         r.amount_sat = 500_000.;

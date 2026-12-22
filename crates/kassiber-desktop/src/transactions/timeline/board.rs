@@ -223,6 +223,15 @@ fn glyph(flow: Flow) -> &'static rune::Icon {
     }
 }
 
+/// Tells the arrows of one payment apart.
+fn part(n: usize) -> String {
+    if n == 0 {
+        String::new()
+    } else {
+        format!("-{n}")
+    }
+}
+
 // One routing channel to the left of each card, with a different
 // offset per lane. Line ends stay out of neighboring transaction cards.
 fn edge(start: f32, finish: f32, offset: f32, color: Color, unit: f32, dashed: bool) -> El {
@@ -932,7 +941,7 @@ impl Board<'_> {
         let vertical = count * pitch + 2. * band > limit + 0.5;
         let tallest = pitch - tk.r(0.35);
         let full = self.detailed() && tk.r(3. + 0.375 * zoom) <= tallest;
-        let links = self.links();
+        let (links, more) = self.links();
         let fold = self.ui.timeline.fold.layout(self, &links);
         // The date axis, external bands, scroll extent and navigator stay
         // fixed while the wallet rows between the two endpoints contract.
@@ -1205,8 +1214,9 @@ impl Board<'_> {
                 let r = self.shown(here);
                 let link = links.get(&here).copied();
                 let emphasis = if link == fold.link { 1. } else { context };
+                let parts = || more.iter().copied().filter(|l| l.from == here);
                 let pinned = self.selected(column, lane)
-                    || link.is_some_and(|link| {
+                    || link.into_iter().chain(parts()).any(|link| {
                         let other = link.other(here);
                         self.selected(&self.columns[other.col], other.lane)
                     });
@@ -1241,16 +1251,21 @@ impl Board<'_> {
                     tone
                 };
                 let movement = self.group(owner.col, owner.lane);
-                let path = if let Some(n) = leaves {
-                    Some((half, half + void_y(n) - y))
+                let mut paths = vec![];
+                if let Some(n) = leaves {
+                    paths.push((0, half, half + void_y(n) - y, peer_alpha));
                 } else if let Some(n) = returns {
-                    Some((half + void_y(n) - y, half))
-                } else if let Some(link) = link {
-                    if link.from == here && peer_alpha > 0. {
+                    paths.push((0, half + void_y(n) - y, half, peer_alpha));
+                } else if link.is_some() {
+                    for (n, link) in link.into_iter().chain(parts()).enumerate() {
                         let j = self.lanes.binary_search(&link.to.lane).unwrap();
+                        let peer_alpha = if n == 0 { peer_alpha } else { fold.opacity(j) };
+                        if link.from != here || peer_alpha == 0. {
+                            continue;
+                        }
                         let target = lane_y(j);
                         if link.from.col == link.to.col {
-                            Some((half, half + target - y))
+                            paths.push((n, half, half + target - y, peer_alpha));
                         } else {
                             let dx = (link.to.col as f32 - c as f32) * self.cell_w;
                             let mid = boundary(if target > y { i + 1 } else { i });
@@ -1273,7 +1288,7 @@ impl Board<'_> {
                                 true,
                             );
                             let line = canvas(line)
-                                .key(format!("history-path-{lane}-{}", self.first + c))
+                                .key(format!("history-path-{lane}-{}{}", self.first + c, part(n)))
                                 .size(a.max(b), (target - y).abs() + 10. * unit)
                                 .inert();
                             routes.push(
@@ -1290,22 +1305,16 @@ impl Board<'_> {
                                         .absolute(0., 0.),
                                     ),
                             );
-                            None
                         }
-                    } else {
-                        None
                     }
                 } else if r.pair.is_some() {
-                    None
                 } else if r.flow == Flow::Incoming {
                     inlets.push((i, r));
-                    Some((half + band / 2. - y, half))
+                    paths.push((0, half + band / 2. - y, half, peer_alpha));
                 } else if r.flow == Flow::Outgoing && r.tx_type != "Fee" {
                     outlets.push((i, r));
-                    Some((half, half + bottom + band / 2. - y))
-                } else {
-                    None
-                };
+                    paths.push((0, half, half + bottom + band / 2. - y, peer_alpha));
+                }
                 // Each endpoint highlights its own wallet label.
                 let wallet = el()
                     .key(format!("history-wallet-{lane}-{}", self.first + c))
@@ -1328,7 +1337,7 @@ impl Board<'_> {
                     .opacity(alpha * emphasis)
                     .size(w, 2. * half)
                     .reveal_shared(movement.clone());
-                if let Some((from, to)) = path {
+                for (n, from, to, peer_alpha) in paths {
                     // A long unrelated inlet or outlet would otherwise
                     // appear to run into empty space during the fold.
                     let visibility = if link.is_none() && !pinned {
@@ -1344,7 +1353,11 @@ impl Board<'_> {
                         unit,
                         proposed || detour,
                     )
-                    .key(format!("history-path-{lane}-{}", self.first + c));
+                    .key(format!(
+                        "history-path-{lane}-{}{}",
+                        self.first + c,
+                        part(n)
+                    ));
                     // Only established wallet links belong in the resting
                     // diagram. An external payment can cross many other lanes.
                     cell = cell.child(if pinned {

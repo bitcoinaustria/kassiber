@@ -60,6 +60,8 @@
       "lateFrom": "Kam das von hier?",
       "sameAmount": "Gleicher Betrag",
       "nearAmount": "Der Betrag passt, abzüglich der Gebühr",
+      "sumAmount_one": "{{count}} Teil ergibt genau den Betrag",
+      "sumAmount_other": "{{count}} Teile ergeben zusammen genau den Betrag",
       "minutes_one": "Nur {{count}} Minute Abstand",
       "minutes_other": "Nur {{count}} Minuten Abstand",
       "hours_one": "Nur {{count}} Stunde Abstand",

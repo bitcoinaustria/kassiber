@@ -14,8 +14,8 @@ pub(super) struct Query<'a> {
     pub question: &'static str,
     /// SQL for an exchange payout that arrived nowhere, or `0`.
     pub missing: &'static str,
-    /// Outbound and inbound ids of likely moves between own wallets.
-    pub matches: Vec<questions::Pair>,
+    /// Likely moves between own wallets.
+    pub matches: Vec<questions::Move>,
     /// Name every wallet of the selection in the overview.
     pub wallets: bool,
     pub limit: i64,
@@ -189,15 +189,10 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     let (status, question, missing) = (sql::STATUS, q.question, q.missing);
     let conditions = &q.conditions;
     // A match is one question. It is counted where the payment left.
-    let ids = |pick: fn(&questions::Pair) -> &String| {
-        let list = q
-            .matches
-            .iter()
-            .map(|pair| s(pick(pair).as_str()))
-            .collect();
-        crate::metadata::json(&Value::List(list)).map(SqlValue::Text)
-    };
-    let (sent, received) = (ids(|p| &p.out)?, ids(|p| &p.input)?);
+    let ids = |list: Vec<Value>| crate::metadata::json(&Value::List(list)).map(SqlValue::Text);
+    let sent = ids(q.matches.iter().map(|m| s(m.out.as_str())).collect())?;
+    let parts = q.matches.iter().flat_map(|m| &m.inputs);
+    let received = ids(parts.map(|id| s(id.as_str())).collect())?;
     q.bind.splice(0..0, [sent, received]);
     let base = format!(
         "SELECT *,{slot} AS slot,(asks AND NOT sent AND NOT received AND NOT unarrived AND item_key LIKE 'tx:%') AS question,

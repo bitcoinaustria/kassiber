@@ -366,16 +366,51 @@ pub struct Row {
     pub matched: Option<Match>,
 }
 
-/// The other side of a likely own transfer (`match` on the list).
+/// A likely own transfer (`match` on the list), the same on each of its payments.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Match {
+    pub sent: Side,
+    /// Never empty. More than one when it arrived in parts, the first one first.
+    pub received: Vec<Side>,
+    /// It arrived later than transfers usually do.
+    pub late: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Side {
     pub id: String,
     pub wallet: String,
     pub at: String,
     pub amount_sat: f64,
     pub fee_sat: f64,
-    /// It arrived later than transfers usually do.
-    pub late: bool,
+}
+
+impl Match {
+    fn parse(m: &Value) -> Option<Match> {
+        let side = |v: &Value| {
+            Some(Side {
+                id: os(v, "id")?,
+                wallet: s(v, "account"),
+                at: s(v, "occurredAt"),
+                amount_sat: n(v, "amountSat").abs(),
+                fee_sat: n(v, "feeSat").abs(),
+            })
+        };
+        let received: Vec<_> = m["received"]
+            .as_array()?
+            .iter()
+            .map(side)
+            .collect::<Option<_>>()?;
+        (!received.is_empty()).then_some(Match {
+            sent: side(&m["sent"])?,
+            received,
+            late: m["late"] == true,
+        })
+    }
+
+    pub fn has(&self, id: &str) -> bool {
+        self.sent.id == id || self.received.iter().any(|side| side.id == id)
+    }
 }
 
 /// `pairedTransferRow`: how the table shows a reviewed same-asset move. The daemon collapses
@@ -593,16 +628,7 @@ impl Row {
             paired,
             question: v["question"] == true,
             missing: v["missing"] == true,
-            matched: v.get("match").and_then(|m| {
-                Some(Match {
-                    id: os(m, "id")?,
-                    wallet: s(m, "account"),
-                    at: s(m, "occurredAt"),
-                    amount_sat: n(m, "amountSat").abs(),
-                    fee_sat: n(m, "feeSat").abs(),
-                    late: m["late"] == true,
-                })
-            }),
+            matched: v.get("match").and_then(Match::parse),
         }
     }
 

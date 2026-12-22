@@ -859,6 +859,16 @@ fn py_id(row: &Value) -> String {
     kassiber_envelope::py_str(get(row, "id").unwrap())
 }
 
+/// The other side of a row's match. Parts are joined in the order they arrived.
+fn partner(row: &Value) -> Option<String> {
+    let whole = get(row, "match")?;
+    let sent = py_id(get(whole, "sent").unwrap());
+    let received: Vec<_> = records(whole, "received").iter().map(py_id).collect();
+    let id = py_id(row);
+    assert!(sent == id || received.contains(&id));
+    Some(if sent == id { received.join("+") } else { sent })
+}
+
 #[test]
 fn a_match_needs_one_plausible_counterpart_on_both_sides() {
     use kassiber_envelope::{dict, set};
@@ -888,10 +898,7 @@ fn a_match_needs_one_plausible_counterpart_on_both_sides() {
     let matched = |args: &Value| {
         records(&timeline_read(conn, args).unwrap(), "txs")
             .iter()
-            .filter_map(|row| {
-                let id = py_id(row);
-                get(row, "match").map(|side| (id, py_id(side)))
-            })
+            .filter_map(|row| Some((py_id(row), partner(row)?)))
             .collect::<std::collections::BTreeMap<_, _>>()
     };
     let expected = [("got", "sent"), ("sent", "got")]
@@ -1007,11 +1014,8 @@ fn a_late_arrival_is_matched_more_strictly_and_never_against_a_timely_one() {
     let found: std::collections::BTreeMap<_, _> = records(&list, "txs")
         .iter()
         .filter_map(|row| {
-            let side = get(row, "match")?;
-            Some((
-                py_id(row),
-                (py_id(side), get(side, "late") == Some(&Value::Bool(true))),
-            ))
+            let late = get(get(row, "match")?, "late") == Some(&Value::Bool(true));
+            Some((py_id(row), (partner(row)?, late)))
         })
         .collect();
     let mut expected = std::collections::BTreeMap::new();
@@ -1023,6 +1027,181 @@ fn a_late_arrival_is_matched_more_strictly_and_never_against_a_timely_one() {
         expected.insert(arrival, (id.to_owned(), late));
     }
     assert_eq!(found, expected);
+}
+
+#[test]
+fn a_send_that_arrived_in_parts_is_one_match_when_they_add_up_exactly() {
+    use kassiber_envelope::{dict, set};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    reviewed_move(conn);
+    // Each case has its own time: what was sent, the fee, whether the amount
+    // includes it, the parts with the hours they took, and how many of them
+    // make the match. The first one leaves in January 2010.
+    type Case<'a> = (&'a str, i64, i64, bool, &'a [(i64, i64)], usize);
+    let cases: [Case; 13] = [
+        ("two", 500_000, 900, false, &[(300_000, 2), (200_000, 5)], 2),
+        (
+            "three",
+            600_000,
+            0,
+            false,
+            &[(100_000, 1), (150_000, 2), (350_000, 72)],
+            3,
+        ),
+        // The parts of a gross amount add up to what is left after the fee.
+        (
+            "gross",
+            501_000,
+            1_000,
+            true,
+            &[(300_000, 1), (200_000, 2)],
+            2,
+        ),
+        (
+            "wrongnet",
+            501_000,
+            1_000,
+            false,
+            &[(300_000, 1), (200_000, 2)],
+            0,
+        ),
+        // A sum can be close by chance.
+        ("near", 500_000, 0, false, &[(300_000, 1), (199_999, 2)], 0),
+        ("slow", 500_000, 0, false, &[(300_000, 1), (200_000, 73)], 0),
+        (
+            "before",
+            500_000,
+            0,
+            false,
+            &[(300_000, -3), (200_000, 1)],
+            0,
+        ),
+        (
+            "four",
+            700_000,
+            0,
+            false,
+            &[(100_000, 1), (110_000, 2), (120_000, 3), (370_000, 4)],
+            0,
+        ),
+        // Two ways to add up, sharing a part or not.
+        (
+            "equal",
+            400_000,
+            0,
+            false,
+            &[(200_000, 1), (200_000, 2), (200_000, 3)],
+            0,
+        ),
+        (
+            "ways",
+            500_000,
+            0,
+            false,
+            &[(300_000, 1), (200_000, 2), (440_000, 3), (60_000, 4)],
+            0,
+        ),
+        // An unrelated arrival does no harm. A whole one is the better match.
+        (
+            "beside",
+            500_000,
+            0,
+            false,
+            &[(300_000, 1), (200_000, 2), (77_000, 3)],
+            2,
+        ),
+        (
+            "whole",
+            500_000,
+            0,
+            false,
+            &[(500_000, 4), (300_000, 1), (200_000, 2)],
+            1,
+        ),
+        ("same", 500_000, 0, false, &[(300_000, 1), (200_000, 2)], 0),
+    ];
+    let add = |id: &str, wallet: &str, way: &str, sats: i64, fee: i64, gross: bool, hour: i64| {
+        let kind = if way == "inbound" {
+            "deposit"
+        } else {
+            "withdrawal"
+        };
+        conn.execute_batch(&format!("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,amount_includes_fee,occurred_at,created_at,kind)
+            VALUES('{id}','w','p','{wallet}','{id}','BTC','{way}',{sats}*1000,{fee}*1000,{gross},strftime('%Y-%m-%dT%H:%M:%SZ','2010-01-01','{hour} hours'),'2026','{kind}')")).unwrap();
+    };
+    let mut expected = std::collections::BTreeMap::new();
+    for (n, (id, sent, fee, gross, parts, fit)) in cases.iter().enumerate() {
+        let start = n as i64 * 2_000;
+        add(id, "cold", "outbound", *sent, *fee, *gross, start);
+        for (k, (sats, hours)) in parts.iter().enumerate() {
+            // Parts can arrive in different wallets, but never where they left.
+            let wallet = match (*id, k) {
+                ("same", 0) => "cold",
+                (_, 1) => "exchange",
+                _ => "ln",
+            };
+            add(
+                &format!("{id}{k}"),
+                wallet,
+                "inbound",
+                *sats,
+                0,
+                false,
+                start + hours,
+            );
+        }
+        if *fit > 0 {
+            let ids: Vec<_> = (0..*fit).map(|k| format!("{id}{k}")).collect();
+            expected.insert(id.to_string(), ids.join("+"));
+            expected.extend(ids.into_iter().map(|part| (part, id.to_string())));
+        }
+    }
+    // Two sends that could both have used one arrival.
+    let start = 100_000;
+    add("rival-a", "cold", "outbound", 500_000, 0, false, start);
+    add("rival-b", "cold", "outbound", 520_000, 0, false, start);
+    for (id, sats) in [("r1", 300_000), ("r2", 200_000), ("r3", 220_000)] {
+        add(id, "ln", "inbound", sats, 0, false, start + 1);
+    }
+    // Many small arrivals always add up to something.
+    let start = 110_000;
+    add("busy", "cold", "outbound", 500_000, 0, false, start);
+    add("quiet", "cold", "outbound", 9_000, 0, false, start);
+    for n in 0..70 {
+        let sats = if n < 2 { 4_500 } else { 10_000 + n * 7 };
+        add(&format!("b{n}"), "ln", "inbound", sats, 0, false, start + 1);
+    }
+    let count = |conn: &kassiber_store::rusqlite::Connection| {
+        conn.execute_batch("UPDATE profiles SET last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id='p' AND excluded=0) WHERE id='p';").unwrap();
+    };
+    count(conn);
+    let args = dict([
+        ("questions", Value::Bool(true)),
+        ("limit", Value::Int(500.into())),
+    ]);
+    let found = || {
+        let list = timeline_read(conn, &args).unwrap();
+        records(&list, "txs")
+            .iter()
+            .filter_map(|row| Some((py_id(row), partner(row)?)))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(found(), expected);
+    // One move is one question, counted where it left.
+    let mut month = args.clone();
+    set(&mut month, "timeline", dict([("scale", s("month"))]));
+    let summary = timeline_read(conn, &month).unwrap();
+    let january = records(&summary, "buckets")
+        .iter()
+        .find(|b| get(b, "slot") == Some(&s("2010-01")))
+        .unwrap();
+    assert_eq!(get(january, "matches"), Some(&Value::Int(1.into())));
+    assert_eq!(get(january, "questions"), Some(&Value::Int(0.into())));
+    // A part the owner declined cannot come back in another sum.
+    conn.execute_batch("INSERT INTO transaction_pair_dismissals(id,workspace_id,profile_id,out_transaction_id,in_transaction_id,created_at) VALUES('no','w','p','two','two1','2026-07-02');").unwrap();
+    assert!(!found().contains_key("two"));
 }
 
 #[test]
