@@ -32,6 +32,17 @@ December 2026. Items that only fixed or compared Python were removed.
   tax-country end-to-end modules, the Bitpanda importer tests and the AI tool
   schema budget test.
 
+## Hardware wallets over USB
+
+- [ ] Read a Ledger and a BitBox02 on physical devices on macOS, Linux and
+  Windows: locked, Bitcoin app closed, declined, pairing refused, in use by the
+  vendor app, unplugged during a read, and plugged in between two searches.
+  A COLDCARD was read on macOS with the same driver code.
+- [ ] Decide on Trezor (needs libusb, LGPL-2.1, linked statically on macOS and
+  Windows), Specter DIY (serial ports through an MPL-2.0 crate) and Jade (its
+  driver adds an HTTP client, and unlocking needs a PIN server with explicit
+  consent). They work with exports until then.
+
 ## Test purge follow-ups
 
 The December 2026 purge deleted about 2,500 low-signal tests and retired the
@@ -727,6 +738,11 @@ projections stay Python. Progress and remaining work for this slice:
   Windows/macOS attachment storage behavior.
 
 ## Rust backend R5 wallets and imports
+
+- [x] Handle signed UTF-8 across transaction file readers, refuse colliding
+  headings, read marked UTF-16 ledger tables strictly, accept Wasabi 2.8
+  integer history seconds (#1110), and flag earlier BOM or Binance unit
+  errors for [local review](docs/reference/imports.md#checking-older-files).
 
 - [x] Port birthdays, watch-only Silent Payments config and desktop wallet listing;
   add successful-create wire/storage comparison, broader malformed-config vectors,
@@ -2497,6 +2513,18 @@ See [tax countries](docs/reference/tax-countries.md) and
   manually on Transfers), and drops the sync it cannot answer with.
 
 ## Imports, source evidence, and wallet workflows
+
+- [ ] Check **Connect to Wasabi** against a real Wasabi 2.8 on Linux, macOS and
+  Windows. The tests use a stand-in built from Wasabi's public source.
+- [ ] Reading a history from Wasabi holds the daemon's request loop for up to
+  100 seconds when Wasabi hangs. Move it to a worker.
+- [ ] Repair synced wallets into which an older version imported a Wasabi
+  bundle: `source_format="wasabi_bundle"` hides their synced coins.
+- [ ] Recognise a wallet that is added twice through any route. Two wallets with
+  the same history count its coins twice; only **Connect to Wasabi** compares
+  them, not pasted or file imports, nor a descriptor added after a file.
+- [ ] Suggest wallets found in the default folders of Sparrow, Electrum and
+  other wallet apps, on a press and with the same up-front notice as Wasabi.
 
 - [ ] Testnet4 follow-ups ([book networks](docs/reference/book-networks.md#testnet3-and-testnet4)):
   chain analysis (`chain-analysis … --network`, graph queries, labels, watches,

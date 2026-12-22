@@ -1013,6 +1013,18 @@ warn before the first save. A book-scoped MCP grant cannot enable this
 project-wide schema. The user can authorize the first save in the desktop
 editor or through an individual confirmation in desktop or terminal chat.
 
+The first saved signer name or [signature check](daemon.md#signature-checks)
+creates `bitcoin_signer_events` with its wallet index (group `bitcoin_signers`)
+and two lookup indexes (group `bitcoin_signer_lookup`) atomically. The
+definitions match the experimental Pro build, so either build reads the
+other's records. A table without the lookup indexes is admitted and gets both
+on its next write; a partial group is refused. Records belong to one wallet and
+cascade on wallet deletion. A network partition copies only selected wallets'
+records and includes them in its preview digest. They leave the journal input
+version unchanged. Rust builds without this group refuse the project database
+after first use; reading an unchecked payment or an unnamed wallet does not
+create it.
+
 Some features keep their rows in tables a book gets only on first use
 (`crates/store/fixtures/optional-schema.json`, one key per group;
 `crates/store/src/optional.rs`). A book that never used the feature has none

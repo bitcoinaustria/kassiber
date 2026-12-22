@@ -21,10 +21,12 @@ mod dialogs;
 mod hero;
 mod history;
 mod info;
+pub(crate) use info::rollback_warnings;
 pub(crate) mod menu;
 mod notices;
 mod overview;
 mod pages;
+mod signers;
 mod txs;
 pub mod ui;
 
@@ -290,6 +292,7 @@ pub struct State {
     pub generation: u64,
     pub tab: Tab,
     addresses: addresses::State,
+    signers: signers::State,
     address_index: Option<u32>,
     pages: pages::State,
     pub txs: Read<Vec<Value>>,
@@ -806,6 +809,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= super::sources::poll(app, &c);
     changed |= super::checks::poll(app, &c);
+    changed |= signers::poll(app);
     if app.wallets.detail.tab == Tab::Addresses && !addresses::available(app, &c) {
         addresses::clear(app);
         changed = true;
@@ -887,6 +891,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.detail.txs" => txs::on_first(app, r),
         "wallets.detail.txs_more" => txs::on_more(app, r),
         addresses::TAG => addresses::reply(app, r),
+        signers::TAG => signers::reply(app, r),
         addresses::exposure::TAG => addresses::exposure::reply(app, r),
         addresses::export::TAG => addresses::export::reply(app, r),
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
@@ -1253,7 +1258,9 @@ fn open_by_label(a: &mut App, label: &str) {
 /// (`super::ScenePage`).
 #[cfg(test)]
 pub fn scene_wallet(scene: &str) -> Option<&'static str> {
-    (scene.starts_with("wallets-detail-long") || scene == "wallets-detail-spending-exposure")
+    (scene.starts_with("wallets-detail-long")
+        || scene.starts_with("wallets-detail-signers")
+        || scene == "wallets-detail-spending-exposure")
         .then_some(SPENDING)
 }
 
@@ -1434,6 +1441,25 @@ fn cert_failure(a: &mut App, problem: crate::settings::certtrust::Problem) {
     }
 }
 
+/// The bundled demo uses an address list for Spending. Give only the
+/// synthetic scene's connection the descriptor tabs its sample rows need.
+fn open_as_descriptor(a: &mut App) {
+    open_wallet(a, SPENDING);
+    if let Some(wallet) = a
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data["connections"].as_array_mut())
+        .and_then(|rows| rows.iter_mut().find(|c| c["id"] == a.wallets.detail.wallet))
+    {
+        wallet["kind"] = json!("descriptor");
+    }
+}
+
+fn signers_scene(a: &mut App) {
+    open_as_descriptor(a);
+    signers::scene(a);
+}
+
 pub const SCENES: &[crate::app::Scene] = &[
     // The real flow's starting point: a watch-only address wallet on `local-tls` (a local
     // self-signed TLS server); nothing is contacted until a script presses Refresh.
@@ -1478,17 +1504,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         addresses::scene(a);
     }),
     ("wallets-detail-spending-exposure", |a| {
-        open_wallet(a, SPENDING);
-        // The bundled demo uses an address list for Spending. Give only the
-        // synthetic scene's connection the descriptor tab its sample rows need.
-        if let Some(wallet) = a
-            .reads
-            .get_mut("ui.overview.snapshot")
-            .and_then(|r| r.data["connections"].as_array_mut())
-            .and_then(|rows| rows.iter_mut().find(|c| c["id"] == a.wallets.detail.wallet))
-        {
-            wallet["kind"] = json!("descriptor");
-        }
+        open_as_descriptor(a);
         addresses::exposure::scene(a);
     }),
     ("wallets-detail-spending-address-export", |a| {
@@ -1501,6 +1517,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-detail-spending-details", |a| {
         with_tab(a, SPENDING, Tab::Details)
+    }),
+    // SYNTHETIC: the demo wallet as a 2-of-3 descriptor account.
+    ("wallets-detail-signers", signers_scene),
+    ("wallets-detail-signers-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        signers_scene(a);
     }),
     ("wallets-detail-liquid", |a| open_by_label(a, LIQUID)),
     ("wallets-detail-liquid-coins", |a| {
@@ -1603,9 +1625,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         let mut batch = a.wallets.detail.imports.last().cloned().unwrap_or_default();
         batch["source_filename"] =
             "KrakenLedgerExport_FullYearStatement_Account0042_NotaryVaultVienna_2025.csv".into();
+        batch["import_review"] = json!({"reason":"csv_bom", "rows":1});
         a.wallets.detail.rollback = Some(Rollback {
             batch,
-            plan: None,
+            plan: Some(json!({"custody_legs_detached": 2, "reimport_ranges_cleared": 1})),
             plan_pending: false,
             pending: false,
             error: None,

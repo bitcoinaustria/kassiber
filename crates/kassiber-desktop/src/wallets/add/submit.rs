@@ -121,6 +121,7 @@ pub fn current_inputs(app: &App) -> String {
     let f = &st(app).form;
     let history = history_target(app)
         .and_then(|w| w.get("id").and_then(Value::as_str).map(str::to_owned))
+        .or_else(|| super::wasabi_connect::target(f).map(|(id, _)| id))
         .unwrap_or_default();
     format!(
         "{}\n{}\n{}\n{}\n{}\n{}",
@@ -570,6 +571,7 @@ pub fn submit_label(app: &App) -> String {
         "add.submit.createConnections"
     } else if k == SetupKind::FileWallet
         && (history_uses_existing(app)
+            || (meta(src.id).source_format == Some("wasabi_bundle") && f.wasabi_mode == "connect")
             || (meta(src.id).source_format == Some("btcpay_csv")
                 && f.btcpay_csv_mode == "existing_wallet"))
     {
@@ -599,19 +601,21 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
     let f = form(app);
     let btcpay_existing =
         m.source_format == Some("btcpay_csv") && f.btcpay_csv_mode == "existing_wallet";
-    let needs_label =
-        matches!(
-            k,
-            SetupKind::Descriptor
-                | SetupKind::SilentPayment
-                | SetupKind::AddressList
-                | SetupKind::Samourai
-                | SetupKind::Btcpay
-                | SetupKind::ExchangeApi
-                | SetupKind::BullbitcoinWallet
-                | SetupKind::PriorReport
-        ) || (k == SetupKind::FileWallet && !btcpay_existing && !history_uses_existing(app))
-            || (k == SetupKind::BackendSettings && src.id == "bitcoin-core");
+    let needs_label = matches!(
+        k,
+        SetupKind::Descriptor
+            | SetupKind::SilentPayment
+            | SetupKind::AddressList
+            | SetupKind::Samourai
+            | SetupKind::Btcpay
+            | SetupKind::ExchangeApi
+            | SetupKind::BullbitcoinWallet
+            | SetupKind::PriorReport
+    ) || (k == SetupKind::FileWallet
+        && !btcpay_existing
+        && !history_uses_existing(app)
+        && super::wasabi_connect::target(f).is_none())
+        || (k == SetupKind::BackendSettings && src.id == "bitcoin-core");
     if needs_label && txt(&f.label).is_empty() {
         e.push(("label", t("connections:add.validation.labelRequired")));
     }
@@ -787,7 +791,14 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
                     t("connections:add.enrichment.errorChooseWallet"),
                 ));
             }
-            if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc" {
+            if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "connect" {
+                if f.wasabi_read.is_none() {
+                    e.push((
+                        "wasabiConnect",
+                        t("connections:add.wasabi.connect.errorFirst"),
+                    ));
+                }
+            } else if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc" {
                 let w = &f.wasabi;
                 let b = wasabi::build_bundle(&w[0].text, &w[1].text, &w[2].text, &w[3].text);
                 for (key, v) in [
@@ -1312,7 +1323,8 @@ pub fn first_required_missing(app: &App) -> Option<(&'static str, bool)> {
             | SetupKind::ExchangeApi
     ) || (m.kind() == SetupKind::FileWallet
         && !(m.source_format == Some("btcpay_csv") && f.btcpay_csv_mode == "existing_wallet")
-        && !history_uses_existing(app))
+        && !history_uses_existing(app)
+        && super::wasabi_connect::target(f).is_none())
         || (m.kind() == SetupKind::BackendSettings && src.id == "bitcoin-core");
     if label_shown && empty(&f.label) {
         return Some(("connection-label", false));
@@ -1340,7 +1352,9 @@ pub fn first_required_missing(app: &App) -> Option<(&'static str, bool)> {
         )
         .or_else(|| text(empty(&f.sp_descriptor), "connection-sp-descriptor")),
         SetupKind::FileWallet => {
-            if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc" {
+            if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "connect" {
+                None
+            } else if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc" {
                 text(empty(&f.wasabi[0]), "connection-wasabi-history")
             } else if m.source_format == Some("btcpay_csv")
                 && f.btcpay_csv_mode == "existing_wallet"
@@ -1518,6 +1532,26 @@ fn create_descriptor(app: &mut App, mut job: Job, script_types: Option<Vec<Strin
     );
 }
 
+/// Import arguments for `wallet` with the Wasabi history a form has: the one the daemon read
+/// and holds, or pasted responses. `None` for a file or another source.
+fn wasabi_import(source_format: Option<&str>, f: &super::Form, wallet: &Value) -> Option<Value> {
+    if source_format != Some("wasabi_bundle") {
+        return None;
+    }
+    let w = &f.wasabi;
+    let mut args = json!({"wallet": wallet, "source_format": "wasabi_bundle"});
+    match f.wasabi_mode {
+        "connect" => args["wasabi_read"] = f.wasabi_read.as_ref()?["read"].clone(),
+        "rpc" => {
+            args["source_bundle"] =
+                wasabi::build_bundle(&w[0].text, &w[1].text, &w[2].text, &w[3].text).bundle?;
+            args["record_run"] = json!(true);
+        }
+        _ => return None,
+    }
+    Some(args)
+}
+
 fn submit_file_wallet(app: &mut App, label: &str) {
     let src = selected(app);
     let m = meta(src.id);
@@ -1539,24 +1573,17 @@ fn submit_file_wallet(app: &mut App, label: &str) {
             return fail(app, t("connections:add.enrichment.errorChooseWallet"));
         };
         let id = target.get("id").cloned().unwrap_or(Value::Null);
-        let mut args = json!({"wallet": id, "source_format": fmt});
-        let w = &f.wasabi;
-        let bundle = if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc" {
-            wasabi::build_bundle(&w[0].text, &w[1].text, &w[2].text, &w[3].text).bundle
-        } else {
-            None
-        };
+        let wasabi = wasabi_import(m.source_format, f, &id);
         // A path the user chose here is kept for importing it again (`withReplay`); a bundle
         // is not.
-        let replay = bundle.is_none().then(|| Replay {
+        let replay = wasabi.is_none().then(|| Replay {
             wallet: id.as_str().unwrap_or_default().to_owned(),
             source_format: fmt.to_owned(),
             source_file: txt(&f.source_file),
         });
-        match bundle {
-            Some(b) => args["source_bundle"] = b,
-            None => args["source_file"] = json!(txt(&f.source_file)),
-        }
+        let mut args = wasabi.unwrap_or_else(
+            || json!({"wallet": id, "source_format": fmt, "source_file": txt(&f.source_file)}),
+        );
         bisq_args(f, fmt, &mut args);
         if let Some(j) = stm(app).job.as_mut() {
             j.replay = replay;
@@ -1584,7 +1611,26 @@ fn submit_file_wallet(app: &mut App, label: &str) {
         send_job(app, Stage::ImportFile, "ui.wallets.import_file", args);
         return;
     }
-    let rpc = m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc";
+    let update = super::wasabi_connect::target(f).and_then(|(id, wallet)| {
+        wasabi_import(m.source_format, f, &json!(id)).map(|args| (wallet, args))
+    });
+    if let Some((wallet, args)) = update {
+        // The history of a wallet the book already has: rows only, no new wallet.
+        if let Some(j) = stm(app).job.as_mut() {
+            j.label = wallet.clone();
+            j.done = Some((
+                t("connections:add.wasabi.connect.updatedTitle"),
+                tr(
+                    "connections:add.wasabi.connect.updatedBody",
+                    &[("wallet", &wallet)],
+                ),
+                ToastTone::Success,
+            ));
+        }
+        send_job(app, Stage::ImportFile, "ui.wallets.import_file", args);
+        return;
+    }
+    let rpc = m.source_format == Some("wasabi_bundle") && f.wasabi_mode != "bundle-file";
     // A provider file imported right away whose wallet may keep other crypto assets: ask first
     // (docs/reference/imports.md#choosing-the-assets-before-the-first-import).
     let asks = f.sync_after && !rpc && crate::wallets::asset_choice::FILE_FORMATS.contains(&fmt);
@@ -2288,18 +2334,18 @@ fn on_job(app: &mut App, r: &Reply) {
             if let (Some(replay), Some(id)) = (job.replay.as_mut(), d["wallet"]["id"].as_str()) {
                 replay.wallet = id.to_owned();
             }
-            let rpc = meta(job.source_id).source_format == Some("wasabi_bundle")
-                && job.form.wasabi_mode == "rpc";
-            if rpc {
-                let w = &job.form.wasabi;
-                let b = wasabi::build_bundle(&w[0].text, &w[1].text, &w[2].text, &w[3].text);
-                let label = job.label.clone();
+            let wasabi = wasabi_import(
+                meta(job.source_id).source_format,
+                &job.form,
+                &json!(job.label),
+            );
+            if let Some(args) = wasabi {
                 dispatch_job(
                     app,
                     job,
                     Stage::WasabiImport,
                     "ui.wallets.import_file",
-                    json!({"wallet": label, "source_format": "wasabi_bundle", "source_bundle": b.bundle}),
+                    args,
                 );
             } else if let Some(args) = job.import_after.take() {
                 if job.dismissed {
@@ -2655,7 +2701,11 @@ fn on_job(app: &mut App, r: &Reply) {
 
 // ---- Setup actions ---------------------------------------------------------------------------
 
-fn req_matches(slot: &Option<(u64, Option<Sent>)>, expected_gen: u64, app: &App) -> bool {
+pub(super) fn req_matches(
+    slot: &Option<(u64, Option<Sent>)>,
+    expected_gen: u64,
+    app: &App,
+) -> bool {
     let Some((g, sent)) = slot else {
         return false;
     };
@@ -2857,6 +2907,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "wallets.add.job" => on_job(app, r),
         "wallets.add.public" => super::public::answer(app, r),
+        super::usb::TAG => super::usb::answer(app, r),
         "wallets.add.backends" | "wallets.add.settings" | "wallets.add.wallets" => {
             if tag == "wallets.add.backends" {
                 apply_default_backend(app);
@@ -2929,6 +2980,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     );
                 }
             }
+        }
+        super::wasabi_connect::FIND | super::wasabi_connect::READ => {
+            super::wasabi_connect::on_reply(app, tag, r)
         }
         "wallets.add.core_detect" => {
             if !req_matches(&st(app).core_detect_req, st(app).form_gen, app) {
@@ -3696,6 +3750,65 @@ mod tests {
         let j = st(app).job.as_ref().expect("a job");
         let (kind, args) = j.sent.clone().expect("a request");
         (j.stage.clone(), kind, args)
+    }
+
+    /// Nothing is asked of Wasabi before a press; the picked wallet's history imports into a new
+    /// wallet under its own name, or into the wallet the daemon recognised, without a question.
+    #[test]
+    fn wasabi_is_read_only_on_a_press_and_updates_the_wallet_that_has_the_history() {
+        use super::super::wasabi_connect as connect;
+        for update in [None, Some(true), Some(false)] {
+            let mut app = crate::app::tests::quiet_app();
+            app.onboarding.identity = Some(Default::default());
+            super::super::open(&mut app, Some("wasabi"));
+            assert!(
+                !app.sent
+                    .iter()
+                    .any(|(kind, _)| kind.starts_with("ui.backends.wasabi")),
+                "opening the dialog asks nothing"
+            );
+            assert!(connect::waiting(&app) && !connect::names_wallet(&app));
+            let same = update.map_or(Value::Null, |update| {
+                json!({"wallet_id": "w1", "wallet": "Existing", "known": 140, "update": update})
+            });
+            connect::scene(&mut app, &connect::sample(same));
+            assert_eq!(connect::names_wallet(&app), update.is_none());
+            // A wallet that syncs itself needs no import.
+            assert_eq!(connect::waiting(&app), update == Some(false));
+            if connect::waiting(&app) {
+                continue;
+            }
+            assert_eq!(txt(&st(&app).form.label), "Alltag");
+            // Switching to pasted responses leaves the recognised wallet alone.
+            stm(&mut app).form.wasabi_mode = "rpc";
+            assert!(connect::target(&st(&app).form).is_none());
+            stm(&mut app).form.wasabi_mode = "connect";
+            if update.is_some() {
+                // The hidden name of a new wallet does not hold up an update.
+                stm(&mut app).form.label = rune::TextEdit::new("");
+            }
+            assert!(validate(&mut app).is_empty());
+            submit(&mut app);
+            let (stage, kind, args) = sent(&app);
+            if update.is_some() {
+                assert_eq!(
+                    (stage, kind.as_str()),
+                    (Stage::ImportFile, "ui.wallets.import_file")
+                );
+                assert_eq!(args["wallet"], "w1");
+            } else {
+                assert_eq!((stage, kind.as_str()), (Stage::Create, "ui.wallets.create"));
+                assert_eq!(args["label"], "Alltag");
+                assert!(args.get("source_file").is_none());
+                on_job(
+                    &mut app,
+                    &reply(json!({"wallet": {"id": "n", "label": "Alltag"}}), None),
+                );
+            }
+            let (_, _, args) = sent(&app);
+            assert_eq!(args["wasabi_read"], "fixture-read");
+            assert!(args.get("source_bundle").is_none());
+        }
     }
 
     #[test]

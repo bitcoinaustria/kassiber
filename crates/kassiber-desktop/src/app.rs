@@ -1497,6 +1497,8 @@ impl App {
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"
             && kind != "ui.wallets.addresses"
+            && !kind.starts_with("ui.transactions.signatures")
+            && !kind.starts_with("ui.wallets.signers")
             && kind != "ui.transactions.raw"
             // A key check, preview token or sync reply belongs to its own
             // form or wallet. Another request of the same kind can finish first.

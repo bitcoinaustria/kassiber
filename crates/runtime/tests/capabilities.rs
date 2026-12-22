@@ -220,6 +220,9 @@ fn tables_match_python() {
         ("ui.journals.verify", "ui.journals.snapshot"),
         // Backend certificate trust (docs/reference/backends.md#self-signed-certificates):
         // fetching is an explicit connection test, trusting is admin.
+        // Reading the Wasabi on this computer, like finding its Bitcoin Core.
+        ("ui.backends.wasabi.find", "ui.backends.detect_core"),
+        ("ui.backends.wasabi.history", "ui.backends.detect_core"),
         ("ui.backends.certificate.fetch", "ui.backends.electrum.test"),
         ("ui.backends.certificate.trust", "ui.backends.delete"),
         // Which ways two transactions may be linked: a read beside the pair list.
@@ -282,6 +285,14 @@ fn tables_match_python() {
         ("ui.wallets.groups.options", "ui.wallets.list"),
         ("ui.wallets.groups.save", "ui.attachments.add"),
         ("ui.wallets.groups.dissolve", "ui.attachments.add"),
+        // Signer names and key fingerprints stay in the paired desktop.
+        ("ui.transactions.signatures", "wallets.reveal_descriptor"),
+        (
+            "ui.transactions.signatures.verify",
+            "wallets.reveal_descriptor",
+        ),
+        ("ui.wallets.signers", "wallets.reveal_descriptor"),
+        ("ui.wallets.signers.rename", "wallets.reveal_descriptor"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.addresses", "ui.wallets.utxos"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),

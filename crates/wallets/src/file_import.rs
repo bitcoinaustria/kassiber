@@ -28,6 +28,7 @@ mod generic_json;
 pub(crate) use generic_json::BARK_SYNC;
 pub mod ledger;
 mod ledgerlive;
+pub mod legacy;
 mod markers;
 mod phoenix;
 pub(crate) mod platform_csv;
@@ -48,6 +49,7 @@ pub use unclassified::{
     REASON as UNCLASSIFIED_MOVEMENT_REASON,
 };
 mod wasabi;
+pub use wasabi::{same_wallet as wasabi_same_wallet, RECORDED as WASABI_RECORDED};
 pub mod workbook;
 use crate::{config, database_error, invalidate_journals, lifecycle, network, resolve};
 use kassiber_envelope::{dict, s, AppError};
@@ -203,11 +205,7 @@ impl Format {
             Self::Json => generic_json::load(file),
             Self::BtcpayCsv | Self::BtcpayJson => btcpay::load(file, self == Self::BtcpayJson),
             Self::Csv => csv::load(file),
-            Self::Binance => binance::parse(
-                csv::rows(&csv::read_sig(file)?)?,
-                None,
-                &mut Default::default(),
-            ),
+            Self::Binance => binance::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Bisq => Err(AppError::new(
                 "internal_error",
                 "Bisq imports read the book for their escrow timeline",
@@ -217,19 +215,11 @@ impl Format {
             Self::River => river::parse(csv::load(file)?),
             Self::Bull => bull::parse(csv::load(file)?, None, &mut Default::default()),
             Self::BullWallet => bull_wallet::parse(csv::load(file)?),
-            Self::Coinfinity => coinfinity::parse(
-                csv::rows(&csv::read_sig(file)?)?,
-                None,
-                &mut Default::default(),
-            ),
+            Self::Coinfinity => coinfinity::parse(csv::load(file)?, None, &mut Default::default()),
             Self::TwentyOne => twentyone::parse(csv::load(file)?),
-            Self::Strike => strike::parse(csv::rows(&csv::read_sig(file)?)?),
+            Self::Strike => strike::parse(csv::load(file)?),
             Self::Pocket => pocket::parse(csv::load(file)?),
-            Self::LedgerLive => ledgerlive::parse(
-                csv::rows(&csv::read_sig(file)?)?,
-                None,
-                &mut Default::default(),
-            ),
+            Self::LedgerLive => ledgerlive::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Ledger => ledger::load(file, None),
         }
     }
@@ -275,11 +265,7 @@ impl Format {
                     _ => ledgerlive::parse,
                 };
                 let mut tally = assets::Tally::default();
-                let rows = parse(
-                    csv::rows(&csv::read_sig(file)?)?,
-                    Some(target.scope),
-                    &mut tally,
-                )?;
+                let rows = parse(csv::load(file)?, Some(target.scope), &mut tally)?;
                 Ok((rows, Some(tally)))
             }
             Self::Bull => {
@@ -600,13 +586,31 @@ fn asset(value: &str) -> String {
         value.to_uppercase()
     }
 }
-fn timestamp(row: &Json, keys: &[&str], required: bool) -> Result<Option<String>, AppError> {
+fn timestamp(
+    row: &Json,
+    keys: &[&str],
+    required: bool,
+    generic: bool,
+) -> Result<Option<String>, AppError> {
     let value = keys
         .iter()
         .map(|key| text(row, key))
         .find(|v| !v.is_empty());
     match value {
-        Some(v) => crate::time::timestamp(&v).map(Some),
+        Some(v) => {
+            let text = kassiber_pytext::strip(&v);
+            // The ISO parser accepts arbitrary separators, including a digit.
+            // A run of digits can only be the declared compact calendar day.
+            if text.len() > 10 && text.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(AppError::new("validation", "Ambiguous numeric date")
+                    .with_hint("Use an ISO date or RFC3339 with an explicit UTC offset."));
+            }
+            if generic && text.contains('.') {
+                crate::time::timestamp(&crate::time::table_date(text)).map(Some)
+            } else {
+                crate::time::timestamp(&v).map(Some)
+            }
+        }
         None if required
             || keys
                 .iter()
@@ -756,11 +760,11 @@ impl Record {
     }
 }
 fn normalize(input: &csv::Row) -> Result<Record, AppError> {
-    normalize_labeled(input, "")
+    normalize_labeled(input, "", false)
 }
 /// `normalize_import_record(record, source_label)`: an unpriced kind is
 /// inferred from the source label when the row names none.
-fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> {
+fn normalize_labeled(input: &csv::Row, label: &str, generic: bool) -> Result<Record, AppError> {
     if let Some(original) = &input.original {
         let mut prepared = generic_json::prepare(original)?;
         if let (Some(stated), Some(object)) = (
@@ -769,7 +773,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         ) {
             object.insert(fee_convention::FILE_STATEMENT.into(), stated.clone());
         }
-        let mut record = normalize_labeled(&prepared, label)?;
+        let mut record = normalize_labeled(&prepared, label, generic)?;
         for key in ["kind", "description", "counterparty"] {
             match generic_json::metadata(original, key) {
                 Ok(value) => {
@@ -956,9 +960,9 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         (Ok(None), Some(stated)) => fee_convention::stamp(raw_json, raw, stated)?,
         _ => (raw_json, raw),
     };
-    let occurred = timestamp(row, &["occurred_at", "timestamp", "date"], true)?.unwrap();
-    let confirmed = timestamp(row, &["confirmed_at"], false)?;
-    let pricing_timestamp = timestamp(row, &["pricing_timestamp"], false)?
+    let occurred = timestamp(row, &["occurred_at", "timestamp", "date"], true, generic)?.unwrap();
+    let confirmed = timestamp(row, &["confirmed_at"], false, generic)?;
+    let pricing_timestamp = timestamp(row, &["pricing_timestamp"], false, generic)?
         .or_else(|| priced.then(|| confirmed.clone().unwrap_or_else(|| occurred.clone())));
     let kind = if priced {
         let label = kassiber_pytext::lower(kassiber_pytext::strip(label));
@@ -1050,7 +1054,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
     if let Some(v) = &amount_special {
         return Err(integer_error(v));
     }
-    let fetched_at = timestamp(row, &["pricing_fetched_at"], false)?;
+    let fetched_at = timestamp(row, &["pricing_fetched_at"], false, generic)?;
     // `pricing_payload(amount_msat=...)` bounds the valuation each price
     // implies for the row's quantity before anything is stored.
     let exact = |v: &Option<PriceNumber>| v.as_ref().map(PriceNumber::exact).transpose();
@@ -1514,6 +1518,15 @@ fn merge(
             .is_ok_and(|v| kassiber_envelope::truthy(&v))
             && Some(source) == raw_incoming.get("source")
     });
+    let wasabi_history = same_source && raw["source"] == "wasabi_gethistory";
+    // A prior mempool export cannot revise a mined row's evidence or
+    // restore an older CoinJoin classification.
+    if wasabi_history
+        && truthy(existing.get("confirmed_at"))
+        && !truthy(incoming.get("confirmed_at"))
+    {
+        return Ok(updates);
+    }
     if string(incoming, "kind") == "routing_income"
         && (existing.get("amount") != incoming.get("amount")
             || existing.get("fee") != incoming.get("fee"))
@@ -1685,8 +1698,7 @@ fn merge(
             );
     for key in ["kind", "description", "counterparty"] {
         let refresh_kind = key == "kind"
-            && same_source
-            && raw.get("source") == Some(&json!("wasabi_gethistory"))
+            && wasabi_history
             && ["coinjoin", "deposit", "withdrawal"].contains(&string(existing, key).as_str());
         if (!truthy(existing.get(key))
             || exchange_overrides && import_authored(key)
@@ -1821,10 +1833,19 @@ fn merge(
         && (r.bark_sync || !(bark_payload(&raw) || bark_payload(&raw_incoming)))
         && !(settling && !settled);
     let stored_text = string(existing, "raw_json");
+    let repair_height = wasabi_history
+        && truthy(incoming.get("confirmed_at"))
+        && !raw["height"]
+            .as_i64()
+            .is_some_and(|h| (1..2147483646).contains(&h))
+        && raw_incoming["height"]
+            .as_i64()
+            .is_some_and(|h| (1..2147483646).contains(&h));
     let written = if !may_write {
         None
     } else if (!updates.is_empty()
         || graph_upgrade
+        || repair_height
         || bark_provenance_upgrade
         || btcpay_provenance_upgrade
         || settled)
@@ -2285,6 +2306,11 @@ pub enum DesktopImport {
         request: Request,
         payload: Py,
     },
+    /// The history the book read from Wasabi and still holds, by its id.
+    WasabiRead {
+        request: Request,
+        read: String,
+    },
     Samourai(samourai::Request),
 }
 
@@ -2447,7 +2473,10 @@ fn run(
     let mut records = if mode == Some("relevant") {
         Vec::new()
     } else {
-        rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?
+        let generic = matches!(request.format, Format::Csv | Format::Json);
+        rows.iter()
+            .map(|row| normalize_labeled(row, "", generic))
+            .collect::<Result<Vec<_>, _>>()?
     };
     fee_convention::settle(request.format, &mut records)?;
     own_hash_sources(request.format, &mut records);
@@ -2532,6 +2561,7 @@ fn run(
     // Under the lock: the book's network the addresses are checked against
     // cannot change before the rows are stored.
     if let Some(destination) = destination {
+        legacy::guard(&lock, &request, &destination.id)?;
         markers::apply(
             &lock,
             &request.profile_id,
@@ -2586,13 +2616,15 @@ fn run(
         .and_then(|result| {
             if let Some(bundle) = &bundle {
                 let wallet = wallet.as_ref().expect("wallet import");
-                wasabi::apply(conn, &request, wallet, bundle, &mut ids, result).and_then(|result| {
-                    if from_file {
-                        wasabi::record_batch(conn, &request, wallet, &mut ids, result)
-                    } else {
-                        Ok(result)
-                    }
-                })
+                wasabi::apply(conn, &request, wallet, bundle, &selected, &mut ids, result).and_then(
+                    |result| {
+                        if from_file || request.file == wasabi::RECORDED {
+                            wasabi::record_batch(conn, &request, wallet, &mut ids, result)
+                        } else {
+                            Ok(result)
+                        }
+                    },
+                )
             } else {
                 Ok(result)
             }
@@ -2764,6 +2796,19 @@ fn import_progress(wallet: &str, processed: usize, total: usize, counts: Option<
     crate::progress::emit(event);
 }
 
+/// A match whose correction was declined can supply a review hint but
+/// cannot retract an earlier review or edit the owner's notes.
+struct Selected {
+    id: String,
+    kept: bool,
+}
+
+impl Selected {
+    fn accepted(id: String) -> Self {
+        Self { id, kept: false }
+    }
+}
+
 /// The rows one import inserted or enriched (`insert_wallet_records`).
 struct Inserted {
     imported: Vec<Py>,
@@ -2773,7 +2818,7 @@ struct Inserted {
     inserted_ids: Vec<String>,
     /// Per record, in order: the transaction it is now, inserted or matched
     /// (`None` for a row left out), so a later step names exactly that row.
-    selected: Vec<Option<String>>,
+    selected: Vec<Option<Selected>>,
     /// `reset_decisions` while the book keeps "Reset book data" records.
     reset: Option<Py>,
     /// Provider values the stored rows kept (`changed::ignored`).
@@ -2881,7 +2926,7 @@ fn insert_settled_records(
     let mut unchanged = 0;
     let mut skipped = 0;
     let mut inserted_ids = Vec::new();
-    let mut selected: Vec<Option<String>> = Vec::with_capacity(records.len());
+    let mut selected = Vec::with_capacity(records.len());
     let reset_active = kassiber_setup::book_reset::has_state(conn, profile)?;
     let mut reset_rebound = 0_i64;
     // Stored ID-less rows match by economic identity and occurrence number,
@@ -2971,6 +3016,7 @@ fn insert_settled_records(
             Ok(None)
         };
     let mut positions = BTreeMap::new();
+    let mut excluded = BTreeMap::new();
     let mut resolved = std::borrow::Cow::Borrowed(records);
     let found = match screen {
         Some(screen) => {
@@ -3007,6 +3053,7 @@ fn insert_settled_records(
                 screen.format,
             )?;
             positions = alignment.positions;
+            excluded = alignment.excluded;
             let records = resolved.as_ref();
             let mut found = changed::conflicts(
                 conn,
@@ -3097,10 +3144,13 @@ fn insert_settled_records(
         let position = index;
         let index = index + 1;
         if let Some(id) = slot {
-            // A hash-less row matched to the row an earlier export stored
-            // under its old positional id still takes the fee inclusion.
+            // A hash-less send matched by its old position still takes
+            // the fee correction unless the owner excluded it.
             let mut repaired = false;
-            if r.fee_inclusive_repair {
+            let notice = excluded.get(id);
+            if let Some(notice) = notice {
+                corrections.push(notice.clone());
+            } else if r.fee_inclusive_repair {
                 if let Some(existing) = stored_row(conn, id)? {
                     let format = screen.and_then(|screen| screen.format);
                     if repairs_fee_inclusion(
@@ -3124,7 +3174,7 @@ fn insert_settled_records(
                     }
                 }
             }
-            selected.push(slot.clone());
+            selected.push(notice.is_none().then(|| Selected::accepted(id.clone())));
             skipped += 1;
             if !repaired {
                 unchanged += 1;
@@ -3148,6 +3198,8 @@ fn insert_settled_records(
                 }
             }
             if remembered || !add_separate {
+                let format = screen.and_then(|s| s.format);
+                corrections.extend(legacy::excluded_notice(format, stored));
                 if corrected {
                     corrections.extend(changed::ignored(stored, r, None));
                 }
@@ -3164,7 +3216,17 @@ fn insert_settled_records(
                         list.push(answer);
                     }
                 }
-                selected.push(Some(string(stored, "id")));
+                // Keeping the book's quantities does not discard a positive
+                // CoinJoin signal for this txid or permit removing a review.
+                let select = format != Some(Format::Wasabi.name())
+                    || (corrected
+                        && (truthy(r.fields.get("confirmed_at"))
+                            || string(&r.fields, "kind") == "coinjoin")
+                        && !wasabi::stale(conn, stored, r)?);
+                selected.push(select.then(|| Selected {
+                    id: string(stored, "id"),
+                    kept: true,
+                }));
                 skipped += 1;
                 unchanged += 1;
                 if index % 200 == 0 || index == total {
@@ -3218,6 +3280,12 @@ fn insert_settled_records(
         price_currency(r, currency)?;
         if let Some(existing) = existing {
             let id = string(&existing, "id");
+            let format = screen.and_then(|s| s.format);
+            let notice = legacy::excluded_notice(format, &existing);
+            let accepted = notice.is_none()
+                && !(format == Some(Format::Wasabi.name())
+                    && wasabi::stale(conn, &existing, r_for_merge)?);
+            corrections.extend(notice);
             let settlement = settlement_ids.is_some_and(|settled| {
                 settled.contains(&string(&r_for_merge.fields, "external_id"))
                     && string(&existing, "wallet_id") == wallet.id
@@ -3225,10 +3293,9 @@ fn insert_settled_records(
             });
             // A Bull row stating a negative count never changes a transaction
             // the book already holds, not even its metadata.
-            let changes = if r.bull.as_ref().is_some_and(Bull::negative) {
+            let changes = if !accepted || r.bull.as_ref().is_some_and(Bull::negative) {
                 Fields::new()
             } else {
-                let format = screen.and_then(|screen| screen.format);
                 merge(
                     &existing,
                     r_for_merge,
@@ -3291,7 +3358,7 @@ fn insert_settled_records(
                 }
                 updated.push(change(&id, label, r, changes.keys().cloned().collect()));
             }
-            selected.push(Some(id));
+            selected.push(accepted.then(|| Selected::accepted(id)));
             skipped += 1;
         } else if match_existing_only || r.bull.as_ref().is_some_and(|b| b.match_only) {
             selected.push(None);
@@ -3379,7 +3446,7 @@ fn insert_settled_records(
                 kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
             }
             imported.push(inserted);
-            selected.push(Some(id.clone()));
+            selected.push(Some(Selected::accepted(id.clone())));
             inserted_ids.push(id);
         }
         if index % 200 == 0 || index == total {
@@ -3534,7 +3601,7 @@ fn apply_records(
     api_source: Option<&str>,
     parsed: Option<ParsedFile<'_>>,
     // Out: the transaction each record is now (`Inserted::selected`).
-    selected: &mut Vec<Option<String>>,
+    selected: &mut Vec<Option<Selected>>,
 ) -> Result<Py, AppError> {
     let profile = &request.profile_id;
     let (workspace, currency): (String, String) = conn
@@ -3971,7 +4038,7 @@ pub(crate) fn import_records(
     };
     let records = rows
         .iter()
-        .map(|row| normalize_labeled(row, spec.label))
+        .map(|row| normalize_labeled(row, spec.label, false))
         .collect::<Result<Vec<_>, _>>()?;
     let configuration = serde_json::from_str(&configuration).unwrap_or(Json::Null);
     for r in &records {

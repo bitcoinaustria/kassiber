@@ -126,13 +126,9 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     {
         return Candidate::ask("document", "review_evidence");
     }
-    let Ok(text) = std::str::from_utf8(bytes) else {
+    let Ok(text) = csv::utf8(bytes) else {
         return Candidate::blocked("opaque_backup");
     };
-    if text.contains('\0') {
-        return Candidate::blocked("opaque_backup");
-    }
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return unknown();
@@ -143,6 +139,14 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     let masked = workbook::keys::masked(text);
     if masked != text {
         return Candidate::blocked("private_material");
+    }
+    if trimmed.starts_with(['{', '[']) && trimmed.contains("\"datetime\"") {
+        if let Some(count) = super::super::wasabi::history_count(trimmed) {
+            if count > 20_000 {
+                return Candidate::blocked("limit");
+            }
+            return Candidate::ask(Format::Wasabi.name(), "review_rows").with_rows(count);
+        }
     }
     if trimmed.starts_with('{') {
         let mut count = 0;
@@ -535,7 +539,20 @@ fn validate_table(text: Option<&str>, records: &[Vec<String>]) -> Candidate {
         return unknown();
     };
     let review = || Candidate::ask(format.name(), "review_rows").with_rows(count);
-    if names.len() != header.len() || names.contains("") && format != Format::CoinosV3 {
+    let blanks = header
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.trim().is_empty())
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    if names.len() + blanks.len().saturating_sub(1) != header.len()
+        || (format != Format::CoinosV3 || blanks.len() > 1)
+            && blanks.iter().any(|&i| {
+                records[1..]
+                    .iter()
+                    .any(|r| r.get(i).is_some_and(|v| !v.trim().is_empty()))
+            })
+    {
         return Candidate::ask(format.name(), "ambiguous");
     }
     if count == 0

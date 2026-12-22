@@ -27,6 +27,8 @@ mod public;
 pub mod scanner;
 mod setup;
 mod submit;
+mod usb;
+mod wasabi_connect;
 
 use crate::gpu::Frost;
 use std::collections::HashMap;
@@ -96,8 +98,10 @@ pub struct Form {
     pub amount_includes_fee: Option<bool>,
     /// Deposit, Badbank, Premix, Postmix.
     pub samourai: [TextEdit; 4],
-    /// "rpc" | "bundle-file".
+    /// "connect" (read from Wasabi on this computer) | "rpc" (pasted) | "bundle-file".
     pub wasabi_mode: &'static str,
+    /// What Wasabi answered for the picked wallet (`ui.backends.wasabi.history`).
+    pub wasabi_read: Option<Value>,
     /// History, Coins, Wallet info, Additional.
     pub wasabi: [TextEdit; 4],
     /// "csv" | "json" (the generic CSV source's format select).
@@ -209,10 +213,11 @@ impl Form {
             amount_includes_fee: None,
             samourai: [te(""), te(""), te(""), te("")],
             wasabi_mode: if m.source_format == Some("wasabi_bundle") {
-                "rpc"
+                "connect"
             } else {
                 "bundle-file"
             },
+            wasabi_read: None,
             wasabi: [te(""), te(""), te(""), te("")],
             source_format: "csv",
             bull_import_mode: "relevant",
@@ -314,6 +319,7 @@ pub struct State {
     /// Derived addresses (`previewAddresses`): branch, index, address.
     pub preview_addresses: Option<Vec<(String, u64, String)>>,
     import: public::Import,
+    usb: usb::State,
     hardware: bool,
     pub preview_error: Option<String>,
     pub preview_pending: bool,
@@ -322,6 +328,7 @@ pub struct State {
     pub preview_req: Option<(u64, Option<submit::Sent>)>,
     /// Key material removed from the address list: (private, public).
     pub purged: Option<(usize, usize)>,
+    pub wasabi_connect: wasabi_connect::State,
     pub core_detection: Option<Vec<Value>>,
     pub core_detect_pending: bool,
     pub core_detect_req: Option<(u64, Option<submit::Sent>)>,
@@ -652,6 +659,7 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
     s.preview_pending = false;
     s.preview_gen += 1;
     s.preview_req = None;
+    s.wasabi_connect = Default::default();
     s.core_detection = None;
     s.core_detect_pending = false;
     s.core_detect_req = None;
@@ -785,6 +793,9 @@ fn setup_back(a: &mut App) {
     if submitting(a) {
         return;
     }
+    if usb::cancel(a) {
+        return;
+    }
     if st(a).step == Step::Source {
         stm(a).hardware = false;
         return;
@@ -869,12 +880,20 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     let height = (if importing && !public::available(app) {
         tk.r(15.)
     } else if hardware && win_w >= tk.r(45.) {
-        tk.r(29.)
+        tk.r(usb::catalog_height(app, 3))
     } else if hardware && win_w >= tk.r(34.) {
-        tk.r(36.)
+        tk.r(usb::catalog_height(app, 2))
+    } else if usb::busy(app) {
+        tk.r(if usb::pairing(app).is_some() {
+            27.
+        } else {
+            22.
+        })
     } else if importing && !st(app).import.advanced {
         if reviewing || !st(app).import.accounts.is_empty() {
             tk.r(41.)
+        } else if usb::model(app).is_some() {
+            tk.r(43.)
         } else if st(app).form.wallet_material.text.is_empty() && st(app).setup_error.is_none() {
             tk.r(27.)
         } else {
@@ -996,7 +1015,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         true,
     )
     .on_press(close);
-    let primary = if hardware {
+    let primary = if hardware || usb::busy(app) {
         el()
     } else if importing && !reviewing {
         let ready = public::ready(app);
@@ -1027,6 +1046,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             && m.kind() != SetupKind::Planned
             && (!btcpay_setup || btcpay::can_submit(app))
             && !submit::missing_backend(app)
+            && !wasabi_connect::waiting(app)
             && !(m.source_format == Some("generic_ledger") && ledger_preview::blocks_submit(app))
             && !(m.source_format == Some("generic_ledger")
                 && ledger_preview::needs_fee_answer(app));
@@ -1216,6 +1236,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         stm(app).scanner = scanner::State::default();
         changed = true;
     }
+    if !app.ov.add_open {
+        changed |= usb::poll(app, tx);
+    }
     if app.ov.add_open {
         // The web's `useEffect([selected])`: a new selection gets a fresh form.
         let sel = selected(app);
@@ -1225,6 +1248,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         }
         changed |= btcpay::poll(app, tx);
         changed |= scanner::poll(app);
+        changed |= usb::poll(app, tx);
         if let Some(key) = stm(app).focus_required.take() {
             tx.focus(key.to_owned(), true);
             changed = true;
@@ -1304,6 +1328,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         } else if st(app).select.is_some() {
             stm(app).select = None;
         } else if (st(app).step == Step::Source && st(app).hardware)
+            || usb::busy(app)
             || public::review(app).is_some()
             || !st(app).import.accounts.is_empty()
         {
@@ -1471,6 +1496,22 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_pick(a, "descriptor");
         stm(a).hardware = true;
     }),
+    #[cfg(feature = "tooling")]
+    ("wallets-add-usb-found", |a| {
+        scene_pick(a, "descriptor");
+        stm(a).hardware = true;
+        usb::scene_found(a);
+    }),
+    ("wallets-add-usb", |a| {
+        scene_pick(a, "descriptor");
+        picker::open_device(a, "coldcard");
+    }),
+    #[cfg(feature = "tooling")]
+    ("wallets-add-usb-wait", |a| {
+        scene_pick(a, "descriptor");
+        picker::open_device(a, "bitbox");
+        usb::scene_wait(a);
+    }),
     ("wallets-add-key", |a| {
         crate::wallets::scene_route(a, "/connections");
         open_public_export(a,"xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A".into());
@@ -1547,6 +1588,35 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-add-samourai", |a| scene_continue(a, "samourai")),
     ("wallets-add-wasabi", |a| scene_continue(a, "wasabi")),
+    // SYNTHETIC: Wasabi's answers, injected; no scene contacts one.
+    ("wallets-add-wasabi-off", |a| {
+        scene_continue(a, "wasabi");
+        wasabi_connect::scene(
+            a,
+            &[(
+                wasabi_connect::FIND,
+                serde_json::json!({"state": "rpc_off"}),
+            )],
+        );
+    }),
+    ("wallets-add-wasabi-read", |a| {
+        scene_continue(a, "wasabi");
+        wasabi_connect::scene(a, &wasabi_connect::sample(serde_json::Value::Null));
+    }),
+    ("wallets-add-wasabi-update", |a| {
+        scene_continue(a, "wasabi");
+        let known = serde_json::json!({"wallet_id": "w", "wallet": "Wasabi Alltag", "known": 140, "update": true});
+        wasabi_connect::scene(a, &wasabi_connect::sample(known));
+    }),
+    ("wallets-add-wasabi-covered", |a| {
+        scene_continue(a, "wasabi");
+        let known = serde_json::json!({"wallet_id": "w", "wallet": "Hardware-Wallet", "known": 141, "update": false});
+        wasabi_connect::scene(a, &wasabi_connect::sample(known));
+    }),
+    ("wallets-add-wasabi-manual", |a| {
+        scene_continue(a, "wasabi");
+        stm(a).form.wasabi_mode = "rpc";
+    }),
     ("wallets-add-bitcoin-core", |a| {
         scene_continue(a, "bitcoin-core")
     }),
@@ -1711,6 +1781,24 @@ mod tests {
                 panic!("missing element {key:?}; present keys: {keys:?}")
             })
             .rect
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn a_select_menu_highlights_its_rows_over_the_whole_field() {
+        let mut rt = headless_descriptor_runtime();
+        rt.state.locked = false;
+        // A bare key asks for its address type.
+        let key = PUBLIC_SAMPLE.split([']', '/']).nth(4).unwrap();
+        assert!(key.starts_with("xpub"));
+        on_material_scanned(&mut rt.state, key.into());
+        stm(&mut rt.state).select = Some("connection-script-type".into());
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+        let field = el_rect(&rt, "connection-script-type");
+        let row = el_rect(&rt, "connection-script-type-opt-p2wpkh");
+        assert!(field[2] - row[2] < rt.state.tk().r(1.), "{field:?} {row:?}");
     }
 
     #[cfg(feature = "tooling")]

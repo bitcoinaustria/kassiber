@@ -402,7 +402,7 @@ fn btc(value: Option<&Sql>) -> String {
 }
 
 /// One `corrections_ignored` entry.
-fn entry(stored: &Fields, field: &str, kept: String, file: String) -> Py {
+pub(super) fn entry(stored: &Fields, field: &str, kept: String, file: String) -> Py {
     dict([
         ("transaction_id", s(string(stored, "id"))),
         ("external_id", s(string(stored, "external_id"))),

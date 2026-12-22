@@ -59,7 +59,7 @@ sha2
 p256 ecdsa pkcs8 alloc
 # In-process OpenSSH release-signature verification (Ed25519 via
 # ed25519-dalek); no I/O, no transport. `signature` is ssh-key's own trait crate.
-ssh-key std ed25519
+ssh-key alloc ed25519
 signature
 tauri
 tauri-build
@@ -69,7 +69,8 @@ tauri-plugin-notification
 tauri-plugin-single-instance deep-link
 tauri-plugin-window-state
 tempfile
-tokio io-util process time
+# `rt` runs the desktop's USB reads on their own thread. `net` stays unreviewed.
+tokio io-util process time rt
 typst
 typst-layout
 typst-pdf
@@ -174,6 +175,9 @@ bytemuck derive
 miniz_oxide
 # Desktop descriptor QR encoding with no optional features or transport.
 qr_code
+# Public account keys over USB HID. Its HTTP client (jade), serial ports (specter)
+# and polling service stay off. The app never calls its TCP device simulators.
+async-hwi bitbox coldcard ledger
 # Offline, sandboxed public Bitcoin export reader.
 image png jpeg
 quircs

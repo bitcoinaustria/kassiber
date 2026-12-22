@@ -176,6 +176,10 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.groups.options",
     "ui.wallets.groups.save",
     "ui.wallets.groups.dissolve",
+    "ui.transactions.signatures",
+    "ui.transactions.signatures.verify",
+    "ui.wallets.signers",
+    "ui.wallets.signers.rename",
     "ui.wallets.checkpoints.list",
     "ui.wallets.addresses",
     freshness::product::CHECKED_SYNC,
@@ -191,6 +195,9 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
+    // Reading the Wasabi on this computer (docs/reference/imports.md).
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
 ];
 
 /// Every kind `daemon.ready` advertises.
@@ -249,6 +256,8 @@ pub fn supported_kinds() -> Vec<&'static str> {
                 "ui.backends.electrum.test",
                 "ui.backends.http.test",
                 "ui.backends.lightning.test",
+                "ui.backends.wasabi.find",
+                "ui.backends.wasabi.history",
                 "ui.backends.query",
                 "ui.backends.certificate.fetch",
                 "ui.backends.certificate.trust",
@@ -375,6 +384,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(chain_analysis_ops::DATASET_KINDS);
     // Rust only: advertised after every kind Python had.
     kinds.extend(kassiber_wallets::account_groups::KINDS);
+    kinds.extend(kassiber_wallets::signature_checks::KINDS);
     kinds.extend(checkpoints::KINDS);
     kinds.push("ui.wallets.addresses");
     kinds.push(kassiber_wallets::transaction_bytes::KIND);
@@ -1047,6 +1057,7 @@ impl Daemon {
                 .and_then(|a| get(a, "require_current_exclusion"))
                 .is_some();
         if (exclusion_undo
+            || kassiber_wallets::signature_checks::KINDS.contains(&kind_text.as_str())
             || matches!(
                 kind_text.as_str(),
                 "ui.wallets.read_public_export"

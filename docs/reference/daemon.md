@@ -169,8 +169,11 @@ The assistant's attachment import uses AI-only kinds that are not in
 `ui.wallets.import_attachment.plan` / `.apply`, `ui.imports.rollback.plan`,
 `ui.attachments.add_from_chat` and `ui.wallets.request_input`. Each names a
 chat file by its id (`file-1` …), never a path. Its `ui.imports.list` and `ui.imports.rollback`
-calls go through the AI executor with plan-digest binding, not the desktop's
-`dry_run` / `confirm` arguments. See
+calls go through the AI executor with a separate consent digest. Desktop
+rollback uses `dry_run: true`, then `confirm: "DELETE"` and the returned
+`plan_digest`. Both paths recheck deletions, custody links, checkpoint
+evidence links and file ranges before writing. The assistant cannot detach
+custody or checkpoint links. See
 [onboarding with the assistant](imports.md#onboarding-an-unsupported-exchange-with-the-assistant).
 
 `supported_kinds` describes daemon capabilities, not renderer authority. The
@@ -966,6 +969,28 @@ re-supplies auth for the host it wants to reach.
 Both endpoints are desktop mutating kinds because they touch local RPC/cookie
 state and are not AI tools.
 
+<a id="wasabi-on-this-computer"></a>
+
+`ui.backends.wasabi.find` and `ui.backends.wasabi.history` (`wallet`) read the
+Wasabi running on this computer, each only on its own request
+([what they read](imports.md#wasabi-wallet)). Both answer with a `state`. A
+situation the user can resolve is a state, not an error: `not_installed`,
+`rpc_off`, `remote_address`, `other_network` (with `network`), `not_running`,
+`busy`, `login_refused`, `not_loaded`, `not_found`, `unexpected_answer`. With `ready`,
+`find` returns the wallet names in `wallets`; `history` returns `wallet`,
+`transactions`, `coinjoins`, `unconfirmed`, `first`, `last`, `syncing`,
+`coins_unavailable`, `read` and `same`. `same` is the wallet of the book whose
+history this is, or null: `wallet_id`, `wallet`, `known` transactions, and
+whether the history can be imported there (`update`).
+
+The history itself stays in the daemon's memory: a long one is larger than a
+request line may be. `ui.wallets.import_file` takes the id in `read` as
+`wasabi_read` instead of `source_bundle` and records the run. The daemon holds
+one history, for the book it was read in, until it is imported, another is read
+or the book closes; then the id answers `wasabi_read_expired`. Neither request
+stores anything, and no reply contains the RPC login or key paths. They are not
+AI tools.
+
 `ui.wallets.read_public_export` is a local, desktop-only read requiring
 the unlocked book and matching `expected_scope`. Supply exactly one of
 `source_file` or `wallet_material`. For a bare extended key, resubmit
@@ -1097,6 +1122,8 @@ into a wallet-scoped `wasabi` source, returns `wasabi_transactions`,
 Wasabi wallet metadata plus durable UTXO anonymity evidence. Raw wallet JSON,
 full key paths, public keys, xpub/extpub material, encrypted secrets, and
 backend URLs remain outside daemon/UI/AI outputs.
+With `record_run: true` an inline Wasabi bundle records an import run that can
+be undone.
 The result also includes `matched`, `skipped_unmatched`, and
 `skipped_ambiguous` in relevant mode, or `matched`, `unmatched`, `ambiguous`,
 `excluded`, and `reconciliation_records` in Bull Bitcoin/Coinfinity/Pocket full
@@ -2261,6 +2288,49 @@ receive and change branches. Invalid or ambiguous material fails without
 returning the parser input. Liquid, Silent Payments and spending keys are
 excluded. There is no backend request, file argument, AI tool or MCP tool.
 The desktop excludes this reply from its shared cache.
+
+## Signature checks
+
+Four desktop-only, admin-class kinds report which keys signed a Bitcoin payment
+and hold the user's names for them. All require `expected_scope`, read only the
+active book and contact nothing.
+
+- `ui.transactions.signatures` takes an outgoing Bitcoin `row` and returns its
+  wallet's rule (`required` of `total`, and `policy`, a hash of the network,
+  threshold and keys), the saved `checks` newest first, their `count` and
+  `next` for the following page (`through`). Each check has `source`
+  (`witness`, or `psbt` for one recorded on a proposal by another build),
+  `wtxid`, the time of the first check and the `keys` that signed. `versions`
+  says that the payment was checked with different signer sets; a transaction
+  ID leaves out the signatures, so both can be valid. Once there is a check,
+  `stored` is the `wtxid` of the version in the book. `unchecked` is true until
+  that version has a check: a verified signature stays valid, so the desktop
+  offers no second one.
+- `ui.transactions.signatures.verify` takes `row` and the `policy` just shown.
+  It needs a current sync (`signature_sync_required`). It takes every previous
+  output and key origin from the wallet, verifies each signature over the
+  whole transaction (`SIGHASH_ALL`, or a Taproot key-path signature with the
+  default hash and no annex) and runs each script on its witness. A foreign
+  input, a missing or invalid signature (`signature_invalid`) or different keys
+  on different inputs (`signature_mixed_keys`) saves nothing.
+  Checking the same version again adds no entry.
+- `ui.wallets.signers` takes a `wallet` and returns its rule, `signers`
+  (master `fingerprint` and `name`), a `revision` and the checked `payments`
+  by latest check.
+- `ui.wallets.signers.rename` takes `wallet`, `policy`, `revision` and all
+  `names` by fingerprint. Names are distinct, at most 40 characters, or empty.
+
+Covered wallets are descriptor wallets with matching receive and change
+branches: native SegWit single-key and sorted multisig, and key-path Taproot.
+Others return `supported: false`. `first_save` is true until this project has
+a saved name or check; the desktop then says that
+[older builds cannot open it](database-compatibility.md#opt-in-schema-groups)
+afterwards. A changed rule or key set starts a new history. A saved check keeps
+the names of its time; a key named only later shows its current name with
+`named_later`. A check proves which keys signed the
+stored transaction, not who held them, when they signed or in what order, and
+anyone who can write to the book can alter it. The kinds change no balance,
+journal, tax or ownership data and have no AI or MCP tool.
 
 ## Raw transaction bytes
 

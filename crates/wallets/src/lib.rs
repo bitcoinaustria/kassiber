@@ -55,6 +55,7 @@ pub mod observer_apply;
 pub mod observer_state;
 pub mod publication;
 pub mod scan;
+pub mod signature_checks;
 mod source_overlap;
 pub mod sync;
 pub mod transaction_bytes;

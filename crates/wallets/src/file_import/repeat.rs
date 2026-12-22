@@ -88,6 +88,23 @@ fn canonical_cells(format: Format, row: &mut Json) {
     let Some(cells) = row.as_object_mut() else {
         return;
     };
+    if format == Format::Csv {
+        // A pre-fix reader kept the BOM and sometimes quotes on the
+        // first header. Compare the same cell without changing its value
+        // or overwriting another heading on an ambiguous old receipt.
+        if let Some(old) = cells.keys().find(|k| k.starts_with('\u{feff}')).cloned() {
+            let name = old.trim_start_matches('\u{feff}');
+            let name = name
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(name);
+            if !cells.contains_key(name) {
+                if let Some(v) = cells.remove(&old) {
+                    cells.insert(name.to_owned(), v);
+                }
+            }
+        }
+    }
     for (column, cell) in cells {
         let name = column.to_ascii_lowercase();
         if money(format, &name) {
@@ -660,6 +677,7 @@ fn eligible(r: &Record, format: Format) -> bool {
 pub(super) struct Alignment {
     pub positions: BTreeMap<usize, String>,
     pub corrections: BTreeMap<usize, Fields>,
+    pub excluded: BTreeMap<String, Py>,
 }
 
 pub(super) fn align(
@@ -743,6 +761,7 @@ pub(super) fn align(
     // Bound attempts to reconstruct old positional fingerprints. Direct
     // matches and the ordinary source-cell check do not spend this budget.
     let mut budget = 100_000usize.saturating_add(records.len().saturating_mul(64));
+    let mut excluded = BTreeMap::new();
     for (at, incoming) in groups {
         let mut rows = previous(conn, profile, Some(wallet), format, &at)?;
         if rows.is_empty() {
@@ -779,6 +798,16 @@ pub(super) fn align(
         for &i in &incoming {
             let r = &records[i];
             let hit = matched[i].as_ref().and_then(Option::as_ref);
+            // A receipt match bypasses the later fingerprint lookup. Keep
+            // the exclusion notice while the original row is available.
+            if let Some(id) = &slots[i] {
+                if let Some(notice) = by_id
+                    .get(id)
+                    .and_then(|row| legacy::excluded_notice(Some(format.name()), row))
+                {
+                    excluded.insert(id.clone(), notice);
+                }
+            }
             if hit.is_some_and(|id| claimed.get(id) == Some(&i)) {
                 continue;
             }
@@ -844,5 +873,6 @@ pub(super) fn align(
     Ok(Alignment {
         positions,
         corrections,
+        excluded,
     })
 }

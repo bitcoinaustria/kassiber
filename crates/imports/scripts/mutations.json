@@ -92,8 +92,8 @@
   {
     "id": "I-atomic-failure",
     "file": "crates/imports/src/lib.rs",
-    "find": "ROLLBACK TO import_run_rollback;RELEASE import_run_rollback",
-    "replace": "RELEASE import_run_rollback",
+    "find": "invalidate_journals(conn, profile)?;",
+    "replace": "if let Err(err) = invalidate_journals(conn, profile) { lock.commit().map_err(database_error)?; return Err(err); }",
     "expect_failing": [
       "rollback_is_profile_bound_and_failures_are_atomic"
     ],

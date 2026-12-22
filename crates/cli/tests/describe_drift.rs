@@ -206,6 +206,12 @@ fn python_catalog() -> Value {
         arguments.push(fee_flag.clone());
     }
     for command in commands.iter_mut() {
+        if get(command, "kind") == Some(&Value::Str("imports.rollback".into())) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(kassiber_pytext::loads(r#"{"name":"plan_digest","flags":["--plan-digest"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Use the plan_digest from the reviewed rollback preview with --confirm"}"#).unwrap());
+        }
         if matches!(get(command, "kind"), Some(Value::Str(kind)) if matches!(kind.as_str(), Some("profiles.create" | "profiles.set")))
         {
             let Value::List(arguments) = field(command, "arguments") else {
