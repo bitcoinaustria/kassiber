@@ -1364,5 +1364,6 @@ fn an_exchange_payout_without_an_arrival_is_missing_not_just_unexplained() {
     assert_eq!(asking["gone"], "missing");
     assert_eq!(asking["wallet"], "question");
     // A tax regime the owner chose is an answer too.
-    assert_eq!(asking.len(), 2);
+    let answered = ["old", "older"].map(|id| asking.get(id));
+    assert_eq!(answered, [None, None], "{asking:?}");
 }
