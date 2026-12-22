@@ -53,12 +53,37 @@ fn parse(text: &str) -> Settings {
     }
     settings
 }
-/// The options a `bitcoin.conf` gives mainnet: its global ones, then `[main]`'s.
+/// The options a `bitcoin.conf` gives mainnet, as Core reads them: `[main]` over
+/// the global ones, the first of repeated values, and nothing after a `#`.
+/// [`parse`] keeps the last value, which is fine for finding a node but not for
+/// deciding what one may delete.
 pub fn main_settings(text: &str) -> BTreeMap<String, String> {
-    let mut settings = parse(text);
-    let mut merged = settings.remove("global").unwrap_or_default();
-    merged.extend(settings.remove("main").unwrap_or_default());
-    merged
+    let (mut global, mut main) = (BTreeMap::new(), BTreeMap::new());
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            section = name.trim().to_owned();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = match section.as_str() {
+            "" => key.trim().to_owned(),
+            section => format!("{section}.{}", key.trim()),
+        };
+        let (options, key) = match key.split_once('.') {
+            Some(("main", key)) => (&mut main, key.to_owned()),
+            Some(_) => continue,
+            None => (&mut global, key),
+        };
+        options
+            .entry(key)
+            .or_insert_with(|| value.trim().to_owned());
+    }
+    global.extend(main);
+    global
 }
 pub fn reference(candidate: &Value) -> String {
     let parts = [

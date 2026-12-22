@@ -562,6 +562,7 @@ fn status_text(stage: &str, pct: u64) -> String {
         "drive" => t("onboarding:node.driveMissing"),
         "missing" => t("onboarding:node.missing"),
         "in_use" => t("onboarding:node.inUse"),
+        "existing_settings" => t("onboarding:node.folderSettings"),
         "wrong_chain" => t("onboarding:node.wrongChain"),
         "verification" => t("onboarding:node.invalid"),
         "unsupported" => t("onboarding:node.unsupported"),

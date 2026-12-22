@@ -18,12 +18,12 @@ pub fn holds_node(folder: &Path) -> bool {
 }
 
 /// The `-prune` value that keeps every block the folder has: 0 for an archive,
-/// 1 where the user prunes by hand, else a target in MiB.
+/// 1 to never prune on its own, else the user's target in MiB.
 pub fn prune_target(data: &Path) -> Result<u64> {
     let settings = settings(data)?;
     // Kassiber's Core reads neither file, so blocks kept elsewhere or options
     // included from another file would be missed.
-    if ["blocksdir", "includeconf"]
+    if ["blocksdir", "includeconf", "noprune", "noblocksdir"]
         .iter()
         .any(|key| settings.contains_key(*key))
     {
@@ -50,13 +50,17 @@ pub fn prune_target(data: &Path) -> Result<u64> {
     if bytes == 0 {
         return Err("storage");
     }
-    Ok(match configured {
-        0 if first => 0,
-        // Core deletes the oldest file first. The folder was pruned with a
-        // target nobody wrote down, so allow at least what it holds now.
-        0 => (bytes >> 20).saturating_add(1).max(PRUNED_MIB),
-        target => target,
-    })
+    match configured {
+        0 if first => Ok(0),
+        // The folder was pruned with a target nobody wrote down. Core prunes
+        // before it reaches a target, so any guess could delete blocks.
+        0 => Ok(1),
+        // Core deletes the oldest file first. Files that outgrew the target with
+        // the oldest still here were never pruned with it: the setting is new or
+        // was overridden, and applying it would delete an archive.
+        target if target > 1 && first && bytes >> 20 >= target => Err("existing_settings"),
+        target => Ok(target),
+    }
 }
 
 /// Options the folder's own Core ran with: `settings.json` (written by the Core
@@ -79,7 +83,18 @@ fn settings(data: &Path) -> Result<BTreeMap<String, String>> {
         Ok(read(path)?.map(|bytes| main_settings(&String::from_utf8_lossy(&bytes))))
     };
     let context = Context::from_env().map_err(|_| "storage")?;
+    // A folder may be named by one bitcoin.conf and hold another. Which one its
+    // Core read depends on how it was started, so they must agree.
     let mut found = BTreeMap::new();
+    let mut merge = |options: BTreeMap<String, String>| {
+        for (key, value) in options {
+            let known = found.entry(key.clone()).or_insert_with(|| value.clone());
+            if *known != value && key.contains("prune") {
+                return Err("existing_settings");
+            }
+        }
+        Ok(())
+    };
     for dir in context.bitcoin_core_dirs() {
         let Some(options) = conf(&dir.join("bitcoin.conf"))? else {
             continue;
@@ -90,10 +105,10 @@ fn settings(data: &Path) -> Result<BTreeMap<String, String>> {
             .and_then(|path| kassiber_paths::canonicalize(&path).ok())
             .is_some_and(|path| path == data);
         if names_it {
-            found.extend(options);
+            merge(options)?;
         }
     }
-    found.extend(conf(&data.join("bitcoin.conf"))?.unwrap_or_default());
+    merge(conf(&data.join("bitcoin.conf"))?.unwrap_or_default())?;
     if let Some(bytes) = read(&chain_dir(data).join("settings.json"))? {
         let saved: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|_| "existing_settings")?;
@@ -108,10 +123,40 @@ fn settings(data: &Path) -> Result<BTreeMap<String, String>> {
     Ok(found)
 }
 
-/// Core cannot build its block filter index once old blocks are gone, and
-/// refuses to start when asked to. Wallet scans work without it.
-pub fn can_index(data: &Path, target: u64) -> bool {
-    target == 0 || chain_dir(data).join("indexes/blockfilter/basic").is_dir()
+/// The indexes Core must maintain. A pruned node cannot build one later, so it
+/// keeps exactly those its owner runs: without them, pruning would delete blocks
+/// an index still needs. Wallet scans work without the block filter index.
+pub fn indexes(data: &Path, target: u64) -> Result<Vec<&'static str>> {
+    if target == 0 {
+        return Ok(vec!["-blockfilterindex=1"]);
+    }
+    let settings = settings(data)?;
+    let enabled = |key: &str| {
+        settings
+            .get(key)
+            .is_some_and(|value| !matches!(value.as_str(), "" | "0" | "false"))
+    };
+    Ok([
+        ("blockfilterindex", "-blockfilterindex=1"),
+        ("coinstatsindex", "-coinstatsindex=1"),
+    ]
+    .into_iter()
+    .filter(|(key, _)| enabled(key))
+    .map(|(_, flag)| flag)
+    .collect())
+}
+
+/// Kassiber's own wallet folder beside the node's. Core loads an unnamed wallet
+/// it finds in its wallet folder by itself, and that one may hold spending keys.
+pub fn wallet_dir(data: &Path) -> Result<PathBuf> {
+    let dir = data.join("kassiber-wallets");
+    match fs::create_dir(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err("storage"),
+    }
+    check_owned(&dir)?;
+    Ok(dir)
 }
 
 /// Whether another Core has the folder open.
@@ -164,7 +209,7 @@ mod tests {
         let data = node(archive.path(), &["blk00000.dat", "rev00000.dat"]);
         assert!(holds_node(&data) && !holds_node(archive.path()));
         assert_eq!(prune_target(&data), Ok(0));
-        assert!(can_index(&data, 0));
+        assert_eq!(indexes(&data, 0), Ok(vec!["-blockfilterindex=1"]));
         // Pruning that has not deleted anything yet is still the user's choice.
         fs::write(data.join("bitcoin.conf"), "[main]\nprune=50000\n").unwrap();
         assert_eq!(prune_target(&data), Ok(50000));
@@ -174,14 +219,39 @@ mod tests {
 
         let pruned = tempfile::tempdir().unwrap();
         let data = node(pruned.path(), &["blk00007.dat", "rev00007.dat"]);
-        assert_eq!(prune_target(&data), Ok(PRUNED_MIB));
-        assert!(!can_index(&data, PRUNED_MIB));
+        assert_eq!(prune_target(&data), Ok(1), "an unknown target never prunes");
+        // A leftover index folder may lag behind; only one in use is kept.
         fs::create_dir_all(data.join("regtest/indexes/blockfilter/basic")).unwrap();
-        assert!(can_index(&data, PRUNED_MIB));
-        // An unknown target never drops below what the folder holds.
-        let large = fs::File::create(data.join("regtest/blocks/blk00008.dat")).unwrap();
-        large.set_len(20 << 30).unwrap();
-        assert_eq!(prune_target(&data), Ok((20 << 10) + 1));
+        assert_eq!(indexes(&data, 1), Ok(vec![]));
+        fs::write(
+            data.join("bitcoin.conf"),
+            "blockfilterindex=basic\ncoinstatsindex=1\n",
+        )
+        .unwrap();
+        assert_eq!(
+            indexes(&data, 1),
+            Ok(vec!["-blockfilterindex=1", "-coinstatsindex=1"])
+        );
+    }
+
+    #[test]
+    fn a_prune_value_that_would_delete_an_archive_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = node(temp.path(), &["blk00000.dat"]);
+        let conf = |text: &str| fs::write(data.join("bitcoin.conf"), text).unwrap();
+        // Core takes the first value, and [main] before the global section.
+        conf("prune=0\nprune=10240\n");
+        assert_eq!(prune_target(&data), Ok(0));
+        conf("prune=10240 # soon\n[main]\nprune=0\n");
+        assert_eq!(prune_target(&data), Ok(0));
+        conf("[test]\nprune=10240\n");
+        assert_eq!(prune_target(&data), Ok(0));
+        let blocks = fs::File::create(data.join("regtest/blocks/blk00001.dat")).unwrap();
+        blocks.set_len(20 << 30).unwrap();
+        conf("prune=10240\n");
+        assert_eq!(prune_target(&data), Err("existing_settings"));
+        conf("prune=30000\n");
+        assert_eq!(prune_target(&data), Ok(30000));
     }
 
     #[test]

@@ -631,7 +631,7 @@
     "folderError": "Choose a writable local folder without an existing “Kassiber Bitcoin Core” subfolder, or use the default.",
     "existingHelp": "Kassiber downloads Bitcoin Core from bitcoincore.org and checks it before starting it. The blocks you already have are not downloaded again.",
     "existingArchive": "Uses the Bitcoin Core data already in this folder, with every block. Quit any other Bitcoin Core that uses it before you start.",
-    "existingPruned": "Uses the Bitcoin Core data already in this folder and keeps its current space limit. Quit any other Bitcoin Core that uses it before you start.",
+    "existingPruned": "Uses the Bitcoin Core data already in this folder and keeps its pruning setting. Quit any other Bitcoin Core that uses it before you start.",
     "inUse": "Another Bitcoin Core is using this data. Quit it, then start again.",
     "wrongChain": "This data follows a different chain that split from Bitcoin in 2026. Core was stopped. Use another folder or another node.",
     "folderSettings": "This node keeps blocks elsewhere or uses settings Kassiber can’t keep. Start it yourself and connect to it instead.",
