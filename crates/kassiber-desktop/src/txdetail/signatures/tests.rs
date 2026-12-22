@@ -43,8 +43,8 @@ fn data(checks: Vec<Value>, count: u64, next: Value) -> Value {
         "count": count, "versions": false, "checks": checks, "next": next})
 }
 
-fn respond(a: &mut App, tag: &str, kind: &str, data: Value) {
-    let id = pending(a, tag);
+fn respond(a: &mut App, kind: &str, data: Value) {
+    let id = pending(a);
     answer(a, &id, kind, data);
     a.pump();
     assert!(
@@ -53,11 +53,11 @@ fn respond(a: &mut App, tag: &str, kind: &str, data: Value) {
     );
 }
 
-fn pending(a: &mut App, tag: &str) -> String {
+fn pending(a: &mut App) -> String {
     let id = a
         .pending
         .iter()
-        .find(|(_, (t, _, _))| *t == tag)
+        .find(|(_, (t, _, _))| *t == TAG)
         .unwrap()
         .0
         .clone();
@@ -97,7 +97,7 @@ fn opening_reads_saved_checks_and_only_the_button_verifies() {
         assert_eq!(a.sent[0].0, KIND);
         assert_eq!(a.sent[0].1["row"], "row");
         assert!(a.sent[0].1["expected_scope"].is_object());
-        respond(a, TAG, KIND, data(vec![], 0, Value::Null));
+        respond(a, KIND, data(vec![], 0, Value::Null));
     });
     for _ in 0..3 {
         rt.frame(1. / 60.);
@@ -112,13 +112,13 @@ fn opening_reads_saved_checks_and_only_the_button_verifies() {
     rt.update(|a, _| {
         let mut reply = data(vec![check(1, "Alice")], 1, Value::Null);
         reply["verified"] = json!("01".repeat(32));
-        respond(a, VERIFY_TAG, VERIFY, reply);
+        respond(a, VERIFY, reply);
     });
     for _ in 0..3 {
         rt.frame(1. / 60.);
     }
     assert!(rt.find("txd-signature-0").is_some());
-    assert!(!state(&rt.state).busy);
+    assert!(!state(&rt.state).busy());
 }
 
 #[test]
@@ -131,20 +131,15 @@ fn refusals_name_the_next_step_and_keep_saved_checks() {
     ] {
         let mut a = app();
         open_read(&mut a);
-        respond(
-            &mut a,
-            TAG,
-            KIND,
-            data(vec![check(1, "Alice")], 1, Value::Null),
-        );
+        respond(&mut a, KIND, data(vec![check(1, "Alice")], 1, Value::Null));
         verify(&mut a);
-        let id = pending(&mut a, VERIFY_TAG);
+        let id = pending(&mut a);
         answer_error(&mut a, &id, json!({"code": code, "message": "x"}));
         a.pump();
         let s = state(&a);
         assert_eq!(s.error, Some(t(&format!("transactions:signatures.{key}"))));
         assert_eq!(s.data["checks"].as_array().unwrap().len(), 1);
-        assert!(!s.busy);
+        assert!(!s.busy());
     }
 }
 
@@ -153,7 +148,7 @@ fn older_checks_are_added_once_and_only_for_the_same_rule() {
     for same in [true, false] {
         let mut a = app();
         open_read(&mut a);
-        respond(&mut a, TAG, KIND, data(vec![check(2, "Bob")], 2, json!(7)));
+        respond(&mut a, KIND, data(vec![check(2, "Bob")], 2, json!(7)));
         older(&mut a);
         older(&mut a);
         assert_eq!(a.sent.len(), 2);
@@ -162,7 +157,7 @@ fn older_checks_are_added_once_and_only_for_the_same_rule() {
         if !same {
             page["policy"] = json!("another");
         }
-        respond(&mut a, TAG, KIND, page);
+        respond(&mut a, KIND, page);
         let list = state(&a).data["checks"].as_array().unwrap();
         assert_eq!(list.len(), if same { 2 } else { 1 });
     }
@@ -188,12 +183,7 @@ fn other_rows_and_hidden_amounts_show_nothing() {
     }
     let mut a = app();
     open_read(&mut a);
-    respond(
-        &mut a,
-        TAG,
-        KIND,
-        data(vec![check(1, "Alice")], 1, Value::Null),
-    );
+    respond(&mut a, KIND, data(vec![check(1, "Alice")], 1, Value::Null));
     assert!(drawn(&a));
     a.prefs.privacy = Privacy::HideAmounts;
     assert!(!drawn(&a));
@@ -205,6 +195,70 @@ fn other_rows_and_hidden_amounts_show_nothing() {
     open_read(&mut a);
     let mut unsupported = data(vec![], 0, Value::Null);
     unsupported["supported"] = json!(false);
-    respond(&mut a, TAG, KIND, unsupported);
+    respond(&mut a, KIND, unsupported);
     assert!(!drawn(&a));
+}
+
+#[test]
+fn an_answer_reaches_the_panel_that_asked_and_nobody_once_it_is_gone() {
+    use crate::txdetail::TabSlot;
+    // Parked behind another tab, the panel still takes its answer.
+    let mut a = app();
+    open_read(&mut a);
+    let parked = a.detail.open.take();
+    a.detail.tabs = vec![TabSlot {
+        parked,
+        pinned: true,
+    }];
+    let mut other = app();
+    a.detail.open = other.detail.open.take();
+    respond(&mut a, KIND, data(vec![check(1, "Alice")], 1, Value::Null));
+    let slot = a.detail.tabs[0].parked.as_ref().unwrap();
+    assert_eq!(slot.signatures.data["count"], 1);
+    assert!(
+        state(&a).data.is_null(),
+        "never another panel of the same row"
+    );
+
+    // Once the panel dropped the request, its answer reaches nobody and the
+    // next request is not held up.
+    let mut a = app();
+    open_read(&mut a);
+    let old = pending(&mut a);
+    a.detail.open.as_mut().unwrap().signatures = State::default();
+    open_read(&mut a);
+    let new = a
+        .pending
+        .iter()
+        .find(|(id, (tag, _, _))| *tag == TAG && **id != old)
+        .unwrap()
+        .0
+        .clone();
+    drop_answers(&mut a);
+    answer(
+        &mut a,
+        &old,
+        KIND,
+        data(vec![check(1, "Old")], 1, Value::Null),
+    );
+    a.pump();
+    assert!(state(&a).data.is_null());
+    answer(
+        &mut a,
+        &new,
+        KIND,
+        data(vec![check(2, "New")], 2, Value::Null),
+    );
+    a.pump();
+    assert_eq!(state(&a).data["count"], 2);
+}
+
+#[test]
+fn a_name_given_after_the_check_says_so() {
+    let key = json!({"fingerprint": "c7d82f40", "name": "Alice"});
+    assert_eq!(key_name(&key), "Alice");
+    let mut later = key;
+    later["named_later"] = json!(true);
+    let shown = key_name(&later);
+    assert!(shown.contains("Alice") && shown != "Alice", "{shown}");
 }

@@ -6,7 +6,7 @@ use crate::{
     app::Ticket,
     i18n::tr,
     settings::controls::PressIf,
-    txdetail::signatures::{checked_at, key_line, rule},
+    txdetail::signatures::{checked_at, key_line, key_name, rule},
     ui::button::{Size, Variant, button, icon_button},
 };
 
@@ -234,9 +234,9 @@ fn payment(tk: &Tk, p: &Value) -> El {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|k| {
-            let name = k["name"].as_str().filter(|n| !n.is_empty());
-            name.or(k["fingerprint"].as_str()).unwrap_or_default()
+        .map(|k| match key_name(k) {
+            name if name.is_empty() => k["fingerprint"].as_str().unwrap_or_default().to_owned(),
+            name => name,
         })
         .collect::<Vec<_>>()
         .join(" · ");

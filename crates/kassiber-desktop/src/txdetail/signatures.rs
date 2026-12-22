@@ -3,9 +3,9 @@
 //! Opening the panel reads the saved checks (`ui.transactions.signatures`).
 //! Only the button verifies the transaction stored in this book and saves
 //! the result. Neither asks a server, a device or another application.
-use super::{Open, Target, active_target, send_to, widgets};
+use super::{Open, Target, active_target, widgets};
 use crate::{
-    app::{App, Reply},
+    app::{App, Reply, Ticket},
     i18n::{t, tc, tr},
     icons as I,
     settings::controls::PressIf,
@@ -21,17 +21,44 @@ use rune::{El, col, row, text};
 use serde_json::{Value, json};
 
 pub(super) const TAG: &str = "txd.signatures";
-pub(super) const VERIFY_TAG: &str = "txd.signatures_verify";
 const KIND: &str = "ui.transactions.signatures";
 const VERIFY: &str = "ui.transactions.signatures.verify";
 
 #[derive(Default)]
 pub(super) struct State {
     data: Value,
-    /// A requested page or check is on its way.
-    busy: bool,
+    /// The panel's own read. Replacing this state revokes both answers.
+    reading: Option<Ticket>,
+    /// A requested page or check on its way.
+    asked: Option<(Asked, Ticket)>,
     error: Option<String>,
     expanded: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Older,
+    Check,
+}
+
+impl State {
+    fn busy(&self) -> bool {
+        self.asked.is_some()
+    }
+
+    /// Whether this answer is the panel's own read (`Some(None)`) or a
+    /// request the user made.
+    fn answered(&self, app: &App) -> Option<Option<Asked>> {
+        if let Some((what, ticket)) = &self.asked
+            && ticket.answers(app)
+        {
+            return Some(Some(*what));
+        }
+        self.reading
+            .as_ref()
+            .is_some_and(|ticket| ticket.answers(app))
+            .then_some(None)
+    }
 }
 
 /// An outgoing on-chain Bitcoin row. The daemon decides whether its wallet's
@@ -55,37 +82,41 @@ pub(super) fn read(app: &mut App, to: &Target) {
         return;
     }
     let args = json!({"row": to.tx, "expected_scope": scope});
-    send_to(app, to.clone(), KIND, args, TAG);
+    let ticket = app.send_ticket(KIND, args, TAG);
+    if let Some(o) = super::panel_mut(app, to) {
+        o.signatures.reading = Some(ticket);
+    }
 }
 
 fn older(app: &mut App) {
-    let to = active_target(app, json!("older"));
-    let scope = app.expected_scope();
-    let Some(s) = app.detail.open.as_mut().map(|o| &mut o.signatures) else {
-        return;
+    let next = match &app.detail.open {
+        Some(o) => o.signatures.data["next"].clone(),
+        None => return,
     };
-    if s.busy || s.data["next"].is_null() {
-        return;
+    if !next.is_null() {
+        ask(app, Asked::Older, KIND, "through", next);
     }
-    s.busy = true;
-    let args = json!({"row": to.tx, "through": s.data["next"], "expected_scope": scope});
-    send_to(app, to, KIND, args, TAG);
 }
 
 fn verify(app: &mut App) {
-    let to = active_target(app, Value::Null);
-    let scope = app.expected_scope();
-    let Some(o) = app.detail.open.as_mut() else {
+    let policy = match &app.detail.open {
+        Some(o) if o.signatures.data["supported"] == true => o.signatures.data["policy"].clone(),
+        _ => return,
+    };
+    ask(app, Asked::Check, VERIFY, "policy", policy);
+}
+
+fn ask(app: &mut App, what: Asked, kind: &str, key: &str, value: Value) {
+    let Some(o) = app.detail.open.as_ref().filter(|o| !o.signatures.busy()) else {
         return;
     };
-    let s = &mut o.signatures;
-    if s.busy || s.data["supported"] != true {
-        return;
+    let mut args = json!({"row": o.id(), "expected_scope": app.expected_scope()});
+    args[key] = value;
+    let ticket = app.send_ticket(kind, args, TAG);
+    if let Some(o) = app.detail.open.as_mut() {
+        o.signatures.error = None;
+        o.signatures.asked = Some((what, ticket));
     }
-    s.busy = true;
-    s.error = None;
-    let args = json!({"row": to.tx, "policy": s.data["policy"], "expected_scope": scope});
-    send_to(app, to, VERIFY, args, VERIFY_TAG);
 }
 
 /// Reads the shown payment again after its wallet's key names changed.
@@ -96,27 +127,42 @@ pub(crate) fn reload(app: &mut App) {
     }
 }
 
-pub(super) fn reply(app: &mut App, to: Option<&Target>, tag: &str, r: &Reply) {
-    let Some(to) = to else { return };
-    let Some(o) = super::panel_mut(app, to) else {
+pub(super) fn reply(app: &mut App, r: &Reply) {
+    // The panel can have been parked behind another tab since it asked.
+    let panels = || {
+        let parked = app.detail.tabs.iter().map(|t| t.parked.as_deref());
+        std::iter::once(app.detail.open.as_deref()).chain(parked)
+    };
+    let Some((serial, asked)) = panels()
+        .flatten()
+        .find_map(|o| Some((o.serial, o.signatures.answered(app)?)))
+    else {
         return;
     };
+    let to = Target {
+        panel: serial,
+        ..Target::nowhere()
+    };
+    let Some(o) = super::panel_mut(app, &to) else {
+        return;
+    };
+    let id = o.id().map(str::to_owned);
     let s = &mut o.signatures;
-    let older = to.key == "older";
-    if older || tag == VERIFY_TAG {
-        s.busy = false;
+    match asked {
+        Some(_) => s.asked = None,
+        None => s.reading = None,
     }
     if r.error.is_some() {
         // A failed display read leaves the section out; a requested one says why.
-        if older || tag == VERIFY_TAG {
+        if asked.is_some() {
             s.error = Some(message(r));
         }
         return;
     }
-    if r.data["row"] != json!(to.tx) {
+    if r.data["row"].as_str() != id.as_deref() {
         return;
     }
-    if older {
+    if asked == Some(Asked::Older) {
         if r.data["policy"] != s.data["policy"] {
             return;
         }
@@ -129,7 +175,7 @@ pub(super) fn reply(app: &mut App, to: Option<&Target>, tag: &str, r: &Reply) {
     }
     s.data = r.data.clone();
     s.error = None;
-    if tag == VERIFY_TAG && s.data["versions"] == true {
+    if asked == Some(Asked::Check) && s.data["versions"] == true {
         s.expanded = true;
     }
 }
@@ -164,6 +210,16 @@ fn small(tk: &Tk, s: String) -> El {
         .color(tk.muted_fg)
         .wrap()
         .w_full()
+}
+
+/// The name a check shows for a key. One given only after the check says so.
+pub(crate) fn key_name(key: &Value) -> String {
+    let name = key["name"].as_str().unwrap_or_default();
+    if key["named_later"] == true {
+        tr("transactions:signatures.namedLater", &[("name", name)])
+    } else {
+        name.to_owned()
+    }
 }
 
 /// One key: its name and master fingerprint.
@@ -208,7 +264,7 @@ fn check(tk: &Tk, check: &Value, stored: bool) -> El {
         out = out.child(key_line(
             tk,
             key["fingerprint"].as_str().unwrap_or_default(),
-            key["name"].as_str().unwrap_or_default(),
+            &key_name(key),
         ));
     }
     if check["source"] == "psbt" {
@@ -288,7 +344,15 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
         body = body.child(ui::error_line(tk, e.clone()));
     }
     let action = |key: &str, variant, label: String| {
-        button(tk, key.to_owned(), variant, Size::Xs, None, &label, !s.busy)
+        button(
+            tk,
+            key.to_owned(),
+            variant,
+            Size::Xs,
+            None,
+            &label,
+            !s.busy(),
+        )
     };
     let mut actions = row()
         .w_full()
@@ -305,7 +369,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                     "transactions:signatures.verify"
                 }),
             )
-            .press_if(!s.busy, verify),
+            .press_if(!s.busy(), verify),
         );
     if count > 1 {
         let label = if s.expanded {
@@ -328,10 +392,10 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                 Variant::Ghost,
                 t("transactions:signatures.older"),
             )
-            .press_if(!s.busy, older),
+            .press_if(!s.busy(), older),
         );
     }
-    if s.busy {
+    if s.busy() {
         actions = actions.child(ui::loading(tk.r(1.), tk.muted_fg));
     }
     Some(body.child(actions))
@@ -339,8 +403,6 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
 
 /// SYNTHETIC: `checks` as the daemon returns them for a 2-of-3 wallet.
 pub(super) fn scene(app: &mut App, versions: bool, empty: bool) {
-    // The demo wallet's own answer must not replace the sample.
-    app.detail.targets.remove(TAG);
     let Some(o) = app.detail.open.as_deref_mut() else {
         return;
     };
@@ -353,7 +415,8 @@ pub(super) fn scene(app: &mut App, versions: bool, empty: bool) {
         "1c3fb8d96e4a9270",
         "2026-11-03T16:32:00Z",
     );
-    let backup = key("f129ca60", "");
+    let mut backup = key("f129ca60", "Backup");
+    backup["named_later"] = json!(true);
     let second = entry(
         vec![&finance, &backup],
         "e0785c649a7fc83d",

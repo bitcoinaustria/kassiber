@@ -1019,9 +1019,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     // the panel it was sent for, shown or parked.
     let target = take_target(app, tag);
     match tag {
-        signatures::TAG | signatures::VERIFY_TAG => {
-            signatures::reply(app, target.as_ref(), tag, r);
-        }
+        signatures::TAG => signatures::reply(app, r),
         "txd.resolve" | "txd.reload" => {
             let Some(to) = target else { return };
             on_resolved(app, &to, tag == "txd.reload", r);
