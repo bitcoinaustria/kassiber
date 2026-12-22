@@ -1549,6 +1549,8 @@ impl App {
             self.encrypted = true;
             self.lock_session(false);
             self.lock.pending_project = Some(env["data"]["project"].clone());
+            // This challenge follows an explicit request to open a set.
+            self.secrets.auto_prompt_pending = true;
             return true;
         }
         if scope == "unlock_database" {

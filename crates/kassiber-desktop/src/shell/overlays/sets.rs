@@ -109,6 +109,8 @@ fn choose(app: &mut App, id: &str) {
     app.encrypted = choice.encrypted;
     app.daemon_auth_required = false;
     app.secrets.status = None;
+    // Choosing a target cancels any queued launch prompt. Only Unlock may open it.
+    app.secrets.auto_prompt_pending = false;
     app.lock = LockUi {
         sets: std::mem::take(&mut app.lock.sets),
         pending_project,
@@ -463,6 +465,7 @@ mod tests {
     #[test]
     fn changing_target_clears_the_draft_and_waits_for_explicit_unlock() {
         let mut a = locked();
+        crate::secrets::poll(&mut a, &mut Tx::default());
         assert_eq!(a.lock.sets.choices.len(), 3);
         assert!(a.read("ui.projects.list").is_none());
         a.lock.passphrase = TextEdit::new("discarded");
@@ -470,8 +473,11 @@ mod tests {
         a.lock.error = Some("old".into());
         a.lock.enroll_touch_id = Some(true);
         let sent = a.sent.len();
+        a.secrets.auto_prompt_pending = true;
         choose(&mut a, "b");
+        crate::secrets::poll(&mut a, &mut Tx::default());
         assert!(a.locked && a.passphrase_required());
+        assert!(!a.secrets.auto_prompt_pending);
         assert_eq!(book_name(&a).as_deref(), Some("Second"));
         assert_eq!(a.sent.len(), sent);
         assert!(a.lock.passphrase.text.is_empty() && !a.lock.revealed);

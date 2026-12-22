@@ -431,11 +431,6 @@ pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
         // Another book's enrollment must not drive this one's controls while its read runs.
         if before.as_ref().is_some_and(|b| b.root != now.root) {
             app.secrets.status = None;
-            // Opening another book that asks for its passphrase: the user just asked for it, so
-            // Touch ID may prompt by itself as at launch (once its status says it can).
-            if now.locked && pending_root(app).is_some() {
-                app.secrets.auto_prompt_pending = true;
-            }
         }
         if became(before.as_ref().map(|b| b.locked), now.locked)
             || became(before.as_ref().map(|b| b.settings_open), now.settings_open)
