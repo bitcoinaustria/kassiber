@@ -54,6 +54,7 @@ fn fixture(rows: usize) -> Connection {
     conn.execute_batch(
         "ALTER TABLE transactions ADD COLUMN raw_json TEXT;
         ALTER TABLE transactions ADD COLUMN occurred_at TEXT;
+        ALTER TABLE transactions ADD COLUMN external_id TEXT;
         ALTER TABLE transactions ADD COLUMN excluded INTEGER DEFAULT 0;
         BEGIN",
     )

@@ -1,4 +1,4 @@
-//! Inspect only members of the run that inserted them. A repeated txid
+//! Inspect run membership and pre-run observations separately. A repeated txid
 //! is neither evidence of a bad import nor a reason to merge two rows.
 use super::*;
 
@@ -26,7 +26,10 @@ fn candidates(
         | Format::TwentyOne => {
             "(instr(t.raw_json, char(65279)) OR instr(t.raw_json, '\\u'))
              AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(t.raw_json)
-                THEN t.raw_json ELSE '{}' END) j WHERE substr(j.key,1,1)=char(65279))"
+                THEN t.raw_json ELSE '{}' END) j WHERE substr(j.key,1,1)=char(65279)
+                AND NOT (?2='csv' AND lower(trim(substr(j.key,2)))='memo'
+                    AND coalesce(trim(t.external_id),'')<>''
+                    AND t.external_id IS json_extract(j.json,'$.txid')))"
         }
         Format::Binance => {
             "t.occurred_at < '2009-01-03' AND EXISTS (SELECT 1 FROM json_each(
@@ -35,6 +38,24 @@ fn candidates(
         }
         _ => return Ok(None),
     };
+    // Older books can predate run membership entirely. With no source
+    // format on the row, fail closed for the same family of damaged keys.
+    if let Scope::Wallet(wallet) = scope {
+        let sql = format!(
+            "SELECT count(*) FROM transactions t
+             WHERE t.profile_id=?1 AND t.wallet_id=?3 AND t.excluded=0
+             AND {predicate} AND NOT EXISTS (SELECT 1 FROM import_batch_transactions bt
+                 WHERE bt.transaction_id=t.id)"
+        );
+        let rows: i64 = conn
+            .query_row(&sql, params![profile, format.name(), wallet], |r| r.get(0))
+            .map_err(database_error)?;
+        if rows > 0 {
+            return Err(AppError::new("conflict", "Older transactions without an import run may have a misread column or timestamp.")
+                .with_details(dict([("rows", Py::from(rows))]))
+                .with_hint("Compare the original export with the book. Review and exclude affected transactions individually before re-importing to avoid duplicate bookings."));
+        }
+    }
     // Let SQLite look up a listed run directly by primary key.
     let (column, reference) = match scope {
         Scope::Batch(id) => ("b.id", id),

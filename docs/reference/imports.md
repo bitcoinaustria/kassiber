@@ -213,8 +213,9 @@ leading byte order mark (BOM). The reader removes it before parsing quotes,
 column names or JSON. The original file and its recorded hash stay unchanged.
 Use unique column names. A repeated name, including differences only in case
 or surrounding or repeated whitespace, can hide a fee or change an asset.
-Kassiber refuses these tables before mapping rows. Empty spacer cells in a
-ledger sheet are ignored.
+Kassiber refuses these tables before mapping rows. Empty spacer columns in a
+ledger sheet or CSV are ignored. Multiple unnamed CSV columns containing data
+need unique headings.
 
 The generic ledger also accepts UTF-16LE and UTF-16BE with a BOM. A malformed
 signed file is refused. The workbook evidence viewer can label an unsigned
@@ -1103,7 +1104,14 @@ The list and rollback preview include `import_review` for suspect runs. Its
 `dividend_time` means a Binance supplemental row with a dividend timestamp
 was booked before Bitcoin existed. The check is local. It cannot find
 discarded columns, missing raw evidence or runs that only enriched other rows.
-An alert alone does not establish that the booking is wrong.
+An alert alone does not establish that the booking is wrong. Generic CSV
+rows with a BOM on `Memo` alone and a matching stored `txid` stay eligible
+for re-import.
+
+Older books can contain transactions with no recorded import run. The same
+check on active wallet rows also protects these transactions during import
+and sync. Such rows have no run to undo. Compare the original with the book
+and review affected rows individually before excluding any.
 
 1. Compare the original first column with the stored direction, asset, fee
    and transaction ID, or check the dividend date. If you already repeated the
@@ -1902,11 +1910,19 @@ paste `gethistory` JSON, optionally paste `listcoins` / `listunspentcoins` and
 `listpaymentsincoinjoin`, or `wallet_json`. The UI converts those pasted
 responses into the same sanitized bundle shape internally. A prebuilt local
 bundle file is still accepted for advanced/import-script workflows.
-Wasabi RPC is disabled by default, listens locally on `127.0.0.1:37128` when
-enabled, and may be anonymous or protected with `JsonRpcUser` /
-`JsonRpcPassword` Basic Auth in Wasabi's `Config.json`. If Basic Auth is
-enabled, pass `-u user:password` to the local `curl` command before pasting the
-result into Kassiber.
+A file may also contain a bare history list or a successful RPC `result`
+with nonempty Wasabi history rows (`tx`, `datetime`, `amount`). For an empty
+history use `{"gethistory":[]}`. Smart Import recognizes native history rows
+and opens manual file setup. Select the destination wallet and file there.
+Native Wallet.json backups and RPC errors are refused. A failed optional
+`getwalletinfo` alongside usable history sets `wasabi_wallet_info_unavailable`
+in the result. A failed coin list never clears the inventory.
+
+Wasabi RPC is off by default. Its default endpoint is `127.0.0.1:37128`.
+[Wasabi 2.8.2 and later](https://github.com/WalletWasabi/WalletWasabi/blob/v2.8.2/WalletWasabi/Rpc/JsonRpcServer.cs)
+require Basic Auth with `JsonRpcUser` and `JsonRpcPassword`. Older versions
+may allow anonymous access. Keep credentials out of pasted data and shell
+history. Kassiber makes no RPC request when importing these exports.
 
 Import directly:
 
@@ -1925,7 +1941,9 @@ Behavior:
   supply the event date. The fallback supplies no confirmation time.
   For example, `1576568069` becomes `2019-12-17T07:34:29Z`. The time also
   supplies `confirmed_at` for a positive block height, excluding the mempool
-  and unknown height markers. Fractional block heights are rejected in both
+  and unknown height markers (`Mempool`, `Unknown`, 2147483646 and 2147483647).
+  A pending snapshot cannot replace a mined transaction's height or CoinJoin
+  status. Fractional block heights are rejected in both
   history and coin lists. Each pasted RPC response may start with a BOM.
 - JSON numeric amounts must be integer tokens in satoshis. Decimal or exponent
   tokens, including `1.0` and `1e0`, are refused rather than guessed to be BTC or sats. Legacy

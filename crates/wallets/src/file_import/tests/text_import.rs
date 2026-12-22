@@ -1,6 +1,79 @@
 use super::*;
 
 #[test]
+fn legacy_bom_without_run_stops_rebooking_before_any_insert() {
+    for (format, header, row) in [
+        (
+            Format::Csv,
+            "txid,date,direction,asset,amount",
+            "a,2025-01-02,inbound,BTC,0.02",
+        ),
+        (
+            Format::BtcpayCsv,
+            "TransactionId,Timestamp,Currency,Amount",
+            "a,2025-01-02,BTC,0.02",
+        ),
+    ] {
+        let conn = fixture();
+        let input = format!("{header}\n{row}\n");
+        import_kind(&conn, &format!("ignored_{input}"), format).unwrap();
+        conn.execute_batch(
+            "DELETE FROM import_batches;
+            UPDATE transactions SET raw_json=replace(raw_json,'ignored_',char(65279));",
+        )
+        .unwrap();
+        assert_eq!(
+            scalar(&conn, "SELECT count(*) FROM import_batch_transactions"),
+            0
+        );
+        let err = import_kind(&conn, &format!("\u{feff}{input}"), format).unwrap_err();
+        assert_eq!(err.code, "conflict");
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM import_batches"), 0);
+        conn.execute_batch("UPDATE transactions SET excluded=1")
+            .unwrap();
+        import_kind(&conn, &input, format).unwrap();
+        assert_eq!(
+            scalar(&conn, "SELECT count(*) FROM transactions WHERE excluded=0"),
+            1
+        );
+    }
+}
+
+#[test]
+fn harmless_bom_memo_with_retained_id_does_not_lock_wallet() {
+    let conn = fixture();
+    import(&conn, "Memo,txid,date,amount\nfirst,a,2025-01-02,1").unwrap();
+    conn.execute_batch(
+        "UPDATE transactions SET raw_json=replace(raw_json,'Memo',char(65279)||'Memo')",
+    )
+    .unwrap();
+    import(
+        &conn,
+        "Memo,txid,date,amount\nfirst,a,2025-01-02,1\nsecond,b,2025-01-03,2",
+    )
+    .unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 2);
+}
+
+#[test]
+fn blank_spacers_do_not_hide_data_or_change_import_identity() {
+    let conn = fixture();
+    import(
+        &conn,
+        "date,txid,direction,asset,amount,,,\n2025-01-01,a,inbound,BTC,1,,,",
+    )
+    .unwrap();
+    import(
+        &conn,
+        "date, ,txid,,direction,asset,amount\n2025-01-01,,a,,inbound,BTC,1",
+    )
+    .unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+    assert!(csv::rows("date,amount,,,\n2025-01-01,1,,hidden,").is_err());
+}
+
+#[test]
 fn retained_aliases_use_the_last_value_without_admitting_ambiguous_files() {
     let row = csv::Row {
         headers: vec!["Amount".into(), "AMOUNT".into()],
@@ -83,6 +156,9 @@ fn wasabi_seconds_are_utc_and_only_confirmed_at_block_height() {
         ("-1", false),
         ("2147483646", false),
         ("2147483647", false),
+        (r#""Mempool""#, false),
+        (r#""Unknown""#, false),
+        (r#""608500""#, true),
         ("608500", true),
     ] {
         let conn = fixture();
@@ -124,6 +200,68 @@ fn wasabi_seconds_are_utc_and_only_confirmed_at_block_height() {
             i64::from(!confirmed)
         );
     }
+}
+
+#[test]
+fn wasabi_rpc_result_imports_once_and_errors_never_look_like_empty_wallets() {
+    let conn = fixture();
+    for invalid in [
+        r#"{"WalletName":"private-value","HdPubKeys":[],"MinGapLimit":21}"#,
+        r#"{"error":{"message":"private-value"},"result":null}"#,
+        r#"{"rpc":{"gethistory":{"error":{"message":"private-value"},"result":[]}}}"#,
+        r#"{"gethistory":{"result":null}}"#,
+        r#"{"result":[{"txid":"private-value","index":1,"amount":12}]}"#,
+    ] {
+        let error = import_kind(&conn, invalid, Format::Wasabi).unwrap_err();
+        assert_eq!(error.code, "validation");
+        assert!(!format!("{error:?}").contains("private-value"));
+    }
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM import_batches"), 0);
+    let response = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"result":[{{"tx":"{}","datetime":1576568069,"height":3,"amount":12345}}]}}"#,
+        "aa".repeat(32)
+    );
+    import_kind(&conn, &response, Format::Wasabi).unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+    let bundle = response.replace("result", "gethistory");
+    let with_error = |name| {
+        bundle.replace(
+            r#""id":1"#,
+            &format!(r#""{name}":{{"error":{{"message":"private-value"}}}}"#),
+        )
+    };
+    assert!(import_kind(&conn, &with_error("listcoins"), Format::Wasabi).is_err());
+    let outcome = import_kind(&conn, &with_error("getwalletinfo"), Format::Wasabi).unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&outcome, "wasabi_wallet_info_unavailable"),
+        Some(&Py::Bool(true))
+    );
+    assert!(!format!("{outcome:?}").contains("private-value"));
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+}
+
+#[test]
+fn wasabi_confirmation_advances_height_and_stale_snapshots_cannot_revert_it() {
+    let conn = fixture();
+    let pending = format!(
+        r#"{{"gethistory":[{{"tx":"{}","datetime":1576568069,"height":2147483646,"amount":12345,"islikelycoinjoin":true}}]}}"#,
+        "aa".repeat(32)
+    );
+    let mined = pending
+        .replace("2147483646", "608500")
+        .replace("true", "false");
+    for snapshot in [&pending, &mined, &pending] {
+        import_kind(&conn, snapshot, Format::Wasabi).unwrap();
+    }
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+    let correct = || {
+        scalar(&conn,"SELECT count(*) FROM transactions WHERE confirmed_at IS NOT NULL AND json_extract(raw_json,'$.height')=608500 AND kind='deposit' AND review_status IS NULL")
+    };
+    assert_eq!(correct(), 1);
+    conn.execute_batch("UPDATE transactions SET raw_json=json_set(raw_json,'$.height',2147483646)")
+        .unwrap();
+    import_kind(&conn, &mined, Format::Wasabi).unwrap();
+    assert_eq!(correct(), 1);
 }
 
 #[test]

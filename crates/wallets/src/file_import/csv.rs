@@ -82,16 +82,31 @@ pub(super) fn rows_delimited(text: &str, delimiter: char) -> Result<Vec<Row>, Ap
         return Ok(vec![]);
     };
     validate_headers(&header)?;
+    // Coinos v3 uses one unnamed column positionally. Multiple unnamed
+    // columns are safe only if they are empty spreadsheet spacers.
+    let spacers = header.iter().filter(|h| h.trim().is_empty()).count() > 1;
+    let headers: Vec<_> = header
+        .iter()
+        .filter(|h| !spacers || !h.trim().is_empty())
+        .cloned()
+        .collect();
     records
         .map(|row| {
             let rest = (row.len() > header.len()).then(|| row[header.len()..].to_vec());
             let mut object = serde_json::Map::new();
             for (i, key) in header.iter().enumerate() {
+                if spacers && key.trim().is_empty() {
+                    if row.get(i).is_some_and(|v| !v.trim().is_empty()) {
+                        return Err(AppError::new("validation", "Data in an unnamed CSV column")
+                            .with_hint("Give each populated column a unique heading."));
+                    }
+                    continue;
+                }
                 object.insert(key.clone(), row.get(i).map_or(Json::Null, |v| json!(v)));
             }
             Ok(Row {
                 data: Json::Object(object),
-                headers: header.clone(),
+                headers: headers.clone(),
                 rest,
                 original: None,
             })
@@ -211,7 +226,12 @@ pub(super) fn check_text(text: &str) -> Result<(), AppError> {
 }
 
 pub(super) fn validate_headers(headers: &[String]) -> Result<(), AppError> {
-    validate_columns(headers.iter().enumerate())
+    validate_columns(
+        headers
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| !h.trim().is_empty()),
+    )
 }
 
 pub(super) fn validate_columns<'a>(

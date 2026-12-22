@@ -7159,8 +7159,8 @@
   {
     "id": "W-wasabi-rpc-result",
     "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "return get(v, \"result\").unwrap_or(v).clone();",
-    "replace": "return v.clone();",
+    "find": "return Ok(get(v, \"result\").unwrap_or(v).clone());",
+    "replace": "return Ok(v.clone());",
     "expect_failing": [
       "python_wasabi_import_vectors"
     ],
@@ -7169,8 +7169,8 @@
   {
     "id": "W-wasabi-nested-section",
     "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "let found = section(field(v, container), names);",
-    "replace": "let found = section(&Py::Null, names);",
+    "find": "let found = section(field(v, container), names)?;",
+    "replace": "let found = section(&Py::Null, names)?;",
     "expect_failing": [
       "python_wasabi_import_vectors"
     ],

@@ -140,6 +140,14 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     if masked != text {
         return Candidate::blocked("private_material");
     }
+    if trimmed.starts_with(['{', '[']) && trimmed.contains("\"datetime\"") {
+        if let Some(count) = super::super::wasabi::history_count(trimmed) {
+            if count > 20_000 {
+                return Candidate::blocked("limit");
+            }
+            return Candidate::ask(Format::Wasabi.name(), "review_rows").with_rows(count);
+        }
+    }
     if trimmed.starts_with('{') {
         let mut count = 0;
         for line in trimmed.lines().filter(|l| !l.trim().is_empty()) {
@@ -531,7 +539,20 @@ fn validate_table(text: Option<&str>, records: &[Vec<String>]) -> Candidate {
         return unknown();
     };
     let review = || Candidate::ask(format.name(), "review_rows").with_rows(count);
-    if names.len() != header.len() || names.contains("") && format != Format::CoinosV3 {
+    let blanks = header
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.trim().is_empty())
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    if names.len() + blanks.len().saturating_sub(1) != header.len()
+        || (format != Format::CoinosV3 || blanks.len() > 1)
+            && blanks.iter().any(|&i| {
+                records[1..]
+                    .iter()
+                    .any(|r| r.get(i).is_some_and(|v| !v.trim().is_empty()))
+            })
+    {
         return Candidate::ask(format.name(), "ambiguous");
     }
     if count == 0

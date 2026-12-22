@@ -1512,6 +1512,15 @@ fn merge(
             .is_ok_and(|v| kassiber_envelope::truthy(&v))
             && Some(source) == raw_incoming.get("source")
     });
+    let wasabi_history = same_source && raw["source"] == "wasabi_gethistory";
+    // A prior mempool export cannot revise a mined row's evidence or
+    // restore an older CoinJoin classification.
+    if wasabi_history
+        && truthy(existing.get("confirmed_at"))
+        && !truthy(incoming.get("confirmed_at"))
+    {
+        return Ok(updates);
+    }
     if string(incoming, "kind") == "routing_income"
         && (existing.get("amount") != incoming.get("amount")
             || existing.get("fee") != incoming.get("fee"))
@@ -1683,8 +1692,7 @@ fn merge(
             );
     for key in ["kind", "description", "counterparty"] {
         let refresh_kind = key == "kind"
-            && same_source
-            && raw.get("source") == Some(&json!("wasabi_gethistory"))
+            && wasabi_history
             && ["coinjoin", "deposit", "withdrawal"].contains(&string(existing, key).as_str());
         if (!truthy(existing.get(key))
             || exchange_overrides && import_authored(key)
@@ -1819,10 +1827,19 @@ fn merge(
         && (r.bark_sync || !(bark_payload(&raw) || bark_payload(&raw_incoming)))
         && !(settling && !settled);
     let stored_text = string(existing, "raw_json");
+    let repair_height = wasabi_history
+        && truthy(incoming.get("confirmed_at"))
+        && !raw["height"]
+            .as_i64()
+            .is_some_and(|h| (1..2147483646).contains(&h))
+        && raw_incoming["height"]
+            .as_i64()
+            .is_some_and(|h| (1..2147483646).contains(&h));
     let written = if !may_write {
         None
     } else if (!updates.is_empty()
         || graph_upgrade
+        || repair_height
         || bark_provenance_upgrade
         || btcpay_provenance_upgrade
         || settled)

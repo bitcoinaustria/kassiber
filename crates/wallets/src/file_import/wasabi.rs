@@ -11,6 +11,7 @@ pub(super) struct Bundle {
     pub(super) wallet_json: bool,
     pub(super) keys: usize,
     payments: usize,
+    wallet_info_unavailable: bool,
     #[cfg(test)]
     pub(super) payment_rows: Vec<Py>,
 }
@@ -66,10 +67,24 @@ fn pick(v: &Py, names: &[&str]) -> Py {
 fn key(v: &str) -> String {
     kassiber_pytext::casefold(&v.replace(['-', '_', '.'], ""))
 }
-fn section(v: &Py, names: &[&str]) -> Py {
+fn invalid_response() -> AppError {
+    AppError::new("validation", "Expected a successful Wasabi RPC response").with_hint(
+        "Use the sanitized gethistory response or a Wasabi bundle. Do not select a wallet backup.",
+    )
+}
+
+fn check_response(v: &Py) -> Result<(), AppError> {
+    if field(v, "error") != &Py::Null || matches!(get(v, "result"), Some(Py::Null)) {
+        return Err(invalid_response());
+    }
+    Ok(())
+}
+
+fn section(v: &Py, names: &[&str]) -> Result<Py, AppError> {
     let Py::Dict(items) = v else {
-        return Py::Null;
+        return Ok(Py::Null);
     };
+    check_response(v)?;
     for (k, v) in items {
         if let Key::Str(k) = k {
             if names.iter().any(|n| {
@@ -79,17 +94,18 @@ fn section(v: &Py, names: &[&str]) -> Py {
                         .map(|p| char::from_u32(p).unwrap_or(char::REPLACEMENT_CHARACTER))
                         .collect::<String>())
             }) {
-                return get(v, "result").unwrap_or(v).clone();
+                check_response(v)?;
+                return Ok(get(v, "result").unwrap_or(v).clone());
             }
         }
     }
     for container in ["rpc", "responses", "exports", "wasabi"] {
-        let found = section(field(v, container), names);
+        let found = section(field(v, container), names)?;
         if found != Py::Null {
-            return found;
+            return Ok(found);
         }
     }
-    Py::Null
+    Ok(Py::Null)
 }
 fn present(v: &Py, names: &[&str]) -> bool {
     let Py::Dict(items) = v else {
@@ -98,7 +114,7 @@ fn present(v: &Py, names: &[&str]) -> bool {
     items.iter().any(|(k,_)| matches!(k,Key::Str(k) if names.iter().any(|n| key(n)==key(&k.code_points().map(|p|char::from_u32(p).unwrap_or(char::REPLACEMENT_CHARACTER)).collect::<String>())))) || ["rpc","responses","exports","wasabi"].iter().any(|k| present(field(v,k),names))
 }
 fn list(v: &Py, names: &[&str]) -> Result<Vec<Py>, AppError> {
-    let mut value = section(v, names);
+    let mut value = section(v, names)?;
     if value == Py::Null {
         return Ok(vec![]);
     }
@@ -329,6 +345,10 @@ fn block_height(row: &Py) -> Result<Py, AppError> {
     // Zero means no known height, even when an alternate is also present.
     let value = pick(row, &["height", "blockHeight"]);
     if !truthy(&value) {
+        return Ok(Py::Null);
+    }
+    // Wasabi 2.8 serializes the two non-block states as names.
+    if matches!(&value, Py::Str(name) if matches!(name.as_str(), Some("Mempool" | "Unknown"))) {
         return Ok(Py::Null);
     }
     let height = integral(&value, "height", false)?;
@@ -754,8 +774,50 @@ pub(super) fn load(file: &str) -> Result<Bundle, AppError> {
     load_payload(csv::read_json(file, "Wasabi bundle", false)?)
 }
 
-/// `load_wasabi_bundle_payload`: a bundle the desktop sent inline.
-pub(super) fn load_payload(mut payload: Py) -> Result<Bundle, AppError> {
+// An unlabelled RPC result could be a coin list or any other method.
+// Require the native transaction shape before interpreting amounts as sats.
+fn history_shape(row: &Py) -> bool {
+    matches!(field(row,"tx"), Py::Str(id) if id.as_str().is_some_and(|id| id.len()==64 && id.bytes().all(|b| b.is_ascii_hexdigit())))
+        && get(row, "datetime").is_some()
+        && get(row, "amount").is_some()
+        && get(row, "index").is_none()
+        && get(row, "vout").is_none()
+}
+
+fn bundle_payload(mut payload: Py) -> Result<Py, AppError> {
+    check_response(&payload)?;
+    if present(
+        &payload,
+        &[
+            "HdPubKeys",
+            "EncryptedSecret",
+            "ChainCode",
+            "ExtPubKey",
+            "MinGapLimit",
+        ],
+    ) {
+        return Err(invalid_response());
+    }
+    if let Some(result) = get(&payload, "result") {
+        if present(
+            &payload,
+            &[
+                "gethistory",
+                "history",
+                "transactions",
+                "getwalletinfo",
+                "listcoins",
+                "listunspentcoins",
+                "wallet_json",
+                "listkeys",
+                "listpaymentsincoinjoin",
+            ],
+        ) || !matches!(result,Py::List(rows) if !rows.is_empty() && rows.iter().all(history_shape))
+        {
+            return Err(invalid_response());
+        }
+        payload = result.clone();
+    }
     if let Py::List(items) = payload {
         payload = dict([(
             "gethistory",
@@ -773,6 +835,21 @@ pub(super) fn load_payload(mut payload: Py) -> Result<Bundle, AppError> {
             "Wasabi bundle must be a JSON object",
         ));
     }
+    Ok(payload)
+}
+
+/// Recognition only. No raw fields or automatic wallet selection leave the scan.
+pub(super) fn history_count(text: &str) -> Option<usize> {
+    let payload = bundle_payload(kassiber_pytext::loads(text).ok()?).ok()?;
+    let Py::List(rows) = section(&payload, &["gethistory", "history", "transactions"]).ok()? else {
+        return None;
+    };
+    (!rows.is_empty() && rows.iter().all(history_shape)).then_some(rows.len())
+}
+
+/// `load_wasabi_bundle_payload`: a bundle the desktop sent inline.
+pub(super) fn load_payload(payload: Py) -> Result<Bundle, AppError> {
+    let payload = bundle_payload(payload)?;
     let history_rows = list(&payload, &["gethistory", "history", "transactions"])?;
     let coin_sections = present(&payload, &["listcoins", "coins"])
         || present(&payload, &["listunspentcoins", "unspentcoins", "unspent"]);
@@ -790,8 +867,16 @@ pub(super) fn load_payload(mut payload: Py) -> Result<Bundle, AppError> {
             coins.push(row);
         }
     }
-    let info = section(&payload, &["getwalletinfo", "walletinfo"]);
-    let wallet = section(&payload, &["wallet_json", "walletjson", "wallet"]);
+    // Some Wasabi versions cannot return wallet info without a CoinJoin
+    // coordinator. History is still usable. Never treat a failed inventory
+    // response as an empty list, which would mark known coins spent.
+    let (info, wallet_info_unavailable) = match section(&payload, &["getwalletinfo", "walletinfo"])
+    {
+        Ok(info) => (info, false),
+        Err(_) if !history_rows.is_empty() => (Py::Null, true),
+        Err(error) => return Err(error),
+    };
+    let wallet = section(&payload, &["wallet_json", "walletjson", "wallet"])?;
     let wallet = if matches!(wallet, Py::Dict(_)) {
         wallet
     } else {
@@ -838,6 +923,7 @@ pub(super) fn load_payload(mut payload: Py) -> Result<Bundle, AppError> {
         wallet_json: truthy(&wallet),
         keys: keys.len(),
         payments: payments.len(),
+        wallet_info_unavailable,
         #[cfg(test)]
         payment_rows: payments,
     })
@@ -898,7 +984,8 @@ pub(super) fn apply(
             continue;
         }
         type MetadataRow = (String, Option<String>, Option<String>, Option<String>);
-        let tx:Option<MetadataRow>=conn.query_row("SELECT id,note,review_status,privacy_boundary FROM transactions WHERE profile_id=? AND wallet_id=? AND external_id=? ORDER BY created_at DESC LIMIT 1",params![request.profile_id,wallet.id,py_str(&external)],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(database_error)?;
+        // Apply the same stale-snapshot rule as merge() to tags and review status.
+        let tx:Option<MetadataRow>=conn.query_row("SELECT id,note,review_status,privacy_boundary FROM transactions WHERE profile_id=? AND wallet_id=? AND external_id=? AND (confirmed_at IS NULL OR ?) ORDER BY created_at DESC LIMIT 1",params![request.profile_id,wallet.id,py_str(&external),truthy(field(row,"confirmed_at"))],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(database_error)?;
         let Some((id, note, review, boundary)) = tx else {
             continue;
         };
@@ -1031,6 +1118,13 @@ pub(super) fn apply(
         ("input_format", s("wasabi_bundle")),
     ] {
         set(&mut result, key, v);
+    }
+    if bundle.wallet_info_unavailable {
+        set(
+            &mut result,
+            "wasabi_wallet_info_unavailable",
+            Py::Bool(true),
+        );
     }
     if !truthy(field(&result, "journal_invalidated")) && notes + added + marked + cleared > 0 {
         invalidate_journals(conn, &request.profile_id)?;
