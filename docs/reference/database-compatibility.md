@@ -820,6 +820,16 @@ the other account's fingerprint. Use the current build for these databases.
 The audit persists after a batch rollback. A single movement or its replay
 does not add it. The marker changes no amounts or journal semantics.
 
+## Several keys in one wallet
+
+Adding a second key to a wallet ([several keys](chain-observers.md#several-keys-in-one-wallet))
+records the `wallet-keys-v1` audit in the same transaction. Older Rust builds
+read only the wallet's first key and would book a payment between its accounts
+as money leaving the wallet, so they refuse to open that database. The audit
+persists after the key is removed. Wallets with one key or none store nothing
+new, except that a wallet with a key remembers the formats of histories
+imported into it (`config_json` `histories`), which older builds ignore.
+
 ## Unclassified exchange movements
 
 The first import that stores an `unclassified_movement` row

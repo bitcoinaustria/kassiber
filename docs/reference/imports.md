@@ -2036,6 +2036,18 @@ Behavior:
   PayJoin, or sweep evidence as `privacy_hop_unresolved` until the user adds
   explicit user-owned provenance
 
+A bundle has no proof of which inputs and outputs of a CoinJoin are yours. Add
+the wallet's public keys to the same wallet to get it
+([several keys](chain-observers.md#several-keys-in-one-wallet)). Wasabi has two,
+SegWit and Taproot:
+
+```bash
+kassiber wallets add-key --wallet wasabi --script-type p2wpkh --descriptor-file segwit-xpub.txt
+kassiber wallets add-key --wallet wasabi --script-type p2tr --descriptor-file taproot-xpub.txt
+kassiber wallets update --wallet wasabi --backend my-server
+kassiber wallets sync --wallet wasabi
+```
+
 You can also create a wallet whose source file is a Wasabi bundle:
 
 ```bash

@@ -1,0 +1,341 @@
+//! The keys of one wallet (docs/reference/chain-observers.md#several-keys-in-one-wallet).
+//! A wallet is what the owner calls a wallet: an imported history and the
+//! public keys of its accounts belong to one, never to a second or hidden one.
+use super::*;
+use sha2::{Digest, Sha256};
+
+/// Wallets that can take a key: they are on chain and fill from files or keys.
+const TAKES_KEYS: [&str; 5] = ["wasabi", "custom", "ledgerlive", "descriptor", "xpub"];
+const HISTORIES: &str = "histories";
+const KEY_FIELDS: [&str; 6] = [
+    "descriptor",
+    "change_descriptor",
+    "xpub",
+    "script_types",
+    "descriptor_source",
+    "synthesize_change",
+];
+
+/// The key in public material (`material::normalize`), without its scope.
+pub fn public_key(material: &Value) -> Value {
+    let mut key = json!({});
+    for field in KEY_FIELDS {
+        if let Some(value) = material.get(field).filter(|v| !v.is_null()) {
+            key[field] = value.clone();
+        }
+    }
+    key
+}
+
+/// The keys in `config`, the wallet's first one before `more_keys`.
+fn stored(config: &Value) -> Vec<Value> {
+    let first = public_key(config);
+    let known = ["descriptor", "xpub"]
+        .iter()
+        .any(|field| first.get(field).is_some_and(descriptors::truthy));
+    let more = config["more_keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .cloned();
+    known.then_some(first).into_iter().chain(more).collect()
+}
+
+/// `config` with exactly `keys`.
+fn with(config: &Value, keys: Vec<Value>) -> Value {
+    let mut config = config.clone();
+    let object = config.as_object_mut().expect("wallet config");
+    for field in KEY_FIELDS.into_iter().chain(["more_keys"]) {
+        object.remove(field);
+    }
+    let mut keys = keys.into_iter();
+    if let Some(Value::Object(first)) = keys.next() {
+        object.extend(first);
+    }
+    let more: Vec<Value> = keys.collect();
+    if !more.is_empty() {
+        object.insert("more_keys".into(), json!(more));
+    }
+    config
+}
+
+/// A key's public identity: what it watches, never the key.
+fn describe(config: &Value, key: &Value) -> Result<(String, Vec<&'static str>), AppError> {
+    let mut alone = key.clone();
+    for field in ["chain", "network"] {
+        alone[field] = config[field].clone();
+    }
+    let plan = descriptors::load(&alone)
+        .map_err(descriptors::Error::into_app)?
+        .ok_or_else(|| {
+            AppError::new(
+                "validation",
+                "A bare extended public key needs its script type",
+            )
+        })?;
+    let mut hash = Sha256::new();
+    let mut types = vec![];
+    for branch in &plan.branches {
+        let text = branch.selected_descriptor();
+        let kind = script_type(&text);
+        if !types.contains(&kind) {
+            types.push(kind);
+        }
+        hash.update(text.as_bytes());
+        hash.update([0]);
+    }
+    let id = hash.finalize()[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok((id, types))
+}
+fn script_type(descriptor: &str) -> &'static str {
+    match descriptor {
+        d if d.starts_with("tr(") => "p2tr",
+        d if d.starts_with("wpkh(") => "p2wpkh",
+        d if d.starts_with("sh(wpkh(") => "p2sh-p2wpkh",
+        d if d.starts_with("pkh(") => "p2pkh",
+        _ => "script",
+    }
+}
+
+/// The wallet's sources: its keys as `{id, script_types, used}` (no key, xpub
+/// or descriptor), the formats of its imported histories, and how many
+/// transactions of a history the synced keys do not explain. Any means that a
+/// key is missing.
+pub(super) fn list(conn: &Connection, w: &Wallet) -> Result<Value, AppError> {
+    let mut keys = vec![];
+    for key in &stored(&w.config) {
+        let (id, types) = describe(&w.config, key)?;
+        keys.push(json!({"id": id, "script_types": types, "used": used(conn, w, key)?}));
+    }
+    let synced = !keys.is_empty()
+        && w.config
+            .get("last_synced_at")
+            .is_some_and(descriptors::truthy);
+    let unexplained: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM transactions t WHERE t.wallet_id=?1 AND ?2 AND t.excluded=0
+             AND t.confirmed_at IS NOT NULL AND json_valid(t.raw_json)
+             AND json_extract(t.raw_json,'$.source')='wasabi_gethistory'
+             AND t.confirmed_at<coalesce(?3,'')
+             AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance o WHERE o.transaction_id=t.id)",
+            params![w.id, synced, w.config["last_synced_at"].as_str()],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    Ok(json!({"keys": keys, "histories": histories(conn, w)?, "unexplained": unexplained}))
+}
+
+/// Whether a transaction the chain showed for this wallet pays or spends one
+/// of the key's first addresses. A mistyped or foreign key has none.
+fn used(conn: &Connection, w: &Wallet, key: &Value) -> Result<bool, AppError> {
+    let mut alone = key.clone();
+    for field in ["chain", "network", "gap_limit"] {
+        alone[field] = w.config[field].clone();
+    }
+    let Some(plan) = descriptors::load(&alone).map_err(descriptors::Error::into_app)? else {
+        return Ok(false);
+    };
+    let scripts = plan
+        .derive(None, 0, plan.gap_limit)
+        .map_err(descriptors::Error::into_app)?;
+    let scripts: Vec<&str> = scripts
+        .iter()
+        .filter_map(|target| target["script_pubkey"].as_str())
+        .collect();
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transactions t
+           JOIN json_each(t.raw_json,'$.observer_owned_scripts') owned
+           WHERE t.wallet_id=?1 AND json_valid(t.raw_json)
+             AND owned.value IN (SELECT value FROM json_each(?2)))",
+        params![w.id, json!(scripts).to_string()],
+        |r| r.get(0),
+    )
+    .map_err(database_error)
+}
+
+pub(super) fn add(
+    conn: &Connection,
+    profile_id: &str,
+    wallet: &str,
+    key: Value,
+) -> Result<Py, AppError> {
+    let w = load(conn, profile_id, wallet)?;
+    if !TAKES_KEYS.contains(&w.kind.as_str())
+        || config::optional_text(w.config.get("sync_source")).is_some()
+        || w.config["chain"] == "liquid"
+    {
+        return Err(
+            AppError::new("validation", "This wallet cannot take a key").with_hint(
+                "Keys can be added to on-chain Bitcoin wallets that fill from files or keys.",
+            ),
+        );
+    }
+    let mut keys = stored(&w.config);
+    let kind = if w.config.get("descriptor").is_some_and(descriptors::truthy)
+        || keys.is_empty() && key.get("descriptor").is_some_and(descriptors::truthy)
+    {
+        "descriptor"
+    } else {
+        "xpub"
+    };
+    keys.push(key);
+    let mut config = with(&w.config, keys);
+    // The key's own history replaces a file read again on every sync. Its
+    // rows, and the runs that brought them, stay.
+    for field in ["source_file", "source_format"] {
+        config.as_object_mut().expect("wallet config").remove(field);
+    }
+    store(conn, &w, kind, config)
+}
+
+pub(super) fn remove(
+    conn: &Connection,
+    profile_id: &str,
+    wallet: &str,
+    id: Option<&str>,
+) -> Result<Py, AppError> {
+    let w = load(conn, profile_id, wallet)?;
+    let mut keys = stored(&w.config);
+    let Some(id) = id else {
+        return store_keys(conn, &w, vec![]);
+    };
+    let mut found = None;
+    for (n, key) in keys.iter().enumerate() {
+        if describe(&w.config, key)?.0 == id {
+            found = Some(n);
+        }
+    }
+    let Some(found) = found else {
+        return Err(AppError::new("not_found", "This wallet has no such key")
+            .with_hint("Open the wallet again to see its current sources."));
+    };
+    if keys.len() > 1 && !histories(conn, &w)?.is_empty() && used(conn, &w, &keys[found])? {
+        return Err(
+            AppError::new("validation", "This wallet's history needs all of its keys").with_hint(
+                "Remove all keys to keep only the imported history, or delete the wallet.",
+            ),
+        );
+    }
+    keys.remove(found);
+    store_keys(conn, &w, keys)
+}
+
+/// Stores the wallet with exactly `keys`; without any, as the file wallet its
+/// histories make it.
+fn store_keys(conn: &Connection, w: &Wallet, keys: Vec<Value>) -> Result<Py, AppError> {
+    let left = !keys.is_empty();
+    let mut config = with(&w.config, keys);
+    let kind = if left {
+        if config.get("descriptor").is_some_and(descriptors::truthy) {
+            "descriptor"
+        } else {
+            "xpub"
+        }
+    } else {
+        let Some(format) = histories(conn, w)?.pop() else {
+            return Err(
+                AppError::new("validation", "This key is the wallet's only source")
+                    .with_hint("Delete the wallet instead, or add another source first."),
+            );
+        };
+        for field in ["backend", "gap_limit", "last_synced_at", HISTORIES] {
+            config.as_object_mut().expect("wallet config").remove(field);
+        }
+        match format.as_str() {
+            "wasabi_bundle" => {
+                config["source_format"] = json!(format);
+                "wasabi"
+            }
+            "ledgerlive_csv" => "ledgerlive",
+            _ => "custom",
+        }
+    };
+    store(conn, w, kind, config)
+}
+
+/// The formats of the histories imported into the wallet, oldest first. A run
+/// that only added to transactions the chain already showed leaves no batch
+/// behind, so a wallet with keys also remembers its formats (`HISTORIES`).
+fn histories(conn: &Connection, w: &Wallet) -> Result<Vec<String>, AppError> {
+    let mut formats: Vec<String> = conn
+        .prepare("SELECT source_format FROM import_batches WHERE wallet_id=? GROUP BY 1 ORDER BY max(imported_at)")
+        .map_err(database_error)?
+        .query_map([&w.id], |r| r.get(0))
+        .map_err(database_error)?
+        .collect::<Result<_, _>>()
+        .map_err(database_error)?;
+    for format in w.config[HISTORIES].as_array().into_iter().flatten() {
+        let format = descriptors::text(format);
+        if !formats.contains(&format) {
+            formats.push(format);
+        }
+    }
+    Ok(formats)
+}
+
+/// Remembers that a history of `format` came into a wallet that has keys.
+pub(crate) fn remember_history(
+    conn: &Connection,
+    wallet: &str,
+    format: &str,
+) -> Result<(), AppError> {
+    let (kind, raw): (String, Option<String>) = conn
+        .query_row(
+            "SELECT kind,config_json FROM wallets WHERE id=?",
+            [wallet],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(database_error)?;
+    let Some(mut config) = raw
+        .filter(|_| ["descriptor", "xpub"].contains(&kind.as_str()))
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .filter(Value::is_object)
+    else {
+        return Ok(());
+    };
+    let mut formats = config[HISTORIES].as_array().cloned().unwrap_or_default();
+    if formats.iter().any(|known| known == format) {
+        return Ok(());
+    }
+    formats.push(json!(format));
+    config[HISTORIES] = json!(formats);
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id=?",
+        params![config::stored_json(&config), wallet],
+    )
+    .map_err(database_error)?;
+    Ok(())
+}
+
+fn store(conn: &Connection, w: &Wallet, kind: &str, config: Value) -> Result<Py, AppError> {
+    let config = network::new_config(conn, &w.profile_id, kind, config)?;
+    let config = config::validate(kind, &config)?;
+    let has_history: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM transactions WHERE wallet_id=?)",
+            [&w.id],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    network::guard(
+        conn,
+        &w.profile_id,
+        &config,
+        has_history.then_some(&w.config),
+    )?;
+    if has_history {
+        network::guard_history(conn, &w.profile_id, &w.id, &config)?;
+    }
+    conn.execute(
+        "UPDATE wallets SET kind=?,config_json=? WHERE id=?",
+        params![kind, config::stored_json(&config), w.id],
+    )
+    .map_err(database_error)?;
+    kassiber_store::semantics::mark_wallet_keys(conn, &w.profile_id).map_err(database_error)?;
+    refresh(conn, w, &config)?;
+    invalidate_journals(conn, &w.profile_id)?;
+    details(&load(conn, &w.profile_id, &w.id)?)
+}

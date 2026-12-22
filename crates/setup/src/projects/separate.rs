@@ -326,7 +326,9 @@ fn moved_config(raw: &str) -> Result<String> {
         ),
         _ => true,
     });
-    if fields.iter().any(|(_, v)| match v {
+    if fields.iter().any(|(key, v)| match v {
+        // A wallet's other keys; `public_wallet_config` checks each one.
+        Value::List(_) if *key == kassiber_pyjson::Key::from("more_keys") => false,
         Value::Dict(_) => true,
         Value::List(items) => items.iter().any(|v| !matches!(v, Value::Str(_))),
         _ => false,
@@ -349,6 +351,10 @@ fn moved_config(raw: &str) -> Result<String> {
             }
             replace(&mut public, key, value.clone());
         }
+    }
+    // The formats of imported histories; lists hold only text here.
+    if let Some(value) = get(&config, "histories") {
+        replace(&mut public, "histories", value.clone());
     }
     if let Some(value) = get(&config, "source_amount_includes_fee") {
         if !matches!(value, Value::Bool(_)) {
@@ -638,6 +644,7 @@ pub fn execute(
     // backend choice. Verify both reopens against the projected bytes written.
     let digest = transfer(db, &id, &list, Some(&dest))?;
     // Audits stay behind; this one must keep older builds out here too.
+    kassiber_store::semantics::mark_wallet_keys(&dest, &id).map_err(sql_error)?;
     kassiber_store::semantics::mark_unclassified_movements(&dest, &id).map_err(sql_error)?;
     dest.commit().map_err(sql_error)?;
     target.close().map_err(|_| invalid())?;

@@ -12,7 +12,7 @@ macro_rules! ext_parser {
 }
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 450] = [
+pub(crate) static PARSERS: [Parser; 453] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -2055,7 +2055,7 @@ pub(crate) static PARSERS: [Parser; 450] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("wallets_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 143), ("create", 144), ("kinds", 145), ("get", 146), ("update", 147), ("delete", 148), ("reveal-descriptor", 149), ("import-json", 150), ("import-csv", 151), ("import-btcpay", 152), ("import-phoenix", 153), ("import-coinosv3", 428), ("import-wasabi", 154), ("import-river", 155), ("import-binance-history", 401), ("import-bull", 156), ("import-bullbitcoin", 156), ("import-coinfinity", 157), ("import-21bitcoin", 158), ("import-pocket", 159), ("import-pocketbitcoin", 159), ("import-strike", 160), ("import-bisq", 389), ("import-bitvavo", 403), ("import-bitstamp", 405), ("import-bitfinex", 407), ("import-bitcoinde", 409), ("import-ledger-live", 161), ("import-cointracking", 162), ("import-blockpit", 163), ("import-binance-supplemental", 164), ("sync-kraken", 165), ("sync-coinbase", 166), ("sync-binance", 167), ("sync-bitpanda", 383), ("coverage", 410), ("attest-coverage", 411), ("sync-bitvavo", 402), ("sync-bitstamp", 404), ("sync-bitfinex", 406), ("sync-bitcoinde", 408), ("sync-coinos", 427), ("merchant-evidence", 429), ("import-ledger", 168), ("analyze-file", 169), ("inbox-preview", 447), ("inbox-plan", 448), ("inbox-apply", 449), ("ledger-template", 170), ("preview-document", 171), ("import-document", 172), ("import-samourai", 173), ("sync-btcpay", 174), ("attach-btcpay", 175), ("attach-bullbitcoin-wallet", 176), ("sync", 177), ("derive", 178), ("identify", 179), ("checkpoints", 416)], choice_help: &[ChoiceHelp { dest: "reveal-descriptor", metavar: "reveal-descriptor", help: Help::Text("Print the raw descriptor / change descriptor / blinding key (requires database unlock)") }, ChoiceHelp { dest: "import-ledger", metavar: "import-ledger", help: Help::Text("Import a filled-in generic ledger (.xlsx or CSV/TSV) into a wallet") }, ext_help("inbox-preview","Inspect local files or folders for Smart Import without opening a book"), ext_help("inbox-plan","Preview import destinations and effects in the active book"), ext_help("inbox-apply","Confirm selected files from a reviewed import plan"), ChoiceHelp { dest: "analyze-file", metavar: "analyze-file", help: Help::Text("Report what an arbitrary exchange/broker export contains and whether it can be imported") }, ChoiceHelp { dest: "ledger-template", metavar: "ledger-template", help: Help::Text("Write a blank generic-ledger import template (.xlsx, or .csv by extension)") }, ChoiceHelp { dest: "preview-document", metavar: "preview-document", help: Help::Text("Use a local vision model to draft transaction rows from an image/PDF") }, ChoiceHelp { dest: "import-document", metavar: "import-document", help: Help::Text("Import ready local-OCR draft rows into a wallet and attach the source document") }, ChoiceHelp { dest: "attach-btcpay", metavar: "attach-btcpay", help: Help::Text("Record a BTCPay provenance route on an existing settlement wallet") }, ChoiceHelp { dest: "attach-bullbitcoin-wallet", metavar: "attach-bullbitcoin-wallet", help: Help::Text("Record a Bull Bitcoin unified wallet export route on an existing wallet") }, ChoiceHelp { dest: "identify", metavar: "identify", help: Help::Text("Check whether addresses / txids belong to any wallet (reconciliation)") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("wallets_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 143), ("create", 144), ("kinds", 145), ("get", 146), ("update", 147), ("delete", 148), ("reveal-descriptor", 149), ("import-json", 150), ("import-csv", 151), ("import-btcpay", 152), ("import-phoenix", 153), ("import-coinosv3", 428), ("import-wasabi", 154), ("import-river", 155), ("import-binance-history", 401), ("import-bull", 156), ("import-bullbitcoin", 156), ("import-coinfinity", 157), ("import-21bitcoin", 158), ("import-pocket", 159), ("import-pocketbitcoin", 159), ("import-strike", 160), ("import-bisq", 389), ("import-bitvavo", 403), ("import-bitstamp", 405), ("import-bitfinex", 407), ("import-bitcoinde", 409), ("import-ledger-live", 161), ("import-cointracking", 162), ("import-blockpit", 163), ("import-binance-supplemental", 164), ("sync-kraken", 165), ("sync-coinbase", 166), ("sync-binance", 167), ("sync-bitpanda", 383), ("coverage", 410), ("attest-coverage", 411), ("keys", 450), ("add-key", 451), ("remove-key", 452), ("sync-bitvavo", 402), ("sync-bitstamp", 404), ("sync-bitfinex", 406), ("sync-bitcoinde", 408), ("sync-coinos", 427), ("merchant-evidence", 429), ("import-ledger", 168), ("analyze-file", 169), ("inbox-preview", 447), ("inbox-plan", 448), ("inbox-apply", 449), ("ledger-template", 170), ("preview-document", 171), ("import-document", 172), ("import-samourai", 173), ("sync-btcpay", 174), ("attach-btcpay", 175), ("attach-bullbitcoin-wallet", 176), ("sync", 177), ("derive", 178), ("identify", 179), ("checkpoints", 416)], choice_help: &[ChoiceHelp { dest: "reveal-descriptor", metavar: "reveal-descriptor", help: Help::Text("Print the raw descriptor / change descriptor / blinding key (requires database unlock)") }, ChoiceHelp { dest: "import-ledger", metavar: "import-ledger", help: Help::Text("Import a filled-in generic ledger (.xlsx or CSV/TSV) into a wallet") }, ext_help("inbox-preview","Inspect local files or folders for Smart Import without opening a book"), ext_help("inbox-plan","Preview import destinations and effects in the active book"), ext_help("inbox-apply","Confirm selected files from a reviewed import plan"), ext_help("keys","List the keys a wallet watches, without the keys themselves"), ext_help("add-key","Add a public key to a wallet, next to its imported history"), ext_help("remove-key","Remove one key from a wallet"), ChoiceHelp { dest: "analyze-file", metavar: "analyze-file", help: Help::Text("Report what an arbitrary exchange/broker export contains and whether it can be imported") }, ChoiceHelp { dest: "ledger-template", metavar: "ledger-template", help: Help::Text("Write a blank generic-ledger import template (.xlsx, or .csv by extension)") }, ChoiceHelp { dest: "preview-document", metavar: "preview-document", help: Help::Text("Use a local vision model to draft transaction rows from an image/PDF") }, ChoiceHelp { dest: "import-document", metavar: "import-document", help: Help::Text("Import ready local-OCR draft rows into a wallet and attach the source document") }, ChoiceHelp { dest: "attach-btcpay", metavar: "attach-btcpay", help: Help::Text("Record a BTCPay provenance route on an existing settlement wallet") }, ChoiceHelp { dest: "attach-bullbitcoin-wallet", metavar: "attach-bullbitcoin-wallet", help: Help::Text("Record a Bull Bitcoin unified wallet export route on an existing wallet") }, ChoiceHelp { dest: "identify", metavar: "identify", help: Help::Text("Check whether addresses / txids belong to any wallet (reconciliation)") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6668,8 +6668,41 @@ pub(crate) static PARSERS: [Parser; 450] = [
         sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4] }],
         defaults: &[],
     },
+    Parser {
+        prog: "kassiber wallets keys", description: None,
+        actions: &[EXT_HELP, KEY_WORKSPACE, KEY_PROFILE, KEY_WALLET],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--wallet",3)],
+        mutex_groups: &[],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber wallets add-key", description: None,
+        actions: &[EXT_HELP, KEY_WORKSPACE, KEY_PROFILE, KEY_WALLET,
+            ext_option(&["--descriptor-file"],"descriptor_file","Read the descriptor or extended public key from this file",false),
+            Action { kind:ActionKind::StoreTrue, nargs:Nargs::Zero, constant:Lit::Bool(true), default:Lit::Bool(false), ..ext_option(&["--descriptor-stdin"],"descriptor_stdin","Read the descriptor or extended public key from stdin",false) },
+            Action { value_type:ValueType::Int, metavar:Some("FD"), ..ext_option(&["--descriptor-fd"],"descriptor_fd","Read the descriptor or extended public key from this open file descriptor",false) },
+            Action { choices: Some(&["p2pkh","p2sh-p2wpkh","p2wpkh","p2tr"]), ..ext_option(&["--script-type"],"script_type","Address type of a bare extended public key",false) }],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--wallet",3),("--descriptor-file",4),("--descriptor-stdin",5),("--descriptor-fd",6),("--script-type",7)],
+        mutex_groups: &[],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5,6,7] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber wallets remove-key", description: None,
+        actions: &[EXT_HELP, KEY_WORKSPACE, KEY_PROFILE, KEY_WALLET,
+            ext_option(&["--key"],"key","Key id from `wallets keys`",false),
+            Action { kind:ActionKind::StoreTrue, nargs:Nargs::Zero, constant:Lit::Bool(true), default:Lit::Bool(false), ..ext_option(&["--all"],"all","Remove every key and keep the imported history",false) }],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--wallet",3),("--key",4),("--all",5)],
+        mutex_groups: &[],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5] }],
+        defaults: &[],
+    },
 ];
 
+const KEY_WORKSPACE: Action = Action { help: Help::Missing, ..ext_option(&["--workspace"],"workspace","",false) };
+const KEY_PROFILE: Action = Action { help: Help::Missing, ..ext_option(&["--profile"],"profile","",false) };
+const KEY_WALLET: Action = Action { help: Help::Missing, ..ext_option(&["--wallet"],"wallet","",true) };
 const INBOX_PATH: Action = Action { kind: ActionKind::Append, ..ext_option(&["--path"],"paths","Local file or folder to inspect (repeatable)",true) };
 const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);
 const EXT_APPROVAL: Action = ext_option(&["--approval"],"approval","Approval digest from the exact preview",false);

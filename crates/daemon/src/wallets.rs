@@ -16,6 +16,9 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.output_descriptor",
     "ui.wallets.update",
     "ui.wallets.delete",
+    "ui.wallets.keys",
+    "ui.wallets.add_key",
+    "ui.wallets.remove_key",
 ];
 
 pub(super) fn handle(
@@ -105,6 +108,15 @@ pub(super) fn handle(
             Some(with_request_id(success(kind, payload), request_id)),
             false,
         ));
+    }
+    if [
+        "ui.wallets.keys",
+        "ui.wallets.add_key",
+        "ui.wallets.remove_key",
+    ]
+    .contains(&kind)
+    {
+        return keys(daemon, kind, args, request_id);
     }
     if kind != "ui.wallets.preview_descriptor" {
         return lifecycle(daemon, kind, args, request_id);
@@ -494,6 +506,61 @@ fn build_config(args: &Value, update: bool) -> Result<Json, AppError> {
     }
     Ok(c)
 }
+/// One wallet's keys. Adding or removing one is bound to the book and wallet
+/// the user has open; no reply contains a key.
+fn keys(daemon: &mut Daemon, kind: &str, args: Option<&Value>, request_id: &RequestId) -> Handled {
+    if let Some(locked) = daemon.open_lazily(request_id)? {
+        return Ok((Some(locked), false));
+    }
+    let empty = dict::<&str>([]);
+    let args = args.unwrap_or(&empty);
+    let wallet = required(args, "wallet", "Wallet")?;
+    let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
+    if kind != "ui.wallets.keys"
+        && (get(args, "expected_scope").is_none()
+            || get(args, "expected_wallet_id") != Some(&s(wallet.as_str())))
+    {
+        return Err(
+            AppError::new("validation", "Expected book scope and wallet are required").into(),
+        );
+    }
+    let operation = match kind {
+        "ui.wallets.keys" => Operation::Keys { profile_id, wallet },
+        "ui.wallets.remove_key" => Operation::RemoveKey {
+            profile_id,
+            wallet,
+            key: match get(args, "all") {
+                Some(Value::Bool(true)) => None,
+                _ => Some(required(args, "key", "Key")?),
+            },
+        },
+        _ => {
+            let text = required(args, "wallet_material", "Public key")?;
+            let script = crate::imports::optional_string(args, "script_type")?;
+            let key = material::normalize(&text, &json!({ "script_type": script }))
+                .map_err(descriptors::Error::into_app)?;
+            Operation::AddKey {
+                profile_id,
+                wallet,
+                key: kassiber_wallets::public_key(&key),
+            }
+        }
+    };
+    let payload = daemon.book_mut()?.wallets(operation)?;
+    let field = if kind == "ui.wallets.keys" {
+        "sources"
+    } else {
+        "wallet"
+    };
+    Ok((
+        Some(with_request_id(
+            success(kind, dict([(field, payload)])),
+            request_id,
+        )),
+        false,
+    ))
+}
+
 fn lifecycle(
     daemon: &mut Daemon,
     kind: &str,

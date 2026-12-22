@@ -560,6 +560,39 @@ inventory evidence, `unknown` for address lists).
 The tables and safe presentation remain Kassiber-owned. Supported observers
 must provide one complete output projection inside the atomic refresh result.
 
+### Several keys in one wallet
+
+A wallet can hold the public keys of several accounts (`config_json`
+`more_keys`, up to 7 beside its first key). Wasabi, for one, keeps a SegWit and
+a Taproot account. All keys join the wallet's one descriptor plan as further
+branches (eight indexes per key), so a transaction that touches two accounts is
+one movement of one wallet. There is no second or hidden wallet.
+
+`wallets add-key`, `wallets keys` and `wallets remove-key` (daemon:
+`ui.wallets.add_key`, `ui.wallets.keys`, `ui.wallets.remove_key`) work on
+on-chain Bitcoin wallets that fill from files or keys. A wallet filled from a
+file keeps its transactions, labels and tags when it gets its first key. From
+then on the chain states amounts, fees and dates, and a file only adds what the
+chain does not know. An export that states a send with the fee inside matches
+the observed send with the fee apart.
+
+**A missing key never changes a history.** Wasabi knows every account of its
+wallet. With only its SegWit key, a round into the Taproot account would look
+like money leaving. So where a Wasabi history states another net change than
+the chain shows for the wallet's keys, the history's row stands, without a
+chain observation. The sync counts such rows in `history_unexplained` and
+`wallets keys` in `unexplained`. Adding the missing key resolves them on the
+next sync. In the other order, importing the history into a wallet that lacks a
+key is refused (`wallet_key_missing`) and nothing is written.
+
+`wallets keys` lists `keys` (id, address types and whether the chain used it,
+never the key), the formats of imported `histories` and `unexplained`.
+`remove-key --all` leaves the imported history. If keys are the wallet's only
+source, the command refuses and points to deleting the wallet. A single key can
+go unless the wallet's history uses it, because the rest would misstate
+payments between the accounts. Deleting a wallet removes its keys, histories,
+coins and transactions.
+
 ### Derivation ownership and source overlap
 
 - `core.ownership.build_owned_index`, `_seed_from_inventory`,
