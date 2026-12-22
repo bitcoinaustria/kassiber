@@ -179,6 +179,7 @@ pub struct Ui {
     pending_open: Option<(Value, Value)>,
     pub import_pass: TextEdit,
     pub import_reveal: bool,
+    import_path_visible: bool,
     /// The launch book's `status` when it is the regtest demo.
     pub regtest: Option<Value>,
     pub loading_regtest: bool,
@@ -1203,6 +1204,7 @@ pub fn picked(app: &mut App, path: &std::path::Path) {
             let encrypted = opened.encrypted;
             app.encrypted = encrypted;
             app.onboarding.import_selection = Some(opened);
+            app.onboarding.import_path_visible = false;
             app.onboarding.import_unlocked = false;
             app.onboarding.import_reveal = false;
             app.onboarding.open_error = None;
@@ -1236,6 +1238,7 @@ pub fn submit_import_pass(app: &mut App) {
     // `.finally(() => setPassphrase(""))`.
     app.onboarding.import_pass = TextEdit::new("");
     app.onboarding.import_pass.focused = true;
+    app.onboarding.import_reveal = false;
     unlock_import(app, Some(p));
 }
 
@@ -2354,6 +2357,24 @@ mod folder_tests {
             json!({"status":{"database_encrypted": true}}),
             None,
         );
+    }
+
+    #[test]
+    fn another_attempt_on_an_opened_folder_starts_masked() {
+        let mut app = encrypted_selection();
+        app.onboarding.import_reveal = true;
+        app.onboarding.import_pass = TextEdit::new("example passphrase");
+        submit_import_pass(&mut app);
+        deliver(
+            &mut app,
+            TAG_UNLOCK,
+            Value::Null,
+            Some(json!({"code":"local_auth_denied","message":"denied"})),
+        );
+        assert!(app.onboarding.needs_import_passphrase());
+        assert!(!app.onboarding.import_reveal);
+        assert!(app.onboarding.import_pass.text.is_empty());
+        assert!(app.onboarding.import_error.is_some());
     }
 
     #[test]

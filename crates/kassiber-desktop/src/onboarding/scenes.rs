@@ -131,6 +131,7 @@ fn import_long(a: &mut App) {
         a,
         "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Steuer/Kassiber Archiv 2017–2026/Familie Musterhuber",
     );
+    a.onboarding.import_path_visible = true;
 }
 
 /// SYNTHETIC: [`import_long`] unlocked: a book with a long unbroken name and two profiles
