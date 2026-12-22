@@ -1124,11 +1124,13 @@ downloading the chain again. It never costs you blocks:
 - An archive stays an archive. The mode cannot be chosen here, because pruning
   deletes old blocks and going back means downloading the whole chain again.
 - A pruned node keeps its `prune` value from `settings.json` or `bitcoin.conf`,
-  read with Core's own precedence. If neither names one, Kassiber's Core deletes
+  read with Core's own precedence on every start, so a limit you change later
+  applies here too. If neither names one, Kassiber's Core deletes
   no blocks at all (`-prune=1`), so the folder grows with the chain.
 - A `prune` value that its blocks have already outgrown, while the oldest block
   file is still there, was never applied. Kassiber refuses it instead of pruning
-  an archive.
+  an archive. It also refuses to start a folder that changed between archive and
+  pruned since you chose it.
 - The block filter index is built for an archive. Core cannot build an index once
   blocks are gone, so a pruned node runs exactly the ones its configuration
   enables (`blockfilterindex`, `coinstatsindex`). Without the filter index wallet

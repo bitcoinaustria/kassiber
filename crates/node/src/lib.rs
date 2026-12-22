@@ -292,8 +292,9 @@ impl Job {
                     vec!["-blockfilterindex=1".to_owned()],
                 )
             }
-            Some(target) => {
+            Some(saved) => {
                 check_owned(&data)?;
+                let target = existing::current_target(&data, saved)?;
                 let mut extra: Vec<String> = existing::indexes(&data, target)?
                     .into_iter()
                     .map(str::to_owned)
