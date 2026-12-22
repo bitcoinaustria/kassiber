@@ -1504,7 +1504,7 @@ pub struct Scope<'a> {
 fn history_disagrees(existing: &Value, record: &Value) -> bool {
     let from_history = kassiber_pytext::loads(&py_str(field(existing, "raw_json")))
         .is_ok_and(|raw| field(&raw, "source") == &Value::from("wasabi_gethistory"));
-    let net = |row: &Value, amount: Option<i64>, fee: Option<i64>| {
+    let change = |row: &Value, amount: Option<i64>, fee: Option<i64>| {
         let amount = amount?;
         Some(if field(row, "direction") == &Value::from("outbound") {
             let apart = !truthy(field(row, "amount_includes_fee"));
@@ -1513,12 +1513,12 @@ fn history_disagrees(existing: &Value, record: &Value) -> bool {
             amount
         })
     };
-    let stored = net(
+    let stored = change(
         existing,
         int_or_zero(field(existing, "amount")).ok(),
         int_or_zero(field(existing, "fee")).ok(),
     );
-    let observed = net(
+    let observed = change(
         record,
         btc_to_msat(&decimal(record, "amount")).ok(),
         btc_to_msat(&decimal(record, "fee")).ok(),

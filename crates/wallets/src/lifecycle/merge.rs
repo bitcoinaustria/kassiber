@@ -35,7 +35,7 @@ const ATTACHED: [(&str, &str); 7] = [
 type Event = (String, String);
 struct Movement {
     id: String,
-    net: i64,
+    change: i64,
 }
 struct Member {
     wallet: Wallet,
@@ -92,7 +92,7 @@ fn members(conn: &Connection, profile: &str) -> Result<Vec<Member>, AppError> {
                     (r.get(1)?, r.get(2)?),
                     Movement {
                         id: r.get(0)?,
-                        net: r.get(3)?,
+                        change: r.get(3)?,
                     },
                 ))
             })
@@ -147,12 +147,12 @@ fn same(a: &Member, b: &Member) -> bool {
         .filter(|(event, row)| {
             b.events
                 .get(*event)
-                .is_some_and(|other| other.net == row.net)
+                .is_some_and(|other| other.change == row.change)
         })
-        .map(|(_, row)| row.net)
+        .map(|(_, row)| row.change)
         .collect();
     agreed.len() * 2 >= a.events.len().min(b.events.len())
-        && (agreed.len() > 1 || agreed.iter().any(|net| *net < 0))
+        && (agreed.len() > 1 || agreed.iter().any(|change| *change < 0))
 }
 
 /// The pairs of the book's wallets that are one, the older wallet first.
@@ -306,7 +306,7 @@ fn join(
         };
         // Where the histories differ, a key is missing and the wallet app's
         // own figure stands (`publication::insert::history_disagrees`).
-        let stands = from.events[event].net == other.net || !from.keyed && !into.keyed;
+        let stands = from.events[event].change == other.change || !from.keyed && !into.keyed;
         let (keep, drop) = match (referenced(conn, &id)?, referenced(conn, &other.id)?) {
             (true, true) => return Err(review()),
             (true, false) => (&id, &other.id),
