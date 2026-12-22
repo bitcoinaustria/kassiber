@@ -1715,6 +1715,24 @@ mod tests {
 
     #[cfg(feature = "tooling")]
     #[test]
+    fn a_select_menu_highlights_its_rows_over_the_whole_field() {
+        let mut rt = headless_descriptor_runtime();
+        rt.state.locked = false;
+        // A bare key asks for its address type.
+        let key = PUBLIC_SAMPLE.split([']', '/']).nth(4).unwrap();
+        assert!(key.starts_with("xpub"));
+        on_material_scanned(&mut rt.state, key.into());
+        stm(&mut rt.state).select = Some("connection-script-type".into());
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+        let field = el_rect(&rt, "connection-script-type");
+        let row = el_rect(&rt, "connection-script-type-opt-p2wpkh");
+        assert!(field[2] - row[2] < rt.state.tk().r(1.), "{field:?} {row:?}");
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
     fn hardware_picker_checks_a_public_export_and_back_clears_the_review() {
         let mut rt = headless_descriptor_runtime();
         rt.state.locked = false;
