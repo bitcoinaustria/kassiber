@@ -1145,8 +1145,9 @@ folder, so it does not load the wallets already there, not even an unnamed one,
 which it would otherwise open by itself. If the data turns
 out to follow the [other side of the 2026 split](#the-2026-chain-split), Core
 is stopped. After Kassiber's Core 32.1 has used the folder, a much older Core
-may not open it. The existing-folder choice is only offered before Kassiber's
-own node has started for the first time.
+may not open it. If Core cannot open the folder or refuses its chain on the
+first start, you can choose another one. After that the folder is fixed, and
+existing data is no longer offered.
 
 The executable, Tor files, RPC cookie and folder selection stay on the
 computer. The book stays in its original location.

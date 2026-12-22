@@ -247,7 +247,42 @@ impl Job {
         if location.existing().is_some() && existing::in_use(&location.data(root))? {
             return Err("in_use");
         }
+        // Until Core has shown that it can use another node's folder, a refusal
+        // gives the choice back. Later the folder stays fixed.
+        let trial = location.existing().is_some() && storage(root)?.is_none();
         let location = location.bind(root, pruned)?;
+        let mut accepted = !trial;
+        let result = self.run_core(
+            root,
+            &path,
+            &local,
+            &location,
+            pruned,
+            &mut tor,
+            &mut accepted,
+        );
+        if !accepted
+            && matches!(
+                result,
+                Err("exited" | "wrong_chain" | "existing_settings" | "storage")
+            )
+        {
+            fs::remove_file(root.join("storage")).map_err(|_| "storage")?;
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_core(
+        &self,
+        root: &Path,
+        binary: &Path,
+        local: &Path,
+        location: &Location,
+        pruned: bool,
+        tor: &mut Option<tor::Tor>,
+        accepted: &mut bool,
+    ) -> Result<()> {
         let data = location.data(root);
         let (prune, extra) = match location.existing() {
             None => {
@@ -270,7 +305,7 @@ impl Job {
         };
         check_settings(&data)?;
         self.set("starting", 0);
-        let mut core = spawn(self, &path, &data, &local, prune, &extra)?;
+        let mut core = spawn(self, binary, &data, local, prune, &extra)?;
         // Another program may have synced an existing folder on the chain that
         // split from Bitcoin in 2026.
         let mut check_split = location.existing().is_some();
@@ -287,16 +322,19 @@ impl Job {
                 if !location.connected(root) {
                     return Err("drive");
                 }
-                if let Some(info) = rpc(&self.gate, &local, "getblockchaininfo", &self.cancel) {
+                if let Some(info) = rpc(&self.gate, local, "getblockchaininfo", &self.cancel) {
                     if check_split && info["blocks"].as_u64().is_some_and(split::reached) {
                         let params = serde_json::json!([split::HEIGHT]);
                         let hash =
-                            rpc_with(&self.gate, &local, "getblockhash", params, &self.cancel);
+                            rpc_with(&self.gate, local, "getblockhash", params, &self.cancel);
                         if let Some(hash) = hash {
                             split::verify(hash.as_str()).map_err(|_| "wrong_chain")?;
                             check_split = false;
                         }
                     }
+                    // Below the split, or past the check above.
+                    *accepted |=
+                        !check_split || !info["blocks"].as_u64().is_some_and(split::reached);
                     let (stage, percent) = progress(&info);
                     // Not usable before the check above has its answer.
                     let waiting = check_split && stage == "synced";
@@ -1282,5 +1320,39 @@ mod tests {
             assert_eq!(call("listwallets", json!([])), json!([]));
             drop(supervisor);
         }
+    }
+
+    /// A folder Core cannot open must not lock the user into it.
+    #[test]
+    #[ignore = "requires verified local Core executable and loopback. P2P disabled by cfg(test)"]
+    fn real_core_refusing_a_folder_gives_the_choice_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = kassiber_paths::canonicalize(temp.path()).unwrap();
+        let root = base.join("core");
+        private_dir(&root).unwrap();
+        fs::copy(
+            std::env::var_os("KASSIBER_TEST_CORE").unwrap(),
+            install::binary(&root),
+        )
+        .unwrap();
+        let data = base.join("Bitcoin");
+        for dir in ["blocks/index", "chainstate"] {
+            let dir = data.join("regtest").join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("CURRENT"), "not a database").unwrap();
+        }
+        fs::write(data.join("regtest/blocks/blk00000.dat"), [0; 64]).unwrap();
+        let (port, server) = kassiber_net::test_support::socks_greeting(true).unwrap();
+        let job = Job::new(
+            Gate::new(|| Offline::Online, Ledger::default()),
+            Network::Tor(port),
+        );
+        let location = Location::pick(&root, &data).unwrap();
+        assert_eq!(job.run(&root, false, false, location), Err("exited"));
+        server.join().unwrap();
+        assert!(storage(&root).unwrap().is_none());
+        // The same folder can be tried again, and so can another one.
+        assert!(Location::pick(&root, &data).is_ok());
+        assert!(Location::pick(&root, &base).is_ok());
     }
 }
