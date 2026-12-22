@@ -1573,18 +1573,24 @@ fn what_a_file_calls_a_receipt_is_kept() {
     }
     // Two that say it apart beside an entry that says nothing do not outvote
     // each other, on no run.
-    let book = home();
-    exported(&book, "First", &[(0, 1_000_000), (1, -200_300)]);
-    file(&book, "Ledger", "income");
-    file(&book, "Other", "gift");
-    for wallet in ["First", "Ledger", "Other"] {
-        touch(&book, wallet);
-    }
-    for run in ["first run", "second run"] {
-        settles(&book, 799_700, run);
-        let blockers = report(&book)["blockers"].clone();
-        let blockers = names(&blockers);
-        assert!(blockers.contains(&"wallet_twice_conflict"), "{run}");
+    for in_use in [false, true] {
+        let book = home();
+        exported(&book, "First", &[(0, 1_000_000), (1, -200_300)]);
+        file(&book, "Ledger", "income");
+        file(&book, "Other", "gift");
+        if in_use {
+            for wallet in ["First", "Ledger", "Other"] {
+                touch(&book, wallet);
+            }
+        }
+        for run in ["first run", "second run"] {
+            settles(&book, 799_700, run);
+            // The entry that says nothing takes up one of them, not both.
+            assert_eq!(wallets(&book).len(), 2 + usize::from(in_use));
+            let blockers = report(&book)["blockers"].clone();
+            let blockers = names(&blockers);
+            assert!(blockers.contains(&"wallet_twice_conflict"), "{run}");
+        }
     }
     // Two files that say it apart stay two entries and wait for the owner.
     let book = home();

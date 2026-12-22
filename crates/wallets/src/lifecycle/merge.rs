@@ -8,7 +8,7 @@
 //! rows, amounts, notes, prices and reviews exactly as they are, and gains the
 //! source. Everything else stays two wallets, and the owner is told.
 use super::same::{
-    groups, members, moved, same, Member, Same, CARRY_REASON, COPY_REASON, KIND_REASON, KIND_SQL,
+    groups, members, moved, same, Member, Same, CARRY_REASON, COPY_REASON, KIND_REASON,
 };
 use super::*;
 
@@ -315,8 +315,10 @@ fn dissolve(
             run(&price_sql(), [&row.id, &other.id])?;
         }
         if row.kind_new(other) {
+            // Still a source's word and not the owner's: a third entry that says
+            // otherwise contradicts it.
             run(
-                KIND_SQL,
+                "UPDATE transactions SET kind=?1 WHERE id=?2",
                 [row.kind.as_deref().unwrap_or_default(), &other.id],
             )?;
         }
