@@ -7,6 +7,7 @@
 mod csv;
 pub use csv::read_archive_member as read_kraken_archive_member;
 mod desktop;
+pub mod history;
 pub use desktop::{coverage, coverage_settling, run as desktop_command, Settled};
 
 /// The bundled Kraken seed directory, relative to the source checkout. Display
@@ -91,6 +92,9 @@ pub fn require_supported_pair(pair: &str) -> Result<String> {
     }
     Ok(pair)
 }
+/// The pair a cached price of `asset` is stored under. Any asset can be
+/// priced in euro or US dollar; whether the book holds such a price is for
+/// the caller to look up.
 pub fn transaction_rate_pair(asset: &str, fiat: &str) -> Option<String> {
     let asset = kassiber_pytext::strip(asset).to_uppercase();
     // Both Liquid ticker spellings price from the Bitcoin pair (6cb9ff8d8).
@@ -100,7 +104,28 @@ pub fn transaction_rate_pair(asset: &str, fiat: &str) -> Option<String> {
         &asset
     };
     let pair = format!("{asset}-{}", kassiber_pytext::strip(fiat).to_uppercase());
-    PAIRS.contains(&pair.as_str()).then_some(pair)
+    price_pair(&pair).then_some(pair)
+}
+/// `<ASSET>-EUR` or `<ASSET>-USD` for an asset that is not itself money.
+fn price_pair(pair: &str) -> bool {
+    pair.split_once('-').is_some_and(|(asset, fiat)| {
+        ["EUR", "USD"].contains(&fiat)
+            && !["EUR", "USD", "GBP", "CHF", "CAD", "AUD", "JPY"].contains(&asset)
+            && (1..=20).contains(&asset.len())
+            && asset
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+    })
+}
+/// A pair the cache may price transactions with. Live providers know only
+/// [`PAIRS`]; see [`require_supported_pair`].
+pub fn require_price_pair(pair: &str) -> Result<String> {
+    let pair = normalize_pair(pair)?;
+    if !price_pair(&pair) {
+        return Err(validation(format!("Pair '{pair}' is not supported"))
+            .with_hint("Use a coin in euro or US dollar, e.g. BTC-EUR or ETH-USD"));
+    }
+    Ok(pair)
 }
 pub fn normalize_market_provider(source: &str) -> Result<String> {
     let normalized = kassiber_pytext::strip(if source.is_empty() {
@@ -207,7 +232,7 @@ pub fn upsert(conn: &Connection, sample: &Sample<'_>) -> Result<Value> {
     ]))
 }
 pub(crate) fn invalidate(conn: &Connection, pair: &str) -> Result<()> {
-    if PAIRS.contains(&pair) {
+    if price_pair(pair) {
         begin_write(conn)?;
         conn.execute("UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1,ownership_review_counts_json=NULL WHERE upper(fiat_currency)=?",[pair.split_once('-').unwrap().1]).map_err(sql_error)?;
     }
@@ -302,7 +327,7 @@ pub fn cached_at_or_before(
     pair: &str,
     occurred_at: &str,
 ) -> Result<Option<Value>> {
-    let pair = require_supported_pair(pair)?;
+    let pair = require_price_pair(pair)?;
     let ts = timestamp(occurred_at, "occurred_at")?;
     Ok(query(conn,&format!("SELECT {COLUMNS} FROM rates_cache WHERE pair=? AND timestamp <= ? ORDER BY {LOOKUP_ORDER} LIMIT 1"),[pair,ts])?.pop())
 }
@@ -449,7 +474,11 @@ fn rebuild(
     }
     let pair = text(args, "pair")
         .filter(|v| !v.is_empty())
-        .map(require_supported_pair)
+        .map(if source == "kraken-csv" {
+            require_price_pair
+        } else {
+            require_supported_pair
+        })
         .transpose()?;
     let path = text(args, "path").filter(|v| !v.is_empty());
     if source == "kraken-csv" && path.is_none() {
@@ -494,7 +523,7 @@ fn rebuild(
             let selected = if let Some(pair) = &pair {
                 candidate.as_ref() == Some(pair)
             } else {
-                candidate.as_deref().is_some_and(|p| PAIRS.contains(&p))
+                candidate.as_deref().is_some_and(price_pair)
             };
             if !selected {
                 continue;

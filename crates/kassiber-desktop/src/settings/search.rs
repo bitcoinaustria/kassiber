@@ -43,6 +43,11 @@ pub const ENTRIES: &[(usize, &str, &str)] = &[
     (super::MARKET, "liveRates", "marketData.autoRefreshLabel"),
     (super::MARKET, "priceSource", "marketData.priceSourceLabel"),
     (super::MARKET, "rebuildPricing", "marketData.rebuildHeading"),
+    (
+        super::MARKET,
+        super::prices::ANCHOR,
+        "marketData.historyHeading",
+    ),
     (super::MARKET, "krakenHistory", "marketData.krakenHeading"),
     (super::MARKET, "bundledRates", "marketData.bundledHeading"),
     (super::BITCOIN, "bookNetwork", "bookNetwork.title"),

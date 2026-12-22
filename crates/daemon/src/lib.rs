@@ -198,6 +198,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     // Reading the Wasabi on this computer (docs/reference/imports.md).
     "ui.backends.wasabi.find",
     "ui.backends.wasabi.history",
+    "ui.rates.history.status",
+    rates::HISTORY_FETCH,
 ];
 
 /// Every kind `daemon.ready` advertises.
@@ -1504,6 +1506,15 @@ impl Daemon {
         if rates::KINDS.contains(&kind_text.as_str()) {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
+            }
+            if kind_text == rates::HISTORY_FETCH {
+                let response = self.connection_request(
+                    &kind_text,
+                    args.as_ref(),
+                    request,
+                    checked_scope.as_ref(),
+                )?;
+                return Ok((response, false));
             }
             let payload = rates::run(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
             return Ok((

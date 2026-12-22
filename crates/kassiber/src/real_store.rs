@@ -11,6 +11,7 @@ mod exchange_read;
 mod journals;
 mod lightning;
 mod onboarding;
+mod rates_history;
 mod rates_rebuild;
 mod replay;
 mod reproduce;
@@ -1889,6 +1890,14 @@ impl Book for RealBook {
         if command == "ui.rates.rebuild" {
             return self.rates_rebuild(args);
         }
+        if command == rates_history::STATUS {
+            return self.history_status();
+        }
+        let source = kassiber_envelope::get(args, "source").map(py_str);
+        if command == "sync" && source.is_some_and(|v| v == kassiber_rates::history::PROVIDER) {
+            // `rates sync` never recalculates; its caller does.
+            return self.history_request(args, None, false)?.run(self);
+        }
         if command == "ui.rates.coverage" {
             return kassiber_journals::report_blockers::rates_coverage(self.conn()?, args);
         }
@@ -1933,6 +1942,8 @@ impl Book for RealBook {
             self.exchange_request(kind, args, expected)?
         } else if coinos::COMMANDS.contains(&kind) {
             self.coinos_request(kind, args, expected)?
+        } else if kind == rates_history::FETCH {
+            self.history_request(args, expected, true)?
         } else {
             return self.service(kind, args).map(ConnectionReply::Ready);
         };

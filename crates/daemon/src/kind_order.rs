@@ -217,6 +217,8 @@ pub(crate) const PYTHON: &[&str] = &[
     "ui.rates.coverage",
     "ui.rates.kraken_csv.import",
     "ui.rates.latest",
+    "ui.rates.history.status",
+    "ui.rates.history.fetch",
     "ui.rates.rebuild",
     "ui.report.blockers",
     "ui.audit.changes_since_last_answer",

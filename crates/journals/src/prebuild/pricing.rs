@@ -294,6 +294,9 @@ fn quantity(amount: &Sql, context: Context) -> Result<Option<Decimal>, Refusal> 
     ))
 }
 
+/// The kinds of price the rates cache gives.
+const MARKET: &str = "'fmv_provider','manual_rate_cache'";
+
 /// A stored rate and value, either of which may be absent.
 type Valuation = (Option<Price>, Option<Price>);
 
@@ -459,6 +462,7 @@ pub(super) fn run(
     let window =
         kassiber_setup::book_settings::rate_age_minutes(conn, scope.profile_id)? * 60_000_000;
     expire(conn, scope.profile_id, window, rebuild)?;
+    let derived = clear_counter_legs(conn, scope.profile_id)?;
     let mut statement = conn.prepare_cached(
         "SELECT id,occurred_at,confirmed_at,asset,amount,fiat_currency,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,pricing_method IS 'stale_rate'
          FROM transactions WHERE profile_id=? AND excluded=0 AND (
@@ -503,7 +507,7 @@ pub(super) fn run(
     if transactions.is_empty() {
         // Counter legs follow their pairs on every pass, even one that
         // prices nothing else.
-        return counter_legs(conn, scope, &transactions, &BTreeSet::new());
+        return counter_legs(conn, scope, &derived);
     }
     let mut pairs = BTreeSet::new();
     for row in &transactions {
@@ -561,7 +565,6 @@ pub(super) fn run(
         "UPDATE transactions SET pricing_method='unsupported_price_range', pricing_quality='missing' WHERE id=?",
     )?;
     let mut count = 0;
-    let mut priced = BTreeSet::new();
     for row in &transactions {
         let missing = [&row.rate, &row.value, &row.rate_exact, &row.value_exact]
             .iter()
@@ -574,6 +577,12 @@ pub(super) fn run(
         let Some(pair) = kassiber_rates::transaction_rate_pair(&row.asset, currency) else {
             continue;
         };
+        let rates = rates_by_pair.get(&pair).map_or(&[][..], Vec::as_slice);
+        // A coin without any rate needs no further look, least of all at a
+        // time the book may not even be able to read.
+        if rates.is_empty() && !kassiber_store::assets::is_bitcoin(&row.asset) {
+            continue;
+        }
         let pricing_at = row
             .confirmed_at
             .as_deref()
@@ -583,10 +592,10 @@ pub(super) fn run(
         let Some(target_us) = kassiber_rates::time::parse(&pricing_at) else {
             continue;
         };
-        let selected = rates_by_pair.get(&pair).and_then(|indexes| {
-            let idx = indexes.partition_point(|&(ts, _)| ts <= target_us);
-            idx.checked_sub(1).map(|i| indexes[i])
-        });
+        let selected = rates
+            .partition_point(|&(ts, _)| ts <= target_us)
+            .checked_sub(1)
+            .map(|i| rates[i]);
         let Some((_, id)) = selected.filter(|(ts, _)| target_us - ts <= window) else {
             // A legacy rates_cache price without provenance must not survive
             // when no admissible sample can back it.
@@ -648,45 +657,64 @@ pub(super) fn run(
             quality,
             row.id
         ])?;
-        priced.insert(row.id.as_str());
-        if missing {
+        if missing && !derived.contains(&row.id) {
             count += 1;
         }
     }
-    Ok(count + counter_legs(conn, scope, &transactions, &priced)?)
+    Ok(count + counter_legs(conn, scope, &derived)?)
 }
 
-/// Prices the unpriced other-asset leg of a swap from its other leg once the
-/// rates cache priced that one, which today only a Bitcoin leg can be
-/// (docs/plan/24-crypto-assets.md): one trade, so both legs carry that
-/// value. A swap without a Bitcoin leg, or whose Bitcoin leg has no cached
-/// rate, stays unpriced, and a Bitcoin row (a transfer between own wallets
-/// included) is never priced from its pair. Only a Bitcoin leg's cached
-/// value counts (another asset given a market-price source by hand does
-/// not), and a pair converting only part of its source transaction (a
-/// reviewed `out_amount`) prices nothing. The leg keeps the priced leg's
-/// provenance, so repricing that pair clears both legs.
+/// Removes every counter-leg price before a pass and names its rows: such a
+/// price is derived, never a stored fact, and [`counter_legs`] gives it again
+/// only for the pairs that exist now.
+fn clear_counter_legs(conn: &Connection, profile: &str) -> Result<BTreeSet<String>, Refusal> {
+    let cleared = conn
+        .prepare_cached(
+            "SELECT id FROM transactions WHERE profile_id=? AND pricing_method='swap_counter_leg'
+                AND fiat_price_source='rates_cache'",
+        )?
+        .query_map([profile], |r| r.get(0))?
+        .collect::<rusqlite::Result<BTreeSet<String>>>()?;
+    if !cleared.is_empty() {
+        conn.execute(
+            "UPDATE transactions SET fiat_rate=NULL,fiat_value=NULL,fiat_price_source=NULL,fiat_rate_exact=NULL,fiat_value_exact=NULL,
+                pricing_source_kind=NULL,pricing_provider=NULL,pricing_pair=NULL,pricing_timestamp=NULL,pricing_fetched_at=NULL,
+                pricing_granularity=NULL,pricing_method=NULL,pricing_external_ref=NULL,pricing_quality=NULL
+             WHERE profile_id=? AND pricing_method='swap_counter_leg' AND fiat_price_source='rates_cache'",
+            [profile],
+        )?;
+    }
+    Ok(cleared)
+}
+
+/// Gives both legs of a swap one value: it was one trade. The leg the rates
+/// cache priced lends its value and provenance to the other, so repricing
+/// that pair clears both. The Bitcoin leg lends when there is one, whatever
+/// the cache says about the other coin; between two other coins the one given
+/// up lends, or the only one with a price. A Bitcoin row (a transfer between
+/// own wallets included) is never priced from its pair, a price from anywhere
+/// but the cache is never replaced (a market source chosen by hand names no
+/// provider), and a pair converting only part of its
+/// source transaction (a reviewed `out_amount`) prices nothing.
 ///
-/// A counter-leg price is derived, never a stored fact: each pass clears
-/// every one and prices again only from the pairs that exist now, whose
-/// Bitcoin leg is included and still priced by the rates cache. An unpaired
-/// or re-paired swap, an excluded Bitcoin leg or one the user priced by
-/// hand leaves no stale value behind; the leg is unpriced (and back in
-/// review) or takes its current pair's value. Only a leg that had no price
-/// before the pass counts as newly priced.
+/// An unpaired or re-paired swap, an excluded leg or one the user priced by
+/// hand leaves no stale value behind (`derived` rows were cleared before the
+/// pass). Only a leg that had no price before the pass counts as newly
+/// priced.
 fn counter_legs(
     conn: &Connection,
     scope: &PricingScope<'_>,
-    transactions: &[Transaction],
-    priced: &BTreeSet<&str>,
+    derived: &BTreeSet<String>,
 ) -> Result<usize, Refusal> {
-    let mut derived = conn.prepare_cached(
-        "SELECT id,occurred_at,confirmed_at,asset,amount,fiat_currency,excluded=0
-         FROM transactions WHERE profile_id=? AND pricing_method='swap_counter_leg'
-            AND fiat_price_source='rates_cache'
-         ORDER BY occurred_at ASC,created_at ASC,id ASC",
-    )?;
-    let earlier = derived
+    // The coins' rows that may take a value: unpriced, or priced by the cache.
+    let open = conn
+        .prepare_cached(&format!(
+            "SELECT id,occurred_at,confirmed_at,asset,amount,fiat_currency,fiat_price_source='rates_cache'
+             FROM transactions WHERE profile_id=? AND excluded=0
+                AND upper(trim(asset)) NOT IN ('BTC','LBTC','L-BTC')
+                AND ((fiat_rate IS NULL AND fiat_value IS NULL AND fiat_rate_exact IS NULL AND fiat_value_exact IS NULL)
+                    OR (fiat_price_source='rates_cache' AND pricing_source_kind IN ({MARKET}) AND pricing_provider IS NOT NULL))",
+        ))?
         .query_map([scope.profile_id], |r| {
             Ok((
                 Transaction {
@@ -701,40 +729,16 @@ fn counter_legs(
                     rate_exact: Sql::Null,
                     value_exact: Sql::Null,
                 },
-                r.get::<_, bool>(6)?,
+                r.get::<_, Option<bool>>(6)? == Some(true),
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(derived);
-    if !earlier.is_empty() {
-        conn.execute(
-            "UPDATE transactions SET fiat_rate=NULL,fiat_value=NULL,fiat_price_source=NULL,fiat_rate_exact=NULL,fiat_value_exact=NULL,
-                pricing_source_kind=NULL,pricing_provider=NULL,pricing_pair=NULL,pricing_timestamp=NULL,pricing_fetched_at=NULL,
-                pricing_granularity=NULL,pricing_method=NULL,pricing_external_ref=NULL,pricing_quality=NULL
-             WHERE profile_id=? AND pricing_method='swap_counter_leg' AND fiat_price_source='rates_cache'",
-            [scope.profile_id],
-        )?;
-    }
-    let repriced: BTreeSet<&str> = earlier.iter().map(|(row, _)| row.id.as_str()).collect();
-    let unpriced: BTreeMap<&str, &Transaction> = transactions
+    let open: BTreeMap<&str, (&Transaction, bool)> = open
         .iter()
-        .filter(|row| {
-            !priced.contains(row.id.as_str())
-                && !kassiber_store::assets::is_bitcoin(&row.asset)
-                && [&row.rate, &row.value, &row.rate_exact, &row.value_exact]
-                    .iter()
-                    .all(|v| matches!(v, Sql::Null))
-        })
-        .chain(
-            earlier
-                .iter()
-                .filter(|(_, included)| *included)
-                .map(|(row, _)| row),
-        )
-        .map(|row| (row.id.as_str(), row))
+        .map(|(row, valued)| (row.id.as_str(), (row, *valued)))
         .collect();
     // No other-asset row could take a price: skip reading the pairs.
-    if unpriced.is_empty() {
+    if open.is_empty() {
         return Ok(0);
     }
     let workspace: String = conn.query_row(
@@ -749,13 +753,13 @@ fn counter_legs(
             profile_id: scope.profile_id,
         },
     )?;
-    let mut cached = conn.prepare_cached(
+    let mut cached = conn.prepare_cached(&format!(
         "SELECT fiat_value_exact,fiat_currency,pricing_source_kind,pricing_provider,pricing_pair,
             pricing_timestamp,pricing_fetched_at,pricing_granularity,pricing_quality
          FROM transactions WHERE id=? AND profile_id=? AND excluded=0 AND fiat_price_source='rates_cache'
-            AND pricing_source_kind IN ('fmv_provider','manual_rate_cache')
-            AND upper(trim(asset)) IN ('BTC','LBTC')",
-    )?;
+            AND pricing_source_kind IN ({MARKET})
+            AND (pricing_provider IS NOT NULL OR upper(trim(asset)) IN ('BTC','LBTC','L-BTC'))",
+    ))?;
     // A pair that converts only part of its source transaction (a reviewed
     // `out_amount`): the counter-leg is no copy of the whole leg's value.
     let mut partial = conn.prepare_cached(
@@ -782,15 +786,16 @@ fn counter_legs(
     };
     let mut count = 0;
     for (out, into) in pairs {
-        let part = (unpriced.contains_key(out.as_str()) || unpriced.contains_key(into.as_str()))
-            && partial.query_row(params![scope.profile_id, out, into], |r| {
-                r.get::<_, bool>(0)
-            })?;
-        let (row, other) = match (unpriced.get(out.as_str()), unpriced.get(into.as_str())) {
-            (Some(row), None) => (*row, into),
-            (None, Some(row)) => (*row, out),
+        let (row, had_price, other) = match (open.get(out.as_str()), open.get(into.as_str())) {
+            (Some((row, had)), None) => (*row, *had, &into),
+            (None, Some((row, had))) => (*row, *had, &out),
+            (Some((_, true)), Some((row, had))) => (*row, *had, &out),
+            (Some((row, had)), Some((_, true))) => (*row, *had, &into),
             _ => continue,
         };
+        let part = partial.query_row(params![scope.profile_id, out, into], |r| {
+            r.get::<_, bool>(0)
+        })?;
         if part {
             continue;
         }
@@ -846,7 +851,7 @@ fn counter_legs(
             provenance[6],
             row.id
         ])?;
-        if !repriced.contains(row.id.as_str()) {
+        if !had_price && !derived.contains(&row.id) {
             count += 1;
         }
     }

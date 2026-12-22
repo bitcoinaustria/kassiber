@@ -198,7 +198,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.custody.gaps.review_context ui.custody.gaps.history
     ui.custody.review.plan ui.transfers.rules.list ui.saved_views.list
     ui.networks.binding ui.networks.inventory ui.networks.plan ui.networks.partition_plan
-    ui.profiles.snapshot ui.profiles.settings ui.rates.summary ui.rates.coverage
+    ui.profiles.snapshot ui.profiles.settings ui.rates.summary ui.rates.coverage ui.rates.history.status
     ui.audit.changes_since_last_answer ui.report.blockers.snapshot
     ui.audit.evidence.summary ui.review.worklist ui.maintenance.settings
     ui.review.cases ui.review.request_input ui.review.plan ui.review.receipt
@@ -259,7 +259,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.saved_views.create ui.saved_views.delete ui.onboarding.complete
     ui.networks.bind ui.networks.partition_export
     ui.profiles.create ui.profiles.rename
-    ui.profiles.switch ui.rates.kraken_csv.import ui.rates.rebuild
+    ui.profiles.switch ui.rates.kraken_csv.import ui.rates.history.fetch ui.rates.rebuild
     ui.maintenance.configure ui.maintenance.run ui.freshness.configure
     ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.stop
     ui.freshness.run ui.freshness.cancel ui.freshness.pause

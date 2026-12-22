@@ -65,6 +65,7 @@ pub(crate) fn can_read(kind: &str) -> bool {
             "ui.connections.exchange.create"
                 | "ui.connections.exchange.sync"
                 | "ui.connections.coinos.create"
+                | crate::rates::HISTORY_FETCH
         )
 }
 
@@ -171,7 +172,7 @@ impl Daemon {
         if needs_slot && self.connection_reads.len() >= 8 {
             return Err(AppError::new(
                 "project_operation_in_progress",
-                "Several exchange reads are already running",
+                "Several downloads are already running",
             )
             .retryable(true));
         }
