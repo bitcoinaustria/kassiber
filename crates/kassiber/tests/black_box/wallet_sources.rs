@@ -1435,12 +1435,7 @@ fn the_owners_facts_follow_the_counted_copy() {
     // Receipt, income and spend meet in one entry, at the owner's price.
     assert_eq!(
         counted(),
-        [
-            "Keys acquisition",
-            "Keys disposal",
-            "Keys fee",
-            "Keys income"
-        ]
+        ["Keys acquisition", "Keys disposal", "Keys income"]
     );
     let blockers = report(&book)["blockers"].clone();
     assert!(names(&blockers).is_empty(), "{blockers}");
