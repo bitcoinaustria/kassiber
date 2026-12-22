@@ -283,18 +283,22 @@ fn wasabi_file_sync_and_inline_history_share_one_transaction() {
 
 /// The Wasabi running on this computer, end to end: nothing is read before
 /// the two explicit requests, the history imports, a second read finds the
-/// wallet that has it, and the run can be undone.
+/// wallet that has it, and the run can be undone with its coins.
 #[test]
 fn a_running_wasabi_is_read_imported_recognised_and_undone() {
     use kassiber_net::test_support::HandledProvider;
     use std::sync::{Arc, Mutex};
-    let book = book();
+    let mut book = book();
+    // The test guard still allows this computer only.
+    book.unset("KASSIBER_NO_EGRESS");
     book.sql(
         "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at)
           VALUES('treasury','w','p','treasury','Treasury','asset','2025')",
     );
     let calls = Arc::new(Mutex::new(Vec::new()));
     let seen = calls.clone();
+    let (received, spent) = ("ab".repeat(32), "cd".repeat(32));
+    let (tx_in, tx_out) = (received.clone(), spent.clone());
     let wasabi = HandledProvider::start(move |request| {
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         let method = body["method"].as_str().unwrap().to_owned();
@@ -302,10 +306,11 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
             "getstatus" => json!({"network": "Main", "filtersLeft": 0}),
             "listwallets" => json!([{"walletName": "Alltag"}]),
             "gethistory" => json!([
-                {"tx": "ab".repeat(32), "datetime": 1576568069, "height": "608500", "amount": 12345, "label": "", "islikelycoinjoin": false},
-                {"tx": "cd".repeat(32), "datetime": 1576654469, "height": "608700", "amount": 50000, "label": "", "islikelycoinjoin": true}
+                {"tx": tx_in, "datetime": 1576568069, "height": "608500", "amount": 50000, "label": "", "islikelycoinjoin": false},
+                {"tx": tx_out, "datetime": 1576654469, "height": "608700", "amount": -12345, "label": "", "islikelycoinjoin": true}
             ]),
-            _ => json!([]),
+            _ => json!([{"txid": tx_out, "index": 1, "amount": 37655, "anonymityScore": 5,
+                "confirmed": true, "confirmations": 9, "keyPath": "84'/0'/0'/1/0", "address": ""}]),
         };
         seen.lock().unwrap().push(method);
         (200, json!({ "result": result }).to_string())
@@ -316,12 +321,34 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
     } else {
         book.path("home/.walletwasabi/client")
     };
-    let ask = |kind: &str, args: Value| -> Value {
-        let lines = book.daemon(&[json!({"request_id": "r", "kind": kind, "args": args})]);
-        serde_json::from_str::<Value>(&lines[0]).unwrap()["data"].clone()
+    let call = |daemon: &mut crate::support::Live, kind: &str, args: Value| -> Value {
+        daemon.write(&json!({"request_id": "r", "kind": kind, "args": args}));
+        serde_json::from_str(&daemon.read()).unwrap()
     };
-    let find = || ask("ui.backends.wasabi.find", json!({}));
-    let read = || ask("ui.backends.wasabi.history", json!({"wallet": "Alltag"}));
+    let find = || {
+        let mut daemon = crate::support::Live::start(&book);
+        let found = call(&mut daemon, "ui.backends.wasabi.find", json!({}));
+        daemon.finish();
+        assert!(found["error"].is_null(), "{found}");
+        found["data"].clone()
+    };
+    // Reads the wallet, and imports what the daemon holds unless told not to.
+    let read = |import: bool| -> (Value, Value) {
+        let mut daemon = crate::support::Live::start(&book);
+        let history = json!({"wallet": "Alltag"});
+        let read = call(&mut daemon, "ui.backends.wasabi.history", history)["data"].clone();
+        let mut imported = Value::Null;
+        if import {
+            let mut args = json!({"wallet": "Alltag", "source_format": "wasabi_bundle",
+                "wasabi_read": "another"});
+            let refused = call(&mut daemon, "ui.wallets.import_file", args.clone());
+            assert_eq!(refused["error"]["code"], "wasabi_read_expired", "{refused}");
+            args["wasabi_read"] = read["read"].clone();
+            imported = call(&mut daemon, "ui.wallets.import_file", args)["data"].clone();
+        }
+        daemon.finish();
+        (read, imported)
+    };
     assert_eq!(find(), json!({"state": "not_installed"}));
     std::fs::create_dir_all(&folder).unwrap();
     let settings = |on: bool| {
@@ -334,30 +361,43 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
     assert!(calls.lock().unwrap().is_empty());
     settings(true);
     assert_eq!(find(), json!({"state": "ready", "wallets": ["Alltag"]}));
-    let first = read();
-    assert_eq!(first["transactions"], 2, "{first}");
-    assert_eq!(first["matches"], json!([]));
 
     let created = book.machine(&["wallets", "create", "--label", "Alltag", "--kind", "wasabi"]);
     assert_eq!(created.code, 0, "{}", created.text());
-    let import = |bundle: &Value| {
-        ask(
-            "ui.wallets.import_file",
-            json!({"wallet": "Alltag", "source_format": "wasabi_bundle",
-                "source_bundle": bundle, "record_run": true}),
+    let (first, imported) = read(true);
+    assert_eq!(first["transactions"], 2, "{first}");
+    assert_eq!(first["matches"], json!([]));
+    // The history stays in the daemon.
+    assert!(first.get("bundle").is_none() && !first.to_string().contains(&received));
+    assert_eq!(imported["imported"], 2, "{imported}");
+    assert_eq!(imported["wasabi_coins_active"], 1, "{imported}");
+    let batch = imported["import_batch_id"].as_str().unwrap().to_owned();
+    let (again, imported) = read(true);
+    let known = |read: &Value| {
+        (
+            read["matches"][0]["known"].clone(),
+            read["matches"][0]["update"].clone(),
         )
     };
-    let imported = import(&first["bundle"]);
-    assert_eq!(imported["imported"], 2, "{imported}");
-    let batch = imported["import_batch_id"].as_str().unwrap().to_owned();
-    let again = read();
-    assert_eq!(again["matches"][0]["wallet"], "Alltag");
-    assert_eq!(again["matches"][0]["known"], 2);
-    assert_eq!(import(&again["bundle"])["imported"], 0);
-    // An exchange that shares a withdrawal is not the same wallet.
-    book.sql("UPDATE wallets SET kind='kraken' WHERE label='Alltag'");
-    assert_eq!(read()["matches"], json!([]));
-    book.sql("UPDATE wallets SET kind='wasabi' WHERE label='Alltag'");
+    assert_eq!(known(&again), (json!(2), json!(true)), "{again}");
+    assert_eq!(imported["imported"], 0, "{imported}");
+
+    // A synced wallet stores the fee apart and is not updated. The other side
+    // of the payment, and an exchange, only share the transaction.
+    let alltag = "WHERE label='Alltag'";
+    let of = "wallet_id=(SELECT id FROM wallets WHERE label='Alltag')";
+    let sent = format!("UPDATE transactions SET amount=amount-345000,fee=345000 WHERE {of} AND direction='outbound'");
+    book.sql(&format!(
+        "UPDATE wallets SET kind='descriptor' {alltag}; {sent};"
+    ));
+    assert_eq!(known(&read(false).0), (json!(2), json!(false)));
+    book.sql(&format!(
+        "UPDATE transactions SET direction='inbound' WHERE {of}"
+    ));
+    assert_eq!(known(&read(false).0).0, 1);
+    book.sql(&format!("UPDATE wallets SET kind='kraken' {alltag}"));
+    assert_eq!(read(false).0["matches"], json!([]));
+    book.sql(&format!("UPDATE wallets SET kind='wasabi' {alltag}"));
 
     let data = |args: &[&str]| {
         let out = book.machine(args);
@@ -365,6 +405,7 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
         out.json()["data"].clone()
     };
     let plan = data(&["imports", "rollback", "--batch", &batch]);
+    assert_eq!(plan["wasabi_coins_cleared"], 1, "{plan}");
     let digest = plan["plan_digest"].as_str().unwrap();
     data(&[
         "imports",
@@ -375,7 +416,11 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
         "--plan-digest",
         digest,
     ]);
-    assert_eq!(read()["matches"], json!([]));
+    assert_eq!(read(false).0["matches"], json!([]));
+    for table in ["wallet_utxos", "wallet_utxo_refreshes"] {
+        let left = book.query_strings(&format!("SELECT count(*)||'' FROM {table} WHERE {of}"));
+        assert_eq!(left, ["0"], "{table}");
+    }
 
     // Only the reading methods, and the login reaches neither book nor reply.
     let methods: std::collections::BTreeSet<String> =
@@ -387,6 +432,41 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
     for text in [book.dump(), first.to_string(), again.to_string()] {
         assert!(!text.contains("wasabi-secret") && !text.contains("wasabi-user"));
     }
+}
+
+/// A wallet with its own backend keeps its coins and balance when a Wasabi
+/// history adds what it knows about the transactions.
+#[test]
+fn a_wasabi_history_leaves_a_synced_wallets_source_alone() {
+    let book = book();
+    book.sql(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+          VALUES('synced','w','p','Synced','xpub','{\"chain\":\"bitcoin\"}','2025')",
+    );
+    let path = book.path("history.json");
+    let txid = "ab".repeat(32);
+    let bundle = json!({
+        "gethistory": [{"tx": txid, "datetime": 1576568069, "height": 608500, "amount": 12345}],
+        "listcoins": [{"txid": txid, "index": 0, "amount": 12345, "confirmed": true}]
+    });
+    std::fs::write(&path, bundle.to_string()).unwrap();
+    let file = path.to_str().unwrap();
+    let out = book.machine(&[
+        "wallets",
+        "import-wasabi",
+        "--wallet",
+        "Synced",
+        "--file",
+        file,
+    ]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert_eq!(
+        book.query_strings(
+            "SELECT coalesce(json_extract(config_json,'$.source_format'),'none')||'/'||
+             (SELECT count(*) FROM wallet_utxos WHERE wallet_id='synced') FROM wallets WHERE id='synced'"
+        ),
+        ["none/0"]
+    );
 }
 
 pub const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");

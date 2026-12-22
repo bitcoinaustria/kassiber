@@ -301,6 +301,20 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         })
     };
     let source_format = required("source_format", "Source format")?;
+    if let Some(read) = optional_string(args, "wasabi_read")? {
+        if source_format != "wasabi_bundle" {
+            return Err(AppError::new(
+                "validation",
+                "wasabi_read is only supported for Wasabi imports",
+            ));
+        }
+        let wallet = required("wallet", "Wallet")?;
+        let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
+        return Ok(DesktopImport::WasabiRead {
+            request: wasabi_request(profile_id, wallet, true, args)?,
+            read,
+        });
+    }
     if let Some(bundle) = get(args, "source_bundle").filter(|v| !matches!(v, Value::Null)) {
         if source_format != "wasabi_bundle" {
             return Err(AppError::new(
@@ -311,22 +325,12 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         let wallet = required("wallet", "Wallet")?;
         let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
         return Ok(DesktopImport::WasabiPayload {
-            request: file_import::Request {
+            request: wasabi_request(
                 profile_id,
                 wallet,
-                file: if get(args, "record_run") == Some(&Value::Bool(true)) {
-                    file_import::WASABI_RECORDED
-                } else {
-                    "inline:wasabi_bundle"
-                }
-                .into(),
-                format: file_import::Format::Wasabi,
-                mode: None,
-                companion: None,
-                timezone: None,
-                changed_rows: changed_rows(args)?,
-                amount_includes_fee: None,
-            },
+                get(args, "record_run") == Some(&Value::Bool(true)),
+                args,
+            )?,
             payload: bundle.clone(),
         });
     }
@@ -399,6 +403,31 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
             amount_includes_fee: amount_includes_fee(args)?,
         },
         column_map,
+    })
+}
+
+/// A Wasabi history without a file. `recorded` runs can be undone.
+fn wasabi_request(
+    profile_id: String,
+    wallet: String,
+    recorded: bool,
+    args: &Value,
+) -> Result<file_import::Request, AppError> {
+    Ok(file_import::Request {
+        profile_id,
+        wallet,
+        file: if recorded {
+            file_import::WASABI_RECORDED
+        } else {
+            "inline:wasabi_bundle"
+        }
+        .into(),
+        format: file_import::Format::Wasabi,
+        mode: None,
+        companion: None,
+        timezone: None,
+        changed_rows: changed_rows(args)?,
+        amount_includes_fee: None,
     })
 }
 

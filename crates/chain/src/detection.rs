@@ -28,7 +28,11 @@ pub(crate) fn loopback(raw: &str) -> bool {
     }
     let host = url.host_str().unwrap_or("").trim_matches(['[', ']']);
     // HttpUrl already parses and canonicalizes IPv4/IPv6 literals. No resolver.
-    host == "localhost" || host.starts_with("127.") || host == "::1"
+    // A name such as 127.example.com is not an address.
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 pub(crate) fn validate_cookie(config: &Value) -> Result<()> {
     let Some(path) = config::value(config, &["cookiefile", "cookie_file"]) else {

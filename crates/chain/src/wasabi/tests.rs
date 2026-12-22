@@ -113,7 +113,12 @@ fn what_the_user_can_fix_is_a_state_and_sends_nothing() {
     let off = root(&json!({"JsonRpcServerEnabled": false}));
     assert_eq!(state(off.path()), json!({"state": "rpc_off"}));
     // The file, not the user, names the address: only this computer counts.
-    for remote in ["http://192.0.2.1:37128/", "https://127.0.0.1:37128/"] {
+    for remote in [
+        "http://192.0.2.1:37128/",
+        "https://127.0.0.1:37128/",
+        "http://127.example.com:37128/",
+        "http://+.example.com:37128/",
+    ] {
         let remote = root(&enabled(remote));
         assert_eq!(state(remote.path()), json!({"state": "remote_address"}));
     }
@@ -196,6 +201,26 @@ fn a_wasabi_that_cannot_answer_says_why() {
             state
         );
     }
+    // An unknown method says nothing about the wallet.
+    let (fake, _) = wasabi(|method| match method {
+        "gethistory" => json!({"error": {"code": -32601, "message": "Method not found"}}),
+        method => running(method),
+    });
+    let old = root(&enabled(fake.base()));
+    assert_eq!(
+        history(&online, "fixture", old.path(), &args).unwrap(),
+        json!({"state": "unexpected_answer"})
+    );
+    // Connected, but no answer in time.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = root(&enabled(&format!(
+        "http://{}/",
+        silent.local_addr().unwrap()
+    )));
+    assert_eq!(
+        find(&online, "fixture", busy.path()).unwrap(),
+        json!({"state": "busy"})
+    );
     // The running network decides, whatever the settings file says.
     let (fake, _) = wasabi(|_| json!({"result": {"network": "RegTest"}}));
     let reg = root(&enabled(fake.base()));
@@ -205,23 +230,28 @@ fn a_wasabi_that_cannot_answer_says_why() {
     );
 }
 
-/// An empty coin list would report a wallet without coins.
+/// Coins missing from a list count as spent: one that failed, or that Wasabi
+/// has not finished, is left out.
 #[test]
-fn a_failed_coin_list_is_left_out_of_the_bundle() {
-    let (fake, _) = wasabi(|method| match method {
-        "listcoins" => json!({"error": {"code": -32603, "message": "busy"}}),
-        "getstatus" => json!({"result": {"network": "Main", "filtersLeft": 12}}),
-        method => running(method),
-    });
-    let root = root(&enabled(fake.base()));
-    let read = history(
-        &gate(Offline::Online),
-        "fixture",
-        root.path(),
-        &json!({"wallet": "Main Wallet"}),
-    )
-    .unwrap();
-    assert_eq!(read["coins_unavailable"], true);
-    assert_eq!(read["syncing"], true);
-    assert!(read["bundle"].get("listcoins").is_none());
+fn a_failed_or_unfinished_coin_list_is_left_out_of_the_bundle() {
+    for left in [0, 12] {
+        let (fake, calls) = wasabi(move |method| match method {
+            "listcoins" => json!({"error": {"code": -32603, "message": "busy"}}),
+            "getstatus" => json!({"result": {"network": "Main", "filtersLeft": left}}),
+            method => running(method),
+        });
+        let root = root(&enabled(fake.base()));
+        let read = history(
+            &gate(Offline::Online),
+            "fixture",
+            root.path(),
+            &json!({"wallet": "Main Wallet"}),
+        )
+        .unwrap();
+        assert_eq!(read["coins_unavailable"], true);
+        assert_eq!(read["syncing"], left > 0);
+        assert!(read["bundle"].get("listcoins").is_none());
+        let asked = calls.lock().unwrap().iter().any(|(m, _)| m == "listcoins");
+        assert_eq!(asked, left == 0);
+    }
 }

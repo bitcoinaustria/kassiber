@@ -67,8 +67,13 @@ pub fn build_bundle(history: &str, coins: &str, wallet_info: &str, additional: &
     if let Some(w) = parse_field(wallet_info, &mut e.wallet_info) {
         bundle.insert("getwalletinfo".into(), w);
     }
+    let bundle = Value::Object(bundle);
+    // A longer request ends the daemon (`MAX_REQUEST_LINE_CHARS`).
+    if e.history.is_none() && bundle.to_string().chars().count() > 900_000 {
+        e.history = Some(t("connections:add.wasabi.errorTooLong"));
+    }
     Built {
-        bundle: Some(Value::Object(bundle)),
+        bundle: Some(bundle),
         errors: e,
     }
 }

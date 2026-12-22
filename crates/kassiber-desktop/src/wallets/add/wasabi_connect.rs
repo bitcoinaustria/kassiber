@@ -47,9 +47,27 @@ pub fn waiting(app: &App) -> bool {
     let f = &st(app).form;
     f.wasabi_mode == "connect"
         && super::meta::meta(super::selected(app).id).source_format == Some("wasabi_bundle")
-        && f.wasabi_read
-            .as_ref()
-            .is_none_or(|read| count(read, "transactions") == 0)
+        && f.wasabi_read.as_ref().is_none_or(|read| {
+            count(read, "transactions") == 0
+                || (!super::history_uses_existing(app) && covered(read).is_some_and(|c| c.1))
+        })
+}
+
+/// Whether `m` holds most of the history: the same wallet, not one it traded with.
+fn most(read: &Value, m: &Value) -> bool {
+    count(m, "known") * 2 >= count(read, "transactions")
+}
+
+/// A wallet with its own source that already has this history, and whether it has most of it.
+/// Importing again would count its coins twice.
+fn covered(read: &Value) -> Option<(&Value, bool)> {
+    if matches(read).any(|m| m["update"] == true && most(read, m)) {
+        return None;
+    }
+    matches(read)
+        .filter(|m| m["update"] != true)
+        .max_by_key(|m| count(m, "known"))
+        .map(|m| (m, most(read, m)))
 }
 
 /// The existing wallet the user chose to update: id and label. Pasted responses and files
@@ -168,10 +186,9 @@ fn answered(app: &mut App, read: Value) {
     let default = super::selected(app).title();
     let s = stm(app);
     // A wallet that already holds most of this history is this wallet: offer to update it.
-    // A few shared transactions are payments between two wallets.
     s.form.wasabi_target = matches(&read)
-        .next()
-        .filter(|m| count(m, "known") * 2 >= count(&read, "transactions"))
+        .find(|m| m["update"] == true)
+        .filter(|m| most(&read, m))
         .and_then(|m| m["wallet_id"].as_str().map(str::to_owned));
     // The wallet's own name, unless the user already typed one.
     let typed = s.form.label.text.trim();
@@ -210,6 +227,7 @@ fn blocked(app: &App, tk: &Tk, v: &Value) -> El {
         "not_installed" => "notInstalled",
         "rpc_off" => "rpcOff",
         "not_running" => "notRunning",
+        "busy" => "busy",
         "login_refused" => "loginRefused",
         "other_network" => "otherNetwork",
         "remote_address" => "remoteAddress",
@@ -310,7 +328,7 @@ fn summary(tk: &Tk, read: &Value) -> El {
     if read["syncing"] == true {
         out = out.child(notice(tk, Tone::Warning, t(&key("syncing"))));
     }
-    if read["coins_unavailable"] == true {
+    if read["coins_unavailable"] == true && read["syncing"] != true {
         out = out.child(notice(tk, Tone::Neutral, t(&key("coinsUnavailable"))));
     }
     out
@@ -321,7 +339,11 @@ fn targets(app: &App, tk: &Tk, read: &Value) -> El {
     let chosen = st(app).form.wasabi_target.as_deref();
     let total = count(read, "transactions");
     let mut list = col().w_full().gap(tk.r(0.5)).role("radiogroup");
-    for (i, m) in matches(read).take(3).enumerate() {
+    for (i, m) in matches(read)
+        .filter(|m| m["update"] == true)
+        .take(3)
+        .enumerate()
+    {
         let id = text_of(m, "wallet_id");
         let help = tc(
             &key("targetUpdateHelp"),
@@ -382,7 +404,18 @@ pub fn fields(app: &App, tk: &Tk, existing: bool) -> Vec<El> {
     }
     if let Some(read) = &st(app).form.wasabi_read {
         out.push(summary(tk, read));
-        if !existing && matches(read).next().is_some() {
+        let covered = covered(read).filter(|_| !existing);
+        if let Some((m, whole)) = covered {
+            let k = if whole { "covered" } else { "coveredPart" };
+            let known = crate::format::count(count(m, "known"));
+            let vars = [("wallet", text_of(m, "wallet")), ("known", known)];
+            let vars = vars.each_ref().map(|(k, v)| (*k, v.as_str()));
+            let tone = if whole { Tone::Neutral } else { Tone::Warning };
+            let text = tc(&key(k), count(read, "transactions"), &vars);
+            out.push(notice(tk, tone, text));
+        }
+        let whole = covered.is_some_and(|c| c.1);
+        if !existing && !whole && matches(read).any(|m| m["update"] == true) {
             out.push(targets(app, tk, read));
         }
     }
@@ -420,7 +453,7 @@ pub fn sample(matches: Value) -> Vec<(&'static str, Value)> {
             json!({"state": "ready", "wallet": "Alltag", "transactions": 142, "coinjoins": 18,
                 "unconfirmed": 1, "first": "2021-03-12T09:20:00Z", "last": "2026-12-20T18:02:00Z",
                 "syncing": false, "coins_unavailable": false, "matches": matches,
-                "bundle": {"gethistory": [{"tx": "ab", "datetime": 1, "amount": 1}]}}),
+                "read": "fixture-read"}),
         ),
     ]
 }

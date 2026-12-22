@@ -1182,6 +1182,9 @@ What a rollback does and does not remove:
 - **File coverage.** When present, `reimport_ranges_cleared` counts other
   runs whose date range or row count is cleared. These extra counts appear
   in the preview and receipt only when positive.
+- **Wasabi coins.** Rolling back a Wasabi run also removes the coins Wasabi
+  listed for that wallet, counted in `wasabi_coins_cleared`. The next read or
+  import lists them again.
 - **A row inserted by run A and later enriched by run B is removed when A is
   rolled back.** It would not exist without A.
 - Deleting transactions invalidates the journals so reports cannot use stale numbers.
@@ -1938,13 +1941,17 @@ is imported.
   opens the wallet in Wasabi.
 - Kassiber does not switch Wasabi's RPC server on. When it is off, the dialog
   shows the setting and the user changes it.
-- If an on-chain wallet in the book already holds transactions of this history, the
-  dialog offers to update it. It is preselected when it holds at least half of
-  them. A new wallet stays available.
-- A coin list Wasabi did not return is left out, so the stored coins stay as
-  they are.
-- The import records a run and can be undone from the connection's Imports
-  panel.
+- The dialog compares the history with the wallets in the book. A transaction
+  counts when its ID, direction and amount agree, so the other side of a
+  payment between two own wallets does not. A wallet filled from files can be
+  updated, and is preselected when it holds at least half of the history. A
+  wallet that syncs from its own backend is not offered: with half of the
+  history there, nothing needs importing.
+- The coin list is left out when Wasabi did not return it or is still loading
+  blocks, so the stored coins stay as they are.
+- The import records a run. Undoing it from the connection's Imports panel
+  removes the transactions it added and the wallet's Wasabi coins. Labels and
+  tags on transactions that were already there stay.
 
 The daemon requests are described under
 [Wasabi on this computer](daemon.md#wasabi-on-this-computer).
@@ -2007,6 +2014,9 @@ Behavior:
 - JSON numeric amounts must be integer tokens in satoshis. Decimal or exponent
   tokens, including `1.0` and `1e0`, are refused rather than guessed to be BTC or sats. Legacy
   decimal strings explicitly retain BTC units, while integer strings are sats.
+- In a wallet that syncs from its own backend (`descriptor`, `xpub`,
+  `address`, `samourai`, `silent-payment`), a bundle adds labels, tags and
+  missing transactions. That wallet keeps its own coins and balance source.
 - `listcoins` / `listunspentcoins` refresh the durable Coins/UTXO inventory,
   including amount, confirmations, address label, safe receive/change branch
   and index, anonymity score, spent-by txid, CoinJoin exclusion, key state, and

@@ -976,13 +976,16 @@ pub(super) fn apply(
             |r| r.get(0),
         )
         .map_err(database_error)?;
-    let original: String = conn
+    let (original, kind): (String, String) = conn
         .query_row(
-            "SELECT config_json FROM wallets WHERE id=?",
+            "SELECT config_json,kind FROM wallets WHERE id=?",
             [&wallet.id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(database_error)?;
+    // Its own backend keeps this wallet's coins: Wasabi's list and source
+    // format would take their place in the inventory and the balance.
+    let synced = OWN_SOURCE.contains(&kind.as_str());
     let mut tags = vec![];
     let mut created = 0;
     for (code, label) in [
@@ -1087,7 +1090,7 @@ pub(super) fn apply(
         ("network", "mainnet"),
         ("source_format", "wasabi_bundle"),
     ] {
-        if get(&config, key).is_none() {
+        if get(&config, key).is_none() && !(synced && key == "source_format") {
             set(&mut config, key, s(value));
         }
     }
@@ -1113,7 +1116,7 @@ pub(super) fn apply(
     ] {
         set(&mut result, key, Py::from(n));
     }
-    if bundle.coin_sections {
+    if bundle.coin_sections && !synced {
         let original = kassiber_pytext::loads(&original)
             .map_err(|e| AppError::new("internal_error", e.to_string()))?;
         let chain = first(&original, &["chain"]);
@@ -1184,33 +1187,55 @@ pub(super) fn apply(
 /// undone (`record_run` of `ui.wallets.import_file`).
 pub const RECORDED: &str = "inline:wasabi";
 
-/// The own on-chain wallets of `profile` that already hold transactions of a
-/// history, most first, so the owner updates one instead of counting its coins
-/// twice. An exchange with the same transaction paid this wallet; it is not it.
+/// Wallet kinds whose transactions and coins come from their own backend.
+const OWN_SOURCE: [&str; 5] = [
+    "descriptor",
+    "xpub",
+    "address",
+    "samourai",
+    "silent-payment",
+];
+
+/// The wallets of `profile` that already hold transactions of a history, most
+/// first, so its coins are not counted twice. A transaction counts only with
+/// the same direction and amount: the other side of a payment between two own
+/// wallets shares its id, and is another wallet. `update` says whether the
+/// history can be imported there; the others have their own source.
 pub fn matches(conn: &Connection, profile: &str, bundle: &Json) -> Result<Json, AppError> {
-    let ids: Vec<String> = bundle["gethistory"]
+    let rows: Vec<Json> = bundle["gethistory"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|row| row["tx"].as_str())
-        .map(str::to_ascii_lowercase)
+        .filter_map(|row| {
+            let msat = row["amount"].as_i64()?.checked_mul(1000)?;
+            let direction = if msat < 0 { "outbound" } else { "inbound" };
+            let id = row["tx"].as_str()?.to_ascii_lowercase();
+            Some(json!([id, direction, msat.checked_abs()?]))
+        })
         .collect();
     let mut statement = conn
         .prepare(
-            "SELECT w.id,w.label,count(DISTINCT lower(t.external_id)) FROM transactions t
+            // Wasabi's amount includes the fee; a synced wallet stores it apart.
+            "WITH history(id,direction,msat) AS MATERIALIZED (
+               SELECT value->>0,value->>1,value->>2 FROM json_each(?2))
+             SELECT w.id,w.label,count(DISTINCT h.id),
+               w.kind IN ('wasabi','custom','ledgerlive')
+             FROM transactions t
+             JOIN history h ON h.id=lower(t.external_id) AND h.direction=t.direction
+               AND h.msat IN (t.amount,t.amount+t.fee)
              JOIN wallets w ON w.id=t.wallet_id
-             WHERE t.profile_id=?1
-             AND w.kind IN ('descriptor','xpub','address','wasabi','samourai','ledgerlive','custom')
-             AND lower(t.external_id) IN (SELECT value FROM json_each(?2))
-             GROUP BY w.id ORDER BY 3 DESC,w.label,w.id",
+             WHERE t.profile_id=?1 AND t.asset='BTC' AND w.kind IN
+               ('wasabi','custom','descriptor','xpub','address','samourai','silent-payment','ledgerlive')
+             GROUP BY w.id ORDER BY 4 DESC,3 DESC,w.label,w.id",
         )
         .map_err(database_error)?;
     let rows = statement
-        .query_map(params![profile, json!(ids).to_string()], |r| {
+        .query_map(params![profile, json!(rows).to_string()], |r| {
             Ok(json!({
                 "wallet_id": r.get::<_, String>(0)?,
                 "wallet": r.get::<_, String>(1)?,
                 "known": r.get::<_, i64>(2)?,
+                "update": r.get::<_, bool>(3)?,
             }))
         })
         .map_err(database_error)?

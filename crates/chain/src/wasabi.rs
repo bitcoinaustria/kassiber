@@ -148,6 +148,8 @@ enum Answer {
     Result(Value),
     /// A JSON-RPC error, by its message.
     Refused(String),
+    /// Connected, but no answer in time.
+    Busy,
     /// Nothing listens on the address.
     Closed,
     Login,
@@ -185,6 +187,7 @@ impl Wasabi<'_> {
         let response = match client.send(request, Some(&consent), deadline, RESPONSE_LIMIT) {
             Ok(response) => response,
             Err(error) if error.code == "network_error" => return Ok(Answer::Closed),
+            Err(error) if error.code == "backend_timeout" => return Ok(Answer::Busy),
             Err(error) if error.code == "protocol_error" => return Ok(Answer::Unexpected),
             Err(error) => return Err(error),
         };
@@ -199,6 +202,8 @@ impl Wasabi<'_> {
             return Ok(Answer::Unexpected);
         };
         Ok(match reply.get("error").filter(|error| !error.is_null()) {
+            // The method, not the wallet, is unknown.
+            Some(error) if error["code"] == json!(-32601) => Answer::Unexpected,
             Some(error) => Answer::Refused(error["message"].as_str().unwrap_or("").to_owned()),
             None => Answer::Result(reply["result"].take()),
         })
@@ -212,6 +217,7 @@ fn state(name: &str) -> Value {
 fn unavailable(answer: &Answer) -> Value {
     state(match answer {
         Answer::Closed => "not_running",
+        Answer::Busy => "busy",
         Answer::Login => "login_refused",
         _ => "unexpected_answer",
     })
@@ -243,7 +249,7 @@ pub(crate) fn find(gate: &Gate, version: &str, root: &Path) -> Result<Value> {
         Ready::No(state) => return Ok(state),
     };
     // The running Wasabi decides: a start option can override the file.
-    match wasabi.call(STATUS, None, 10)? {
+    match wasabi.call(STATUS, None, 5)? {
         Answer::Result(status) => {
             let network = status["network"].as_str().unwrap_or("");
             if !main_network(network) {
@@ -252,7 +258,7 @@ pub(crate) fn find(gate: &Gate, version: &str, root: &Path) -> Result<Value> {
         }
         other => return Ok(unavailable(&other)),
     }
-    let wallets = match wasabi.call(WALLETS, None, 10)? {
+    let wallets = match wasabi.call(WALLETS, None, 5)? {
         Answer::Result(Value::Array(wallets)) => wallets,
         Answer::Result(_) => return Ok(state("unexpected_answer")),
         other => return Ok(unavailable(&other)),
@@ -276,7 +282,7 @@ pub(crate) fn history(gate: &Gate, version: &str, root: &Path, args: &Value) -> 
         Ready::Yes(wasabi) => wasabi,
         Ready::No(state) => return Ok(state),
     };
-    let status = match wasabi.call(STATUS, None, 10)? {
+    let status = match wasabi.call(STATUS, None, 5)? {
         Answer::Result(status) => status,
         other => return Ok(unavailable(&other)),
     };
@@ -285,7 +291,7 @@ pub(crate) fn history(gate: &Gate, version: &str, root: &Path, args: &Value) -> 
         return Ok(json!({"state": "other_network", "network": shown(network)}));
     }
     // Building the history of a large wallet takes Wasabi a while.
-    let history = match wasabi.call(HISTORY, Some(name), 120)? {
+    let history = match wasabi.call(HISTORY, Some(name), 60)? {
         Answer::Result(history @ Value::Array(_)) => history,
         Answer::Refused(message) if message.contains("no wallet loaded") => {
             return Ok(state("not_loaded"))
@@ -294,10 +300,13 @@ pub(crate) fn history(gate: &Gate, version: &str, root: &Path, args: &Value) -> 
         other => return Ok(unavailable(&other)),
     };
     let mut bundle = json!({ "gethistory": history });
-    // The history stands on its own. A coin list that failed is left out: an
-    // empty one would say the wallet holds nothing.
-    let coins = match wasabi.call(COINS, Some(name), 60)? {
-        Answer::Result(Value::Array(mut coins)) => {
+    // Wasabi is still reading blocks, so recent transactions may be missing.
+    let syncing = status["filtersLeft"].as_i64().is_some_and(|left| left > 0);
+    // The history stands on its own. A coin list that failed or is not
+    // complete yet is left out: coins missing from a list count as spent.
+    let answer = (!syncing).then(|| wasabi.call(COINS, Some(name), 30));
+    let coins = match answer {
+        Some(Ok(Answer::Result(Value::Array(mut coins)))) => {
             for coin in &mut coins {
                 if let Some(coin) = coin.as_object_mut() {
                     coin.remove("keyPath");
@@ -321,8 +330,7 @@ pub(crate) fn history(gate: &Gate, version: &str, root: &Path, args: &Value) -> 
         "unconfirmed": rows.iter().filter(|r| !mined(&r["height"])).count(),
         "first": time(times.iter().min()),
         "last": time(times.iter().max()),
-        // Wasabi is still reading blocks, so recent transactions may be missing.
-        "syncing": status["filtersLeft"].as_i64().is_some_and(|left| left > 0),
+        "syncing": syncing,
         "coins_unavailable": !coins,
         "bundle": bundle,
     }))

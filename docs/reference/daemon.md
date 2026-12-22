@@ -976,13 +976,20 @@ Wasabi running on this computer, each only on its own request
 ([what they read](imports.md#wasabi-wallet)). Both answer with a `state`. A
 situation the user can resolve is a state, not an error: `not_installed`,
 `rpc_off`, `remote_address`, `other_network` (with `network`), `not_running`,
-`login_refused`, `not_loaded`, `not_found`, `unexpected_answer`. With `ready`,
+`busy`, `login_refused`, `not_loaded`, `not_found`, `unexpected_answer`. With `ready`,
 `find` returns the wallet names in `wallets`; `history` returns `wallet`,
 `transactions`, `coinjoins`, `unconfirmed`, `first`, `last`, `syncing`,
-`coins_unavailable`, the `bundle` that `ui.wallets.import_file` accepts, and
-`matches`, the on-chain wallets of the book that already hold transactions of this
-history (`wallet_id`, `wallet`, `known`). Neither stores anything, and no reply
-contains the RPC login or key paths. They are not AI tools.
+`coins_unavailable`, `read` and `matches`. `matches` names the wallets of the
+book that already hold transactions of this history (`wallet_id`, `wallet`,
+`known`) and whether it can be imported there (`update`).
+
+The history itself stays in the daemon's memory: a long one is larger than a
+request line may be. `ui.wallets.import_file` takes the id in `read` as
+`wasabi_read` instead of `source_bundle` and records the run. The daemon holds
+one history, for the book it was read in, until it is imported, another is read
+or the book closes; then the id answers `wasabi_read_expired`. Neither request
+stores anything, and no reply contains the RPC login or key paths. They are not
+AI tools.
 
 `ui.wallets.read_public_export` is a local, desktop-only read requiring
 the unlocked book and matching `expected_scope`. Supply exactly one of
