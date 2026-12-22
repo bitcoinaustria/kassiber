@@ -5,13 +5,27 @@ use crate::app::tests::{answer, answer_error, drop_answers};
 use crate::i18n::Lang;
 use rune::{Key, KeyEvent, Runtime};
 
-fn rows(answered: &[&str]) -> Value {
-    let open = |id: &str| !answered.contains(&id);
-    json!([
-        {"id":"in","account":"Vault","amountSat":5100000,"asset":"BTC","type":"Deposit","date":"2023-04-20 14:20","conf":1,"question":open("in")},
-        {"id":"out","account":"Phoenix","amountSat":-240000,"asset":"BTC","type":"Withdrawal","date":"2024-11-22 18:05","conf":1,"question":open("out")},
+fn rows(changed: &[(&str, Value)]) -> Value {
+    let side = |id: &str, wallet: &str, at: &str| json!({"id":id,"account":wallet,"occurredAt":at,"amountSat":3400000,"feeSat":0});
+    let mut rows = json!([
+        {"id":"in","account":"Vault","amountSat":5100000,"asset":"BTC","type":"Deposit","date":"2023-04-20 14:20","eur":1310.0,"conf":1,"question":true},
+        {"id":"sent","account":"Vault","amountSat":-3400000,"asset":"BTC","type":"Withdrawal","date":"2024-09-12 16:45","conf":1,"question":true,
+            "match":side("got","Sparrow","2024-09-12T17:05:00Z")},
+        {"id":"got","account":"Sparrow","amountSat":3400000,"asset":"BTC","type":"Deposit","date":"2024-09-12 17:05","conf":1,"question":true,
+            "match":side("sent","Vault","2024-09-12T16:45:00Z")},
+        {"id":"out","account":"Phoenix","amountSat":-240000,"asset":"BTC","type":"Withdrawal","date":"2024-11-22 18:05","conf":1,"question":true},
         {"id":"shop","account":"Phoenix","amountSat":-30000,"asset":"BTC","counter":"Café","type":"Spend","date":"2025-03-02 09:15","conf":1}
-    ])
+    ]);
+    for row in rows.as_array_mut().unwrap() {
+        for (id, change) in changed {
+            if row["id"] == *id {
+                for (key, value) in change.as_object().unwrap() {
+                    row[key] = value.clone();
+                }
+            }
+        }
+    }
+    rows
 }
 
 fn asking() -> Runtime<App> {
@@ -71,75 +85,25 @@ fn respond(rt: &mut Runtime<App>, kind: &str, data: Result<Value, Value>) -> Val
     args
 }
 
-const UPDATE: &str = "ui.transactions.metadata.update";
-
-#[test]
-fn an_answer_saves_one_edit_moves_on_and_can_be_undone() {
-    let mut rt = asking();
-    press(&mut rt, "history-question-next");
-    assert_eq!(rt.state.txs.answers.open.as_ref().unwrap().row.id, "in");
-    assert!(rt.find(CARD).is_some());
-    rt.update(|a, _| *edit(a) = TextEdit::new(" Kraken "));
-    press(&mut rt, "history-answer-buy-in");
-    // A second press while saving sends nothing.
-    rt.update(|a, _| choose(a, "buy"));
-    let sent = |rt: &Runtime<App>| rt.state.sent.iter().filter(|(k, _)| k == UPDATE).count();
-    assert_eq!(sent(&rt), 1);
-    let args = respond(
-        &mut rt,
-        UPDATE,
-        Ok(json!({"transaction_id":"in","history_event_id":"e1"})),
-    );
-    assert_eq!(
-        args,
-        json!({"transaction":"in","kind":"buy","note":"Kraken",
-            "expected_scope":{"workspace_id":"w","profile_id":"p"}})
-    );
-    // The next question is asked and the answered payment names its source.
-    assert_eq!(rt.state.txs.answers.open.as_ref().unwrap().row.id, "out");
-    assert_eq!(rt.state.txs.timeline.index(&rt.state.txs).questions, 1);
-    assert_eq!(rt.state.txs.rows[0].counterparty, "Kraken");
-    assert_eq!(names(&rt.state, Flow::Incoming), ["Kraken"]);
-    assert!(names(&rt.state, Flow::Outgoing).is_empty());
-    assert!(rt.find("history-answer-spend-out").is_some());
-    assert!(rt.find("history-answer-buy-out").is_none());
-    let toast = rt
-        .state
-        .toasts
-        .iter()
-        .find(|t| t.key == Some("tx-answer"))
-        .unwrap();
-    let undo = toast.actions[0].run.clone();
-    rt.update(|a, _| undo(a));
-    let args = respond(
-        &mut rt,
-        "ui.transactions.history.revert",
-        Ok(json!({"updated":true})),
-    );
-    assert_eq!(args["event"], "e1");
-    assert_eq!(args["require_current"], true);
-    assert!(args.get("field").is_none());
+fn current(rt: &Runtime<App>) -> &str {
+    &rt.state
+        .txs
+        .answers
+        .open
+        .as_ref()
+        .expect("open card")
+        .row
+        .id
 }
 
-#[test]
-fn a_failed_save_keeps_the_question_and_the_typed_name() {
-    let mut rt = asking();
-    press(&mut rt, "history-question-next");
-    rt.update(|a, _| *edit(a) = TextEdit::new("Bisq"));
-    press(&mut rt, "history-answer-buy-in");
-    respond(
-        &mut rt,
-        UPDATE,
-        Err(json!({"code":"locked","message":"busy"})),
-    );
-    let q = rt.state.txs.answers.open.as_ref().unwrap();
-    assert_eq!(
-        (q.row.id.as_str(), rt.state.txs.answers.name.text.as_str()),
-        ("in", "Bisq")
-    );
-    assert_eq!(q.error.as_deref(), Some("busy"));
-    assert!(rt.state.txs.rows[0].question);
-    assert!(rt.state.toasts.iter().all(|t| t.key != Some("tx-answer")));
+fn sent(rt: &Runtime<App>, kind: &str) -> usize {
+    rt.state.sent.iter().filter(|(k, _)| k == kind).count()
+}
+
+const UPDATE: &str = "ui.transactions.metadata.update";
+
+fn cases() -> Value {
+    json!({"workspace_id":"w","profile_id":"p","input_version":7,"fiat_currency":"EUR"})
 }
 
 fn plan(years: Value) -> Value {
@@ -149,66 +113,200 @@ fn plan(years: Value) -> Value {
         "delta":{"years":years}}})
 }
 
+fn undo(rt: &mut Runtime<App>) {
+    let toast = rt
+        .state
+        .toasts
+        .iter()
+        .find(|t| t.key == Some("tx-answer"))
+        .expect("toast");
+    let run = toast.actions[0].run.clone();
+    rt.update(|a, _| run(a));
+}
+
 #[test]
-fn income_shows_its_effect_before_it_is_applied() {
+fn a_match_shows_reasons_and_effect_and_is_linked_with_one_press() {
+    let mut rt = asking();
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    // The two payments are one question, apart from those without a match.
+    assert_eq!((index.matches, index.questions), (1, 2));
+    press(&mut rt, "history-match-next");
+    assert_eq!(current(&rt), "sent");
+    // Nothing can be confirmed before its effect is known.
+    rt.update(|a, _| apply(a));
+    assert_eq!(sent(&rt, "ui.review.apply"), 0);
+    respond(&mut rt, "ui.review.cases", Ok(cases()));
+    let years = json!([{"year":2024,"income":"0","realized_gain_loss":"-897.52","estimated_tax_eur_cents":-24682},
+        {"year":2025,"income":"0","realized_gain_loss":"0.34","estimated_tax_eur_cents":9}]);
+    let args = respond(&mut rt, "ui.review.plan", Ok(plan(years)));
+    assert_eq!(
+        args["operations"][0],
+        json!({"type":"pair","out_transaction_id":"sent","in_transaction_id":"got",
+            "pair_kind":"manual","policy":"carrying-value","reason":"Confirmed on the timeline"})
+    );
+    let q = rt.state.txs.answers.open.as_ref().unwrap();
+    let Step::Match(plan) = &q.step else {
+        panic!("still a match")
+    };
+    let (phrase, better) = effect(plan, plan.artifact.as_ref().unwrap()).unwrap();
+    assert!(better && phrase.contains("247"), "{phrase}");
+    assert_eq!(reasons(q, q.row.matched.as_ref().unwrap()).len(), 3);
+    press(&mut rt, "history-answer-yes-sent");
+    let done = json!({"operations":[{"result":{"pair_id":"pair-1"}}]});
+    respond(&mut rt, "ui.review.apply", Ok(done));
+    // Both sides are settled, and only matches were being walked through.
+    assert!(!rt.state.txs.answers.showing());
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!((index.matches, index.questions), (0, 2));
+    undo(&mut rt);
+    let args = respond(&mut rt, "ui.transfers.unpair", Ok(json!({})));
+    assert_eq!(args["pair_id"], "pair-1");
+}
+
+#[test]
+fn declining_a_match_asks_the_open_question_and_never_expires() {
+    let mut rt = asking();
+    // The arrow's other end asks the same thing.
+    rt.update(|a, _| {
+        let slot = Slot::new("2024-09-12", super::super::Scale::Month);
+        open(a, slot, "Sparrow", 0);
+    });
+    settle(&mut rt);
+    assert_eq!(current(&rt), "got");
+    press(&mut rt, "history-answer-no-got");
+    let args = respond(&mut rt, "ui.transfers.dismiss", Ok(json!({"id":"d1"})));
+    assert_eq!(
+        (&args["tx_out"], &args["tx_in"]),
+        (&json!("sent"), &json!("got"))
+    );
+    assert_eq!(args["expires_in_days"], 0);
+    assert_eq!(current(&rt), "got");
+    assert!(rt.find("history-answer-income-got").is_some());
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!((index.matches, index.questions), (0, 4));
+    undo(&mut rt);
+    let args = respond(&mut rt, "ui.transfers.dismissals.delete", Ok(json!({})));
+    assert_eq!(args["dismissal_id"], "d1");
+}
+
+#[test]
+fn a_plain_answer_saves_one_edit_and_leads_on_only_while_walking() {
     let mut rt = asking();
     press(&mut rt, "history-question-next");
-    press(&mut rt, "history-answer-income-in");
-    let cases =
-        json!({"workspace_id":"w","profile_id":"p","input_version":7,"fiat_currency":"EUR"});
-    respond(&mut rt, "ui.review.cases", Ok(cases));
-    let years = json!([{"year":2023,"income":"1310.00","realized_gain_loss":"0.00"}]);
-    let args = respond(&mut rt, "ui.review.plan", Ok(plan(years)));
-    assert_eq!(args["expected_input_version"], 7);
-    assert_eq!(args["operations"][0]["kind"], "income");
-    assert!(rt.state.sent.iter().all(|(k, _)| k != "ui.review.apply"));
-    press(&mut rt, "history-answer-apply");
-    let args = respond(&mut rt, "ui.review.apply", Ok(json!({})));
+    assert_eq!(current(&rt), "in");
+    press(&mut rt, "history-answer-buy-in");
+    // A second press while saving sends nothing.
+    rt.update(|a, _| choose(a, "buy"));
+    assert_eq!(sent(&rt, UPDATE), 1);
+    let done = json!({"transaction_id":"in","history_event_id":"e1"});
+    let args = respond(&mut rt, UPDATE, Ok(done));
     assert_eq!(
-        args["expected_scope"],
-        json!({"workspace_id":"w","profile_id":"p"})
+        args,
+        json!({"transaction":"in","kind":"buy",
+            "expected_scope":{"workspace_id":"w","profile_id":"p"}})
     );
-    // The undo needs the edit the plan made.
+    assert_eq!(current(&rt), "out");
+    assert_eq!(recorded(&rt.state.txs.rows[0]).as_deref(), Some("Kauf"));
+    undo(&mut rt);
     let args = respond(
         &mut rt,
-        "ui.transactions.history",
-        Ok(json!({"events":[{"id":"e9"}]})),
+        "ui.transactions.history.revert",
+        Ok(json!({"updated":true})),
     );
-    assert_eq!(args["field"], "kind");
-    assert!(
-        rt.state
-            .toasts
-            .iter()
-            .any(|t| t.key == Some("tx-answer") && t.actions.len() == 1)
+    assert_eq!(
+        (&args["event"], &args["require_current"]),
+        (&json!("e1"), &json!(true))
     );
-    assert_eq!(rt.state.txs.answers.open.as_ref().unwrap().row.id, "out");
-}
-
-#[test]
-fn income_without_an_effect_needs_no_second_press() {
-    let mut rt = asking();
-    press(&mut rt, "history-question-next");
-    press(&mut rt, "history-answer-income-in");
-    let cases = json!({"workspace_id":"w","profile_id":"p","input_version":7});
-    respond(&mut rt, "ui.review.cases", Ok(cases));
-    respond(&mut rt, "ui.review.plan", Ok(plan(json!([]))));
-    assert!(rt.state.sent.iter().any(|(k, _)| k == "ui.review.apply"));
-}
-
-#[test]
-fn a_reread_keeps_the_board_and_the_card_until_the_payment_is_explained() {
-    let mut rt = asking();
-    press(&mut rt, "history-question-next");
+    assert!(args.get("field").is_none());
+    // Opened from the board, one answer is all that was asked for.
     rt.update(|a, _| {
-        *edit(a) = TextEdit::new("Kra");
-        a.txs.refreshing = true;
+        a.txs.answers.close();
+        let slot = Slot::new("2024-11-22", super::super::Scale::Month);
+        open(a, slot, "Phoenix", 0);
     });
+    settle(&mut rt);
+    press(&mut rt, "history-answer-unknown-out");
+    let done = json!({"transaction_id":"out","history_event_id":"e2"});
+    let args = respond(&mut rt, UPDATE, Ok(done));
+    // Not knowing says nothing about the books.
+    assert_eq!(args["note"], "Empfänger unbekannt");
+    assert!(args.get("kind").is_none());
+    assert!(!rt.state.txs.answers.showing());
+}
+
+#[test]
+fn failures_keep_the_question_and_a_changed_book_is_calculated_again() {
+    let mut rt = asking();
+    press(&mut rt, "history-question-next");
+    press(&mut rt, "history-answer-buy-in");
+    let busy = json!({"code":"locked","message":"busy"});
+    respond(&mut rt, UPDATE, Err(busy));
+    let q = rt.state.txs.answers.open.as_ref().unwrap();
+    assert_eq!(
+        (q.row.id.as_str(), q.error.as_deref()),
+        ("in", Some("busy"))
+    );
+    assert!(rt.state.txs.rows[0].question);
+    press(&mut rt, "history-match-next");
+    respond(&mut rt, "ui.review.cases", Ok(cases()));
+    respond(&mut rt, "ui.review.plan", Ok(plan(json!([]))));
+    press(&mut rt, "history-answer-yes-sent");
+    let before = sent(&rt, "ui.review.cases");
+    let stale = json!({"code":"review_plan_stale","message":"stale"});
+    respond(&mut rt, "ui.review.apply", Err(stale));
+    assert_eq!(sent(&rt, "ui.review.cases"), before + 1);
+    assert!(rt.state.txs.answers.open.as_ref().unwrap().error.is_some());
+    assert!(rt.state.toasts.iter().all(|t| t.key != Some("tx-answer")));
+}
+
+#[test]
+fn income_shows_its_effect_unless_there_is_none() {
+    for (years, confirms) in [
+        (
+            json!([{"year":2023,"income":"1310.00","realized_gain_loss":"0.00"}]),
+            true,
+        ),
+        (json!([]), false),
+    ] {
+        let mut rt = asking();
+        press(&mut rt, "history-question-next");
+        press(&mut rt, "history-answer-income-in");
+        respond(&mut rt, "ui.review.cases", Ok(cases()));
+        let args = respond(&mut rt, "ui.review.plan", Ok(plan(years)));
+        assert_eq!(args["expected_input_version"], 7);
+        assert_eq!(args["operations"][0]["kind"], "income");
+        assert_eq!(sent(&rt, "ui.review.apply"), usize::from(!confirms));
+        if confirms {
+            press(&mut rt, "history-answer-apply");
+        }
+        let args = respond(&mut rt, "ui.review.apply", Ok(json!({})));
+        assert_eq!(
+            args["expected_scope"],
+            json!({"workspace_id":"w","profile_id":"p"})
+        );
+        // The undo needs the edit the plan made.
+        let edits = json!({"events":[{"id":"e9"}]});
+        let args = respond(&mut rt, "ui.transactions.history", Ok(edits));
+        assert_eq!(args["field"], "kind");
+        assert_eq!(current(&rt), "out");
+        undo(&mut rt);
+        let args = respond(&mut rt, "ui.transactions.history.revert", Ok(json!({})));
+        assert_eq!(args["event"], "e9");
+    }
+}
+
+#[test]
+fn a_reread_keeps_the_card_until_the_payment_is_explained() {
+    let mut rt = asking();
+    press(&mut rt, "history-match-next");
+    rt.update(|a, _| a.txs.refreshing = true);
     tick(&mut rt);
     assert!(rt.find(CARD).is_some() && rt.find("history-plot").is_some());
-    rt.update(|a, _| page(a, rows(&["out"]), false));
+    let alone = || json!({"match":null});
+    rt.update(|a, _| page(a, rows(&[("sent", alone()), ("got", alone())]), false));
     tick(&mut rt);
-    assert_eq!(rt.state.txs.answers.name.text, "Kra");
-    rt.update(|a, _| page(a, rows(&["in"]), false));
+    assert!(rt.find("history-answer-spend-sent").is_some());
+    rt.update(|a, _| page(a, rows(&[("sent", json!({"question":false}))]), false));
     tick(&mut rt);
     assert!(!rt.state.txs.answers.showing());
 }
@@ -218,10 +316,10 @@ fn skipping_escape_and_privacy_leave_no_card_behind() {
     let mut rt = asking();
     press(&mut rt, "history-question-next");
     press(&mut rt, "history-answer-skip-in");
-    assert_eq!(rt.state.txs.answers.open.as_ref().unwrap().row.id, "out");
+    assert_eq!(current(&rt), "out");
     // From the last question back to the first.
     press(&mut rt, "history-answer-skip-out");
-    assert_eq!(rt.state.txs.answers.open.as_ref().unwrap().row.id, "in");
+    assert_eq!(current(&rt), "in");
     rt.update(|a, tx| {
         let key = KeyEvent {
             key: Key::Escape,
@@ -230,13 +328,15 @@ fn skipping_escape_and_privacy_leave_no_card_behind() {
         assert!(crate::transactions::on_key(a, &key, tx));
     });
     assert!(!rt.state.txs.answers.showing());
-    press(&mut rt, "history-question-next");
+    press(&mut rt, "history-match-next");
     rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
     settle(&mut rt);
-    assert!(rt.find(CARD).is_none() && rt.find("history-question-next").is_none());
+    for key in [CARD, "history-question-next", "history-match-next"] {
+        assert!(rt.find(key).is_none(), "{key}");
+    }
     tick(&mut rt);
     assert!(!rt.state.txs.answers.showing());
-    assert!(rt.state.sent.iter().all(|(k, _)| k != UPDATE));
+    assert_eq!(sent(&rt, UPDATE), 0);
 }
 
 #[test]
@@ -273,13 +373,10 @@ fn a_question_outside_the_loaded_dates_is_read_before_it_is_asked() {
             {"slot":"2000-01","lane":"Vault","pos":1,"id":"lost"}]}));
     });
     tick(&mut rt);
-    assert_eq!(rt.state.txs.answers.open.as_ref().unwrap().row.id, "lost");
+    assert_eq!(current(&rt), "lost");
     press(&mut rt, "history-answer-buy-lost");
-    respond(
-        &mut rt,
-        UPDATE,
-        Ok(json!({"transaction_id":"lost","history_event_id":"e"})),
-    );
+    let done = json!({"transaction_id":"lost","history_event_id":"e"});
+    respond(&mut rt, UPDATE, Ok(done));
     assert!(!rt.state.txs.answers.showing());
     assert_eq!(rt.state.txs.timeline.index(&rt.state.txs).questions, 0);
     // The re-read replaces the calendar only once it can show the same dates.

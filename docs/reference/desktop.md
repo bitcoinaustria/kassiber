@@ -717,25 +717,38 @@ through affected transactions. The explanation offers **Import history** or
 keeps your place. **Next review** appears when it reaches additional
 transactions to review or when gap details are hidden.
 
-**Open questions** counts payments without any explanation: no name, note,
-tag, classification, commercial match or link to another own wallet. The
-label beside such a payment asks **From?** or **To?**. Select it, or use the
-count to go from one question to the next, and answer on the card that opens
-at the payment. An optional name is saved as the transaction's note.
+A payment is **unexplained** without a name, note, tag, classification,
+commercial match or link to another own wallet. Among these the core looks
+for likely transfers between own wallets: the same asset, at most a day
+apart, a plausible fee, and no second payment that fits either side. The
+timeline draws such a match as a dashed arrow without waiting for the
+pointer, and a button counts them, because without the link the payment
+books as a sale.
+
+Select either end or use the button to open a card beside the payment. It
+names both wallets and amounts, gives the reasons for the match and shows
+what a link would change in the estimated tax or gain, calculated on a copy
+of the book. **That's right** links the two. **No** declines the match for
+good, and both payments ask on their own again. **Details** opens **Link
+manually** with every figure. A match is never booked without an answer.
+
+Other unexplained payments ask quietly beside their arrow, **From?** or
+**To?**. The tag button goes through them one after another. The card shows
+the payment's value at the time, says how it is booked now and what each
+answer would change:
 
 | Answer | What happens |
 | --- | --- |
 | **Bought**, **Paid**, **Sold** | Saved at once as the recorded kind |
-| **Income** | The core previews it first. Changed yearly figures are shown for confirmation. Without a change it applies directly |
-| **My own wallet** | Opens **Link manually** for this payment, or adds the missing wallet |
-| **More** | Opens the full classification |
+| **Earned** | The core previews it first. Changed yearly figures are shown for confirmation. Without a change it applies directly |
+| **From / To my other wallet** | Search for the other payment, or add the missing wallet |
+| **I don't remember** | Leaves a remark so the payment stops asking. The books stay as they are |
 
-After an answer the card moves to the next question. The notification offers
-**Undo** as long as nobody has changed the same fields again. Until the
-journals have been recalculated, the timeline keeps the links of the last
-run. A quarantined payment is not a question because Review already explains
-it. The timeline asks nothing before the first journal run, and nothing in
-either privacy mode.
+The notification after an answer offers **Undo** as long as nobody has
+changed the same fields again. Until the journals have been recalculated,
+the timeline keeps the links of the last run. A quarantined payment is not
+part of this because Review already explains it. The timeline asks nothing
+before the first journal run, and nothing in either privacy mode.
 
 Select a card or an individual incoming or outgoing label to inspect
 events in chronological order. A card previews the first gap if present,

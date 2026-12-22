@@ -2873,7 +2873,10 @@ Remaining:
 
 ## Desktop and handoffs
 
-- [x] Answer unexplained payments on the timeline, one at a time, with undo.
+- [x] Confirm likely own transfers on the timeline with reasons and tax effect,
+  and answer other unexplained payments one at a time, with undo.
+- [ ] Pick the other side of an own transfer directly on the timeline instead of
+  in the Link manually dialog.
 - [ ] Answer several alike payments at once from the timeline.
 - [ ] Color timeline payments by reviewed origin (KYC, no KYC, mixed).
 - [x] Browse the filtered transaction timeline and inspect exchange rates,

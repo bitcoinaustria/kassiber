@@ -12,6 +12,8 @@ pub(super) struct Query<'a> {
     pub current: bool,
     /// SQL for an unexplained payment, or `0` when the caller did not ask.
     pub question: &'static str,
+    /// Outbound and inbound ids of likely moves between own wallets.
+    pub matches: Vec<(String, String)>,
     pub limit: i64,
     pub cursor: Option<String>,
 }
@@ -170,10 +172,23 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     }
     let (status, question) = (sql::STATUS, q.question);
     let conditions = &q.conditions;
+    // A match is one question. It is counted where the payment left.
+    let ids = |pick: fn(&(String, String)) -> &String| {
+        let list = q
+            .matches
+            .iter()
+            .map(|pair| s(pick(pair).as_str()))
+            .collect();
+        crate::metadata::json(&Value::List(list)).map(SqlValue::Text)
+    };
+    let (sent, received) = (ids(|p| &p.0)?, ids(|p| &p.1)?);
+    q.bind.splice(0..0, [sent, received]);
     let base = format!(
-        "SELECT *,{slot} AS slot,(unexplained AND item_key LIKE 'tx:%') AS question FROM (
+        "SELECT *,{slot} AS slot,(unexplained AND NOT sent AND NOT received AND item_key LIKE 'tx:%') AS question,
+            (unexplained AND sent) AS matched FROM (
         SELECT t.id, kassiber_timestamp_us(t.occurred_at) AS stamp, t.created_at AS created, w.label AS wallet,
-        {GAP} AS gap, ({status})='review' AS review, {question} AS unexplained, {} AS item_key
+        {GAP} AS gap, ({status})='review' AS review, {question} AS unexplained,
+        t.id IN (SELECT value FROM json_each(?)) AS sent, t.id IN (SELECT value FROM json_each(?)) AS received, {} AS item_key
         {FROM} WHERE {conditions})",
         group(grouped)
     );
@@ -188,7 +203,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     };
     if slots.is_empty() {
         sql.push_str(
-            " SELECT slot,COUNT(*) AS count,SUM(gap) AS gaps,SUM(review) AS reviews,SUM(question) AS questions
+            " SELECT slot,COUNT(*) AS count,SUM(gap) AS gaps,SUM(review) AS reviews,SUM(question) AS questions,SUM(matched) AS matches
             FROM items GROUP BY slot ORDER BY slot='?',slot",
         );
     } else {
@@ -224,7 +239,8 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
                 SELECT id,slot,lane,pos,
                 MIN(CASE WHEN gap AND principal THEN pos END) OVER following_events AS nextGap,
                 MIN(CASE WHEN review AND principal THEN pos END) OVER following_events AS nextReview,
-                MIN(CASE WHEN question THEN pos END) OVER following_events AS nextQuestion
+                MIN(CASE WHEN question THEN pos END) OVER following_events AS nextQuestion,
+                MIN(CASE WHEN matched THEN pos END) OVER following_events AS nextMatch
                 FROM numbered WINDOW following_events AS (ORDER BY pos ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) ORDER BY pos");
             q.bind.push(SqlValue::Text(name.clone()));
         } else {
@@ -235,7 +251,8 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
                     MIN(CASE WHEN gap THEN pos END) AS firstGap,
                     MIN(CASE WHEN gap AND principal THEN pos END) AS jumpGap,
                     MIN(CASE WHEN review AND principal THEN pos END) AS jumpReview,
-                    MIN(CASE WHEN question THEN pos END) AS firstQuestion
+                    MIN(CASE WHEN question THEN pos END) AS firstQuestion,
+                    MIN(CASE WHEN matched THEN pos END) AS firstMatch
                 FROM numbered GROUP BY slot,lane)
                 SELECT c.*,n.id FROM cells c JOIN numbered n ON n.lane=c.lane AND n.slot=c.slot
                     AND n.pos=COALESCE(c.firstGap,0) ORDER BY c.slot,c.lane");
@@ -265,9 +282,12 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
         let raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{} AS question {FROM} WHERE t.profile_id=? AND t.id IN ({terms})",sql::PAYMENT,question),
             params_from_iter(std::iter::once(scope.profile_id).chain(ids)))?;
         let pairs = render::pairs(conn, &raw, q.current)?;
-        raw.iter()
+        let mut shown = raw
+            .iter()
             .map(|row| render::questioned(conn, row, pairs.get(text(row, "id"))))
-            .collect::<Result<Vec<_>>>()?
+            .collect::<Result<Vec<_>>>()?;
+        questions::attach(conn, scope, &q.matches, &mut shown)?;
+        shown
     };
     let field = if slots.is_empty() {
         "buckets"

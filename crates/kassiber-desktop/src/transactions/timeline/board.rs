@@ -61,20 +61,28 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
                 }),
         );
     }
-    if !hide && index.questions > 0 {
-        let label = tc("transactions:timeline.answer.open", index.questions, &[]);
+    // Likely own transfers change the tax result, so they are worth a visible
+    // button. The remaining payments are already booked in the usual way.
+    if !hide && index.matches > 0 {
+        let label = tc("transactions:timeline.answer.matches", index.matches, &[]);
         group = group.child(
             button(
                 tk,
-                "history-question-next",
+                "history-match-next",
                 Variant::Outline,
                 Size::Sm,
-                Some(&I::CIRCLE_HELP),
+                Some(&I::ARROW_RIGHT_LEFT),
                 &label,
                 true,
             )
-            .help(t("transactions:timeline.answer.next"))
-            .on_press(answer::next),
+            .on_press(|a: &mut App| answer::walk(a, Goal::Match)),
+        );
+    }
+    if !hide && index.questions > 0 {
+        let label = tc("transactions:timeline.answer.unnamed", index.questions, &[]);
+        group = group.child(
+            ui::icon_button(tk, "history-question-next", &I::TAG, &label)
+                .on_press(|a: &mut App| answer::walk(a, Goal::Question)),
         );
     }
     // Gap targets are a subset of review targets. Only offer a second jump
@@ -147,7 +155,7 @@ pub(super) fn zoom_controls(tk: &Tk, h: &Timeline) -> El {
 
 // Use the list's sat projection for display only. Shift the decimal point in
 // text to retain all three fractional sat digits, including tiny altcoin fees.
-fn units(sats: f64, asset: &str) -> String {
+pub(super) fn units(sats: f64, asset: &str) -> String {
     let digits = format!("{:013.3}", sats.abs()).replace('.', "");
     let (a, b) = digits.split_at(digits.len() - 11);
     let whole = a.trim_start_matches('0');
@@ -415,7 +423,7 @@ impl Board<'_> {
         } else if activity.review {
             Some(&I::TRIANGLE_ALERT)
         } else {
-            (!self.hide && activity.first_question.is_some()).then_some(&I::CIRCLE_HELP)
+            (!self.hide && activity.first_match.is_some()).then_some(&I::ARROW_RIGHT_LEFT)
         }
     }
 
@@ -531,6 +539,7 @@ impl Board<'_> {
         let date = column.slot;
         let tone = style::flow_chip(tk, r.flow);
         let name = wallet.clone();
+        let asks = !self.hide && r.question && r.matched.is_some();
         let top = if self.hide {
             r.flow.label()
         } else {
@@ -565,7 +574,7 @@ impl Board<'_> {
         if activity.review {
             parts.push(t("transactions:status.review"))
         }
-        if !self.hide && activity.first_question.is_some() {
+        if !self.hide && (activity.first_question.is_some() || activity.first_match.is_some()) {
             parts.push(t("transactions:timeline.answer.unexplained"));
         }
         let more = activity.total - 1;
@@ -597,7 +606,7 @@ impl Board<'_> {
             // The displayed payment already asks beside its arrow.
             if let Some(icon) = self
                 .flag(activity)
-                .filter(|_| activity.review || !r.question)
+                .filter(|_| activity.review || r.matched.is_none())
             {
                 footer = footer.child(ui::ic(icon, tk.r(0.875), tk.warn.text));
             }
@@ -653,7 +662,11 @@ impl Board<'_> {
             .cursor(rune::Cursor::Pointer)
             .label(hint.clone())
             .on_press(move |a: &mut App| {
-                a.txs.timeline.toggle_cell(date, &name, pos);
+                if asks {
+                    answer::open(a, date, &name, pos);
+                } else {
+                    a.txs.timeline.toggle_cell(date, &name, pos);
+                }
             })
             .child(
                 row()
@@ -977,6 +990,9 @@ impl Board<'_> {
                     fold.opacity(self.lanes.binary_search(&l.other(here).lane).unwrap())
                 });
                 let proposed = link.is_some_and(|l| l.hint.is_some());
+                // A hint waits for the pointer. A match is a question, so it shows.
+                let quiet =
+                    link.is_some_and(|l| !matches!(l.hint, None | Some(super::paths::Hint::Match)));
                 let ink = if proposed { tk.sky.text } else { tone };
                 let movement = self.group(owner.col, owner.lane);
                 let path = if let Some(link) = link {
@@ -1016,8 +1032,12 @@ impl Board<'_> {
                                     .size(0., 0.)
                                     .reveal_shared(movement.clone())
                                     .child(
-                                        if pinned { line } else { line.on_reveal() }
-                                            .absolute(0., 0.),
+                                        if pinned || !quiet {
+                                            line
+                                        } else {
+                                            line.on_reveal()
+                                        }
+                                        .absolute(0., 0.),
                                     ),
                             );
                             None
@@ -1079,7 +1099,7 @@ impl Board<'_> {
                     // diagram. An external payment can cross many other lanes.
                     cell = cell.child(if pinned {
                         line
-                    } else if link.is_some() && !proposed {
+                    } else if link.is_some() && !quiet {
                         line.reveal_hint()
                     } else {
                         line.on_reveal()
@@ -1140,7 +1160,13 @@ impl Board<'_> {
                 } else {
                     named.unwrap_or_else(|| t("transactions:timeline.unlabelled"))
                 };
-                let color = if unknown { tk.warn.text } else { tone.fg };
+                let color = if question.is_some() {
+                    tk.muted_fg
+                } else if unknown {
+                    tk.warn.text
+                } else {
+                    tone.fg
+                };
                 let chip_h = if full { tk.r(1.75) } else { tk.r(1.375) };
                 let summary = self.summary();
                 let chip = row()

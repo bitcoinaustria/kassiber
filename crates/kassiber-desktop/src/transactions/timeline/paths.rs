@@ -91,6 +91,8 @@ pub(in crate::transactions) fn reply(a: &mut App, r: &Reply) {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Hint {
+    /// Two unexplained payments that fit only each other.
+    Match,
     Suggested,
     Possible(usize),
 }

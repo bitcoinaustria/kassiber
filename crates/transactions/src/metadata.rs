@@ -261,7 +261,7 @@ fn ensure_tag(conn: &Connection, scope: &Scope<'_>, label: &str) -> Result<Strin
 
 /// Python's bare `json.dumps`: a value it cannot encode escapes as an
 /// exception, which callers answer as `internal_error`.
-fn json(value: &Value) -> Result<String> {
+pub(crate) fn json(value: &Value) -> Result<String> {
     dumps(
         value,
         &Options {

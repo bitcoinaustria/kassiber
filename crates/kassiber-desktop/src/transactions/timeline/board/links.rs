@@ -23,7 +23,7 @@ impl Link {
     }
     pub(super) fn label(self) -> Option<String> {
         match self.hint? {
-            Hint::Suggested => Some(t("transactions:timeline.suggested")),
+            Hint::Match | Hint::Suggested => Some(t("transactions:timeline.suggested")),
             Hint::Possible(n) => Some(tc("transactions:timeline.possible", n, &[])),
         }
     }
@@ -57,6 +57,7 @@ impl Board<'_> {
     pub(super) fn links(&self) -> BTreeMap<Cell, Link> {
         let mut singles = BTreeMap::new();
         let mut links = BTreeMap::new();
+        let mut matches = vec![];
         for (col, column) in self.columns.iter().enumerate() {
             for &lane in column.lanes.keys() {
                 let here = Cell { col, lane };
@@ -89,6 +90,9 @@ impl Board<'_> {
                         links.insert(to, link);
                     }
                 } else if !self.hide && r.tx_type != "Fee" && !r.wallet.trim().is_empty() {
+                    if let Some(other) = r.matched.as_ref().filter(|_| r.amount_sat < 0.) {
+                        matches.push((r.id.as_str(), other.id.as_str(), Hint::Match));
+                    }
                     singles
                         .entry(r.id.as_str())
                         .and_modify(|v| *v = None)
@@ -97,7 +101,8 @@ impl Board<'_> {
             }
         }
         if !self.hide {
-            for (out, input, hint) in paths::hints(self.ui) {
+            // A match is the stricter finding, so it replaces a hint for the same payment.
+            for (out, input, hint) in paths::hints(self.ui).into_iter().chain(matches) {
                 let (Some(&Some((from, a))), Some(&Some((to, b)))) =
                     (singles.get(out), singles.get(input))
                 else {

@@ -357,8 +357,14 @@ core mark unexplained payments: an included, unquarantined deposit or
 withdrawal with no name, note, tag, tax or kind classification, loan mark,
 commercial link or reviewed movement. Rows then carry `question: true`,
 buckets a `questions` count, cells a `firstQuestion` position and events a
-`nextQuestion`. With this flag, links from the last journal run stay visible
-while only transaction edits wait for the next run. After an import, link
+`nextQuestion`. Two such payments that fit only each other as a move between
+own wallets (same asset, received between one hour before and one day after
+the send, a fee of at most 1% or 2,500 sats, not declined) also carry a
+`match` with the other side's `id`, `account`, `occurredAt`, `amountSat` and
+`feeSat`, inside the filter or not. They count once, where the payment left,
+as `matches`, `firstMatch` and `nextMatch` instead of as questions. A match
+is a display hint and never changes the books. With this flag, links from the last journal run stay visible
+while only transaction edits or declined matches wait for the next run. After an import, link
 change or upgrade the response behaves as without them and marks no questions.
 
 All modes honor the top-level `limit` (maximum 500). For further records

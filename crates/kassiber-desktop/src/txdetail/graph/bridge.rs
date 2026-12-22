@@ -1,5 +1,5 @@
 //! One short pulse for a swap selection or a newly displayed local receipt.
-use super::{App, Ctx, Entry, SWAP_FRAMES, receipt};
+use super::{App, Entry, SWAP_FRAMES, receipt};
 use rune::{Color, El, Tx};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,7 +93,7 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     std::mem::replace(&mut p.frame, frame) != frame
 }
 
-pub(super) enum Strip {
+pub(crate) enum Strip {
     Swap { stacked: bool, reverse: bool },
     Trade,
     Lightning,
@@ -105,14 +105,14 @@ pub(super) fn lightning(tk: &super::Tk) -> Color {
 
 /// The rest pattern is deterministic. A receipt has more room for the
 /// outer pixels to fade, with a clear centre for the Lightning rail logo.
-pub(super) fn pixels(
-    c: &Ctx,
+pub(crate) fn pixels(
+    app: &App,
+    tk: &super::Tk,
     colors: [Color; 2],
     strip: Strip,
     width: f32,
     frame: Option<u8>,
 ) -> El {
-    let tk = c.tk;
     let stacked = matches!(strip, Strip::Swap { stacked: true, .. });
     let reverse = matches!(strip, Strip::Swap { reverse: true, .. });
     let swap = matches!(strip, Strip::Swap { .. });
@@ -184,7 +184,7 @@ pub(super) fn pixels(
         return canvas;
     }
     let mark = crate::logos::fitted_at(
-        c.app,
+        app,
         2.,
         crate::logos::RailLogo::Lightning.logo(tk.dark),
         tk.r(1.75),

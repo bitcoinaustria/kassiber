@@ -16,7 +16,7 @@
 
 mod address;
 pub mod auto;
-mod bridge;
+pub(crate) mod bridge;
 mod data;
 mod dev;
 mod flat;
@@ -537,7 +537,7 @@ pub(super) fn swap_frame(app: &App, record_id: &str) -> Option<(LegKey, u8)> {
     (id == record_id).then_some((*leg, frame))
 }
 
-const SWAP_FRAMES: u8 = 24;
+pub(crate) const SWAP_FRAMES: u8 = 24;
 
 fn poll_focus(app: &mut App, tx: &mut Tx) -> bool {
     if let Some(max) = app.graph.focus.resize.take() {

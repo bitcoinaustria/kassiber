@@ -858,3 +858,105 @@ fn questions_are_unexplained_payments_and_an_answer_keeps_the_last_links() {
 fn py_id(row: &Value) -> String {
     kassiber_envelope::py_str(get(row, "id").unwrap())
 }
+
+#[test]
+fn a_match_needs_one_plausible_counterpart_on_both_sides() {
+    use kassiber_envelope::{dict, set};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    reviewed_move(conn);
+    // Amounts in msat. Each case has its own month.
+    conn.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,kind) VALUES
+        ('sent','w','p','cold','m1','BTC','outbound',3400000000,10000000,'2026-01-12T16:45:00Z','2026','withdrawal'),
+        ('got','w','p','ln','m2','BTC','inbound',3400000000,0,'2026-01-12T18:05:00+01:00','2026','deposit'),
+        ('twice','w','p','cold','m3','BTC','outbound',500000000,0,'2026-02-01T10:00:00Z','2026','withdrawal'),
+        ('one','w','p','ln','m4','BTC','inbound',500000000,0,'2026-02-01T11:00:00Z','2026','deposit'),
+        ('two','w','p','exchange','m5','BTC','inbound',500000000,0,'2026-02-01T12:00:00Z','2026','deposit'),
+        ('same','w','p','cold','m6','BTC','outbound',600000000,0,'2026-03-01T10:00:00Z','2026','withdrawal'),
+        ('same-in','w','p','cold','m7','BTC','inbound',600000000,0,'2026-03-01T11:00:00Z','2026','deposit'),
+        ('late','w','p','cold','m8','BTC','outbound',700000000,0,'2026-04-01T10:00:00Z','2026','withdrawal'),
+        ('late-in','w','p','ln','m9','BTC','inbound',700000000,0,'2026-04-02T10:00:01Z','2026','deposit'),
+        ('short','w','p','cold','m10','BTC','outbound',900000000,0,'2026-05-01T10:00:00Z','2026','withdrawal'),
+        ('short-in','w','p','ln','m11','BTC','inbound',890000000,0,'2026-05-01T11:00:00Z','2026','deposit'),
+        ('more','w','p','cold','m12','BTC','outbound',100000000,0,'2026-06-01T10:00:00Z','2026','withdrawal'),
+        ('more-in','w','p','ln','m13','BTC','inbound',100000001,0,'2026-06-01T11:00:00Z','2026','deposit'),
+        ('undated','w','p','cold','m14','BTC','outbound',110000000,0,'1970-01-01T00:00:00Z','2026','withdrawal'),
+        ('undated-in','w','p','ln','m15','BTC','inbound',110000000,0,'1970-01-01T00:00:00Z','2026','deposit');
+      UPDATE profiles SET last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id='p' AND excluded=0) WHERE id='p';").unwrap();
+    let base = dict([("questions", Value::Bool(true))]);
+    let matched = |args: &Value| {
+        records(&timeline_read(conn, args).unwrap(), "txs")
+            .iter()
+            .filter_map(|row| {
+                let id = py_id(row);
+                get(row, "match").map(|side| (id, py_id(side)))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let expected = [("got", "sent"), ("sent", "got")]
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        .into();
+    assert_eq!(matched(&base), expected);
+    // The other payment can lie outside the filter. So can a competing one.
+    let mut narrow = base.clone();
+    set(&mut narrow, "wallet", s("Cold"));
+    assert_eq!(matched(&narrow).len(), 1);
+    let mut args = base.clone();
+    set(&mut args, "timeline", dict([("scale", s("month"))]));
+    let summary = timeline_read(conn, &args).unwrap();
+    let january = records(&summary, "buckets")
+        .iter()
+        .find(|b| get(b, "slot") == Some(&s("2026-01")))
+        .unwrap();
+    assert_eq!(get(january, "matches"), Some(&Value::Int(1.into())));
+    assert_eq!(get(january, "questions"), Some(&Value::Int(0.into())));
+
+    // Declining it once is enough, and both payments ask on their own again.
+    conn.execute_batch("INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,occurred_at,entry_type,asset,quantity,created_at) VALUES('je','w','p','b','ln','2025-02-01','acquisition','BTC',1,'2026-07-01');
+        INSERT INTO transaction_pair_dismissals(id,workspace_id,profile_id,out_transaction_id,in_transaction_id,created_at) VALUES('no','w','p','sent','got','2026-07-02');
+        UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1 WHERE id='p';").unwrap();
+    assert!(matched(&base).is_empty());
+    let list = timeline_read(conn, &base).unwrap();
+    let asks = |id: &str| {
+        records(&list, "txs")
+            .iter()
+            .any(|row| py_id(row) == id && get(row, "question") == Some(&Value::Bool(true)))
+    };
+    assert!(asks("sent") && asks("got"));
+}
+
+#[test]
+fn matching_a_large_book_stays_quick() {
+    use kassiber_envelope::dict;
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    reviewed_move(conn);
+    conn.execute_batch("WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<40000)
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,kind)
+        SELECT 'n'||i,'w','p',CASE i%2 WHEN 0 THEN 'ln' ELSE 'cold' END,'n'||i,'BTC',CASE i%2 WHEN 0 THEN 'inbound' ELSE 'outbound' END,
+          (((i+1)/2)%30+1)*100000000,0,strftime('%Y-%m-%dT%H:%M:%SZ',1600000000+i*3000,'unixepoch'),'2026',CASE i%2 WHEN 0 THEN 'deposit' ELSE 'withdrawal' END FROM seq;
+      UPDATE profiles SET last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id='p' AND excluded=0) WHERE id='p';").unwrap();
+    let started = std::time::Instant::now();
+    let summary = timeline_read(
+        conn,
+        &dict([
+            ("questions", Value::Bool(true)),
+            ("timeline", dict([("scale", s("year"))])),
+        ]),
+    )
+    .unwrap();
+    let elapsed = started.elapsed();
+    let total: i64 = records(&summary, "buckets")
+        .iter()
+        .map(|b| {
+            kassiber_envelope::py_str(get(b, "matches").unwrap())
+                .parse::<i64>()
+                .unwrap()
+        })
+        .sum();
+    assert!(total > 19_000, "{total}");
+    println!("matched {total} pairs in {elapsed:?}");
+    assert!(elapsed < std::time::Duration::from_secs(20), "{elapsed:?}");
+}

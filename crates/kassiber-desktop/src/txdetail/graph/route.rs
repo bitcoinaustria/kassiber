@@ -564,7 +564,8 @@ fn swap_bridge(c: &Ctx, route: &SwapRoute, stacked: bool, pulse: Option<(LegKey,
     let colors = [color(&route.out_leg), color(&route.in_leg)];
     let reverse = matches!(pulse, Some((LegKey::Out, _)));
     bridge::pixels(
-        c,
+        c.app,
+        c.tk,
         colors,
         bridge::Strip::Swap { stacked, reverse },
         0.,

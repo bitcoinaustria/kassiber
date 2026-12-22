@@ -27,6 +27,7 @@ pub(super) enum Goal {
     Gap,
     Review,
     Question,
+    Match,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -99,6 +100,7 @@ pub(super) struct Activity {
     pub review: bool,
     pub first_gap: Option<usize>,
     pub first_question: Option<usize>,
+    pub first_match: Option<usize>,
     pub flows: [bool; 5],
 }
 
@@ -132,9 +134,11 @@ pub(super) struct Index {
     pub review: Vec<(Slot, usize, usize)>,
     pub gap_targets: Vec<(Slot, usize, usize)>,
     pub question_targets: Vec<(Slot, usize, usize)>,
+    pub match_targets: Vec<(Slot, usize, usize)>,
     pub gaps: usize,
     pub reviews: usize,
     pub questions: usize,
+    pub matches: usize,
 }
 
 impl Index {
@@ -162,6 +166,7 @@ impl Index {
             Goal::Gap => &self.gap_targets,
             Goal::Review => &self.review,
             Goal::Question => &self.question_targets,
+            Goal::Match => &self.match_targets,
         }
     }
 
@@ -208,6 +213,7 @@ impl Index {
         let mut review = Vec::new();
         let mut gap_targets = Vec::new();
         let mut question_targets = Vec::new();
+        let mut match_targets = Vec::new();
         let mut gaps = 0;
         let mut events = 0;
         let columns = columns
@@ -222,8 +228,16 @@ impl Index {
                         if is_gap {
                             cell.first_gap.get_or_insert(pos);
                         }
-                        if row.question {
+                        // A match is one question, asked where the payment left.
+                        let (asks, matched) = (
+                            row.question && row.matched.is_none(),
+                            row.question && row.matched.is_some() && row.amount_sat < 0.,
+                        );
+                        if asks {
                             cell.first_question.get_or_insert(pos);
+                        }
+                        if matched {
+                            cell.first_match.get_or_insert(pos);
                         }
                         let [a, b] = row.wallet_legs();
                         if a.or(b).is_none_or(|w| by_name[w] != lane) {
@@ -238,8 +252,11 @@ impl Index {
                             gaps += 1;
                             gap_targets.push(destination);
                         }
-                        if row.question {
+                        if asks {
                             question_targets.push(destination);
+                        }
+                        if matched {
+                            match_targets.push(destination);
                         }
                     }
                 }
@@ -258,6 +275,8 @@ impl Index {
             gap_targets,
             questions: question_targets.len(),
             question_targets,
+            matches: match_targets.len(),
+            match_targets,
             columns,
             wallets: by_name.keys().map(|s| (*s).to_owned()).collect(),
         }

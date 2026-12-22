@@ -210,7 +210,7 @@ fn connector(c: &Ctx, kind: Kind, width: f32, record: &Value) -> El {
     let frame = record["id"]
         .as_str()
         .and_then(|id| bridge::frame(c.app, id, bridge::Kind::Receipt));
-    bridge::pixels(c, colors, strip, width - tk.r(18.), frame)
+    bridge::pixels(c.app, tk, colors, strip, width - tk.r(18.), frame)
         .key(format!("graph-receipt-bridge{}", c.sfx))
         .a11y_hidden()
 }

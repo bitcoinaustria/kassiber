@@ -59,6 +59,7 @@ struct Bucket {
     gaps: usize,
     reviews: usize,
     questions: usize,
+    matches: usize,
 }
 #[derive(Clone, PartialEq)]
 enum Read {
@@ -92,7 +93,7 @@ pub(super) struct Calendar {
     pub previews: Vec<Row>,
     slice: Option<(Slot, String, usize)>,
     events: Vec<Row>,
-    next: Vec<[Option<usize>; 3]>,
+    next: Vec<[Option<usize>; 4]>,
     pub wanted: Option<usize>,
 }
 
@@ -121,8 +122,15 @@ impl Calendar {
     }
 
     /// Reflects a saved answer until the next read confirms it.
-    pub fn answered(&mut self, id: &str, selection: &(Slot, String), pos: usize, scale: Scale) {
-        let next = self.next_event(selection, pos, Goal::Question);
+    pub fn answered(
+        &mut self,
+        id: &str,
+        selection: &(Slot, String),
+        pos: usize,
+        scale: Scale,
+        goal: Goal,
+    ) {
+        let next = self.next_event(selection, pos, goal);
         for row in self.previews.iter_mut().chain(&mut self.events) {
             if row.id == id {
                 row.question = false;
@@ -132,12 +140,21 @@ impl Calendar {
             .buckets
             .binary_search_by_key(&selection.0, |bucket| bucket.slot)
         {
-            self.buckets[i].questions = self.buckets[i].questions.saturating_sub(1);
+            let b = &mut self.buckets[i];
+            let open = match goal {
+                Goal::Match => &mut b.matches,
+                _ => &mut b.questions,
+            };
+            *open = open.saturating_sub(1);
         }
         let slot = selection.0.key(scale);
+        let first = match goal {
+            Goal::Match => "firstMatch",
+            _ => "firstQuestion",
+        };
         for cell in &mut self.cells {
-            if cell["slot"] == slot && cell["lane"] == selection.1 && cell["firstQuestion"] == pos {
-                cell["firstQuestion"] = json!(next);
+            if cell["slot"] == slot && cell["lane"] == selection.1 && cell[first] == pos {
+                cell[first] = json!(next);
             }
         }
     }
@@ -150,6 +167,7 @@ impl Calendar {
             index.gaps += b.gaps;
             index.reviews += b.reviews;
             index.questions += b.questions;
+            index.matches += b.matches;
             index.columns.push(Column {
                 slot: b.slot,
                 through_events: total,
@@ -190,6 +208,7 @@ impl Calendar {
                 review: cell["review"] == 1,
                 first_gap: number(&cell["firstGap"]),
                 first_question: number(&cell["firstQuestion"]),
+                first_match: number(&cell["firstMatch"]),
                 ..Default::default()
             };
             activity.rows.push(row);
@@ -203,6 +222,9 @@ impl Calendar {
             }
             if let Some(pos) = number(&cell["firstQuestion"]) {
                 index.question_targets.push((slot, lane, pos));
+            }
+            if let Some(pos) = number(&cell["firstMatch"]) {
+                index.match_targets.push((slot, lane, pos));
             }
         }
         // Unloaded dates are navigable immediately. Resolve the wallet only
@@ -220,10 +242,14 @@ impl Calendar {
             if b.questions > 0 {
                 index.question_targets.push((b.slot, usize::MAX, 0));
             }
+            if b.matches > 0 {
+                index.match_targets.push((b.slot, usize::MAX, 0));
+            }
         }
         index.gap_targets.sort_unstable();
         index.review.sort_unstable();
         index.question_targets.sort_unstable();
+        index.match_targets.sort_unstable();
         index
     }
 
@@ -342,10 +368,11 @@ impl Calendar {
                     let gaps = number(&item["gaps"])?;
                     let reviews = number(&item["reviews"])?;
                     let questions = number(&item["questions"]).unwrap_or(0);
+                    let matches = number(&item["matches"]).unwrap_or(0);
                     if count == 0
                         || gaps > reviews
                         || reviews > count
-                        || questions > count
+                        || questions + matches > count
                         || buckets.last().is_some_and(|b: &Bucket| b.slot >= slot)
                     {
                         return None;
@@ -357,6 +384,7 @@ impl Calendar {
                         gaps,
                         reviews,
                         questions,
+                        matches,
                     });
                 }
                 self.buckets = buckets;
@@ -385,7 +413,8 @@ impl Calendar {
                     }
                     events.push(rows.remove(item["id"].as_str()?)?);
                     next.push(
-                        ["nextGap", "nextReview", "nextQuestion"].map(|name| number(&item[name])),
+                        ["nextGap", "nextReview", "nextQuestion", "nextMatch"]
+                            .map(|name| number(&item[name])),
                     );
                 }
                 if events.is_empty() {

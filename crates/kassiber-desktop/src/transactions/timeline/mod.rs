@@ -902,6 +902,9 @@ pub(super) fn scene(app: &mut App, focused: bool) {
 pub(super) fn scene_with_wallets(app: &mut App, focused: bool, extra: &[&str]) {
     use serde_json::json;
     app.navigate("/transactions?period=all");
+    // The timeline asks for more than the table. Loading as the table would
+    // replace the synthetic rows on the next poll.
+    app.txs.timeline.open = true;
     super::prime(app, false);
     let mut rows = vec![];
     for year in 2016..=2024 {

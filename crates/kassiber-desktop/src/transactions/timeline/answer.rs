@@ -1,22 +1,24 @@
-//! Answers an unexplained payment where it sits on the time axis. The core
-//! decides which payments ask and what an answer does; this card only offers
-//! the common ones and moves on to the next.
+//! Settles an unexplained payment where it sits on the time axis. The core
+//! decides which payments are unexplained, which two of them fit only each
+//! other, and what an answer does to the books.
 //!
-//! Buying, paying and selling book like an unexplained payment already does,
-//! so they save at once with an undo. Income changes the tax result: the core
-//! plans it first and any change is shown before it is applied.
-use rune::{El, TextEdit, Tx, col, row, text};
-use rune_kit::{Placement, TextInput};
+//! A likely move between own wallets comes first, with the reasons for it and
+//! its effect, because without the link it books as a sale. For the rest the
+//! card says how the payment is booked now and what each answer would change.
+use rune::{Color, El, Tx, col, row, text};
+use rune_kit::Placement;
 use serde_json::{Value, json};
 
 use super::board::Board;
 use super::index::{Goal, Slot};
 use super::{ListState, selected_row};
 use crate::app::{App, Reply, Ticket, ToastTone};
+use crate::custody::unlink::common;
 use crate::i18n::{has, t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::transactions::model::{Flow, Row};
+use crate::transactions::model::{Flow, Match, Row};
+use crate::txdetail::graph::{SWAP_FRAMES, bridge};
 use crate::ui::{
     self,
     button::{Size, Variant, button},
@@ -35,16 +37,16 @@ pub(in crate::transactions) struct Answers {
     open: Option<Question>,
     /// A jump is on its way to a payment that has not been read yet.
     arriving: bool,
+    /// Started from the toolbar: an answer leads to the next of these.
+    walk: Option<Goal>,
     /// Outlives the card, so an answer under way still lands after closing it.
     saving: Option<Save>,
-    undoing: Option<(Ticket, Vec<Value>)>,
-    /// Names given on this visit, newest first. A payee is rarely a source.
-    names: Vec<(Flow, String)>,
-    /// Not part of the question: the field can still report an edit, such as
-    /// losing focus, in the frame its card closes.
-    name: TextEdit,
+    undoing: Option<(Ticket, Vec<Edit>)>,
     refresh_at: Option<f64>,
 }
+
+/// A request that takes back one stored change.
+type Edit = (&'static str, Value);
 
 struct Question {
     slot: Slot,
@@ -52,40 +54,44 @@ struct Question {
     row: Row,
     step: Step,
     error: Option<String>,
+    /// App clock when it opened, for the short pulse along the strip.
+    since: f64,
+}
+
+/// A change the core calculates on a copy of the book `book` names.
+struct Plan {
+    ticket: Option<Ticket>,
+    book: Option<Value>,
+    artifact: Option<Value>,
 }
 
 enum Step {
+    /// Is it the move the core found?
+    Match(Plan),
     Ask,
     /// The other side is one of the owner's wallets: linked or not yet added.
     Own,
-    /// Planning what income changes, against the book `scope` names.
-    Planning(Ticket, Option<Value>),
-    Confirm {
-        scope: Value,
-        artifact: Value,
-    },
+    Income(Plan),
 }
 
 struct Save {
     ticket: Ticket,
     id: String,
-    flow: Flow,
     slot: Slot,
     wallet: String,
     pos: usize,
     kind: &'static str,
-    name: String,
     stage: Stage,
-    /// Edits this answer made, for its undo.
-    events: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Stage {
     Edit,
-    Apply,
+    Income,
+    /// Reading which edit the applied plan made.
     Event,
-    Name,
+    Link,
+    Decline,
 }
 
 impl Answers {
@@ -102,6 +108,7 @@ impl Answers {
 
     pub fn close(&mut self) -> bool {
         self.arriving = false;
+        self.walk = None;
         self.open.take().is_some()
     }
 }
@@ -144,27 +151,28 @@ pub(super) fn open(a: &mut App, slot: Slot, wallet: &str, pos: usize) {
     if let Some(c) = &mut h.calendar {
         c.wanted = None;
     }
+    let walk = a.txs.answers.walk;
     a.txs.answers.close();
+    a.txs.answers.walk = walk;
     a.txs.answers.arriving = true;
     arrive(a);
 }
 
-/// Moves to the next unexplained payment, from the last one back to the first.
-pub(super) fn next(a: &mut App) {
+/// Goes through the payments one kind at a time, from the last back to the first.
+pub(super) fn walk(a: &mut App, goal: Goal) {
     if blocked(a) {
         return;
     }
     let ui = &a.txs;
     let here = ui.answers.open.as_ref().map(|q| q.row.id.clone());
-    let target = ui
-        .timeline
-        .next_review(ui.timeline.index(ui), Goal::Question);
+    let target = ui.timeline.next_review(ui.timeline.index(ui), goal);
     a.txs.answers.close();
+    a.txs.answers.walk = Some(goal);
     let Some((slot, wallet, pos)) = target else {
         return;
     };
     if wallet.is_empty() {
-        a.txs.timeline.target(slot, wallet, pos, Goal::Question);
+        a.txs.timeline.target(slot, wallet, pos, goal);
         a.txs.answers.arriving = true;
         return;
     }
@@ -190,14 +198,19 @@ fn arrive(a: &mut App) -> bool {
     };
     a.txs.answers.arriving = false;
     if row.question {
-        a.txs.answers.name = TextEdit::new("");
+        let clock = a.clock;
+        let matched = row.matched.is_some();
         a.txs.answers.open = Some(Question {
             slot,
             wallet,
             row,
             step: Step::Ask,
             error: None,
+            since: clock,
         });
+        if matched {
+            calculate(a, Step::Match);
+        }
     }
     true
 }
@@ -240,12 +253,27 @@ pub(in crate::transactions) fn poll(a: &mut App, tx: &mut Tx) -> bool {
                 }
             }
         }
+        // The match can be gone after a re-read. The payment still asks.
+        if keep
+            && matches!(&a.txs.answers.open, Some(q) if matches!(q.step, Step::Match(_)))
+            && let Some(r) = selected_row(&a.txs, a.txs.timeline.event_pos)
+            && r.matched.is_none()
+            && let Some(q) = &mut a.txs.answers.open
+        {
+            q.row.matched = None;
+            q.step = Step::Ask;
+            changed = true;
+        }
         if !keep {
             changed |= a.txs.answers.close();
         }
     }
     if a.txs.answers.showing() && !known {
         tx.focus_when_shown(CARD, tx.focus_visible());
+    }
+    if frame(a).is_some() {
+        tx.wake_after(std::time::Duration::from_millis(20));
+        changed = true;
     }
     changed
 }
@@ -258,25 +286,28 @@ pub(in crate::transactions) fn leave(a: &mut App) {
     }
 }
 
+/// The pulse along the strip runs once when the card opens.
+fn frame(a: &App) -> Option<u8> {
+    let q = a.txs.answers.open.as_ref()?;
+    let at = (a.clock - q.since) / 0.020;
+    (!a.shell.marks.reduced_motion() && (0. ..f64::from(SWAP_FRAMES)).contains(&at))
+        .then_some(at as u8)
+}
+
 fn choose(a: &mut App, kind: &'static str) {
     if blocked(a) || a.txs.answers.saving.is_some() {
         return;
     }
     if kind == "income" {
-        let ticket = a.send_ticket("ui.review.cases", json!({"limit":1}), READ);
-        if let Some(q) = &mut a.txs.answers.open {
-            q.error = None;
-            q.step = Step::Planning(ticket, None);
-        }
-        return;
+        return calculate(a, Step::Income);
     }
     let Some(q) = &a.txs.answers.open else { return };
-    let mut args = json!({
-        "transaction":q.row.id, "kind":kind, "expected_scope":a.expected_scope(),
-    });
-    let name = a.txs.answers.name.text.trim();
-    if !name.is_empty() {
-        args["note"] = json!(name);
+    let mut args = json!({"transaction":q.row.id, "expected_scope":a.expected_scope()});
+    if kind == UNKNOWN {
+        // Not an answer to the books, only a remark so it does not ask again.
+        args["note"] = json!(remark(&q.row));
+    } else {
+        args["kind"] = json!(kind);
     }
     save(
         a,
@@ -287,10 +318,56 @@ fn choose(a: &mut App, kind: &'static str) {
     );
 }
 
+const UNKNOWN: &str = "unknown";
+
+fn remark(r: &Row) -> String {
+    t(if r.flow == Flow::Incoming {
+        "transactions:timeline.answer.unknownFrom"
+    } else {
+        "transactions:timeline.answer.unknownTo"
+    })
+}
+
+/// Starts a plan for the open payment. Its first request names the book.
+fn calculate(a: &mut App, step: fn(Plan) -> Step) {
+    let ticket = a.send_ticket("ui.review.cases", json!({"limit":1}), READ);
+    if let Some(q) = &mut a.txs.answers.open {
+        q.error = None;
+        q.step = step(Plan {
+            ticket: Some(ticket),
+            book: None,
+            artifact: None,
+        });
+    }
+}
+
+/// Out and in of the suggested move, whichever of them is open.
+fn legs(q: &Question) -> Option<[&str; 2]> {
+    let other = q.row.matched.as_ref()?.id.as_str();
+    Some(if q.row.amount_sat < 0. {
+        [&q.row.id, other]
+    } else {
+        [other, &q.row.id]
+    })
+}
+
+fn operation(q: &Question) -> Option<Value> {
+    Some(match q.step {
+        Step::Income(_) => json!({"type":"kind_override", "transaction_id":q.row.id,
+            "kind":"income", "reason":"Answered on the timeline"}),
+        Step::Match(_) => {
+            let [out, input] = legs(q)?;
+            json!({"type":"pair", "out_transaction_id":out, "in_transaction_id":input,
+                "pair_kind":"manual", "policy":"carrying-value",
+                "reason":"Confirmed on the timeline"})
+        }
+        _ => return None,
+    })
+}
+
 fn save(a: &mut App, request: &str, args: Value, kind: &'static str, stage: Stage) {
     let ticket = a.send_ticket(request, args, SAVE);
     let pos = a.txs.timeline.event_pos;
-    let name = a.txs.answers.name.text.trim().to_owned();
     let Some(q) = &mut a.txs.answers.open else {
         return;
     };
@@ -298,23 +375,22 @@ fn save(a: &mut App, request: &str, args: Value, kind: &'static str, stage: Stag
     a.txs.answers.saving = Some(Save {
         ticket,
         id: q.row.id.clone(),
-        flow: q.row.flow,
         slot: q.slot,
         wallet: q.wallet.clone(),
         pos,
         kind,
-        name,
         stage,
-        events: vec![],
     });
 }
 
 fn apply(a: &mut App) {
-    let Some(Question {
-        step: Step::Confirm { scope, artifact },
-        ..
-    }) = &a.txs.answers.open
-    else {
+    let Some(q) = &a.txs.answers.open else { return };
+    let (plan, kind, stage) = match &q.step {
+        Step::Match(plan) => (plan, "transfer", Stage::Link),
+        Step::Income(plan) => (plan, "income", Stage::Income),
+        _ => return,
+    };
+    let (Some(book), Some(artifact)) = (&plan.book, &plan.artifact) else {
         return;
     };
     if a.txs.answers.saving.is_some() {
@@ -326,10 +402,23 @@ fn apply(a: &mut App) {
         crate::format::now_secs()
     );
     let args = json!({
-        "expected_scope":{"workspace_id":scope["workspace_id"], "profile_id":scope["profile_id"]},
+        "expected_scope":{"workspace_id":book["workspace_id"], "profile_id":book["profile_id"]},
         "artifact":artifact, "idempotency_key":key,
     });
-    save(a, "ui.review.apply", args, "income", Stage::Apply);
+    save(a, "ui.review.apply", args, kind, stage);
+}
+
+fn decline(a: &mut App) {
+    if a.txs.answers.saving.is_some() {
+        return;
+    }
+    let Some([out, input]) = a.txs.answers.open.as_ref().and_then(legs) else {
+        return;
+    };
+    // A clear "no" does not expire.
+    let args = json!({"tx_out":out, "tx_in":input, "expires_in_days":0,
+        "reason":"Declined on the timeline", "expected_scope":a.expected_scope()});
+    save(a, "ui.transfers.dismiss", args, "transfer", Stage::Decline);
 }
 
 /// Whether applying the plan would leave every reported figure as it is.
@@ -352,60 +441,67 @@ pub(in crate::transactions) fn reply(a: &mut App, tag: &str, r: &Reply) {
 }
 
 fn planned(a: &mut App, r: &Reply) {
-    let Some(Question {
-        step: Step::Planning(ticket, scope),
-        row,
-        ..
-    }) = &a.txs.answers.open
-    else {
+    let Some(q) = &a.txs.answers.open else { return };
+    let (Step::Match(plan) | Step::Income(plan)) = &q.step else {
         return;
     };
-    if !ticket.answers(a) {
+    if !plan.ticket.as_ref().is_some_and(|ticket| ticket.answers(a)) {
         return;
     }
-    let (scope, id) = (scope.clone(), row.id.clone());
+    let income = matches!(q.step, Step::Income(_));
+    let (book, operation) = (plan.book.clone(), operation(q));
     let fail = |a: &mut App, message: String| {
         if let Some(q) = &mut a.txs.answers.open {
-            q.step = Step::Ask;
             q.error = Some(message);
+            match &mut q.step {
+                // The suggestion stands. The full dialog can still explain it.
+                Step::Match(plan) => plan.ticket = None,
+                step => *step = Step::Ask,
+            }
         }
     };
     if r.error.is_some() {
         return fail(a, message(r));
     }
-    let Some(scope) = scope else {
+    let Some(book) = book else {
         let book = json!({
             "workspace_id":r.data["workspace_id"], "profile_id":r.data["profile_id"],
             "input_version":r.data["input_version"], "fiat_currency":r.data["fiat_currency"],
         });
         let args = json!({
             "expected_scope":{"workspace_id":book["workspace_id"], "profile_id":book["profile_id"]},
-            "expected_input_version":book["input_version"],
-            "operations":[{"type":"kind_override", "transaction_id":id, "kind":"income",
-                "reason":"Answered on the timeline"}],
+            "expected_input_version":book["input_version"], "operations":[operation],
         });
         let ticket = a.send_ticket("ui.review.plan", args, READ);
-        if let Some(q) = &mut a.txs.answers.open {
-            q.step = Step::Planning(ticket, Some(book));
+        if let Some(Question {
+            step: Step::Match(plan) | Step::Income(plan),
+            ..
+        }) = &mut a.txs.answers.open
+        {
+            plan.ticket = Some(ticket);
+            plan.book = Some(book);
         }
         return;
     };
-    let artifact = match r.data.get("artifact") {
-        Some(v) => v.clone(),
-        None => r.data.clone(),
-    };
+    let artifact = r.data.get("artifact").unwrap_or(&r.data).clone();
     if ["workspace_id", "profile_id"]
         .iter()
-        .any(|k| artifact[*k] != scope[*k])
-        || artifact["base_input_version"] != scope["input_version"]
+        .any(|k| artifact[*k] != book[*k])
+        || artifact["base_input_version"] != book["input_version"]
     {
         return fail(a, t("transactions:tax.acquisition.invalidPreview"));
     }
-    let now = neutral(&artifact);
-    if let Some(q) = &mut a.txs.answers.open {
-        q.step = Step::Confirm { scope, artifact };
+    // Income that changes nothing leaves nothing to decide: the choice itself
+    // was the confirmation.
+    let now = income && neutral(&artifact);
+    if let Some(Question {
+        step: Step::Match(plan) | Step::Income(plan),
+        ..
+    }) = &mut a.txs.answers.open
+    {
+        plan.ticket = None;
+        plan.artifact = Some(artifact);
     }
-    // Nothing to decide: the choice itself was the confirmation.
     if now {
         apply(a);
     }
@@ -419,26 +515,37 @@ fn saved(a: &mut App, r: &Reply) {
         return;
     }
     let mut s = a.txs.answers.saving.take().unwrap();
-    let applied = matches!(s.stage, Stage::Event | Stage::Name);
-    if r.error.is_some() {
-        let e = message(r);
-        if !applied {
-            // Keep the question and what was typed.
-            match &mut a.txs.answers.open {
-                Some(q) if q.row.id == s.id => {
-                    q.step = Step::Ask;
-                    q.error = Some(e);
-                }
-                _ => failed(a, "transactions:timeline.answer.failed", &e),
-            }
-            return;
-        }
-        // The classification itself is stored. Say what is missing and go on.
-        failed(a, "transactions:timeline.answer.failed", &e);
-    }
     let scope = a.expected_scope();
-    match s.stage {
-        Stage::Apply => {
+    if r.error.is_some() && s.stage != Stage::Event {
+        // Keep the question open. A stale plan is calculated again.
+        let stale = is_stale(r);
+        match &mut a.txs.answers.open {
+            Some(q) if q.row.id == s.id => {
+                let matched = matches!(q.step, Step::Match(_));
+                if stale && matched {
+                    calculate(a, Step::Match);
+                } else if !matched {
+                    q.step = Step::Ask;
+                }
+                if let Some(q) = &mut a.txs.answers.open {
+                    q.error = Some(message(r));
+                }
+            }
+            _ => failed(a, "transactions:timeline.answer.failed", &message(r)),
+        }
+        return;
+    }
+    let revert = |event: Option<&str>| {
+        event.map(|event| {
+            (
+                "ui.transactions.history.revert",
+                json!({"transaction":s.id, "event":event, "require_current":true,
+                    "expected_scope":scope}),
+            )
+        })
+    };
+    let undo = match s.stage {
+        Stage::Income => {
             s.stage = Stage::Event;
             s.ticket = a.send_ticket(
                 "ui.transactions.history",
@@ -448,29 +555,30 @@ fn saved(a: &mut App, r: &Reply) {
             a.txs.answers.saving = Some(s);
             return;
         }
-        Stage::Event => {
-            s.events
-                .extend(r.data["events"][0]["id"].as_str().map(str::to_owned));
-            if !s.name.is_empty() {
-                s.stage = Stage::Name;
-                s.ticket = a.send_ticket(
-                    "ui.transactions.metadata.update",
-                    json!({"transaction":s.id, "note":s.name, "expected_scope":scope}),
-                    SAVE,
-                );
-                a.txs.answers.saving = Some(s);
-                return;
-            }
-        }
-        Stage::Edit | Stage::Name => s
-            .events
-            .extend(r.data["history_event_id"].as_str().map(str::to_owned)),
-    }
-    finish(a, s, scope);
+        Stage::Event => revert(r.data["events"][0]["id"].as_str()),
+        Stage::Edit => revert(r.data["history_event_id"].as_str()),
+        Stage::Link => common::applied_id(&r.data, "pair_id").map(|id| {
+            (
+                "ui.transfers.unpair",
+                json!({"pair_id":id, "expected_scope":scope}),
+            )
+        }),
+        Stage::Decline => r.data["id"].as_str().map(|id| {
+            (
+                "ui.transfers.dismissals.delete",
+                json!({"dismissal_id":id, "expected_scope":scope}),
+            )
+        }),
+    };
+    finish(a, s, undo.into_iter().collect(), scope);
+}
+
+fn is_stale(r: &Reply) -> bool {
+    common::is_stale(r.error_detail["code"].as_str())
 }
 
 fn message(r: &Reply) -> String {
-    if crate::custody::unlink::common::is_stale(r.error_detail["code"].as_str()) {
+    if is_stale(r) {
         t("transactions:timeline.answer.stale")
     } else {
         r.error.clone().unwrap_or_default()
@@ -486,63 +594,86 @@ fn failed(a: &mut App, title: &str, message: &str) {
     );
 }
 
-fn finish(a: &mut App, s: Save, scope: Value) {
-    if !s.name.is_empty() {
-        let given = (s.flow, s.name.clone());
-        a.txs.answers.names.retain(|n| *n != given);
-        a.txs.answers.names.insert(0, given);
-        a.txs.answers.names.truncate(16);
-    }
-    notify(a, &s, scope);
+fn finish(a: &mut App, s: Save, undo: Vec<Edit>, scope: Value) {
+    notify(a, &s, undo, scope);
     super::super::reload_if_open(a, &json!({"transaction_id":s.id}));
     if a.route.path() != "/transactions" {
         return a.refresh_reads();
     }
-    a.txs.answers.refresh_at = Some(a.clock + SETTLE);
-    let selection = (s.slot, s.wallet);
+    let linked = s.stage == Stage::Link;
+    a.txs.answers.refresh_at = Some(a.clock + if linked { 0. } else { SETTLE });
     let current = a
         .txs
         .answers
         .open
         .as_ref()
         .is_some_and(|q| q.row.id == s.id);
-    // Reflect the answer now. The next read replaces these rows.
     let ui = &mut a.txs;
+    let other = ui
+        .rows
+        .iter()
+        .find(|r| r.id == s.id)
+        .and_then(|r| Some(r.matched.as_ref()?.id.clone()));
+    if s.stage == Stage::Decline {
+        // Both payments ask on their own again.
+        for r in &mut ui.rows {
+            if r.id == s.id || Some(&r.id) == other.as_ref() {
+                r.matched = None;
+            }
+        }
+        ui.timeline.invalidate();
+        if let Some(q) = ui.answers.open.as_mut().filter(|_| current) {
+            q.row.matched = None;
+            q.step = Step::Ask;
+            q.error = None;
+        }
+        return;
+    }
+    // Reflect the answer now. The next read replaces these rows, and draws a
+    // confirmed move as one.
     for r in ui.rows.iter_mut().filter(|r| r.id == s.id) {
         r.question = false;
-        r.tx_type = capital(s.kind);
-        if !s.name.is_empty() {
-            r.counterparty.clone_from(&s.name);
+        if s.stage != Stage::Link && s.kind != UNKNOWN {
+            r.tx_type = capital(s.kind);
+        } else if s.kind == UNKNOWN {
+            r.counterparty = remark(r);
         }
     }
+    if linked {
+        for r in ui.rows.iter_mut().filter(|r| Some(&r.id) == other.as_ref()) {
+            r.question = false;
+        }
+    }
+    let goal = if linked { Goal::Match } else { Goal::Question };
     let scale = ui.timeline.scale;
+    let selection = (s.slot, s.wallet);
     let next = ui
         .timeline
         .remote()
-        .and_then(|c| c.next_event(&selection, s.pos, Goal::Question));
+        .and_then(|c| c.next_event(&selection, s.pos, goal));
     let h = &mut ui.timeline;
     for c in [&mut h.calendar, &mut h.retained].into_iter().flatten() {
-        c.answered(&s.id, &selection, s.pos, scale);
+        c.answered(&s.id, &selection, s.pos, scale, goal);
     }
     ui.timeline.invalidate();
     if !current {
         return;
     }
-    match next {
-        Some(pos) => {
-            ui.answers.close();
-            open(a, selection.0, &selection.1, pos);
-        }
-        None => next_after(a),
+    // Only a walk leads on. A single answer given on the board is done.
+    if ui.answers.walk != Some(goal) {
+        ui.answers.close();
+        return;
     }
-}
-
-fn next_after(a: &mut App) {
-    let left = a.txs.timeline.index(&a.txs).questions;
-    if left > 0 {
-        return next(a);
+    if let Some(pos) = next {
+        ui.answers.open = None;
+        return open(a, selection.0, &selection.1, pos);
     }
-    a.txs.answers.close();
+    let index = a.txs.timeline.index(&a.txs);
+    if index.targets(goal).is_empty() {
+        a.txs.answers.close();
+    } else {
+        walk(a, goal);
+    }
 }
 
 fn capital(kind: &str) -> String {
@@ -552,50 +683,41 @@ fn capital(kind: &str) -> String {
         .unwrap_or_default()
 }
 
-fn notify(a: &mut App, s: &Save, scope: Value) {
-    let edits: Vec<Value> = s
-        .events
-        .iter()
-        .rev()
-        .map(|event| {
-            json!({"transaction":s.id, "event":event, "require_current":true,
-                "expected_scope":scope})
-        })
-        .collect();
-    let undo = crate::toastopen::ToastAction {
-        id: "undo-answer",
-        label: t("transactions:timeline.answer.undo"),
-        name: t("transactions:timeline.answer.undoLong"),
-        look: Default::default(),
-        run: std::rc::Rc::new(move |a| {
-            a.toasts.retain(|toast| toast.key != Some("tx-answer"));
-            if !a.locked && a.expected_scope() == scope && a.txs.answers.undoing.is_none() {
-                revert(a, edits.clone());
-            }
-        }),
+fn notify(a: &mut App, s: &Save, edits: Vec<Edit>, scope: Value) {
+    let actions = if edits.is_empty() {
+        vec![]
+    } else {
+        vec![crate::toastopen::ToastAction {
+            id: "undo-answer",
+            label: t("transactions:timeline.answer.undo"),
+            name: t("transactions:timeline.answer.undoLong"),
+            look: Default::default(),
+            run: std::rc::Rc::new(move |a| {
+                a.toasts.retain(|toast| toast.key != Some("tx-answer"));
+                if !a.locked && a.expected_scope() == scope && a.txs.answers.undoing.is_none() {
+                    revert(a, edits.clone());
+                }
+            }),
+        }]
     };
-    a.toast_with(
-        ToastTone::Success,
-        &tr(
+    let title = match s.stage {
+        Stage::Link => t("transactions:timeline.answer.linked"),
+        Stage::Decline => t("transactions:timeline.answer.declined"),
+        _ if s.kind == UNKNOWN => t("transactions:timeline.answer.unknownSaved"),
+        _ => tr(
             "transactions:timeline.answer.saved",
             &[("answer", &t(&format!("transactions:type.{}", s.kind)))],
         ),
-        None,
-        Some("tx-answer"),
-        if s.events.is_empty() {
-            vec![]
-        } else {
-            vec![undo]
-        },
-    );
+    };
+    a.toast_with(ToastTone::Success, &title, None, Some("tx-answer"), actions);
 }
 
-fn revert(a: &mut App, mut edits: Vec<Value>) {
+fn revert(a: &mut App, mut edits: Vec<Edit>) {
     if edits.is_empty() {
         return;
     }
-    let args = edits.remove(0);
-    let ticket = a.send_ticket("ui.transactions.history.revert", args, UNDO);
+    let (kind, args) = edits.remove(0);
+    let ticket = a.send_ticket(kind, args, UNDO);
     a.txs.answers.undoing = Some((ticket, edits));
 }
 
@@ -631,34 +753,36 @@ fn undone(a: &mut App, r: &Reply) {
     a.refresh_reads();
 }
 
-/// Names given on this visit first, then the ones this direction repeats.
-fn names(a: &App, flow: Flow) -> Vec<String> {
-    let given = a.txs.answers.names.iter();
-    let mut found: Vec<_> = given
-        .filter(|(f, _)| *f == flow)
-        .map(|(_, name)| name.clone())
-        .collect();
-    let mut counts = std::collections::HashMap::<&str, usize>::new();
-    for r in a
-        .txs
-        .rows
-        .iter()
-        .filter(|r| r.flow == flow && r.pair.is_none())
-    {
-        let name = r.counterparty.trim();
-        if !name.is_empty() && name.chars().count() <= 22 {
-            *counts.entry(name).or_default() += 1;
-        }
-    }
-    let mut common: Vec<_> = counts.into_iter().filter(|(_, n)| *n > 1).collect();
-    common.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    for (name, _) in common {
-        if !found.iter().any(|n| n == name) {
-            found.push(name.to_owned());
-        }
-    }
-    found.truncate(3);
-    found
+/// The two sides of a movement around the pixel strip, as the transaction
+/// panel draws a purchase.
+fn strip(a: &App, tk: &Tk, sides: [(String, String); 2], colors: [Color; 2]) -> El {
+    let side = |(label, value): (String, String), right: bool| {
+        let side = col().min_w(0.).shrink().gap(tk.r(0.125));
+        let side = if right { side.items_end() } else { side };
+        side.child(text(label).font(tk.txs(400.)).color(tk.muted_fg).truncate())
+            .child(
+                text(value)
+                    .font(tk.tsm(600.).features("'tnum' 1"))
+                    .color(tk.fg)
+                    .truncate(),
+            )
+    };
+    let [from, to] = sides;
+    row()
+        .key("history-answer-strip")
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(tk.r(0.5))
+        .px(tk.r(0.75))
+        .py(tk.r(0.625))
+        .radius(tk.r(0.75))
+        .fill(tk.muted.alpha(0.5))
+        .child(side(from, false))
+        .child(
+            bridge::pixels(a, tk, colors, bridge::Strip::Trade, tk.r(6.), frame(a)).a11y_hidden(),
+        )
+        .child(side(to, true))
 }
 
 pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
@@ -675,17 +799,16 @@ pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
         return;
     }
     let anchor = format!("history-cell-{lane}-{}", board.first + column);
-    let incoming = q.row.flow == Flow::Incoming;
-    let title = t(if incoming {
-        "transactions:timeline.answer.fromTitle"
-    } else {
-        "transactions:timeline.answer.toTitle"
-    });
-    let busy = a.txs.answers.saving.is_some() || matches!(q.step, Step::Planning(..));
     let when = match q.slot {
         Slot::Unknown => t("transactions:timeline.undated"),
         Slot::Dated(_) => Slot::new(&q.row.date, super::Scale::Day).label(super::Scale::Day),
     };
+    let incoming = q.row.flow == Flow::Incoming;
+    let title = t(match (&q.step, incoming) {
+        (Step::Match(_), _) => "transactions:timeline.answer.matchTitle",
+        (_, true) => "transactions:timeline.answer.fromTitle",
+        _ => "transactions:timeline.answer.toTitle",
+    });
     let close = ui::button::icon_button(
         tk,
         "history-answer-close",
@@ -698,44 +821,41 @@ pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
     .on_press(|a: &mut App| {
         a.txs.answers.close();
     });
-    let mut body = col()
+    let head = row()
+        .w_full()
+        .gap(tk.r(0.5))
+        .justify_between()
+        .child(
+            col()
+                .min_w(0.)
+                .shrink()
+                .gap(tk.r(0.125))
+                .child(text(when).font(tk.txs(400.)).color(tk.muted_fg))
+                .child(
+                    text(title.clone())
+                        .font(tk.tbase(600.))
+                        .color(tk.fg)
+                        .wrap()
+                        .role("heading"),
+                ),
+        )
+        .child(close);
+    let body = col()
         .key(CARD)
         .role("dialog")
-        .label(title.clone())
+        .label(title)
         .focusable(true)
-        .w(tk.r(22.))
-        .padding(tk.r(0.875))
-        .gap(tk.r(0.625))
-        .child(
-            row()
-                .w_full()
-                .gap(tk.r(0.5))
-                .justify_between()
-                .child(
-                    col()
-                        .min_w(0.)
-                        .shrink()
-                        .gap(tk.r(0.125))
-                        .child(text(title).font(tk.tsm(600.)).color(tk.fg).role("heading"))
-                        .child(
-                            text(format!(
-                                "{} · {} · {when}",
-                                super::board::amount(&q.row, Some(&q.wallet)),
-                                q.wallet
-                            ))
-                            .font(tk.txs(400.))
-                            .color(tk.muted_fg)
-                            .wrap(),
-                        ),
-                )
-                .child(close),
-        );
-    body = match &q.step {
-        Step::Own => own(tk, body, &q.row.id),
-        Step::Confirm { scope, artifact } if a.txs.answers.saving.is_none() => {
-            confirm(tk, body, scope, artifact)
+        .w(tk.r(21.))
+        .padding(tk.r(1.))
+        .gap(tk.r(0.75))
+        .child(head);
+    let mut body = match (&q.step, &q.row.matched) {
+        (Step::Match(plan), Some(other)) => matched(a, tk, body, q, plan, other),
+        (Step::Own, _) => own(tk, body.child(booked(a, tk, q)), &q.row.id),
+        (Step::Income(plan), _) if plan.artifact.is_some() && a.txs.answers.saving.is_none() => {
+            income(tk, body.child(booked(a, tk, q)), plan)
         }
-        _ => ask(a, tk, body, q, incoming, busy),
+        _ => ask(a, tk, body.child(booked(a, tk, q)), q, incoming),
     };
     if let Some(e) = &q.error {
         body = body.child(
@@ -750,165 +870,353 @@ pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
         tk,
         crate::shell::glass(tk, body),
         &anchor,
-        Placement::BottomStart,
-        tk.r(0.375),
+        // Beside the payment, so the wallets above and below stay in view.
+        Placement::Right,
+        tk.r(0.5),
     ));
 }
 
-fn choices(tk: &Tk) -> El {
-    row()
-        .key("history-answer-choices")
-        .role("group")
-        .w_full()
-        .flex_wrap()
-        .gap(tk.r(0.375))
+/// How the payment stands in the books without an answer.
+fn booked(a: &App, tk: &Tk, q: &Question) -> El {
+    let r = &q.row;
+    let coin = (
+        q.wallet.clone(),
+        super::board::amount(r, Some(&q.wallet))
+            .trim_start_matches(['-', '−', '+'])
+            .to_owned(),
+    );
+    let worth = (
+        t("transactions:timeline.answer.worth"),
+        r.amount_fiat
+            .map(|v| crate::format::fiat(v, &r.fiat_currency))
+            .unwrap_or_else(|| t("common:state.unpriced")),
+    );
+    if r.flow == Flow::Incoming {
+        strip(a, tk, [worth, coin], [tk.sky.solid, tk.chart_btc])
+    } else {
+        strip(a, tk, [coin, worth], [tk.chart_btc, tk.sky.solid])
+    }
 }
 
-fn choice(tk: &Tk, key: String, label: &str, enabled: bool) -> El {
-    button(
+fn note(tk: &Tk, content: String) -> El {
+    text(content).font(tk.tsm(400.)).color(tk.muted_fg).wrap()
+}
+
+fn time(at: &str) -> Option<f64> {
+    crate::format::parse_ts(at)
+}
+
+/// Why the two payments look like one move, in the owner's terms.
+fn reasons(q: &Question, other: &Match) -> Vec<String> {
+    let mut found = vec![t(
+        if (q.row.amount_sat.abs() - other.amount_sat).abs() < 1. {
+            "transactions:timeline.answer.sameAmount"
+        } else {
+            "transactions:timeline.answer.nearAmount"
+        },
+    )];
+    if let (Some(x), Some(y)) = (time(&q.row.timeline_at), time(&other.at)) {
+        let minutes = ((x - y).abs() / 60.).round() as usize;
+        found.push(if minutes < 60 {
+            crate::i18n::tc("transactions:timeline.answer.minutes", minutes.max(1), &[])
+        } else {
+            let hours = (minutes as f64 / 60.).round() as usize;
+            crate::i18n::tc("transactions:timeline.answer.hours", hours, &[])
+        });
+    }
+    found.push(t("transactions:timeline.answer.only"));
+    found
+}
+
+/// The change in tax over all years, or else in gain, as a phrase.
+fn effect(plan: &Plan, artifact: &Value) -> Option<(String, bool)> {
+    let years = artifact["delta"]["years"].as_array()?;
+    let currency = plan
+        .book
+        .as_ref()
+        .and_then(|b| b["fiat_currency"].as_str())
+        .unwrap_or("EUR");
+    let cents: Vec<f64> = years
+        .iter()
+        .filter_map(|y| y["estimated_tax_eur_cents"].as_f64())
+        .collect();
+    let (value, currency, what) = if cents.is_empty() || cents.len() != years.len() {
+        let gain = years
+            .iter()
+            .filter_map(|y| y["realized_gain_loss"].as_str()?.parse::<f64>().ok())
+            .sum::<f64>();
+        (gain, currency, "Gain")
+    } else {
+        (cents.iter().sum::<f64>() / 100., "EUR", "Tax")
+    };
+    if value.abs() < 0.005 {
+        return None;
+    }
+    let direction = if value < 0. { "less" } else { "more" };
+    Some((
+        tr(
+            &format!("transactions:timeline.answer.{direction}{what}"),
+            // An estimate. Cents would suggest a precision it does not have.
+            &[("amount", &crate::format::fiat_whole(value.abs(), currency))],
+        ),
+        value < 0.,
+    ))
+}
+
+fn matched(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan, other: &Match) -> El {
+    let amount = |sats: f64| super::board::units(sats, &q.row.asset);
+    let here = (q.wallet.clone(), amount(q.row.amount_sat));
+    let there = (other.wallet.clone(), amount(other.amount_sat));
+    let sides = if q.row.amount_sat < 0. {
+        [here, there]
+    } else {
+        [there, here]
+    };
+    let mut why = col().w_full().gap(tk.r(0.25));
+    for reason in reasons(q, other) {
+        why = why.child(
+            row()
+                .gap(tk.r(0.5))
+                .center_y()
+                .child(ui::ic(&I::CHECK, tk.r(0.875), tk.good.text))
+                .child(text(reason).font(tk.tsm(400.)).color(tk.fg).wrap().shrink()),
+        );
+    }
+    let saving = a.txs.answers.saving.is_some();
+    let ready = plan.artifact.is_some() && !saving;
+    let line = match &plan.artifact {
+        Some(artifact) => {
+            let mut line = col()
+                .w_full()
+                .gap(tk.r(0.125))
+                .child(note(tk, t("transactions:timeline.answer.asSale")));
+            line = line.child(match effect(plan, artifact) {
+                Some((phrase, better)) => text(phrase)
+                    .font(tk.tsm(600.))
+                    .color(if better { tk.good.text } else { tk.fg })
+                    .wrap(),
+                None => text(t("transactions:timeline.answer.keeps"))
+                    .font(tk.tsm(600.))
+                    .color(tk.fg)
+                    .wrap(),
+            });
+            if artifact["after"]["quarantines"] != artifact["before"]["quarantines"]
+                && artifact["after"]["quarantines"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty())
+            {
+                line = line.child(held(tk));
+            }
+            line
+        }
+        None if plan.ticket.is_some() => {
+            note(tk, t("transactions:timeline.answer.checking")).role("status")
+        }
+        None => note(tk, t("transactions:timeline.answer.asSale")),
+    };
+    let yes = ui::button::button_busy(
         tk,
-        key,
+        format!("history-answer-yes-{}", q.row.id),
+        Variant::Default,
+        Size::Sm,
+        saving || (plan.ticket.is_some() && plan.artifact.is_none()),
+        None,
+        &t("transactions:timeline.answer.yes"),
+        ready,
+    );
+    let no = button(
+        tk,
+        format!("history-answer-no-{}", q.row.id),
         Variant::Outline,
         Size::Sm,
         None,
-        &t(label),
-        enabled,
-    )
-}
-
-fn ask(a: &App, tk: &Tk, body: El, q: &Question, incoming: bool, busy: bool) -> El {
-    let label = t(if incoming {
-        "transactions:timeline.answer.fromName"
-    } else {
-        "transactions:timeline.answer.toName"
-    });
-    let input = TextInput::new(&a.txs.answers.name)
-        .label(label.clone())
-        .placeholder(label)
-        .width(None)
-        .height(tk.r(2.))
-        .text_style(tk.tsm(400.))
-        .read_only(busy)
-        .on_edit(edit)
-        .build(&crate::txdetail::widgets::form_kit(tk))
-        .key("history-answer-name");
-    let mut body = body.child(ui::private_editor(tk, input, &a.txs.answers.name, false));
-    let suggested: Vec<_> = names(a, q.row.flow)
-        .into_iter()
-        .enumerate()
-        .map(|(i, name)| {
-            let picked = a.txs.answers.name.text.trim() == name;
-            ui::chip(tk, &format!("history-answer-name-{i}"), &name, picked).on_press(
-                move |a: &mut App| {
-                    a.txs.answers.name = TextEdit::new(if picked { "" } else { &name });
-                },
-            )
-        })
-        .collect();
-    if !suggested.is_empty() && !busy {
-        body = body.child(
+        &t("transactions:timeline.answer.no"),
+        !saving,
+    );
+    let details = button(
+        tk,
+        "history-answer-details",
+        Variant::Link,
+        Size::Sm,
+        None,
+        &t("transactions:timeline.answer.details"),
+        !saving,
+    );
+    body.child(strip(a, tk, sides, [tk.chart_btc; 2]))
+        .child(why)
+        .child(ui::hairline(tk.border))
+        .child(line)
+        .child(
             row()
                 .w_full()
-                .flex_wrap()
-                .gap(tk.r(0.125))
-                .children(suggested),
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(if ready { yes.on_press(apply) } else { yes })
+                .child(if saving { no } else { no.on_press(decline) })
+                .child(col().grow(1.))
+                .child(if saving {
+                    details
+                } else {
+                    details.on_press(look_closer)
+                }),
+        )
+}
+
+/// Every figure of the change, in the dialog that also handles odd cases.
+fn look_closer(a: &mut App) {
+    let Some([out, input]) = a.txs.answers.open.as_ref().and_then(legs) else {
+        return;
+    };
+    let start = crate::custody::link::LinkStart {
+        send_id: Some(out.to_owned()),
+        receipt_id: Some(input.to_owned()),
+        ..Default::default()
+    };
+    a.txs.answers.close();
+    crate::custody::link::open(a, start);
+}
+
+/// One answer with what it changes. The whole row is the button.
+fn option(tk: &Tk, key: String, label: &str, hint: String, busy: bool, enabled: bool) -> El {
+    let name = t(label);
+    let mut el = row()
+        .key(key)
+        .role("button")
+        .label(format!("{name} · {hint}"))
+        .focusable(enabled)
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.5))
+        .px(tk.r(0.75))
+        .py(tk.r(0.5))
+        .radius(tk.r(0.75))
+        .fill(ui::button::soft_fill(tk))
+        .hover(tk.fg.alpha(0.06))
+        .focus_highlight(tk.fg.alpha(0.06))
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .child(text(name).font(tk.tsm(600.)).color(tk.fg))
+                .child(text(hint).font(tk.txs(400.)).color(tk.muted_fg).wrap()),
         );
+    if busy {
+        el = el.child(crate::custody::kit::spinner(tk, tk.r(0.875), tk.muted_fg));
+    } else if enabled {
+        el = el.cursor(rune::Cursor::Pointer).child(ui::ic(
+            &I::CHEVRON_RIGHT,
+            tk.r(0.875),
+            tk.muted_fg,
+        ));
     }
+    if enabled { el } else { el.opacity(0.6) }
+}
+
+fn ask(a: &App, tk: &Tk, body: El, q: &Question, incoming: bool) -> El {
+    let working = match (&a.txs.answers.saving, &q.step) {
+        (Some(s), _) => Some(s.kind),
+        (None, Step::Income(_)) => Some("income"),
+        _ => None,
+    };
+    let enabled = working.is_none();
+    let income = match (q.row.amount_fiat, q.slot) {
+        (Some(v), Slot::Dated(_)) => tr(
+            "transactions:timeline.answer.incomeHint",
+            &[
+                ("amount", &crate::format::fiat(v, &q.row.fiat_currency)),
+                ("year", &q.row.date.chars().take(4).collect::<String>()),
+            ],
+        ),
+        _ => t("transactions:timeline.answer.incomePlain"),
+    };
+    let stays = || t("transactions:timeline.answer.stays");
     let answers = if incoming {
-        [
-            ("buy", "transactions:timeline.answer.buy"),
-            ("income", "transactions:timeline.answer.income"),
+        vec![
+            ("buy", "transactions:timeline.answer.buy", stays()),
+            ("income", "transactions:timeline.answer.income", income),
         ]
     } else {
-        [
-            ("spend", "transactions:timeline.answer.spend"),
-            ("sell", "transactions:timeline.answer.sell"),
+        vec![
+            ("spend", "transactions:timeline.answer.spend", stays()),
+            ("sell", "transactions:timeline.answer.sell", stays()),
         ]
     };
     // A second press on a card that just moved on must not answer the next one.
     let id = &q.row.id;
-    let mut list = choices(tk);
-    for (kind, label) in answers {
-        let active = match &a.txs.answers.saving {
-            Some(s) => s.kind == kind,
-            None => busy && kind == "income",
-        };
-        let el = ui::button::button_busy(
-            tk,
-            format!("history-answer-{kind}-{id}"),
-            Variant::Outline,
-            Size::Sm,
-            active,
-            None,
-            &t(label),
-            !busy,
-        );
-        list = list.child(if busy {
-            el
-        } else {
+    let mut list = col()
+        .key("history-answer-choices")
+        .role("group")
+        .w_full()
+        .gap(tk.r(0.375));
+    for (kind, label, hint) in answers {
+        let key = format!("history-answer-{kind}-{id}");
+        let el = option(tk, key, label, hint, working == Some(kind), enabled);
+        list = list.child(if enabled {
             el.on_press(move |a: &mut App| choose(a, kind))
+        } else {
+            el
         });
     }
-    let el = choice(
+    let el = option(
         tk,
         format!("history-answer-own-{id}"),
-        "transactions:timeline.answer.own",
-        !busy,
+        if incoming {
+            "transactions:timeline.answer.ownFrom"
+        } else {
+            "transactions:timeline.answer.ownTo"
+        },
+        t("transactions:timeline.answer.ownKeeps"),
+        false,
+        enabled,
     );
-    list = list.child(if busy {
-        el
-    } else {
+    list = list.child(if enabled {
         el.on_press(|a: &mut App| step(a, Step::Own))
-    });
-    body = body.child(list);
-    let left = a.txs.timeline.index(&a.txs).questions;
-    let small = |key: &str, label: &str| {
-        button(
-            tk,
-            format!("{key}-{id}"),
-            Variant::Ghost,
-            Size::Xs,
-            None,
-            &t(label),
-            !busy,
-        )
-    };
-    let (skip, more) = (
-        small("history-answer-skip", "transactions:timeline.answer.skip"),
-        small("history-answer-more", "transactions:timeline.answer.more"),
-    );
-    let (skip, more) = if busy {
-        (skip, more)
     } else {
-        let id = q.row.id.clone();
-        (
-            skip.on_press(next),
-            more.on_press(move |a: &mut App| {
-                a.txs.answers.close();
-                super::super::open_detail(a, &id, "classify");
-            }),
-        )
-    };
-    body.child(
-        row()
-            .w_full()
-            .center_y()
-            .justify_between()
-            .child(row().gap(tk.r(0.125)).child(skip).child(more))
-            .child(
-                text(crate::i18n::tc(
-                    "transactions:timeline.answer.left",
-                    left,
-                    &[],
-                ))
-                .font(tk.txs(400.))
-                .color(tk.muted_fg),
-            ),
-    )
-}
-
-fn edit(a: &mut App) -> &mut TextEdit {
-    &mut a.txs.answers.name
+        el
+    });
+    let unknown = ui::button::button_busy(
+        tk,
+        format!("history-answer-unknown-{id}"),
+        Variant::Link,
+        Size::Sm,
+        working == Some(UNKNOWN),
+        None,
+        &t("transactions:timeline.answer.unknown"),
+        enabled,
+    );
+    let mut foot = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .child(if enabled {
+            unknown.on_press(|a: &mut App| choose(a, UNKNOWN))
+        } else {
+            unknown
+        });
+    if a.txs.answers.walk == Some(Goal::Question) && enabled {
+        foot = foot.child(
+            button(
+                tk,
+                format!("history-answer-skip-{id}"),
+                Variant::Link,
+                Size::Sm,
+                None,
+                &t("transactions:timeline.answer.skip"),
+                true,
+            )
+            .on_press(|a: &mut App| walk(a, Goal::Question)),
+        );
+    }
+    body.child(note(
+        tk,
+        t(if incoming {
+            "transactions:timeline.answer.asBuy"
+        } else {
+            "transactions:timeline.answer.asSale"
+        }),
+    ))
+    .child(list)
+    .child(foot)
 }
 
 fn step(a: &mut App, to: Step) {
@@ -924,7 +1232,7 @@ fn back(tk: &Tk) -> El {
     button(
         tk,
         "history-answer-back",
-        Variant::Ghost,
+        Variant::Link,
         Size::Sm,
         None,
         &t("transactions:timeline.answer.back"),
@@ -935,19 +1243,16 @@ fn back(tk: &Tk) -> El {
 
 fn own(tk: &Tk, body: El, id: &str) -> El {
     let id = id.to_owned();
-    body.child(
-        text(t("transactions:timeline.answer.ownHint"))
-            .font(tk.tsm(400.))
-            .color(tk.fg)
-            .wrap(),
-    )
-    .child(
-        choices(tk)
-            .child(
-                choice(
+    let list = col().role("group").w_full().gap(tk.r(0.375));
+    body.child(note(tk, t("transactions:timeline.answer.noMatch")))
+        .child(
+            list.child(
+                option(
                     tk,
                     "history-answer-link".into(),
                     "transactions:timeline.answer.ownLink",
+                    t("transactions:timeline.answer.ownLinkHint"),
+                    false,
                     true,
                 )
                 .on_press(move |a: &mut App| {
@@ -958,10 +1263,12 @@ fn own(tk: &Tk, body: El, id: &str) -> El {
                 }),
             )
             .child(
-                choice(
+                option(
                     tk,
                     "history-answer-connect".into(),
                     "transactions:timeline.answer.ownConnect",
+                    t("transactions:timeline.answer.ownConnectHint"),
+                    false,
                     true,
                 )
                 .on_press(|a: &mut App| {
@@ -970,13 +1277,23 @@ fn own(tk: &Tk, body: El, id: &str) -> El {
                         crate::wallets::add::open(a, Some("descriptor"));
                     }
                 }),
-            )
-            .child(back(tk)),
-    )
+            ),
+        )
+        .child(row().child(back(tk)))
 }
 
-fn confirm(tk: &Tk, body: El, scope: &Value, artifact: &Value) -> El {
-    let cur = scope["fiat_currency"].as_str().unwrap_or("EUR");
+fn held(tk: &Tk) -> El {
+    text(t("transactions:timeline.answer.held"))
+        .font(tk.txs(400.))
+        .color(tk.warn.text)
+        .wrap()
+}
+
+fn income(tk: &Tk, body: El, plan: &Plan) -> El {
+    let (Some(book), Some(artifact)) = (&plan.book, &plan.artifact) else {
+        return body;
+    };
+    let cur = book["fiat_currency"].as_str().unwrap_or("EUR");
     let mut lines = col().w_full().gap(tk.r(0.25));
     for y in artifact["delta"]["years"].as_array().into_iter().flatten() {
         let year = y["year"].to_string();
@@ -999,11 +1316,7 @@ fn confirm(tk: &Tk, body: El, scope: &Value, artifact: &Value) -> El {
                     .w_full()
                     .justify_between()
                     .gap(tk.r(0.5))
-                    .child(
-                        text(tr(label, &[("year", &year)]))
-                            .font(tk.tsm(400.))
-                            .color(tk.fg),
-                    )
+                    .child(note(tk, tr(label, &[("year", &year)])))
                     .child(
                         text(crate::format::signed_fiat(value, cur))
                             .font(tk.tsm(600.))
@@ -1013,23 +1326,15 @@ fn confirm(tk: &Tk, body: El, scope: &Value, artifact: &Value) -> El {
         }
     }
     let mut body = body
-        .child(
-            text(t("transactions:timeline.answer.effect"))
-                .font(tk.txs(400.))
-                .color(tk.muted_fg)
-                .wrap(),
-        )
+        .child(note(tk, t("transactions:timeline.answer.effect")))
         .child(lines);
     if artifact["before"]["quarantines"] != artifact["after"]["quarantines"] {
-        body = body.child(
-            text(t("transactions:timeline.answer.held"))
-                .font(tk.txs(400.))
-                .color(tk.warn.text)
-                .wrap(),
-        );
+        body = body.child(held(tk));
     }
     body.child(
-        choices(tk)
+        row()
+            .center_y()
+            .gap(tk.r(0.5))
             .child(
                 button(
                     tk,
@@ -1046,18 +1351,55 @@ fn confirm(tk: &Tk, body: El, scope: &Value, artifact: &Value) -> El {
     )
 }
 
-// SYNTHETIC. The local timeline scene with two unexplained payments, one asked.
+// SYNTHETIC. The local timeline scene with one likely own transfer and one
+// payment without a match, asking about the transfer.
 pub(in crate::transactions) fn scene(a: &mut App) {
     super::scene(a, false);
     let fiat = super::super::fiat_mode(a);
+    let mut sent = None;
     for r in &mut a.txs.rows {
         if ["old-2024-1", "sale"].contains(&r.id.as_str()) {
             r.question = true;
             r.counterparty.clear();
         }
+        if r.id == "sale" {
+            sent = Some(r.clone());
+            r.matched = Some(Match {
+                id: "moved".into(),
+                wallet: "Vault".into(),
+                at: "2025-06-07 17:40".into(),
+                amount_sat: 500_000.,
+                fee_sat: 0.,
+            });
+        }
     }
+    if let Some(mut r) = sent {
+        r.matched = Some(Match {
+            id: r.id,
+            wallet: r.wallet,
+            at: r.timeline_at,
+            amount_sat: 500_000.,
+            fee_sat: 0.,
+        });
+        r.id = "moved".into();
+        r.wallet = "Vault".into();
+        r.amount_sat = 500_000.;
+        r.flow = Flow::Incoming;
+        r.timeline_at = "2025-06-07 17:40:00".into();
+        a.txs.rows.push(r);
+    }
+    a.txs.invalidate_wallet_labels();
     a.txs.refilter(fiat);
-    next(a);
+    walk(a, Goal::Match);
+    // The book behind the scene does not have these payments.
+    if let Some(q) = &mut a.txs.answers.open {
+        q.step = Step::Match(Plan {
+            ticket: None,
+            book: Some(json!({"fiat_currency":"EUR"})),
+            artifact: Some(json!({"delta":{"years":[
+                {"year":2025, "realized_gain_loss":"-410.00", "estimated_tax_eur_cents":-11275}]}})),
+        });
+    }
 }
 
 #[cfg(test)]

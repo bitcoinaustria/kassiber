@@ -360,6 +360,18 @@ pub struct Row {
     pub paired: Option<Paired>,
     /// The core found no explanation for this payment (`questions` on the list).
     pub question: bool,
+    /// The one other unexplained payment it fits as a move between own wallets.
+    pub matched: Option<Match>,
+}
+
+/// The other side of a likely own transfer (`match` on the list).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Match {
+    pub id: String,
+    pub wallet: String,
+    pub at: String,
+    pub amount_sat: f64,
+    pub fee_sat: f64,
 }
 
 /// `pairedTransferRow`: how the table shows a reviewed same-asset move. The daemon collapses
@@ -576,6 +588,15 @@ impl Row {
             chain,
             paired,
             question: v["question"] == true,
+            matched: v.get("match").and_then(|m| {
+                Some(Match {
+                    id: os(m, "id")?,
+                    wallet: s(m, "account"),
+                    at: s(m, "occurredAt"),
+                    amount_sat: n(m, "amountSat").abs(),
+                    fee_sat: n(m, "feeSat").abs(),
+                })
+            }),
         }
     }
 

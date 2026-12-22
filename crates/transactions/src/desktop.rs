@@ -3,6 +3,7 @@
 mod audit;
 mod dashboard;
 mod lineage;
+mod questions;
 mod render;
 mod resolve;
 mod sql;
@@ -273,12 +274,15 @@ fn current(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
 /// Each edit takes one input version and leaves one history event, so any
 /// import, link change or upgrade since the last run breaks the count. An
 /// edit clears the run's own marks on the profile; its entries still date it.
+/// Declining a match works the same way and leaves a dismissal instead.
 /// Times are whole seconds and a reviewed answer writes its edit and its run
 /// in the same one, so events of that second may fall on either side.
 fn only_edited(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
     let result = rows(conn, "WITH run AS (SELECT MAX(created_at) AS at FROM journal_entries WHERE profile_id=?1),
         edits AS (SELECT SUM(e.changed_at>run.at) AS after, COUNT(*) AS since
-            FROM transaction_edit_events e, run WHERE e.profile_id=?1 AND e.changed_at>=run.at)
+            FROM (SELECT profile_id,changed_at FROM transaction_edit_events
+                UNION ALL SELECT profile_id,created_at FROM transaction_pair_dismissals) e, run
+            WHERE e.profile_id=?1 AND e.changed_at>=run.at)
         SELECT p.last_processed_input_version>0
             AND p.journal_input_version-p.last_processed_input_version BETWEEN edits.after AND edits.since
             AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.profile_id=?1 AND t.created_at>run.at)
@@ -800,6 +804,11 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     } else {
         "0"
     };
+    let matches = if question == "0" {
+        vec![]
+    } else {
+        questions::matches(conn, scope)?
+    };
     let direction = normalized(
         args,
         "direction",
@@ -1022,6 +1031,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
                 bind,
                 current,
                 question,
+                matches,
                 limit,
                 cursor: optional(args, "cursor")?,
             },
@@ -1116,6 +1126,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
         }
         output.push(payload);
     }
+    questions::attach(conn, scope, &matches, &mut output)?;
     for (id, pair) in seen {
         if !consumed.contains(text(pair, "out_transaction_id"))
             || !consumed.contains(text(pair, "in_transaction_id"))
