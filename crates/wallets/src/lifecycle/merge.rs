@@ -46,9 +46,16 @@ struct Member {
     scripts: BTreeSet<String>,
 }
 
+/// The wallets that can be one with another. Processing runs this on every
+/// book, so a wallet or row it cannot read stays out instead of failing.
 fn members(conn: &Connection, profile: &str) -> Result<Vec<Member>, AppError> {
     let ids: Vec<String> = conn
-        .prepare("SELECT id FROM wallets WHERE profile_id=? ORDER BY created_at,rowid")
+        .prepare(
+            "SELECT id FROM wallets WHERE profile_id=? AND typeof(label)='text'
+             AND (config_json IS NULL OR CASE WHEN typeof(config_json)='text'
+               AND json_valid(config_json) THEN json_type(config_json)='object' END)
+             ORDER BY created_at,rowid",
+        )
         .map_err(database_error)?
         .query_map([profile], |r| r.get(0))
         .map_err(database_error)?
@@ -61,7 +68,7 @@ fn members(conn: &Connection, profile: &str) -> Result<Vec<Member>, AppError> {
         if keys::TAKES_KEYS.contains(&wallet.kind.as_str())
             && bitcoin
             && config::optional_text(wallet.config.get("sync_source")).is_none()
-            && !config::boolean(wallet.config.get("deprecated"))?
+            && !config::boolean(wallet.config.get("deprecated")).unwrap_or(true)
         {
             let keyed = !keys::stored(&wallet.config).is_empty();
             members.push(Member {
@@ -83,7 +90,9 @@ fn members(conn: &Connection, profile: &str) -> Result<Vec<Member>, AppError> {
                    CASE WHEN direction='outbound'
                      THEN -(amount+CASE WHEN coalesce(amount_includes_fee,0) THEN 0 ELSE coalesce(fee,0) END)
                      ELSE amount END
-                 FROM transactions WHERE wallet_id=? AND length(external_id)=64
+                 FROM transactions WHERE wallet_id=? AND typeof(external_id)='text'
+                   AND typeof(asset)='text' AND typeof(amount)='integer'
+                   AND typeof(coalesce(fee,0))='integer' AND length(external_id)=64
                    AND external_id NOT GLOB '*[^0-9a-fA-F]*' ORDER BY excluded DESC,created_at,id",
             )
             .map_err(database_error)?
@@ -102,10 +111,12 @@ fn members(conn: &Connection, profile: &str) -> Result<Vec<Member>, AppError> {
         member.events.extend(rows);
         let scripts = conn
             .prepare_cached(
-                "SELECT script_pubkey,address FROM wallet_utxos WHERE wallet_id=?1
-                 UNION SELECT owned.value,NULL FROM transactions t
-                   JOIN json_each(t.raw_json,'$.observer_owned_scripts') owned
-                   WHERE t.wallet_id=?1 AND json_valid(t.raw_json)",
+                "SELECT cast(script_pubkey AS text),cast(address AS text)
+                   FROM wallet_utxos WHERE wallet_id=?1
+                 UNION SELECT cast(owned.value AS text),NULL FROM transactions t
+                   JOIN json_each(CASE WHEN typeof(t.raw_json)='text' AND json_valid(t.raw_json)
+                     THEN t.raw_json ELSE '{}' END,'$.observer_owned_scripts') owned
+                   WHERE t.wallet_id=?1",
             )
             .map_err(database_error)?
             .query_map([&member.wallet.id], |r| {
