@@ -2954,5 +2954,14 @@
     },
     "confirmed": "Gemeldetes Guthaben stimmt mit dem Buch überein",
     "menuAdd": "Guthaben erfassen …"
+  },
+  "signers": {
+    "title": "Signer",
+    "nameFor": "Schlüssel {{key}} benennen",
+    "placeholder": "Zum Beispiel Alice oder Tresor",
+    "invalidName": "Gib jedem Signer einen eigenen Namen mit höchstens 40 Zeichen.",
+    "failed": "Die Signer konnten nicht aktualisiert werden. Öffne diese Wallet neu und versuche es noch einmal.",
+    "empty": "Noch keine Zahlung geprüft. Öffne eine ausgehende Zahlung, um ihre Signaturen zu prüfen.",
+    "checked": "Geprüfte Zahlungen"
   }
 }

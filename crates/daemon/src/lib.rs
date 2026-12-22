@@ -172,6 +172,10 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.groups.options",
     "ui.wallets.groups.save",
     "ui.wallets.groups.dissolve",
+    "ui.transactions.signatures",
+    "ui.transactions.signatures.verify",
+    "ui.wallets.signers",
+    "ui.wallets.signers.rename",
     "ui.wallets.checkpoints.list",
     "ui.wallets.addresses",
     freshness::product::CHECKED_SYNC,
@@ -366,6 +370,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(chain_analysis_ops::DATASET_KINDS);
     // Rust only: advertised after every kind Python had.
     kinds.extend(kassiber_wallets::account_groups::KINDS);
+    kinds.extend(kassiber_wallets::signature_checks::KINDS);
     kinds.extend(checkpoints::KINDS);
     kinds.push("ui.wallets.addresses");
     kinds.push(freshness::product::CHECKED_SYNC);
@@ -1037,6 +1042,7 @@ impl Daemon {
                 .and_then(|a| get(a, "require_current_exclusion"))
                 .is_some();
         if (exclusion_undo
+            || kassiber_wallets::signature_checks::KINDS.contains(&kind_text.as_str())
             || matches!(
                 kind_text.as_str(),
                 "ui.wallets.read_public_export"

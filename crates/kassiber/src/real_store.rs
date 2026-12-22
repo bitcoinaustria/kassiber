@@ -1897,6 +1897,14 @@ impl Book for RealBook {
                 &self.backends,
             );
         }
+        if kassiber_wallets::signature_checks::KINDS.contains(&operation) {
+            let invalid = || AppError::new("validation", "Invalid signature request");
+            let raw = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
+            let request = serde_json::from_str(&raw).map_err(|_| invalid())?;
+            let data =
+                kassiber_wallets::signature_checks::execute(self.conn()?, operation, &request)?;
+            return kassiber_pytext::loads(&data.to_string()).map_err(|_| invalid());
+        }
         if connections::COMMANDS.contains(&operation) {
             return self.connection_service(operation, args);
         }

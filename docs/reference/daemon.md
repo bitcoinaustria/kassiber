@@ -2237,6 +2237,43 @@ returning the parser input. Liquid, Silent Payments and spending keys are
 excluded. There is no backend request, file argument, AI tool or MCP tool.
 The desktop excludes this reply from its shared cache.
 
+## Signature checks
+
+Four desktop-only, admin-class kinds report which keys signed a Bitcoin payment
+and hold the user's names for them. All require `expected_scope`, read only the
+active book and contact nothing.
+
+- `ui.transactions.signatures` takes an outgoing Bitcoin `row` and returns its
+  wallet's rule (`required` of `total`, and `policy`, a hash of the network,
+  threshold and keys), the saved `checks` newest first, their `count` and
+  `next` for the following page (`through`). Each check has `source`
+  (`witness`, or `psbt` for one recorded on a proposal by another build),
+  `wtxid`, the time of the first check and the `keys` that signed. `versions`
+  says that the payment was checked with different signer sets; a transaction
+  ID leaves out the signatures, so both can be valid.
+- `ui.transactions.signatures.verify` takes `row` and the `policy` just shown.
+  It needs a current sync (`signature_sync_required`). It takes every previous
+  output and key origin from the wallet, verifies each signature over the
+  whole transaction (`SIGHASH_ALL`, or a Taproot key-path signature with the
+  default hash and no annex) and runs each script on its witness. A foreign
+  input, a missing or invalid signature (`signature_invalid`) or different keys
+  on different inputs (`signature_mixed_keys`) saves nothing. `verified` is the
+  `wtxid` stored in the book. Checking the same version again adds no entry.
+- `ui.wallets.signers` takes a `wallet` and returns its rule, `signers`
+  (master `fingerprint` and `name`), a `revision` and the checked `payments`
+  by latest check.
+- `ui.wallets.signers.rename` takes `wallet`, `policy`, `revision` and all
+  `names` by fingerprint. Names are distinct, at most 40 characters, or empty.
+
+Covered wallets are descriptor wallets with matching receive and change
+branches: native SegWit single-key and sorted multisig, and key-path Taproot.
+Others return `supported: false`. A changed rule or key set starts a new
+history. A saved check keeps the names of its time; a key named only later
+shows its current name with `named_later`. A check proves which keys signed the
+stored transaction, not who held them, when they signed or in what order, and
+anyone who can write to the book can alter it. The kinds change no balance,
+journal, tax or ownership data and have no AI or MCP tool.
+
 ## Reveal kinds (local-auth round-trip)
 
 `wallets.reveal_descriptor` and `backends.reveal_token` return raw secret

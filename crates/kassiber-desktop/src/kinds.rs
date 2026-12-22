@@ -230,6 +230,10 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.groups.options",
     "ui.wallets.groups.save",
     "ui.wallets.groups.dissolve",
+    "ui.transactions.signatures",
+    "ui.transactions.signatures.verify",
+    "ui.wallets.signers",
+    "ui.wallets.signers.rename",
     "ui.wallets.addresses",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.add",
@@ -492,6 +496,8 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.transactions.history"
             | "ui.transactions.resolve"
             | "ui.transactions.dashboard"
+            | "ui.transactions.signatures"
+            | "ui.wallets.signers"
             | "ui.review.badges"
             | "ui.transfers.suggest"
             | "ui.workspace.health"

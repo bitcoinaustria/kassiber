@@ -37,9 +37,16 @@ pub const MERCHANT_EVIDENCE: &str = "merchant_evidence";
 pub const SHARED_ANSWERS: &str = "shared_answers";
 /// Explicit local Bitcoin account groups.
 pub const BITCOIN_ACCOUNTS: &str = "bitcoin_accounts";
-/// Every group and the table whose presence marks it started.
+/// Signer names and saved signature checks.
+pub const BITCOIN_SIGNERS: &str = "bitcoin_signers";
+/// Indexes for the signer table. A book whose table predates them gets them
+/// on its next signer write.
+const BITCOIN_SIGNER_LOOKUP: &str = "bitcoin_signer_lookup";
+/// Every group and the object whose presence marks it started.
 const GROUPS: &[(&str, &str)] = &[
     (BITCOIN_ACCOUNTS, "bitcoin_account_memberships"),
+    (BITCOIN_SIGNERS, "bitcoin_signer_events"),
+    (BITCOIN_SIGNER_LOOKUP, "idx_bitcoin_signer_txid"),
     (BANK_STATEMENTS, "bank_statement_lines"),
     (PROVIDER_TRADE_HOLDS, "provider_trade_holds"),
     (MERCHANT_EVIDENCE, "merchant_evidence_records"),
@@ -57,19 +64,19 @@ pub(crate) fn objects(group: &str) -> &'static [Value] {
     fixture()[group].as_array().expect("optional schema group")
 }
 
-fn presence_table(group: &str) -> &'static str {
+fn presence_object(group: &str) -> &'static str {
     GROUPS
         .iter()
         .find(|(name, _)| *name == group)
-        .map(|(_, table)| *table)
+        .map(|(_, object)| *object)
         .expect("known optional schema group")
 }
 
 /// Whether this book has started using `group`.
 pub fn present(conn: &Connection, group: &str) -> Result<bool> {
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
-        [presence_table(group)],
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?)",
+        [presence_object(group)],
         |r| r.get(0),
     )
     .map_err(map_sqlite_error)
@@ -87,6 +94,9 @@ pub fn ensure(conn: &Connection, group: &str) -> Result<()> {
             };
             conn.execute_batch(&create).map_err(map_sqlite_error)?;
         }
+    }
+    if group == BITCOIN_SIGNERS {
+        ensure(conn, BITCOIN_SIGNER_LOOKUP)?;
     }
     Ok(())
 }
@@ -156,6 +166,37 @@ pub(crate) fn expected_objects(conn: &Connection, manifest: &Value) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signer_checks_are_opt_in_atomic_and_admit_a_table_without_its_indexes() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        assert!(!present(conn, BITCOIN_SIGNERS).unwrap());
+        {
+            let tx = crate::write_transaction(conn).unwrap();
+            ensure(&tx, BITCOIN_SIGNERS).unwrap();
+        }
+        assert!(!present(conn, BITCOIN_SIGNERS).unwrap());
+        let write = || {
+            let tx = crate::write_transaction(conn).unwrap();
+            ensure(&tx, BITCOIN_SIGNERS).unwrap();
+            ensure(&tx, BITCOIN_SIGNERS).unwrap();
+            tx.commit().unwrap();
+            assert!(present(conn, BITCOIN_SIGNER_LOOKUP).unwrap());
+            crate::schema::verify(conn).unwrap();
+        };
+        write();
+        conn.execute_batch("DROP INDEX idx_bitcoin_signer_names")
+            .unwrap();
+        assert!(crate::schema::verify(conn).is_err(), "half an index group");
+        conn.execute_batch("DROP INDEX idx_bitcoin_signer_txid")
+            .unwrap();
+        crate::schema::verify(conn).unwrap();
+        write();
+        conn.execute_batch("DROP INDEX idx_bitcoin_signer_events_wallet")
+            .unwrap();
+        assert!(crate::schema::verify(conn).is_err());
+    }
 
     #[test]
     fn bitcoin_accounts_are_opt_in_atomic_and_checked_on_reopen() {

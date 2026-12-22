@@ -1507,5 +1507,28 @@
     "timezoneOf": "Timezone: {{zone}}",
     "invalidRange": "Enter two dates as YYYY-MM-DD, the first not after the second.",
     "firstRows": "First {{count}} rows"
+  },
+  "signatures": {
+    "title": "Signatures",
+    "single": "Single signature",
+    "rule": "{{k}} of {{n}} signatures",
+    "unnamed": "Unnamed key",
+    "none": "Not checked yet. Kassiber can verify which keys signed this payment, using only the data in this book.",
+    "verify": "Check signatures",
+    "again": "Check again",
+    "all_one": "Show {{count}} check",
+    "all_other": "Show all {{count}} checks",
+    "less": "Show less",
+    "older": "Show older",
+    "checkedAt": "First checked {{time}}",
+    "storedVersion": "The version in this book",
+    "version": "Transaction version (wtxid): {{wtxid}}",
+    "proposal": "Checked on an unsent proposal. The sent transaction can carry other signatures.",
+    "versions": "Checked with different signers",
+    "versionsBody": "This payment was checked in versions signed by different keys. They share a transaction ID, because it leaves out the signatures.",
+    "syncFirst": "Sync this wallet, then check again. Saved checks stay as they are.",
+    "mixedKeys": "Different keys signed different inputs, so no set of keys approved the whole payment.",
+    "notVerified": "The stored transaction doesn't have valid signatures from this wallet's keys on every input.",
+    "failed": "The signatures couldn't be checked. Reload the payment and try again."
   }
 }

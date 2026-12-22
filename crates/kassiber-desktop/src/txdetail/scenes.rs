@@ -255,6 +255,20 @@ pub const SCENES: &[Scene] = &[
         super::open(a, fx("liquid"), "details");
         super::settle(a);
     }),
+    // SYNTHETIC: a 2-of-3 payment checked once, signed in two versions, and not yet checked.
+    ("txd-signatures", |a| {
+        open(a, fx("full"));
+        super::signatures::scene(a, false, false);
+    }),
+    ("txd-signatures-versions-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        open(a, fx("full"));
+        super::signatures::scene(a, true, false);
+    }),
+    ("txd-signatures-none", |a| {
+        open(a, fx("full"));
+        super::signatures::scene(a, false, true);
+    }),
     // Full local graph: lookup not needed, no explorer for regtest.
     ("txd-src-local", |a| open(a, fx("full"))),
     // Partial graph, online: the lookup is offered, with what it adds and whom it asks.

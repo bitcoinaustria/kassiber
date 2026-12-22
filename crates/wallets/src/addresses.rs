@@ -17,7 +17,7 @@ const LIMIT: u32 = 1 << 31;
 fn invalid() -> AppError {
     AppError::new("validation", "Invalid Bitcoin address range")
 }
-fn unavailable() -> AppError {
+pub(crate) fn unavailable() -> AppError {
     AppError::new(
         "addresses_unavailable",
         "A synced Bitcoin descriptor wallet with matching receive and change branches is required",
@@ -70,7 +70,65 @@ fn account(source: &str, branch: u32) -> Result<(&'static str, usize, Vec<Descri
     Ok((kind, threshold, keys))
 }
 
-fn snapshot(conn: &Connection, id: &str, scope: &Value) -> Result<(Wallet, String, i64)> {
+/// A Bitcoin account whose receive and change branches share one policy.
+pub(crate) struct Account {
+    pub receive: String,
+    pub change: String,
+    pub gap_limit: u32,
+    pub kind: &'static str,
+    pub required: usize,
+    /// Account keys in a fixed order, without the final branch steps.
+    pub keys: Vec<DescriptorPublicKey>,
+}
+
+/// The policy in a wallet's stored configuration, checked against the book's
+/// network. Reads no observer state.
+pub(crate) fn policy(
+    conn: &Connection,
+    profile: &str,
+    network: &str,
+    instance: Option<&str>,
+    raw: &str,
+) -> Result<Account> {
+    let config: Value = serde_json::from_str(raw).map_err(|_| unavailable())?;
+    network::guard(conn, profile, &config, None)?;
+    if config::boolean(config.get("deprecated")).map_err(|_| unavailable())?
+        || config.get("samourai").is_some()
+        || config.get("sync_source").is_some_and(descriptors::truthy)
+        || (network == "regtest"
+            && (instance.is_none_or(str::is_empty)
+                || config["chain_instance_id"].as_str() != instance))
+    {
+        return Err(unavailable());
+    }
+    let plan = descriptors::load(&config)
+        .map_err(|_| unavailable())?
+        .ok_or_else(unavailable)?;
+    let [external, internal] = plan.branches.as_slice() else {
+        return Err(unavailable());
+    };
+    let receive = external.selected_descriptor();
+    let change = internal.selected_descriptor();
+    let branch = account(&receive, 0)?;
+    if plan.chain != "bitcoin" || plan.network != network || branch != account(&change, 1)? {
+        return Err(unavailable());
+    }
+    let (kind, required, keys) = branch;
+    Ok(Account {
+        receive,
+        change,
+        gap_limit: plan.gap_limit,
+        kind,
+        required,
+        keys,
+    })
+}
+
+pub(crate) fn snapshot(
+    conn: &Connection,
+    id: &str,
+    scope: &Value,
+) -> Result<(Wallet, String, i64)> {
     let ctx = kassiber_setup::context::snapshot(conn)?;
     let profile = py_str(get(&ctx, "profile_id").ok_or_else(unavailable)?);
     let workspace = py_str(get(&ctx, "workspace_id").ok_or_else(unavailable)?);
@@ -96,31 +154,7 @@ fn snapshot(conn: &Connection, id: &str, scope: &Value) -> Result<(Wallet, Strin
         params![profile, workspace, id, observer, network],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     ).optional().map_err(database_error)?.ok_or_else(unavailable)?;
-    let config: Value = serde_json::from_str(&raw).map_err(|_| unavailable())?;
-    network::guard(conn, &profile, &config, None)?;
-    if config::boolean(config.get("deprecated")).map_err(|_| unavailable())?
-        || config.get("samourai").is_some()
-        || config.get("sync_source").is_some_and(descriptors::truthy)
-        || (network == "regtest"
-            && (instance.as_deref().is_none_or(str::is_empty)
-                || config["chain_instance_id"].as_str() != instance.as_deref()))
-    {
-        return Err(unavailable());
-    }
-    let plan = descriptors::load(&config)
-        .map_err(|_| unavailable())?
-        .ok_or_else(unavailable)?;
-    let [external, internal] = plan.branches.as_slice() else {
-        return Err(unavailable());
-    };
-    let receive = external.selected_descriptor();
-    let change = internal.selected_descriptor();
-    if plan.chain != "bitcoin"
-        || plan.network != network
-        || account(&receive, 0)? != account(&change, 1)?
-    {
-        return Err(unavailable());
-    }
+    let account = policy(conn, &profile, &network, instance.as_deref(), &raw)?;
     let state: Value = serde_json::from_str(&state).map_err(|_| unavailable())?;
     if state["schema_version"] != 1 {
         return Err(unavailable());
@@ -130,10 +164,10 @@ fn snapshot(conn: &Connection, id: &str, scope: &Value) -> Result<(Wallet, Strin
         return Err(unavailable());
     }
     let wallet = Wallet::load()
-        .descriptor(KeychainKind::External, Some(receive))
-        .descriptor(KeychainKind::Internal, Some(change))
+        .descriptor(KeychainKind::External, Some(account.receive))
+        .descriptor(KeychainKind::Internal, Some(account.change))
         .check_network(bdk_state::network(&network)?)
-        .lookahead(plan.gap_limit)
+        .lookahead(account.gap_limit)
         .load_wallet_no_persist(changes)
         .map_err(|_| unavailable())?
         .ok_or_else(unavailable)?;

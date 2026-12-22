@@ -1507,5 +1507,28 @@
     "timezoneOf": "Zeitzone: {{zone}}",
     "invalidRange": "Gib Start- und Enddatum als JJJJ-MM-TT ein; das Startdatum darf nicht nach dem Enddatum liegen.",
     "firstRows": "Die ersten {{count}} Zeilen"
+  },
+  "signatures": {
+    "title": "Signaturen",
+    "single": "Eine Signatur",
+    "rule": "{{k}} von {{n}} Signaturen",
+    "unnamed": "Schlüssel ohne Namen",
+    "none": "Noch nicht geprüft. Kassiber kann feststellen, welche Schlüssel diese Zahlung signiert haben, und braucht dafür nur die Daten in diesem Buch.",
+    "verify": "Signaturen prüfen",
+    "again": "Nochmals prüfen",
+    "all_one": "{{count}} Prüfung anzeigen",
+    "all_other": "Alle {{count}} Prüfungen anzeigen",
+    "less": "Weniger anzeigen",
+    "older": "Ältere anzeigen",
+    "checkedAt": "Erstmals geprüft: {{time}}",
+    "storedVersion": "Version in diesem Buch",
+    "version": "Version der Transaktion (wtxid): {{wtxid}}",
+    "proposal": "An einem nicht gesendeten Entwurf geprüft. Die gesendete Transaktion kann andere Signaturen enthalten.",
+    "versions": "Mit verschiedenen Signern geprüft",
+    "versionsBody": "Von dieser Zahlung wurden Versionen geprüft, die verschiedene Schlüssel signiert haben. Die Transaktions-ID ist gleich, weil sie die Signaturen nicht einschließt.",
+    "syncFirst": "Synchronisiere diese Wallet und prüfe dann nochmals. Gespeicherte Prüfungen bleiben unverändert.",
+    "mixedKeys": "Verschiedene Schlüssel haben verschiedene Inputs signiert. Damit hat keine Gruppe von Schlüsseln die ganze Zahlung freigegeben.",
+    "notVerified": "Die gespeicherte Transaktion trägt nicht auf jedem Input gültige Signaturen der Schlüssel dieser Wallet.",
+    "failed": "Die Signaturen konnten nicht geprüft werden. Lade die Zahlung neu und versuche es noch einmal."
   }
 }

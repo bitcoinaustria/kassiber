@@ -2954,5 +2954,14 @@
     },
     "confirmed": "Reported balance matches the book",
     "menuAdd": "Add balance…"
+  },
+  "signers": {
+    "title": "Signers",
+    "nameFor": "Name key {{key}}",
+    "placeholder": "For example Alice or Safe",
+    "invalidName": "Give each signer a different name of up to 40 characters.",
+    "failed": "The signers couldn't be updated. Reopen this wallet and try again.",
+    "empty": "No payment checked yet. Open an outgoing payment to check its signatures.",
+    "checked": "Checked payments"
   }
 }

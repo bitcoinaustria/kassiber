@@ -469,16 +469,19 @@ fn profile_reset_clears_import_run_ranges() {
 }
 
 #[test]
-fn account_group_membership_survives_reset_but_is_removed_by_wipe() {
+fn account_groups_and_signer_checks_survive_reset_but_are_removed_by_wipe() {
     let f = Fixture::seed();
     let conn = f.book.connection();
     let tx = kassiber_store::write_transaction(conn).unwrap();
     kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_ACCOUNTS).unwrap();
+    kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_SIGNERS).unwrap();
     tx.execute_batch(
         "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
         SELECT 'vault',workspace_id,id,'Vault','descriptor','{}','2026' FROM profiles LIMIT 1;
         INSERT INTO bitcoin_account_memberships(wallet_id,profile_id,group_id,label,binding,revision)
-        SELECT id,profile_id,'g','Test','binding','v' FROM wallets WHERE id='vault';",
+        SELECT id,profile_id,'g','Test','binding','v' FROM wallets WHERE id='vault';
+        INSERT INTO bitcoin_signer_events(profile_id,wallet_id,policy,kind,names_json,recorded_at)
+        SELECT profile_id,id,'policy','names','{}','2026' FROM wallets WHERE id='vault';",
     )
     .unwrap();
     tx.commit().unwrap();
@@ -490,14 +493,10 @@ fn account_group_membership_survives_reset_but_is_removed_by_wipe() {
             &f.sources,
         )
         .unwrap();
-        assert_eq!(
-            conn.query_row(
-                "SELECT COUNT(*) FROM bitcoin_account_memberships",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-            i64::from(!wipe)
-        );
+        for table in ["bitcoin_account_memberships", "bitcoin_signer_events"] {
+            let sql = format!("SELECT COUNT(*) FROM {table}");
+            let rows: i64 = conn.query_row(&sql, [], |r| r.get(0)).unwrap();
+            assert_eq!(rows, i64::from(!wipe), "{table}");
+        }
     }
 }
