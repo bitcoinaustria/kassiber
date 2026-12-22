@@ -213,7 +213,7 @@ fn stored(raw: &Value, txid: Txid) -> Result<Option<Transaction>> {
 
 /// The bytes identify a past transaction, so a paused or stale wallet can
 /// still show it. This never supplies a wallet or a spendable output.
-fn historical(
+pub(crate) fn historical(
     conn: &Connection,
     [workspace, profile, wallet, network]: [&String; 4],
     txid: Txid,

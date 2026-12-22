@@ -341,7 +341,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
         }
         let stored = s.data["versions"] == true
             && item["wtxid"].is_string()
-            && item["wtxid"] == s.data["verified"];
+            && item["wtxid"] == s.data["stored"];
         body = body.child(check(tk, item, stored).key(format!("txd-signature-{i}")));
     }
     if s.data["first_save"] == true {
@@ -361,30 +361,30 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
             !s.busy(),
         )
     };
-    let mut actions = row()
-        .w_full()
-        .center_y()
-        .gap(tk.r(0.375))
-        .flex_wrap()
-        .child(
-            action(
-                "txd-signatures-verify",
-                Variant::Outline,
-                t(if done {
-                    "transactions:signatures.again"
-                } else {
-                    "transactions:signatures.verify"
-                }),
-            )
-            .press_if(!s.busy(), verify),
+    // Once verified, a signature stays valid. Offer a check only for a
+    // version of the payment that has none.
+    let unchecked = s.data["unchecked"] == true;
+    if unchecked && done {
+        body = body.child(small(tk, t("transactions:signatures.newVersion")));
+    }
+    let mut actions = Vec::new();
+    if unchecked {
+        let label = t(if done {
+            "transactions:signatures.checkVersion"
+        } else {
+            "transactions:signatures.verify"
+        });
+        actions.push(
+            action("txd-signatures-verify", Variant::Outline, label).press_if(!s.busy(), verify),
         );
+    }
     if count > 1 {
         let label = if s.expanded {
             t("transactions:signatures.less")
         } else {
             tc("transactions:signatures.all", count, &[])
         };
-        actions = actions.child(
+        actions.push(
             action("txd-signatures-all", Variant::Ghost, label).on_press(|a: &mut App| {
                 if let Some(o) = a.detail.open.as_mut() {
                     o.signatures.expanded ^= true;
@@ -393,7 +393,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
         );
     }
     if s.expanded && !s.data["next"].is_null() {
-        actions = actions.child(
+        actions.push(
             action(
                 "txd-signatures-older",
                 Variant::Ghost,
@@ -403,9 +403,19 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
         );
     }
     if s.busy() {
-        actions = actions.child(ui::loading(tk.r(1.), tk.muted_fg));
+        actions.push(ui::loading(tk.r(1.), tk.muted_fg));
     }
-    Some(body.child(actions))
+    if !actions.is_empty() {
+        body = body.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.375))
+                .flex_wrap()
+                .children(actions),
+        );
+    }
+    Some(body)
 }
 
 /// SYNTHETIC: `checks` as the daemon returns them for a 2-of-3 wallet.
@@ -441,7 +451,8 @@ pub(super) fn scene(app: &mut App, versions: bool, empty: bool) {
         expanded: versions,
         data: json!({"supported": true, "row": o.id(), "wallet": "scene", "policy": "scene",
             "required": 2, "total": 3, "count": checks.len(), "versions": versions, "next": null,
-            "verified": "e0785c649a7fc83d".repeat(4), "checks": checks, "first_save": empty}),
+            "stored": "e0785c649a7fc83d".repeat(4), "checks": checks, "first_save": empty,
+            "unchecked": empty}),
         ..State::default()
     };
 }

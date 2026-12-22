@@ -40,7 +40,8 @@ fn check(id: u8, key: &str) -> Value {
 
 fn data(checks: Vec<Value>, count: u64, next: Value) -> Value {
     json!({"supported": true, "row": "row", "wallet": "w", "policy": "rule", "required": 1, "total": 1,
-        "count": count, "versions": false, "checks": checks, "next": next})
+        "count": count, "versions": false, "checks": checks, "next": next,
+        "unchecked": count == 0, "stored": null})
 }
 
 fn respond(a: &mut App, kind: &str, data: Value) {
@@ -111,7 +112,7 @@ fn opening_reads_saved_checks_and_only_the_button_verifies() {
     assert_eq!(rt.state.sent[1].1["policy"], "rule");
     rt.update(|a, _| {
         let mut reply = data(vec![check(1, "Alice")], 1, Value::Null);
-        reply["verified"] = json!("01".repeat(32));
+        reply["stored"] = json!("01".repeat(32));
         respond(a, VERIFY, reply);
     });
     for _ in 0..3 {
@@ -119,6 +120,19 @@ fn opening_reads_saved_checks_and_only_the_button_verifies() {
     }
     assert!(rt.find("txd-signature-0").is_some());
     assert!(!state(&rt.state).busy());
+    let button = "txd-signatures-verify";
+    assert!(
+        rt.find(button).is_none(),
+        "a verified payment needs no recheck"
+    );
+    // A sync brought another version of the same payment.
+    rt.update(|a, _| {
+        let signatures = &mut a.detail.open.as_mut().unwrap().signatures;
+        signatures.data["unchecked"] = json!(true);
+    });
+    rt.frame(1. / 60.);
+    rt.frame(1. / 60.);
+    assert!(rt.find(button).is_some());
 }
 
 #[test]

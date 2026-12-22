@@ -2275,15 +2275,18 @@ active book and contact nothing.
   (`witness`, or `psbt` for one recorded on a proposal by another build),
   `wtxid`, the time of the first check and the `keys` that signed. `versions`
   says that the payment was checked with different signer sets; a transaction
-  ID leaves out the signatures, so both can be valid.
+  ID leaves out the signatures, so both can be valid. Once there is a check,
+  `stored` is the `wtxid` of the version in the book. `unchecked` is true until
+  that version has a check: a verified signature stays valid, so the desktop
+  offers no second one.
 - `ui.transactions.signatures.verify` takes `row` and the `policy` just shown.
   It needs a current sync (`signature_sync_required`). It takes every previous
   output and key origin from the wallet, verifies each signature over the
   whole transaction (`SIGHASH_ALL`, or a Taproot key-path signature with the
   default hash and no annex) and runs each script on its witness. A foreign
   input, a missing or invalid signature (`signature_invalid`) or different keys
-  on different inputs (`signature_mixed_keys`) saves nothing. `verified` is the
-  `wtxid` stored in the book. Checking the same version again adds no entry.
+  on different inputs (`signature_mixed_keys`) saves nothing.
+  Checking the same version again adds no entry.
 - `ui.wallets.signers` takes a `wallet` and returns its rule, `signers`
   (master `fingerprint` and `name`), a `revision` and the checked `payments`
   by latest check.

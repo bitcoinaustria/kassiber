@@ -114,6 +114,7 @@ struct Roster {
     wallet: String,
     profile: String,
     workspace: String,
+    network: String,
     policy: String,
     required: usize,
     names: Names,
@@ -186,6 +187,7 @@ impl Roster {
             wallet: wallet.to_owned(),
             profile,
             workspace,
+            network,
             policy,
             required: account.required,
             names,
@@ -323,6 +325,8 @@ fn checks(
     out["count"] = json!(0);
     out["next"] = Value::Null;
     out["versions"] = json!(false);
+    out["stored"] = Value::Null;
+    out["unchecked"] = json!(true);
     if !present(conn)? {
         return Ok(out);
     }
@@ -352,17 +356,42 @@ fn checks(
     out["checks"] = json!(page);
     // The transaction ID leaves out signatures, so one payment can have been
     // checked with different signer sets. Count them over all pages.
-    let (count, sets): (i64, i64) = sql(conn.query_row(
+    let (count, sets, witnesses): (i64, i64, i64) = sql(conn.query_row(
         "SELECT COUNT(*), COUNT(DISTINCT CASE WHEN kind='witness' THEN
-             (SELECT group_concat(key) FROM (SELECT key FROM json_each(names_json) ORDER BY key)) END)
+             (SELECT group_concat(key) FROM (SELECT key FROM json_each(names_json) ORDER BY key)) END),
+             COUNT(CASE WHEN kind='witness' THEN 1 END)
          FROM bitcoin_signer_events
          WHERE profile_id=?1 AND wallet_id=?2 AND policy=?3 AND txid=?4
            AND kind IN ('witness','psbt')",
         params![roster.profile, roster.wallet, roster.policy, id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ))?;
     out["count"] = json!(count);
     out["versions"] = json!(sets > 1);
+    if witnesses == 0 {
+        return Ok(out);
+    }
+    // A verified signature stays valid, so a checked version needs no second
+    // check. Only another version stored since then does.
+    let scope = [
+        &roster.workspace,
+        &roster.profile,
+        &roster.wallet,
+        &roster.network,
+    ];
+    let stored = crate::transaction_bytes::historical(conn, scope, txid)
+        .ok()
+        .flatten()
+        .map(|tx| tx.compute_wtxid().to_string());
+    let checked: bool = sql(conn.query_row(
+        "SELECT ?5 IS NULL OR EXISTS(SELECT 1 FROM bitcoin_signer_events
+           WHERE profile_id=?1 AND wallet_id=?2 AND policy=?3 AND txid=?4
+             AND kind='witness' AND json_extract(evidence,'$[1]')=?5)",
+        params![roster.profile, roster.wallet, roster.policy, id, stored],
+        |r| r.get(0),
+    ))?;
+    out["unchecked"] = json!(!checked);
+    out["stored"] = json!(stored);
     Ok(out)
 }
 
@@ -398,10 +427,7 @@ fn verify(conn: &Connection, args: &Value) -> Result<Value> {
     let wtxid = wtxid.to_string();
     let evidence = json!([id, wtxid, signed]).to_string();
     roster.append(conn, "witness", Some((&id, &evidence)), &names)?;
-    let mut out = checks(conn, &roster, row, txid, i64::MAX)?;
-    // Checking a known version again adds nothing. Say which one is stored.
-    out["verified"] = json!(wtxid);
-    Ok(out)
+    checks(conn, &roster, row, txid, i64::MAX)
 }
 
 /// The keys that signed the stored transaction. Every previous output and

@@ -296,6 +296,7 @@ fn single_multisig_and_taproot_payments_name_exactly_the_keys_that_signed() {
         assert_eq!(b.conn.total_changes(), before, "reading creates nothing");
         assert!(!present(&b.conn).unwrap());
         assert_eq!(empty["first_save"], true);
+        assert_eq!(empty["unchecked"], true);
         // Not observed yet: nothing to check, and no history is started.
         assert_eq!(b.verify().unwrap_err().code, "signature_invalid");
         assert!(!present(&b.conn).unwrap());
@@ -305,10 +306,11 @@ fn single_multisig_and_taproot_payments_name_exactly_the_keys_that_signed() {
         let checked = b.verify().unwrap();
         assert_eq!(checked["count"], 1);
         assert_eq!(checked["first_save"], false);
-        assert_eq!(checked["verified"], tx.compute_wtxid().to_string());
+        assert_eq!(checked["unchecked"], false, "a valid signature stays valid");
+        assert_eq!(checked["stored"], tx.compute_wtxid().to_string());
         let check = &checked["checks"][0];
         assert_eq!(check["source"], "witness");
-        assert_eq!(check["wtxid"], checked["verified"]);
+        assert_eq!(check["wtxid"], checked["stored"]);
         assert_eq!(fingerprints(check), devices(&b, signers));
         assert_eq!(b.payment()["checks"], checked["checks"]);
         assert_eq!(
@@ -423,20 +425,24 @@ fn one_payment_can_have_been_signed_by_different_keys_and_keeps_both_checks() {
     assert!(!stored.contains("Finance"));
 
     b.sync(&second);
+    let replaced = b.payment();
+    assert_eq!(replaced["stored"], second.compute_wtxid().to_string());
+    assert_eq!(replaced["unchecked"], true, "another version arrived");
     let both = b.verify().unwrap();
     assert_eq!(
         (&both["count"], &both["versions"]),
         (&json!(2), &json!(true))
     );
-    assert_eq!(both["verified"], second.compute_wtxid().to_string());
+    assert_eq!(both["stored"], second.compute_wtxid().to_string());
     assert_eq!(fingerprints(&both["checks"][0]), devices(&b, &[0, 2]));
     assert!(named(&both["checks"][0]).get("named_later").is_none());
     assert_eq!(both["checks"][1]["wtxid"], one["checks"][0]["wtxid"]);
     // The older version again: no new entry, and it is named as the stored one.
     b.sync(&first);
+    assert_eq!(b.payment()["unchecked"], false);
     let again = b.verify().unwrap();
     assert_eq!(again["checks"], both["checks"]);
-    assert_eq!(again["verified"], first.compute_wtxid().to_string());
+    assert_eq!(again["stored"], first.compute_wtxid().to_string());
 
     // Stale edits, duplicates, control characters and long names are refused.
     assert_eq!(
