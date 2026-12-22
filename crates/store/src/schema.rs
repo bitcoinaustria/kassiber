@@ -89,6 +89,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "exchange-recorded-counterpart-v1",
                     "fee-inclusive-sends-v1",
                     crate::semantics::LEDGER_ACCOUNT_LEGS,
+                    crate::semantics::UNCLASSIFIED_MOVEMENTS,
                     "coinbase-network-scope-v1",
                     "exchange-lightning-hash-v1",
                     "btcpay-chain-links-v1",

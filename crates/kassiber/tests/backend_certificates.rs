@@ -40,6 +40,46 @@ fn desk(server: &FakeTls) -> Desk {
     desk
 }
 
+/// Market prices from the user's own mempool follow the trust its wallet sync
+/// has: the confirmed pin, and nothing else once the server changes.
+#[test]
+fn mempool_prices_use_the_backends_confirmed_certificate() {
+    let body = r#"{"time":1714521600,"EUR":60000}"#;
+    let server = FakeTls::start(fixtures::SELF_SIGNED, move |_| {
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}", body.len());
+        format!("{head}\r\nConnection: close\r\n\r\n{body}").into_bytes()
+    })
+    .unwrap();
+    let mut desk = Desk::new("mempool_price_certificate");
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    let url = format!("https://localhost:{}/api", server.port());
+    let create = ["backends", "create", "home", "--kind", "mempool", "--url"];
+    let scope = ["--chain", "bitcoin", "--network", "main"];
+    desk.setup_cli(&[&create[..], &[&url], &scope].concat());
+    desk.setup_cli(&["backends", "set-default", "home"]);
+    desk.change(
+        "INSERT OR REPLACE INTO settings(key,value) VALUES('freshness.policy.profile.p','{\"source_classes\":{\"market_rates\":true}}')",
+    );
+    let args = r#"{"pair": "BTC-EUR", "source": "mempool"}"#;
+    let price = || desk.ask("ui.rates.latest", args);
+    let refused = price();
+    assert_eq!(code(&refused), "tls_certificate_untrusted", "{refused:?}");
+    assert!(server.requests().is_empty());
+
+    let trust = ["backends", "trust-certificate", "home", "--fingerprint"];
+    let (exit, envelope) = cli(&desk, &[&trust[..], &[FINGERPRINT]].concat());
+    assert_eq!(exit, 0, "{envelope:?}");
+    let latest = price();
+    assert_eq!(code(&latest), "", "{latest:?}");
+    let asked = String::from_utf8_lossy(&server.requests()[0]).into_owned();
+    assert!(asked.contains("/api/v1/prices"), "{asked}");
+
+    server.set_identity(fixtures::LEAF_OF_SELF_SIGNED);
+    let changed = price();
+    assert_eq!(code(&changed), "tls_certificate_changed", "{changed:?}");
+    assert_eq!(server.requests().len(), 1);
+}
+
 /// Exit code and the parsed envelope of one CLI run.
 fn cli(desk: &Desk, args: &[&str]) -> (i32, Value) {
     let output = desk.run(args, b"");

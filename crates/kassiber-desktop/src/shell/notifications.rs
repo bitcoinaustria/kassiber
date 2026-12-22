@@ -640,7 +640,8 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if !conds.is_empty() {
         b = b.child(
             row()
-                .absolute(tk.r(1.5), -tk.r(0.25))
+                // Over the bell only: the next button starts right beside it.
+                .absolute(tk.r(1.05), 0.)
                 .size(tk.r(1.0), tk.r(1.0))
                 .center()
                 .radius(tk.r(0.5))

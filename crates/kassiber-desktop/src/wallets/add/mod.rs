@@ -28,6 +28,7 @@ pub mod scanner;
 mod setup;
 mod submit;
 mod usb;
+mod wasabi_connect;
 
 use crate::gpu::Frost;
 use std::collections::HashMap;
@@ -97,8 +98,10 @@ pub struct Form {
     pub amount_includes_fee: Option<bool>,
     /// Deposit, Badbank, Premix, Postmix.
     pub samourai: [TextEdit; 4],
-    /// "rpc" | "bundle-file".
+    /// "connect" (read from Wasabi on this computer) | "rpc" (pasted) | "bundle-file".
     pub wasabi_mode: &'static str,
+    /// What Wasabi answered for the picked wallet (`ui.backends.wasabi.history`).
+    pub wasabi_read: Option<Value>,
     /// History, Coins, Wallet info, Additional.
     pub wasabi: [TextEdit; 4],
     /// "csv" | "json" (the generic CSV source's format select).
@@ -210,10 +213,11 @@ impl Form {
             amount_includes_fee: None,
             samourai: [te(""), te(""), te(""), te("")],
             wasabi_mode: if m.source_format == Some("wasabi_bundle") {
-                "rpc"
+                "connect"
             } else {
                 "bundle-file"
             },
+            wasabi_read: None,
             wasabi: [te(""), te(""), te(""), te("")],
             source_format: "csv",
             bull_import_mode: "relevant",
@@ -324,6 +328,7 @@ pub struct State {
     pub preview_req: Option<(u64, Option<submit::Sent>)>,
     /// Key material removed from the address list: (private, public).
     pub purged: Option<(usize, usize)>,
+    pub wasabi_connect: wasabi_connect::State,
     pub core_detection: Option<Vec<Value>>,
     pub core_detect_pending: bool,
     pub core_detect_req: Option<(u64, Option<submit::Sent>)>,
@@ -654,6 +659,7 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
     s.preview_pending = false;
     s.preview_gen += 1;
     s.preview_req = None;
+    s.wasabi_connect = Default::default();
     s.core_detection = None;
     s.core_detect_pending = false;
     s.core_detect_req = None;
@@ -1040,6 +1046,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             && m.kind() != SetupKind::Planned
             && (!btcpay_setup || btcpay::can_submit(app))
             && !submit::missing_backend(app)
+            && !wasabi_connect::waiting(app)
             && !(m.source_format == Some("generic_ledger") && ledger_preview::blocks_submit(app))
             && !(m.source_format == Some("generic_ledger")
                 && ledger_preview::needs_fee_answer(app));
@@ -1581,6 +1588,35 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-add-samourai", |a| scene_continue(a, "samourai")),
     ("wallets-add-wasabi", |a| scene_continue(a, "wasabi")),
+    // SYNTHETIC: Wasabi's answers, injected; no scene contacts one.
+    ("wallets-add-wasabi-off", |a| {
+        scene_continue(a, "wasabi");
+        wasabi_connect::scene(
+            a,
+            &[(
+                wasabi_connect::FIND,
+                serde_json::json!({"state": "rpc_off"}),
+            )],
+        );
+    }),
+    ("wallets-add-wasabi-read", |a| {
+        scene_continue(a, "wasabi");
+        wasabi_connect::scene(a, &wasabi_connect::sample(serde_json::Value::Null));
+    }),
+    ("wallets-add-wasabi-update", |a| {
+        scene_continue(a, "wasabi");
+        let known = serde_json::json!({"wallet_id": "w", "wallet": "Wasabi Alltag", "known": 140, "update": true});
+        wasabi_connect::scene(a, &wasabi_connect::sample(known));
+    }),
+    ("wallets-add-wasabi-covered", |a| {
+        scene_continue(a, "wasabi");
+        let known = serde_json::json!({"wallet_id": "w", "wallet": "Hardware-Wallet", "known": 141, "update": false});
+        wasabi_connect::scene(a, &wasabi_connect::sample(known));
+    }),
+    ("wallets-add-wasabi-manual", |a| {
+        scene_continue(a, "wasabi");
+        stm(a).form.wasabi_mode = "rpc";
+    }),
     ("wallets-add-bitcoin-core", |a| {
         scene_continue(a, "bitcoin-core")
     }),

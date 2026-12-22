@@ -976,13 +976,16 @@ pub(super) fn apply(
             |r| r.get(0),
         )
         .map_err(database_error)?;
-    let original: String = conn
+    let (original, kind): (String, String) = conn
         .query_row(
-            "SELECT config_json FROM wallets WHERE id=?",
+            "SELECT config_json,kind FROM wallets WHERE id=?",
             [&wallet.id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(database_error)?;
+    // Its own backend keeps this wallet's coins: Wasabi's list and source
+    // format would take their place in the inventory and the balance.
+    let synced = OWN_SOURCE.contains(&kind.as_str());
     let mut tags = vec![];
     let mut created = 0;
     for (code, label) in [
@@ -1087,7 +1090,7 @@ pub(super) fn apply(
         ("network", "mainnet"),
         ("source_format", "wasabi_bundle"),
     ] {
-        if get(&config, key).is_none() {
+        if get(&config, key).is_none() && !(synced && key == "source_format") {
             set(&mut config, key, s(value));
         }
     }
@@ -1113,7 +1116,7 @@ pub(super) fn apply(
     ] {
         set(&mut result, key, Py::from(n));
     }
-    if bundle.coin_sections {
+    if bundle.coin_sections && !synced {
         let original = kassiber_pytext::loads(&original)
             .map_err(|e| AppError::new("internal_error", e.to_string()))?;
         let chain = first(&original, &["chain"]);
@@ -1180,9 +1183,95 @@ pub(super) fn apply(
     Ok(result)
 }
 
-/// `import_batches.record_batch` for a bundle file (06ddfc545): the rows this
-/// run created, linked before commit so the run can be rolled back. An inline
-/// bundle records none.
+/// The request file of inline responses whose run is recorded, so it can be
+/// undone (`record_run` of `ui.wallets.import_file`).
+pub const RECORDED: &str = "inline:wasabi";
+
+/// Wallet kinds whose transactions and coins come from their own backend.
+const OWN_SOURCE: [&str; 5] = [
+    "descriptor",
+    "xpub",
+    "address",
+    "samourai",
+    "silent-payment",
+];
+
+/// The wallet of `profile` whose history this is, or null. Transactions are
+/// stored per wallet, so a second wallet with the same history would count its
+/// coins twice. One counts only with the same direction and amount: the other
+/// side of a payment between two own wallets shares its id, and is another
+/// wallet. A coin both list proves it. So do two such transactions, one of them
+/// a spend, in half of the shorter history, so a wallet last imported long ago
+/// is still found. Receipts alone prove nothing: one payout can pay two wallets
+/// the same. `update` says whether the history belongs there;
+/// a wallet with its own source fetches it itself, and is named first.
+pub fn same_wallet(conn: &Connection, profile: &str, bundle: &Json) -> Result<Json, AppError> {
+    let rows: Vec<Json> = bundle["gethistory"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let msat = row["amount"].as_i64()?.checked_mul(1000)?;
+            // As `history` stores it: a CoinJoin that changed nothing is outbound.
+            let joined = msat == 0 && row["islikelycoinjoin"] == true;
+            let direction = if msat < 0 || joined {
+                "outbound"
+            } else {
+                "inbound"
+            };
+            let id = row["tx"].as_str()?.to_ascii_lowercase();
+            Some(json!([id, direction, msat.checked_abs()?]))
+        })
+        .collect();
+    let coins: Vec<String> = bundle["listcoins"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|coin| {
+            let id = coin["txid"].as_str()?.to_ascii_lowercase();
+            Some(format!("{id}:{}", coin["index"].as_u64()?))
+        })
+        .collect();
+    let found = conn
+        .query_row(
+            // Wasabi's amount includes the fee; a synced wallet stores it apart.
+            "WITH history(id,direction,msat) AS MATERIALIZED (
+               SELECT value->>0,value->>1,value->>2 FROM json_each(?2)),
+             known AS (
+               SELECT t.wallet_id,count(DISTINCT h.id) AS known,
+                 max(h.direction='outbound' AND h.msat>0) AS spends FROM transactions t
+               JOIN history h ON h.id=lower(t.external_id) AND h.direction=t.direction
+                 AND h.msat IN (t.amount,t.amount+t.fee)
+               WHERE t.profile_id=?1 AND t.asset='BTC' GROUP BY t.wallet_id),
+             listed AS (
+               SELECT DISTINCT wallet_id FROM wallet_utxos WHERE profile_id=?1
+                 AND lower(txid)||':'||vout IN (SELECT value FROM json_each(?3)))
+             SELECT w.id,w.label,coalesce(k.known,0),w.kind IN ('wasabi','custom','ledgerlive') AS updatable
+             FROM wallets w LEFT JOIN known k ON w.id=k.wallet_id
+             WHERE w.profile_id=?1 AND w.kind IN
+               ('wasabi','custom','ledgerlive','descriptor','xpub','address','samourai','silent-payment')
+             AND (w.id IN (SELECT wallet_id FROM listed)
+               OR k.known>1 AND k.spends AND k.known*2>=min((SELECT count(*) FROM history),
+                 (SELECT count(*) FROM transactions t WHERE t.wallet_id=w.id AND t.asset='BTC')))
+             ORDER BY updatable,k.known DESC,w.label,w.id LIMIT 1",
+            params![profile, json!(rows).to_string(), json!(coins).to_string()],
+            |r| {
+                Ok(json!({
+                    "wallet_id": r.get::<_, String>(0)?,
+                    "wallet": r.get::<_, String>(1)?,
+                    "known": r.get::<_, i64>(2)?,
+                    "update": r.get::<_, bool>(3)?,
+                }))
+            },
+        )
+        .optional()
+        .map_err(database_error)?;
+    Ok(found.unwrap_or(Json::Null))
+}
+
+/// `import_batches.record_batch` for a bundle file (06ddfc545) and for
+/// [`RECORDED`] responses: the rows this run created, linked before commit so
+/// the run can be rolled back. Any other inline bundle records none.
 pub(super) fn record_batch(
     conn: &Connection,
     request: &Request,
@@ -1215,7 +1304,11 @@ pub(super) fn record_batch(
             |r| r.get(0),
         )
         .map_err(database_error)?;
-    let filename = std::path::Path::new(&request.file)
+    let source = match request.file.as_str() {
+        RECORDED => "Wasabi Wallet",
+        file => file,
+    };
+    let filename = std::path::Path::new(source)
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()

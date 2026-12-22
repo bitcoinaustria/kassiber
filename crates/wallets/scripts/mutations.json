@@ -7439,7 +7439,7 @@
   {
     "id": "W-wasabi-coin-presence",
     "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "if bundle.coin_sections {",
+    "find": "if bundle.coin_sections && !synced {",
     "replace": "if false {",
     "expect_failing": [
       "wasabi_coordinator_preserves_review_notes_inventory_and_identities"
