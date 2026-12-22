@@ -285,7 +285,7 @@ fn income_shows_its_effect_unless_there_is_none() {
             json!({"workspace_id":"w","profile_id":"p"})
         );
         // The undo needs the edit the plan made.
-        let edits = json!({"events":[{"id":"e9"}]});
+        let edits = json!({"events":[{"id":"e9","reason":"Answered on the timeline"}]});
         let args = respond(&mut rt, "ui.transactions.history", Ok(edits));
         assert_eq!(args["field"], "kind");
         assert_eq!(current(&rt), "out");

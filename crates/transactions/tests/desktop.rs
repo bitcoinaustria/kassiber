@@ -927,16 +927,55 @@ fn a_match_needs_one_plausible_counterpart_on_both_sides() {
 }
 
 #[test]
+fn a_linked_payment_is_neither_a_match_nor_a_counterpart() {
+    use kassiber_envelope::{dict, set};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    reviewed_move(conn);
+    // `near` is linked and would fit by itself. `far` is linked although its
+    // arrival took two days, and `stray` would fit only that arrival.
+    conn.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,kind) VALUES
+        ('near','w','p','cold','l1','BTC','outbound',300000000,1000,'2026-01-10T10:00:00Z','2026','withdrawal'),
+        ('near-in','w','p','ln','l2','BTC','inbound',300000000,0,'2026-01-10T10:00:00Z','2026','deposit'),
+        ('far','w','p','cold','l3','BTC','outbound',800000000,1000,'2026-02-01T10:00:00Z','2026','withdrawal'),
+        ('far-in','w','p','ln','l4','BTC','inbound',800000000,0,'2026-02-03T10:00:00Z','2026','deposit'),
+        ('stray','w','p','cold','l5','BTC','outbound',800000000,0,'2026-02-03T09:00:00Z','2026','withdrawal');
+      UPDATE profiles SET last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id='p' AND excluded=0) WHERE id='p';").unwrap();
+    for (id, out, input) in [("c", "near", "near-in"), ("d", "far", "far-in")] {
+        conn.execute("INSERT INTO journal_custody_decisions(decision_id,workspace_id,profile_id,source_transaction_id,target_transaction_id,source_observation_hash,source_start_msat,source_end_msat,target_observation_hash,target_start_msat,target_end_msat,source_network,target_network,source_rail,target_rail,source_asset,target_asset,state,basis_state,reason,occurred_at,created_at)
+            SELECT ?1,workspace_id,profile_id,?2,?3,source_observation_hash,source_start_msat,source_end_msat,target_observation_hash,target_start_msat,target_end_msat,source_network,target_network,source_rail,target_rail,source_asset,target_asset,state,basis_state,reason,occurred_at,created_at FROM journal_custody_decisions WHERE source_transaction_id='g'",
+            [&id.repeat(64), out, input]).unwrap();
+    }
+    let mut args = dict([("questions", Value::Bool(true)), ("wallet", s("Cold"))]);
+    let list = timeline_read(conn, &args).unwrap();
+    assert!(records(&list, "txs")
+        .iter()
+        .all(|row| get(row, "match").is_none()));
+    set(&mut args, "timeline", dict([("scale", s("year"))]));
+    let summary = timeline_read(conn, &args).unwrap();
+    let year = records(&summary, "buckets").last().unwrap();
+    for (key, n) in [("matches", 0), ("questions", 1)] {
+        assert_eq!(get(year, key), Some(&Value::Int(n.into())), "{key}");
+    }
+}
+
+#[test]
 fn matching_a_large_book_stays_quick() {
     use kassiber_envelope::dict;
     let tmp = tempfile::tempdir().unwrap();
     let book = Book::create(tmp.path(), None).unwrap();
     let conn = book.connection();
     reviewed_move(conn);
-    conn.execute_batch("WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<40000)
+    // Half of them have a commercial link, as in a shop's book.
+    conn.execute_batch("PRAGMA foreign_keys=OFF;
+      WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<40000)
         INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,kind)
         SELECT 'n'||i,'w','p',CASE i%2 WHEN 0 THEN 'ln' ELSE 'cold' END,'n'||i,'BTC',CASE i%2 WHEN 0 THEN 'inbound' ELSE 'outbound' END,
           (((i+1)/2)%30+1)*100000000,0,strftime('%Y-%m-%dT%H:%M:%SZ',1600000000+i*3000,'unixepoch'),'2026',CASE i%2 WHEN 0 THEN 'deposit' ELSE 'withdrawal' END FROM seq;
+      WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<20000)
+        INSERT INTO commercial_links(id,workspace_id,profile_id,document_id,transaction_id,link_type,state,created_at,updated_at)
+        SELECT 'c'||i,'w','p','doc','n'||i,'payment','reviewed','2026','2026' FROM seq;
       UPDATE profiles SET last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id='p' AND excluded=0) WHERE id='p';").unwrap();
     let started = std::time::Instant::now();
     let summary = timeline_read(
@@ -956,7 +995,7 @@ fn matching_a_large_book_stays_quick() {
                 .unwrap()
         })
         .sum();
-    assert!(total > 19_000, "{total}");
+    assert!((9_000..=10_000).contains(&total), "{total}");
     println!("matched {total} pairs in {elapsed:?}");
     assert!(elapsed < std::time::Duration::from_secs(20), "{elapsed:?}");
 }

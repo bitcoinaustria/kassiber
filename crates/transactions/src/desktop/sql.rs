@@ -188,6 +188,7 @@ pub(super) const FEE: &str = r#"COALESCE(t.fee, 0)"#;
 /// A payment nobody has explained yet. The desktop asks about exactly these.
 /// Any name, note, tag, classification, loan mark or commercial link counts
 /// as an explanation. A quarantined row already has its own review question.
+/// No index leads with a commercial link's transaction, so read them once.
 pub(super) const QUESTION: &str = r#"(CASE
           WHEN t.excluded=0 AND jq.reason IS NULL AND COALESCE(t.amount,0)>0
             AND trim(COALESCE(t.kind_override,''))=''
@@ -200,8 +201,8 @@ pub(super) const QUESTION: &str = r#"(CASE
               OR t.description GLOB 'Synced from *'
               OR t.description GLOB 'Silent Payment sync from *')
             AND NOT EXISTS(SELECT 1 FROM transaction_tags x WHERE x.transaction_id=t.id)
-            AND NOT EXISTS(SELECT 1 FROM loan_legs x WHERE x.transaction_id=t.id AND x.deleted_at IS NULL)
-            AND NOT EXISTS(SELECT 1 FROM commercial_links x WHERE x.transaction_id=t.id AND x.state!='rejected')
+            AND NOT EXISTS(SELECT 1 FROM loan_legs x WHERE x.profile_id=t.profile_id AND x.transaction_id=t.id AND x.deleted_at IS NULL)
+            AND t.id NOT IN (SELECT x.transaction_id FROM commercial_links x WHERE x.transaction_id IS NOT NULL AND x.state!='rejected')
             THEN 1 ELSE 0
         END)"#;
 
@@ -218,7 +219,7 @@ pub(super) const UNARRIVED: &str = r#"(CASE
             AND t.taxability_override IS NULL
             AND trim(COALESCE(t.at_category_override,''))='' AND trim(COALESCE(t.note,''))=''
             AND NOT EXISTS(SELECT 1 FROM transaction_tags x WHERE x.transaction_id=t.id)
-            AND NOT EXISTS(SELECT 1 FROM loan_legs x WHERE x.transaction_id=t.id AND x.deleted_at IS NULL)
-            AND NOT EXISTS(SELECT 1 FROM commercial_links x WHERE x.transaction_id=t.id AND x.state!='rejected')
+            AND NOT EXISTS(SELECT 1 FROM loan_legs x WHERE x.profile_id=t.profile_id AND x.transaction_id=t.id AND x.deleted_at IS NULL)
+            AND t.id NOT IN (SELECT x.transaction_id FROM commercial_links x WHERE x.transaction_id IS NOT NULL AND x.state!='rejected')
             THEN 1 ELSE 0
         END)"#;

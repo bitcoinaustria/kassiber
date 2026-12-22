@@ -484,10 +484,13 @@ fn legs(q: &Question) -> Option<[&str; 2]> {
     })
 }
 
+/// Marks the reviewed edit, so that Undo finds it and no other.
+const REASON: &str = "Answered on the timeline";
+
 fn operations(q: &Question) -> Vec<Value> {
     match q.step {
         Step::Income(_) => vec![json!({"type":"kind_override", "transaction_id":q.row.id,
-            "kind":"income", "reason":"Answered on the timeline"})],
+            "kind":"income", "reason":REASON})],
         Step::Match(_) => legs(q).map_or(vec![], |[out, input]| {
             vec![
                 json!({"type":"pair", "out_transaction_id":out, "in_transaction_id":input,
@@ -721,7 +724,11 @@ fn saved(a: &mut App, r: &Reply) {
             a.txs.answers.saving = Some(s);
             return;
         }
-        Stage::Event => revert(r.data["events"][0]["id"].as_str()),
+        // Somebody else's edit may have come in between. Leave that one alone.
+        Stage::Event => {
+            let edit = &r.data["events"][0];
+            revert(edit["id"].as_str().filter(|_| edit["reason"] == REASON))
+        }
         Stage::Edit => revert(r.data["history_event_id"].as_str()),
         Stage::Link => common::applied_id(&r.data, "pair_id").map(|id| {
             (

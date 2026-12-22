@@ -106,8 +106,13 @@ impl Timeline {
         }
     }
 
+    /// A held window means nothing once fewer periods are left than it spans.
+    pub(super) fn live_in(&self, index: &Index) -> Option<[f32; 2]> {
+        self.live.filter(|w| w[1] <= index.columns.len() as f32)
+    }
+
     pub(super) fn position(&self, index: &Index, capacity: usize) -> f32 {
-        if let Some([lo, _]) = self.live {
+        if let Some([lo, _]) = self.live_in(index) {
             return lo;
         }
         let last = index.columns.len().saturating_sub(capacity) as f32;
@@ -208,8 +213,9 @@ pub(super) fn pinchable(card: El) -> El {
         if e.phase == Ended || e.cancelled {
             // Ease into whole columns, as a drag does.
             h.pinching = false;
-            if let Some((span, _)) = layout {
-                span.settle(h);
+            match layout {
+                Some((span, _)) => span.settle(h),
+                None => h.live = None,
             }
             return true;
         }

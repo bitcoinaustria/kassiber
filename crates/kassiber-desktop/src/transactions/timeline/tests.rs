@@ -954,7 +954,7 @@ fn gap_markers_do_not_infer_history_from_blank_dates_missing_prices_or_ambiguous
         "2025",
         "missing_cost_basis",
         "cost basis",
-        "history gap",
+        "1 gap",
     ] {
         assert!(!visible.contains(value), "masked timeline leaked {value}");
     }
@@ -1980,4 +1980,39 @@ fn rows_stay_while_the_hand_moves_and_leave_when_it_lets_go() {
     rt.pointer_up(x + 300., y);
     settle(&mut rt);
     assert!(rt.find("history-lane-1").is_none());
+}
+
+#[test]
+fn a_pinch_outlives_a_filter_that_leaves_fewer_periods() {
+    let undated = || json!([{"id":"u","account":"Wallet 00","asset":"BTC","amountSat":1,"date":"1970-01-01 00:00"}]);
+    let few = || json!(months(1).as_array().unwrap()[..10]);
+    // From the newest periods to a short history, and to a single undated column.
+    for (rows, columns) in [(few(), 10), (undated(), 1)] {
+        for reload_first in [false, true] {
+            let mut rt = scene(1080., Lang::De);
+            rt.update(|a, _| page(a, months(1), false));
+            settle(&mut rt);
+            let (x, y) = rt.find("history-plot").unwrap();
+            let pinch = |rt: &mut Runtime<App>, by: f32, phase| {
+                rt.magnify_event(rune::MagnifyEvent::new(by).at(x, y).phase(phase));
+                settle(rt);
+            };
+            pinch(&mut rt, 0., rune::GesturePhase::Began);
+            pinch(&mut rt, -0.05, rune::GesturePhase::Moved);
+            assert!(rt.state.txs.timeline.live.is_some());
+            if reload_first {
+                rt.update(|a, _| a.txs.list = ListState::Loading);
+                settle(&mut rt);
+                pinch(&mut rt, -0.05, rune::GesturePhase::Moved);
+            }
+            rt.update(|a, _| page(a, rows.clone(), false));
+            settle(&mut rt);
+            let ui = &rt.state.txs;
+            assert_eq!(ui.timeline.index(ui).columns.len(), columns);
+            pinch(&mut rt, 0.05, rune::GesturePhase::Moved);
+            pinch(&mut rt, -0.1, rune::GesturePhase::Moved);
+            pinch(&mut rt, 0., rune::GesturePhase::Ended);
+            assert!(!rt.state.txs.timeline.moving());
+        }
+    }
 }

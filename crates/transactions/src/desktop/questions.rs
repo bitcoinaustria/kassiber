@@ -30,14 +30,17 @@ fn fits(out: &Payment, input: &Payment) -> bool {
 
 /// Outbound id to inbound id for every unambiguous match in the book, whatever
 /// the current filter hides: a competing payment outside it still competes.
+/// One that the journals already moved or converted is taken and never fits.
 pub(super) fn matches(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<(String, String)>> {
     let found = rows(
         conn,
         &format!(
             "SELECT t.id,t.wallet_id,upper(t.asset) AS asset,t.occurred_at,t.direction,t.amount,t.fee
-             {FROM} WHERE t.profile_id=? AND 1 IN ({},{})",
+             {FROM} WHERE t.profile_id=? AND 1 IN ({},{}) AND NOT ({} OR {})",
             sql::QUESTION,
-            sql::UNARRIVED
+            sql::UNARRIVED,
+            sql::TRANSFER,
+            sql::SWAP
         ),
         [scope.profile_id],
     )?;

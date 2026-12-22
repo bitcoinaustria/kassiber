@@ -128,6 +128,8 @@ impl Timeline {
         self.fold.clear();
         self.index.take();
         self.lanes.take();
+        // A pinch waits for the board to be drawn with the new periods.
+        self.layout.set(None);
         self.index_version = super::next_version();
     }
 
@@ -472,7 +474,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let index = h.index(ui);
     let min_w = min_column(tk.r(1.), h.zoom);
     let (visible, label_w) = columns(width, tk.r(1.), min_w, index.columns.len());
-    let live = h.live.filter(|w| w[1] <= index.columns.len() as f32);
+    let live = h.live_in(index);
     let (position, shown, label_w) = match live {
         Some([lo, hi]) => {
             let label_w = names_beside(width, tk.r(1.), min_w, hi - lo);
@@ -502,9 +504,9 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         position,
     };
     h.layout.set(Some((span, label_w)));
-    let strip =
-        (count > visible || live.is_some() || count > 1 && (h.zoom != 0. || h.brush.active()))
-            .then(|| overview::strip(tk, h, index, span, label_w, hide));
+    let strip = (count > visible
+        || count > 1 && (live.is_some() || h.zoom != 0. || h.brush.active()))
+    .then(|| overview::strip(tk, h, index, span, label_w, hide));
     if lanes.is_empty() {
         return card
             .child(

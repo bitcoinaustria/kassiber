@@ -116,6 +116,11 @@ impl Span {
         [self.position, self.position + self.visible as f32]
     }
 
+    /// The periods this span was measured on. A handler may outlive them.
+    fn index<'a>(&self, h: &'a Timeline) -> Option<&'a Index> {
+        h.index.get().filter(|i| i.columns.len() == self.count)
+    }
+
     pub fn fits(&self, zoom: f32) -> usize {
         columns(self.width, self.rem, min_column(self.rem, zoom), self.count).0
     }
@@ -191,7 +196,7 @@ impl Span {
             lo.round() as usize
         }
         .min(self.count - visible);
-        let Some(index) = h.index.get() else { return };
+        let Some(index) = self.index(h) else { return };
         let slot = index.columns[first].slot;
         let last = index.columns[first + visible - 1].slot;
         h.fold.clear();
@@ -211,7 +216,7 @@ impl Span {
     /// periods changes to longer ones, and a very short one to shorter ones.
     fn commit(&self, h: &mut Timeline, part: Part, [lo, hi]: [f32; 2]) {
         self.resize(h, part, [lo, hi]);
-        let Some(index) = h.index.get() else { return };
+        let Some(index) = self.index(h) else { return };
         let wanted = hi - lo;
         let range = lo.round() as usize..(hi.round() as usize).clamp(1, self.count);
         let from = index.columns[range.start.min(range.end - 1)].slot;
@@ -307,7 +312,7 @@ impl Span {
     /// Zooming on past the last step changes to longer or shorter periods.
     /// `at` is the period under the pointer, `share` where on the board that is.
     pub fn cross(&self, h: &mut Timeline, delta: f32, at: usize, share: f32) -> bool {
-        let Some(index) = h.index.get() else {
+        let Some(index) = self.index(h) else {
             return false;
         };
         let slot = index.columns[at.min(self.count - 1)].slot;
@@ -523,7 +528,7 @@ pub(super) fn strip(tk: &Tk, h: &Timeline, index: &Index, span: Span, left: f32,
         .held
         .as_ref()
         .map(|held| held.now)
-        .or(h.live)
+        .or(h.live_in(index))
         .unwrap_or(span.window());
     let frame = Frame {
         x0: left,

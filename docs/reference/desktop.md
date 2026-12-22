@@ -776,7 +776,8 @@ answer would change:
 | **I don't remember** | Leaves a remark so the payment stops asking. The books stay as they are |
 
 The notification after an answer offers **Undo** as long as nobody has
-changed the same fields again. Until the journals have been recalculated,
+changed the same fields again. Undoing a link removes it, including any
+change made to it since. Until the journals have been recalculated,
 the timeline keeps the links of the last run. A quarantined payment is not
 part of this because Review already explains it. The timeline asks nothing
 before the first journal run, and nothing in either privacy mode.
