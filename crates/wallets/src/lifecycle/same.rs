@@ -51,10 +51,12 @@ const TAX_KINDS: [&str; 19] = [
     "stolen",
     "wages",
 ];
-/// Puts the kind the source gave row `?1` on row `?2` as its classification.
+/// Puts the kind `?1` a source gave the same transaction on row `?2`.
 pub const KIND_SQL: &str =
-    "UPDATE transactions SET kind_override=(SELECT lower(trim(kind)) FROM transactions \
-    WHERE id=?1) WHERE id=?2 AND coalesce(kind_override,'')=''";
+    "UPDATE transactions SET kind_override=?1 WHERE id=?2 AND coalesce(kind_override,'')=''";
+/// Why the counted copy got it. Its own words, for this is no fact of the owner's.
+pub const KIND_REASON: &str =
+    "Auto-resolved: another source of this wallet calls the same transaction this.";
 
 /// Transaction id and asset; or time, direction, amount and fee (`true`).
 pub(super) type Event = (String, String, bool);
@@ -104,10 +106,15 @@ impl Row {
     /// Whether `other` can stand for this row without losing or bending what
     /// this row's source calls the movement.
     pub fn kind_fits(&self, other: &Row) -> bool {
-        self.kind.is_none()
-            || other.kind.is_none()
-            || other.facts.contains_key("kind_override")
-            || self.kind == other.kind
+        let stated = other.facts.get("kind_override");
+        // What it took over from a source is still that source's word.
+        let taken = other.taken.get(KIND).map(|(kind, _)| kind);
+        let known = match stated {
+            Some(stated) if Some(stated) == taken => Some(stated),
+            Some(_) => return true,
+            None => other.kind.as_ref(),
+        };
+        self.kind.is_none() || known.is_none() || self.kind.as_ref() == known
     }
     /// Whether `other` says nothing yet that this row's source does.
     pub fn kind_new(&self, other: &Row) -> bool {
@@ -217,14 +224,15 @@ fn statements(conn: &Connection, profile: &str) -> Result<Stated, AppError> {
     let mut taken = BTreeMap::<String, BTreeMap<String, (String, String)>>::new();
     let mut copy_of = BTreeMap::new();
     let edits = conn
-        .prepare(
-            "SELECT e.transaction_id,e.reason=?2,f.field,coalesce(f.after_value,''),
+        .prepare(&format!(
+            "SELECT e.transaction_id,e.reason<>?3,
+               CASE WHEN e.reason=?4 THEN '{KIND}' ELSE f.field END,coalesce(f.after_value,''),
                coalesce(f.diff_json,'')
              FROM transaction_edit_events e CROSS JOIN transaction_edit_fields f ON f.event_id=e.id
-             WHERE e.profile_id=?1 AND e.reason IN (?2,?3) ORDER BY e.rowid",
-        )
+             WHERE e.profile_id=?1 AND e.reason IN (?2,?3,?4) ORDER BY e.rowid"
+        ))
         .map_err(database_error)?
-        .query_map([profile, CARRY_REASON, COPY_REASON], |r| {
+        .query_map([profile, CARRY_REASON, COPY_REASON, KIND_REASON], |r| {
             Ok((
                 r.get(0)?,
                 r.get::<_, bool>(1)?,
@@ -875,10 +883,10 @@ fn take_over(row: &Row, one: Option<&Row>, kept: &[&Row], carry: &mut Vec<Carry>
     }
     agree &= match one {
         Some(kept) => {
-            if row.kind_new(kept) && !kept.taken.contains_key(KIND) {
-                put(kept, KIND, row.kind.as_deref().unwrap_or_default());
-            }
             row.kind_fits(kept)
+                && (!row.kind_new(kept)
+                    || kept.taken.contains_key(KIND)
+                    || put(kept, KIND, row.kind.as_deref().unwrap_or_default()))
         }
         None => row.kind.is_none() || kept.iter().all(|kept| kept.kind == row.kind),
     };

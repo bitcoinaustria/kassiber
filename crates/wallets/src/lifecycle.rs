@@ -13,7 +13,7 @@ mod same;
 pub use merge::{join_new_wallets, price_sql};
 pub use same::{
     counted, duplicate_wallets, edit_of, wallets_with_copies, Carry, Counted, CARRY_REASON,
-    COPY_REASON, EXCLUDED_BY, KIND, KIND_SQL, PRICE, QUOTE,
+    COPY_REASON, EXCLUDED_BY, KIND, KIND_REASON, KIND_SQL, PRICE, QUOTE,
 };
 
 pub enum Operation {

@@ -8,7 +8,7 @@
 //! rows, amounts, notes, prices and reviews exactly as they are, and gains the
 //! source. Everything else stays two wallets, and the owner is told.
 use super::same::{
-    groups, members, moved, same, Member, Same, CARRY_REASON, COPY_REASON, KIND_SQL,
+    groups, members, moved, same, Member, Same, CARRY_REASON, COPY_REASON, KIND_REASON, KIND_SQL,
 };
 use super::*;
 
@@ -224,8 +224,14 @@ fn untouched(
                ON e.transaction_id=t.id WHERE t.wallet_id=?1 AND e.reason=?2)
              OR EXISTS(SELECT 1 FROM transactions t JOIN transaction_edit_events e
                ON e.transaction_id=t.id WHERE t.wallet_id=?1
-               AND coalesce(e.reason,'') NOT IN (?2,?3))",
-            params![member.wallet.id, COPY_REASON, CARRY_REASON, booked],
+               AND coalesce(e.reason,'') NOT IN (?2,?3,?5))",
+            params![
+                member.wallet.id,
+                COPY_REASON,
+                CARRY_REASON,
+                booked,
+                KIND_REASON
+            ],
             |r| r.get(0),
         )
         .map_err(database_error)?;
@@ -309,7 +315,10 @@ fn dissolve(
             run(&price_sql(), [&row.id, &other.id])?;
         }
         if row.kind_new(other) {
-            run(KIND_SQL, [&row.id, &other.id])?;
+            run(
+                KIND_SQL,
+                [row.kind.as_deref().unwrap_or_default(), &other.id],
+            )?;
         }
         // An import run owns the rows it created, and undoing it deletes them. The
         // row that stays is not this run's.

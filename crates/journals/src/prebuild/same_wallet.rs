@@ -7,7 +7,8 @@ use super::sources::{rows, text};
 use crate::Refusal;
 use kassiber_store::rusqlite::Connection;
 use kassiber_wallets::{
-    edit_of, Carry, CARRY_REASON, COPY_REASON, EXCLUDED_BY, KIND, KIND_SQL, PRICE, QUOTE,
+    edit_of, Carry, CARRY_REASON, COPY_REASON, EXCLUDED_BY, KIND, KIND_REASON, KIND_SQL, PRICE,
+    QUOTE,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,17 +86,21 @@ fn carry(
             )?,
         ),
     };
-    conn.execute(&sql, [&new.from, &new.to])?;
+    let (given, fact, reason) = match new.fact {
+        KIND => (&new.value, "kind_override", KIND_REASON),
+        fact => (&new.from, fact, CARRY_REASON),
+    };
+    conn.execute(&sql, [given, &new.to])?;
     let tx = rows(
         conn,
         "SELECT id,wallet_id,external_id,occurred_at FROM transactions WHERE id=?",
         [&new.to],
     )?
     .remove(0);
-    let (field, after) = edit_of(new.fact, &new.value);
-    let edit = [(field.as_str(), edit_of(new.fact, &before).1, after)];
+    let (field, after) = edit_of(fact, &new.value);
+    let edit = [(field.as_str(), edit_of(fact, &before).1, after)];
     let why = Why {
-        reason: CARRY_REASON,
+        reason,
         of: std::slice::from_ref(&new.from),
     };
     record_edit(conn, profile, &tx, why, &edit, clock, identity)?;
