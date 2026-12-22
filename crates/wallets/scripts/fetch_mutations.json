@@ -793,5 +793,15 @@
       "a_core_receipt_takes_the_inputs_core_valued_and_nothing_else"
     ],
     "rule": "A valued Core receipt replaces the stored one only with the same outputs."
+  },
+  {
+    "id": "core-split-chain",
+    "file": "crates/wallets/src/fetch/core.rs",
+    "find": "if split::applies(input.chain, input.network) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "core_sync_refuses_a_node_on_the_split_chain_before_touching_its_wallets"
+    ],
+    "rule": "A server on the other side of the 2026 chain split is refused before its history is used."
   }
 ]

@@ -16,7 +16,7 @@ use bitcoin::{
     hex::FromHex,
     Transaction, Txid,
 };
-use kassiber_chain::{Backend, ElectrumClient};
+use kassiber_chain::{split, Backend, ElectrumClient};
 use kassiber_envelope::AppError;
 use kassiber_net::{Consent, Gate};
 use serde_json::{json, Value};
@@ -290,6 +290,7 @@ impl Execution {
             headers: BTreeMap::new(),
             anchors: BTreeMap::new(),
             verified_anchors: BTreeMap::new(),
+            check_split: self.network == bitcoin::Network::Bitcoin,
         };
         let replaying = kassiber_net::uses_legacy_tape();
         let mut rebuilt = false;
@@ -487,6 +488,8 @@ struct Protocol<'a, R> {
     headers: BTreeMap<u32, Header>,
     anchors: BTreeMap<(Txid, bitcoin::BlockHash), ConfirmationBlockTime>,
     verified_anchors: BTreeMap<(Txid, u32), Vec<ConfirmationBlockTime>>,
+    /// Mainnet only, until the server's block at the 2026 split is verified.
+    check_split: bool,
 }
 fn decode_verified_tx(id: Txid, raw: &Value) -> Result<Arc<Transaction>> {
     let tx: Transaction = consensus::deserialize(
@@ -813,10 +816,18 @@ impl<R: Rpc> Protocol<'_, R> {
     }
     fn remote_height(&mut self) -> Result<u32> {
         let notification = self.rpc.call("blockchain.headers.subscribe", json!([]))?;
-        notification["height"]
+        let height = notification["height"]
             .as_u64()
             .and_then(|h| u32::try_from(h).ok())
-            .ok_or_else(invalid)
+            .ok_or_else(invalid)?;
+        // Every scan reads the tip first, so no history is read from a server
+        // on the other side of the split.
+        if self.check_split && split::reached(height.into()) {
+            let hash = self.read_header(split::HEIGHT)?.block_hash();
+            split::verify(Some(&hash.to_string()))?;
+            self.check_split = false;
+        }
+        Ok(height)
     }
     fn remote_block_hash(&mut self, persisted_height: u32) -> Result<bitcoin::BlockHash> {
         let height = self.remote_height()?;

@@ -1068,5 +1068,15 @@
       "bdk_chain_snapshot_recovers_agreement_and_preserves_a_later_behind_tip"
     ],
     "rule": "Point-of-agreement reads bypass stale anchor-header caches."
+  },
+  {
+    "id": "split-chain",
+    "file": "crates/wallets/src/bdk.rs",
+    "find": "self.check_split && split::reached(height.into())",
+    "replace": "self.check_split && height == 0",
+    "expect_failing": [
+      "bdk_refuses_the_split_chain_before_reading_any_history"
+    ],
+    "rule": "A server on the other side of the 2026 chain split is refused before its history is used."
   }
 ]

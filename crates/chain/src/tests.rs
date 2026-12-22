@@ -540,11 +540,41 @@ fn electrum_probe_checks_the_servers_chain_when_given_a_network() {
         vec![
             json!({"id":3,"result":{}}).to_string(),
             json!({"id":4,"result":mainnet_header}).to_string(),
+            json!({"id":5,"result":{"height":split::HEIGHT - 1}}).to_string(),
         ],
         "main",
     );
     assert_eq!(result["ok"], true, "{result}");
-    assert_eq!(requests, 4);
+    assert_eq!(
+        requests, 5,
+        "a server below the split has no block to compare"
+    );
+    // Past the split the genesis block no longer identifies Bitcoin.
+    for (header, ok, last) in [
+        (
+            split::tests::HEADER,
+            true,
+            "Chain check: the server follows Bitcoin mainnet (main).",
+        ),
+        (
+            mainnet_header,
+            false,
+            "Wrong network: The server does not follow Bitcoin: its chain split off at block 961632.",
+        ),
+    ] {
+        let (result, requests) = run(
+            vec![
+                json!({"id":3,"result":{"genesis_hash":genesis::hash("bitcoin", "main")}})
+                    .to_string(),
+                json!({"id":4,"result":{"height":split::HEIGHT}}).to_string(),
+                json!({"id":5,"result":header}).to_string(),
+            ],
+            "main",
+        );
+        assert_eq!(result["ok"], ok, "{result}");
+        assert_eq!(result["logs"].as_array().unwrap().last().unwrap(), last);
+        assert_eq!(requests, 5);
+    }
     let (result, requests) = run(vec![], "liquidtestnet");
     assert_eq!(result["ok"], true);
     assert_eq!(requests, 2, "no check without a known genesis");
@@ -636,6 +666,44 @@ fn core_probe_preserves_unknown_pruned_coverage_and_single_snapshot() {
     assert_eq!(result["rescan_possible"], Value::Null);
     assert_eq!(result["warnings"], json!(["pruned"]));
     assert_eq!(server.requests().len(), 7);
+}
+
+/// A node on the chain that split off in 2026 calls itself `main` and looks
+/// synchronized; the connection test must not report it as usable.
+#[test]
+fn core_probe_refuses_a_node_on_the_other_side_of_the_split() {
+    let bitcoin = genesis::bitcoin_header_hash(split::tests::HEADER).unwrap();
+    for (hash, reachable) in [(bitcoin.as_str(), true), (split::tests::OTHER, false)] {
+        let mut replies = vec![
+            (200, json!({"result":{"chain":"main","blocks":980_000,"headers":980_000,"pruned":false,"initialblockdownload":false}}).to_string()),
+            (200, json!({"result":hash}).to_string()),
+        ];
+        if reachable {
+            replies.extend([
+                (
+                    200,
+                    json!({"result":{"version":320100,"connections":8}}).to_string(),
+                ),
+                (200, json!({"result":[]}).to_string()),
+                (200, json!({"result":"besthash"}).to_string()),
+                (200, json!({"result":{"filter":"00"}}).to_string()),
+            ]);
+        }
+        let expected = replies.len();
+        let server = FakeProvider::replies(replies).unwrap();
+        let service = probes::Probes::new(gate(Offline::Online), "fixture");
+        let args = json!({"url":server.base(),"username":"u","password":"p"});
+        let kind = "ui.backends.bitcoinrpc.test";
+        let grant = probes::ProbeConsent::explicit(kind, &args, "book");
+        let result = service
+            .run(kind, &args, "book", None, Some(&grant))
+            .unwrap();
+        assert_eq!(result["reachable"], reachable, "{result}");
+        if !reachable {
+            assert_eq!(result["error"]["code"], "backend_chain_split");
+        }
+        assert_eq!(server.requests().len(), expected);
+    }
 }
 
 #[test]

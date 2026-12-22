@@ -34,6 +34,27 @@ impl ElectrumClient {
         let anchor = n_to_u32(height);
         (tip_fingerprint(&tip), anchor)
     }
+    /// Refuse a server on the other side of the 2026 chain split (see
+    /// [`split`]). Reads one header, and only from a mainnet server whose tip
+    /// has reached the split.
+    pub fn require_bitcoin(
+        &mut self,
+        chain: &str,
+        network: &str,
+        tip: u64,
+        deadline: Instant,
+    ) -> Result<()> {
+        if !split::applies(chain, network) || !split::reached(tip) {
+            return Ok(());
+        }
+        let header = self.call(
+            "blockchain.block.header",
+            Some(&json!([split::HEIGHT])),
+            deadline,
+        )?;
+        let hash = header.as_str().and_then(genesis::bitcoin_header_hash);
+        split::verify(hash.as_deref())
+    }
     pub fn batch_size(&self) -> usize {
         self.backend.batch_size
     }

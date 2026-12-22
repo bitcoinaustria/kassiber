@@ -12,6 +12,7 @@ mod http;
 pub mod lightning;
 pub mod probes;
 pub mod shipped_certificates;
+pub mod split;
 mod time;
 
 pub use config::Backend;

@@ -487,6 +487,11 @@ compared the Rust backend's hand-written code with plan 21's named crates.
 - [x] Native Bitcoin Core RPC wallet sync (descriptor and address imports,
   `listsinceblock`/`listtransactions`, watch-only node wallets)
   ([round 2](docs/reference/rust-native-wallet-gaps.md#c6-bitcoin-core-rpc-wallets)).
+- [x] Refuse mainnet backends on the other side of the 2026 BIP110 chain
+  split before a sync, holdings check or connection test uses them
+  ([chain split](docs/reference/backends.md#the-2026-chain-split)).
+- [ ] Extend the split check to chain-analysis acquisition, graph lookups, the
+  Explorer API connection test and, if their APIs allow it, BTCPay servers.
 - [ ] Core receipt input values (#957 CodeRabbit follow-ups; each fails
   closed, the receipt stays unvalued and unlinked): capture receipt names
   for Core address-list wallets too (`fetch.rs` passes an empty `Named`);
