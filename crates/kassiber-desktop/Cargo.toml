@@ -39,6 +39,12 @@ zeroize = "1.8"
 # BBQR wallet-material scans (src/wallets/add/bbqr.rs): the `Z` encoding is raw DEFLATE, which the
 # web inflates with pako.
 miniz_oxide = "0.8.9"
+# Public account keys from a USB hardware wallet (src/wallets/add/usb). Never enable the discovery
+# service (automatic polling), `jade` (its PIN server support adds an HTTP client) or `specter`
+# (serial ports through an MPL crate).
+async-hwi = { version = "=0.0.35", default-features = false, features = ["bitbox", "coldcard", "ledger"] }
+bitcoin = "0.32"
+tokio = { version = "1", features = ["rt", "time"] }
 # Offline output descriptor QR encoding. Rune and the scanner only display or read images.
 qr_code = { version = "=2.0.0", default-features = false }
 # Publish receipt PDFs and descriptor text without overwriting an existing file.

@@ -1021,9 +1021,22 @@ Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
 
 To import an existing Bitcoin wallet, open **Add wallet** and select
-**Hardware wallet** or the wallet export option. The device catalog helps
-you choose an export. Kassiber never connects to the hardware. Paste a
-public descriptor, a supported plaintext BSMS coordinator record or an
+**Hardware wallet** or the wallet export option. Kassiber reads a Ledger,
+BitBox02 or COLDCARD over USB. Every device in the catalog also works with an
+export.
+
+**Find USB devices** searches once and lists what is connected. A Ledger also
+says whether its Bitcoin app is ready. Choose the device, its address type and
+account number, then **Read from device** and confirm on the device if it asks.
+A BitBox02 shows a pairing code to compare first. Close other wallet apps, since
+only one can use a device. **Stop reading**, Back or Escape keep the form. The
+key then goes through the same review as an export, and nothing is saved before
+**Save wallet**. The path is the standard one for the address type
+(`m/84'`, `m/49'`, `m/44'` or `m/86'`) in the book's network. Use an export for
+other paths, for multisig and for Trezor, Jade, Passport and Specter DIY.
+Kassiber cannot sign, collect a PIN or a passphrase, or change the device.
+
+For an export, paste a public descriptor, a supported plaintext BSMS coordinator record or an
 account key, scan a QR code, or choose or drop a public file. A PNG or
 JPEG must contain a single QR code. Keep backups and recovery words out
 of the form. Anyone with an account key can follow the wallet's activity.

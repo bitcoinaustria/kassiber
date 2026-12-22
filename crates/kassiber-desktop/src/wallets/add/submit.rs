@@ -2857,6 +2857,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "wallets.add.job" => on_job(app, r),
         "wallets.add.public" => super::public::answer(app, r),
+        super::usb::TAG => super::usb::answer(app, r),
         "wallets.add.backends" | "wallets.add.settings" | "wallets.add.wallets" => {
             if tag == "wallets.add.backends" {
                 apply_default_backend(app);
