@@ -1213,6 +1213,29 @@ options are off by default.
   Uncheck the option to disable future starts. Use **Stop** separately to
   end a running session.
 
+The same node is available in a terminal. A command ends before the node does,
+so the node always runs in the background:
+
+```bash
+kassiber node status
+kassiber node start --archive --download            # first start
+kassiber node start --folder /Volumes/SSD/Bitcoin --download   # existing node data
+kassiber node start                                 # later starts
+kassiber node stop                                  # waits for a clean shutdown
+kassiber node sign-in on
+```
+
+The first start needs `--archive` or `--pruned`, unless the folder already holds
+a node. Nothing is downloaded without `--download`. `--tor` is `private`
+(default), `own` or `off` for that start only. A new node on a drive with too
+little space needs `--allow-low-space`. `start` returns at once; `status` shows
+the progress and any refusal such as `in_use`. A node that the open app runs
+without **Keep Core running** shows `in_app: true` and is controlled there. The
+commands are refused offline like the app's, never go through the operator
+broker, and are not offered to the assistant or MCP. Save the node as a book's
+backend in the app, or with `kassiber backends create` using the URL and cookie
+below.
+
 The helper never opens a book or starts wallet syncs. By default the data lives under
 `bitcoin-core/main` in the OS user's native Kassiber state directory.
 The default and custom folders are both outside the book, its SQLCipher

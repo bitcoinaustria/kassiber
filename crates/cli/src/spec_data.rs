@@ -12,7 +12,7 @@ macro_rules! ext_parser {
 }
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 450] = [
+pub(crate) static PARSERS: [Parser; 455] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -30,7 +30,7 @@ pub(crate) static PARSERS: [Parser; 450] = [
         Action { kind: ActionKind::Store, option_strings: &["--diagnostics-out"], dest: Some("diagnostics_out"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("On error, write a public-safe diagnostics report to PATH, or use 'auto' for exports/diagnostics"), metavar: Some("PATH|auto"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--db-passphrase-fd"], dest: Some("db_passphrase_fd"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Read the SQLCipher database passphrase from this open file descriptor and close it after use; required for headless automation against an encrypted database."), metavar: Some("FD"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--operator-auth-fd"], dest: Some("operator_auth_fd"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Read fresh broker admin authentication from this fd"), metavar: Some("FD"), choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("daemon", 1), ("init", 2), ("status", 3), ("update", 4), ("offline", 5), ("verify-download", 9), ("operator", 10), ("mcp", 23), ("health", 30), ("next-actions", 31), ("commands", 32), ("projects", 34), ("chat", 39), ("chats", 40), ("secrets", 46), ("backup", 55), ("chain-analysis", 58), ("review", 104), ("maintenance", 109), ("backends", 111), ("context", 121), ("workspaces", 125), ("networks", 128), ("profiles", 134), ("accounts", 139), ("wallets", 142), ("transactions", 180), ("attachments", 184), ("metadata", 191), ("journals", 227), ("loans", 243), ("transfers", 248), ("views", 281), ("imports", 285), ("btcpay", 288), ("documents", 298), ("source-funds", 303), ("reports", 326), ("rates", 363), ("diagnostics", 370), ("ext", 430), ("ai", 372)], choice_help: &[ChoiceHelp { dest: "update", metavar: "update", help: Help::Text("Check for a new release and show the manual update command") }, ChoiceHelp { dest: "offline", metavar: "offline", help: Help::Text("Show or change offline mode, which blocks every outbound connection") }, ChoiceHelp { dest: "verify-download", metavar: "verify-download", help: Help::Text("Verify a release artifact against an SSH-signed SHA-256 manifest") }, ChoiceHelp { dest: "operator", metavar: "operator", help: Help::Text("Manage terminal broker leases, modes, and queued operations") }, ChoiceHelp { dest: "mcp", metavar: "mcp", help: Help::Text("Serve Kassiber's tools to external agents over MCP (stdio), within your grant") }, ChoiceHelp { dest: "health", metavar: "health", help: Help::Text("Summarize active-project readiness and blockers") }, ChoiceHelp { dest: "next-actions", metavar: "next-actions", help: Help::Text("Suggest the next safe actions for the active project") }, ChoiceHelp { dest: "commands", metavar: "commands", help: Help::Text("Describe the CLI command surface as machine-readable metadata") }, ChoiceHelp { dest: "projects", metavar: "projects", help: Help::Text("List, create, and select encrypted project containers") }, ChoiceHelp { dest: "secrets", metavar: "secrets", help: Help::Text("Manage SQLCipher database encryption (init, change passphrase, verify)") }, ChoiceHelp { dest: "backup", metavar: "backup", help: Help::Text("Export or import a `.kassiber` encrypted backup bundle") }, ChoiceHelp { dest: "chain-analysis", metavar: "chain-analysis", help: Help::Text("Local transaction investigations, tracing and evidence") }, ChoiceHelp { dest: "review", metavar: "review", help: Help::Text("Inspect, preview, apply, and verify accounting repairs") }, ChoiceHelp { dest: "maintenance", metavar: "maintenance", help: Help::Text("Repair or remove storage left by earlier Kassiber versions") }, ChoiceHelp { dest: "networks", metavar: "networks", help: Help::Text("Inspect and bind a book's network environment") }, ChoiceHelp { dest: "loans", metavar: "loans", help: Help::Text("Mark transactions as Bitcoin-backed-loan legs") }, ChoiceHelp { dest: "imports", metavar: "imports", help: Help::Text("File import runs, and rolling one back") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("daemon", 1), ("init", 2), ("status", 3), ("update", 4), ("offline", 5), ("verify-download", 9), ("operator", 10), ("mcp", 23), ("health", 30), ("next-actions", 31), ("commands", 32), ("projects", 34), ("chat", 39), ("chats", 40), ("secrets", 46), ("backup", 55), ("chain-analysis", 58), ("review", 104), ("maintenance", 109), ("backends", 111), ("context", 121), ("workspaces", 125), ("networks", 128), ("profiles", 134), ("accounts", 139), ("wallets", 142), ("transactions", 180), ("attachments", 184), ("metadata", 191), ("journals", 227), ("loans", 243), ("transfers", 248), ("views", 281), ("imports", 285), ("btcpay", 288), ("documents", 298), ("source-funds", 303), ("reports", 326), ("rates", 363), ("diagnostics", 370), ("ext", 430), ("node", 450), ("ai", 372)], choice_help: &[ChoiceHelp { dest: "update", metavar: "update", help: Help::Text("Check for a new release and show the manual update command") }, ChoiceHelp { dest: "offline", metavar: "offline", help: Help::Text("Show or change offline mode, which blocks every outbound connection") }, ChoiceHelp { dest: "node", metavar: "node", help: Help::Text("Set up, start and stop the Bitcoin Core that Kassiber manages") }, ChoiceHelp { dest: "verify-download", metavar: "verify-download", help: Help::Text("Verify a release artifact against an SSH-signed SHA-256 manifest") }, ChoiceHelp { dest: "operator", metavar: "operator", help: Help::Text("Manage terminal broker leases, modes, and queued operations") }, ChoiceHelp { dest: "mcp", metavar: "mcp", help: Help::Text("Serve Kassiber's tools to external agents over MCP (stdio), within your grant") }, ChoiceHelp { dest: "health", metavar: "health", help: Help::Text("Summarize active-project readiness and blockers") }, ChoiceHelp { dest: "next-actions", metavar: "next-actions", help: Help::Text("Suggest the next safe actions for the active project") }, ChoiceHelp { dest: "commands", metavar: "commands", help: Help::Text("Describe the CLI command surface as machine-readable metadata") }, ChoiceHelp { dest: "projects", metavar: "projects", help: Help::Text("List, create, and select encrypted project containers") }, ChoiceHelp { dest: "secrets", metavar: "secrets", help: Help::Text("Manage SQLCipher database encryption (init, change passphrase, verify)") }, ChoiceHelp { dest: "backup", metavar: "backup", help: Help::Text("Export or import a `.kassiber` encrypted backup bundle") }, ChoiceHelp { dest: "chain-analysis", metavar: "chain-analysis", help: Help::Text("Local transaction investigations, tracing and evidence") }, ChoiceHelp { dest: "review", metavar: "review", help: Help::Text("Inspect, preview, apply, and verify accounting repairs") }, ChoiceHelp { dest: "maintenance", metavar: "maintenance", help: Help::Text("Repair or remove storage left by earlier Kassiber versions") }, ChoiceHelp { dest: "networks", metavar: "networks", help: Help::Text("Inspect and bind a book's network environment") }, ChoiceHelp { dest: "loans", metavar: "loans", help: Help::Text("Mark transactions as Bitcoin-backed-loan legs") }, ChoiceHelp { dest: "imports", metavar: "imports", help: Help::Text("File import runs, and rolling one back") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0), ("--version", 1), ("--project", 2), ("--data-root", 3), ("--env-file", 4), ("--format", 5), ("--machine", 6), ("--non-interactive", 7), ("--output", 8), ("--debug", 9), ("--diagnostics-out", 10), ("--db-passphrase-fd", 11), ("--operator-auth-fd", 12)],
         mutex_groups: &[],
@@ -6668,8 +6668,79 @@ pub(crate) static PARSERS: [Parser; 450] = [
         sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4] }],
         defaults: &[],
     },
+    Parser {
+        prog: "kassiber node",
+        description: Some("Manage the Bitcoin Core that Kassiber runs on this computer. One node serves every book; it keeps running after the command ends."),
+        actions: &[
+            EXT_HELP,
+            Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("node_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers {
+                names: &[("status",451), ("start",452), ("stop",453), ("sign-in",454)],
+                choice_help: &[
+                    ext_help("status", "Show the node's progress and settings without contacting anything"),
+                    ext_help("start", "Start the node in the background; the first start fixes its folder and mode"),
+                    ext_help("stop", "Stop the node and wait until it has shut down"),
+                    ext_help("sign-in", "Start the node at sign-in, or stop doing so"),
+                ],
+            }) },
+        ],
+        options: &[("-h",0),("--help",0)], mutex_groups: &[],
+        sections: &[Section {title:"positional arguments",description:None,actions:&[1]},Section{title:"options",description:None,actions:&[0]}], defaults:&[],
+    },
+    Parser {
+        prog: "kassiber node status",
+        description: Some("Show the managed node's stage, folder and mode. Reads local state only."),
+        actions: &[EXT_HELP],
+        options: &[("-h",0),("--help",0)],
+        mutex_groups: &[],
+        sections: &[Section{title:"positional arguments",description:None,actions:&[]},Section{title:"options",description:None,actions:&[0]}],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber node start",
+        description: Some("Start the managed Bitcoin Core in the background. Nothing is downloaded without --download. The first start fixes the folder and whether old blocks are kept."),
+        actions: &[EXT_HELP,
+            NODE_FOLDER,
+            NODE_ARCHIVE,
+            NODE_PRUNED,
+            NODE_DOWNLOAD,
+            NODE_TOR,
+            NODE_LOW_SPACE,
+        ],
+        options: &[("-h",0),("--help",0),("--folder",1),("--archive",2),("--pruned",3),("--download",4),("--tor",5),("--allow-low-space",6)],
+        mutex_groups: &[Mutex { required: false, actions: &[2, 3] }],
+        sections: &[Section{title:"positional arguments",description:None,actions:&[]},Section{title:"options",description:None,actions:&[0,1,2,3,4,5,6]}],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber node stop",
+        description: Some("Stop a node that runs in the background and wait for a clean shutdown."),
+        actions: &[EXT_HELP],
+        options: &[("-h",0),("--help",0)],
+        mutex_groups: &[],
+        sections: &[Section{title:"positional arguments",description:None,actions:&[]},Section{title:"options",description:None,actions:&[0]}],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber node sign-in",
+        description: Some("Start the managed node at sign-in through Kassiber's private Tor. Needs a node that has started once with it."),
+        actions: &[EXT_HELP, NODE_SIGN_IN],
+        options: &[("-h",0),("--help",0)],
+        mutex_groups: &[],
+        sections: &[Section{title:"positional arguments",description:None,actions:&[1]},Section{title:"options",description:None,actions:&[0]}],
+        defaults: &[],
+    },
 ];
 
+const NODE_FOLDER: Action = ext_option(&["--folder"],"folder","First start only: an existing folder to create the node's data in, or one that already holds a Bitcoin Core node, which is used as it is",false);
+const NODE_ARCHIVE: Action = node_flag(&["--archive"],"archive","First start only: keep every block (at least 1 TB)");
+const NODE_PRUNED: Action = node_flag(&["--pruned"],"pruned","First start only: delete old blocks to save space (at least 50 GB)");
+const NODE_DOWNLOAD: Action = node_flag(&["--download"],"download","Allow downloading Bitcoin Core, and Tor when it is used, if they are not installed yet");
+const NODE_TOR: Action = Action { default: Lit::Str("private"), choices: Some(&["private", "own", "off"]), ..ext_option(&["--tor"],"tor","private = Kassiber's own Tor client, own = your Tor on 127.0.0.1:9050, off = connect directly, which shows your IP address (default: private)",false) };
+const NODE_LOW_SPACE: Action = node_flag(&["--allow-low-space"],"allow_low_space","Start although the drive has less free space than the node needs");
+const NODE_SIGN_IN: Action = Action { choices: Some(&["on", "off"]), ..ext_option(&[],"enabled","Whether to start the node at sign-in",true) };
+const fn node_flag(flags: &'static [&'static str], dest: &'static str, help: &'static str) -> Action {
+    Action { kind: ActionKind::StoreTrue, nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), ..ext_option(flags,dest,help,false) }
+}
 const INBOX_PATH: Action = Action { kind: ActionKind::Append, ..ext_option(&["--path"],"paths","Local file or folder to inspect (repeatable)",true) };
 const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);
 const EXT_APPROVAL: Action = ext_option(&["--approval"],"approval","Approval digest from the exact preview",false);

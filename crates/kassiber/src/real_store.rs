@@ -491,6 +491,9 @@ impl BookStore for RealStore {
             *self.demo_writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer);
             return Ok(payload);
         }
+        if operation.starts_with("node.") {
+            return kassiber_node::cli::execute(operation, args);
+        }
         if operation.starts_with("offline.") || operation.starts_with("ui.network.offline") {
             return kassiber_setup::offline::execute(&context()?, operation, args);
         }

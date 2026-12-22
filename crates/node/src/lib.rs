@@ -1,6 +1,7 @@
 //! One user session owns one isolated mainnet Core process.
 //! No book path, URL, command, argument vector or credential crosses this API.
 mod background;
+pub mod cli;
 mod existing;
 mod install;
 mod location;

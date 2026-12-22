@@ -490,6 +490,9 @@ compared the Rust backend's hand-written code with plan 21's named crates.
 - [x] Refuse mainnet backends on the other side of the 2026 BIP110 chain
   split before a sync, holdings check or connection test uses them
   ([chain split](docs/reference/backends.md#the-2026-chain-split)).
+- [x] Find Bitcoin Core in its default folders on macOS and Windows, run the
+  managed node on an existing data folder, and control it with `kassiber node`
+  ([managed Bitcoin Core](docs/reference/backends.md#managed-bitcoin-core)).
 - [ ] Extend the split check to chain-analysis acquisition, graph lookups, the
   Explorer API connection test and, if their APIs allow it, BTCPay servers.
 - [ ] Core receipt input values (#957 CodeRabbit follow-ups; each fails
