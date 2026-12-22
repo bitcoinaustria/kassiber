@@ -52,6 +52,11 @@ pub(super) struct Timeline {
     /// The board was wider than its place. Kept during a drag, which would
     /// not survive the scroll view around it coming or going.
     wide: std::cell::Cell<bool>,
+    /// The rows on the board, which only grow in number while a hand moves it.
+    lanes: std::cell::RefCell<BTreeSet<usize>>,
+    gap_rows: std::cell::Cell<usize>,
+    /// What a pinch scales: the board as last drawn, and where its dates start.
+    layout: std::cell::Cell<Option<(overview::Span, f32)>>,
     drag: Option<(Slot, f32, f32)>,
     /// Row height and position of a press on the wallet names.
     held_rows: Option<(f32, f32)>,
@@ -122,6 +127,7 @@ impl Timeline {
     pub fn invalidate(&mut self) {
         self.fold.clear();
         self.index.take();
+        self.lanes.take();
         self.index_version = super::next_version();
     }
 
@@ -185,6 +191,14 @@ impl Timeline {
             start: start.map(|s| s.at_scale(scale)),
             ..Default::default()
         };
+    }
+
+    /// A drag or a pinch is under way.
+    fn moving(&self) -> bool {
+        self.drag.is_some()
+            || self.live.is_some()
+            || self.brush.active()
+            || self.held_rows.is_some()
     }
 
     fn set_zoom(&mut self, zoom: f32, first: Option<usize>) {
@@ -335,6 +349,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .w_full(),
             );
     }
+    card = navigation::pinchable(card);
     let width = ui::table::viewport_w(GRID).unwrap_or(tk.r(60.));
     let total = h.remote().map_or(ui.filtered.len(), |c| c.total);
     // A re-read of the same query keeps its rows on screen until they are replaced.
@@ -470,12 +485,13 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let first = position.floor() as usize;
     let end = ((position + shown).ceil() as usize).min(index.columns.len());
     let cols = &index.columns[first..end];
-    let lanes = cols
-        .iter()
-        .flat_map(|c| c.lanes.keys().copied())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
+    let mut lanes: BTreeSet<_> = cols.iter().flat_map(|c| c.lanes.keys().copied()).collect();
+    if h.moving() {
+        // Rows leaving in between would move the others from under the hand.
+        lanes.extend(h.lanes.borrow().iter().copied());
+    }
+    h.lanes.replace(lanes.clone());
+    let lanes: Vec<_> = lanes.into_iter().collect();
     // A zoomed board keeps the navigator that can zoom it back.
     let count = index.columns.len();
     let span = overview::Span {
@@ -485,6 +501,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         rem: tk.r(1.),
         position,
     };
+    h.layout.set(Some((span, label_w)));
     let strip =
         (count > visible || live.is_some() || count > 1 && (h.zoom != 0. || h.brush.active()))
             .then(|| overview::strip(tk, h, index, span, label_w, hide));
@@ -546,7 +563,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     board.fit_amounts();
     board.offset = position.fract() * board.cell_w;
     board.width = board.width.max(label_w + board.cell_w * shown);
-    if h.drag.is_none() && !h.brush.active() && h.held_rows.is_none() {
+    if !h.moving() {
         h.wide.set(board.width > width + 0.5);
     }
     let (graph, details, vertical) = board.render();

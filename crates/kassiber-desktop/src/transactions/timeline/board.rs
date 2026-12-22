@@ -868,8 +868,13 @@ impl Board<'_> {
         for row in &mut void_rows {
             *row = order.iter().position(|r| r == row).unwrap();
         }
-        let extra = !self.voids.is_empty();
-        let depth = ends.len().div_ceil(2);
+        let mut depth = ends.len().div_ceil(2);
+        let kept = &self.ui.timeline.gap_rows;
+        if self.ui.timeline.moving() {
+            depth = depth.max(kept.get());
+        }
+        kept.set(depth);
+        let extra = depth > 0;
         let count = (self.lanes.len() + depth) as f32;
         // Extra height belongs between the wallets. When scrolling, the bottom
         // band is below the fold. Use its space for full wallet rows instead

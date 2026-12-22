@@ -1898,6 +1898,41 @@ fn time_scales_smoothly_under_the_hand_and_rests_on_whole_columns() {
 }
 
 #[test]
+fn a_pinch_survives_the_change_of_period_it_causes() {
+    let mut rt = scene(1080., Lang::De);
+    rt.update(|a, _| page(a, months(1), false));
+    settle(&mut rt);
+    let (x, y) = rt.find("history-plot").unwrap();
+    let pinch = |rt: &mut Runtime<App>, by: f32, phase| {
+        rt.magnify_event(rune::MagnifyEvent::new(by).at(x, y).phase(phase));
+        settle(rt);
+    };
+    pinch(&mut rt, 0., rune::GesturePhase::Began);
+    for _ in 0..40 {
+        if rt.state.txs.timeline.scale == Scale::Day {
+            break;
+        }
+        pinch(&mut rt, 0.1, rune::GesturePhase::Moved);
+    }
+    assert!(rt.state.txs.timeline.scale == Scale::Day);
+    // The days are not there yet, and the fingers keep moving.
+    rt.update(|a, _| a.txs.list = ListState::Loading);
+    settle(&mut rt);
+    assert!(rt.find("history-plot").is_none());
+    pinch(&mut rt, 0.05, rune::GesturePhase::Moved);
+    rt.update(|a, _| a.txs.list = ListState::Ready);
+    settle(&mut rt);
+    let zoom = rt.state.txs.timeline.zoom;
+    pinch(&mut rt, 0.05, rune::GesturePhase::Moved);
+    pinch(&mut rt, 0.05, rune::GesturePhase::Moved);
+    let h = &rt.state.txs.timeline;
+    assert!(h.zoom > zoom && h.live.is_some());
+    pinch(&mut rt, 0., rune::GesturePhase::Ended);
+    let h = &rt.state.txs.timeline;
+    assert!(!h.pinching && h.live.is_none() && h.fraction == 0.);
+}
+
+#[test]
 fn a_dragged_board_comes_to_rest_on_whole_columns() {
     let mut rt = scene(1080., Lang::De);
     rt.update(|a, _| page(a, months(1), false));
@@ -1916,4 +1951,33 @@ fn a_dragged_board_comes_to_rest_on_whole_columns() {
     let h = &rt.state.txs.timeline;
     assert_eq!(h.fraction, 0.);
     assert!(h.start.is_some());
+}
+
+#[test]
+fn rows_stay_while_the_hand_moves_and_leave_when_it_lets_go() {
+    let mut rt = scene(1080., Lang::De);
+    rt.update(|a, _| {
+        let mut rows = months(1);
+        // One wallet appears only where the board starts.
+        rows.as_array_mut().unwrap().push(json!({
+            "id":"once","account":"Zuletzt","asset":"BTC","amountSat":100,"date":"2026-12-20 10:45"
+        }));
+        page(a, rows, false);
+    });
+    settle(&mut rt);
+    let (x, _) = rt.find("history-plot").unwrap();
+    let [_, y, _, h] = rt.presented("history-cell-0-90").unwrap().0;
+    let y = y + h + 8.;
+    assert!(rt.find("history-lane-1").is_some());
+    let home = rt.presented("history-overview").unwrap().0;
+    rt.pointer_down(x, y);
+    for to in [100., 200., 300.] {
+        rt.pointer_move(x + to, y);
+        settle(&mut rt);
+    }
+    assert!(rt.find("history-lane-1").is_some());
+    assert_eq!(rt.presented("history-overview").unwrap().0, home);
+    rt.pointer_up(x + 300., y);
+    settle(&mut rt);
+    assert!(rt.find("history-lane-1").is_none());
 }

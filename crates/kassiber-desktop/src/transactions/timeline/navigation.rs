@@ -187,6 +187,50 @@ pub(super) fn prefetch(app: &mut App) -> bool {
     app.txs.loading_more
 }
 
+/// Two fingers scale the board around the point between them. Changing the
+/// period takes the board away until the new one is read, so its card listens.
+pub(super) fn pinchable(card: El) -> El {
+    card.on_magnify(|a: &mut App, e: rune::MagnifyEvent, tx: &mut Tx| {
+        use rune::GesturePhase::{Began, Ended};
+        let h = &mut a.txs.timeline;
+        if e.wheel {
+            return false;
+        }
+        let layout = h.layout.get();
+        if e.phase == Began {
+            h.over = 0.;
+            h.pinching = layout.is_some();
+            return h.pinching;
+        }
+        if !h.pinching {
+            return false;
+        }
+        if e.phase == Ended || e.cancelled {
+            // Ease into whole columns, as a drag does.
+            h.pinching = false;
+            if let Some((span, _)) = layout {
+                span.settle(h);
+            }
+            return true;
+        }
+        let delta = (1. + e.delta).max(0.1).log(1.4);
+        if let Some((span, label)) = layout
+            && delta != 0.
+        {
+            tx.instant();
+            let share = ((e.x - label) / (span.width - label)).clamp(0., 1.);
+            if !span.pinch(h, delta, share)
+                && let Some(index) = h.index.get()
+            {
+                let anchor = h.position(index, span.visible) + share * span.visible as f32;
+                span.cross(h, delta, anchor as usize, share);
+            }
+        }
+        // Refusing a movement, even at the last step, would end the gesture.
+        true
+    })
+}
+
 pub(super) fn interactive_plot(graph: El, board: &board::Board<'_>, vertical: bool) -> El {
     let span = board.span;
     let super::overview::Span {
@@ -279,32 +323,12 @@ pub(super) fn interactive_plot(graph: El, board: &board::Board<'_>, vertical: bo
             zoom_at(h, e.x, delta, tx)
         })
         .on_magnify(move |a: &mut App, e: rune::MagnifyEvent, tx: &mut Tx| {
-            use rune::GesturePhase::{Began, Ended};
             let h = &mut a.txs.timeline;
-            let delta = (1. + e.delta).max(0.1).log(1.4);
-            if e.phase == Began && !e.wheel {
-                h.over = 0.;
-                h.pinching = true;
-            }
-            if !h.pinching || e.wheel {
-                return !e.cancelled && zoom_at(h, e.x, delta, tx);
-            }
-            if e.phase == Ended || e.cancelled {
-                // Ease into whole columns, as a drag does.
-                h.pinching = false;
-                span.settle(h);
-                return true;
-            }
-            tx.instant();
-            let share = ((e.x - label) / (width - label)).clamp(0., 1.);
-            if delta == 0. || span.pinch(h, delta, share) {
-                return true;
-            }
-            let Some(index) = h.index.get() else {
+            // A pinch belongs to the card, which stays while its periods change.
+            if h.pinching || e.phase == rune::GesturePhase::Began && !e.wheel {
                 return false;
-            };
-            let anchor = h.position(index, visible) + share * visible as f32;
-            span.cross(h, delta, anchor as usize, share)
+            }
+            !e.cancelled && zoom_at(h, e.x, (1. + e.delta).max(0.1).log(1.4), tx)
         })
         .on_smart_magnify(move |a: &mut App, x, _, tx| {
             let h = &mut a.txs.timeline;
