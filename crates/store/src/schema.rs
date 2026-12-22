@@ -79,6 +79,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
             || (!known
                 && ![
                     "custody-durable-evidence-v1",
+                    crate::semantics::WALLET_KEYS,
                     "device-sync-removal-v1",
                     "at-fee-consumed-regime-v1",
                     "bark-onchain-settlement-v1",

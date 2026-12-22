@@ -80,6 +80,9 @@ fn tables_match_python() {
         // Source coverage (docs/reference/desktop.md#sources-live-sync-and-file-snapshots).
         ("wallets.coverage", "wallets.list"),
         ("wallets.attest-coverage", "loans.mark"),
+        ("wallets.keys", "wallets.list"),
+        ("wallets.add-key", "wallets.update"),
+        ("wallets.remove-key", "wallets.update"),
         ("journals.verify", "journals.list"),
         // One quarantined row's explanation, a read like `quarantine show`.
         ("journals.quarantine.explain", "journals.quarantine.show"),
@@ -220,6 +223,9 @@ fn tables_match_python() {
         // fetching is an explicit connection test, trusting is admin.
         // Reading the Wasabi on this computer, like finding its Bitcoin Core.
         ("ui.backends.wasabi.find", "ui.backends.detect_core"),
+        ("ui.wallets.keys", "ui.wallets.list"),
+        ("ui.wallets.add_key", "ui.wallets.update"),
+        ("ui.wallets.remove_key", "ui.wallets.update"),
         ("ui.backends.wasabi.history", "ui.backends.detect_core"),
         ("ui.backends.certificate.fetch", "ui.backends.electrum.test"),
         ("ui.backends.certificate.trust", "ui.backends.delete"),

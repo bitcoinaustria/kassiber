@@ -2624,6 +2624,14 @@ fn run(
                 Ok(result)
             }
         })
+        .and_then(|result| {
+            let history =
+                [Format::Wasabi, Format::LedgerLive, Format::Csv].contains(&request.format);
+            if let Some(wallet) = wallet.as_ref().filter(|_| history) {
+                crate::lifecycle::keys::remember_history(conn, &wallet.id, request.format.name())?;
+            }
+            Ok(result)
+        })
     };
     // Bisq: record held trades, pair legs by the txids Bisq names.
     let result = match (&bisq_escrow, result) {

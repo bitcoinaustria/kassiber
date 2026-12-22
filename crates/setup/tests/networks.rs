@@ -406,6 +406,12 @@ fn partition_public_wallet_material_drops_credentials_and_private_keys() {
         assert!(get(&output, "descriptor").is_none());
         assert!(get(&output, "token").is_none());
         assert_eq!(member(&output, "xpub"), &s("xpub-public"));
+        for (key, kept) in [("tr(xpub-other/<0;1>/*)", true), (private, false)] {
+            let more = Value::List(vec![dict([("descriptor", s(key))])]);
+            let input = dict([("network", s("main")), ("more_keys", more.clone())]);
+            let output = partition::public_wallet_config(&input).unwrap();
+            assert_eq!(get(&output, "more_keys"), kept.then_some(&more));
+        }
     }
 }
 #[test]

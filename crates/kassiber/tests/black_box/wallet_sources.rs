@@ -159,8 +159,6 @@ fn server(txs: Vec<Tx>) -> HandledProvider {
 
 #[test]
 fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
-    let keys = json!({"xpub": SEGWIT, "script_types": ["p2wpkh"], "chain": "bitcoin", "network": "main",
-        "gap_limit": 5, "more_keys": [{"xpub": TAPROOT, "script_types": ["p2tr"]}]});
     let mut outcomes = vec![];
     for file_first in [true, false] {
         let mut book = crate::desktop::book();
@@ -181,14 +179,66 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
         run(
             &book,
             &[
+                "wallets", "create", "--label", "Everyday", "--kind", "wasabi",
+            ],
+        );
+        let add_key = |name: &str, key: &str, script: &str| {
+            let path = book.path(name);
+            std::fs::write(&path, key).unwrap();
+            run(
+                &book,
+                &[
+                    "wallets",
+                    "add-key",
+                    "--wallet",
+                    "Everyday",
+                    "--descriptor-file",
+                    path.to_str().unwrap(),
+                    "--script-type",
+                    script,
+                ],
+            )
+        };
+        // The history is there before the keys, or the keys before it.
+        let path = book.path("history.json");
+        let import = || {
+            run(
+                &book,
+                &[
+                    "wallets",
+                    "import-wasabi",
+                    "--wallet",
+                    "Everyday",
+                    "--file",
+                    path.to_str().unwrap(),
+                ],
+            )
+        };
+        let history: Vec<Value> = [1_000_000, 500_000, -500, -200_300]
+            .iter()
+            .enumerate()
+            .map(|(n, sats)| {
+                json!({"tx": txid(n), "datetime": 1_736_000_000 + n * 86_400, "height": 878_000 + n,
+                "amount": sats, "label": format!("label {n}"), "islikelycoinjoin": n == 2})
+            })
+            .collect();
+        std::fs::write(&path, json!({"gethistory": history}).to_string()).unwrap();
+        if file_first {
+            import();
+        }
+        add_key("segwit.txt", SEGWIT, "p2wpkh");
+        let added = add_key("taproot.txt", TAPROOT, "p2tr");
+        assert_eq!(added["kind"], "descriptor");
+        assert!(!added.to_string().contains(TAPROOT) && !added.to_string().contains(SEGWIT));
+        run(
+            &book,
+            &[
                 "wallets",
-                "create",
-                "--label",
+                "update",
+                "--wallet",
                 "Everyday",
-                "--kind",
-                "xpub",
-                "--config",
-                &keys.to_string(),
+                "--gap-limit",
+                "5",
             ],
         );
         let mut scripts: BTreeMap<(String, i64), String> = BTreeMap::new();
@@ -206,8 +256,7 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
             scripts.insert(key, row["script_pubkey"].as_str().unwrap().to_owned());
         }
         let own = |label: &str, n: i64| scripts[&(label.to_owned(), n)].clone();
-        let (segwit, taproot, change) =
-            ("p2wpkh receive", "key 2 p2tr receive", "key 2 p2tr change");
+        let (segwit, taproot, change) = ("receive", "key 2 receive", "key 2 change");
         let other = |value: i64| (FOREIGN.to_owned(), value);
         // Two receipts, a round from SegWit into Taproot, a payment to the
         // owner's hardware wallet.
@@ -279,35 +328,9 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
                 "main",
             ],
         );
-        let history: Vec<Value> = [1_000_000, 500_000, -500, -200_300]
-            .iter()
-            .enumerate()
-            .map(|(n, sats)| {
-                json!({"tx": txid(n), "datetime": 1_736_000_000 + n * 86_400, "height": 878_000 + n,
-                "amount": sats, "label": format!("label {n}"), "islikelycoinjoin": n == 2})
-            })
-            .collect();
-        let path = book.path("history.json");
-        std::fs::write(&path, json!({"gethistory": history}).to_string()).unwrap();
-        let import = || {
-            run(
-                &book,
-                &[
-                    "wallets",
-                    "import-wasabi",
-                    "--wallet",
-                    "Everyday",
-                    "--file",
-                    path.to_str().unwrap(),
-                ],
-            )
-        };
         let sync = || run(&book, &["wallets", "sync", "--wallet", "Everyday"]);
-        if file_first {
-            import();
-            sync();
-        } else {
-            sync();
+        sync();
+        if !file_first {
             import();
         }
         run(&book, &["wallets", "sync", "--wallet", "Ledger"]);
@@ -373,6 +396,39 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
             book.query_strings("SELECT w.label FROM wallets w JOIN profiles p ON p.id=w.profile_id WHERE p.label='Home' ORDER BY 1")
         };
         assert_eq!(wallets(), ["Everyday", "Ledger"]);
+        // Older builds would read only the first key, so they stay out.
+        let marked =
+            book.query_strings("SELECT id FROM schema_migration_audits WHERE id='wallet-keys-v1'");
+        assert_eq!(marked, ["wallet-keys-v1"]);
+        // Each source can go on its own; the last one goes with the wallet.
+        let keys = || run(&book, &["wallets", "keys", "--wallet", "Everyday"]);
+        let ids: Vec<String> = keys()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|key| key["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids.len(), 2);
+        let twice = book.machine(&[
+            "wallets",
+            "add-key",
+            "--wallet",
+            "Everyday",
+            "--descriptor-file",
+            book.path("taproot.txt").to_str().unwrap(),
+            "--script-type",
+            "p2tr",
+        ]);
+        assert_ne!(twice.code, 0, "the same key twice");
+        for id in &ids {
+            run(
+                &book,
+                &["wallets", "remove-key", "--wallet", "Everyday", "--key", id],
+            );
+        }
+        assert_eq!(keys(), json!([]));
+        let kind = book.query_strings("SELECT kind FROM wallets WHERE label='Everyday'");
+        assert_eq!(kind, ["wasabi"]);
         // Deleting the wallet leaves nothing behind.
         run(
             &book,

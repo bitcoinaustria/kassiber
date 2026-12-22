@@ -252,6 +252,37 @@ pub fn execute(
         }
         "list" => Operation::ListWithCompleteness { profile_id },
         "get" => Operation::Get { profile_id, wallet },
+        "keys" => Operation::Keys { profile_id, wallet },
+        "add-key" => {
+            let text = match secret(namespace, "descriptor", "Descriptor", stdin, stderr)? {
+                Some(text) if !text.is_empty() => text,
+                _ => match namespace.text("descriptor_file") {
+                    Some(path) => read_file(path, true)?,
+                    None => {
+                        return Err(AppError::new("validation", "A public key is required")
+                            .with_hint(
+                                "Pass --descriptor-file, --descriptor-stdin or --descriptor-fd.",
+                            ))
+                    }
+                },
+            };
+            let mut options = json!({});
+            if let Some(kind) = namespace.text("script_type") {
+                options["script_type"] = json!(kind);
+            }
+            let key = material::normalize(kassiber_pytext::strip(&text), &options)
+                .map_err(descriptors::Error::into_app)?;
+            Operation::AddKey {
+                profile_id,
+                wallet,
+                key: kassiber_wallets::public_key(&key),
+            }
+        }
+        "remove-key" => Operation::RemoveKey {
+            profile_id,
+            wallet,
+            key: namespace.text("key").unwrap_or_default().into(),
+        },
         "delete" => Operation::Delete {
             profile_id,
             wallet,

@@ -670,8 +670,15 @@ fn more_keys(config: &Value, chain: &str, network: &str, branches: &mut Vec<Bran
             .as_object()
             .filter(|key| {
                 key.keys().all(|name| {
-                    ["descriptor", "change_descriptor", "xpub", "script_types"]
-                        .contains(&name.as_str())
+                    [
+                        "descriptor",
+                        "change_descriptor",
+                        "xpub",
+                        "script_types",
+                        "descriptor_source",
+                        "synthesize_change",
+                    ]
+                    .contains(&name.as_str())
                 })
             })
             .cloned()

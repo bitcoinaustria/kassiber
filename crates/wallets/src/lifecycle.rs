@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod keys;
+
 pub enum Operation {
     List {
         profile_id: String,
@@ -35,6 +37,22 @@ pub enum Operation {
         account: Option<String>,
         config: Value,
         clear: Vec<String>,
+    },
+    /// `wallets keys`: `{id, script_types}` of each key, never the key.
+    Keys {
+        profile_id: String,
+        wallet: String,
+    },
+    AddKey {
+        profile_id: String,
+        wallet: String,
+        /// Public material as `material::normalize` returns it.
+        key: Value,
+    },
+    RemoveKey {
+        profile_id: String,
+        wallet: String,
+        key: String,
     },
     StoreArchive {
         profile_id: String,
@@ -558,6 +576,10 @@ pub(crate) fn execute_with_creation_source(
             )?))
         }
         Operation::Get { profile_id, wallet } => details(&load(conn, &profile_id, &wallet)?),
+        Operation::Keys { profile_id, wallet } => {
+            let keys = keys::list(&load(conn, &profile_id, &wallet)?.config)?;
+            Ok(projection(&json!(keys)))
+        }
         operation => {
             let lock = kassiber_store::WriteLock::begin(conn, "wallet_lifecycle")
                 .map_err(database_error)?;
@@ -601,6 +623,16 @@ fn write(
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &id)?)
         }
+        Operation::AddKey {
+            profile_id,
+            wallet,
+            key,
+        } => keys::add(conn, &profile_id, &wallet, key),
+        Operation::RemoveKey {
+            profile_id,
+            wallet,
+            key,
+        } => keys::remove(conn, &profile_id, &wallet, &key),
         Operation::StoreArchive {
             profile_id,
             wallet,

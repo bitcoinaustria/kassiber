@@ -560,6 +560,27 @@ inventory evidence, `unknown` for address lists).
 The tables and safe presentation remain Kassiber-owned. Supported observers
 must provide one complete output projection inside the atomic refresh result.
 
+### Several keys in one wallet
+
+A wallet can hold the public keys of several accounts (`config_json`
+`more_keys`, up to 7 beside its first key). Wasabi, for one, keeps a SegWit and
+a Taproot account. All keys join the wallet's one descriptor plan as further
+branches (eight indexes per key), so a transaction that touches two accounts is
+one movement of one wallet. There is no second or hidden wallet.
+
+`wallets add-key`, `wallets keys` and `wallets remove-key` (daemon:
+`ui.wallets.add_key`, `ui.wallets.keys`, `ui.wallets.remove_key`) work on
+on-chain Bitcoin wallets that fill from files or keys. A wallet filled from a
+file keeps its transactions, labels and tags when it gets its first key. From
+then on the chain states amounts, fees and dates, and a file only adds what the
+chain does not know. An export that states a send with the fee inside matches
+the observed send with the fee apart.
+
+`keys` returns an id and the address types, never a key. Removing the last key
+of a wallet that also has an imported history leaves that history. If the key
+is its only source, the command refuses and points to deleting the wallet.
+Deleting a wallet removes its keys, histories, coins and transactions.
+
 ### Derivation ownership and source overlap
 
 - `core.ownership.build_owned_index`, `_seed_from_inventory`,

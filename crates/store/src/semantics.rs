@@ -1520,6 +1520,23 @@ pub fn mark_ledger_account_legs(conn: &Connection, batch: &str) -> rusqlite::Res
     Ok(())
 }
 
+/// Older builds read only the first key of a wallet: a payment between its
+/// accounts would look like money leaving it. Record this compatibility
+/// boundary only when a wallet of the book has several.
+pub(crate) const WALLET_KEYS: &str = "wallet-keys-v1";
+
+pub fn mark_wallet_keys(conn: &Connection, profile: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at)
+         SELECT ?1,?1,1,json_object('migration',?1,'schema_version',1),strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE NOT EXISTS (SELECT 1 FROM schema_migration_audits WHERE id=?1)
+           AND EXISTS (SELECT 1 FROM wallets WHERE profile_id=?2 AND json_valid(config_json)
+             AND json_array_length(config_json,'$.more_keys')>0)",
+        [WALLET_KEYS, profile],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
