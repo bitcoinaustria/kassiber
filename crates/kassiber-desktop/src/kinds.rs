@@ -69,6 +69,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.transactions.metadata.update",
     "ui.transactions.resolve",
     "ui.transactions.graph",
+    "ui.transactions.raw",
     "ui.transactions.history",
     "ui.transactions.history.revert",
     "ui.activity.history",
@@ -537,8 +538,8 @@ const NOT_BOOK_BOUND: &[&str] = &[
 /// A write bound to the open book: it carries `expected_scope` (`crate::app::scope_args`).
 pub fn is_book_mutation(kind: &str) -> bool {
     !is_read(kind)
-        // Explicit and ticket-bound. Never retry this private read on a refresh.
-        && kind != "ui.reports.private_origins"
+        // Explicit and ticket-bound. Never retry these private reads on a refresh.
+        && !matches!(kind, "ui.reports.private_origins" | "ui.transactions.raw")
         && !ALLOWED_WHILE_LOCKED.contains(&kind)
         && !NOT_BOOK_BOUND.iter().any(|p| kind.starts_with(p))
         && !kind.ends_with(".cancel")
