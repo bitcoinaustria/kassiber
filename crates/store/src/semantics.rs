@@ -1520,22 +1520,22 @@ pub fn mark_ledger_account_legs(conn: &Connection, batch: &str) -> rusqlite::Res
     Ok(())
 }
 
-/// Older builds would book an unclassified exchange transfer as a purchase or
-/// a disposal. Record this compatibility boundary only when an import stores one.
-pub(crate) const UNCLASSIFIED_TRANSFERS: &str = "unclassified-transfers-v1";
+/// The stored kind of a balance change its exchange does not explain
+/// (`kassiber_wallets::file_import::unclassified`).
+pub const UNCLASSIFIED_MOVEMENT_KIND: &str = "unclassified_movement";
 
-pub fn mark_unclassified_transfers(
-    conn: &Connection,
-    profile: &str,
-    kind: &str,
-) -> rusqlite::Result<()> {
+/// Older builds would book an unclassified exchange movement as a purchase or
+/// a disposal. Record this compatibility boundary only when an import stores one.
+pub(crate) const UNCLASSIFIED_MOVEMENTS: &str = "unclassified-movements-v1";
+
+pub fn mark_unclassified_movements(conn: &Connection, profile: &str) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at)
          SELECT ?1,?1,1,json_object('migration',?1,'schema_version',1),strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE NOT EXISTS (SELECT 1 FROM schema_migration_audits WHERE id=?1)
            AND EXISTS (
              SELECT 1 FROM transactions WHERE profile_id=?2 AND kind=?3)",
-        [UNCLASSIFIED_TRANSFERS, profile, kind],
+        [UNCLASSIFIED_MOVEMENTS, profile, UNCLASSIFIED_MOVEMENT_KIND],
     )?;
     Ok(())
 }

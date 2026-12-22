@@ -1115,9 +1115,17 @@ fn own_move(token: &str, subtype: &str) -> bool {
     }
 }
 
+/// The balance an own move's asset belongs to: Kraken redeems `ETH2` one for
+/// one, so staked and unstaked ETH are one.
+fn balance(code: &str) -> &str {
+    match code {
+        "ETH2" => "ETH",
+        code => code,
+    }
+}
+
 /// The own moves (by position) whose `refid` shows both sides, but not the
-/// same amount on each: skipping them would lose the difference. Kraken
-/// redeems `ETH2` one for one, so staked and unstaked ETH are one balance.
+/// same amount on each: skipping them would lose the difference.
 fn uneven_moves(rows: &[(PyStr, Py)]) -> BTreeSet<usize> {
     let mut by_refid: BTreeMap<PyStr, Vec<(usize, String, PriceNumber)>> = BTreeMap::new();
     for (index, (_, row)) in rows.iter().enumerate() {
@@ -1128,10 +1136,7 @@ fn uneven_moves(rows: &[(PyStr, Py)]) -> BTreeSet<usize> {
         let Ok(amount) = decimal(at(row, "amount"), "0") else {
             continue;
         };
-        let code = match head(row).0.as_str() {
-            "ETH2" => "ETH".to_owned(),
-            code => code.to_owned(),
-        };
+        let code = balance(&head(row).0).to_owned();
         by_refid
             .entry(text(at(row, "refid")))
             .or_default()
@@ -1196,7 +1201,7 @@ impl Moves {
             ACCOUNT_TRANSFER => &mut self.accounts,
             _ => &mut self.balances,
         };
-        add(net, &leg.code, &leg.parsed.amount)
+        add(net, balance(&leg.code), &leg.parsed.amount)
     }
 
     fn notices(&self, mapper: &mut Mapper) {
@@ -1238,7 +1243,7 @@ fn unclassified(leg: &Leg) -> Result<Event, AppError> {
         asset: leg.code.clone(),
         amount: parsed.amount,
         fee: parsed.fee,
-        kind: crate::file_import::UNCLASSIFIED_TRANSFER_KIND,
+        kind: crate::file_import::UNCLASSIFIED_MOVEMENT_KIND,
         raw: parsed.raw,
         description: Some("Kraken transfer".into()),
         pricing: None,

@@ -1,4 +1,4 @@
-//! `exchange_transfer_unclassified`: a balance change the exchange reports
+//! `exchange_movement_unclassified`: a balance change the exchange reports
 //! without saying what it was (Kraken's bare `transfer`, a Futures move). The
 //! importer stores it as [`KIND`] so the rest of the history syncs, and
 //! journals hold it, blocking reports, until the owner records what it was
@@ -8,10 +8,12 @@
 use super::*;
 
 /// The stored kind. It is none of custody's movement kinds, so no rule links
-/// such a row by amount and time before the owner classified it.
-pub const KIND: &str = "unclassified_transfer";
+/// such a row by amount and time before the owner classified it. Neither it
+/// nor [`REASON`] says "transfer": the desktop reads that word as a settled
+/// move and would offer no classification.
+pub use kassiber_store::semantics::UNCLASSIFIED_MOVEMENT_KIND as KIND;
 /// The quarantine reason journals store.
-pub const REASON: &str = "exchange_transfer_unclassified";
+pub const REASON: &str = "exchange_movement_unclassified";
 
 /// A provider subtype safe to show: a short lowercase word.
 fn shown(raw: &str) -> Option<String> {

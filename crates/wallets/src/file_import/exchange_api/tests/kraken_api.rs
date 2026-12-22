@@ -1665,7 +1665,7 @@ fn kraken_transfers_without_a_reason_are_stored_unclassified() {
                 (
                     code.into(),
                     direction.into(),
-                    UNCLASSIFIED_TRANSFER_KIND.into(),
+                    UNCLASSIFIED_MOVEMENT_KIND.into(),
                     amount,
                     0,
                     None
@@ -1673,14 +1673,14 @@ fn kraken_transfers_without_a_reason_are_stored_unclassified() {
                 "{scope} {id}"
             );
         }
-        let held = || unclassified_transfer_quarantines(conn, "p").unwrap();
+        let held = || unclassified_movement_quarantines(conn, "p").unwrap();
         assert_eq!(held().len(), 5);
         assert!(dumped(&held()[2]).contains("spottofutures"));
         // An older build must not open a book it would book these rows in.
         assert_eq!(
             count(
                 conn,
-                "SELECT count(*) FROM schema_migration_audits WHERE id='unclassified-transfers-v1'"
+                "SELECT count(*) FROM schema_migration_audits WHERE id='unclassified-movements-v1'"
             ),
             1
         );
@@ -1711,7 +1711,7 @@ fn kraken_transfers_without_a_reason_are_stored_unclassified() {
     assert_eq!(
         count(
             &run.conn,
-            "SELECT count(*) FROM schema_migration_audits WHERE id='unclassified-transfers-v1'"
+            "SELECT count(*) FROM schema_migration_audits WHERE id='unclassified-movements-v1'"
         ),
         0
     );
@@ -1732,6 +1732,8 @@ fn kraken_own_moves_are_skipped_only_when_nothing_goes_missing() {
                 ("A2", transfer("autoallocation", "ETH.F", "1", "E1", t)),
                 ("B1", transfer("migration", "SOL03.S", "-2", "E2", t)),
                 ("B2", transfer("migration", "SOL.B", "2", "E2", t)),
+                ("S1", transfer("spottostaking", "XETH", "-3", "E5", t)),
+                ("S2", transfer("stakingfromspot", "ETH2.S", "3", "E5", t)),
                 // One side only, and a transfer to another own account.
                 ("C1", transfer("deallocation", "DOT", "0.000004", "E3", t)),
                 (
@@ -1769,7 +1771,7 @@ fn kraken_own_moves_are_skipped_only_when_nothing_goes_missing() {
             );
             assert_eq!(at(&run.result.unwrap(), "imported"), &Py::from(2));
             assert_eq!(
-                unclassified_transfer_quarantines(&run.conn, "p")
+                unclassified_movement_quarantines(&run.conn, "p")
                     .unwrap()
                     .len(),
                 2,

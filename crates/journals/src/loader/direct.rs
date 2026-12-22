@@ -733,7 +733,7 @@ pub fn load_read_snapshot(
     );
     // Exchange transfers whose source does not say what they were.
     provider_holds.extend(
-        kassiber_wallets::file_import::unclassified_transfer_quarantines(conn, &profile_id)
+        kassiber_wallets::file_import::unclassified_movement_quarantines(conn, &profile_id)
             .map_err(app_refusal)?,
     );
     if !provider_holds.is_empty() {

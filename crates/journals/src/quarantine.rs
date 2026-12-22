@@ -147,7 +147,7 @@ fn reason(reason: &str) -> Info {
         "coinbase_movement_repair_required" => info("needs_decision", &["sync_wallet"]),
         // A transfer the exchange lists without saying what it was: the
         // owner classifies it, or links a move between their own accounts.
-        "exchange_transfer_unclassified" => info("needs_decision", &["classify", "pair_transfer"]),
+        "exchange_movement_unclassified" => info("needs_decision", &["classify", "pair_transfer"]),
         // A BTCPay wallet-source send naming a transaction another wallet
         // names: syncing the receiving wallet may prove the move; pairing,
         // or classifying a payment, resolves it.

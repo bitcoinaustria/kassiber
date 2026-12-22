@@ -636,6 +636,8 @@ pub fn execute(
     // The reviewed revision above binds all original bytes, including the
     // backend choice. Verify both reopens against the projected bytes written.
     let digest = transfer(db, &id, &list, Some(&dest))?;
+    // Audits stay behind; this one must keep older builds out here too.
+    kassiber_store::semantics::mark_unclassified_movements(&dest, &id).map_err(sql_error)?;
     dest.commit().map_err(sql_error)?;
     target.close().map_err(|_| invalid())?;
     let target = reopen(&data, pass, &identity)?;
@@ -949,6 +951,11 @@ mod tests {
             execute(db, &ctx, &root, &old, true).unwrap_err().code,
             "stale_context"
         );
+        db.execute(
+            "UPDATE transactions SET kind=? WHERE profile_id='a'",
+            [kassiber_store::semantics::UNCLASSIFIED_MOVEMENT_KIND],
+        )
+        .unwrap();
         let args = plan(db, &ctx, &root);
         execute(db, &ctx, &root, &args, true).unwrap();
         assert_eq!(text(&context::snapshot(db).unwrap(), "profile_id"), "b");
@@ -977,6 +984,9 @@ mod tests {
         assert_ne!(other.instance_id(), book.instance_id());
         assert!(other.encrypted());
         let copy = other.connection();
+        // Older builds would book the held movement, so they stay out here too.
+        let audits = "SELECT * FROM schema_migration_audits WHERE id='unclassified-movements-v1'";
+        assert_eq!(rows(copy, audits, []).unwrap().len(), 1);
         let wallet = one(copy, "SELECT * FROM wallets", []).unwrap();
         let config = kassiber_pytext::loads(&text(&wallet, "config_json")).unwrap();
         assert!(get(&config, "backend").is_none());

@@ -542,7 +542,7 @@
         "why": "Mehr als eine deiner Transaktionen kommt für diese Börsenbewegung in Frage: Ihr genauer Betrag und Zeitpunkt passen zu mehreren Transaktionen in deinen Wallets oder anderen Börsenkonten, ein anderer Börseneintrag passt zur selben Transaktion, oder die genannte Transaktion ging an mehrere deiner importierten Wallets. Kassiber rät nicht, welche es war; Steuerberichte warten, bis du wählst.",
         "provide": "Verknüpfe sie in den Abgleich-Werkzeugen mit der richtigen Transaktion. Passt keine, verwirf die Vorschläge."
       },
-      "exchangeTransferUnclassified": {
+      "exchangeMovementUnclassified": {
         "title": "Die Börse sagt nicht, was dieser Transfer war",
         "why": "Die Börse meldet nur, dass dieser Betrag bewegt wurde. Das kann eine Umbuchung auf ein anderes deiner Konten sein, etwa Futures, aber auch ein Airdrop, ein Fork oder ein Verkauf außerhalb des Orderbuchs. Kassiber bucht hier nicht auf Verdacht; Steuerberichte warten auf deine Antwort.",
         "provide": "Wurde der Betrag zwischen deinen eigenen Konten bewegt, verknüpfe ihn mit der Gegenseite. Sonst klassifiziere, was es war, zum Beispiel ein Airdrop oder ein Verkauf, oder schließe ihn aus."

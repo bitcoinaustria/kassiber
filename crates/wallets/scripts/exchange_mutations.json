@@ -1471,7 +1471,7 @@
   {
     "id": "kraken-unclassified-kind",
     "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
-    "find": "        kind: crate::file_import::UNCLASSIFIED_TRANSFER_KIND,",
+    "find": "        kind: crate::file_import::UNCLASSIFIED_MOVEMENT_KIND,",
     "replace": "        kind: \"deposit\",",
     "expect_failing": [
       "kraken_transfers_without_a_reason_are_stored_unclassified"

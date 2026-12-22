@@ -290,19 +290,18 @@ mod tests {
         assert!(crate::schema::verify(conn).is_err());
     }
 
-    /// A book holding an unclassified transfer is marked once, and still
+    /// A book holding an unclassified movement is marked once, and still
     /// opens in this build.
     #[test]
-    fn an_unclassified_transfer_marks_the_book_for_older_builds() {
+    fn an_unclassified_movement_marks_the_book_for_older_builds() {
         let (_root, book) = book();
         let conn = book.connection();
         let marked = || -> i64 {
             let sql =
-                "SELECT count(*) FROM schema_migration_audits WHERE id='unclassified-transfers-v1'";
+                "SELECT count(*) FROM schema_migration_audits WHERE id='unclassified-movements-v1'";
             conn.query_row(sql, [], |r| r.get(0)).unwrap()
         };
-        let mark =
-            || crate::semantics::mark_unclassified_transfers(conn, "p", "unclassified_transfer");
+        let mark = || crate::semantics::mark_unclassified_movements(conn, "p");
         conn.execute_batch(
             "INSERT INTO workspaces(id,label,created_at) VALUES('ws','Main','2026-01-01');
              INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','ws','Book','2026-01-01');
@@ -313,7 +312,7 @@ mod tests {
         assert_eq!(marked(), 0);
         conn.execute_batch(
             "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,kind,raw_json,created_at)
-               VALUES('t','ws','p','w','f','2026-01-01T00:00:00Z','inbound','BTC',1,0,'unclassified_transfer','{}','2026-01-01');",
+               VALUES('t','ws','p','w','f','2026-01-01T00:00:00Z','inbound','BTC',1,0,'unclassified_movement','{}','2026-01-01');",
         )
         .unwrap();
         mark().unwrap();

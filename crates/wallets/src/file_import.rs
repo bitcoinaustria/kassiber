@@ -44,8 +44,8 @@ mod tax_platform;
 mod twentyone;
 mod unclassified;
 pub use unclassified::{
-    quarantines as unclassified_transfer_quarantines, KIND as UNCLASSIFIED_TRANSFER_KIND,
-    REASON as UNCLASSIFIED_TRANSFER_REASON,
+    quarantines as unclassified_movement_quarantines, KIND as UNCLASSIFIED_MOVEMENT_KIND,
+    REASON as UNCLASSIFIED_MOVEMENT_REASON,
 };
 mod wasabi;
 pub mod workbook;
@@ -3608,7 +3608,7 @@ fn apply_records(
     )?;
     *selected = chosen;
     if !inserted_ids.is_empty() {
-        kassiber_store::semantics::mark_unclassified_transfers(conn, profile, unclassified::KIND)
+        kassiber_store::semantics::mark_unclassified_movements(conn, profile)
             .map_err(database_error)?;
     }
     if exchange_api::tags_same_second(request.format) {

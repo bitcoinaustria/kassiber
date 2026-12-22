@@ -1,5 +1,5 @@
 //! An exchange transfer that does not say what it was
-//! (`exchange_transfer_unclassified`, docs/reference/imports.md#kraken-api):
+//! (`exchange_movement_unclassified`, docs/reference/imports.md#kraken-api):
 //! journals never book it by its sign, reports wait, and the owner's answer
 //! releases it.
 #[path = "support/exchange_book.rs"]
@@ -22,7 +22,7 @@ fn round_trip() -> Connection {
             "out",
             "2026-01-04",
             "outbound",
-            kassiber_wallets::file_import::UNCLASSIFIED_TRANSFER_KIND,
+            kassiber_wallets::file_import::UNCLASSIFIED_MOVEMENT_KIND,
             "spottofutures",
             "50000",
         ),
@@ -30,7 +30,7 @@ fn round_trip() -> Connection {
             "back",
             "2026-01-06",
             "inbound",
-            kassiber_wallets::file_import::UNCLASSIFIED_TRANSFER_KIND,
+            kassiber_wallets::file_import::UNCLASSIFIED_MOVEMENT_KIND,
             "spotfromfutures",
             "50000",
         ),
@@ -74,7 +74,7 @@ fn booked(conn: &Connection) -> Vec<(String, String, i64)> {
 fn an_unclassified_round_trip_books_no_gain_and_blocks_reports() {
     let conn = round_trip();
     run_journals(&conn);
-    let reason = kassiber_wallets::file_import::UNCLASSIFIED_TRANSFER_REASON;
+    let reason = kassiber_wallets::file_import::UNCLASSIFIED_MOVEMENT_REASON;
     assert_eq!(
         held(&conn),
         [
@@ -87,10 +87,40 @@ fn an_unclassified_round_trip_books_no_gain_and_blocks_reports() {
         [("buy".to_owned(), "acquisition".to_owned(), 0)]
     );
     assert_eq!(readiness(&conn).0, Py::Bool(false));
+    // The review case offers what resolves it: a reviewed kind for the
+    // receipt, a link or an exclusion for either side.
+    let scope = kassiber_transfers::Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let cases = kassiber_journals::review_workflow::execute(
+        &conn,
+        &scope,
+        "review.cases",
+        &dict(Vec::<(&str, Py)>::new()),
+        "gui",
+        &kassiber_transfers::SystemSources,
+    )
+    .unwrap();
+    let cases = kassiber_pyjson::dumps(&cases, &Default::default()).unwrap();
+    let cases: serde_json::Value = serde_json::from_str(&cases).unwrap();
+    let offered: Vec<_> = cases["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| &case["supported_operations"])
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            &json!(["kind_override", "custody_component", "exclude"]),
+            &json!(["custody_component", "exclude"])
+        ]
+    );
 }
 
 #[test]
-fn the_owners_answer_releases_an_unclassified_transfer() {
+fn the_owners_answer_releases_an_unclassified_movement() {
     let conn = round_trip();
     conn.execute_batch(
         "UPDATE transactions SET kind_override='sell' WHERE id='out';
