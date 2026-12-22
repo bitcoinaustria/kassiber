@@ -6,6 +6,7 @@ mod legacy;
 mod overlap;
 mod pipeline;
 mod pricing;
+mod same_wallet;
 mod sources;
 
 pub use legacy::{refresh_drifted_legacy_pair_components, ConsolidationResult, LegacyRefresh};
