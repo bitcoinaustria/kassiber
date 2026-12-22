@@ -75,6 +75,7 @@ impl Timeline {
         self.fold.clear();
         self.start = Some(slot);
         self.fraction = 0.;
+        self.live = None;
         self.pending_jump = None;
         self.selected = None;
         self.event_pos = 0;
@@ -84,6 +85,7 @@ impl Timeline {
         let Some(index) = self.index.get() else {
             return;
         };
+        self.live = None;
         let last = index.columns.len().saturating_sub(capacity);
         let x = to.clamp(0., last as f32);
         if x == self.position(index, capacity) {
@@ -105,6 +107,9 @@ impl Timeline {
     }
 
     pub(super) fn position(&self, index: &Index, capacity: usize) -> f32 {
+        if let Some([lo, _]) = self.live {
+            return lo;
+        }
         let last = index.columns.len().saturating_sub(capacity) as f32;
         let at = |s| index.columns.partition_point(|c| c.slot < s);
         let mut x = self
@@ -274,11 +279,32 @@ pub(super) fn interactive_plot(graph: El, board: &board::Board<'_>, vertical: bo
             zoom_at(h, e.x, delta, tx)
         })
         .on_magnify(move |a: &mut App, e: rune::MagnifyEvent, tx: &mut Tx| {
+            use rune::GesturePhase::{Began, Ended};
             let h = &mut a.txs.timeline;
-            if e.phase == rune::GesturePhase::Began {
+            let delta = (1. + e.delta).max(0.1).log(1.4);
+            if e.phase == Began && !e.wheel {
                 h.over = 0.;
+                h.pinching = true;
             }
-            !e.cancelled && zoom_at(h, e.x, (1. + e.delta).max(0.1).log(1.4), tx)
+            if !h.pinching || e.wheel {
+                return !e.cancelled && zoom_at(h, e.x, delta, tx);
+            }
+            if e.phase == Ended || e.cancelled {
+                // Ease into whole columns, as a drag does.
+                h.pinching = false;
+                span.settle(h);
+                return true;
+            }
+            tx.instant();
+            let share = ((e.x - label) / (width - label)).clamp(0., 1.);
+            if delta == 0. || span.pinch(h, delta, share) {
+                return true;
+            }
+            let Some(index) = h.index.get() else {
+                return false;
+            };
+            let anchor = h.position(index, visible) + share * visible as f32;
+            span.cross(h, delta, anchor as usize, share)
         })
         .on_smart_magnify(move |a: &mut App, x, _, tx| {
             let h = &mut a.txs.timeline;
@@ -361,7 +387,19 @@ pub(super) fn interactive_plot(graph: El, board: &board::Board<'_>, vertical: bo
                         h.pan(start as f32 + fraction - d.dx / pitch, visible);
                     }
                 }
-                Phase::Up => h.drag = None,
+                Phase::Up => {
+                    // A flick carries on a little, then the dates come to rest
+                    // on whole columns instead of leaving half a card.
+                    if let Some((_, _, pitch)) = h.drag.take()
+                        && d.dx != 0.
+                        && last > 0
+                        && let Some(index) = h.index.get()
+                    {
+                        let half = (visible / 2) as f32;
+                        let flick = (d.velocity()[0] * 0.12 / pitch).clamp(-half, half);
+                        h.pan((h.position(index, visible) - flick).round(), visible);
+                    }
+                }
             }
         })
 }

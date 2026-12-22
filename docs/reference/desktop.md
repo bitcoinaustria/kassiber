@@ -687,6 +687,7 @@ Both scales can be dragged, as on a price chart. Drag the dates above the
 diagram to squeeze or stretch time: the date under the pointer follows it and
 the last one stays. Drag the wallet names to squeeze or stretch the rows, down
 to one line for each wallet. A double-click on either restores its usual size.
+The diagram follows the hand smoothly and comes to rest on whole periods.
 A pinch or the mouse wheel over the wallet names changes the row height too,
 and so do Alt+Up and Alt+Down with the diagram focused. When the rows need to
 scroll, dragging the diagram moves through them and through time at once.

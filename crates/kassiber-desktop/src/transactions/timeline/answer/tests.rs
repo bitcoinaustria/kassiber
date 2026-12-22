@@ -451,6 +451,10 @@ fn missing_wallets_get_a_lane_and_one_button_leads_through_every_gap() {
         .map(str::to_owned)
         .collect();
     assert_eq!(keys.len(), 2, "{keys:?}");
+    // The longer stay lies below, so that no arrow runs through its card.
+    let mut cards: Vec<_> = keys.iter().map(|k| rt.presented(k).unwrap().0).collect();
+    cards.sort_by(|a, b| a[2].total_cmp(&b[2]));
+    assert!(cards[0][2] < cards[1][2] && cards[0][1] < cards[1][1]);
     let mut seen = vec![];
     for _ in 0..4 {
         press(&mut rt, "history-gap-next");

@@ -1838,3 +1838,82 @@ fn pinching_past_the_last_step_changes_the_period_under_the_pointer() {
     assert!(under(&rt) == year);
     assert!(rt.state.sent.is_empty());
 }
+
+/// Columns on the board, in parts, measured from two neighbouring dates.
+fn columns_drawn(rt: &Runtime<App>) -> f32 {
+    let count = rt.state.txs.timeline.index(&rt.state.txs).columns.len();
+    let at = |n: usize| rt.presented(&format!("history-date-{n}")).unwrap().0[0];
+    let [_, _, width, _] = rt.presented("history-dates").unwrap().0;
+    width / (at(count - 1) - at(count - 2))
+}
+
+#[test]
+fn time_scales_smoothly_under_the_hand_and_rests_on_whole_columns() {
+    let mut rt = scene(1080., Lang::De);
+    rt.update(|a, _| page(a, months(1), false));
+    settle(&mut rt);
+    let [left, y, width, h] = rt.presented("history-dates").unwrap().0;
+    let (y, right) = (y + h / 2., left + width);
+    let mut before = columns_drawn(&rt);
+    rt.pointer_down(left + 200., y);
+    let mut parts = 0;
+    for step in 1..=12 {
+        rt.pointer_move(left + 200. - 10. * step as f32, y);
+        settle(&mut rt);
+        let now = columns_drawn(&rt);
+        // Every movement counts, however small, and none makes a jump.
+        assert!(now < before && before - now < 0.4, "{before} {now}");
+        parts += usize::from((now - now.round()).abs() > 0.05);
+        let [x, _, w, _] = rt.presented("history-date-95").unwrap().0;
+        assert!((x + w - right).abs() < 1.);
+        before = now;
+    }
+    assert!(parts > 6, "{parts}");
+    rt.pointer_up(left + 80., y);
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+    }
+    let rest = columns_drawn(&rt);
+    assert!((rest - rest.round()).abs() < 0.01, "{rest}");
+    assert!((rest - before).abs() <= 0.51, "{rest} {before}");
+
+    // A pinch does the same around the pointer.
+    let (x, y) = rt.find("history-plot").unwrap();
+    let pinch = |rt: &mut Runtime<App>, by: f32, phase| {
+        rt.magnify_event(rune::MagnifyEvent::new(by).at(x, y).phase(phase));
+        settle(rt);
+    };
+    pinch(&mut rt, 0., rune::GesturePhase::Began);
+    let mut before = rest;
+    for _ in 0..8 {
+        pinch(&mut rt, -0.02, rune::GesturePhase::Moved);
+        let [lo, hi] = rt.state.txs.timeline.live.unwrap();
+        assert!(hi - lo > before && hi - lo - before < 0.4);
+        before = hi - lo;
+    }
+    pinch(&mut rt, 0., rune::GesturePhase::Ended);
+    let h = &rt.state.txs.timeline;
+    assert!(h.live.is_none() && h.fraction == 0.);
+    assert_eq!(h.visible.get(), before.round() as usize);
+}
+
+#[test]
+fn a_dragged_board_comes_to_rest_on_whole_columns() {
+    let mut rt = scene(1080., Lang::De);
+    rt.update(|a, _| page(a, months(1), false));
+    settle(&mut rt);
+    let [_, y, _, h] = rt.presented("history-cell-0-90").unwrap().0;
+    let (x, _) = rt.find("history-plot").unwrap();
+    let y = y + h + 8.;
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 60., y);
+    settle(&mut rt);
+    rt.pointer_move(x + 130., y);
+    settle(&mut rt);
+    assert_ne!(rt.state.txs.timeline.fraction, 0.);
+    rt.pointer_up(x + 130., y);
+    settle(&mut rt);
+    let h = &rt.state.txs.timeline;
+    assert_eq!(h.fraction, 0.);
+    assert!(h.start.is_some());
+}

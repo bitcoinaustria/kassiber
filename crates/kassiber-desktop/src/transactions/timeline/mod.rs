@@ -46,6 +46,12 @@ pub(super) struct Timeline {
     // Calendar and label anchors survive late imports, page overlaps and reordering.
     start: Option<Slot>,
     fraction: f32,
+    /// What the board shows while a hand resizes it, in parts of columns.
+    live: Option<[f32; 2]>,
+    pinching: bool,
+    /// The board was wider than its place. Kept during a drag, which would
+    /// not survive the scroll view around it coming or going.
+    wide: std::cell::Cell<bool>,
     drag: Option<(Slot, f32, f32)>,
     /// Row height and position of a press on the wallet names.
     held_rows: Option<(f32, f32)>,
@@ -174,6 +180,7 @@ impl Timeline {
             zoom,
             rows: self.rows,
             known: self.known,
+            pinching: self.pinching,
             paths: self.paths.take(),
             start: start.map(|s| s.at_scale(scale)),
             ..Default::default()
@@ -183,6 +190,7 @@ impl Timeline {
     fn set_zoom(&mut self, zoom: f32, first: Option<usize>) {
         self.fold.clear();
         self.over = 0.;
+        self.live = None;
         self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         self.fraction = 0.;
         if let Some(col) = first.and_then(|n| self.index.get()?.columns.get(n)) {
@@ -277,14 +285,24 @@ fn scales(tk: &Tk, selected: Scale) -> El {
 
 // Spend spare horizontal space on names without losing a period or moving
 // the date axis when different wallets enter the viewport.
-fn columns(width: f32, rem: f32, minimum: f32, count: usize) -> (usize, f32) {
-    let base = rem * if width >= 36. * rem { 6.75 } else { 6. };
-    let visible = (((width - base) / minimum).clamp(1., 12.) as usize).min(count);
+const MAX_COLUMNS: f32 = 12.;
+
+/// The least width of the wallet names.
+fn names(width: f32, rem: f32) -> f32 {
+    rem * if width >= 36. * rem { 6.75 } else { 6. }
+}
+
+/// The width of the wallet names beside `shown` columns.
+fn names_beside(width: f32, rem: f32, minimum: f32, shown: f32) -> f32 {
+    let base = names(width, rem);
     let limit = (width * 0.2).min(13. * rem).max(base);
-    (
-        visible,
-        (width - minimum * visible as f32).clamp(base, limit),
-    )
+    (width - minimum * shown).clamp(base, limit)
+}
+
+fn columns(width: f32, rem: f32, minimum: f32, count: usize) -> (usize, f32) {
+    let room = (width - names(width, rem)) / minimum;
+    let visible = (room.clamp(1., MAX_COLUMNS) as usize).min(count);
+    (visible, names_beside(width, rem, minimum, visible as f32))
 }
 
 const MIN_ZOOM: f32 = -1.;
@@ -439,10 +457,18 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let index = h.index(ui);
     let min_w = min_column(tk.r(1.), h.zoom);
     let (visible, label_w) = columns(width, tk.r(1.), min_w, index.columns.len());
+    let live = h.live.filter(|w| w[1] <= index.columns.len() as f32);
+    let (position, shown, label_w) = match live {
+        Some([lo, hi]) => {
+            let label_w = names_beside(width, tk.r(1.), min_w, hi - lo);
+            (lo, hi - lo, label_w)
+        }
+        None => (h.position(index, visible), visible as f32, label_w),
+    };
+    let visible = shown.ceil() as usize;
     h.visible.set(visible);
-    let position = h.position(index, visible);
     let first = position.floor() as usize;
-    let end = (position.ceil() as usize + visible).min(index.columns.len());
+    let end = ((position + shown).ceil() as usize).min(index.columns.len());
     let cols = &index.columns[first..end];
     let lanes = cols
         .iter()
@@ -459,8 +485,9 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         rem: tk.r(1.),
         position,
     };
-    let strip = (count > visible || count > 1 && (h.zoom != 0. || h.brush.active()))
-        .then(|| overview::strip(tk, h, index, span, label_w, hide));
+    let strip =
+        (count > visible || live.is_some() || count > 1 && (h.zoom != 0. || h.brush.active()))
+            .then(|| overview::strip(tk, h, index, span, label_w, hide));
     if lanes.is_empty() {
         return card
             .child(
@@ -475,7 +502,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(scope);
     }
     let grid_w = width.max(label_w + min_w);
-    let cell_w = (grid_w - label_w) / visible as f32;
+    let cell_w = (grid_w - label_w) / shown;
     let labels: Vec<_> = cols
         .iter()
         .enumerate()
@@ -518,7 +545,10 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     board.voids = board.find_voids();
     board.fit_amounts();
     board.offset = position.fract() * board.cell_w;
-    board.width = board.width.max(label_w + board.cell_w * visible as f32);
+    board.width = board.width.max(label_w + board.cell_w * shown);
+    if h.drag.is_none() && !h.brush.active() && h.held_rows.is_none() {
+        h.wide.set(board.width > width + 0.5);
+    }
     let (graph, details, vertical) = board.render();
     answer::card(app, tk, &board, layer);
     tail::card(app, tk, &board, layer);
@@ -533,7 +563,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .min_w(0.)
                 .child({
                     let plot = navigation::interactive_plot(graph, &board, vertical);
-                    if board.width > width + 0.5 {
+                    if h.wide.get() {
                         ui::table::hscroll(
                             "history-wide-amount",
                             t("transactions:timeline.title"),

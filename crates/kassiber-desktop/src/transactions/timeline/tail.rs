@@ -14,7 +14,10 @@ use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::button::{Variant, icon_button};
+use crate::ui::{
+    self,
+    button::{Variant, icon_button},
+};
 
 pub(in crate::transactions) const TAG: &str = "txs.timeline.tail";
 const READ: &str = "txs.timeline.tail.read";
@@ -191,7 +194,7 @@ pub(super) fn hatch(
     left: impl Fn(usize) -> f32,
     width: f32,
     [top, height]: [f32; 2],
-) -> Option<El> {
+) -> Option<[El; 2]> {
     if board.hide {
         return None;
     }
@@ -223,7 +226,14 @@ pub(super) fn hatch(
     let day = Slot::new(&end.through, Scale::Day).label(Scale::Day);
     let label = tr("transactions:timeline.tail.until", &[("date", &day)]);
     let wallet = name.clone();
-    Some(
+    let font = tk.t2xs(500.);
+    let room = (w - tk.r(1.25)).max(0.);
+    let fits = |s: &str| ui::table::text_width(s, font) + tk.r(0.75) <= room;
+    // The date is the news. Without room for the sentence, keep that whole.
+    let shown = [label.clone(), format!("– {day}"), day]
+        .into_iter()
+        .find(|s| fits(s));
+    Some([
         el().key(format!("history-tail-{lane}"))
             .absolute(x, top + 1.)
             .size(w, height - 2.)
@@ -237,26 +247,22 @@ pub(super) fn hatch(
                 a.txs.answers.close();
                 a.txs.tails.open = Some(wallet.clone());
             })
-            .child(canvas(lines).absolute(0., 0.).size(w, height).inert())
-            .child(
+            .child(canvas(lines).absolute(0., 0.).size(w, height).inert()),
+        el().key(format!("history-until-{lane}"))
+            .absolute(x + tk.r(0.75), top + height / 2. - tk.r(0.625))
+            .size(room, tk.r(1.25))
+            .inert()
+            .a11y_hidden()
+            .children(shown.map(|label| {
                 row()
-                    .absolute(tk.r(0.75), height / 2. - tk.r(0.625))
-                    .h(tk.r(1.25))
-                    .max_w((w - tk.r(1.25)).max(0.))
+                    .h_full()
                     .center_y()
                     .px(tk.r(0.375))
                     .radius(tk.r(0.625))
                     .fill(tk.card)
-                    .inert()
-                    .child(
-                        text(label)
-                            .font(tk.t2xs(500.))
-                            .color(tk.muted_fg)
-                            .truncate()
-                            .shrink(),
-                    ),
-            ),
-    )
+                    .child(text(label).font(font).color(tk.muted_fg))
+            })),
+    ])
 }
 
 pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {

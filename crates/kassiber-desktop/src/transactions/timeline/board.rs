@@ -648,7 +648,13 @@ impl Board<'_> {
         let font = self.amount_font(&top, width - icon);
         let icon_fits =
             ui::table::text_width(&top, font) + 2. * self.padding() + tk.r(1.125) <= width;
-        let resting = if pinned { 0.12 } else { 0.036 };
+        // On white the text colour only greys a card. Tint it with the brighter one.
+        let (ink, resting, hovered) = match (tk.dark, pinned) {
+            (true, true) => (tone.fg, 0.12, 0.12),
+            (true, false) => (tone.fg, 0.036, 0.12),
+            (false, true) => (tone.ring.alpha(1.), 0.24, 0.24),
+            (false, false) => (tone.ring.alpha(1.), 0.11, 0.2),
+        };
         let node = rune::col()
             .key(format!("history-cell-{lane}-{}", self.first + col))
             .px(self.padding())
@@ -657,7 +663,7 @@ impl Board<'_> {
             .fill(if gap {
                 tk.warn.bg
             } else {
-                tk.card.mix(tone.fg, resting)
+                tk.card.mix(ink, resting)
             })
             .border(
                 if selected { 2. } else { 1. },
@@ -728,7 +734,7 @@ impl Board<'_> {
                 .focus_highlight(tone.fg.alpha(0.04))
         } else {
             let node = node
-                .hover_fill(tk.card.mix(tone.fg, 0.12))
+                .hover_fill(tk.card.mix(ink, hovered))
                 .hover_border(tone.fg);
             if activity.review || !full {
                 node
@@ -849,6 +855,18 @@ impl Board<'_> {
                 Some(row) => ends[row] = last,
                 None => ends.push(last),
             }
+        }
+        // Shorter stays go on top. The arrows of a longer one pass beside them,
+        // while theirs would have to run through it.
+        let mut longest = vec![0; ends.len()];
+        for (v, &row) in self.voids.iter().zip(&void_rows) {
+            let stay = v.to.map_or(0, |to| to.col.saturating_sub(v.from.col));
+            longest[row] = longest[row].max(stay);
+        }
+        let mut order: Vec<_> = (0..ends.len()).collect();
+        order.sort_by_key(|&row| longest[row]);
+        for row in &mut void_rows {
+            *row = order.iter().position(|r| r == row).unwrap();
         }
         let extra = !self.voids.is_empty();
         let depth = ends.len().div_ceil(2);
@@ -1087,12 +1105,16 @@ impl Board<'_> {
             );
         }
         let mut tails = vec![];
+        let mut until = vec![];
         for (i, &lane) in self.lanes.iter().enumerate() {
             let left = |c: usize| self.cell_w * c as f32 - self.offset;
             let area = [boundary(i), boundary(i + 1) - boundary(i)];
             if fold.opacity(i) == 1. {
                 let width = self.width - self.label_w;
-                tails.extend(super::tail::hatch(self, lane, left, width, area));
+                if let Some([hatch, label]) = super::tail::hatch(self, lane, left, width, area) {
+                    tails.push(hatch);
+                    until.push(label);
+                }
             }
         }
         for (c, column) in self.columns.iter().enumerate() {
@@ -1443,6 +1465,8 @@ impl Board<'_> {
                     .opacity(context),
             );
         }
+        // On top of the arrows, which would otherwise cross the date.
+        overlays.extend(until);
         plot = plot
             .child(
                 canvas(shape)

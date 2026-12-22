@@ -6,7 +6,9 @@ use std::rc::Rc;
 
 use rune::{Drag, El, Key, KeyEvent, Phase, Shape, Tx, el};
 
-use super::{Index, MAX_ZOOM, MIN_ZOOM, Scale, Slot, Timeline, columns, min_column};
+use super::{
+    Index, MAX_COLUMNS, MAX_ZOOM, MIN_ZOOM, Scale, Slot, Timeline, columns, min_column, names,
+};
 use crate::{
     app::App,
     i18n::{t, tr},
@@ -119,16 +121,69 @@ impl Span {
     }
 
     /// The zoom at which the board shows `n` columns, as far as they stay readable.
-    fn zoom(&self, n: usize) -> f32 {
-        let names = columns(self.width, self.rem, self.width, 1).1;
-        ((self.width - names).max(1.) / (n as f32 + 0.5) / min_column(self.rem, 0.))
+    fn zoom(&self, n: f32) -> f32 {
+        let names = names(self.width, self.rem);
+        ((self.width - names).max(1.) / (n + 0.5) / min_column(self.rem, 0.))
             .log(1.4)
             .clamp(MIN_ZOOM, MAX_ZOOM)
     }
 
+    /// The reverse, in parts of columns: what a hand between two steps sees.
+    fn wide(&self, zoom: f32) -> f32 {
+        let room = (self.width - names(self.width, self.rem)) / min_column(self.rem, zoom);
+        (room - (zoom - MIN_ZOOM).min(0.5))
+            .clamp(1., MAX_COLUMNS)
+            .min(self.count as f32)
+    }
+
+    /// Follows a hand that is still moving. Only letting go needs whole columns.
+    fn follow(&self, h: &mut Timeline, part: Part, [lo, hi]: [f32; 2]) {
+        let n = (hi - lo).clamp(self.wide(MAX_ZOOM), self.wide(MIN_ZOOM));
+        let lo = if part == Part::Start { hi - n } else { lo };
+        h.zoom = self.zoom(n);
+        self.live(h, lo, n);
+    }
+
+    fn live(&self, h: &mut Timeline, lo: f32, n: f32) {
+        let lo = lo.clamp(0., self.count as f32 - n);
+        h.fold.clear();
+        h.pending_jump = None;
+        h.live = Some([lo, lo + n]);
+    }
+
+    /// Scales about `share` of the way across the board. False at the last step.
+    pub fn pinch(&self, h: &mut Timeline, delta: f32, share: f32) -> bool {
+        let [lo, hi] = h.live.unwrap_or_else(|| {
+            if self.visible < self.count {
+                h.zoom = self.zoom(self.visible as f32);
+            }
+            self.window()
+        });
+        let next = (h.zoom + delta).clamp(MIN_ZOOM, MAX_ZOOM);
+        if next == h.zoom {
+            return false;
+        }
+        h.zoom = next;
+        h.over = 0.;
+        let n = self.wide(next);
+        self.live(h, lo + share * (hi - lo - n), n);
+        true
+    }
+
+    pub fn settle(&self, h: &mut Timeline) {
+        let Some([lo, hi]) = h.live else { return };
+        let n = (hi - lo).round();
+        if n as usize == self.count {
+            h.set_zoom(h.zoom, Some(0));
+        } else {
+            self.resize(h, Part::End, [lo.round(), lo.round() + n]);
+        }
+    }
+
     /// Shows about `lo..hi`, keeping the limiter that is not held in place.
     fn resize(&self, h: &mut Timeline, part: Part, [lo, hi]: [f32; 2]) {
-        h.zoom = self.zoom(((hi - lo).round() as usize).clamp(1, self.count));
+        h.live = None;
+        h.zoom = self.zoom((hi - lo).round().clamp(1., self.count as f32));
         let visible = self.fits(h.zoom);
         let first = if part == Part::Start {
             (hi.round() as usize).saturating_sub(visible)
@@ -178,7 +233,7 @@ impl Span {
             } else {
                 Scale::Year
             };
-            let zoom = self.zoom(periods(scale));
+            let zoom = self.zoom(periods(scale) as f32);
             h.rescale(scale, Some(from), zoom);
         } else if wanted < self.fits(MAX_ZOOM) as f32 - 0.5 && h.scale != Scale::Day {
             let scale = if h.scale == Scale::Year {
@@ -191,6 +246,7 @@ impl Span {
     }
 
     fn restore(&self, h: &mut Timeline, held: &Held) {
+        h.live = None;
         h.zoom = held.zoom;
         h.pan(held.at[0], self.fits(held.zoom));
     }
@@ -200,7 +256,10 @@ impl Span {
     pub fn squeeze(self) -> impl Fn(&mut App, &mut Drag, &mut Tx) + 'static {
         move |a: &mut App, d: &mut Drag, tx: &mut Tx| {
             let h = &mut a.txs.timeline;
-            tx.instant();
+            // Follow the hand at once. Letting go eases into whole columns.
+            if d.phase != Phase::Up {
+                tx.instant();
+            }
             if d.phase == Phase::Down {
                 let at = self.window();
                 d.data = (d.w - d.x).max(6. * self.rem);
@@ -226,7 +285,7 @@ impl Span {
             held.now = [lo, (lo + wanted).min(count)];
             if d.phase == Phase::Move {
                 h.known[0] = true;
-                self.resize(h, held.part, held.now);
+                self.follow(h, held.part, held.now);
                 h.brush.held = Some(held);
             } else if d.dx != 0. {
                 self.commit(h, held.part, held.now);
@@ -298,8 +357,11 @@ impl Nav {
     fn drag(self, part: Part) -> impl Fn(&mut App, &mut Drag, &mut Tx) + 'static {
         move |a: &mut App, d: &mut Drag, tx: &mut Tx| {
             let h = &mut a.txs.timeline;
-            // The board and the limiters follow the hand at once, never springing after it.
-            tx.instant();
+            // The board and the limiters follow the hand at once, never springing
+            // after it. Letting go eases into whole columns.
+            if d.phase != Phase::Up {
+                tx.instant();
+            }
             let axis = &self.axis;
             let span = self.visible as f32;
             match d.phase {
@@ -349,7 +411,7 @@ impl Nav {
                         }
                         // A press without a movement must not switch the period.
                         part if up && d.dx != 0. => self.commit(h, part, held.now),
-                        part if !up => self.resize(h, part, held.now),
+                        part if !up => self.follow(h, part, held.now),
                         _ => {}
                     }
                     if !up {
@@ -456,7 +518,13 @@ pub(super) fn strip(tk: &Tk, h: &Timeline, index: &Index, span: Span, left: f32,
         bounds: (0..=bins).map(extent).collect(),
         pitch: tw / bins as f32,
     };
-    let window = h.brush.held.as_ref().map_or(span.window(), |held| held.now);
+    let window = h
+        .brush
+        .held
+        .as_ref()
+        .map(|held| held.now)
+        .or(h.live)
+        .unwrap_or(span.window());
     let frame = Frame {
         x0: left,
         width: tw,
