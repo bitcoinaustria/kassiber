@@ -387,6 +387,7 @@ impl Daemon {
                     | "ui.node.stop"
                     | "ui.network.offline"
                     | "ui.network.offline.set"
+                    | crate::connections::CANCEL
                     | "ui.freshness.cancel"
                     | "ui.freshness.pause"
                     | "ui.freshness.resume"

@@ -1022,10 +1022,23 @@ address when present. The daemon does not persist anything; callers use the
 preview to confirm a descriptor produces the expected wallet before
 committing.
 
+<a id="review-operations"></a>
+
 `ui.wallets.import_file` accepts `wallet`, `source_file`, and `source_format`
 for wallet-scoped CSV/JSON imports, and `changed_rows` (`skip` or `import`),
 the answer to an `import_changed_rows` refusal
 ([re-importing a newer export](imports.md#re-importing-a-newer-export)).
+For both this request and `ui.connections.exchange.sync`,
+`error.details.rows` contains up to 20 examples. The desktop uses
+`occurred_at`, `asset`, `stored_amount`, `file_amount`, `stored_fee` and
+`file_fee` to show the differences. Both values in a pair are exact decimal
+strings in the indicated asset. For a sync the file fields hold the exchange's
+values. The desktop returns `error.details.changed_rows_digest` as `args.changed_rows_digest`
+with its answer. The daemon checks the wallet, source format and all
+unresolved differences again before writing. A changed set produces a new
+question. If the differences disappeared, the old answer is invalid.
+A saved error code alone cannot authorize an answer. Older clients that
+pass a choice without the digest retain the CLI's explicit option.
 `source_format="bisq_csv"` also requires `companion_file` and `timezone`, and
 imports the [Bisq](../exchanges/bisq.md) escrow ledger in full mode, with
 `wallet` optional. Wallet CSV import results include `inserted_records`,
@@ -1245,14 +1258,48 @@ defaults `all` for read-only and `single` for wallet history), and either
 steps, and a pre-filled `/api-keys/authorize` link the user opens in their own
 browser.
 
-`ui.connections.btcpay.test` makes a single Greenfield request against
+`ui.connections.btcpay.test` sends a Greenfield GET using
 the saved-backend or inline instance credentials plus `store_id` (and optional
 `payment_method_id`, defaulting to `BTC-CHAIN`) to confirm that wallet history
 is readable. It returns `{backend, store_id, payment_method_id, ok: true}` on
 success, and otherwise propagates the structured error codes (`auth_error`
 with `details.missing_permission`, `not_found`, `network_error`) the sync path
-uses. `ui.backends.btcpay.test` stays a one-request store-list probe for
-connection health. Nothing is persisted.
+uses. `ui.backends.btcpay.test` checks connection health by listing stores.
+Both checks can [retry the same GET](backends.md#btcpay-server-greenfield-api)
+within the original grant and deadline. Neither saves a result.
+
+### Exchange and Coinos reads
+
+[Exchange setup and sync](exchange-desktop.md#daemon-kinds) and Coinos
+account reads can finish out of order. Match replies by `request_id`. The
+daemon accepts up to eight simultaneous provider reads and one sync per
+wallet. Exceeding either limit returns the retryable
+`project_operation_in_progress`. Local status stays available during
+provider requests and backoff. Each read has a single terminal response.
+A finite JSONL input ending at EOF drains accepted requests. Explicit
+shutdown, lock and book replacement cancel outstanding reads. If setup has
+already committed, the create response still identifies the saved wallets
+and any Coinos `refresh` targets. The cancelled first sync returns
+`sync_error.code` of `cancelled` and writes neither history nor a sync receipt.
+
+Live JSONL clients can include `report_progress: true` alongside a nonempty
+string `request_id` at the top level. This applies to exchange test, preview,
+create and sync and to Coinos test, discovery and create. During a read the
+daemon may send `<request kind>.progress` with that ID before the terminal
+response. It samples changes at most once per second. The data contains
+only `requests` (HTTP attempts started, including retries) and
+`wait_seconds` (the current provider pause rounded up, otherwise zero).
+Total read time depends on how much history remains and any further
+pauses. Clients that omit the flag receive only the terminal response.
+
+`ui.connections.exchange.cancel` is a local operator action. Pass only
+`target_request_id`, a nonempty string naming a pending exchange test or
+preview or a Coinos test or discovery. A unique match returns
+`cancelled: true` and the original read ends with `cancelled`. A missing,
+ambiguous or ineligible target returns `cancelled: false`. There is no
+standing cancellation for a future request. The desktop uses this on
+dismissal and input changes, even during an active freshness run. The assistant and MCP have no access to
+these requests.
 
 `ui.connections.coinos.key_guide`, `.test`, `.discover` and `.create` are the
 desktop's one Coinos setup (Rust only, never AI tools;
@@ -1265,8 +1312,10 @@ of the payment list) and `create` with `sync: true` (the account's first
 sync) contact Coinos, each under a consent for that request. `discover`
 returns the plan (wallets with free labels, counts, held and Savings rows,
 the on-chain and Liquid counterparts no owned wallet observes, prompts) and
-writes nothing; `create` checks every input and label before its first write
-and removes what it created when a later step fails.
+writes nothing. `create` checks the inputs and labels, reserves the writer
+and commits the local bundle together. A local failure rolls back the
+bundle. If the optional first account sync fails after that commit, the
+connection stays saved and the result includes `sync_error`.
 
 `ui.connections.bullbitcoin_wallet.create` configures Bull's unified mobile
 wallet CSV in one of two modes. The default `wallet_sources` mode accepts
@@ -1583,7 +1632,17 @@ before the kind's handler runs, the daemon compares it with the open book
 and refuses a mismatch with `stale_context`, so nothing in that request
 reaches a handler, a provider or a tool. Desktop dialogs that span an
 asynchronous step use it, and every desktop `ai.chat` turn carries the book
-it was asked in (see [AI](ai.md)).
+it was asked in (see [AI](ai.md)). The exchange and Coinos handlers
+retain the checked book context. They check it again when preparing a
+read, under the write lock when saving a connection and before publishing
+a sync. A change of active book during a request cannot redirect the save.
+
+Successful `ui.wallets.import_file` and `ui.wallets.import_samourai`
+requests normally end the desktop daemon session.
+If an exchange read is pending, the session stays open. The file receives
+its own receipt immediately after import. A sync checks the current book
+again when it publishes, including any rows just imported. Lock, shutdown,
+offline mode and a book switch still interrupt outstanding reads.
 
 `status.data.database_encrypted` reflects the live database file, so desktop
 views should prefer it over persisted UI identity when deciding whether a
@@ -1816,8 +1875,9 @@ source-scoped to that wallet, while a book/global refresh can enqueue the
 remaining wallet, rate, and journal jobs without duplicating the already queued
 source.
 
-The desktop uses `ui.wallets.sync_checked` for **Sync Current Wallet** and
-for Refresh and Full rescan on non-exchange wallet pages. Exchange API wallets
+The desktop uses `ui.wallets.sync_checked` for **Sync Current Wallet**,
+Refresh and Full rescan on non-exchange wallet pages, and the Spending and
+Savings refreshes after [Coinos setup](coinos.md#desktop-setup). Exchange API wallets
 use `ui.connections.exchange.sync` instead. The desktop supplies the active
 book scope when known, but that path has no `expected_wallet_id` check.
 
@@ -1825,6 +1885,8 @@ The daemon advertises `ui.wallets.sync_checked` in
 `daemon.ready`. It requires `expected_scope`, `wallet`, `expected_wallet_id`
 and an explicit `process_journals` boolean. The menu sends `false`. Refresh
 and Full rescan on the page send `true` for the usual local journal step.
+Coinos follow-ups also send `true` and use the ID from the save reply for
+both `wallet` and `expected_wallet_id`.
 The plan must select that single ID. A reassigned name or a name matching
 another wallet's ID returns `stale_context` before queueing work or contacting a backend.
 The worker revalidates the selection before execution. The desktop never

@@ -1021,6 +1021,14 @@ impl Daemon {
         self.stdin.take();
     }
 
+    pub fn end_with_unterminated_line(&mut self, line: &str) {
+        self.stdin
+            .take()
+            .unwrap()
+            .write_all(line.as_bytes())
+            .unwrap();
+    }
+
     /// Wait for the exit: (status code, stderr).
     pub fn wait(&mut self) -> (Option<i32>, String) {
         self.close_stdin();

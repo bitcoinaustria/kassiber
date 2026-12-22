@@ -416,10 +416,15 @@ pub fn backend_required(app: &App, c: &Conn) -> bool {
 
 /// `isWalletSyncRunning`: this page's sync, a book refresh touching it, or an exchange sync.
 pub fn sync_running(app: &App) -> bool {
+    sync_running_for(app, &app.wallets.detail.wallet)
+}
+
+/// The cached exchange card can belong to a page we already left.
+pub(super) fn sync_running_for(app: &App, wallet: &str) -> bool {
     app.wallets.detail.syncing
         || app.wallets.detail.reconnect.is_some()
         || app.busy.syncing
-        || crate::wallets::add::exchange::sync_pending(app)
+        || crate::wallets::add::exchange::pending_for(app, wallet)
 }
 
 /// The Status card's Sync now (network egress, only from a press): an exchange wallet syncs
@@ -1856,12 +1861,14 @@ mod transient_tests {
             "id": "x", "label": "Kraken", "kind": "kraken", "backend": {"name": "kraken"}
         })]);
         sync_now(&mut app);
-        let ex = &app.wallets.add.exchange;
         assert!(
-            ex.syncs.iter().any(|(w, _, _)| w == "x"),
+            app.sent.iter().any(|(kind, args)| kind == "ui.connections.exchange.sync" && args["wallet"] == "x"),
             "the exchange sync was sent"
         );
         assert!(!app.wallets.detail.syncing, "not the generic wallet sync");
+        assert!(sync_running(&app));
+        app.wallets.detail.wallet = "another".into();
+        assert!(!sync_running(&app), "another wallet is still usable");
     }
 
     /// A book refresh re-reads the open wallet once and starts no refresh of its own (which

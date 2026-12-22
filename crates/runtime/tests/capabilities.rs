@@ -168,6 +168,11 @@ fn tables_match_python() {
             "ui.connections.exchange.preview",
             "ui.connections.btcpay.test",
         ),
+        // Only a live desktop test, discovery or preview can be cancelled.
+        (
+            "ui.connections.exchange.cancel",
+            "ui.wallets.identify_onchain.cancel",
+        ),
         // The asset preview of a provider file before its wallet exists.
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
         ("ui.wallets.read_public_export", "wallets.reveal_descriptor"),

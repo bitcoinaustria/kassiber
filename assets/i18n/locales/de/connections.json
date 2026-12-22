@@ -1948,13 +1948,13 @@
     "autoPairSkipped": "Die automatische Verknüpfung wurde übersprungen: {{message}}"
   },
   "exchange": {
-    "intro": "Kassiber liest deinen {{provider}}-Verlauf über einen API-Key, der nur lesen darf. Kassiber handelt nie, hebt nie ab und bewegt kein Guthaben, und kontaktiert {{provider}} nur, wenn du den Key testest oder „Sync starten“ drückst.",
+    "intro": "Kassiber prüft deinen Key und importiert deinen {{provider}}-Verlauf auf Anfrage. Dafür reichen Leserechte. Kassiber kann weder handeln noch Guthaben abheben oder überweisen.",
     "guide": {
       "title": "API-Key nur zum Lesen erstellen",
       "kraken": "Öffne in Kraken Einstellungen → API und erstelle einen neuen Key. Kopiere den API-Key und den Private Key; Kraken zeigt den Private Key nur einmal an.",
-      "coinbase": "Öffne in Coinbase Einstellungen → API und erstelle einen Key für deine BTC-Wallet. Kopiere den API-Key und sein Secret. Kassiber signiert mit diesem Key und Secret; Key-Dateien der Coinbase Developer Platform werden noch nicht unterstützt.",
+      "coinbase": "Erstelle in der Coinbase Developer Platform einen Secret API Key für die gewünschten Portfolios. Wähle ECDSA (ES256) und erlaube nur „View“. Kopiere den vollständigen Key-Namen (organizations/…/apiKeys/…) und den privaten PEM-Key samt BEGIN- und END-Zeile. Die Coinbase-App unterstützt Ed25519 hier nicht.",
       "binance": "Öffne in Binance Konto → API-Verwaltung, erstelle einen systemgenerierten Key und bearbeite seine Beschränkungen. Kopiere den API-Key und den Secret Key; Binance zeigt das Secret nur einmal an. Kassiber lehnt einen Key ab, der mehr als lesen darf.",
-      "bitpanda": "Öffne in Bitpanda Kontoeinstellungen → API-Keys → Neuer API-Key. Bitpanda zeigt den Key nur einmal an, und er läuft spätestens nach einem Jahr ab. Kassiber lehnt einen Key ab, der handeln darf.",
+      "bitpanda": "Öffne in Bitpanda Kontoeinstellungen → API-Keys → Neuer API-Key. Wähle nur „transaction“ und „trading“. „trading“ erlaubt das Lesen der Asset-Liste. Kopiere den Key gleich nach dem Erstellen. Er läuft spätestens nach einem Jahr ab.",
       "bitvavo": "Öffne in Bitvavo Einstellungen → API → Neuen API-Key hinzufügen. Aktiviere nur View access, trage bei Bedarf die IP-Adresse dieses Computers in die IP-Whitelist ein und bestätige mit deinem 2FA-Code. Kopiere den API-Key und das Secret; Bitvavo zeigt beide nur einmal an. Bitvavo verrät Kassiber nicht, was ein Key darf, also lass Handel und Auszahlungen selbst ausgeschaltet.",
       "bitstamp": "Öffne in Bitstamp Einstellungen → API-Zugang und erstelle einen neuen Key. Schalte nur die unten genannten Leseberechtigungen ein, bestätige mit deinem Zwei-Faktor-Code, kopiere den API-Key und das Secret (Bitstamp zeigt das Secret nur einmal an) und aktiviere den Key über die Bestätigungs-E-Mail. Bitstamp verrät Kassiber nicht, was ein Key sonst noch darf, also lass alle Berechtigungen für Handel, Auszahlungen, Einzahlungen und Übertragungen ausgeschaltet.",
       "bitfinex": "Öffne in Bitfinex Konto → API Keys → Create New Key und wähle nur Leserechte. Bitfinex schickt einen Bestätigungslink per E-Mail; danach kopierst du den API-Key und das API-Key-Secret, das Bitfinex nur einmal anzeigt. Optional beschränkst du den Key auf deine IP-Adresse. Kassiber lehnt einen Key mit Schreibrechten ab.",
@@ -1967,10 +1967,12 @@
       "open": "API-Key-Seite von {{provider}} öffnen"
     },
     "field": {
+      "coinbaseName": "CDP-Key-Name",
       "apiKey": "API-Key",
       "secret": {
         "kraken": "Private Key",
-        "coinbase": "API-Secret",
+        "coinbase": "Privater ECDSA-Key (PEM)",
+        "bitvavo": "API-Secret",
         "binance": "Secret Key",
         "bitstamp": "API-Secret",
         "bitfinex": "API-Key-Secret",
@@ -1978,10 +1980,14 @@
       },
       "stored": "Kassiber speichert den Key mit diesem Buch (verschlüsselt, wenn das Buch es ist) und zeigt ihn nie wieder an."
     },
+    "progress": {
+      "request": "API-Anfrage {{number}} läuft…",
+      "pause": "API-Anfrage {{number}} · Weiter in {{seconds}} s"
+    },
     "test": {
       "button": "Verbindung testen",
       "pending": "Wird getestet…",
-      "explain": "Beim Verbindungstest kontaktiert Kassiber {{provider}} zum ersten Mal: Es signiert ein bis drei Leseanfragen mit diesem Key. Gespeichert wird erst, wenn du die Verbindung hinzufügst.",
+      "explain": "Der Test prüft den Zugang zu {{provider}} mit wenigen Leseanfragen. Erst beim Hinzufügen wird der Key gespeichert. Der vollständige Import kann mehrere Minuten dauern.",
       "okReadOnly": "Der Key funktioniert, und {{provider}} bestätigt, dass er nur lesen darf.",
       "okUnknown": "Der Key funktioniert. {{provider}} gibt nicht an, was ein Key sonst noch darf; prüfe daher, dass nur die oben genannten Leserechte eingeschaltet sind.",
       "changed": "Der Key hat sich seit dem letzten Test geändert. Teste ihn erneut, bevor du die Verbindung hinzufügst."
@@ -1994,13 +2000,34 @@
     "syncAfter": "{{provider}}-Verlauf gleich nach dem Hinzufügen importieren",
     "added": {
       "title": "{{provider}} verbunden",
+      "syncFailed": "Verbindung gespeichert, erster Import fehlgeschlagen",
+      "retry": "{{error}} Mit „Sync starten“ in {{label}} kannst du es erneut versuchen.",
       "body": "{{label}} wurde gespeichert. Klicke auf der Verbindungsseite auf „Sync starten“, um den Verlauf zu importieren.",
       "importedBody_one": "{{count}} Transaktion in {{label}} importiert.",
       "importedBody_other": "{{count}} Transaktionen in {{label}} importiert."
     },
     "error": {
-      "auth": "{{provider}} hat den Key abgelehnt. Prüfe, ob er gültig und vollständig kopiert ist, von dieser IP-Adresse aus erlaubt ist und genau die oben genannten Leserechte hat.",
+      "auth": "{{provider}} hat den Key abgelehnt. Prüfe, ob er gültig und vollständig kopiert ist, von deiner IP-Adresse aus erlaubt ist und die benötigten Leserechte hat.",
       "rateLimited": "{{provider}} begrenzt gerade die Anfragen. Warte eine Minute und versuche es erneut.",
+      "retryAfter_one": "{{provider}} begrenzt gerade die Anfragen. Versuche es in {{count}} Sekunde erneut.",
+      "retryAfter_other": "{{provider}} begrenzt gerade die Anfragen. Versuche es in {{count}} Sekunden erneut.",
+      "blocked": "{{provider}} hat diese IP-Adresse vorübergehend gesperrt. Warte mit einem neuen Versuch, bis die Sperre abgelaufen ist.",
+      "unavailable": "{{provider}} ist vorübergehend nicht verfügbar. Versuche es später erneut.",
+      "credentialEcho": "Die Antwort von {{provider}} enthielt API-Zugangsdaten. Es wurde nichts importiert. Widerrufe den Key und ersetze ihn.",
+      "sourceChanged": "Die Verbindung zu {{provider}} hat sich während des Abrufs geändert. Es wurde nichts importiert. Prüfe die Wallet und den API-Key und starte den Sync erneut.",
+      "readBusy": "Ein API-Abruf läuft bereits. Warte, bis er abgeschlossen ist.",
+      "checkAgain": "Beim letzten Abruf gab es abweichende Beträge. Starte den Sync erneut, um die aktuellen Unterschiede zu prüfen.",
+      "clock": "{{provider}} hat die Zeit oder Reihenfolge der Anfrage abgelehnt. Prüfe die Systemzeit und verwende für Kassiber einen eigenen Key.",
+      "ipDenied": "{{provider}} erlaubt diesen Key von deiner IP-Adresse aus nicht. Prüfe die Liste der zugelassenen Adressen für den Key.",
+      "inactive": "Aktiviere den API-Key bei {{provider}} und bestätige ihn per E-Mail.",
+      "writeAccess": "Dieser {{provider}}-Key hat zusätzliche Rechte. Erstelle einen eigenen Key mit den erforderlichen Leserechten und lass alle anderen Rechte ausgeschaltet.",
+      "locked": "{{provider}} hat den Zugang vorübergehend gesperrt. Prüfe, ob der Key abgelaufen oder gelöscht ist, und warte das Ende der Sperre ab.",
+      "coinbaseKey": "Coinbase benötigt einen ECDSA-Key aus der Coinbase Developer Platform. Füge den vollständigen Namen (organizations/…/apiKeys/…) und den gesamten privaten PEM-Key ein.",
+      "krakenSecret": "Der private API-Key von Kraken ist unvollständig oder ungültig. Kopiere das gesamte API-Secret aus Kraken und füge es unverändert ein.",
+      "fullHistory": "Diese Wallet nutzt die vollständige Binance-Transaktionshistorie. Die API enthält keine passenden IDs. Verwende für dieses Konto weiter die CSV-Datei. Ein anderes Konto kannst du unter einem eigenen Namen verbinden.",
+      "reviewBookings": "{{provider}} meldet, dass bereits erfasste Buchungen den Kontostand nicht verändert haben. Prüfe die betroffenen Beträge und Gebühren, bevor du sie ausschließt und erneut synchronisierst.",
+      "bitpandaWrite": "Dieser Bitpanda-Key hat Schreibrechte oder unbekannte Rechte. Erstelle einen Key nur mit „transaction“ und „trading“.",
+      "bitpandaRead": "Der Bitpanda-Key benötigt beide Leserechte „transaction“ und „trading“.",
       "offline": "Der Offline-Modus ist an, daher hat Kassiber {{provider}} nicht kontaktiert. Schalte den Offline-Modus aus, um zu testen oder zu synchronisieren.",
       "consent": "Kassiber hat für diese Anfrage keine Freigabe erhalten. Starte die Aktion erneut.",
       "protocol": "{{provider}} hat so geantwortet, dass Kassiber die Antwort nicht sicher lesen kann. Es wurde nichts importiert.",
@@ -2020,7 +2047,8 @@
     },
     "sync": {
       "title": "{{provider}}-API",
-      "body": "Kassiber kontaktiert {{provider}} nur, wenn du „Sync starten“ oder die Aktualisierung in der Titelleiste drückst. Die Hintergrundaktualisierung und der Assistent syncen Börsenkonten nie.",
+      "body": "Mit „Sync starten“ oder der Aktualisierung in der Titelleiste liest Kassiber den Verlauf bei {{provider}}. Das kann mehrere Minuten dauern. Hintergrundaktualisierung und Assistent lösen keinen Sync aus.",
+      "statusFailed": "Die Liste der Börsenverbindungen konnte nicht geladen werden. Starte die Aktualisierung erneut.",
       "button": "Sync starten",
       "running": "Sync läuft…",
       "key": "API-Key nur zum Lesen",
@@ -2036,8 +2064,10 @@
       "balanceUnavailable": "Aus dem Verlauf nicht eindeutig ablesbar",
       "binanceSpotTrades": "Die Binance-API listet keine Spot-Trades. Für ein vollständiges Konto importiere stattdessen den CSV-Export des Binance-Transaktionsverlaufs in eine eigene Wallet.",
       "balanceMismatchNote": "Buch und {{provider}} weichen ab. Prüfe ausgeschlossene Transaktionen, Transaktionen aus anderen Quellen in dieser Wallet oder {{provider}}-Verlauf, den die API nicht geliefert hat.",
-      "skipped_one": "{{count}} Eintrag wurde übersprungen, weil er kein BTC ist oder nur Fiat bewegt.",
-      "skipped_other": "{{count}} Einträge wurden übersprungen, weil sie kein BTC sind oder nur Fiat bewegen."
+      "skipped_one": "{{count}} Eintrag wurde übersprungen.",
+      "skipped_other": "{{count}} Einträge wurden übersprungen.",
+      "unsettled_one": "{{count}} Eintrag wurde nicht gebucht, weil er nicht abgeschlossen ist.",
+      "unsettled_other": "{{count}} Einträge wurden nicht gebucht, weil sie nicht abgeschlossen sind."
     }
   },
   "coinos": {
@@ -2085,7 +2115,8 @@
       "savingsRows_one": "{{count}} Savings-Zeile bleibt der Savings-Wallet überlassen",
       "savingsRows_other": "{{count}} Savings-Zeilen bleiben der Savings-Wallet überlassen",
       "optional": "{{label}} (mit öffentlichem Schlüssel)",
-      "creates": "Fügt hinzu: {{list}}"
+      "creates": "Fügt hinzu: {{list}}",
+      "resume": "Falls der erste Import abbricht, öffne das Buch erneut und starte den Sync für jede noch offene Wallet einzeln. Der Konto-Sync umfasst weder Spending noch Savings."
     },
     "counterparts": {
       "title": "Wallets, die Kassiber nicht verfolgt",
@@ -2099,7 +2130,8 @@
       "title": "Coinos hinzugefügt",
       "body_one": "{{count}} Wallet hinzugefügt.",
       "body_other": "{{count}} Wallets hinzugefügt.",
-      "syncFailed": "Der erste Sync ist fehlgeschlagen: {{message}}"
+      "syncFailed": "Der erste Sync ist fehlgeschlagen. {{message}} Mit „Sync starten“ in {{label}} kannst du es erneut versuchen.",
+      "refreshSkipped": "Kassiber konnte die gespeicherten Wallets nicht eindeutig zuordnen. Starte den Sync für Spending und Savings jeweils in der zugehörigen Wallet."
     }
   },
   "coverage": {
@@ -2565,25 +2597,25 @@
       "bitpanda": {
         "description": "Bitpanda-Verlauf über einen API-Key, der nur lesen darf.",
         "details": [
-          "Braucht einen Key nur mit den Scopes Transaction und Trade (Read); ein Key, der handeln kann, wird abgelehnt",
-          "BTC-Käufe, -Verkäufe, Ein- und Auszahlungen sowie Rewards werden importiert; andere Assets werden übersprungen",
-          "Kassiber kontaktiert Bitpanda nur, wenn du den Key testest oder auf „Sync starten“ drückst"
+          "Wähle nur die Leserechte „transaction“ und „trading“. Kassiber prüft die Rechte direkt bei Bitpanda.",
+          "Kassiber importiert gebuchte Käufe, Verkäufe, Ein- und Auszahlungen sowie Rewards. Du kannst neben Bitcoin weitere Krypto-Assets erfassen.",
+          "Kassiber kontaktiert Bitpanda, wenn du den Key prüfst, die Vorschau aufrufst, den Verlauf importierst oder die Verbindung aktualisierst."
         ]
       },
       "kraken": {
         "description": "Kraken-Trades und Ledger-Einträge über einen API-Key, der nur lesen darf.",
         "details": [
-          "Braucht einen Key, der nur geschlossene Orders & Trades und Ledger-Einträge abfragen kann",
+          "Aktiviere die Abfragen für geschlossene Orders und Trades sowie Ledger-Einträge. „Query funds“ liefert zusätzliche Angaben zu Ein- und Auszahlungen.",
           "In Fiat notierte BTC-Trades behalten Krakens exakten Ausführungspreis; Ein- und Auszahlungen werden als Wallet-Bewegungen importiert",
-          "Kassiber kontaktiert Kraken nur, wenn du den Key testest oder auf „Sync starten“ drückst"
+          "Kassiber kontaktiert Kraken, wenn du den Key prüfst, die Vorschau aufrufst, den Verlauf importierst oder die Verbindung aktualisierst."
         ]
       },
       "coinbase": {
-        "description": "Coinbase-BTC-Konten über einen API-Key, der nur lesen darf.",
+        "description": "Coinbase-Konten und Transaktionen über einen CDP-Key mit Leserechten.",
         "details": [
-          "Braucht API-Key und Secret nur mit den Scopes wallet:accounts:read und wallet:transactions:read",
-          "Key-Dateien der Coinbase Developer Platform werden noch nicht unterstützt",
-          "Kassiber kontaktiert Coinbase nur, wenn du den Key testest oder auf „Sync starten“ drückst"
+          "Wähle ECDSA (ES256) und erlaube nur „View“",
+          "Halte den vollständigen CDP-Key-Namen und den privaten PEM-Key bereit",
+          "Kassiber kontaktiert Coinbase, wenn du den Key prüfst, die Vorschau aufrufst, den Verlauf importierst oder die Verbindung aktualisierst."
         ]
       },
       "binance-api": {
@@ -2592,8 +2624,8 @@
         "details": [
           "Braucht einen Key nur mit Enable Reading; ein Key, der handeln, übertragen oder abheben kann, wird abgelehnt",
           "BTC-Käufe mit Fiat und Converts behalten ihren exakten Ausführungswert; Ein- und Auszahlungen sowie BTC-Einkünfte werden ebenfalls importiert",
-          "Die Binance-API listet keine Spot-Trades: Für ein vollständiges Konto importiere den CSV-Export des Transaktionsverlaufs",
-          "Kassiber kontaktiert Binance nur, wenn du den Key testest oder auf „Sync starten“ drückst"
+          "Für einen vollständigen Verlauf mit Spot-Trades verwende den CSV-Export „Transaktionsverlauf“ anstelle der API.",
+          "Kassiber kontaktiert Binance, wenn du den Key prüfst, den Verlauf importierst oder die Verbindung aktualisierst."
         ]
       },
       "binance-history": {
@@ -2692,8 +2724,8 @@
         "description": "Bitvavo-Verlauf über einen API-Key, der nur lesen darf.",
         "details": [
           "Braucht einen Key nur mit View access; Bitvavo verrät nicht, was ein Key darf, also lass Handel und Auszahlungen ausgeschaltet",
-          "BTC-Käufe und -Verkäufe gegen EUR, Ein- und Auszahlungen sowie Staking werden importiert; Altcoin- und Stablecoin-Trades werden unter Nennung des Assets abgelehnt",
-          "Kassiber kontaktiert Bitvavo nur, wenn du den Key testest oder auf „Sync starten“ drückst"
+          "Du kannst neben Bitcoin weitere Krypto-Assets erfassen. Ein Tausch zwischen zwei Krypto-Assets benötigt beide Seiten.",
+          "Kassiber kontaktiert Bitvavo, wenn du den Key prüfst, die Vorschau aufrufst, den Verlauf importierst oder die Verbindung aktualisierst."
         ]
       },
       "bitstamp-api": {
@@ -2703,7 +2735,7 @@
           "Braucht einen Key nur mit Account balance und User transactions; Bitstamp kann Kassiber nicht sagen, ob ein Key handeln darf, also lass alle anderen Berechtigungen ausgeschaltet",
           "BTC-Trades gegen Fiat behalten ihren exakten Wert; Ein- und Auszahlungen, Kontoübertragungen und Empfehlungsprämien werden ebenfalls importiert",
           "Liest den gesamten Transaktionsverlauf, älteste Einträge zuerst; der CSV-Export lässt sich ohne Duplikate in dieselbe Wallet importieren",
-          "Kassiber kontaktiert Bitstamp nur, wenn du den Key testest oder auf „Sync starten“ drückst"
+          "Kassiber kontaktiert Bitstamp, wenn du den Key prüfst, die Vorschau aufrufst, den Verlauf importierst oder die Verbindung aktualisierst."
         ]
       },
       "bitstamp": {
@@ -2721,7 +2753,7 @@
           "Braucht einen Key nur mit Leserechten (Account History und Wallets); ein Key mit irgendeinem Schreibrecht wird abgelehnt",
           "BTC-Trades gegen USD, EUR, GBP oder JPY behalten ihren exakten Ausführungswert; BTC-Ein- und -Auszahlungen sowie Funding-Zinsen werden ebenfalls importiert",
           "Margin, Derivate und BTC, das gegen einen anderen Coin gehandelt wurde, lassen den Sync unter Nennung des Assets scheitern",
-          "Kassiber kontaktiert Bitfinex nur, wenn du den Key testest oder auf „Sync starten“ drückst"
+          "Kassiber kontaktiert Bitfinex, wenn du den Key prüfst, den Verlauf importierst oder die Verbindung aktualisierst."
         ]
       },
       "bitfinex-csv": {
@@ -2739,7 +2771,7 @@
           "Braucht einen Key nur mit showPermissions, showAccountLedger und showMyTrades; ein Key, der handeln oder auszahlen kann, wird abgelehnt",
           "BTC/EUR-Trades behalten die exakten Euro-Beträge, die tatsächlich geflossen sind; Einzahlungen, Auszahlungen mit ihrer Netzwerkgebühr und Gutschriften werden ebenfalls importiert",
           "Der Kontoauszug listet Buchungen bis zum Vortag; die Buchungen von heute kommen mit dem nächsten Sync",
-          "Kassiber kontaktiert Bitcoin.de nur, wenn du den Key testest oder auf „Sync starten“ drückst"
+          "Kassiber kontaktiert Bitcoin.de, wenn du den Key prüfst, den Verlauf importierst oder die Verbindung aktualisierst."
         ]
       },
       "coinos": {
@@ -2748,7 +2780,7 @@
           "Kassiber erkennt, was du angibst: Der Read-only-Token von coinos.io synchronisiert das Konto, der v3-Export importiert die Ausgaben",
           "Der Haupt-Token, der Geld ausgeben kann, wird vor jeder Anfrage abgelehnt",
           "Savings ist eine On-Chain-Wallet: Füge ihren öffentlichen Schlüssel in derselben Einrichtung hinzu oder überspringe ihn",
-          "Kassiber kontaktiert Coinos nur, wenn du einen Token prüfst, es mit „Verlauf gleich nach dem Hinzufügen importieren“ hinzufügst oder auf „Sync starten“ drückst"
+          "Kassiber kontaktiert Coinos, wenn du den Token prüfst, den Verlauf importierst oder die Verbindung aktualisierst."
         ]
       }
     }
@@ -2803,15 +2835,20 @@
     "importedRows_other": "{{count}} Zeilen, die wie Zeilen im Buch aussahen, als neue Transaktionen importiert.",
     "toast": "{{label}}: {{counts}}",
     "refusal": {
-      "title": "Einige Zeilen sehen aus wie Zeilen, die schon im Buch stehen",
-      "reidentified_one": "Dieser Export führt {{count}} Zeile, die schon im Buch steht, unter einer anderen ID.",
-      "reidentified_other": "Dieser Export führt {{count}} Zeilen, die schon im Buch stehen, unter anderen IDs.",
-      "corrected_one": "{{count}} Zeile hat die ID einer Zeile im Buch, aber einen anderen Betrag oder eine andere Gebühr.",
-      "corrected_other": "{{count}} Zeilen haben die ID einer Zeile im Buch, aber einen anderen Betrag oder eine andere Gebühr.",
-      "body": "Es wurde nichts importiert. Kassiber entscheidet das nicht auf Verdacht. Um stattdessen die Werte des Exports zu übernehmen, nimm den früheren Import auf der Seite der Verbindung zurück und importiere diese Datei erneut.",
+      "title": "Abweichungen mit dem Buch vergleichen",
+      "reidentified_one": "Bei {{count}} Zeile stimmen Zeitpunkt und Beträge mit einer Buchung überein, die ID weicht ab.",
+      "reidentified_other": "Bei {{count}} Zeilen stimmen Zeitpunkt und Beträge mit Buchungen überein, die IDs weichen ab.",
+      "corrected_one": "Bei {{count}} Zeile stimmt die ID mit einer Buchung überein. Der Betrag oder die Gebühr ist anders.",
+      "corrected_other": "Bei {{count}} Zeilen stimmen die IDs mit Buchungen überein. Die Beträge oder Gebühren weichen ab.",
+      "amount": "{{date}} · Betrag im Buch {{stored}}, im Import {{incoming}}",
+      "fee": "{{date}} · Gebühr im Buch {{stored}}, im Import {{incoming}}",
+      "otherId": "{{date}} · {{amount}} unter einer anderen ID",
+      "more": "Hier siehst du Beispiele. Deine Wahl gilt für alle genannten Abweichungen.",
+      "body": "Bisher wurde nichts importiert. Beide Optionen übernehmen die übrigen neuen Zeilen. Buche die Abweichungen nur zusätzlich, wenn es weitere Transaktionen sind. Um alte Werte zu ersetzen, nimm den früheren Import auf der Seite der Verbindung zurück und importiere die Datei erneut.",
+      "bodySync": "Bisher wurde nichts importiert. Beide Optionen übernehmen die übrigen neuen Zeilen. Buche Abweichungen nur zusätzlich, wenn es weitere Transaktionen sind. Frühere Entscheidungen bleiben bestehen.",
+      "masked": "Schalte den Privatsphäremodus aus, um die Beträge zu vergleichen.",
       "skip": "Zeilen im Buch behalten",
       "import": "Als neue Transaktionen importieren",
-      "bodySync": "Es wurde nichts importiert. Kassiber entscheidet das nicht auf Verdacht. Um stattdessen die Werte der Börse zu übernehmen, nimm den früheren Sync auf der Seite der Verbindung zurück und synchronisiere erneut.",
       "syncToastTitle": "Sync angehalten",
       "syncToastBody": "{{label}}: Einige Zeilen sehen aus wie Einträge, die das Buch bereits enthält. Entscheide auf der Seite der Verbindung."
     },

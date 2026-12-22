@@ -7,9 +7,13 @@ description: Use when a change touches how the native desktop routes daemon answ
 
 ## What it promises
 
-Every daemon answer reaches only the screen that still wants it, at most once, in the order
-its requests were sent. When this breaks, an answer lands in the wrong place: in
-dffe84718 an export started before its dialog closed answered the reopened dialog, and
+Every daemon answer reaches only the screen that still wants it, at most once.
+Requests sharing an ordered tag arrive in send order. A caller that matches replies solely
+by ticket can use `App::send_independent` for separate wallets or forms. Such a request
+neither waits for nor delays the other requests sharing its tag. Dropping its ticket
+or changing books still invalidates its answer.
+
+In dffe84718 an export started before its dialog closed answered the reopened dialog, and
 consent given for one book exported another.
 
 `crates/kassiber-desktop/src/app/delivery_model.rs` checks that promise against the real
@@ -19,7 +23,7 @@ in every order, then reads which answers the app delivered.
 ## Does my change touch it?
 
 Yes, when the diff changes any of these in `crates/kassiber-desktop/src/app.rs`:
-`App::send`, `App::send_ticket`, `Ticket`, `deliver_as`, `deliver`, `pump`, `on_record`,
+`App::send`, `App::send_ticket`, `App::send_independent`, `Ticket`, `deliver_as`, `deliver`, `pump`, `on_record`,
 `reset_book_state`, `kept_tag`, `earlier_pending`, `release_parked`, `sweep_parked`,
 `reread`, or the `tickets` / `delivering_ticket` / `parked` / `pending` fields. Also when a
 screen starts or stops holding a `Ticket`, or a tag moves in or out of `kept_tag`.
@@ -57,7 +61,8 @@ request 0 was delivered after its ticket was dropped
 
 Read it as a story. `Send(tag)` sends the next request, numbered from 0, under that tag:
 `model.book` is a book-scoped tag a book reset orphans, `reports.diag.model` one that
-`kept_tag` keeps. `Drop(i)` is the screen closing and dropping request i's ticket.
+`kept_tag` keeps. `Independent` sends a book-scoped ticket with no same-tag ordering
+requirement. `Drop(i)` is the screen closing and dropping request i's ticket.
 `Answer(i)` is the daemon answering request i. `Reset` is a book switch through
 `reset_book_state`.
 
@@ -65,7 +70,8 @@ The messages map to the promise:
 
 - `delivered after its ticket was dropped`: a closed or replaced screen heard the answer.
 - `delivered after a book reset`: a book-scoped answer reached the next book.
-- `delivered after the later request`: same-tag parking let a later answer overtake.
+- A failure saying `delivered after the later request` means an ordered answer overtook another.
+- A failure saying `parked behind an independent ticket` means an answer waited for an unrelated caller.
 - `delivered twice` or `never delivered`: routing lost or duplicated an answer.
 
 **Real bug or modeling error?** Replay the trace as a unit test in `app.rs`'s `tests`
@@ -87,8 +93,9 @@ such as a tag joining `kept_tag`, and say so in the PR.
 
 ## Scope
 
-Checked up to `DEPTH = 8` steps, `REQUESTS = 3` requests, two tags, and one reset per
-sequence. Answers are successes delivered through the same daemon generation.
+Checked up to `DEPTH = 8` steps, `REQUESTS = 3` ordered requests, two tags, and one reset per
+sequence. The model also checks all pairs with at least one independent ticket.
+Answers are successes delivered through the same daemon generation.
 
 Not checked: `stale_context` rereads, daemon restarts (`fail_gen`), the locked-book path,
 error answers, streaming and unsolicited events, and screens that still use plain

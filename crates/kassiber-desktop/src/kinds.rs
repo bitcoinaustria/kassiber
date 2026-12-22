@@ -285,6 +285,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.connections.exchange.status",
     "ui.connections.exchange.test",
     "ui.connections.exchange.preview",
+    "ui.connections.exchange.cancel",
     "ui.connections.exchange.create",
     "ui.connections.exchange.sync",
     // The one Coinos setup (docs/reference/coinos.md#desktop-setup).
@@ -385,6 +386,13 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
 ];
 
 pub const STREAMING_DAEMON_KINDS: &[&str] = &[
+    "ui.connections.exchange.test",
+    "ui.connections.exchange.preview",
+    "ui.connections.exchange.create",
+    "ui.connections.exchange.sync",
+    "ui.connections.coinos.test",
+    "ui.connections.coinos.discover",
+    "ui.connections.coinos.create",
     "ai.chat",
     "ui.wallets.sync",
     "ui.wallets.sync_checked",
@@ -451,6 +459,11 @@ pub fn check(kind: &str, ai_features: bool) -> Result<(), DaemonError> {
 
 pub fn is_streaming(kind: &str) -> bool {
     STREAMING_DAEMON_KINDS.contains(&kind)
+}
+
+pub(crate) fn exchange_stream(kind: &str) -> bool {
+    (kind.starts_with("ui.connections.exchange.") || kind.starts_with("ui.connections.coinos."))
+        && is_streaming(kind)
 }
 
 /// Idempotent reads (supervisor.rs `timeout_is_safe_to_retry`, plus `status` and `.get`): the

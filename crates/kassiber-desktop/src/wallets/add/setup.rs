@@ -4265,10 +4265,11 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .filter(|r| r.inputs == super::submit::current_inputs(app))
     {
         form = form.child(crate::wallets::reimport::refusal_view(
+            app,
             tk,
             "import-refusal",
             &r.refusal,
-            r.is_sync(),
+            false,
             s.job.is_some(),
             |a: &mut App, answer| super::submit::answer_refusal(a, answer),
         ));
@@ -4348,6 +4349,7 @@ fn source_mode_choice(app: &App, tk: &Tk) -> Option<El> {
         return None;
     }
     let (api, file) = super::meta::paired_sources(src.id)?;
+    let enabled = super::submit::can_change_source_mode(app);
     let provider = super::exchange::provider_name(meta(api).exchange?);
     let option = |id: &'static str, title: String, detail: String, recommended: bool| {
         let checked = src.id == id;
@@ -4381,7 +4383,8 @@ fn source_mode_choice(app: &App, tk: &Tk) -> Option<El> {
             .role("radio")
             .checked(checked)
             .label(title)
-            .focusable(true)
+            .disabled(!enabled)
+            .focusable(enabled)
             .on_press(move |a: &mut App| {
                 if selected(a).id != id {
                     super::choose_source_mode(a, id);
@@ -4412,7 +4415,7 @@ fn source_mode_choice(app: &App, tk: &Tk) -> Option<El> {
                     .child(head)
                     .child(text(detail).font(tk.txs(400.0)).color(tk.muted_fg).wrap()),
             );
-        if !checked {
+        if !checked && enabled {
             c = c.hover(tk.muted.alpha(0.4));
         }
         c
