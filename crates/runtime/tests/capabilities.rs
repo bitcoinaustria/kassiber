@@ -181,6 +181,8 @@ fn tables_match_python() {
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
         ("ui.wallets.read_public_export", "wallets.reveal_descriptor"),
         ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
+        // A desktop-only read that can ask the wallet's own server.
+        ("ui.transactions.raw", "wallets.reveal_descriptor"),
         ("ui.wallets.sync_checked", "ui.wallets.sync"),
         (
             "ui.connections.exchange.create",
@@ -291,6 +293,14 @@ fn tables_match_python() {
         ("ui.wallets.groups.options", "ui.wallets.list"),
         ("ui.wallets.groups.save", "ui.attachments.add"),
         ("ui.wallets.groups.dissolve", "ui.attachments.add"),
+        // Signer names and key fingerprints stay in the paired desktop.
+        ("ui.transactions.signatures", "wallets.reveal_descriptor"),
+        (
+            "ui.transactions.signatures.verify",
+            "wallets.reveal_descriptor",
+        ),
+        ("ui.wallets.signers", "wallets.reveal_descriptor"),
+        ("ui.wallets.signers.rename", "wallets.reveal_descriptor"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.addresses", "ui.wallets.utxos"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),

@@ -120,8 +120,13 @@ pub fn recorded() -> Vec<Plan> {
 
 /// Copies `value` the protected way (see the module docs).
 pub fn copy(app: &App, tx: &mut Tx, value: impl Into<String>) {
+    copy_reported(app, tx, value);
+}
+
+/// [`copy`], for a caller that says whether the clipboard took the text.
+pub(crate) fn copy_reported(app: &App, tx: &mut Tx, value: impl Into<String>) -> Publication {
     let plan = plan(Platform::current(), app.settings.prefs.clear_clipboard);
-    write(tx, value.into(), plan);
+    write(tx, value.into(), plan)
 }
 
 pub(crate) enum Publication {

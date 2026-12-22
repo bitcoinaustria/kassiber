@@ -155,6 +155,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.inbox_apply",
     "ui.wallets.output_descriptor",
     "ui.wallets.read_public_export",
+    kassiber_wallets::transaction_bytes::KIND,
     "ui.connections.exchange.preview",
     connections::CANCEL,
     "ui.connections.coinos.key_guide",
@@ -175,6 +176,10 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.groups.options",
     "ui.wallets.groups.save",
     "ui.wallets.groups.dissolve",
+    "ui.transactions.signatures",
+    "ui.transactions.signatures.verify",
+    "ui.wallets.signers",
+    "ui.wallets.signers.rename",
     "ui.wallets.checkpoints.list",
     "ui.wallets.addresses",
     freshness::product::CHECKED_SYNC,
@@ -388,8 +393,10 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(chain_analysis_ops::DATASET_KINDS);
     // Rust only: advertised after every kind Python had.
     kinds.extend(kassiber_wallets::account_groups::KINDS);
+    kinds.extend(kassiber_wallets::signature_checks::KINDS);
     kinds.extend(checkpoints::KINDS);
     kinds.push("ui.wallets.addresses");
+    kinds.push(kassiber_wallets::transaction_bytes::KIND);
     kinds.push(freshness::product::CHECKED_SYNC);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
@@ -1059,6 +1066,7 @@ impl Daemon {
                 .and_then(|a| get(a, "require_current_exclusion"))
                 .is_some();
         if (exclusion_undo
+            || kassiber_wallets::signature_checks::KINDS.contains(&kind_text.as_str())
             || matches!(
                 kind_text.as_str(),
                 "ui.wallets.read_public_export"
@@ -1072,6 +1080,7 @@ impl Daemon {
                     | "ui.wallets.inbox_plan"
                     | "ui.wallets.inbox_apply"
                     | "ui.reports.private_origins"
+                    | kassiber_wallets::transaction_bytes::KIND
                     | freshness::product::CHECKED_SYNC
             ))
             && args
@@ -1459,7 +1468,11 @@ impl Daemon {
                 false,
             ));
         }
-        if kind_text == "ui.wallets.addresses" || checkpoints::KINDS.contains(&kind_text.as_str()) {
+        if matches!(
+            kind_text.as_str(),
+            "ui.wallets.addresses" | kassiber_wallets::transaction_bytes::KIND
+        ) || checkpoints::KINDS.contains(&kind_text.as_str())
+        {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }

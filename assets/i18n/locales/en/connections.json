@@ -1094,7 +1094,7 @@
   "walletImport": {
     "title": "Import wallet",
     "hardware": "Hardware wallet",
-    "hardwareHint": "Choose the device that exported your wallet. You can also use Wallet export for other devices. Kassiber reads the export locally without connecting to the device.",
+    "hardwareHint": "Choose your device. Kassiber can read some models over USB. An export as a file, text or QR code works with all of them.",
     "help": "Use a public Bitcoin export from an existing wallet. Kassiber checks the addresses locally.",
     "drop": "Paste a descriptor, BSMS record or extended public key, or drop a file or QR image here.",
     "file": "Choose file",
@@ -3005,5 +3005,54 @@
     },
     "confirmed": "Reported balance matches the book",
     "menuAdd": "Add balance…"
+  },
+  "signers": {
+    "title": "Signers",
+    "nameFor": "Name key {{key}}",
+    "placeholder": "For example Alice or Safe",
+    "invalidName": "Give each signer a different name of up to 40 characters.",
+    "failed": "The signers couldn't be updated. Reopen this wallet and try again.",
+    "empty": "No payment checked yet. Open an outgoing payment to check its signatures.",
+    "checked": "Checked payments"
+  },
+  "usb": {
+    "tile": "USB, file or QR code",
+    "tileExport": "File or QR code",
+    "find": "Find USB devices",
+    "searching": "Searching…",
+    "findAgain": "Search again",
+    "none": "No device found. Connect and unlock it, then search again. Close other wallet apps.",
+    "title": "Read from device",
+    "read": "Read from device",
+    "orExport": "Or use an export from the device",
+    "account": "Account {{n}}",
+    "accountNumber": "Account number",
+    "accountInvalid": "Enter an account number from 0 to 2147483647.",
+    "wait": "Check the device and approve or reject the request there.",
+    "pair": "Compare this pairing code with your BitBox02. Approve only if both match.",
+    "stop": "Stop reading",
+    "cancelled": "Cancelled. If your {{device}} still shows a request, reject it there.",
+    "prepare": {
+      "ledger": "Unlock your Ledger and open the Bitcoin app, or Bitcoin Test for a test network. Close Ledger Live.",
+      "coldcard": "Unlock your COLDCARD and turn on USB in its settings.",
+      "bitbox": "Connect and unlock your BitBox02. Close the BitBoxApp."
+    },
+    "problem": {
+      "notFound": "{{device}} not found. Connect it, unlock it and try again.",
+      "multiple": "More than one {{device}} is connected. Leave only one connected.",
+      "busy": "Could not open {{device}}. Close other wallet apps and check the USB permissions.",
+      "app": "Unlock your {{device}} and open the Bitcoin app. Use Bitcoin Test for a test network.",
+      "refused": "The request was declined on your {{device}}.",
+      "network": "{{device}} or this book uses another Bitcoin network. Check both and try again.",
+      "timeout": "No answer from {{device}}. Reconnect it and try again.",
+      "other": "Could not read this account from {{device}}. Check the address type or use an export."
+    },
+    "state": {
+      "connected": "Connected",
+      "ready": "Ready",
+      "app": "Unlock it and open the Bitcoin app",
+      "busy": "In use by another app",
+      "multiple": "Disconnect all but one device of this type and search again."
+    }
   }
 }
