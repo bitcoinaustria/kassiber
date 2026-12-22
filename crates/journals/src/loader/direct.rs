@@ -731,6 +731,11 @@ pub fn load_read_snapshot(
         kassiber_wallets::file_import::fee_reading_quarantines(conn, &profile_id)
             .map_err(app_refusal)?,
     );
+    // Exchange transfers whose source does not say what they were.
+    provider_holds.extend(
+        kassiber_wallets::file_import::unclassified_movement_quarantines(conn, &profile_id)
+            .map_err(app_refusal)?,
+    );
     if !provider_holds.is_empty() {
         let holds = Value::List(provider_holds);
         snapshot.provider_hold_quarantines = Some(native_rows(holds.clone())?);
