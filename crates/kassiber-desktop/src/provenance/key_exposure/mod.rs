@@ -49,7 +49,9 @@ pub struct State {
     /// The book refresh cycle (`app.book_generation`) the payload belongs to.
     pub seen_generation: u64,
     /// The kind the list is narrowed to (a legend entry's press).
-    pub filter: Option<Risk>,
+    pub filter: Option<Filter>,
+    /// The full list is open in place of the map.
+    pub list: bool,
     /// The list also shows empty addresses (by default it lists funded ones only).
     pub show_empty: bool,
     /// Keyhole's "Count Taproot keys as exposed" switched off: the report counts a Taproot key
@@ -65,8 +67,12 @@ pub struct State {
     pub copied: Option<(String, f64)>,
     /// The address picked on the coin map (its row id), outlined there.
     pub selected: Option<String>,
-    /// A row to scroll to on the next poll (the coin map's press).
-    pub reveal: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    Exposed,
+    Kind(Risk),
 }
 
 /// How exposed an address's key is, for the coin map: the four funded kinds (in the bar) and
@@ -136,36 +142,23 @@ pub fn risk(a: &Value) -> Risk {
     }
 }
 
-/// A coin-map press: opens the address's row in the list (clearing a filter that hides it and
-/// drawing enough rows to reach it) and scrolls to it.
+/// A square opens evidence directly, independent of list pagination.
 pub fn select(app: &mut App, id: &str) {
-    let Some(p) = app.provenance.key_exposure.payload.as_ref() else {
+    if app.route.path() != ROUTE || app.locked || app.prefs.hide_sensitive() {
         return;
-    };
-    let s = &app.provenance.key_exposure;
-    let (mut filter, mut show_empty) = (s.filter, s.show_empty);
-    let mut at = filtered(p, filter, show_empty)
-        .iter()
-        .position(|a| row_id(a) == id);
-    // Out of view: drop the filter first, and show empty rows only when the address is one.
-    for empty in [show_empty, true] {
-        if at.is_none() {
-            (filter, show_empty) = (None, empty);
-            at = filtered(p, None, empty)
-                .iter()
-                .position(|a| row_id(a) == id);
-        }
     }
-    let Some(at) = at else {
-        return;
-    };
     let s = st(app);
-    s.filter = filter;
-    s.show_empty = show_empty;
-    s.shown = s.shown.max(PAGE).max((at / PAGE + 1) * PAGE);
-    s.open.insert(id.to_owned());
+    s.open.remove("proof-key");
+    // Every address's evidence has the same copy buttons; a check belongs to the one copied.
+    s.copied = None;
     s.selected = Some(id.to_owned());
-    s.reveal = Some(format!("ke-item-{at}"));
+}
+
+pub fn dismiss(app: &mut App) {
+    let s = st(app);
+    s.selected = None;
+    s.open.remove("proof-key");
+    s.open.remove("why");
 }
 
 impl State {
@@ -194,7 +187,7 @@ fn load(app: &mut App) {
         return;
     }
     let scope = app.expected_scope();
-    let clock = app.clock;
+    dismiss(app);
     {
         let s = st(app);
         s.failures = 0;
@@ -236,14 +229,30 @@ pub fn toggle(app: &mut App, k: &str) {
     }
 }
 
-/// A legend entry's press: narrows the list to `risk`, or clears the filter when it is on.
-pub fn toggle_filter(app: &mut App, risk: Risk) {
+/// The full list is built only on request. Escape or **Overview** returns to
+/// the map.
+fn open_list(app: &mut App, tx: &mut Tx, filter: Option<Filter>) {
+    if app.route.path() != ROUTE || app.locked || app.provenance.key_exposure.list {
+        return;
+    }
+    dismiss(app);
     let s = st(app);
-    s.filter = if s.filter == Some(risk) {
-        None
-    } else {
-        Some(risk)
-    };
+    s.filter = filter;
+    s.show_empty = filter.is_none();
+    s.shown = 0;
+    s.open.retain(|key| key.starts_with("ke-wallet-"));
+    s.list = true;
+    tx.scroll_to_instant("app-main", 0., 0.);
+}
+
+fn close_list(app: &mut App, tx: &mut Tx) {
+    st(app).list = false;
+    tx.scroll_to_instant("app-main", 0., 0.);
+}
+
+fn clear_filter(app: &mut App) {
+    let s = st(app);
+    s.filter = None;
     s.shown = 0;
 }
 
@@ -254,10 +263,15 @@ pub fn toggle_empty(app: &mut App) {
     s.shown = 0;
 }
 
-/// The Taproot switch: reads the report again with the other counting.
-pub fn toggle_taproot(app: &mut App) {
+/// Only a changed choice needs a fresh report. Re-selecting the active rule
+/// must leave the current address and filters alone.
+fn set_taproot_hidden(app: &mut App, hidden: bool) {
+    let state = &app.provenance.key_exposure;
+    if app.locked || state.loading || state.taproot_hidden == hidden {
+        return;
+    }
     let s = st(app);
-    s.taproot_hidden = !s.taproot_hidden;
+    s.taproot_hidden = hidden;
     s.filter = None;
     s.selected = None;
     load(app);
@@ -274,7 +288,7 @@ pub fn row_id(a: &Value) -> String {
 
 /// The addresses of `payload` of kind `filter`; without one the funded addresses, and the
 /// empty ones too with `show_empty`. In the report's order.
-pub fn filtered(payload: &Value, filter: Option<Risk>, show_empty: bool) -> Vec<&Value> {
+pub fn filtered(payload: &Value, filter: Option<Filter>, show_empty: bool) -> Vec<&Value> {
     payload
         .get("addresses")
         .and_then(Value::as_array)
@@ -282,7 +296,11 @@ pub fn filtered(payload: &Value, filter: Option<Risk>, show_empty: bool) -> Vec<
             v.iter()
                 .filter(|a| {
                     let r = risk(a);
-                    filter.map_or(show_empty || r.funded(), |f| r == f)
+                    match filter {
+                        Some(Filter::Exposed) => matches!(r, Risk::Revealed | Risk::ByType),
+                        Some(Filter::Kind(kind)) => r == kind,
+                        None => show_empty || r.funded(),
+                    }
                 })
                 .collect()
         })
@@ -328,19 +346,20 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             s.mounted_for = None;
             s.open.clear();
             s.filter = None;
+            s.list = false;
             s.show_empty = false;
             s.shown = 0;
             s.copied = None;
             s.selected = None;
-            s.reveal = None;
             if s.retry_at.take().is_some() {
                 s.loading = false;
             }
         }
         return false;
     }
-    if let Some(k) = st(app).reveal.take() {
-        tx.scroll_into_view(k);
+    if (app.locked || app.prefs.hide_sensitive()) && st(app).selected.is_some() {
+        dismiss(app);
+        return true;
     }
     if app.read("ui.profiles.snapshot").is_none() {
         return false;
@@ -400,6 +419,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !current {
         return;
     }
+    if app.route.path() == ROUTE
+        && r.error.is_none()
+        && r.data["summary"]["address_count"].as_u64().unwrap_or(0) == 0
+    {
+        st(app).list = false;
+    }
     let clock = app.clock;
     let s = st(app);
     s.ticket = None;
@@ -412,7 +437,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     s.loading = false;
                     s.failures = 0;
                     s.error = Some(e.clone());
-                    // The switch shows the counting of the report still on screen.
+                    // Keep the choice consistent with the report still on screen.
                     if let Some(p) = &s.payload {
                         s.taproot_hidden = p["options"]["taproot_exposed"] == false;
                     }
@@ -423,14 +448,26 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             s.loading = false;
             s.failures = 0;
             s.error = None;
+            s.selected = None;
             s.payload = Some(r.data.clone()).filter(|v| v.is_object());
         }
     }
 }
 
 /// The page has no shortcuts of its own; disclosures toggle with Enter/Space as buttons do.
-pub fn on_key(_app: &mut App, _ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    false
+pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // An open dialog or menu takes Escape first.
+    if ev.key != rune::Key::Escape
+        || app.route.path() != ROUTE
+        || app.locked
+        || !app.provenance.key_exposure.list
+        || app.shell.popup.is_some()
+        || is_open(app, "why")
+    {
+        return false;
+    }
+    close_list(app, tx);
+    true
 }
 
 /// Headless runs: mount and wait for the report (up to 30 s).
@@ -454,6 +491,151 @@ pub fn prime(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn taproot_choice_only_reloads_on_change_and_recovers_after_failure() {
+        let size = (1120., 820.);
+        let spec = rune::AppSpec::new(
+            "Key exposure",
+            size,
+            crate::app::tests::quiet_app,
+            |app: &App, cx| view(app, cx, &app.tk(), &mut vec![]),
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.route = crate::app::Route(ROUTE.into());
+            st(a).payload = Some(scenes::sample(false));
+            st(a).filter = Some(Filter::Kind(Risk::ByType));
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        rt.click("ke-taproot-receive");
+        assert_eq!(st(&mut rt.state).filter, Some(Filter::Kind(Risk::ByType)));
+        assert!(rt.state.pending.is_empty());
+        rt.click("ke-taproot-spend");
+        let a = &mut rt.state;
+        assert!(st(a).taproot_hidden && st(a).loading);
+        assert!(st(a).filter.is_none());
+        assert_eq!(a.pending.len(), 1);
+        let id = a.pending.keys().next().unwrap().clone();
+        set_taproot_hidden(a, false);
+        assert!(st(a).taproot_hidden && a.pending.len() == 1);
+        crate::app::tests::drop_answers(a);
+        crate::app::tests::refuse(a, &id, "scope_changed");
+        a.pump();
+        assert!(!st(a).taproot_hidden && !st(a).loading);
+        assert!(st(a).error.is_some());
+        assert!(st(a).payload.is_some());
+    }
+
+    #[test]
+    fn dashboard_opens_evidence_or_a_focused_list_without_rereading() {
+        let size = (1120., 820.);
+        let spec = rune::AppSpec::new(
+            "Key exposure",
+            size,
+            crate::app::tests::quiet_app,
+            |app: &App, cx| {
+                let mut layer = vec![];
+                let page = view(app, cx, &app.tk(), &mut layer);
+                rune::col().w_full().child(page).children(layer)
+            },
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.route = crate::app::Route(ROUTE.into());
+            a.prefs.privacy = crate::app::Privacy::Normal;
+            st(a).payload = Some(scenes::sample(false));
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("ke-list").is_none() && rt.find("ke-share").is_some());
+        assert!(rt.find("ke-headline").is_none());
+        assert!(rt.find("ke-signals").is_some());
+        assert!(rt.find("ke-why-summary").is_some() && rt.find("ke-refresh").is_some());
+        rt.update(|a, _| {
+            st(a).payload.as_mut().unwrap()["coverage"] = serde_json::json!({"complete":true})
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-signals").is_none());
+        rt.click("ke-cell-0-0");
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-proof").is_some() && rt.find("ke-list").is_none());
+        rt.click("ke-copy-out-0-0");
+        assert!(st(&mut rt.state).copied.is_some());
+        rt.update(|a, _| dismiss(a));
+        rt.frame(1. / 60.);
+        // The next address does not show the last one's copy check.
+        rt.click("ke-cell-0-1");
+        assert!(st(&mut rt.state).selected.is_some() && st(&mut rt.state).copied.is_none());
+        rt.update(|a, _| dismiss(a));
+        rt.frame(1. / 60.);
+        rt.click("ke-open-list");
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-map").is_none() && rt.find("ke-list").is_some());
+        assert!(rt.find("ke-row-1").is_some() && rt.find("ke-row-2").is_none());
+        rt.click("ke-clear-filter");
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-row-3").is_some() && rt.find("ke-row-4").is_none());
+        rt.click("ke-empty-toggle");
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-row-4").is_some());
+        let escape = rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: Default::default(),
+        };
+        // A dialog over the list closes first.
+        rt.update(|a, _| toggle(a, "why"));
+        assert!(!on_key(&mut rt.state, &escape, &mut Tx::default()));
+        rt.update(|a, _| dismiss(a));
+        assert!(on_key(&mut rt.state, &escape, &mut Tx::default()));
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-list").is_none() && rt.find("ke-map").is_some());
+        rt.click("ke-legend-reusedHidden");
+        rt.frame(1. / 60.);
+        rt.click("ke-expand");
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-list").is_none() && rt.find("ke-map").is_some());
+        rt.click("ke-legend-reusedHidden");
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-row-0").is_some() && rt.find("ke-row-1").is_none());
+        assert_eq!(
+            rt.state.provenance.key_exposure.filter,
+            Some(Filter::Kind(Risk::ReusedHidden))
+        );
+        assert!(rt.state.pending.is_empty());
+    }
+
+    #[test]
+    fn privacy_and_missing_amounts_hide_shares() {
+        let size = (1120., 820.);
+        let spec = rune::AppSpec::new(
+            "Key exposure",
+            size,
+            crate::app::tests::quiet_app,
+            |app: &App, cx| view(app, cx, &app.tk(), &mut vec![]),
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.route = crate::app::Route(ROUTE.into());
+            a.prefs.privacy = crate::app::Privacy::HideAll;
+            st(a).payload = Some(scenes::sample(false));
+            select(a, "private");
+            assert!(st(a).selected.is_none());
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-share").is_none() && rt.find("ke-map-bar").is_none());
+        rt.update(|a, _| {
+            a.prefs.privacy = crate::app::Privacy::Normal;
+            let summary = &mut st(a).payload.as_mut().unwrap()["summary"];
+            summary["funded_msat"] = Value::Null;
+            summary["clean_funded_msat"] = Value::Null;
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-share").is_none() && rt.find("ke-map-bar").is_none());
+    }
 
     #[test]
     fn amounts_are_exact_msat_strings() {

@@ -104,6 +104,8 @@ pub(crate) const PYTHON: &[&str] = &[
     "ui.backends.electrum.test",
     "ui.backends.http.test",
     "ui.backends.lightning.test",
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
     "ui.reports.capital_gains",
     "ui.reports.explain_capital_gain",
     "ui.reports.summary",
