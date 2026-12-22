@@ -180,13 +180,22 @@ fn every_language_keeps_the_english_keys() {
 // the literal-key check cannot catch a missing entry in both bundles.
 #[test]
 fn import_rollback_blockers_resolve_without_english_fallback() {
-    for code in [
-        "nothing_to_roll_back",
-        "rollback_removes_reviewed_work",
-        "rollback_detaches_custody_legs",
-    ] {
-        let key = format!("assistant:consent.plan.blocker.{code}");
-        for lang in Lang::ALL {
+    for lang in Lang::ALL {
+        // Check the source type before flattening turns null and numbers into text.
+        let source = catalog(lang.base()).bundles["assistant"].source;
+        let bundle: Value = serde_json::from_str(source).unwrap();
+        let blockers = &bundle["consent"]["plan"]["blocker"];
+        for code in [
+            "nothing_to_roll_back",
+            "rollback_removes_reviewed_work",
+            "rollback_detaches_custody_legs",
+        ] {
+            let key = format!("assistant:consent.plan.blocker.{code}");
+            assert!(
+                blockers[code].is_string(),
+                "{} expected a string for {key}",
+                lang.code()
+            );
             assert!(
                 raw(&key, lang).is_some_and(|text| !text.trim().is_empty()),
                 "{} missing {key}",
