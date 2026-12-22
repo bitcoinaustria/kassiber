@@ -39,6 +39,26 @@ fn create(f: &Fixture, c: &mut Config, name: &str, kind: &str, chain: &str) -> V
 }
 
 #[test]
+fn onboarding_refuses_an_unreportable_name_before_writing_a_workspace() {
+    let f = Fixture::new();
+    let mut c = config(&f);
+    let db = f.book.connection();
+    let args = dict([
+        ("workspace_label", s("Main")),
+        ("profile_label", s("Personal:2026")),
+    ]);
+    let err = c.onboard(db, &args, &f.sources).unwrap_err();
+    assert_eq!(err.code, "validation");
+    assert!(err.message.contains("Book name"));
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM workspaces", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
 fn onboarding_only_gets_an_opt_in_migration_flag() {
     let f = Fixture::new();
     let file = f._root.path().join("backends.env");

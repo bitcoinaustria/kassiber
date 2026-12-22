@@ -11,6 +11,7 @@
     "folderHasBooks": "Dieser Datenordner enthält bereits Bücher. Gib diesen Büchern einen Namen und prüfe das Setup, bevor du sie anlegst."
   },
   "books": {
+    "unsupportedName": "Verwende einen Buchnamen ohne Zeilenumbrüche und ohne # , : ; = [ ] %, damit du Berichte erstellen kannst.",
     "intro": "Nutze getrennte Bücher für private und geschäftliche Zwecke; nutze getrennte Kassiber-Dateien für verschiedene Klient:innen.",
     "newBookSet": "Neues Set",
     "meta": {

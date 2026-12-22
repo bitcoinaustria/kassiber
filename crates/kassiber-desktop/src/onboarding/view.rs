@@ -673,6 +673,9 @@ fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if form.profile.text.trim().is_empty() {
         profile.hint = Some(t("onboarding:books.create.errorEmptyName"));
         profile.touched = touched(app, "profile");
+    } else if !crate::book_name::supported(form.profile.text.trim()) {
+        profile.hint = Some(t("onboarding:books.unsupportedName"));
+        profile.touched = true;
     }
     if form.name_taken() {
         ws.hint = Some(t(if separate {

@@ -11,6 +11,7 @@
     "folderHasBooks": "This data folder already holds books. Name these books and check the review before creating them."
   },
   "books": {
+    "unsupportedName": "For reports, use a book name without line breaks or any of # , : ; = [ ] %.",
     "intro": "Each book has its own tax and currency settings. Use separate books for private and business activity; use separate Kassiber files for different clients.",
     "newBookSet": "New set",
     "meta": {

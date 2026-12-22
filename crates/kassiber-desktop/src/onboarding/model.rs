@@ -785,6 +785,7 @@ impl Form {
     pub fn identity_complete(&self) -> bool {
         !self.workspace.text.trim().is_empty()
             && !self.profile.text.trim().is_empty()
+            && crate::book_name::supported(self.profile.text.trim())
             && !self.name_taken()
     }
 
@@ -1285,6 +1286,16 @@ mod tests {
 
     fn form() -> Form {
         Form::default()
+    }
+
+    #[test]
+    fn only_the_first_book_name_must_be_a_report_token() {
+        let mut f = form();
+        f.workspace = TextEdit::new("My group, 2026");
+        f.profile = TextEdit::new("Home:2026");
+        assert!(!f.identity_complete());
+        f.profile = TextEdit::new("Zuhause – 2026");
+        assert!(f.identity_complete());
     }
 
     /// Maple picked under "Through your subscription" (the Maple preset on the app way): the

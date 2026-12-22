@@ -25,6 +25,9 @@ mod icons;
 mod kinds;
 mod localtime;
 mod logos;
+#[path = "../../setup/src/book_name.rs"]
+#[rustfmt::skip]
+mod book_name;
 mod model;
 mod native;
 mod nav;

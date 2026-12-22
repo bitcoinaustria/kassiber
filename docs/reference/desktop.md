@@ -213,6 +213,9 @@ within its group here and in the sidebar switcher. Multiple pins keep their
 usual order. Choose **Unpin** to restore the usual position. Pins are local
 to this desktop and book set. **Use as template** starts a new book with
 the selected book’s settings, leaving its wallets and transactions behind.
+Setup and book renaming reject line breaks and `# , : ; = [ ] %` in new
+book names because reports use them in configuration files. Existing names
+stay unchanged. This restriction does not apply to a set's public name.
 
 To split a managed set with at least two books, open the book to move,
 then choose **Move to a new set** in its row menu. Review the counts,

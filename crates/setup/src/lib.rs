@@ -4,6 +4,7 @@ pub mod agent_access;
 pub mod backend_certificates;
 mod backend_runtime;
 pub mod backends;
+mod book_name;
 pub mod book_reset;
 pub mod book_settings;
 pub mod context;

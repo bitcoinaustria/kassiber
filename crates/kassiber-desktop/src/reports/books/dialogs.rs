@@ -197,6 +197,12 @@ pub fn submit(app: &mut App) {
     let Some(d) = app.reports.books.dialog.clone() else {
         return;
     };
+    if matches!(&d, Dialog::CreateProfile { .. } | Dialog::RenameBook { .. })
+        && !crate::book_name::supported(&label)
+    {
+        app.reports.books.error = Some(t("onboarding:books.unsupportedName"));
+        return;
+    }
     match d {
         Dialog::Separate => {}
         Dialog::CreateProfile {
