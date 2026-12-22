@@ -156,6 +156,10 @@ impl Batch {
         })
     }
 
+    fn wasabi(&self) -> bool {
+        self.source_format == "wasabi_bundle"
+    }
+
     fn payload(&self, conn: &Connection, profile: &str, remaining: i64) -> Result<Value, AppError> {
         let column_map = match self.column_map.as_deref().map(kassiber_pytext::loads) {
             Some(Ok(value)) => value,
@@ -422,11 +426,17 @@ const REIMPORT_RANGES: &str = "id <> ?1 AND (profile_id, wallet_id, file_sha256)
                     WHERE bt.batch_id=import_batches.id
                     AND bt.transaction_id NOT IN (SELECT id FROM temp._import_rollback_ids))";
 
+/// The coins Wasabi reported for the wallet of a Wasabi run. They describe the
+/// history the run brought, so they go with it; the next read lists them again.
+const WASABI_COINS: &str = "backend_name='wasabi' AND backend_kind='wasabi_bundle' AND wallet_id=
+    (SELECT wallet_id FROM import_batches WHERE id=?)";
+
 struct RollbackScope {
     removed: Value,
     detached: i64,
     checkpoints: i64,
     ranges: i64,
+    coins: i64,
     digest: String,
 }
 
@@ -442,6 +452,7 @@ impl RollbackScope {
             ("custody_legs_detached", self.detached),
             ("checkpoint_attachments_detached", self.checkpoints),
             ("reimport_ranges_cleared", self.ranges),
+            ("wasabi_coins_cleared", self.coins),
         ] {
             if count > 0 {
                 kassiber_envelope::set(&mut payload, key, Value::from(count));
@@ -453,10 +464,11 @@ impl RollbackScope {
 
 fn rollback_scope(
     conn: &WriteLock<'_>,
-    batch: &str,
+    row: &Batch,
     staged: i64,
     version: i64,
 ) -> Result<RollbackScope, AppError> {
+    let batch = row.id.as_str();
     let mut scope = Sha256::new();
     scope.update(b"import-rollback-v1");
     scope.update(version.to_le_bytes());
@@ -472,6 +484,7 @@ fn rollback_scope(
     let mut detached = 0;
     let mut checkpoints = 0;
     let mut ranges = 0;
+    let mut coins = 0;
     if staged != 0 {
         bind_rows(
             conn,
@@ -497,6 +510,16 @@ fn rollback_scope(
                 counts.push((table, Value::from(count)));
             }
         }
+        if row.wasabi() {
+            coins = bind_rows(conn, &mut scope, "wallet_utxos", WASABI_COINS, [batch])?;
+            bind_rows(
+                conn,
+                &mut scope,
+                "wallet_utxo_refreshes",
+                WASABI_COINS,
+                [batch],
+            )?;
+        }
         // SET NULL preserves the historical anchor but retracts the live
         // link. These legs survive, so keep them out of deletion counts.
         detached = bind_rows(
@@ -518,6 +541,7 @@ fn rollback_scope(
         detached,
         checkpoints,
         ranges,
+        coins,
         digest,
     })
 }
@@ -550,7 +574,7 @@ fn plan(conn: &Connection, profile: &str, reference: &str) -> Result<Value, AppE
     let row = batch(&lock, profile, reference)?;
     let version = input_version(&lock, profile)?;
     let result = with_staged(&lock, &row.id, |staged| {
-        let scope = rollback_scope(&lock, &row.id, staged, version)?;
+        let scope = rollback_scope(&lock, &row, staged, version)?;
         let payload = dict([
             ("batch", row.payload(&lock, profile, staged)?),
             ("transactions_to_delete", Value::from(staged)),
@@ -576,7 +600,7 @@ fn rollback(
         let conn = lock.conn();
         let row = batch(conn, profile, reference)?;
         let (staged, scope) = with_staged(conn, &row.id, |staged| {
-            let scope = rollback_scope(&lock, &row.id, staged, input_version(conn, profile)?)?;
+            let scope = rollback_scope(&lock, &row, staged, input_version(conn, profile)?)?;
             if scope.digest != expected {
                 return Err(AppError::new(
                     "rollback_plan_stale",
@@ -592,6 +616,15 @@ fn rollback(
                     [&row.id],
                 )
                 .map_err(database_error)?;
+            }
+            if staged != 0 && row.wasabi() {
+                for table in ["wallet_utxos", "wallet_utxo_refreshes"] {
+                    conn.execute(
+                        &format!("DELETE FROM {table} WHERE {WASABI_COINS}"),
+                        [&row.id],
+                    )
+                    .map_err(database_error)?;
+                }
             }
             conn.execute(
                 "DELETE FROM transactions WHERE id IN (SELECT id FROM temp._import_rollback_ids)",

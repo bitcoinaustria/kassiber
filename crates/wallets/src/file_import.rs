@@ -43,7 +43,13 @@ pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
 mod twentyone;
+mod unclassified;
+pub use unclassified::{
+    quarantines as unclassified_movement_quarantines, KIND as UNCLASSIFIED_MOVEMENT_KIND,
+    REASON as UNCLASSIFIED_MOVEMENT_REASON,
+};
 mod wasabi;
+pub use wasabi::{same_wallet as wasabi_same_wallet, RECORDED as WASABI_RECORDED};
 pub mod workbook;
 use crate::{config, database_error, invalidate_journals, lifecycle, network, resolve};
 use kassiber_envelope::{dict, s, AppError};
@@ -2300,6 +2306,11 @@ pub enum DesktopImport {
         request: Request,
         payload: Py,
     },
+    /// The history the book read from Wasabi and still holds, by its id.
+    WasabiRead {
+        request: Request,
+        read: String,
+    },
     Samourai(samourai::Request),
 }
 
@@ -2607,7 +2618,7 @@ fn run(
                 let wallet = wallet.as_ref().expect("wallet import");
                 wasabi::apply(conn, &request, wallet, bundle, &selected, &mut ids, result).and_then(
                     |result| {
-                        if from_file {
+                        if from_file || request.file == wasabi::RECORDED {
                             wasabi::record_batch(conn, &request, wallet, &mut ids, result)
                         } else {
                             Ok(result)
@@ -3663,6 +3674,10 @@ fn apply_records(
         exchange_api::account(request.format, api_source),
     )?;
     *selected = chosen;
+    if !inserted_ids.is_empty() {
+        kassiber_store::semantics::mark_unclassified_movements(conn, profile)
+            .map_err(database_error)?;
+    }
     if exchange_api::tags_same_second(request.format) {
         exchange_api::tag_same_second(conn, profile, &wallet.id, &inserted_ids, false, ids)?;
     }

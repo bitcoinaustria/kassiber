@@ -3,6 +3,8 @@
 
 use serde_json::{Map, Value};
 
+use crate::i18n::t;
+
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Errors {
     pub history: Option<String>,
@@ -29,14 +31,14 @@ pub struct Built {
 }
 
 fn parse_field(value: &str, slot: &mut Option<String>) -> Option<Value> {
-    let t = value.strip_prefix('\u{feff}').unwrap_or(value).trim();
-    if t.is_empty() {
+    let json = value.strip_prefix('\u{feff}').unwrap_or(value).trim();
+    if json.is_empty() {
         return None;
     }
-    match serde_json::from_str::<Value>(t) {
+    match serde_json::from_str::<Value>(json) {
         Ok(v) => Some(v),
         Err(_) => {
-            *slot = Some("Paste valid JSON from Wasabi RPC.".to_owned());
+            *slot = Some(t("connections:add.wasabi.errorJson"));
             None
         }
     }
@@ -49,15 +51,11 @@ pub fn build_bundle(history: &str, coins: &str, wallet_info: &str, additional: &
     if let Some(extra) = parse_field(additional, &mut e.additional) {
         match extra {
             Value::Object(m) => bundle.extend(m),
-            _ => {
-                e.additional = Some("Additional Wasabi sections must be a JSON object.".to_owned())
-            }
+            _ => e.additional = Some(t("connections:add.wasabi.errorAdditional")),
         }
     }
     match parse_field(history, &mut e.history) {
-        None if e.history.is_none() => {
-            e.history = Some("Paste the Wasabi gethistory JSON response.".to_owned())
-        }
+        None if e.history.is_none() => e.history = Some(t("connections:add.wasabi.errorHistory")),
         None => {}
         Some(h) => {
             bundle.insert("gethistory".into(), h);
@@ -69,8 +67,13 @@ pub fn build_bundle(history: &str, coins: &str, wallet_info: &str, additional: &
     if let Some(w) = parse_field(wallet_info, &mut e.wallet_info) {
         bundle.insert("getwalletinfo".into(), w);
     }
+    let bundle = Value::Object(bundle);
+    // A longer request ends the daemon (`MAX_REQUEST_LINE_CHARS`).
+    if e.history.is_none() && bundle.to_string().chars().count() > 900_000 {
+        e.history = Some(t("connections:add.wasabi.errorTooLong"));
+    }
     Built {
-        bundle: Some(Value::Object(bundle)),
+        bundle: Some(bundle),
         errors: e,
     }
 }

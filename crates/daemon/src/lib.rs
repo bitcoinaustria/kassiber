@@ -195,6 +195,9 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
+    // Reading the Wasabi on this computer (docs/reference/imports.md).
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
 ];
 
 /// Every kind `daemon.ready` advertises.
@@ -253,6 +256,8 @@ pub fn supported_kinds() -> Vec<&'static str> {
                 "ui.backends.electrum.test",
                 "ui.backends.http.test",
                 "ui.backends.lightning.test",
+                "ui.backends.wasabi.find",
+                "ui.backends.wasabi.history",
                 "ui.backends.query",
                 "ui.backends.certificate.fetch",
                 "ui.backends.certificate.trust",

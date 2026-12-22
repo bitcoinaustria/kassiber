@@ -1316,7 +1316,8 @@ A node you run yourself often serves TLS with a self-signed certificate.
 Kassiber does not trust it silently: you see its SHA-256 fingerprint once,
 compare it with the server, and confirm. The certificate is then pinned for
 that backend only. This works for Electrum `ssl://`, Esplora / Explorer API
-`https://`, and Bitcoin Core RPC `https://` backends, whether already saved or
+`https://`, and Bitcoin Core RPC `https://` backends, and for market prices
+read from your own mempool. The backend can be saved already or
 being added in the desktop (see [adding a backend](#trusting-a-new-backends-certificate)).
 
 ```bash
