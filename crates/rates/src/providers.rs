@@ -135,6 +135,7 @@ impl Providers {
         conn: &Connection,
         url: &str,
         proxy: Option<&str>,
+        trust: Option<TlsTrust>,
         timeout: i64,
         consent: Option<&FetchConsent>,
         scope: (FetchAction, &str, &str),
@@ -156,7 +157,10 @@ impl Providers {
         let url = replaced.as_deref().unwrap_or(url);
         let parsed = Url::parse(url).map_err(|_| validation("Invalid rate provider URL"))?;
         let trust = if parsed.scheme() == "https" {
-            TlsTrust::python_default().map_err(|e| e.app_error())?
+            match trust {
+                Some(trust) => trust,
+                None => TlsTrust::python_default().map_err(|e| e.app_error())?,
+            }
         } else {
             TlsTrust::Plaintext
         };
@@ -431,6 +435,21 @@ struct Mempool {
     base: String,
     proxy: Option<String>,
     timeout: i64,
+    /// The backend's own certificate rule, as its wallet sync applies it.
+    certificate: Option<String>,
+    insecure: bool,
+}
+impl Mempool {
+    fn trust(&self) -> Result<Option<TlsTrust>> {
+        if self.insecure {
+            return Ok(Some(TlsTrust::ExplicitInsecure));
+        }
+        self.certificate
+            .as_deref()
+            .map(|path| kassiber_chain::backend_certificate_trust(std::path::Path::new(path)))
+            .transpose()
+            .map_err(|e| e.app_error())
+    }
 }
 fn mempool_backend(conn: &Connection) -> Result<Mempool> {
     let default = setting(conn, "default_backend")?;
@@ -492,6 +511,17 @@ fn mempool_backend(conn: &Connection) -> Result<Mempool> {
                 base,
                 proxy: text(&row, "tor_proxy").map(str::to_owned),
                 timeout: integer(&row, "timeout", 30)?.max(1),
+                certificate: text(&config, "certificate")
+                    .filter(|path| !path.is_empty())
+                    .map(str::to_owned),
+                insecure: ["1", "true", "yes", "on"].contains(
+                    &kassiber_envelope::get(&config, "insecure")
+                        .map(kassiber_envelope::py_str)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_lowercase()
+                        .as_str(),
+                ),
             },
         ));
     }
@@ -604,6 +634,7 @@ impl Providers {
                 conn,
                 url.as_str(),
                 None,
+                None,
                 30,
                 consent,
                 (action, "coinbase-exchange", pair),
@@ -621,7 +652,15 @@ impl Providers {
     ) -> Result<Vec<(String, String)>> {
         let fiat = pair.split_once('-').unwrap().1.to_lowercase();
         let url=format!("https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency={fiat}&days={days}");
-        let payload = self.json(conn, &url, None, 30, consent, (action, "coingecko", pair))?;
+        let payload = self.json(
+            conn,
+            &url,
+            None,
+            None,
+            30,
+            consent,
+            (action, "coingecko", pair),
+        )?;
         let Some(Value::List(prices)) = get(&payload, "prices") else {
             return Err(AppError::new(
                 "upstream_error",
@@ -684,6 +723,7 @@ impl Providers {
             conn,
             url.as_str(),
             backend.proxy.as_deref(),
+            backend.trust()?,
             backend.timeout,
             consent,
             (action, "mempool", pair),
