@@ -68,7 +68,11 @@ pub fn reference(candidate: &Value) -> String {
             .map(py_str)
             .unwrap_or_default()
     });
-    let digest = Sha256::digest(parts.join("|").as_bytes());
+    let mut source = parts.join("|");
+    if let Some(folder) = optional(candidate, "credential_folder") {
+        source = format!("{source}|{}", py_str(folder));
+    }
+    let digest = Sha256::digest(source.as_bytes());
     let hex = digest
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -199,15 +203,25 @@ fn search_dirs(home: &Path, picked: Option<&str>) -> Result<Vec<PathBuf>> {
         })
 }
 /// Every candidate in Core's default folders under `home`, or in the folder the
-/// user picked. The same login found through two folders is listed once.
+/// user picked. The same login found through two folders is listed once. Where
+/// they disagree on its password, the later one keeps its folder in its
+/// reference, as the probe's search does (`kassiber-chain`'s `detection`).
 pub fn candidates(home: &Path, picked: Option<&str>) -> Result<Vec<Value>> {
     let mut found: Vec<Value> = vec![];
     let mut seen = BTreeSet::new();
     for dir in search_dirs(home, picked)? {
-        for candidate in candidates_in(home, &dir)? {
-            if seen.insert(reference(&candidate)) {
-                found.push(candidate);
+        for mut candidate in candidates_in(home, &dir)? {
+            if !seen.insert(reference(&candidate)) {
+                if found.contains(&candidate) {
+                    continue;
+                }
+                replace(
+                    &mut candidate,
+                    "credential_folder",
+                    s(dir.to_string_lossy().as_ref()),
+                );
             }
+            found.push(candidate);
         }
     }
     Ok(found)

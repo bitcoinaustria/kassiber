@@ -18,6 +18,8 @@ fn expand(path: &str) -> Result<PathBuf> {
 }
 /// Every candidate in the folder the user picked (`core_folder`), or in Core's
 /// default folders. The same login found through two folders is listed once.
+/// Two folders can disagree on the password of one login, and only a probe can
+/// tell which is current, so the later one keeps its folder in its reference.
 pub(crate) fn search(args: &Value) -> Result<Vec<Value>> {
     let picked = args["core_folder"].as_str().map(Path::new);
     let dirs = context()?.bitcoin_core_search(picked).ok_or_else(|| {
@@ -31,10 +33,14 @@ pub(crate) fn search_in(dirs: &[PathBuf]) -> Result<Vec<Value>> {
     let mut found: Vec<Value> = Vec::new();
     let mut seen = BTreeSet::new();
     for dir in dirs {
-        for candidate in candidates(dir)? {
-            if seen.insert(credential_ref(&candidate)) {
-                found.push(candidate);
+        for mut candidate in candidates(dir)? {
+            if !seen.insert(credential_ref(&candidate)) {
+                if found.contains(&candidate) {
+                    continue;
+                }
+                candidate["credential_folder"] = json!(dir.to_string_lossy());
             }
+            found.push(candidate);
         }
     }
     Ok(found)
@@ -256,6 +262,10 @@ pub(crate) fn credential_ref(config: &Value) -> String {
     ]
     .map(|key| config[key].as_str().unwrap_or(""))
     .join("|");
+    let source = match config["credential_folder"].as_str() {
+        Some(folder) => format!("{source}|{folder}"),
+        None => source,
+    };
     let digest: String = Sha256::digest(source.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
