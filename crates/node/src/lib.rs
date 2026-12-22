@@ -261,7 +261,7 @@ impl Job {
             &mut tor,
             &mut accepted,
         );
-        if !accepted && matches!(result, Err("exited" | "wrong_chain" | "storage")) {
+        if !accepted {
             fs::remove_file(root.join("storage")).map_err(|_| "storage")?;
         }
         result
@@ -1339,6 +1339,28 @@ mod tests {
         );
         let location = Location::pick(&root, &data).unwrap();
         assert_eq!(job.run(&root, false, false, location), Err("exited"));
+        server.join().unwrap();
+        assert!(storage(&root).unwrap().is_none());
+        // So does stopping before Core has answered, or a retry could not.
+        fs::remove_dir_all(data.join("regtest/chainstate")).unwrap();
+        fs::remove_dir_all(data.join("regtest/blocks/index")).unwrap();
+        fs::create_dir(data.join("regtest/chainstate")).unwrap();
+        let (port, server) = kassiber_net::test_support::socks_greeting(true).unwrap();
+        let job = Job::new(
+            Gate::new(|| Offline::Online, Ledger::default()),
+            Network::Tor(port),
+        );
+        let cancel = job.cancel.clone();
+        let progress = job.progress.clone();
+        let stopper = thread::spawn(move || {
+            while progress.lock().unwrap().0 != "starting" {
+                thread::sleep(Duration::from_millis(1));
+            }
+            cancel.cancel();
+        });
+        let location = Location::pick(&root, &data).unwrap();
+        assert_eq!(job.run(&root, false, false, location), Err("stopped"));
+        stopper.join().unwrap();
         server.join().unwrap();
         assert!(storage(&root).unwrap().is_none());
         // The same folder can be tried again, and so can another one.
