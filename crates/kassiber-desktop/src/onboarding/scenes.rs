@@ -209,6 +209,23 @@ pub static SCENES: &[crate::app::Scene] = &[
         super::choose_protocol(a, BackendKind::BitcoinRpc);
         a.onboarding.form.backend_url = TextEdit::new("http://127.0.0.1:8332");
     }),
+    ("onboarding-node-existing", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        super::node::prime(a);
+        a.onboarding.node.pruned = true;
+        a.onboarding.node.status = json!({"stage":"idle","installed":false,"available_gb":400,
+            "pruned":true,"existing":true,"configured":false,
+            "location_id":"preview","data_dir":"/Volumes/Bitcoin SSD/Bitcoin"});
+    }),
+    ("onboarding-node-in-use", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        super::node::prime(a);
+        a.onboarding.node.status = json!({"stage":"in_use","installed":true,"available_gb":400,
+            "pruned":false,"existing":true,"configured":false,
+            "location_id":"preview","data_dir":"/Volumes/Bitcoin SSD/Bitcoin"});
+    }),
     ("onboarding-core-not-found", |a| {
         setup_at(a, 1);
         super::choose_existing(a);

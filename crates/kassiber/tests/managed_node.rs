@@ -250,6 +250,55 @@ fn a_picked_data_folder_connects_only_when_it_holds_a_node() {
     assert!(!format!("{saved:?}").contains("synthetic"));
 }
 
+/// Picking a folder that already holds a node previews that node's own mode, and
+/// nothing is written before a start.
+#[test]
+fn a_folder_with_a_node_is_previewed_with_the_mode_it_has() {
+    let desk = Desk::with_seed("node", None);
+    let drive = kassiber_paths::canonicalize(&desk.base_path())
+        .unwrap()
+        .join("Bitcoin");
+    std::fs::create_dir_all(drive.join("blocks")).unwrap();
+    std::fs::create_dir(drive.join("chainstate")).unwrap();
+    std::fs::write(drive.join("blocks/blk00000.dat"), [0; 8]).unwrap();
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    let mut ask = |kind: &str, args: &str| {
+        daemon.request(kind, "ask", Some(args));
+        kassiber_pytext::loads(&daemon.terminal("ask")).unwrap()
+    };
+    let folder = serde_json::json!({"folder":drive}).to_string();
+    let flag = |reply: &kassiber_pyjson::Value, key: &str| {
+        path(reply, &["data", key]) == Some(&kassiber_pyjson::Value::Bool(true))
+    };
+    let archive = ask("ui.node.location", &folder);
+    assert!(flag(&archive, "existing") && !flag(&archive, "pruned"));
+    assert!(!flag(&archive, "configured"), "{archive:?}");
+    assert_eq!(
+        path(&archive, &["data", "data_dir"]).and_then(text),
+        drive.to_str()
+    );
+    std::fs::write(drive.join("bitcoin.conf"), "prune=2000\n").unwrap();
+    let pruned = ask("ui.node.location", &folder);
+    assert!(flag(&pruned, "existing") && flag(&pruned, "pruned"));
+    assert_ne!(
+        path(&archive, &["data", "location_id"]),
+        path(&pruned, &["data", "location_id"]),
+        "a changed setting needs a new confirmation"
+    );
+    std::fs::write(drive.join("bitcoin.conf"), "blocksdir=/elsewhere\n").unwrap();
+    let refused = ask("ui.node.location", &folder);
+    assert_eq!(
+        path(&refused, &["error", "code"]).and_then(text),
+        Some("node_existing_settings")
+    );
+    let mut names: Vec<_> = std::fs::read_dir(&drive)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["bitcoin.conf", "blocks", "chainstate"]);
+}
+
 #[test]
 fn folder_preview_is_local_only_and_start_cannot_silently_change_drives() {
     let desk = Desk::with_seed("node", None);

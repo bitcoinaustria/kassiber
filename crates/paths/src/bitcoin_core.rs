@@ -66,7 +66,7 @@ impl Context {
 
 /// Whether `dir` holds a node's data for one network. Either folder may be a
 /// link to another drive.
-fn is_data_dir(dir: &Path) -> bool {
+pub fn is_data_dir(dir: &Path) -> bool {
     ["blocks", "chainstate"]
         .iter()
         .all(|name| dir.join(name).is_dir())

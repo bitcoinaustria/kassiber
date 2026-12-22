@@ -53,6 +53,13 @@ fn parse(text: &str) -> Settings {
     }
     settings
 }
+/// The options a `bitcoin.conf` gives mainnet: its global ones, then `[main]`'s.
+pub fn main_settings(text: &str) -> BTreeMap<String, String> {
+    let mut settings = parse(text);
+    let mut merged = settings.remove("global").unwrap_or_default();
+    merged.extend(settings.remove("main").unwrap_or_default());
+    merged
+}
 pub fn reference(candidate: &Value) -> String {
     let parts = [
         "network",

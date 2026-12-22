@@ -19,6 +19,10 @@ pub struct Volume {
 pub struct Storage {
     pub pruned: bool,
     pub volume: Option<Volume>,
+    /// Set for a data folder another Bitcoin Core created: the prune target in
+    /// MiB it keeps, 0 for a full archive. Such a folder has its own name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing: Option<u64>,
 }
 
 pub fn local_path(path: &Path) -> bool {
@@ -62,12 +66,16 @@ impl Storage {
             b"archive" | b"pruned" => Self {
                 pruned: bytes == b"pruned",
                 volume: None,
+                existing: None,
             },
             _ => {
                 let storage: Self = serde_json::from_slice(&bytes)?;
                 if !storage.volume.as_ref().is_some_and(|v| {
                     local_path(&v.data)
-                        && v.data.file_name().is_some_and(|name| name == DIR)
+                        && match storage.existing {
+                            None => v.data.file_name().is_some_and(|name| name == DIR),
+                            Some(target) => storage.pruned == (target > 0),
+                        }
                         && !v.data.starts_with(root)
                 }) {
                     return Err(ErrorKind::InvalidData.into());
