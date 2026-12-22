@@ -631,7 +631,7 @@
     "folderError": "Wähle einen beschreibbaren lokalen Ordner ohne Unterordner „Kassiber Bitcoin Core“ oder verwende den Standard.",
     "existingHelp": "Kassiber lädt Bitcoin Core von bitcoincore.org und prüft es vor dem Start. Vorhandene Blöcke werden nicht erneut heruntergeladen.",
     "existingArchive": "Verwendet die vorhandenen Bitcoin-Core-Daten in diesem Ordner mit allen Blöcken. Beende vor dem Start jedes andere Bitcoin Core, das sie verwendet.",
-    "existingPruned": "Verwendet die vorhandenen Bitcoin-Core-Daten in diesem Ordner und behält deren Speicherlimit bei. Beende vor dem Start jedes andere Bitcoin Core, das sie verwendet.",
+    "existingPruned": "Verwendet die vorhandenen Bitcoin-Core-Daten in diesem Ordner und behält deren Pruning-Einstellung bei. Beende vor dem Start jedes andere Bitcoin Core, das sie verwendet.",
     "inUse": "Ein anderes Bitcoin Core verwendet diese Daten. Beende es und starte erneut.",
     "wrongChain": "Diese Daten folgen einer anderen Chain, die sich 2026 von Bitcoin abgespalten hat. Core wurde gestoppt. Verwende einen anderen Ordner oder Node.",
     "folderSettings": "Dieser Node speichert Blöcke an einem anderen Ort oder nutzt Einstellungen, die Kassiber nicht übernehmen kann. Starte ihn selbst und verbinde dich mit ihm.",

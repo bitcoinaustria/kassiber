@@ -1123,20 +1123,26 @@ downloading the chain again. It never costs you blocks:
 
 - An archive stays an archive. The mode cannot be chosen here, because pruning
   deletes old blocks and going back means downloading the whole chain again.
-- A pruned node keeps its `prune` value from `settings.json` or `bitcoin.conf`.
-  If neither names one, Kassiber allows at least what the folder holds now
-  (and at least 10 GiB).
-- The block filter index is built for an archive. A pruned node keeps the index
-  it has; without one Core cannot build it, so Kassiber leaves it off. Wallet
+- A pruned node keeps its `prune` value from `settings.json` or `bitcoin.conf`,
+  read with Core's own precedence. If neither names one, Kassiber's Core deletes
+  no blocks at all (`-prune=1`), so the folder grows with the chain.
+- A `prune` value that its blocks have already outgrown, while the oldest block
+  file is still there, was never applied. Kassiber refuses it instead of pruning
+  an archive.
+- The block filter index is built for an archive. Core cannot build an index once
+  blocks are gone, so a pruned node runs exactly the ones its configuration
+  enables (`blockfilterindex`, `coinstatsindex`). Without the filter index wallet
   scans still work, more slowly.
 - Kassiber's Core ignores the rest of that `bitcoin.conf`. A node that uses
-  `blocksdir`, `includeconf` or an unreadable `prune` value is refused: start it
-  yourself and [connect to it](#bitcoin-core-rpc).
+  `blocksdir`, `includeconf`, or an unreadable or contradictory `prune` value is
+  refused: start it yourself and [connect to it](#bitcoin-core-rpc).
 
 Quit the other Bitcoin Core before you start. Two programs cannot share a data
 folder, and Kassiber refuses one that is in use without changing it. It adds
-three things to the folder: a marker file, `kassiber-settings.json` and its
-watch-only wallets. It never loads the wallets already there. If the data turns
+three things to the folder: a marker file, `kassiber-settings.json` and
+`kassiber-wallets` with its watch-only wallets. Core uses that as its wallet
+folder, so it does not load the wallets already there, not even an unnamed one,
+which it would otherwise open by itself. If the data turns
 out to follow the [other side of the 2026 split](#the-2026-chain-split), Core
 is stopped. After Kassiber's Core 32.1 has used the folder, a much older Core
 may not open it. The existing-folder choice is only offered before Kassiber's
