@@ -218,6 +218,16 @@ pub static SCENES: &[crate::app::Scene] = &[
             "pruned":true,"existing":true,"configured":false,
             "location_id":"preview","data_dir":"/Volumes/Bitcoin SSD/Bitcoin"});
     }),
+    // Adopted, started once and stopped: the note about its blocks stays.
+    ("onboarding-node-existing-stopped", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        super::node::prime(a);
+        a.onboarding.node.pruned = true;
+        a.onboarding.node.status = json!({"stage":"stopped","installed":true,"available_gb":400,
+            "pruned":true,"existing":true,"configured":true,
+            "location_id":"saved","data_dir":"/Volumes/Bitcoin SSD/Bitcoin"});
+    }),
     ("onboarding-node-in-use", |a| {
         setup_at(a, 1);
         a.onboarding.node.setup = true;

@@ -1233,7 +1233,7 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
             disk = disk.child(
                 note(
                     tk,
-                    &t(match (editable, n.pruned) {
+                    &t(match (existing, n.pruned) {
                         (true, true) => "onboarding:node.existingPruned",
                         (true, false) => "onboarding:node.existingArchive",
                         (false, true) => "onboarding:node.prunedHint",
