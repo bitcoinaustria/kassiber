@@ -22,7 +22,7 @@ pub mod dialogs;
 pub mod kit;
 pub mod list;
 pub mod model;
-mod separate;
+pub(crate) mod separate;
 pub mod settings;
 pub mod settings_model;
 

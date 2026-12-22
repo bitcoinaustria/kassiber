@@ -9,6 +9,7 @@ use crate::ui::ic;
 use rune::{El, TextEdit, col, row, text};
 use rune_kit::TextInput;
 use serde_json::{Value, json};
+use std::sync::{Arc, Weak};
 
 const PLAINTEXT_MOVE_ACK: &str = "MOVE BOOK";
 
@@ -21,6 +22,9 @@ pub(super) struct Form {
     pass: TextEdit,
     repeat: TextEdit,
     auth: TextEdit,
+    touch: bool,
+    // Only the review that requested the sheet owns the matching strong reference.
+    prompt: Option<Arc<()>>,
     review: bool,
     confirmed: bool,
     encrypted: bool,
@@ -35,6 +39,9 @@ pub(super) fn request(a: &mut App, id: &str) {
         || a.reports.books.submitting
     {
         return;
+    }
+    if a.encrypted {
+        crate::secrets::refresh_status(a);
     }
     let ticket = a.send_ticket(
         "ui.profiles.separate_plan",
@@ -86,12 +93,12 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
         } else {
             t(&format!("onboarding:books.move.{key}"))
         });
-        if matches!(key, "authFailed" | "retryLater") {
-            b.separate.auth = TextEdit::new("");
-        } else if key == "exists" {
-            b.separate.review = false;
-        } else {
-            b.separate = Default::default();
+        b.separate.touch = false;
+        b.separate.auth = TextEdit::new("");
+        match key {
+            "authFailed" | "retryLater" => {}
+            "exists" => b.separate.review = false,
+            _ => b.separate = Default::default(),
         }
     } else if tag == "reports.books.move_plan" {
         b.separate.plan = r.data.clone();
@@ -117,12 +124,49 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
     }
 }
 
+pub(crate) enum TouchResult<'a> {
+    Approved(&'a str),
+    Cancelled,
+    Unavailable,
+}
+
+pub(crate) fn touch_result(a: &mut App, request: Weak<()>, result: TouchResult<'_>) {
+    let b = &mut a.reports.books;
+    let f = &mut b.separate;
+    if !f
+        .prompt
+        .as_ref()
+        .is_some_and(|p| request.ptr_eq(&Arc::downgrade(p)))
+    {
+        return;
+    }
+    f.prompt = None;
+    if !f.review || !f.touch || a.route.path() != "/books" {
+        return;
+    }
+    if let TouchResult::Approved(secret) = result
+        && !secret.is_empty()
+    {
+        submit_with(a, Some(secret));
+    } else {
+        f.touch = false;
+        b.error = matches!(result, TouchResult::Unavailable)
+            .then(|| t("onboarding:books.move.touchFailed"));
+    }
+}
+
 fn submit(a: &mut App) {
+    submit_with(a, None);
+}
+
+fn submit_with(a: &mut App, approved: Option<&str>) {
     let b = &a.reports.books;
     let f = &b.separate;
     if b.dialog != Some(Dialog::Separate)
         || b.submitting
         || f.ticket.is_some()
+        || f.prompt.is_some()
+        || a.switching()
         || !f.plan["revision"].is_string()
         || f.scope != a.expected_scope()
         || f.encrypted != a.encrypted
@@ -140,11 +184,26 @@ fn submit(a: &mut App) {
         return;
     }
     if !f.review {
+        a.reports.books.separate.touch = crate::secrets::can_confirm_move(a);
         a.reports.books.separate.review = true;
         a.reports.books.error = None;
         return;
     }
-    let auth = if f.encrypted && !f.auth.text.is_empty() {
+    let auth = if f.encrypted && f.touch {
+        if let Some(secret) = approved {
+            json!({"passphrase_secret":secret})
+        } else {
+            let prompt = Arc::new(());
+            if crate::secrets::confirm_move(a, Arc::downgrade(&prompt)) {
+                a.reports.books.separate.prompt = Some(prompt);
+                a.reports.books.error = None;
+            } else {
+                a.reports.books.separate.touch = false;
+                a.reports.books.error = Some(t("onboarding:books.move.touchFailed"));
+            }
+            return;
+        }
+    } else if f.encrypted && !f.auth.text.is_empty() {
         json!({"passphrase_secret":f.auth.text})
     } else if !f.encrypted && f.confirmed {
         json!({"plaintext_move_ack":PLAINTEXT_MOVE_ACK})
@@ -382,7 +441,23 @@ fn review(app: &App, tk: &Tk, f: &Form) -> El {
         ));
     }
     info = info.child(detail(tk, &I::FILE_TEXT, "onboarding:books.move.share"));
-    let confirm = if f.encrypted {
+    let confirm = if f.touch {
+        button(
+            tk,
+            "move-use-passphrase",
+            Variant::Link,
+            Size::Sm,
+            None,
+            &t("chrome:lock.usePassphrase"),
+            f.prompt.is_none(),
+        )
+        .on_press(|a: &mut App| {
+            let f = &mut a.reports.books.separate;
+            f.prompt = None;
+            f.touch = false;
+            f.auth.focused = true;
+        })
+    } else if f.encrypted {
         input(
             app,
             tk,
@@ -426,6 +501,8 @@ fn back(a: &mut App) {
         return;
     }
     if b.separate.review {
+        b.separate.prompt = None;
+        b.separate.touch = false;
         b.separate.review = false;
         b.separate.confirmed = false;
         b.separate.auth = TextEdit::new("");
@@ -492,15 +569,20 @@ pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if ready {
         let label = t(if b.submitting {
             "onboarding:books.move.running"
+        } else if f.prompt.is_some() {
+            "chrome:lock.waitingForTouchId"
+        } else if f.touch {
+            "onboarding:books.move.touchSubmit"
         } else if f.review {
             "onboarding:books.move.submit"
         } else {
             "onboarding:books.move.review"
         });
         let enabled = !b.submitting
+            && f.prompt.is_none()
             && (!f.review
                 || if f.encrypted {
-                    !f.auth.text.is_empty()
+                    f.touch || !f.auth.text.is_empty()
                 } else {
                     f.confirmed
                 });
@@ -509,7 +591,7 @@ pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             "move-next",
             Variant::Default,
             Size::Sm,
-            None,
+            (f.touch && !b.submitting).then_some(&I::FINGERPRINT),
             &label,
             enabled,
         );
@@ -536,7 +618,7 @@ pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::app::tests::{answer, inject, quiet_app};
 
@@ -563,6 +645,71 @@ mod tests {
             ..Default::default()
         };
         a
+    }
+
+    pub(crate) fn waiting_for_touch() -> (App, Weak<()>) {
+        let mut a = draft(true);
+        a.route = crate::app::Route("/books".into());
+        submit(&mut a);
+        let f = &mut a.reports.books.separate;
+        f.touch = true;
+        let prompt = Arc::new(());
+        let request = Arc::downgrade(&prompt);
+        f.prompt = Some(prompt);
+        (a, request)
+    }
+
+    #[test]
+    fn cancelled_touch_switches_to_manual_confirmation_without_moving() {
+        let (mut a, request) = waiting_for_touch();
+        let before = a.sent.len();
+        submit(&mut a);
+        touch_result(&mut a, request, TouchResult::Cancelled);
+        assert_eq!(a.sent.len(), before);
+        assert!(a.reports.books.error.is_none());
+        let f = &mut a.reports.books.separate;
+        assert!(f.review && !f.touch && f.prompt.is_none());
+        f.auth = TextEdit::new("source password");
+        submit(&mut a);
+        assert!(a.sent.iter().any(|(k, args)| k == "ui.profiles.separate"
+            && args["auth_response"]["passphrase_secret"] == "source password"));
+    }
+
+    #[test]
+    fn changing_a_taken_destination_needs_fresh_confirmation() {
+        let (mut a, request) = waiting_for_touch();
+        touch_result(&mut a, request, TouchResult::Approved("source fixture"));
+        crate::app::tests::drop_answers(&mut a);
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == "reports.books.move")
+            .unwrap()
+            .0
+            .clone();
+        crate::app::tests::answer_error(&mut a, &id, json!({"code":"project_exists"}));
+        a.pump();
+        let f = &a.reports.books.separate;
+        assert!(!f.review && !f.touch && f.prompt.is_none());
+        assert!(f.auth.text.is_empty());
+    }
+
+    #[test]
+    fn approval_expires_on_back_lock_or_a_changed_review() {
+        for change in 0..4 {
+            let (mut a, request) = waiting_for_touch();
+            match change {
+                0 => {
+                    back(&mut a);
+                    submit(&mut a);
+                }
+                1 => a.locked = true,
+                2 => a.reports.books.separate.scope["profile_id"] = json!("other"),
+                _ => a.reports.books.separate.prompt = Some(Arc::new(())),
+            }
+            touch_result(&mut a, request, TouchResult::Approved("expired"));
+            assert!(!a.sent.iter().any(|(k, _)| k == "ui.profiles.separate"));
+        }
     }
 
     #[test]

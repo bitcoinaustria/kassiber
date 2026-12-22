@@ -209,8 +209,11 @@ names. Selecting a book row opens it. Hover or tab into a row for actions.
 
 To split a managed set with at least two books, open the book to move,
 then choose **Move to a new set** in its row menu. Review the counts,
-choose a public set name and a new passphrase, then confirm removal with
-the old set’s passphrase or the confirmation checkbox for a plaintext set.
+choose a public set name and a new passphrase, then confirm removal.
+In the signed macOS app, if Touch ID is set up for the original set, choose
+**Move with Touch ID** or enter that set’s passphrase instead. Cancelling Touch ID
+returns to manual entry without moving the book. Other encrypted sets require
+their current passphrase. For a plaintext source, tick the confirmation box.
 Kassiber verifies the new encrypted database and its referenced files
 before committing removal. The original set stays open on another book.
 Open the new set with its own passphrase and configure its servers again.

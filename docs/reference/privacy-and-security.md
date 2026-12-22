@@ -857,6 +857,13 @@ behind. Set up servers again in the destination. Saved chats, database-bound
 acquisition grants, unsupported source configurations, pending reset data,
 legacy ledger records or unverifiable attachments can block a move.
 
+For an encrypted source, moving a book requires fresh confirmation even in
+an unlocked session. If the source set has Touch ID enabled, the signed
+macOS app can read its protected item after a biometric prompt for this
+move. The daemon verifies the source passphrase as usual. A result from a
+dismissed review or a different data root cannot approve another move.
+The destination has its own new passphrase and inherits no Touch ID item.
+
 The source writer stays reserved while Kassiber rechecks the reviewed
 revision, reopens the encrypted copy, checks integrity and compares scoped
 rows. Removal rolls back if another book’s transferred data would change.

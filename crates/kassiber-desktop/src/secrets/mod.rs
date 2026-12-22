@@ -29,7 +29,8 @@ pub mod operator;
 pub mod store;
 pub mod touch;
 
-use std::sync::{Arc, Mutex, OnceLock};
+use crate::reports::books::separate::{self, TouchResult};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -308,7 +309,8 @@ enum Job {
     Forget {
         origin: ForgetOrigin,
     },
-    Unlock,
+    Unlock(String),
+    MoveBook(Weak<()>, String),
     Migrate {
         account: String,
         legacy: String,
@@ -329,6 +331,7 @@ enum Outcome {
     Store(StoreOrigin, Result<TouchIdPassphraseStatus, TouchError>),
     Forget(ForgetOrigin, Result<TouchIdPassphraseStatus, TouchError>),
     Unlock(Result<desktop::UnlockFetch, TouchError>),
+    MoveBook(Weak<()>, Result<desktop::UnlockFetch, TouchError>),
     Migrate(Result<(), TouchError>),
 }
 
@@ -356,7 +359,7 @@ fn spawn_for(app: &mut App, root: Option<String>, job: Job) {
     spawn_now(app, root, job);
 }
 
-fn spawn_now(app: &mut App, root: Option<String>, job: Job) {
+fn spawn_now(app: &mut App, root: Option<String>, job: Job) -> bool {
     let outbox = app.secrets.outbox.clone();
     app.secrets.running += 1;
     let work = move || {
@@ -374,7 +377,14 @@ fn spawn_now(app: &mut App, root: Option<String>, job: Job) {
                 desktop::store_command(&kc, &scope, &passphrase, stale_generation.as_deref()),
             ),
             Job::Forget { origin } => Outcome::Forget(origin, desktop::forget_command(&kc, &scope)),
-            Job::Unlock => Outcome::Unlock(desktop::unlock_fetch(&kc, &scope)),
+            Job::Unlock(reason) => {
+                biometric::set_prompt(reason);
+                Outcome::Unlock(desktop::unlock_fetch(&kc, &scope))
+            }
+            Job::MoveBook(review, reason) => {
+                biometric::set_prompt(reason);
+                Outcome::MoveBook(review, desktop::unlock_fetch(&kc, &scope))
+            }
             Job::Migrate {
                 account,
                 legacy,
@@ -396,7 +406,9 @@ fn spawn_now(app: &mut App, root: Option<String>, job: Job) {
         .is_err()
     {
         app.secrets.running -= 1;
+        return false;
     }
+    true
 }
 
 // ---- Per frame ------------------------------------------------------------------------------
@@ -498,6 +510,9 @@ fn superseded(app: &mut App, o: Outcome) {
             ForgetOrigin::Settings | ForgetOrigin::Cleanup(Then::Nothing) => {}
         },
         // The passphrase is for the other book: it is dropped, never sent to this one.
+        Outcome::MoveBook(review, _) => {
+            separate::touch_result(app, review, TouchResult::Unavailable)
+        }
         Outcome::Unlock(_) => {
             if app.locked && app.lock.touch_submitting {
                 app.lock.touch_submitting = false;
@@ -523,6 +538,13 @@ fn apply(app: &mut App, o: Outcome) {
         Outcome::Store(origin, r) => stored(app, origin, r),
         Outcome::Forget(origin, r) => forgotten(app, origin, r),
         Outcome::Unlock(r) => fetched(app, r),
+        Outcome::MoveBook(review, result) => match result {
+            Ok(desktop::UnlockFetch::Passphrase { secret, .. }) => {
+                separate::touch_result(app, review, TouchResult::Approved(&secret));
+            }
+            Err(e) if e.is_cancel() => separate::touch_result(app, review, TouchResult::Cancelled),
+            _ => separate::touch_result(app, review, TouchResult::Unavailable),
+        },
         Outcome::Migrate(r) => {
             if let Err(e) = r {
                 // As the Tauri shell: reported, never fatal (the books are already open).
@@ -657,7 +679,8 @@ fn dropped(app: &mut App, job: Job) {
             }
             ForgetOrigin::Cleanup(Then::Nothing) => {}
         },
-        Job::Unlock => {
+        Job::MoveBook(review, _) => separate::touch_result(app, review, TouchResult::Unavailable),
+        Job::Unlock(_) => {
             if app.lock.touch_submitting {
                 app.lock.touch_submitting = false;
                 app.lock.error = Some(t("chrome:lock.touchIdFailed"));
@@ -1251,6 +1274,26 @@ pub fn can_use(app: &App) -> bool {
     lock_offer(app) == Offer::Use
 }
 
+/// Moving a book uses only the open source database, never a pending lock target.
+pub fn can_confirm_move(app: &App) -> bool {
+    app.encrypted
+        && !app.locked
+        && !app.switching()
+        && app.lock.pending_project.is_none()
+        && app.secrets.daemon_root.is_some()
+        && !app.secrets.status_pending
+        && can_use(app)
+}
+
+pub fn confirm_move(app: &mut App, review: Weak<()>) -> bool {
+    can_confirm_move(app)
+        && spawn_now(
+            app,
+            app.secrets.daemon_root.clone(),
+            Job::MoveBook(review, t("onboarding:books.move.touchPrompt")),
+        )
+}
+
 /// Why a book saved for Touch ID cannot use it now (the sensor is unavailable), or why its
 /// enrollment could not be read. Nothing for a book never saved.
 pub fn lock_note(app: &App) -> Option<String> {
@@ -1331,8 +1374,7 @@ pub fn start_touch_unlock(app: &mut App) {
     app.lock.touch_submitting = true;
     app.lock.attempt += 1;
     app.session += 1;
-    biometric::set_prompt(t("chrome:lock.touchIdPrompt"));
-    spawn(app, Job::Unlock);
+    spawn(app, Job::Unlock(t("chrome:lock.touchIdPrompt")));
 }
 
 fn fetched(app: &mut App, r: Result<desktop::UnlockFetch, TouchError>) {
@@ -1795,6 +1837,41 @@ mod tests {
             outcome,
         });
         apply_outcomes(app);
+    }
+
+    #[test]
+    fn move_uses_the_source_item_once_and_drops_other_roots() {
+        for current in ["/books/a/data", "/books/b/data"] {
+            let (mut app, request) = separate::tests::waiting_for_touch();
+            note_status_root(&mut app, &json!({"data_root":current}));
+            let before = app.sent.len();
+            for _ in 0..2 {
+                finish(
+                    &mut app,
+                    "/books/a/data",
+                    Outcome::MoveBook(
+                        request.clone(),
+                        Ok(desktop::UnlockFetch::Passphrase {
+                            secret: Zeroizing::new("source fixture".into()),
+                            migrated_legacy_account: None,
+                            account: "/books/a/data".into(),
+                            cli_owns_legacy: false,
+                        }),
+                    ),
+                );
+            }
+            if current == "/books/a/data" {
+                assert_eq!(app.sent.len(), before + 1);
+                let (kind, args) = app.sent.last().unwrap();
+                assert_eq!(kind, "ui.profiles.separate");
+                assert_eq!(args["auth_response"]["passphrase_secret"], "source fixture");
+                assert_eq!(args["new_passphrase_secret"], "test new password");
+                assert_eq!(args["revision"], "reviewed");
+            } else {
+                assert_eq!(app.sent.len(), before);
+            }
+            assert!(app.secrets.inflight.is_none());
+        }
     }
 
     fn waiting_book(app: &mut App, root: &str) {
