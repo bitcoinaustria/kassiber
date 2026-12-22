@@ -144,16 +144,30 @@ fn view_toggle(tk: &Tk, s: &super::State) -> El {
                         .as_ref()
                         .filter(|v| !v.edge)
                         .map_or_else(|| p.selected_id(&s.trail), |v| v.id.clone());
+                    // A range can change the focused output without opening the
+                    // inspector. Carry it even when the next view is Table.
+                    s.flow.start_at(&id);
                     if name == "graph" {
                         super::show_trail_node(s, id);
                         return;
                     }
-                    if name == "flow" {
-                        s.flow.start_at(&id);
-                    }
                 }
-                if name == "graph" && s.flow.active {
-                    s.graph.anchor = s.result.as_deref().and_then(|r| s.flow.focus(r));
+                if name == "graph"
+                    && let Some(r) = s.result.as_deref()
+                {
+                    let anchor = if s.table {
+                        s.table_anchor
+                            .and_then(|i| r.nodes.get(i))
+                            .map(|node| model::Sel::node(node.id.clone()))
+                    } else {
+                        s.flow.focus(r)
+                    };
+                    // A range endpoint can move without opening the inspector.
+                    // A manually panned camera would ignore the new anchor.
+                    if anchor.is_some() && s.sel.is_none() {
+                        s.graph = Default::default();
+                    }
+                    s.graph.anchor = anchor;
                 }
                 if name == "trail" {
                     // A selection elsewhere in the graph need not be on this path.
@@ -332,7 +346,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .map(|[w, _]| w)
         .filter(|w| *w > 0.)
         .unwrap_or_else(|| crate::shell::content_width(app, cx, tk));
-    let watch_key = format!("result:{}", r.query.key());
+    let watch_key = format!("result:{}", s.result_version);
     let split = width < tk.r(58.) || busy;
     let mut left = col().min_w(0.).justify_center().gap(tk.r(0.25));
     if busy {
@@ -769,8 +783,8 @@ fn tools_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             t("chainAnalysis:watch.action"),
             true,
             |a| {
-                if let Some(r) = &a.provenance.chain.result {
-                    let key = format!("result:{}", r.query.key());
+                if a.provenance.chain.result.is_some() {
+                    let key = format!("result:{}", a.provenance.chain.result_version);
                     panels::toggle_watch(a, &key);
                 }
             },

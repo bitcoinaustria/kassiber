@@ -66,6 +66,7 @@ pub(super) struct Session {
 fn available(app: &App) -> bool {
     app.route.path() == ROUTE
         && !app.locked
+        && !app.busy.syncing
         && !app.switching()
         && !app.prefs.hide_sensitive()
         && !app.provenance.mirror.loading
@@ -81,7 +82,7 @@ pub(super) fn discard_if_stale(app: &mut App) {
 }
 
 fn close(app: &mut App) {
-    st(app).origins = None;
+    st(app).discard_origins();
 }
 
 fn inspect(app: &mut App) {
@@ -130,7 +131,8 @@ impl Session {
         for pick in &self.picks {
             let point = &inv.holdings.get(pick.index)?.outpoint;
             selected.push(point);
-            if let Some(verification) = pick.verification {
+            if pick.verification.is_some() || pick.exposed {
+                let verification = pick.verification.unwrap_or("unknown");
                 changes.push(
                     json!({"subject":point, "action":"confirm", "verification":verification,
                     "payment":"unknown", "method":"unknown", "other_exposure":pick.exposed}),
@@ -383,15 +385,12 @@ fn owner(app: &App, tk: &Tk, inv: &Inventory, pick: &Pick, expanded: bool) -> El
                 edit(app, |s| {
                     if let Some(p) = s.picks.iter_mut().find(|p| p.index == index) {
                         p.verification = code;
-                        if code.is_none() {
-                            p.exposed = false;
-                        }
                     }
                 })
             }),
         );
     }
-    let mut body = col()
+    let body = col()
         .key(format!("pm-coin-{index}"))
         .min_w(0.)
         .padding(tk.r(0.875))
@@ -422,27 +421,26 @@ fn owner(app: &App, tk: &Tk, inv: &Inventory, pick: &Pick, expanded: bool) -> El
                 ),
         )
         .child(choices);
-    if pick.verification.is_some() {
-        let msg = label("other");
-        body = body.child(
-            actions(tk)
-                .child(checkbox(
-                    tk,
-                    &format!("pm-other-{index}"),
-                    pick.exposed,
-                    &msg,
-                    move |app: &mut App| {
-                        edit(app, |s| {
-                            if let Some(p) = s.picks.iter_mut().find(|p| p.index == index) {
-                                p.exposed = !p.exposed;
-                            }
-                        })
-                    },
-                ))
-                .child(line(tk, msg).grow(1.)),
-        );
-    }
-    body
+    // Independent evidence can identify someone even when the answer about
+    // identity verification is unknown.
+    let msg = label("other");
+    body.child(
+        actions(tk)
+            .child(checkbox(
+                tk,
+                &format!("pm-other-{index}"),
+                pick.exposed,
+                &msg,
+                move |app: &mut App| {
+                    edit(app, |s| {
+                        if let Some(p) = s.picks.iter_mut().find(|p| p.index == index) {
+                            p.exposed = !p.exposed;
+                        }
+                    })
+                },
+            ))
+            .child(line(tk, msg).grow(1.)),
+    )
 }
 
 fn result(tk: &Tk, pair: &Pair, collaborative: bool) -> El {

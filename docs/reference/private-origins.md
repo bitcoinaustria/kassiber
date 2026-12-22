@@ -17,12 +17,13 @@ For a joint payment, enable the joint payment option before comparing.
 A common spend alone cannot prove common ownership.
 
 The explanation uses your optional answers about identity verification
-and other identifying evidence. Leave either answer open if you do not know
-the origin. The comparison cannot verify live balances or fill gaps in
+and other identifying evidence. Leave the verification question
+open if you do not know the origin. The comparison cannot verify live balances or fill gaps in
 wallet history. Changing a selection or answer clears the previous result.
 
-**Clear and close**, leaving Privacy Mirror, refreshing the book, switching
-books, locking or enabling either privacy mode discards the comparison.
+**Clear and close**, leaving Privacy Mirror, switching books, locking or
+enabling either privacy mode discards the comparison. Starting a book
+refresh clears it immediately. Wait for sync to finish before reopening it.
 The desktop keeps answers in this panel only. It never writes a review file,
 changes the public report or sends selected outputs to the assistant. For
 more than two outputs or a revision history, use the local CLI workflow.

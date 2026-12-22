@@ -149,9 +149,7 @@ fn opening_details_keeps_the_selected_node_visible_at_both_widths() {
     }
 }
 
-#[test]
-fn narrow_details_are_revealed_then_return_to_the_same_place() {
-    let size = (620., 650.);
+fn scrolling_runtime(size: (f32, f32)) -> Runtime<App> {
     let spec = rune::AppSpec::new("stacked", size, setup, |a: &App, cx| {
         col()
             .key("app-main")
@@ -165,6 +163,13 @@ fn narrow_details_are_revealed_then_return_to_the_same_place() {
     let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
     rt.state.shell.window_w = size.0;
     frames(&mut rt);
+    rt
+}
+
+#[test]
+fn narrow_details_are_revealed_then_return_to_the_same_place() {
+    let size = (620., 650.);
+    let mut rt = scrolling_runtime(size);
     rt.update(|_, tx| tx.scroll_into_view_in("app-main", "ca-graph-body"));
     frames(&mut rt);
     let before = rt.scroll_offset_f64("app-main").unwrap().1;
@@ -181,6 +186,64 @@ fn narrow_details_are_revealed_then_return_to_the_same_place() {
         rt.scroll_offset_f64("app-main").unwrap().1 as f32,
         before as f32,
     );
+    assert!(rt.state.sent.is_empty());
+}
+
+fn graph_to_flow_with_details(height: f32) -> (Runtime<App>, f32) {
+    let size = (932., height);
+    let mut rt = scrolling_runtime(size);
+    rt.update(|a, tx| {
+        let s = st(a);
+        s.flow = super::super::flow::Flow::new(s.result.as_ref().unwrap(), None);
+        // Leave enough content above the view switch to test a nonzero return offset.
+        s.open.insert("filters".into());
+        tx.scroll_center_in_instant("app-main", "ca-node-c");
+    });
+    frames(&mut rt);
+    rt.click("ca-node-c");
+    frames(&mut rt);
+    let [gx, _, gw, _] = rect(&rt, KEY);
+    assert!(rect(&rt, "ca-inspector")[0] >= gx + gw - 1.);
+    rt.update(|_, tx| tx.scroll_center_in_instant("app-main", "ca-view-flow"));
+    frames(&mut rt);
+    let before = rt.scroll_offset_f64("app-main").unwrap().1 as f32;
+    assert!(before > 0.);
+    rt.click("ca-view-flow");
+    frames(&mut rt);
+    let [_, fy, _, fh] = rect(&rt, "ca-flow-view");
+    let [_, y, _, h] = rect(&rt, "ca-insp-close");
+    assert!(y >= fy + fh);
+    assert!(y >= 0. && y + h <= height, "close button at {y}");
+    assert!(rt.scroll_offset_f64("app-main").unwrap().1 as f32 > before);
+    (rt, before)
+}
+
+#[test]
+fn closing_stacked_flow_details_restores_the_graph_scroll_position() {
+    let (mut rt, before) = graph_to_flow_with_details(600.);
+    rt.click("ca-insp-close");
+    frames(&mut rt);
+    assert!(rt.find("ca-inspector").is_none());
+    close(rt.scroll_offset_f64("app-main").unwrap().1 as f32, before);
+    assert!(rt.state.sent.is_empty());
+}
+
+#[test]
+fn switching_back_to_side_details_discards_the_stacked_return_position() {
+    let (mut rt, before) = graph_to_flow_with_details(460.);
+    rt.update(|_, tx| tx.scroll_key_to("ca-view-graph", 72.));
+    frames(&mut rt);
+    let current = rt.scroll_offset_f64("app-main").unwrap().1 as f32;
+    assert_ne!(current, before);
+    rt.click("ca-view-graph");
+    frames(&mut rt);
+    let [gx, _, gw, _] = rect(&rt, KEY);
+    assert!(rect(&rt, "ca-inspector")[0] >= gx + gw - 1.);
+    assert!(rt.state.provenance.chain.inspector_return.is_none());
+    rt.click("ca-insp-close");
+    frames(&mut rt);
+    assert!(rt.find("ca-inspector").is_none());
+    close(rt.scroll_offset_f64("app-main").unwrap().1 as f32, current);
     assert!(rt.state.sent.is_empty());
 }
 

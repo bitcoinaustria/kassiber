@@ -14,6 +14,7 @@ use crate::ui::button::{self, Size, Variant, button};
 use crate::ui::sensitive;
 
 pub const WIDTH: f32 = 310.0;
+const HEIGHT: f32 = super::graph::HEIGHT + 40.;
 
 pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El> {
     let s = &app.provenance.chain;
@@ -29,7 +30,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
         .w_full()
         .min_w(0.0)
         .h_full()
-        .max_h(super::graph::HEIGHT + 40.0)
+        .max_h(HEIGHT)
         .padding(16.0)
         .border_sides(
             if stacked {
@@ -335,6 +336,32 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
             None,
         ));
     }
+    // Graph and Flow can put the same selection on different sides of
+    // the layout breakpoint. Rune keeps the outer scroll target mounted.
+    let details = c
+        .key(if stacked {
+            "ca-insp-below"
+        } else {
+            "ca-insp-side"
+        })
+        .on_mount(move |a: &mut App, tx| {
+            st(a).inspector_return = None;
+            if stacked {
+                tx.read_scroll_offset("app-main", |a: &mut App, pos, tx| {
+                    let Some(pos) = pos else { return };
+                    st(a).inspector_return = Some(pos.offset[1]);
+                    if pos.viewport[1] < HEIGHT {
+                        // Align the top so the close button stays reachable.
+                        tx.scroll_key_to("ca-inspector", 0.);
+                    } else {
+                        tx.scroll_into_view_in("app-main", "ca-inspector");
+                    }
+                });
+            }
+        })
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
     Some(
         (if stacked {
             col().w_full()
@@ -342,21 +369,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
             col().w(WIDTH)
         })
         .key("ca-inspector")
-        .on_mount(move |a: &mut App, tx| {
-            // A tall path can push the entire inspector below the window.
-            // Remember the reader's place once, before revealing it.
-            st(a).inspector_return = None;
-            if stacked {
-                tx.read_scroll_offset("app-main", |a: &mut App, pos, tx| {
-                    st(a).inspector_return = pos.map(|p| p.offset[1]);
-                    tx.scroll_into_view_in("app-main", "ca-inspector");
-                });
-            }
-        })
-        .h(super::graph::HEIGHT + 40.0)
-        .child(c.scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        })),
+        .h(HEIGHT)
+        .child(details),
     )
 }
 

@@ -1094,6 +1094,10 @@ fn project_report(
     scope: &super::handles::BookScope,
 ) -> Result<Value, AppError> {
     let mut result = payload.clone();
+    // A caller projecting a desktop snapshot must also drop its raw path IDs.
+    if let Value::Dict(pairs) = &mut result {
+        pairs.retain(|(key, _)| *key != "local_trails".into());
+    }
     set(&mut result, "redaction", s("ai_export_safe"));
     set(
         &mut result,

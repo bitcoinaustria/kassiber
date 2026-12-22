@@ -2160,6 +2160,7 @@ impl App {
             .is_some()
         {
             self.busy.syncing = true;
+            self.provenance.mirror.discard_origins();
             crate::shell::maint::start_refresh(self, force_full);
             self.shell.run.exchanges = exchanges;
         }

@@ -69,6 +69,13 @@ pub struct State {
     pub started: Option<f64>,
 }
 
+impl State {
+    /// Book sync starts before the read cycle advances the book generation.
+    pub(crate) fn discard_origins(&mut self) {
+        self.origins = None;
+    }
+}
+
 fn st(app: &mut App) -> &mut State {
     &mut app.provenance.mirror
 }
@@ -80,7 +87,7 @@ fn scope_key(app: &App) -> String {
 /// Starts a fresh read of the report (a mount, a refresh press, a refresh cycle). An older read
 /// still in flight is superseded (`cancelRefetch`): its answer is dropped when it comes.
 fn load(app: &mut App) {
-    st(app).origins = None;
+    st(app).discard_origins();
     if app.locked {
         return;
     }

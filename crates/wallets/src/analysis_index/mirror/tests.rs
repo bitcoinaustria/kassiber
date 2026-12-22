@@ -120,6 +120,26 @@ fn mirror_unsafe_findings_remain_coverage_only() {
 }
 
 #[test]
+fn desktop_paths_never_reach_the_export_or_assistant_projection() {
+    let corpus = corpus();
+    let case = list(field(corpus, "cases"))
+        .iter()
+        .find(|c| text(c, "name") == "diamond-owned-False")
+        .unwrap();
+    let conn = database(corpus, text(case, "book"));
+    let desktop = build_local(&conn, "p").unwrap();
+    assert!(!list(field(&desktop, "local_trails")).is_empty());
+    let safe = project_report(
+        &desktop,
+        &mut super::super::handles::References::from_key([7; 32]),
+        &super::super::handles::BookScope::fixture("book-p"),
+    )
+    .unwrap();
+    assert!(get(&safe, "local_trails").is_none());
+    assert!(get(&build_redacted(&conn, "p").unwrap(), "local_trails").is_none());
+}
+
+#[test]
 fn public_script_matches_stay_in_the_returned_graph() {
     let corpus = corpus();
     let case = list(field(corpus, "cases"))

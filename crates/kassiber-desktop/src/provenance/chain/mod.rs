@@ -45,6 +45,8 @@ pub struct State {
     pub mounted_for: Option<String>,
     pub query: Query,
     pub result: Option<Rc<AResult>>,
+    // Widget keys for the displayed result must not contain the query subject.
+    result_version: u64,
     pub historical: bool,
     pub sel: Option<Sel>,
     pub highlighted: Vec<String>,
@@ -486,6 +488,7 @@ pub(super) fn show_trail_node(s: &mut State, id: String) {
 }
 fn install_result(s: &mut State, raw: Value) {
     let r = AResult::parse(raw);
+    s.result_version = s.version;
     s.trail = super::trail::restore(&r, s.mirror_hint.as_ref());
     s.flow = flow::Flow::new(&r, s.mirror_hint.take().as_ref());
     if let Some(path) = &s.trail.path {
