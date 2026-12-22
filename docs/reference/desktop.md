@@ -188,6 +188,14 @@ in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
 override applies to installed-app CLI forwarding.
 
+A dot on the title bar's network button says who sees the wallets' queries:
+green while Kassiber is offline or wallets ask only the user's own servers,
+grey through Tor or a proxy, amber when someone else's server sees addresses and
+the IP address. The weakest server a wallet uses decides; a server that is only
+saved does not count. The dropdown lists what keeps it from green. It also names
+the price source, which sees an IP address but no wallet data and therefore does
+not colour the dot. All of it comes from saved settings; nothing is contacted.
+
 The 40 pt title bar aligns the page title with the content beside the expanded
 sidebar. Navigation and history stay on the left. Refresh, notifications,
 privacy, network, lock and the optional side panel stay directly available.
