@@ -1,0 +1,255 @@
+use super::*;
+use crate::{
+    app::{
+        Privacy, Route,
+        tests::{answer, drop_answers, quiet_app},
+    },
+    txdetail::{Tab, TabSlot},
+};
+
+/// Version, one input, one output, locktime: 4 + 1 + 6 + 1 + 9 + 4 bytes.
+const HEX: &str = "02000000012a2a2a2a2a2a01d2040000000000000000000000";
+
+fn data() -> Value {
+    json!({"supported": true, "row": "row", "txid": "ab".repeat(32), "source": "local", "hex": HEX, "fields": [
+        {"at": 0, "len": 4, "kind": "version", "value": 2},
+        {"at": 4, "len": 1, "kind": "input_count", "value": 1},
+        {"at": 5, "len": 6, "kind": "previous_txid", "part": "input", "index": 0, "value": "cd".repeat(32)},
+        {"at": 11, "len": 1, "kind": "output_count", "value": 1},
+        {"at": 12, "len": 8, "kind": "amount_sat", "part": "output", "index": 0, "value": 1234},
+        {"at": 20, "len": 1, "kind": "script_length", "part": "output", "index": 0, "value": 0},
+        {"at": 21, "len": 4, "kind": "locktime_off", "value": 0},
+    ]})
+}
+
+fn app() -> App {
+    let mut a = quiet_app();
+    a.locked = false;
+    a.prefs.privacy = Privacy::Normal;
+    a.route = Route("/transactions".into());
+    a.reads.insert(
+        "ui.profiles.snapshot".into(),
+        Reply {
+            kind: "ui.profiles.snapshot".into(),
+            data: json!({"activeProfileId": "p", "activeWorkspaceId": "space"}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        },
+    );
+    let mut o = Open::new("row", Tab::Details, vec![]);
+    o.scope = Some(a.expected_scope());
+    o.generation = Some(a.book_generation);
+    o.loading = false;
+    o.record = Some(
+        json!({"id": "row", "asset": "BTC", "chain": "bitcoin", "network": "signet",
+        "externalId": "ab".repeat(32), "amountSat": 1234, "conf": 7}),
+    );
+    a.detail.open = Some(Box::new(o));
+    a.sent.clear();
+    a
+}
+
+fn press(a: &mut App) {
+    let panel = a.detail.open.as_ref().unwrap().serial;
+    toggle(a, panel);
+}
+
+fn state(a: &App) -> Option<&State> {
+    a.detail.open.as_ref().unwrap().raw.as_ref()
+}
+
+fn respond(a: &mut App, data: Value) {
+    let id = a
+        .pending
+        .iter()
+        .find(|(_, (tag, _, _))| *tag == TAG)
+        .unwrap()
+        .0
+        .clone();
+    drop_answers(a);
+    answer(a, &id, KIND, data);
+    a.pump();
+    assert!(
+        !a.reads.contains_key(KIND),
+        "raw bytes stay out of the shared cache"
+    );
+}
+
+#[test]
+fn the_section_reads_on_request_and_explains_each_field() {
+    let size = (390., 810.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "tx-raw",
+        size,
+        app,
+        |a: &App, _: &mut rune::Cx<App>| {
+            let o = a.detail.open.as_deref().unwrap();
+            crate::txdetail::tabs::details(a, &a.tk(), o, o.record.as_ref().unwrap(), 390.)
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.state.sent.is_empty() && rt.find("txd-raw-bytes").is_none());
+    rt.click("txd-raw");
+    assert_eq!(rt.state.sent.len(), 1);
+    assert_eq!(rt.state.sent[0].0, KIND);
+    assert_eq!(rt.state.sent[0].1["row"], "row");
+    assert!(rt.state.sent[0].1.get("lookup").is_none());
+    rt.update(|a, _| respond(a, data()));
+    for _ in 0..4 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("txd-raw-copy").is_some() && rt.find("txd-raw-save").is_some());
+    let (x, y) = rt.find("txd-raw-field-4").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(1. / 60.);
+    rt.frame(0.25);
+    let tip = rt.help_tooltip().unwrap().0;
+    assert!(tip.contains(&t("transactions:raw.output")), "{tip}");
+    assert!(tip.contains("sat") && tip.contains("12–19"), "{tip}");
+    rt.click("txd-raw-field-4");
+    rt.frame(1. / 60.);
+    let shown = state(&rt.state).unwrap().shown.as_ref().unwrap();
+    assert_eq!(shown.selected, Some(4));
+    assert!(shown.fields[4].related(&shown.fields[5]));
+    assert!(!shown.fields[4].related(&shown.fields[2]));
+    rt.click("txd-raw");
+    assert!(state(&rt.state).is_none());
+    assert_eq!(rt.state.sent.len(), 1);
+}
+
+#[test]
+fn the_cores_own_reply_is_readable_and_every_field_has_a_name() {
+    let mut reply: Value = serde_json::from_str(include_str!("example.json")).unwrap();
+    reply["row"] = json!("row");
+    let mut a = app();
+    press(&mut a);
+    respond(&mut a, reply);
+    let shown = state(&a).unwrap().shown.as_ref().unwrap();
+    for field in &shown.fields {
+        let text = field.describe();
+        assert!(!text.contains("transactions:raw"), "{text}");
+        assert!(crate::i18n::has(&format!(
+            "transactions:raw.fields.{}",
+            field.kind
+        )));
+    }
+    // Every kind the core can send, not only the ones in this example.
+    let core = include_str!("../../../../wallets/src/transaction_bytes.rs");
+    let annotate = core.split_once("fn witness_kind").unwrap().1;
+    for kind in [
+        "public_key",
+        "witness_script",
+        "witness_data",
+        "schnorr_signature",
+        "ecdsa_signature",
+        "sighash",
+        "sequence_rbf",
+        "locktime_off",
+        "locktime_height",
+        "locktime_time",
+    ] {
+        assert!(annotate.contains(&format!("\"{kind}\"")), "{kind}");
+        assert!(
+            crate::i18n::has(&format!("transactions:raw.fields.{kind}")),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn only_an_expansion_with_the_setting_on_asks_for_a_lookup() {
+    for (on, offline) in [(false, false), (true, true), (true, false)] {
+        let mut a = app();
+        a.graph.auto_source = Some(None);
+        a.graph.auto_enabled = on;
+        a.reads.insert(
+            "ui.network.offline".into(),
+            Reply {
+                kind: "ui.network.offline".into(),
+                data: json!({"offline": offline}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        assert!(!poll(&mut a) && a.sent.is_empty());
+        press(&mut a);
+        let expected = on && !offline && super::super::graph::auto::allowed_here();
+        assert_eq!(a.sent[0].1["lookup"] == "wallet_electrum", expected);
+    }
+}
+
+#[test]
+fn a_changed_panel_or_a_malformed_reply_shows_no_bytes() {
+    for case in [
+        "hidden",
+        "closed",
+        "other",
+        "scope",
+        "generation",
+        "tab",
+        "row",
+        "hex",
+        "gap",
+        "short",
+        "unavailable",
+        "server",
+    ] {
+        let mut a = app();
+        press(&mut a);
+        let mut reply = data();
+        let o = a.detail.open.as_mut().unwrap();
+        match case {
+            "hidden" => a.prefs.privacy = Privacy::HideAmounts,
+            "closed" => press(&mut a),
+            "other" => o.record.as_mut().unwrap()["id"] = json!("another"),
+            "scope" => o.scope = None,
+            "generation" => a.book_generation += 1,
+            "tab" => o.tab = Tab::Classify,
+            "row" => reply["row"] = json!("another"),
+            "hex" => reply["hex"] = json!("zz"),
+            "gap" => reply["fields"][3]["at"] = json!(12),
+            "short" => {
+                reply["fields"].as_array_mut().unwrap().pop();
+            }
+            "unavailable" => reply = json!({"supported": false}),
+            _ => reply = json!({"supported": false, "reason": "electrum_failed"}),
+        }
+        respond(&mut a, reply);
+        assert!(state(&a).is_none_or(|s| s.shown.is_none()), "{case}");
+        let error = state(&a).and_then(|s| s.error);
+        match case {
+            "unavailable" => assert_eq!(error, Some("transactions:raw.unavailable")),
+            "server" => assert_eq!(error, Some("transactions:raw.serverFailed")),
+            "row" | "hex" | "gap" | "short" => {
+                assert_eq!(error, Some("transactions:raw.failed"), "{case}");
+            }
+            _ => assert!(state(&a).is_none(), "{case}"),
+        }
+    }
+}
+
+#[test]
+fn a_parked_tab_keeps_no_bytes_and_payment_hashes_offer_none() {
+    let mut a = app();
+    press(&mut a);
+    respond(&mut a, data());
+    assert!(state(&a).unwrap().shown.is_some());
+    let parked = a.detail.open.take();
+    a.detail.tabs = vec![TabSlot {
+        parked,
+        pinned: true,
+    }];
+    poll(&mut a);
+    assert!(a.detail.tabs[0].parked.as_ref().unwrap().raw.is_none());
+
+    let mut a = app();
+    let open = |a: &App| target(a, a.detail.open.as_ref().unwrap()).is_some();
+    assert!(open(&a));
+    a.detail.open.as_mut().unwrap().record.as_mut().unwrap()["paymentMethod"] = json!("Lightning");
+    assert!(!open(&a));
+}

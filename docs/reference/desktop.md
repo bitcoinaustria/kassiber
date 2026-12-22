@@ -821,7 +821,11 @@ loaded", "Input amounts unavailable: backend unreachable").
 Manual lookups use the wallet's own backend first and never a server
 Kassiber merely ships as a default, so the panel follows whatever observes the
 wallet and stays silent instead of reaching for third-party infrastructure; with
-nothing configured it offers an explicit backend-setup action. The view is
+nothing configured it offers an explicit backend-setup action. **Raw
+transaction** at the end of **Details** shows an on-chain Bitcoin transaction's
+bytes on request, coloured by input, output and witness. Pointing at a field
+explains it; a click keeps the explanation and marks the related bytes. The hex
+can be copied or saved ([sources and lookup](daemon.md#raw-transaction-bytes)). The view is
 explanatory, not a source of new accounting truth;
 ownership tags such as owned wallet, external recipient, change, transfer,
 swap, Coinjoin, blocker, or quarantine come from the same transaction graph and

@@ -177,6 +177,8 @@ fn tables_match_python() {
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
         ("ui.wallets.read_public_export", "wallets.reveal_descriptor"),
         ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
+        // A desktop-only read that can ask the wallet's own server.
+        ("ui.transactions.raw", "wallets.reveal_descriptor"),
         ("ui.wallets.sync_checked", "ui.wallets.sync"),
         (
             "ui.connections.exchange.create",

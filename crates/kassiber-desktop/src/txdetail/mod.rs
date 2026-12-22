@@ -24,6 +24,7 @@ pub mod graph;
 pub mod header;
 pub mod linked;
 pub mod rail;
+pub(crate) mod raw;
 pub mod scenes;
 pub mod tabs;
 pub mod tax;
@@ -169,6 +170,7 @@ pub struct Open {
     pub tab: Tab,
     pub record: Option<Value>,
     confirmation: Option<confirmation::Preview>,
+    raw: Option<raw::State>,
     pub loading: bool,
     pub error: Option<String>,
     /// Coin trail: ids to go back to.
@@ -270,6 +272,7 @@ impl Open {
             tab,
             record: None,
             confirmation: None,
+            raw: None,
             loading: true,
             error: None,
             trail,
@@ -987,6 +990,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     if tag == confirmation::TAG {
         confirmation::reply(app, r);
+        return;
+    }
+    if tag == raw::TAG {
+        raw::reply(app, r);
         return;
     }
     if tag == "txd.loans" {
