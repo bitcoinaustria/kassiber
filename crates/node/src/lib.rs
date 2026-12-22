@@ -249,19 +249,28 @@ impl Job {
         }
         let location = location.bind(root, pruned)?;
         let data = location.data(root);
-        let (prune, index) = match location.existing() {
+        let (prune, extra) = match location.existing() {
             None => {
                 check_private(&data)?;
-                (if pruned { PRUNED_MIB } else { 0 }, true)
+                (
+                    if pruned { PRUNED_MIB } else { 0 },
+                    vec!["-blockfilterindex=1".to_owned()],
+                )
             }
             Some(target) => {
                 check_owned(&data)?;
-                (target, existing::can_index(&data, target))
+                let mut extra: Vec<String> = existing::indexes(&data, target)?
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                let wallets = existing::wallet_dir(&data)?;
+                extra.push(format!("-walletdir={}", wallets.to_str().ok_or("storage")?));
+                (target, extra)
             }
         };
         check_settings(&data)?;
         self.set("starting", 0);
-        let mut core = spawn(self, &path, &data, &local, prune, index)?;
+        let mut core = spawn(self, &path, &data, &local, prune, &extra)?;
         // Another program may have synced an existing folder on the chain that
         // split from Bitcoin in 2026.
         let mut check_split = location.existing().is_some();
@@ -467,7 +476,7 @@ fn spawn(
     data: &Path,
     local: &Path,
     prune: u64,
-    index: bool,
+    extra: &[String],
 ) -> Result<Core> {
     let mut cmd = Command::new(binary);
     cmd.args(job.network.core_args());
@@ -494,11 +503,7 @@ fn spawn(
             "-rpcport=38329",
         ])
         .arg(format!("-prune={prune}"))
-        .arg(if index {
-            "-blockfilterindex=1"
-        } else {
-            "-blockfilterindex=0"
-        })
+        .args(extra)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -1220,6 +1225,7 @@ mod tests {
             if pruned {
                 call("pruneblockchain", json!([600]));
             }
+            call("createwallet", json!(["spending", false]));
             let before = call("getblockchaininfo", json!([]));
             assert_eq!(before["pruned"], pruned);
             assert_eq!(before["blocks"], 900);
@@ -1235,10 +1241,7 @@ mod tests {
             };
             let location = Location::pick(&root, &data).unwrap();
             assert_eq!(location.data(&root), data);
-            assert_eq!(
-                location.existing(),
-                Some(if pruned { PRUNED_MIB } else { 0 })
-            );
+            assert_eq!(location.existing(), Some(u64::from(pruned)));
             let mut refused = run(&location);
             let (job, handle) = refused.worker.take().unwrap();
             handle.join().unwrap();
@@ -1248,6 +1251,13 @@ mod tests {
             call("stop", json!([]));
             other.wait().unwrap();
             assert!(!existing::in_use(&data).unwrap());
+            // Older installs have an unnamed wallet, which Core loads by itself.
+            let wallets = data.join("regtest/wallets");
+            fs::copy(
+                wallets.join("spending/wallet.dat"),
+                wallets.join("wallet.dat"),
+            )
+            .unwrap();
             let files = || {
                 let mut names: Vec<_> = fs::read_dir(data.join("regtest/blocks"))
                     .unwrap()
@@ -1269,6 +1279,7 @@ mod tests {
                 "{index}"
             );
             assert_eq!(files(), kept);
+            assert_eq!(call("listwallets", json!([])), json!([]));
             drop(supervisor);
         }
     }

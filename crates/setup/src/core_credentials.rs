@@ -53,12 +53,37 @@ fn parse(text: &str) -> Settings {
     }
     settings
 }
-/// The options a `bitcoin.conf` gives mainnet: its global ones, then `[main]`'s.
+/// The options a `bitcoin.conf` gives mainnet, as Core reads them: `[main]` over
+/// the global ones, the first of repeated values, and nothing after a `#`.
+/// [`parse`] keeps the last value, which is fine for finding a node but not for
+/// deciding what one may delete.
 pub fn main_settings(text: &str) -> BTreeMap<String, String> {
-    let mut settings = parse(text);
-    let mut merged = settings.remove("global").unwrap_or_default();
-    merged.extend(settings.remove("main").unwrap_or_default());
-    merged
+    let (mut global, mut main) = (BTreeMap::new(), BTreeMap::new());
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            section = name.trim().to_owned();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = match section.as_str() {
+            "" => key.trim().to_owned(),
+            section => format!("{section}.{}", key.trim()),
+        };
+        let (options, key) = match key.split_once('.') {
+            Some(("main", key)) => (&mut main, key.to_owned()),
+            Some(_) => continue,
+            None => (&mut global, key),
+        };
+        options
+            .entry(key)
+            .or_insert_with(|| value.trim().to_owned());
+    }
+    global.extend(main);
+    global
 }
 pub fn reference(candidate: &Value) -> String {
     let parts = [
@@ -75,7 +100,11 @@ pub fn reference(candidate: &Value) -> String {
             .map(py_str)
             .unwrap_or_default()
     });
-    let digest = Sha256::digest(parts.join("|").as_bytes());
+    let mut source = parts.join("|");
+    if let Some(folder) = optional(candidate, "credential_folder") {
+        source = format!("{source}|{}", py_str(folder));
+    }
+    let digest = Sha256::digest(source.as_bytes());
     let hex = digest
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -206,15 +235,25 @@ fn search_dirs(home: &Path, picked: Option<&str>) -> Result<Vec<PathBuf>> {
         })
 }
 /// Every candidate in Core's default folders under `home`, or in the folder the
-/// user picked. The same login found through two folders is listed once.
+/// user picked. The same login found through two folders is listed once. Where
+/// they disagree on its password, the later one keeps its folder in its
+/// reference, as the probe's search does (`kassiber-chain`'s `detection`).
 pub fn candidates(home: &Path, picked: Option<&str>) -> Result<Vec<Value>> {
     let mut found: Vec<Value> = vec![];
     let mut seen = BTreeSet::new();
     for dir in search_dirs(home, picked)? {
-        for candidate in candidates_in(home, &dir)? {
-            if seen.insert(reference(&candidate)) {
-                found.push(candidate);
+        for mut candidate in candidates_in(home, &dir)? {
+            if !seen.insert(reference(&candidate)) {
+                if found.contains(&candidate) {
+                    continue;
+                }
+                replace(
+                    &mut candidate,
+                    "credential_folder",
+                    s(dir.to_string_lossy().as_ref()),
+                );
             }
+            found.push(candidate);
         }
     }
     Ok(found)
