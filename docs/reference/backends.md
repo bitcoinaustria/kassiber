@@ -1119,25 +1119,19 @@ encrypted drive that supports private directories and file locking.
 
 If the selected folder already holds a mainnet node (its `blocks` and
 `chainstate` folders), Kassiber uses that data where it is instead of
-downloading the chain again. It never costs you blocks:
+downloading the chain again. It never costs you blocks: Kassiber does not
+interpret how you prune, and its Core deletes no block in this folder by itself.
 
-- An archive stays an archive. The mode cannot be chosen here, because pruning
-  deletes old blocks and going back means downloading the whole chain again.
-- A pruned node keeps its `prune` value from `settings.json` or `bitcoin.conf`,
-  read with Core's own precedence on every start, so a limit you change later
-  applies here too. If neither names one, Kassiber's Core deletes
-  no blocks at all (`-prune=1`), so the folder grows with the chain.
-- A `prune` value that its blocks have already outgrown, while the oldest block
-  file is still there, was never applied. Kassiber refuses it instead of pruning
-  an archive. It also refuses to start a folder that changed between archive and
-  pruned since you chose it.
-- The block filter index is built for an archive. Core cannot build an index once
-  blocks are gone, so a pruned node runs exactly the ones its configuration
-  enables (`blockfilterindex`, `coinstatsindex`). Without the filter index wallet
-  scans still work, more slowly.
-- Kassiber's Core ignores the rest of that `bitcoin.conf`. A node that uses
-  `blocksdir`, `includeconf`, or an unreadable or contradictory `prune` value is
-  refused: start it yourself and [connect to it](#bitcoin-core-rpc).
+- If the oldest block file is still there, the node runs as an archive.
+- Otherwise it runs with `-prune=1`, Core's manual mode, and nothing asks it to
+  prune. The folder therefore grows with the chain until your own Core prunes it
+  again.
+- The block filter index is built for an archive. Core cannot build it once
+  blocks are gone, so it stays off for a pruned node. Wallet scans still work,
+  more slowly. Your own indexes catch up when your Core runs again.
+- Kassiber's Core ignores your `bitcoin.conf`. A node that keeps its blocks
+  elsewhere (`blocksdir`) is refused: start it yourself and
+  [connect to it](#bitcoin-core-rpc).
 
 Quit the other Bitcoin Core before you start. Two programs cannot share a data
 folder, and Kassiber refuses one that is in use without changing it. It adds

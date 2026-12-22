@@ -39,8 +39,6 @@ pub struct State {
     pub(super) unknown: bool,
     pub(super) warned: bool,
     folder_error: bool,
-    // The picked node uses settings Kassiber cannot keep.
-    folder_settings: bool,
     request: Option<Ticket>,
     pub(super) next: f64,
     error: Option<String>,
@@ -313,7 +311,6 @@ pub fn reply(app: &mut App, tag: &str, r: &Reply) {
         }
         if r.kind == "ui.node.location" {
             n.folder_error = true;
-            n.folder_settings = r.error_detail["code"] == "node_existing_settings";
             return;
         }
         n.error = Some(t(if r.error_detail["code"] == "network_egress_disabled" {
@@ -339,7 +336,6 @@ pub fn reply(app: &mut App, tag: &str, r: &Reply) {
     ) {
         n.error = None;
         n.folder_error = false;
-        n.folder_settings = false;
     }
     if r.kind == "ui.node.login" {
         n.login_error = false;
@@ -562,7 +558,6 @@ fn status_text(stage: &str, pct: u64) -> String {
         "drive" => t("onboarding:node.driveMissing"),
         "missing" => t("onboarding:node.missing"),
         "in_use" => t("onboarding:node.inUse"),
-        "existing_settings" => t("onboarding:node.folderSettings"),
         "wrong_chain" => t("onboarding:node.wrongChain"),
         "verification" => t("onboarding:node.invalid"),
         "unsupported" => t("onboarding:node.unsupported"),
@@ -925,17 +920,7 @@ fn storage_row(n: &State, tk: &Tk, editable: bool) -> El {
     }
     let mut area = col().w_full().gap(tk.r(0.35)).child(line);
     if n.folder_error {
-        area = area.child(
-            note(
-                tk,
-                &t(if n.folder_settings {
-                    "onboarding:node.folderSettings"
-                } else {
-                    "onboarding:node.folderError"
-                }),
-            )
-            .color(tk.warn.text),
-        );
+        area = area.child(note(tk, &t("onboarding:node.folderError")).color(tk.warn.text));
     } else if custom && n.status["stage"] != "drive" {
         area = area.child(f::check_desc(tk, &t("onboarding:node.external")));
     }

@@ -277,20 +277,28 @@ fn a_folder_with_a_node_is_previewed_with_the_mode_it_has() {
         path(&archive, &["data", "data_dir"]).and_then(text),
         drive.to_str()
     );
+    // The blocks decide, whatever the owner's settings say.
     std::fs::write(drive.join("bitcoin.conf"), "prune=2000\n").unwrap();
+    assert!(!flag(&ask("ui.node.location", &folder), "pruned"));
+    std::fs::rename(
+        drive.join("blocks/blk00000.dat"),
+        drive.join("blocks/blk00007.dat"),
+    )
+    .unwrap();
     let pruned = ask("ui.node.location", &folder);
     assert!(flag(&pruned, "existing") && flag(&pruned, "pruned"));
     assert_ne!(
         path(&archive, &["data", "location_id"]),
         path(&pruned, &["data", "location_id"]),
-        "a changed setting needs a new confirmation"
+        "a changed mode needs a new confirmation"
     );
-    std::fs::write(drive.join("bitcoin.conf"), "blocksdir=/elsewhere\n").unwrap();
-    let refused = ask("ui.node.location", &folder);
-    assert_eq!(
-        path(&refused, &["error", "code"]).and_then(text),
-        Some("node_existing_settings")
-    );
+    // A node that keeps its blocks elsewhere cannot be used from here.
+    std::fs::rename(
+        drive.join("blocks/blk00007.dat"),
+        desk.base_path().join("blk00007.dat"),
+    )
+    .unwrap();
+    assert_eq!(kind_of(&ask("ui.node.location", &folder)), "error");
     let mut names: Vec<_> = std::fs::read_dir(&drive)
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
