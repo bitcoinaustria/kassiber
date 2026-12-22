@@ -1,5 +1,6 @@
 //! Desktop row presentation from stored projection relations and journal entries.
 use super::*;
+use kassiber_store::semantics::UNCLASSIFIED_MOVEMENT_KIND;
 
 pub(super) fn pairs(
     conn: &Connection,
@@ -126,7 +127,7 @@ fn type_label(row: &Value) -> &'static str {
     if inbound {
         match kind.as_str() {
             "buy" => "Buy",
-            "deposit" => "Deposit",
+            "deposit" | UNCLASSIFIED_MOVEMENT_KIND => "Deposit",
             "income" | "routing_income" => "Income",
             "wages" => "Wages",
             "mining" | "mining_reward" => "Mining",
@@ -141,7 +142,7 @@ fn type_label(row: &Value) -> &'static str {
     } else {
         match kind.as_str() {
             "sell" => "Sell",
-            "withdrawal" => "Withdrawal",
+            "withdrawal" | UNCLASSIFIED_MOVEMENT_KIND => "Withdrawal",
             "spend" => "Spend",
             "gift" => "Gift",
             "donation" => "Donation",
@@ -505,4 +506,21 @@ fn present(row: &Value, pair: Option<&Value>, tags: Vec<Value>) -> Value {
         }
     }
     output
+}
+
+/// The desktop offers "Recorded as" only for a deposit or a withdrawal, so a
+/// held movement must not read as a transfer, before or after journals ran.
+#[cfg(test)]
+#[test]
+fn an_unclassified_movement_stays_classifiable() {
+    for reason in ["", "exchange_movement_unclassified"] {
+        for (direction, label) in [("inbound", "Deposit"), ("outbound", "Withdrawal")] {
+            let row = dict([
+                ("kind", s(UNCLASSIFIED_MOVEMENT_KIND)),
+                ("direction", s(direction)),
+                ("quarantine_reason", s(reason)),
+            ]);
+            assert_eq!(type_label(&row), label);
+        }
+    }
 }

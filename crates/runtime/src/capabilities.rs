@@ -238,6 +238,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.backends.create ui.backends.update ui.backends.set_default
     ui.backends.bitcoinrpc.test ui.backends.btcpay.test
     ui.backends.detect_core ui.backends.electrum.test ui.backends.http.test
+    ui.backends.wasabi.find ui.backends.wasabi.history
     ui.backends.lightning.test ui.backends.query ui.backends.certificate.fetch ui.reports.export_pdf
     ui.reports.export_summary_pdf ui.reports.export_csv ui.reports.export_xlsx
     ui.reports.export_capital_gains_csv ui.reports.export_austrian_e1kv_pdf

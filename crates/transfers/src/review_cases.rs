@@ -634,6 +634,14 @@ pub fn inspect_with_error<E: From<AppError>>(
                 vec![s("accept_coarse_prices"), s("price_override")]
             } else if reason.contains("price") {
                 vec![s("price_override")]
+            } else if reason == "exchange_movement_unclassified" {
+                // A reviewed kind describes a receipt; a payment is
+                // classified on the transaction itself.
+                let mut operations = vec![s("custody_component"), s("exclude")];
+                if text(&case, "direction") == "inbound" {
+                    operations.insert(0, s("kind_override"));
+                }
+                operations
             } else if ["custody", "privacy", "transfer", "swap"]
                 .iter()
                 .any(|word| reason.contains(word))

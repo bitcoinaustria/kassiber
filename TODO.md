@@ -859,6 +859,10 @@ projections stay Python. Progress and remaining work for this slice:
   transaction's withdrawal `amount` is the user transaction's amount plus
   its fee (rotki's pairing; otherwise no row learns its txid) and that the
   `User transactions` permission reads it.
+- [ ] Kraken fee on a credit in BTC: a reward or deposit that charges its fee in
+  BTC stores the gross amount as received (0.001 for 0.001 less 0.0002),
+  where other assets store the net. Fix the shared BTC reading for every
+  exchange that charges fees on credits, with a test and a re-sync path.
 - [ ] Kraken reversed funding: confirm with a real ledger that Kraken books
   a failed BTC withdrawal back as rotki reads it (its regression uses EUR);
   Kassiber already stores such a pair excluded.
@@ -2517,6 +2521,18 @@ See [tax countries](docs/reference/tax-countries.md) and
   manually on Transfers), and drops the sync it cannot answer with.
 
 ## Imports, source evidence, and wallet workflows
+
+- [ ] Check **Connect to Wasabi** against a real Wasabi 2.8 on Linux, macOS and
+  Windows. The tests use a stand-in built from Wasabi's public source.
+- [ ] Reading a history from Wasabi holds the daemon's request loop for up to
+  100 seconds when Wasabi hangs. Move it to a worker.
+- [ ] Repair synced wallets into which an older version imported a Wasabi
+  bundle: `source_format="wasabi_bundle"` hides their synced coins.
+- [ ] Recognise a wallet that is added twice through any route. Two wallets with
+  the same history count its coins twice; only **Connect to Wasabi** compares
+  them, not pasted or file imports, nor a descriptor added after a file.
+- [ ] Suggest wallets found in the default folders of Sparrow, Electrum and
+  other wallet apps, on a press and with the same up-front notice as Wasabi.
 
 - [ ] Testnet4 follow-ups ([book networks](docs/reference/book-networks.md#testnet3-and-testnet4)):
   chain analysis (`chain-analysis … --network`, graph queries, labels, watches,

@@ -11,6 +11,8 @@ pub const KINDS: &[&str] = &[
     "ui.backends.detect_core",
     "ui.backends.electrum.test",
     "ui.backends.http.test",
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
 ];
 /// Preserve Python's observable JSON key order without enabling a workspace-wide
 /// serde_json feature (which would change unrelated service serialization).
@@ -155,6 +157,12 @@ impl Probes {
             "ui.backends.electrum.test" => self.electrum(args),
             "ui.backends.bitcoinrpc.test" => self.core(args, saved),
             "ui.backends.detect_core" => self.detect(detection::search(args)?),
+            "ui.backends.wasabi.find" => {
+                wasabi::find(&self.gate, &self.version, &wasabi::data_dir()?)
+            }
+            "ui.backends.wasabi.history" => {
+                wasabi::history(&self.gate, &self.version, &wasabi::data_dir()?, args)
+            }
             _ => Err(AppError::new(
                 "not_implemented",
                 "Backend probe is not implemented in the Rust backend yet",
@@ -601,6 +609,7 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
             "backend_label",
             "instance_label",
         ][..],
+        "ui.backends.wasabi.history" => &["wallet"][..],
         _ => &[],
     };
     for key in fields {

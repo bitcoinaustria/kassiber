@@ -852,6 +852,7 @@ impl BookStore for RealStore {
             report_read_attempts: Default::default(),
             exchange_syncs: Default::default(),
             connection_reads: Default::default(),
+            wasabi_read: None,
             opened: OPENED_BOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }))
     }
@@ -1117,6 +1118,15 @@ struct RealBook {
     /// Never stored.
     exchange_syncs: std::collections::HashMap<String, Value>,
     connection_reads: std::collections::HashMap<std::thread::ThreadId, exchange_read::Active>,
+    /// The last history read from Wasabi, until it is imported, another one
+    /// is read or the book closes. Never stored.
+    wasabi_read: Option<WasabiRead>,
+}
+
+struct WasabiRead {
+    id: String,
+    profile_id: String,
+    bundle: Value,
 }
 
 struct NativeJournalReply<'a> {
@@ -1255,6 +1265,30 @@ fn wallet_identity() -> Option<kassiber_wallets::CreationIdentity> {
 }
 
 impl RealBook {
+    /// Keeps the responses for the import and answers with their id: a long
+    /// history is larger than one daemon request may be.
+    fn hold_wasabi_read(&mut self, answer: &mut serde_json::Value) -> Result<(), AppError> {
+        let profile_id = self.context()?.profile_id;
+        let bundle = answer["bundle"].take();
+        answer["same"] =
+            kassiber_wallets::file_import::wasabi_same_wallet(self.conn()?, &profile_id, &bundle)?;
+        let id: String = self
+            .conn()?
+            .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
+            .map_err(|e| error(map_sqlite_error(e)))?;
+        if let Some(answer) = answer.as_object_mut() {
+            answer.remove("bundle");
+            answer.insert("read".into(), id.clone().into());
+        }
+        let bundle = kassiber_pytext::loads(&bundle.to_string())
+            .map_err(|_| AppError::new("validation", "Wasabi's answer could not be read"))?;
+        self.wasabi_read = Some(WasabiRead {
+            id,
+            profile_id,
+            bundle,
+        });
+        Ok(())
+    }
     /// `ui.backends.query`: one fixed network question for one Bitcoin
     /// backend (the named one, else the book's default). Reached only for one
     /// explicit registered daemon request (the desktop's action, or a
@@ -2122,6 +2156,13 @@ impl Book for RealBook {
                 saved,
                 Some(&consent),
             )?;
+            let mut value = value;
+            if operation == "ui.backends.wasabi.history" {
+                self.wasabi_read = None;
+                if value["state"] == "ready" {
+                    self.hold_wasabi_read(&mut value)?;
+                }
+            }
             return Ok(kassiber_chain::probes::python_payload(operation, &value));
         }
         if matches!(
@@ -3676,6 +3717,27 @@ impl Book for RealBook {
                     payload,
                     import_identity().as_ref(),
                 )?
+            }
+            DesktopImport::WasabiRead { request, read } => {
+                let held = self
+                    .wasabi_read
+                    .as_ref()
+                    .filter(|held| held.id == read && held.profile_id == profile_id)
+                    .ok_or_else(|| {
+                        AppError::new(
+                            "wasabi_read_expired",
+                            "The history read from Wasabi is no longer available",
+                        )
+                        .with_hint("Choose the wallet again to read its history.")
+                    })?;
+                let imported = kassiber_wallets::file_import::execute_wasabi_payload(
+                    self.conn()?,
+                    request,
+                    held.bundle.clone(),
+                    import_identity().as_ref(),
+                )?;
+                self.wasabi_read = None;
+                imported
             }
             DesktopImport::Samourai(request) => self.import_samourai(request)?,
         };

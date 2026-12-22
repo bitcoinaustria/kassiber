@@ -976,6 +976,28 @@ re-supplies auth for the host it wants to reach.
 Both endpoints are desktop mutating kinds because they touch local RPC/cookie
 state and are not AI tools.
 
+<a id="wasabi-on-this-computer"></a>
+
+`ui.backends.wasabi.find` and `ui.backends.wasabi.history` (`wallet`) read the
+Wasabi running on this computer, each only on its own request
+([what they read](imports.md#wasabi-wallet)). Both answer with a `state`. A
+situation the user can resolve is a state, not an error: `not_installed`,
+`rpc_off`, `remote_address`, `other_network` (with `network`), `not_running`,
+`busy`, `login_refused`, `not_loaded`, `not_found`, `unexpected_answer`. With `ready`,
+`find` returns the wallet names in `wallets`; `history` returns `wallet`,
+`transactions`, `coinjoins`, `unconfirmed`, `first`, `last`, `syncing`,
+`coins_unavailable`, `read` and `same`. `same` is the wallet of the book whose
+history this is, or null: `wallet_id`, `wallet`, `known` transactions, and
+whether the history can be imported there (`update`).
+
+The history itself stays in the daemon's memory: a long one is larger than a
+request line may be. `ui.wallets.import_file` takes the id in `read` as
+`wasabi_read` instead of `source_bundle` and records the run. The daemon holds
+one history, for the book it was read in, until it is imported, another is read
+or the book closes; then the id answers `wasabi_read_expired`. Neither request
+stores anything, and no reply contains the RPC login or key paths. They are not
+AI tools.
+
 `ui.wallets.read_public_export` is a local, desktop-only read requiring
 the unlocked book and matching `expected_scope`. Supply exactly one of
 `source_file` or `wallet_material`. For a bare extended key, resubmit
@@ -1107,6 +1129,8 @@ into a wallet-scoped `wasabi` source, returns `wasabi_transactions`,
 Wasabi wallet metadata plus durable UTXO anonymity evidence. Raw wallet JSON,
 full key paths, public keys, xpub/extpub material, encrypted secrets, and
 backend URLs remain outside daemon/UI/AI outputs.
+With `record_run: true` an inline Wasabi bundle records an import run that can
+be undone.
 The result also includes `matched`, `skipped_unmatched`, and
 `skipped_ambiguous` in relevant mode, or `matched`, `unmatched`, `ambiguous`,
 `excluded`, and `reconciliation_records` in Bull Bitcoin/Coinfinity/Pocket full
