@@ -57,6 +57,7 @@ pub mod publication;
 pub mod scan;
 mod source_overlap;
 pub mod sync;
+pub mod transaction_bytes;
 pub mod utxos;
 pub use derive::{derive_wallet, Derive};
 mod preview;

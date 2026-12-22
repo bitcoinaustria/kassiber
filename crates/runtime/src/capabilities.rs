@@ -304,7 +304,8 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.chat.sessions.delete ui.chat.sessions.clear ui.chat.history.configure
     ui.agent_access.configure ui.agent_access.unlock ui.agent_access.lock
     ui.agent_access.pairing
-    ui.wallets.read_public_export ui.wallets.output_descriptor wallets.reveal_descriptor backends.reveal_token daemon.shutdown
+    ui.wallets.read_public_export ui.wallets.output_descriptor ui.transactions.raw
+    wallets.reveal_descriptor backends.reveal_token daemon.shutdown
 ";
 
 fn registry(groups: [(Capability, &'static str); 4]) -> HashMap<&'static str, Capability> {

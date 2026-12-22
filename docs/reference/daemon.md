@@ -2274,6 +2274,30 @@ returning the parser input. Liquid, Silent Payments and spending keys are
 excluded. There is no backend request, file argument, AI tool or MCP tool.
 The desktop excludes this reply from its shared cache.
 
+## Raw transaction bytes
+
+`ui.transactions.raw` is an explicit desktop-only, admin-class read. It
+requires `expected_scope` and takes a transaction `row` of the active book. The
+row must be a Bitcoin observation with a transaction ID. The bytes come from
+the row's own stored observation or the wallet's stored BDK history, which
+needs no current sync. They must hash to the row's transaction ID. Stored
+copies, or a stored `wtxid`, that disagree on the witness are refused with
+`transaction_bytes_inconsistent`.
+
+`lookup: "wallet_electrum"` additionally allows one request to the wallet's own
+Electrum server when no bytes are stored
+([conditions](privacy-and-security.md#external-requests-complete-list)). A
+failed request returns `supported: false` with `reason: "electrum_failed"`.
+Other rows without bytes return just `supported: false`. The read never writes.
+
+A result holds `row`, `txid`, `wtxid`, `hex`, `source` (`local` or
+`wallet_electrum`) and `fields`. Fields cover every byte once, in wire order:
+`at` and `len` count bytes, `kind` names the field and `value` holds its
+decoded number, address or signature hash type. `part` (`input`, `output` or
+`witness`), `index` and a witness `item` locate it. A witness stack past the
+item limit stays one `witness_data` field. The desktop only displays these; it
+does not parse transactions. The reply is excluded from its shared cache.
+
 ## Reveal kinds (local-auth round-trip)
 
 `wallets.reveal_descriptor` and `backends.reveal_token` return raw secret
