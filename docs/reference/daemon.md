@@ -524,6 +524,10 @@ branch. Open and truncated paths keep their individual rows. Annual
 statistics always use individual purchases and sales. An `annual_index`
 filter restores individual rows even when grouping was requested.
 
+A leg of a wallet that holds its bitcoin on Ark (Coinos Spending or a BTCPay
+Bark wallet) carries `layer: "ark"`. It names the network to display. Its
+`rail` stays `bitcoin`, and matching, routes and the event's `kind` use `rail`.
+
 For purchases and sales, `execution_rate` divides consideration by principal,
 while `effective_rate` uses the payment and wallet movement. A positive
 `effective_premium_pct` means the buyer paid above market or the seller

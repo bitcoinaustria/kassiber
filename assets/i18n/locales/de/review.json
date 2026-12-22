@@ -65,6 +65,7 @@
     "selectedStep": "Ausgewählter Schritt {{n}}",
     "bitcoin": "On-chain",
     "lightning": "Lightning",
+    "ark": "Ark",
     "liquid": "Liquid",
     "manual": "Manuell",
     "local": "Lokal",

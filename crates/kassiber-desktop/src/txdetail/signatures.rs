@@ -66,7 +66,7 @@ impl State {
 fn eligible(r: &Value) -> bool {
     r["asset"] == "BTC"
         && r["chain"] == "bitcoin"
-        && r["paymentMethod"] != "Lightning"
+        && !super::off_chain(r)
         && r["amountSat"].as_f64().is_some_and(|n| n <= 0.)
         && r["externalId"].as_str().is_some_and(|id| id.len() == 64)
 }
