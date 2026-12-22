@@ -423,7 +423,6 @@ pub fn fields(app: &App, tk: &Tk, existing: bool) -> Vec<El> {
 }
 
 /// SYNTHETIC: the panel after Wasabi answered (`daemon` replies as the tests give them).
-#[cfg(any(test, feature = "tooling"))]
 pub fn scene(app: &mut App, answers: &[(&'static str, Value)]) {
     for (tag, data) in answers {
         if *tag == READ {
@@ -441,7 +440,6 @@ pub fn scene(app: &mut App, answers: &[(&'static str, Value)]) {
     }
 }
 
-#[cfg(any(test, feature = "tooling"))]
 pub fn sample(matches: Value) -> Vec<(&'static str, Value)> {
     vec![
         (
