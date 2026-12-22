@@ -17,7 +17,6 @@ pub use overlap::{
 pub use pipeline::{
     prepare_journals, repair_journal_inputs, with_prebuild, Prepared, RepairedInputs,
 };
-pub(crate) use same_wallet::EXCLUDED_BY;
 
 pub struct PricingScope<'a> {
     pub profile_id: &'a str,

@@ -456,6 +456,35 @@ pub(super) fn all_current(conn: &Connection, w: &Wallet) -> Result<bool, AppErro
     }))
 }
 
+/// Everything the wallet's readable keys watch.
+pub(super) fn watched(config: &Value) -> std::collections::BTreeSet<String> {
+    stored(config)
+        .iter()
+        .filter_map(|key| watches(config, key).ok())
+        .flatten()
+        .collect()
+}
+
+/// `config` and the kind it gives `w`, when it is one [`store`] takes.
+pub(super) fn accepted(
+    conn: &Connection,
+    w: &Wallet,
+    config: Value,
+) -> Result<(String, Value), AppError> {
+    let has = |field: &str| config.get(field).is_some_and(descriptors::truthy);
+    let kind = if has("descriptor") {
+        "descriptor"
+    } else if has("xpub") {
+        "xpub"
+    } else {
+        &w.kind
+    };
+    let checked = network::new_config(conn, &w.profile_id, kind, config.clone())?;
+    config::validate(kind, &checked)?;
+    descriptors::load(&checked).map_err(descriptors::Error::into_app)?;
+    Ok((kind.to_owned(), config))
+}
+
 pub(super) fn store(
     conn: &Connection,
     w: &Wallet,
