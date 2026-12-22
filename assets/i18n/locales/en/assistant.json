@@ -751,6 +751,7 @@
         "header_is_preamble": "The first row is not the header. Remove the lines above it.",
         "attachment_not_tabular": "Photos and PDFs use the on-device document import.",
         "rollback_removes_reviewed_work": "Rolling back would also delete reviewed work on these transactions.",
+        "rollback_detaches_checkpoint_attachments": "Rolling back would unlink evidence from balance checkpoints. Review the links locally.",
         "rollback_detaches_custody_legs": "Rolling back would detach custody legs from these transactions. Re-importing does not automatically restore the links.",
         "nothing_to_roll_back": "This import has no transactions left.",
         "nothing_ready": "The reader was not sure of any row. Review the document with OCR (Import from photo or PDF) on the Transactions page."

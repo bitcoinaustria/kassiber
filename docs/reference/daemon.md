@@ -171,8 +171,9 @@ The assistant's attachment import uses AI-only kinds that are not in
 chat file by its id (`file-1` …), never a path. Its `ui.imports.list` and `ui.imports.rollback`
 calls go through the AI executor with a separate consent digest. Desktop
 rollback uses `dry_run: true`, then `confirm: "DELETE"` and the returned
-`plan_digest`. Both paths recheck the deletions, custody links and file ranges
-affected before writing. The assistant cannot detach custody links. See
+`plan_digest`. Both paths recheck deletions, custody links, checkpoint
+evidence links and file ranges before writing. The assistant cannot detach
+custody or checkpoint links. See
 [onboarding with the assistant](imports.md#onboarding-an-unsupported-exchange-with-the-assistant).
 
 `supported_kinds` describes daemon capabilities, not renderer authority. The

@@ -1258,9 +1258,20 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "wallets.detail.rollback" => match &r.error {
             Some(e) => {
-                if let Some(rb) = app.wallets.detail.rollback.as_mut() {
+                if let Some(rb) = app.wallets.detail.rollback.as_mut()
+                    && rb.pending
+                {
                     rb.pending = false;
                     rb.error = Some(e.clone());
+                    if r.error_detail["code"] == "rollback_plan_stale" {
+                        // Only refresh the preview. Never resend a deletion.
+                        rb.plan = None;
+                        let batch = rb.batch.clone();
+                        open_rollback(app, batch);
+                        if let Some(rb) = app.wallets.detail.rollback.as_mut() {
+                            rb.error = Some(e.clone());
+                        }
+                    }
                 }
             }
             None => {
@@ -1472,6 +1483,14 @@ mod tests {
         on_reply(&mut app, "wallets.detail.rollback_plan", &plan("b"));
         let rb = app.wallets.detail.rollback.as_ref().unwrap();
         assert!(rb.plan.is_some() && !rb.plan_pending);
+        app.wallets.detail.rollback.as_mut().unwrap().pending = true;
+        let mut stale = plan("b");
+        stale.error = Some("Review the updated plan".into());
+        stale.error_detail = json!({"code":"rollback_plan_stale"});
+        on_reply(&mut app, "wallets.detail.rollback", &stale);
+        let rb = app.wallets.detail.rollback.as_ref().unwrap();
+        assert!(rb.plan.is_none() && rb.plan_pending && !rb.pending);
+        assert!(rb.error.is_some());
     }
 }
 

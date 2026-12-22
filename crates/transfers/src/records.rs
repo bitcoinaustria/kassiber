@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The columns every authored-term list reads: the term, when its component
 /// was superseded, both legs' transactions and the allocated amounts.
 const TERM_SELECT: &str = "SELECT term.*, c.superseded_at,
+        CASE WHEN source.transaction_id IS NULL AND source.anchor_transaction_id IS NOT NULL THEN source.asset END AS detached_out_asset,
+        CASE WHEN target.transaction_id IS NULL AND target.anchor_transaction_id IS NOT NULL THEN target.asset END AS detached_in_asset,
         COALESCE(source.anchor_transaction_id,source.transaction_id) AS out_transaction_id,
         COALESCE(target.anchor_transaction_id,target.transaction_id) AS in_transaction_id,
         (SELECT SUM(a.source_amount_msat) FROM custody_component_allocations a
@@ -18,7 +20,14 @@ const TERM_SELECT: &str = "SELECT term.*, c.superseded_at,
         JOIN custody_component_legs target ON target.id=term.target_leg_id
         ";
 pub(super) fn terms(conn: &Connection, scope: &Scope<'_>, kind: &str) -> Result<Vec<Value>> {
-    terms_with_deleted(conn, scope, kind, false)
+    // A retracted anchor remains available to unpair and to the custody
+    // validator. It cannot provide a live transaction for a transfer view.
+    let mut rows = terms_with_deleted(conn, scope, kind, false)?;
+    rows.retain(|row| {
+        matches!(value(row, "detached_out_asset"), Value::Null)
+            && matches!(value(row, "detached_in_asset"), Value::Null)
+    });
+    Ok(rows)
 }
 fn terms_with_deleted(
     conn: &Connection,
@@ -64,16 +73,16 @@ pub(super) fn pair_records(
     let mut result = BTreeMap::new();
     for row in terms_with_deleted(conn, scope, "transaction_pair", deleted)? {
         let mut pair = common(&row, false)?;
-        append(
-            &mut pair,
-            "out_asset",
-            value(context(&contexts, &row, "out_transaction_id")?, "asset"),
-        );
-        append(
-            &mut pair,
-            "in_asset",
-            value(context(&contexts, &row, "in_transaction_id")?, "asset"),
-        );
+        for side in ["out", "in"] {
+            let asset = match value(&row, &format!("detached_{side}_asset")) {
+                Value::Null => value(
+                    context(&contexts, &row, &format!("{side}_transaction_id"))?,
+                    "asset",
+                ),
+                historical => historical,
+            };
+            append(&mut pair, &format!("{side}_asset"), asset);
+        }
         result.insert(text(&pair, "id"), pair);
     }
     if let Value::List(rows) = sorted(result) {

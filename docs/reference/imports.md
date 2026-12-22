@@ -1145,9 +1145,10 @@ Before deleting, the service checks the book input version, run, membership,
 transactions, dependent rows, affected custody legs and other runs whose
 coverage will change under the writer lock. Replacing an attachment or
 changing a custody link invalidates the plan even if counts stay the same.
-On `rollback_plan_stale`, open the preview again and review all effects.
-The assistant requires consent and blocks deletion of reviewed work and
-detachment of custody links.
+On `rollback_plan_stale`, review the fresh preview before confirming again.
+The desktop requests a new preview automatically. The assistant requires
+consent and blocks deletion of reviewed work, detachment of custody links
+and loss of checkpoint evidence links.
 See [onboarding with the assistant](#onboarding-an-unsupported-exchange-with-the-assistant).
 
 What a rollback does and does not remove:
@@ -1163,8 +1164,14 @@ What a rollback does and does not remove:
   their live transaction reference. The leg and historical anchor survive.
   The validator flags the anchor as retracted. Review the affected custody
   components after re-importing because the link is not restored automatically.
+  Incomplete pairs disappear from live transfer lists. Use the original
+  pair ID with `transfers unpair` to remove a review or review the affected
+  component before superseding it.
+- **Checkpoint evidence.** `checkpoint_attachments_detached` counts balance
+  checkpoints that survive but lose a reference to a deleted attachment.
+  Changing the affected links invalidates the plan even at the same count.
 - **File coverage.** When present, `reimport_ranges_cleared` counts other
-  runs whose date range or row count is cleared. Both extra counts appear
+  runs whose date range or row count is cleared. These extra counts appear
   in the preview and receipt only when positive.
 - **A row inserted by run A and later enriched by run B is removed when A is
   rolled back.** It would not exist without A.
@@ -1500,8 +1507,9 @@ Each applied import is an ordinary import run. The assistant can list runs
 (`ui.imports.list`), plan a rollback (`ui.imports.rollback.plan`) and, with
 consent, apply it (`ui.imports.rollback`, bound to the rollback plan's digest
 and the input version). If a rollback would delete reviewed work
-(`rollback_removes_reviewed_work`) or detach custody links
-(`rollback_detaches_custody_legs`), the assistant cannot apply it.
+(`rollback_removes_reviewed_work`), detach custody links
+(`rollback_detaches_custody_legs`) or detach checkpoint evidence
+(`rollback_detaches_checkpoint_attachments`), the assistant cannot apply it.
 Review the plan in the connection's Import-runs panel.
 Resolving the resulting quarantine, filling
 pricing gaps, and spotting holes in the history are the assistant's existing

@@ -189,6 +189,7 @@ fn import_rollback_blockers_resolve_without_english_fallback() {
             "nothing_to_roll_back",
             "rollback_removes_reviewed_work",
             "rollback_detaches_custody_legs",
+            "rollback_detaches_checkpoint_attachments",
         ] {
             let key = format!("assistant:consent.plan.blocker.{code}");
             assert!(

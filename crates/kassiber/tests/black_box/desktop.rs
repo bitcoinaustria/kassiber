@@ -71,6 +71,43 @@ fn legacy_csv_recovery_requires_review_and_explicit_rollback() {
 }
 
 #[test]
+fn rollback_of_a_paired_transfer_keeps_the_anchor_and_allows_explicit_unpair() {
+    let book = book();
+    book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted)
+        VALUES('run','w','p','exchange','csv','source.csv','2025',1);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('run','c');");
+    let run = |args: &[&str]| {
+        let out = book.machine(args);
+        assert_eq!(out.code, 0, "{args:?} {}", out.text());
+        serde_json::from_str::<Value>(&out.text()).unwrap()["data"].clone()
+    };
+    run(&["transfers", "pair", "--tx-out", "c", "--tx-in", "b"]);
+    let ids = book.query_strings("SELECT legacy_source_id FROM custody_component_economic_terms WHERE term_kind='transaction_pair'");
+    assert_eq!(ids.len(), 1);
+    let plan = run(&["imports", "rollback", "--batch", "run"]);
+    assert_eq!(plan["custody_legs_detached"], 1);
+    run(&[
+        "imports",
+        "rollback",
+        "--batch",
+        "run",
+        "--confirm",
+        "--plan-digest",
+        plan["plan_digest"].as_str().unwrap(),
+    ]);
+    assert_eq!(book.query_strings("SELECT anchor_transaction_id FROM custody_component_legs WHERE transaction_id IS NULL AND anchor_transaction_id='c'"),["c"]);
+    assert!(!run(&["transfers", "list"]).to_string().contains(&ids[0]));
+    run(&["journals", "quarantined"]);
+    let response =
+        book.daemon(&[json!({"request_id":"q","kind":"ui.journals.quarantine","args":{}})]);
+    let result: Value = serde_json::from_str(&response[0]).unwrap();
+    assert!(result["error"].is_null(), "{result}");
+    assert_eq!(book.query_strings("SELECT state FROM custody_components WHERE id IN (SELECT component_id FROM custody_component_economic_terms)"),["active"]);
+    run(&["transfers", "unpair", "--pair-id", &ids[0]]);
+    assert_eq!(book.query_strings("SELECT state FROM custody_components WHERE id IN (SELECT component_id FROM custody_component_economic_terms)"),["superseded"]);
+}
+
+#[test]
 fn desktop_rollback_rechecks_the_reviewed_scope() {
     let book = book();
     book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted,rows_updated,rows_skipped)

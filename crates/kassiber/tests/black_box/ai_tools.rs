@@ -761,6 +761,10 @@ fn rollback_discloses_detachment_across_cli_desktop_and_restricted_ai() {
     book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted)
         VALUES('run','w','p','exchange','csv','sensitive.csv','2025',1);
         INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('run','c');
+        INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,label,created_at)
+        VALUES('evidence','w','p','c','url','sensitive-file','2025');
+        INSERT INTO balance_checkpoints(id,workspace_id,profile_id,wallet_id,asset,as_of,amount_msat,origin,attachment_id,created_at)
+        VALUES('sensitive-checkpoint','w','p','exchange','BTC','2025-01-31T23:59:59Z',5,'manual','evidence','2025');
         INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
         VALUES('cc','lineage','w','p',1,'transfer','active','2025');
         INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,created_at)
@@ -784,11 +788,16 @@ fn rollback_discloses_detachment_across_cli_desktop_and_restricted_ai() {
     let reviewed = &ai["envelope"]["data"];
     for plan in [&cli["data"], &desktop["data"], reviewed] {
         assert_eq!(plan["custody_legs_detached"], 1, "{plan}");
+        assert_eq!(plan["checkpoint_attachments_detached"], 1, "{plan}");
         assert!(!plan.to_string().contains("sensitive-leg"));
     }
     assert_eq!(reviewed["ready"], false);
     assert!(reviewed["blockers"].as_array().unwrap().iter().any(|b| {
         b["code"] == "rollback_detaches_custody_legs" && b["remediation"]["desktop_only"] == true
+    }));
+    assert!(reviewed["blockers"].as_array().unwrap().iter().any(|b| {
+        b["code"] == "rollback_detaches_checkpoint_attachments"
+            && b["remediation"]["desktop_only"] == true
     }));
     assert!(!ai.to_string().contains("sensitive"));
 }

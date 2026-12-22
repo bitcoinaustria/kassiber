@@ -352,6 +352,10 @@ pub(super) fn import_warning(batch: &Value, tk: &Tk) -> Option<El> {
 pub(crate) fn rollback_warnings(plan: &Value, tk: &Tk) -> Vec<El> {
     [
         (
+            "checkpoint_attachments_detached",
+            "connections:detail.imports.checkpointsDetached",
+        ),
+        (
             "custody_legs_detached",
             "connections:detail.imports.custodyDetached",
         ),

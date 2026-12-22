@@ -425,6 +425,7 @@ const REIMPORT_RANGES: &str = "id <> ?1 AND (profile_id, wallet_id, file_sha256)
 struct RollbackScope {
     removed: Value,
     detached: i64,
+    checkpoints: i64,
     ranges: i64,
     digest: String,
 }
@@ -439,6 +440,7 @@ impl RollbackScope {
         );
         for (key, count) in [
             ("custody_legs_detached", self.detached),
+            ("checkpoint_attachments_detached", self.checkpoints),
             ("reimport_ranges_cleared", self.ranges),
         ] {
             if count > 0 {
@@ -468,6 +470,7 @@ fn rollback_scope(
     )?;
     let mut counts = Vec::new();
     let mut detached = 0;
+    let mut checkpoints = 0;
     let mut ranges = 0;
     if staged != 0 {
         bind_rows(
@@ -480,6 +483,17 @@ fn rollback_scope(
         for (table, predicate) in cascade_predicates(conn)? {
             let count = bind_rows(conn, &mut scope, &table, &predicate, [])?;
             if count != 0 {
+                if table == "attachments" {
+                    // The checkpoint survives ON DELETE SET NULL. Bind the
+                    // exact evidence links to the same confirmation as the file.
+                    checkpoints = bind_rows(
+                        conn,
+                        &mut scope,
+                        "balance_checkpoints",
+                        &format!("attachment_id IN (SELECT id FROM attachments WHERE {predicate})"),
+                        [],
+                    )?;
+                }
                 counts.push((table, Value::from(count)));
             }
         }
@@ -502,6 +516,7 @@ fn rollback_scope(
     Ok(RollbackScope {
         removed: dict(counts),
         detached,
+        checkpoints,
         ranges,
         digest,
     })

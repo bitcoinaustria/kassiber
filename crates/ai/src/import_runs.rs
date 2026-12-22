@@ -178,6 +178,11 @@ fn reviewed_scope(book: &mut dyn Book, batch: &str) -> Result<(Value, String), T
             "Rolling back would also delete reviewed work attached to these rows.",
         ),
         (
+            "checkpoint_attachments_detached",
+            "rollback_detaches_checkpoint_attachments",
+            "Rolling back would unlink evidence from balance checkpoints. Review the links locally.",
+        ),
+        (
             "custody_legs_detached",
             "rollback_detaches_custody_legs",
             "Rolling back would detach custody links. Review them locally after re-importing.",
@@ -401,25 +406,27 @@ mod tests {
     }
 
     #[test]
-    fn custody_links_alone_block_chat_rollback_even_with_current_consent() {
-        let mut book = Runs {
-            plan: plan(Value::Dict(Vec::new())),
-            rolled_back: false,
-        };
-        kassiber_envelope::set(&mut book.plan, "custody_legs_detached", Value::from(1));
-        let reviewed = review(&mut book, "run-1").unwrap();
-        assert_eq!(get(&reviewed, "ready"), Some(&Value::Bool(false)));
-        let ToolError::App(error) = apply(
-            &mut book,
-            "run-1",
-            get(&reviewed, "plan_digest").unwrap(),
-            &Value::from(7),
-        )
-        .unwrap_err() else {
-            panic!()
-        };
-        assert_eq!(error.code, "rollback_blocked");
-        assert!(!book.rolled_back);
+    fn detached_links_alone_block_chat_rollback_even_with_current_consent() {
+        for field in ["custody_legs_detached", "checkpoint_attachments_detached"] {
+            let mut book = Runs {
+                plan: plan(Value::Dict(Vec::new())),
+                rolled_back: false,
+            };
+            kassiber_envelope::set(&mut book.plan, field, Value::from(1));
+            let reviewed = review(&mut book, "run-1").unwrap();
+            assert_eq!(get(&reviewed, "ready"), Some(&Value::Bool(false)));
+            let ToolError::App(error) = apply(
+                &mut book,
+                "run-1",
+                get(&reviewed, "plan_digest").unwrap(),
+                &Value::from(7),
+            )
+            .unwrap_err() else {
+                panic!()
+            };
+            assert_eq!(error.code, "rollback_blocked");
+            assert!(!book.rolled_back);
+        }
     }
 
     #[test]

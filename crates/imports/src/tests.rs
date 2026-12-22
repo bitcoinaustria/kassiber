@@ -205,6 +205,40 @@ fn collateral_counts_once_and_follows_transitive_cascades() {
 }
 
 #[test]
+fn rollback_binds_checkpoint_links_even_when_their_count_does_not_change() {
+    let conn = fixture(1);
+    conn.execute_batch("CREATE TABLE attachments(id TEXT PRIMARY KEY,transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE);
+        CREATE TABLE balance_checkpoints(id TEXT PRIMARY KEY,attachment_id TEXT REFERENCES attachments(id) ON DELETE SET NULL);
+        INSERT INTO attachments VALUES('private-file','tx-0'),('retained','other');
+        INSERT INTO balance_checkpoints VALUES('first','private-file'),('second','retained');").unwrap();
+    let first = plan(&conn, "p", "b").unwrap();
+    assert_eq!(
+        get(&first, "checkpoint_attachments_detached"),
+        Some(&Value::from(1))
+    );
+    assert!(!format!("{first:?}").contains("private-file"));
+    conn.execute_batch("UPDATE balance_checkpoints SET attachment_id=CASE id WHEN 'first' THEN 'retained' ELSE 'private-file' END").unwrap();
+    assert_eq!(
+        rollback(&conn, "p", "b", &digest(&first)).unwrap_err().code,
+        "rollback_plan_stale"
+    );
+    let next = plan(&conn, "p", "b").unwrap();
+    let receipt = rollback(&conn, "p", "b", &digest(&next)).unwrap();
+    assert_eq!(
+        get(&receipt, "checkpoint_attachments_detached"),
+        Some(&Value::from(1))
+    );
+    assert_eq!(count(&conn, "balance_checkpoints"), 2);
+    assert!(conn
+        .query_row(
+            "SELECT attachment_id IS NULL FROM balance_checkpoints WHERE id='second'",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
+}
+
+#[test]
 fn rollback_binds_live_custody_links_separately_from_deletions() {
     let conn = fixture(1);
     conn.execute_batch(

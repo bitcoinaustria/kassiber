@@ -56,7 +56,8 @@ code change.
   Preview `kassiber imports rollback --batch <id>` before any confirmation.
   Confirmation needs `--confirm --plan-digest <plan_digest>` from that
   preview. Review the new plan if the previous one is stale.
-  Check dependent deletions, `custody_legs_detached` and
+  Check dependent deletions, `custody_legs_detached`,
+  `checkpoint_attachments_detached` and
   `reimport_ranges_cleared`. Rollback deletes every row the run created.
   Review detached custody links after re-importing.
 
