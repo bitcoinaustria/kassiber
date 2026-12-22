@@ -37,6 +37,7 @@ pub(super) fn payload(value: &Value) -> Result<Py, Refusal> {
             "source_overlap_repair",
             "source_overlap_warning",
             "wallets_joined",
+            "counted_once",
             "custody_pair_evidence_repairs",
             "filed_report_impacts_resolved",
         ],

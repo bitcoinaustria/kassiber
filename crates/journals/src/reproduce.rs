@@ -1014,6 +1014,7 @@ const INPUT_CHANGES: &[&str] = &[
     "custody_pair_evidence_repairs",
     "source_overlap_repair",
     "wallets_joined",
+    "counted_once",
 ];
 
 /// The `INPUT_CHANGES` fields a processing payload shows as changed. The
