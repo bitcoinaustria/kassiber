@@ -7,6 +7,34 @@ enum Scope<'a> {
     Wallet(&'a str),
 }
 
+fn checked_csv(format: Format) -> bool {
+    matches!(
+        format,
+        Format::Csv
+            | Format::Phoenix
+            | Format::BtcpayCsv
+            | Format::River
+            | Format::Bull
+            | Format::BullWallet
+            | Format::Pocket
+            | Format::TwentyOne
+    )
+}
+
+/// A repeated export cannot undo a prior exclusion. Report the match
+/// alongside other retained decisions without blocking unrelated rows.
+pub(super) fn excluded_notice(format: Option<&str>, row: &Fields) -> Option<Py> {
+    (truthy(row.get("excluded"))
+        && format
+            .and_then(Format::from_source_format)
+            .is_some_and(checked_csv)
+        && serde_json::from_str::<Json>(&string(row, "raw_json")).is_ok_and(|raw| {
+            raw.as_object()
+                .is_some_and(|obj| obj.keys().any(|key| key.starts_with('\u{feff}')))
+        }))
+    .then(|| changed::entry(row, "excluded", "true".into(), "false".into()))
+}
+
 /// Count active candidates without projecting any user-supplied key or
 /// value. A JSON string can contain a literal or escaped U+FEFF.
 fn candidates(
@@ -16,20 +44,14 @@ fn candidates(
     scope: Scope<'_>,
 ) -> Result<Option<(String, i64)>, AppError> {
     let predicate = match format {
-        Format::Csv
-        | Format::Phoenix
-        | Format::BtcpayCsv
-        | Format::River
-        | Format::Bull
-        | Format::BullWallet
-        | Format::Pocket
-        | Format::TwentyOne => {
+        format if checked_csv(format) => {
             "(instr(t.raw_json, char(65279)) OR instr(t.raw_json, '\\u'))
              AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(t.raw_json)
                 THEN t.raw_json ELSE '{}' END) j WHERE substr(j.key,1,1)=char(65279)
-                AND NOT (?2='csv' AND lower(trim(substr(j.key,2)))='memo'
-                    AND coalesce(trim(t.external_id),'')<>''
-                    AND t.external_id IS json_extract(j.json,'$.txid')))"
+                AND (?2<>'csv' OR lower(trim(substr(j.key,2),' '||char(34))) IN
+                    ('txid','id','external_id_kind','date','timestamp','occurred_at','confirmed_at',
+                     'direction','asset','amount','fee','amount_includes_fee','fiat_value','fiat_rate',
+                     'fiat_currency','payment_hash','swap_refund_funding_txid','swap_refund_funding_vout','raw_json')))"
         }
         Format::Binance => {
             "t.occurred_at < '2009-01-03' AND EXISTS (SELECT 1 FROM json_each(
@@ -53,7 +75,7 @@ fn candidates(
         if rows > 0 {
             return Err(AppError::new("conflict", "Older transactions without an import run may have a misread column or timestamp.")
                 .with_details(dict([("rows", Py::from(rows))]))
-                .with_hint("Compare the original export with the book. Review and exclude affected transactions individually before re-importing to avoid duplicate bookings."));
+                .with_hint("Compare the original export with each affected transaction. Exclude only incorrect bookings. A repeated import cannot undo an exclusion."));
         }
     }
     // Let SQLite look up a listed run directly by primary key.

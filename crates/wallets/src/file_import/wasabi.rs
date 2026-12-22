@@ -85,6 +85,7 @@ fn section(v: &Py, names: &[&str]) -> Result<Py, AppError> {
         return Ok(Py::Null);
     };
     check_response(v)?;
+    let mut matched = Py::Null;
     for (k, v) in items {
         if let Key::Str(k) = k {
             if names.iter().any(|n| {
@@ -94,18 +95,24 @@ fn section(v: &Py, names: &[&str]) -> Result<Py, AppError> {
                         .map(|p| char::from_u32(p).unwrap_or(char::REPLACEMENT_CHARACTER))
                         .collect::<String>())
             }) {
+                if *v == Py::Null || matched != Py::Null {
+                    return Err(invalid_response());
+                }
                 check_response(v)?;
-                return Ok(get(v, "result").unwrap_or(v).clone());
+                matched = get(v, "result").unwrap_or(v).clone();
             }
         }
     }
     for container in ["rpc", "responses", "exports", "wasabi"] {
         let found = section(field(v, container), names)?;
         if found != Py::Null {
-            return Ok(found);
+            if matched != Py::Null {
+                return Err(invalid_response());
+            }
+            matched = found;
         }
     }
-    Ok(Py::Null)
+    Ok(matched)
 }
 fn present(v: &Py, names: &[&str]) -> bool {
     let Py::Dict(items) = v else {
@@ -119,6 +126,8 @@ fn list(v: &Py, names: &[&str]) -> Result<Vec<Py>, AppError> {
         return Ok(vec![]);
     }
     if matches!(value, Py::Dict(_)) {
+        check_response(&value)?;
+        let mut nested = None;
         for key in [
             "items",
             "records",
@@ -128,10 +137,14 @@ fn list(v: &Py, names: &[&str]) -> Result<Vec<Py>, AppError> {
             "keys",
             "payments",
         ] {
-            if let Some(Py::List(items)) = get(&value, key) {
-                value = Py::List(items.clone());
-                break;
+            if let Some(items) = get(&value, key) {
+                if nested.replace(items).is_some() {
+                    return Err(invalid_response());
+                }
             }
+        }
+        if let Some(items) = nested {
+            value = items.clone();
         }
     }
     let Py::List(items) = value else {
@@ -140,10 +153,10 @@ fn list(v: &Py, names: &[&str]) -> Result<Vec<Py>, AppError> {
             format!("Wasabi bundle section '{}' must be a list", names[0]),
         ));
     };
-    Ok(items
-        .into_iter()
-        .filter(|v| matches!(v, Py::Dict(_)))
-        .collect())
+    if !items.iter().all(|v| matches!(v, Py::Dict(_))) {
+        return Err(invalid_response());
+    }
+    Ok(items)
 }
 fn boolean(v: &Py) -> bool {
     if let Py::Bool(b) = v {
@@ -784,6 +797,14 @@ fn history_shape(row: &Py) -> bool {
         && get(row, "vout").is_none()
 }
 
+const HISTORY: &[&str] = &["gethistory", "history", "transactions"];
+const COINS: &[&str] = &["listcoins", "coins"];
+const UNSPENT: &[&str] = &["listunspentcoins", "unspentcoins", "unspent"];
+const INFO: &[&str] = &["getwalletinfo", "walletinfo"];
+const WALLET: &[&str] = &["wallet_json", "walletjson", "wallet"];
+const KEYS: &[&str] = &["listkeys", "keys"];
+const PAYMENTS: &[&str] = &["listpaymentsincoinjoin", "paymentsincoinjoin"];
+
 fn bundle_payload(mut payload: Py) -> Result<Py, AppError> {
     check_response(&payload)?;
     if present(
@@ -798,36 +819,21 @@ fn bundle_payload(mut payload: Py) -> Result<Py, AppError> {
     ) {
         return Err(invalid_response());
     }
+    let recognized = [HISTORY, COINS, UNSPENT, INFO, WALLET, KEYS, PAYMENTS]
+        .iter()
+        .any(|names| present(&payload, names));
     if let Some(result) = get(&payload, "result") {
-        if present(
-            &payload,
-            &[
-                "gethistory",
-                "history",
-                "transactions",
-                "getwalletinfo",
-                "listcoins",
-                "listunspentcoins",
-                "wallet_json",
-                "listkeys",
-                "listpaymentsincoinjoin",
-            ],
-        ) || !matches!(result,Py::List(rows) if !rows.is_empty() && rows.iter().all(history_shape))
+        if recognized
+            || !matches!(result,Py::List(rows) if !rows.is_empty() && rows.iter().all(history_shape))
         {
             return Err(invalid_response());
         }
         payload = result.clone();
     }
     if let Py::List(items) = payload {
-        payload = dict([(
-            "gethistory",
-            Py::List(
-                items
-                    .into_iter()
-                    .filter(|v| matches!(v, Py::Dict(_)))
-                    .collect(),
-            ),
-        )]);
+        payload = dict([("gethistory", Py::List(items))]);
+    } else if matches!(payload, Py::Dict(_)) && !recognized {
+        return Err(invalid_response());
     }
     if !matches!(payload, Py::Dict(_)) {
         return Err(AppError::new(
@@ -841,7 +847,7 @@ fn bundle_payload(mut payload: Py) -> Result<Py, AppError> {
 /// Recognition only. No raw fields or automatic wallet selection leave the scan.
 pub(super) fn history_count(text: &str) -> Option<usize> {
     let payload = bundle_payload(kassiber_pytext::loads(text).ok()?).ok()?;
-    let Py::List(rows) = section(&payload, &["gethistory", "history", "transactions"]).ok()? else {
+    let Py::List(rows) = section(&payload, HISTORY).ok()? else {
         return None;
     };
     (!rows.is_empty() && rows.iter().all(history_shape)).then_some(rows.len())
@@ -850,13 +856,12 @@ pub(super) fn history_count(text: &str) -> Option<usize> {
 /// `load_wasabi_bundle_payload`: a bundle the desktop sent inline.
 pub(super) fn load_payload(payload: Py) -> Result<Bundle, AppError> {
     let payload = bundle_payload(payload)?;
-    let history_rows = list(&payload, &["gethistory", "history", "transactions"])?;
-    let coin_sections = present(&payload, &["listcoins", "coins"])
-        || present(&payload, &["listunspentcoins", "unspentcoins", "unspent"]);
+    let history_rows = list(&payload, HISTORY)?;
+    let coin_sections = present(&payload, COINS) || present(&payload, UNSPENT);
     let mut coins: Vec<Py> = vec![];
-    for row in list(&payload, &["listcoins", "coins"])?
+    for row in list(&payload, COINS)?
         .iter()
-        .chain(list(&payload, &["listunspentcoins", "unspentcoins", "unspent"])?.iter())
+        .chain(list(&payload, UNSPENT)?.iter())
     {
         let row = coin(row)?;
         if let Some(i) = coins.iter().position(|c| {
@@ -870,23 +875,22 @@ pub(super) fn load_payload(payload: Py) -> Result<Bundle, AppError> {
     // Some Wasabi versions cannot return wallet info without a CoinJoin
     // coordinator. History is still usable. Never treat a failed inventory
     // response as an empty list, which would mark known coins spent.
-    let (info, wallet_info_unavailable) = match section(&payload, &["getwalletinfo", "walletinfo"])
-    {
-        Ok(info) => (info, false),
-        Err(_) if !history_rows.is_empty() => (Py::Null, true),
-        Err(error) => return Err(error),
+    let (info, wallet_info_unavailable) = match section(&payload, INFO) {
+        Ok(info @ (Py::Null | Py::Dict(_))) => (info, false),
+        _ if !history_rows.is_empty() => (Py::Null, true),
+        _ => return Err(invalid_response()),
     };
-    let wallet = section(&payload, &["wallet_json", "walletjson", "wallet"])?;
-    let wallet = if matches!(wallet, Py::Dict(_)) {
-        wallet
-    } else {
-        dict::<&str>([])
+    let wallet = section(&payload, WALLET)?;
+    let wallet = match wallet {
+        Py::Dict(_) => wallet,
+        Py::Null => dict::<&str>([]),
+        _ => return Err(invalid_response()),
     };
-    let payments = list(&payload, &["listpaymentsincoinjoin", "paymentsincoinjoin"])?
+    let payments = list(&payload, PAYMENTS)?
         .iter()
         .map(payment)
         .collect::<Result<Vec<_>, _>>()?;
-    let keys = list(&payload, &["listkeys", "keys"])?;
+    let keys = list(&payload, KEYS)?;
     let mut metadata = metadata(&info, &wallet)?;
     if !keys.is_empty() {
         let mut counts: Vec<(Key, Py)> = vec![];
@@ -929,11 +933,39 @@ pub(super) fn load_payload(payload: Py) -> Result<Bundle, AppError> {
     })
 }
 
+/// A CSV row may keep its original payload when Wasabi only added
+/// tags. The first Wasabi observation can enrich that row, but an older
+/// mempool export cannot subsequently replace the confirmed evidence.
+pub(super) fn stale(
+    conn: &Connection,
+    stored: &Fields,
+    incoming: &Record,
+) -> Result<bool, AppError> {
+    if !super::truthy(stored.get("confirmed_at"))
+        || super::truthy(incoming.fields.get("confirmed_at"))
+    {
+        return Ok(false);
+    }
+    if serde_json::from_str::<Json>(&string(stored, "raw_json"))
+        .is_ok_and(|j| j["source"] == "wasabi_gethistory")
+    {
+        return Ok(true);
+    }
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transaction_tags tt JOIN tags t ON t.id=tt.tag_id
+        WHERE tt.transaction_id=? AND t.code='wasabi')",
+        [string(stored, "id")],
+        |row| row.get(0),
+    )
+    .map_err(database_error)
+}
+
 pub(super) fn apply(
     conn: &Connection,
     request: &Request,
     wallet: &crate::Wallet,
     bundle: &Bundle,
+    selected: &[Option<String>],
     ids: &mut Ids<'_>,
     mut result: Py,
 ) -> Result<Py, AppError> {
@@ -978,14 +1010,22 @@ pub(super) fn apply(
         tags.push(tag);
     }
     let (mut notes, mut added, mut marked, mut cleared) = (0i64, 0i64, 0i64, 0i64);
-    for row in &bundle.records {
+    // Follow the exact row accepted by the importer. A txid can occur on
+    // several rows. Stale snapshots have no selected transaction.
+    for (row, selected_id) in bundle.records.iter().zip(selected) {
+        let Some(selected_id) = selected_id else {
+            continue;
+        };
         let external = text(field(row, "txid"));
         if blank(&external) {
             continue;
         }
         type MetadataRow = (String, Option<String>, Option<String>, Option<String>);
-        // Apply the same stale-snapshot rule as merge() to tags and review status.
-        let tx:Option<MetadataRow>=conn.query_row("SELECT id,note,review_status,privacy_boundary FROM transactions WHERE profile_id=? AND wallet_id=? AND external_id=? AND (confirmed_at IS NULL OR ?) ORDER BY created_at DESC LIMIT 1",params![request.profile_id,wallet.id,py_str(&external),truthy(field(row,"confirmed_at"))],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(database_error)?;
+        let tx: Option<MetadataRow> = conn.query_row(
+            "SELECT id,note,review_status,privacy_boundary FROM transactions WHERE profile_id=? AND wallet_id=? AND external_id=? AND id=?",
+            params![request.profile_id,wallet.id,py_str(&external),selected_id],
+            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+        ).optional().map_err(database_error)?;
         let Some((id, note, review, boundary)) = tx else {
             continue;
         };

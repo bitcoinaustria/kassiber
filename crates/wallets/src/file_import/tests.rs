@@ -547,19 +547,35 @@ fn python_river_import_vectors() {
     .unwrap();
     assert_import_vectors(&cases);
 }
-fn fractional_wasabi_height(name: &str) -> bool {
-    matches!(
-        name,
-        "wasabi:height-'-1.9'" | "wasabi:height-1.9" | "wasabi:coin-height-1.9"
-    )
+// These frozen inputs previously fabricated a block or silently accepted
+// a missing, failed or malformed section as an empty export.
+fn refused_wasabi_vector(name: &str) -> bool {
+    name.starts_with("wasabi:section- gethistory -")
+        || matches!(
+            name,
+            "wasabi:height-'-1.9'"
+                | "wasabi:height-1.9"
+                | "wasabi:coin-height-1.9"
+                | "wasabi:bom"
+                | "wasabi:shape-{}"
+                | "wasabi:shape-[None, 1, 'ignored']"
+                | "wasabi:surrogate-section"
+                | "wasabi:precedence"
+                | "wasabi:precedence-error"
+                | "wasabi:coins-None"
+                | "wasabi:list-gethistory-None"
+                | "wasabi:list-listcoins-None"
+                | "wasabi:list-listunspentcoins-None"
+                | "wasabi:list-listkeys-None"
+                | "wasabi:list-listpaymentsincoinjoin-None"
+        )
 }
 
 fn assert_import_vectors(cases: &Json) {
     for case in cases.as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let outcome = import_vector_outcome(case);
-        if fractional_wasabi_height(name) {
-            // Both the transaction and the inventory must refuse a fabricated block.
+        if refused_wasabi_vector(name) {
             assert_eq!(outcome["error"]["code"], "validation", "{name}: {outcome}");
             continue;
         }
@@ -4642,7 +4658,11 @@ fn wasabi_coordinator_preserves_review_notes_inventory_and_identities() {
             scalar(&conn, "SELECT observed_count FROM wallet_utxo_refreshes"),
             0
         );
-        import_kind(&conn, "{}", Format::Wasabi).unwrap();
+        assert_eq!(
+            import_kind(&conn, "{}", Format::Wasabi).unwrap_err().code,
+            "validation"
+        );
+        import_kind(&conn, r#"{"gethistory":[]}"#, Format::Wasabi).unwrap();
         assert_eq!(
             scalar(&conn, "SELECT observed_count FROM wallet_utxo_refreshes"),
             0
@@ -4678,7 +4698,7 @@ fn wasabi_bundle_metadata_vectors() {
         std::fs::write(&file, case["text"].as_str().unwrap()).unwrap();
         let bundle = wasabi::load(file.to_str().unwrap());
         std::fs::remove_file(file).unwrap();
-        if fractional_wasabi_height(case["name"].as_str().unwrap()) {
+        if refused_wasabi_vector(case["name"].as_str().unwrap()) {
             assert!(matches!(bundle, Err(e) if e.code == "validation"));
             continue;
         }

@@ -1104,14 +1104,20 @@ The list and rollback preview include `import_review` for suspect runs. Its
 `dividend_time` means a Binance supplemental row with a dividend timestamp
 was booked before Bitcoin existed. The check is local. It cannot find
 discarded columns, missing raw evidence or runs that only enriched other rows.
-An alert alone does not establish that the booking is wrong. Generic CSV
-rows with a BOM on `Memo` alone and a matching stored `txid` stay eligible
-for re-import.
+An alert alone does not establish that the booking is wrong. In generic CSV
+files this check covers IDs, dates, direction, asset, quantities, fees,
+fiat values, payment hashes, refund references and raw evidence. A BOM on
+a descriptive heading such as `Memo` or `Label` does not block a repeat,
+even without a transaction ID. Comparison preserves the cell value.
 
 Older books can contain transactions with no recorded import run. The same
 check on active wallet rows also protects these transactions during import
 and sync. Such rows have no run to undo. Compare the original with the book
-and review affected rows individually before excluding any.
+and review affected rows individually before excluding any. If a repeat
+import matches an excluded row with a BOM in a source heading, it keeps
+the exclusion and reports it under `corrections_ignored` with field
+`excluded`. Other rows continue importing. Check the original booking
+before including it again.
 
 1. Compare the original first column with the stored direction, asset, fee
    and transaction ID, or check the dividend date. If you already repeated the
@@ -1165,8 +1171,9 @@ What a rollback does and does not remove:
   The validator flags the anchor as retracted. Review the affected custody
   components after re-importing because the link is not restored automatically.
   Incomplete pairs disappear from live transfer lists. Use the original
-  pair ID with `transfers unpair` to remove a review or review the affected
-  component before superseding it.
+  pair ID with `transfers unpair` to remove a review even after rolling back
+  both sides. If other pairs in the same component have also lost a required
+  transaction, review the whole component before superseding it.
 - **Checkpoint evidence.** `checkpoint_attachments_detached` counts balance
   checkpoints that survive but lose a reference to a deleted attachment.
   Changing the affected links invalidates the plan even at the same count.
@@ -1924,7 +1931,12 @@ history use `{"gethistory":[]}`. Smart Import recognizes native history rows
 and opens manual file setup. Select the destination wallet and file there.
 Native Wallet.json backups and RPC errors are refused. A failed optional
 `getwalletinfo` alongside usable history sets `wasabi_wallet_info_unavailable`
-in the result. A failed coin list never clears the inventory.
+in the result. A bundle needs at least one recognized section. Omit
+unavailable sections. Each list must contain only objects, and `wallet_json`
+must be an object. A missing coin list leaves the inventory unchanged.
+A `null` list, malformed entry or conflicting aliases for a coin list
+abort the import. An explicit empty list such as `{"listcoins":[]}`
+reports no remaining coins.
 
 Wasabi RPC is off by default. Its default endpoint is `127.0.0.1:37128`.
 [Wasabi 2.8.2 and later](https://github.com/WalletWasabi/WalletWasabi/blob/v2.8.2/WalletWasabi/Rpc/JsonRpcServer.cs)
@@ -1950,8 +1962,12 @@ Behavior:
   For example, `1576568069` becomes `2019-12-17T07:34:29Z`. The time also
   supplies `confirmed_at` for a positive block height, excluding the mempool
   and unknown height markers (`Mempool`, `Unknown`, 2147483646 and 2147483647).
-  A pending snapshot cannot replace a mined transaction's height or CoinJoin
-  status. Fractional block heights are rejected in both
+  A pending Wasabi snapshot cannot replace a mined Wasabi transaction's
+  height or CoinJoin status. When a matching confirmed CSV row first gains
+  Wasabi CoinJoin evidence, it keeps its confirmation and receives the
+  CoinJoin tags and review flag. Choosing to keep the stored fee or amount
+  also keeps a positive CoinJoin hint for that transaction ID. Completed
+  reviews stay completed. Fractional block heights are rejected in both
   history and coin lists. Each pasted RPC response may start with a BOM.
 - JSON numeric amounts must be integer tokens in satoshis. Decimal or exponent
   tokens, including `1.0` and `1e0`, are refused rather than guessed to be BTC or sats. Legacy

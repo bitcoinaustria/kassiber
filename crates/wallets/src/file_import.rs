@@ -2605,13 +2605,15 @@ fn run(
         .and_then(|result| {
             if let Some(bundle) = &bundle {
                 let wallet = wallet.as_ref().expect("wallet import");
-                wasabi::apply(conn, &request, wallet, bundle, &mut ids, result).and_then(|result| {
-                    if from_file {
-                        wasabi::record_batch(conn, &request, wallet, &mut ids, result)
-                    } else {
-                        Ok(result)
-                    }
-                })
+                wasabi::apply(conn, &request, wallet, bundle, &selected, &mut ids, result).and_then(
+                    |result| {
+                        if from_file {
+                            wasabi::record_batch(conn, &request, wallet, &mut ids, result)
+                        } else {
+                            Ok(result)
+                        }
+                    },
+                )
             } else {
                 Ok(result)
             }
@@ -3167,6 +3169,8 @@ fn insert_settled_records(
                 }
             }
             if remembered || !add_separate {
+                let format = screen.and_then(|s| s.format);
+                corrections.extend(legacy::excluded_notice(format, stored));
                 if corrected {
                     corrections.extend(changed::ignored(stored, r, None));
                 }
@@ -3183,7 +3187,13 @@ fn insert_settled_records(
                         list.push(answer);
                     }
                 }
-                selected.push(Some(string(stored, "id")));
+                // Keeping the book's quantities does not discard a positive
+                // CoinJoin signal for this txid or permit removing a review.
+                let select = format != Some(Format::Wasabi.name())
+                    || (corrected
+                        && string(&r.fields, "kind") == "coinjoin"
+                        && !wasabi::stale(conn, stored, r)?);
+                selected.push(select.then(|| string(stored, "id")));
                 skipped += 1;
                 unchanged += 1;
                 if index % 200 == 0 || index == total {
@@ -3237,6 +3247,12 @@ fn insert_settled_records(
         price_currency(r, currency)?;
         if let Some(existing) = existing {
             let id = string(&existing, "id");
+            let format = screen.and_then(|s| s.format);
+            let notice = legacy::excluded_notice(format, &existing);
+            let accepted = notice.is_none()
+                && !(format == Some(Format::Wasabi.name())
+                    && wasabi::stale(conn, &existing, r_for_merge)?);
+            corrections.extend(notice);
             let settlement = settlement_ids.is_some_and(|settled| {
                 settled.contains(&string(&r_for_merge.fields, "external_id"))
                     && string(&existing, "wallet_id") == wallet.id
@@ -3244,10 +3260,9 @@ fn insert_settled_records(
             });
             // A Bull row stating a negative count never changes a transaction
             // the book already holds, not even its metadata.
-            let changes = if r.bull.as_ref().is_some_and(Bull::negative) {
+            let changes = if !accepted || r.bull.as_ref().is_some_and(Bull::negative) {
                 Fields::new()
             } else {
-                let format = screen.and_then(|screen| screen.format);
                 merge(
                     &existing,
                     r_for_merge,
@@ -3310,7 +3325,7 @@ fn insert_settled_records(
                 }
                 updated.push(change(&id, label, r, changes.keys().cloned().collect()));
             }
-            selected.push(Some(id));
+            selected.push(accepted.then_some(id));
             skipped += 1;
         } else if match_existing_only || r.bull.as_ref().is_some_and(|b| b.match_only) {
             selected.push(None);

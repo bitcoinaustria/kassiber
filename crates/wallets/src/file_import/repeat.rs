@@ -88,6 +88,23 @@ fn canonical_cells(format: Format, row: &mut Json) {
     let Some(cells) = row.as_object_mut() else {
         return;
     };
+    if format == Format::Csv {
+        // A pre-fix reader kept the BOM and sometimes quotes on the
+        // first header. Compare the same cell without changing its value
+        // or overwriting another heading on an ambiguous old receipt.
+        if let Some(old) = cells.keys().find(|k| k.starts_with('\u{feff}')).cloned() {
+            let name = old.trim_start_matches('\u{feff}');
+            let name = name
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(name);
+            if !cells.contains_key(name) {
+                if let Some(v) = cells.remove(&old) {
+                    cells.insert(name.to_owned(), v);
+                }
+            }
+        }
+    }
     for (column, cell) in cells {
         let name = column.to_ascii_lowercase();
         if money(format, &name) {

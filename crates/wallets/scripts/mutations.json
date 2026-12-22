@@ -7159,8 +7159,8 @@
   {
     "id": "W-wasabi-rpc-result",
     "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "return Ok(get(v, \"result\").unwrap_or(v).clone());",
-    "replace": "return Ok(v.clone());",
+    "find": "matched = get(v, \"result\").unwrap_or(v).clone();",
+    "replace": "matched = v.clone();",
     "expect_failing": [
       "python_wasabi_import_vectors"
     ],
@@ -8664,8 +8664,8 @@
   {
     "id": "W-bullw-negative-merge",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "let changes = if r.bull.as_ref().is_some_and(Bull::negative) {",
-    "replace": "let changes = if false {",
+    "find": "let changes = if !accepted || r.bull.as_ref().is_some_and(Bull::negative) {",
+    "replace": "let changes = if !accepted {",
     "expect_failing": [
       "bull_wallet_negative_rows_are_held_for_review_and_never_change_a_holding"
     ],

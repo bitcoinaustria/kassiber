@@ -57,6 +57,176 @@ fn harmless_bom_memo_with_retained_id_does_not_lock_wallet() {
 }
 
 #[test]
+fn older_descriptive_columns_do_not_require_excluding_valid_bookings() {
+    for columns in [
+        "Description,txid",
+        "Account,txid",
+        "Label,txid",
+        "Memo,id",
+        "Memo",
+        "Wallet",
+        "kind,txid",
+        r#""Memo""#,
+    ] {
+        for has_batch in [true, false] {
+            let conn = fixture();
+            let id = if columns.contains(',') { ",a" } else { "" };
+            let csv = format!("{columns},date,amount\nfirst{id},2025-01-02,1");
+            import(&conn, &csv).unwrap();
+            if !has_batch {
+                conn.execute_batch("DELETE FROM import_batches").unwrap();
+            }
+            let heading = columns.split(',').next().unwrap();
+            let raw: String = conn
+                .query_row("SELECT raw_json FROM transactions", [], |row| row.get(0))
+                .unwrap();
+            let mut raw: Json = serde_json::from_str(&raw).unwrap();
+            let object = raw.as_object_mut().unwrap();
+            let name = heading.trim_matches('"');
+            let cell = object.remove(name).unwrap();
+            object.insert(format!("\u{feff}{heading}"), cell);
+            conn.execute(
+                "UPDATE transactions SET raw_json=?1,kind=NULL",
+                [raw.to_string()],
+            )
+            .unwrap();
+            import(&conn, &csv).unwrap_or_else(|e| panic!("{columns} batch={has_batch}: {e:?}"));
+            assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+            // Restore the old source heading in case enrichment replaced it.
+            conn.execute(
+                "UPDATE transactions SET excluded=1,raw_json=?1",
+                [raw.to_string()],
+            )
+            .unwrap();
+            let extra = if id.is_empty() { "" } else { ",b" };
+            let result = import(&conn, &format!("{csv}\nsecond{extra},2025-01-03,2")).unwrap();
+            assert_eq!(
+                scalar(&conn, "SELECT count(*) FROM transactions WHERE excluded=1"),
+                1
+            );
+            assert_eq!(
+                scalar(
+                    &conn,
+                    "SELECT count(*) FROM transactions WHERE excluded=0 AND amount=200000000000"
+                ),
+                1
+            );
+            let ignored = kassiber_envelope::get(&result, "corrections_ignored").unwrap();
+            assert!(
+                wasabi::dump(ignored).unwrap().contains("excluded"),
+                "{columns}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wasabi_malformed_sections_cannot_clear_a_previous_inventory() {
+    let conn = fixture();
+    import_kind(&conn, WASABI_HISTORY, Format::Wasabi).unwrap();
+    for invalid in [
+        r#"{"gethistory":[],"listcoins":null}"#,
+        r#"{"rpc":{"listunspentcoins":null}}"#,
+        r#"{"listcoins":[null]}"#,
+        r#"{"coins":[],"listcoins":null}"#,
+        r#"{"listcoins":[],"responses":{"coins":[null]}}"#,
+        r#"{"listcoins":{"items":[],"coins":null}}"#,
+        r#"{"wallet":"x"}"#,
+        r#"{"getwalletinfo":"x"}"#,
+        r#"{"listcoins":{"result":[{"txid":"x","vout":0,"amount":1},false]}}"#,
+        r#"{"gethistory":null}"#,
+        r#"{"gethistory":["x"]}"#,
+        r#"[1]"#,
+        "{}",
+        r#"{"foo":1}"#,
+    ] {
+        assert!(
+            matches!(import_kind(&conn,invalid,Format::Wasabi),Err(e) if e.code=="validation"),
+            "{invalid}"
+        );
+        assert_eq!(
+            scalar(
+                &conn,
+                "SELECT count(*) FROM wallet_utxos WHERE spent_at IS NULL"
+            ),
+            1
+        );
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM import_batches"), 1);
+    }
+    import_kind(&conn, r#"{"gethistory":[]}"#, Format::Wasabi).unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM wallet_utxos WHERE spent_at IS NULL"
+        ),
+        1
+    );
+    import_kind(&conn, r#"{"listcoins":[]}"#, Format::Wasabi).unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM wallet_utxos WHERE spent_at IS NULL"
+        ),
+        0
+    );
+}
+
+#[test]
+fn pending_wasabi_evidence_marks_a_confirmed_csv_row_for_review() {
+    let conn = fixture();
+    let tx = "ab".repeat(32);
+    import(
+        &conn,
+        &format!("date,confirmed_at,txid,amount\n2025-01-02,2025-01-02,{tx},0.00012345"),
+    )
+    .unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE confirmed_at IS NOT NULL"
+        ),
+        1
+    );
+    import_kind(&conn, WASABI_HISTORY, Format::Wasabi).unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+    assert_eq!(scalar(&conn,"SELECT count(*) FROM transactions WHERE confirmed_at IS NOT NULL AND kind='coinjoin' AND review_status='review'"),1);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 3);
+}
+
+#[test]
+fn stale_wasabi_history_cannot_reopen_a_confirmed_csv_row_with_a_description() {
+    let conn = fixture();
+    let tx = "ab".repeat(32);
+    import(&conn,&format!("date,confirmed_at,txid,amount,kind,description\n2025-01-02,2025-01-02,{tx},0.00012345,deposit,original")).unwrap();
+    let mined = WASABI_HISTORY
+        .replace("\"amount\":12345", "\"amount\":12345,\"height\":100")
+        .replace("true", "false");
+    import_kind(&conn, &mined, Format::Wasabi).unwrap();
+    import_kind(&conn, WASABI_HISTORY, Format::Wasabi).unwrap();
+    assert_eq!(scalar(&conn,"SELECT count(*) FROM transactions WHERE review_status IS NULL AND kind='deposit' AND description='original'"),1);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
+}
+
+#[test]
+fn wasabi_skip_keeps_the_fee_and_marks_the_coinjoin_without_rebooking() {
+    let conn = fixture();
+    let tx = "ab".repeat(32);
+    import(&conn,&format!("date,confirmed_at,txid,amount,fee,kind,description\n2025-01-02,2025-01-02,{tx},0.00012345,0.00000001,deposit,original")).unwrap();
+    let mined = WASABI_HISTORY.replace("\"amount\":12345", "\"amount\":12345,\"height\":100");
+    import_with(
+        &conn,
+        &mined,
+        Format::Wasabi,
+        "Source",
+        Some(ChangedRows::Skip),
+    )
+    .unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+    assert_eq!(scalar(&conn,"SELECT count(*) FROM transactions WHERE fee=1000 AND kind='deposit' AND review_status='review'"),1);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 3);
+}
+
+#[test]
 fn blank_spacers_do_not_hide_data_or_change_import_identity() {
     let conn = fixture();
     import(
