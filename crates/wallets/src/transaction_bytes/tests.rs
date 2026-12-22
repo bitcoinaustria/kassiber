@@ -200,7 +200,7 @@ fn legacy_inputs_keep_an_empty_count_and_huge_stacks_stay_one_range() {
     assert!(fields.iter().all(|f| f["part"] != "witness"));
     assert_eq!(fields.last().unwrap()["kind"], "locktime_off");
     tx.input.push(TxIn {
-        witness: Witness::from_slice(&vec![[0u8; 0]; WITNESS_ITEMS + 1]),
+        witness: Witness::from_slice(&[[0u8; 0]; WITNESS_ITEMS + 1]),
         ..Default::default()
     });
     let (raw, fields) = covered(&tx, None);
