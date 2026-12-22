@@ -26,6 +26,7 @@ pub mod linked;
 pub mod rail;
 pub(crate) mod raw;
 pub mod scenes;
+pub(crate) mod signatures;
 pub mod tabs;
 pub mod tax;
 mod toolbar;
@@ -170,6 +171,7 @@ pub struct Open {
     pub tab: Tab,
     pub record: Option<Value>,
     confirmation: Option<confirmation::Preview>,
+    signatures: signatures::State,
     raw: Option<raw::State>,
     pub loading: bool,
     pub error: Option<String>,
@@ -272,6 +274,7 @@ impl Open {
             tab,
             record: None,
             confirmation: None,
+            signatures: Default::default(),
             raw: None,
             loading: true,
             error: None,
@@ -803,6 +806,9 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
     let prev_base = o.base.clone();
     // A refetched row keeps in-progress edits (§3.2); fields the user left alone take the read.
     let reset = !(keep_draft && same_row);
+    if !same_row {
+        o.signatures = Default::default();
+    }
     let moved = !reset && draft::diff(&prev_base, &base).count > 0;
     if let Some(from) = o.follow_from.take().filter(|f| *f != id) {
         o.trail.push(from);
@@ -931,6 +937,7 @@ pub fn side_reads(app: &mut App, to: &Target) {
     for (kind, args, tag) in reads {
         send_to(app, to.clone(), kind, args, tag);
     }
+    signatures::read(app, to);
 }
 
 // ---- Request targets ---------------------------------------------------------------------------
@@ -1019,6 +1026,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     // the panel it was sent for, shown or parked.
     let target = take_target(app, tag);
     match tag {
+        signatures::TAG => signatures::reply(app, r),
         "txd.resolve" | "txd.reload" => {
             let Some(to) = target else { return };
             on_resolved(app, &to, tag == "txd.reload", r);

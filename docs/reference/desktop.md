@@ -939,12 +939,18 @@ loaded", "Input amounts unavailable: backend unreachable").
 Manual lookups use the wallet's own backend first and never a server
 Kassiber merely ships as a default, so the panel follows whatever observes the
 wallet and stays silent instead of reaching for third-party infrastructure; with
-nothing configured it offers an explicit backend-setup action. **Raw
-transaction** at the end of **Details** shows an on-chain Bitcoin transaction's
+nothing configured it offers an explicit backend-setup action.
+**Signatures** in **Details** shows which keys signed an outgoing payment of a
+supported Bitcoin descriptor wallet. Opening the payment reads saved checks;
+**Check signatures** verifies the stored transaction locally and saves the
+result. The wallet's **Details** tab lists its **Signers**, where keys can be
+named, and the checked payments
+([what a check proves](daemon.md#signature-checks)).
+**Raw transaction** at the end of **Details** shows an on-chain Bitcoin transaction's
 bytes on request, coloured by input, output and witness. Pointing at a field
 explains it; a click keeps the explanation and marks the related bytes. The hex
-can be copied ([sources and lookup](daemon.md#raw-transaction-bytes)). The view is
-explanatory, not a source of new accounting truth;
+can be copied ([sources and lookup](daemon.md#raw-transaction-bytes)).
+The graph view is explanatory, not a source of new accounting truth;
 ownership tags such as owned wallet, external recipient, change, transfer,
 swap, Coinjoin, blocker, or quarantine come from the same transaction graph and
 manual-pair semantics used by the journal pipeline. If a public backend lookup

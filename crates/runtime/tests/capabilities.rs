@@ -282,6 +282,14 @@ fn tables_match_python() {
         ("ui.wallets.groups.options", "ui.wallets.list"),
         ("ui.wallets.groups.save", "ui.attachments.add"),
         ("ui.wallets.groups.dissolve", "ui.attachments.add"),
+        // Signer names and key fingerprints stay in the paired desktop.
+        ("ui.transactions.signatures", "wallets.reveal_descriptor"),
+        (
+            "ui.transactions.signatures.verify",
+            "wallets.reveal_descriptor",
+        ),
+        ("ui.wallets.signers", "wallets.reveal_descriptor"),
+        ("ui.wallets.signers.rename", "wallets.reveal_descriptor"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.addresses", "ui.wallets.utxos"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),

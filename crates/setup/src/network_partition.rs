@@ -15,6 +15,19 @@ struct Partition {
     tax_settings: BTreeMap<String, String>,
 }
 const SHARED: &[&str] = &["profiles", "workspaces", "accounts", "tags"];
+/// Opt-in tables whose rows belong to one wallet: schema group, table, order.
+const WALLET_RECORDS: [(&str, &str, &str); 2] = [
+    (
+        kassiber_store::optional::BITCOIN_ACCOUNTS,
+        "bitcoin_account_memberships",
+        "wallet_id",
+    ),
+    (
+        kassiber_store::optional::BITCOIN_SIGNERS,
+        "bitcoin_signer_events",
+        "id",
+    ),
+];
 fn string_set(v: &Value, message: &str) -> Result<BTreeSet<String>> {
     if !truthy(v) {
         return Ok(BTreeSet::new());
@@ -331,22 +344,23 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
                 .push((*row).clone());
         }
     }
-    // A display group connects no accounting components. Keep only the
-    // selected accounts and bind the partition preview to their memberships.
-    if kassiber_store::optional::present(conn, kassiber_store::optional::BITCOIN_ACCOUNTS)
-        .map_err(storage_error)?
-    {
-        let memberships: Vec<_> = rows(
+    // Display groups and signer records connect no accounting components. Keep
+    // only the selected wallets' rows and bind the partition preview to them.
+    for (group, table, order) in WALLET_RECORDS {
+        if !kassiber_store::optional::present(conn, group).map_err(storage_error)? {
+            continue;
+        }
+        let records: Vec<_> = rows(
             conn,
-            "SELECT * FROM bitcoin_account_memberships WHERE profile_id=? ORDER BY wallet_id",
+            &format!("SELECT * FROM {table} WHERE profile_id=? ORDER BY {order}"),
             [profile],
         )?
         .into_iter()
         .filter(|r| selected.contains(&text(r, "wallet_id")))
         .collect();
-        if !memberships.is_empty() {
-            tables.push(("bitcoin_account_memberships", memberships.clone()));
-            kept.push(("bitcoin_account_memberships", memberships));
+        if !records.is_empty() {
+            tables.push((table, records.clone()));
+            kept.push((table, records));
         }
     }
     let kept_ids: BTreeMap<_, BTreeSet<_>> = kept
@@ -613,12 +627,8 @@ pub fn export(
         .execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE")
         .map_err(sql_error)?;
     for (table, rs) in &kept {
-        if *table == "bitcoin_account_memberships" {
-            kassiber_store::optional::ensure(
-                target_conn,
-                kassiber_store::optional::BITCOIN_ACCOUNTS,
-            )
-            .map_err(storage_error)?;
+        if let Some((group, _, _)) = WALLET_RECORDS.iter().find(|(_, t, _)| t == table) {
+            kassiber_store::optional::ensure(target_conn, group).map_err(storage_error)?;
         }
         for row in rs {
             let mut row = row.clone();

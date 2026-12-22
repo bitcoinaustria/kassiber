@@ -111,6 +111,18 @@ fn public_descriptors_are_only_for_the_local_desktop() {
 }
 
 #[test]
+fn signer_names_and_signature_checks_are_only_for_the_local_desktop() {
+    for kind in kassiber_wallets::signature_checks::KINDS {
+        assert!(desktop_allowlist().contains(kind), "{kind}");
+        assert!(supported().contains(kind), "{kind}");
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind), "{kind}");
+        assert!(kassiber_ai::get_tool(kind).is_none(), "{kind}");
+        let name = kassiber_pyjson::PyStr::from(kind);
+        assert!(kassiber_mcp::tools::entry_for(&name).is_none(), "{kind}");
+    }
+}
+
+#[test]
 fn raw_transaction_bytes_are_only_for_the_local_desktop() {
     let kind = kassiber_wallets::transaction_bytes::KIND;
     assert!(desktop_allowlist().contains(kind));
