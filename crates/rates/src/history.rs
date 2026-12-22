@@ -124,8 +124,13 @@ pub fn needs(
         .collect();
     let settled = settled(profile, &ids)?;
     let mut found: BTreeMap<String, Need> = BTreeMap::new();
+    // Nearest first. An older row may carry an offset, so text narrows the
+    // search by a day either way and the instant decides.
     let mut cached = conn
-        .prepare_cached("SELECT max(timestamp) FROM rates_cache WHERE pair=? AND timestamp<=?")
+        .prepare_cached(
+            "SELECT timestamp FROM rates_cache WHERE pair=?1 AND timestamp BETWEEN ?2 AND ?3
+             ORDER BY timestamp>?4,timestamp DESC",
+        )
         .map_err(sql_error)?;
     for row in &rows {
         if text(row, "id").is_some_and(|id| settled.contains(id)) {
@@ -140,14 +145,20 @@ pub fn needs(
         let Some(at) = text(row, "at").and_then(time::parse) else {
             continue;
         };
-        let sample: Option<String> = cached
-            .query_row(params![pair, time::format(at)], |r| r.get(0))
+        let day = DAY * 1_000_000;
+        let bounds = [at - window - day, at + day, at].map(time::format);
+        let mut samples = cached
+            .query(params![pair, bounds[0], bounds[1], bounds[2]])
             .map_err(sql_error)?;
-        if sample
-            .as_deref()
-            .and_then(time::parse)
-            .is_some_and(|sample| at - sample <= window)
-        {
+        let mut covered = false;
+        while let Some(row) = samples.next().map_err(sql_error)? {
+            let sample: String = row.get(0).map_err(sql_error)?;
+            if time::parse(&sample).is_some_and(|sample| (0..=window).contains(&(at - sample))) {
+                covered = true;
+                break;
+            }
+        }
+        if covered {
             continue;
         }
         let since = time::unix(at);

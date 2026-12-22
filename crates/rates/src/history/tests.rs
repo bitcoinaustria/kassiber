@@ -251,6 +251,21 @@ fn needs_lists_unpriced_coins_once_and_stops_when_the_cache_covers_them() {
     assert_eq!(text(&used, "timestamp"), Some("2024-05-02T10:00:00Z"));
     // The one within a day of the stored price is covered, the other not.
     assert_eq!(list()[1].1, 1);
+
+    // The instant decides, not how a row spells it: 09:00-02:00 is after a
+    // transaction at 10:30, and 11:00+02:00 is before it.
+    let spelled = |at: &str| {
+        conn.execute("DELETE FROM rates_cache WHERE pair='ETH-EUR'", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO rates_cache(pair,timestamp,rate,source,fetched_at) VALUES('ETH-EUR',?,1,'manual','now')",
+            [at],
+        )
+        .unwrap();
+        list()[1].1
+    };
+    assert_eq!(spelled("2024-05-02T09:00:00-02:00"), 2);
+    assert_eq!(spelled("2024-05-02T11:00:00+02:00"), 1);
 }
 fn version(conn: &Connection) -> i64 {
     conn.query_row(
