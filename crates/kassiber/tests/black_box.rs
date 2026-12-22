@@ -13,6 +13,9 @@ mod balance_checkpoints;
 #[path = "black_box/cli_leaves.rs"]
 mod cli_leaves;
 
+#[path = "black_box/wallet_sources.rs"]
+mod wallet_sources;
+
 #[path = "black_box/desktop.rs"]
 mod desktop;
 

@@ -13,6 +13,7 @@ pub const KINDS: &[&str] = &[
     "ui.backends.http.test",
     "ui.backends.wasabi.find",
     "ui.backends.wasabi.history",
+    "ui.backends.wasabi.keys",
 ];
 /// Preserve Python's observable JSON key order without enabling a workspace-wide
 /// serde_json feature (which would change unrelated service serialization).
@@ -162,6 +163,9 @@ impl Probes {
             }
             "ui.backends.wasabi.history" => {
                 wasabi::history(&self.gate, &self.version, &wasabi::data_dir()?, args)
+            }
+            "ui.backends.wasabi.keys" => {
+                wasabi::keys(&self.gate, &self.version, &wasabi::data_dir()?, args)
             }
             _ => Err(AppError::new(
                 "not_implemented",
@@ -584,6 +588,7 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
             "instance_label",
         ][..],
         "ui.backends.wasabi.history" => &["wallet"][..],
+        "ui.backends.wasabi.keys" => &["wallet", "into"][..],
         _ => &[],
     };
     for key in fields {

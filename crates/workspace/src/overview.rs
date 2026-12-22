@@ -576,6 +576,8 @@ fn display_balances(
     fallback: &'static str,
 ) -> Result<Vec<(String, Balance)>> {
     let default = default_backend(conn)?;
+    // Coins count once: these wallets list coins that another one holds.
+    let copies = kassiber_wallets::wallets_with_copies(conn, profile)?;
     let mut output = Vec::new();
     for row in rows(
         conn,
@@ -588,7 +590,11 @@ fn display_balances(
             .find(|(key, _)| *key == s(id.as_str()))
             .map_or(0.0, |(_, v)| *v);
         let config = json_config(&val(&row, "config_json"));
-        let chain = chain_balance(conn, &row, &config, default.as_deref())?;
+        let chain = if copies.contains(&id) {
+            None
+        } else {
+            chain_balance(conn, &row, &config, default.as_deref())?
+        };
         output.push((
             id,
             match chain {
@@ -807,6 +813,7 @@ pub fn chain_checkpoints(
     profile: &str,
 ) -> Result<Vec<kassiber_wallets::checkpoints::Checkpoint>> {
     let default = default_backend(conn)?;
+    let copies = kassiber_wallets::wallets_with_copies(conn, profile)?;
     let mut checkpoints = Vec::new();
     for row in rows(
         conn,
@@ -817,6 +824,10 @@ pub fn chain_checkpoints(
             continue;
         };
         let id = text(&row, "id");
+        // Its coins are booked in the other wallet.
+        if copies.contains(&id) {
+            continue;
+        }
         let mut params = vec![SqlValue::Text(id.clone())];
         let clause = filter_sql(&filter, &mut params);
         let refresh = rows(
