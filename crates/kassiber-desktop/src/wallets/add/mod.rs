@@ -67,6 +67,8 @@ pub struct Form {
     pub core_user: TextEdit,
     pub core_pass: TextEdit,
     pub core_credential_ref: String,
+    /// The data folder `core_credential_ref` was found in, when the user picked one.
+    pub core_folder: String,
     pub core_network: String,
     /// "wallet_source" | "existing_wallet".
     pub btcpay_csv_mode: &'static str,
@@ -186,6 +188,7 @@ impl Form {
             core_user: te(""),
             core_pass: te(""),
             core_credential_ref: String::new(),
+            core_folder: String::new(),
             core_network: m.network.unwrap_or("main").to_owned(),
             btcpay_csv_mode: "wallet_source",
             bull_mode: "wallet_sources",

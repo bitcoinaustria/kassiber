@@ -151,13 +151,8 @@ pub(super) fn cookie_policy(kind: &str, url: &str, config: &Value) -> Result<()>
         }
         return Ok(());
     }
-    let home = context
-        .expand_user(std::path::Path::new("~/.bitcoin"))
-        .map_err(storage_error)?;
-    let path = kassiber_paths::canonicalize_allow_missing(&path).map_err(storage_error)?;
-    let home = kassiber_paths::canonicalize_allow_missing(&home).map_err(storage_error)?;
-    if path.file_name().is_none_or(|n| n != ".cookie") || !path.starts_with(home) {
-        return Err(AppError::new("validation","Desktop Bitcoin Core cookie-file credentials must point at a default .bitcoin cookie file").with_hint("Use a cookie path under ~/.bitcoin ending in .cookie, or use username/password auth for non-standard Core data directories."));
+    if !context.is_bitcoin_core_cookie(&path) {
+        return Err(AppError::new("validation","Desktop Bitcoin Core cookie-file credentials must point at a node's .cookie file").with_hint("Use the .cookie file in the node's data folder, beside its blocks and chainstate folders. If the data is on an external drive, connect it first."));
     }
     Ok(())
 }
@@ -541,7 +536,11 @@ pub(super) fn execute(
                 let home = kassiber_paths::Context::from_env()
                     .map_err(storage_error)?
                     .home;
-                let detected = crate::core_credentials::resolve(&home, &reference)?;
+                let detected = crate::core_credentials::resolve(
+                    &home,
+                    optional_string(args, "core_folder")?.as_deref(),
+                    &reference,
+                )?;
                 let url = text(&detected, "url");
                 if reference == crate::core_credentials::MANAGED_REF
                     && (text(&common, "url") != url

@@ -569,6 +569,8 @@
     "use": "Connect to {{url}}",
     "detected": "Kassiber will use the detected Core credentials for this address.",
     "empty": "No mainnet node answered. Check that Core is running with RPC enabled.",
+    "pickData": "Choose Core’s data folder…",
+    "pickDataTitle": "Choose the folder that holds “blocks” and “chainstate”",
     "detectFailed": "Could not check local nodes. Check offline mode and Core’s RPC settings.",
     "ready": "Ready to install",
     "downloading": "Downloading Bitcoin Core · {{percent}}%",

@@ -1215,6 +1215,8 @@
     "core": {
       "detect": "Meinen Node erkennen",
       "noneDetected": "Kein lokaler Node erkannt.",
+      "pickData": "Datenordner von Core wählen …",
+      "pickDataTitle": "Ordner mit „blocks“ und „chainstate“ wählen",
       "detectedNodes": "Erkannte Nodes",
       "detectFailed": "Lokaler Node konnte nicht erkannt werden.",
       "url": "RPC-URL",

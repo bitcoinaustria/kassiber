@@ -1659,7 +1659,10 @@ fn core_config_for(f: &super::Form) -> Value {
 pub fn core_probe_args(app: &App) -> Value {
     let f = &st(app).form;
     if !f.core_credential_ref.is_empty() {
-        json!({"credential_ref": f.core_credential_ref, "timeout": 10})
+        with_core_folder(
+            f,
+            json!({"credential_ref": f.core_credential_ref, "timeout": 10}),
+        )
     } else {
         json!({"url": txt(&f.core_url), "network": if f.core_network.is_empty() { "main" } else { f.core_network.as_str() }, "config": core_config_for(f), "timeout": 10})
     }
@@ -1697,8 +1700,17 @@ fn core_backend_args_for(f: &super::Form) -> Value {
     });
     if !f.core_credential_ref.is_empty() {
         a["credential_ref"] = json!(f.core_credential_ref);
+        a = with_core_folder(f, a);
     }
     a
+}
+
+/// A login found in a picked data folder resolves only with that folder.
+fn with_core_folder(f: &super::Form, mut args: Value) -> Value {
+    if !f.core_folder.is_empty() {
+        args["core_folder"] = json!(f.core_folder);
+    }
+    args
 }
 
 /// `openBackendSettings`: remember the setup, close, open Settings → Backends.
@@ -2724,17 +2736,22 @@ fn derive(app: &mut App, script_types: Option<Vec<String>>, epoch: u64) {
 /// "Detect" (`ui.backends.detect_core`): looks for a local node (loopback probes) — only on
 /// its press.
 pub fn detect_core(app: &mut App) {
+    detect_core_in(app, String::new());
+}
+
+/// Detect in the data folder the user picked, or in Core's default folders.
+pub fn detect_core_in(app: &mut App, folder: String) {
     let epoch = {
         let s = stm(app);
         s.core_test = None;
         s.core_detect_pending = true;
+        // A login found earlier must not resolve in the folder searched now.
+        s.form.core_credential_ref.clear();
+        s.form.core_folder = folder;
         s.form_gen
     };
-    let req_id = app.send_ticket_id(
-        "ui.backends.detect_core",
-        json!({}),
-        "wallets.add.core_detect",
-    );
+    let args = with_core_folder(form(app), json!({}));
+    let req_id = app.send_ticket_id("ui.backends.detect_core", args, "wallets.add.core_detect");
     stm(app).core_detect_req = Some((epoch, Some(req_id)));
 }
 
@@ -3559,6 +3576,33 @@ mod tests {
         assert!(
             app.ov.add_open,
             "background completion must not close an unrelated reopened dialog"
+        );
+    }
+
+    #[test]
+    fn a_login_found_in_a_picked_folder_is_tested_and_saved_with_that_folder() {
+        let mut app = crate::app::tests::quiet_app();
+        let src = super::super::meta::source("bitcoin-core").unwrap();
+        super::super::reset_form(&mut app, src);
+        detect_core_in(&mut app, "/drive/Bitcoin".into());
+        apply_core_candidate(
+            &mut app,
+            &json!({"url": "http://127.0.0.1:8332", "network": "main",
+                "auth_source": "cookiefile", "credential_ref": "local-core:x"}),
+        );
+        assert_eq!(core_probe_args(&app)["core_folder"], "/drive/Bitcoin");
+        assert_eq!(
+            core_backend_args_for(&st(&app).form)["core_folder"],
+            "/drive/Bitcoin"
+        );
+        // A search of the default folders forgets both the folder and its login.
+        detect_core(&mut app);
+        assert!(st(&app).form.core_credential_ref.is_empty());
+        assert!(core_probe_args(&app).get("core_folder").is_none());
+        assert!(
+            core_backend_args_for(&st(&app).form)
+                .get("core_folder")
+                .is_none()
         );
     }
 
