@@ -104,16 +104,29 @@ impl Owner for ScriptedOwner {
     }
 }
 
+/// A child another test is starting holds a copy of every open lock until it
+/// executes its program, so a lock released just now can still look taken.
+fn past_inherited_locks<T>(
+    mut take: impl FnMut() -> std::result::Result<T, kassiber_paths::Error>,
+) -> Result<T> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match take() {
+            Err(error) if error.code == "project_in_use" && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result.map_err(crate::error::from_paths),
+        }
+    }
+}
+
 /// The real ownership crate's lease, in an isolated namespace.
 struct RealOwner(Option<kassiber_ownership::OwnerLease>);
 
 impl Owner for RealOwner {
     fn add_alias(&mut self, project: &CanonicalProject) -> Result<()> {
-        self.0
-            .as_mut()
-            .expect("held")
-            .add_alias(project)
-            .map_err(crate::error::from_paths)
+        let lease = self.0.as_mut().expect("held");
+        past_inherited_locks(|| lease.add_alias(project))
     }
     fn duplicate_for_child(&self) -> Result<Box<dyn ChildOwner>> {
         Ok(Box::new(ScriptedChild(Arc::new(OwnerScript::default()))))
@@ -194,10 +207,10 @@ impl Backend for Fake {
         if let Some(script) = locked(&self.owners).pop_front() {
             return Ok(Box::new(ScriptedOwner(script)));
         }
-        let lease = self
-            .namespace
-            .acquire(project.clone(), OwnerKind::Broker, generation)
-            .map_err(crate::error::from_paths)?;
+        let lease = past_inherited_locks(|| {
+            self.namespace
+                .acquire(project.clone(), OwnerKind::Broker, generation)
+        })?;
         Ok(Box::new(RealOwner(Some(lease))))
     }
     fn open_database(
@@ -519,6 +532,18 @@ pub(crate) fn code(result: Result<impl std::fmt::Debug>) -> String {
     match result {
         Err(Error::App(error)) => error.code,
         other => panic!("expected an AppError, got {other:?}"),
+    }
+}
+
+/// Locks the project and waits for its worker thread to end. An operation
+/// reports its final state before the worker has finished cleaning up.
+pub(crate) fn lock_and_join_worker(service: &OperatorService, data_root: &str) {
+    let workers: Vec<_> = service.state().workers.values().cloned().collect();
+    assert_eq!(workers.len(), 1);
+    service.lock(data_root, None, false).unwrap();
+    for worker in workers {
+        let thread = locked(&worker.thread).take().expect("worker thread");
+        thread.join().unwrap();
     }
 }
 
@@ -1778,6 +1803,7 @@ fn test_admin_authentication_is_rechecked_after_owner_inheritance() {
         "cancelled"
     );
     assert!(locked(&calls).is_empty());
+    lock_and_join_worker(&service, &data_root);
     assert_eq!(owner.child_closes.load(Ordering::SeqCst), 1);
 }
 
@@ -3421,7 +3447,7 @@ fn revoked_agent_can_collect_only_the_final_state_before_retirement() {
     let operation =
         id(&agent_submit(&service, &path, Some(AGENT_PID), Some(&session.token)).unwrap());
     wait_terminal(&service, &operation);
-    service.lock(&path, None, false).unwrap();
+    lock_and_join_worker(&service, &path);
     assert_eq!(
         code(service.prepare_desktop_retirement()),
         "operator_broker_busy"

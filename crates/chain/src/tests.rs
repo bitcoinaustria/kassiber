@@ -472,7 +472,11 @@ fn every_probe_requires_exact_action_arguments_and_book_and_refuses_offline() {
                     .code,
                 "interaction_required"
             );
-            if offline != Offline::Online && *kind != "ui.backends.detect_core" {
+            if offline != Offline::Online
+                && *kind != "ui.backends.detect_core"
+                // They first read this computer's own settings (`wasabi::tests`).
+                && !kind.starts_with("ui.backends.wasabi.")
+            {
                 let args = match *kind {
                     "ui.backends.electrum.test" => json!({"url":"tcp://127.0.0.1:1"}),
                     "ui.backends.btcpay.test" => {

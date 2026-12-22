@@ -10,18 +10,6 @@
   },
   "amountUnknown": "Amount unknown",
   "scriptOther": "Other script",
-  "headline": {
-    "revealed_one": "{{count}} address holds coins behind a key a spend already revealed",
-    "revealed_other": "{{count}} addresses hold coins behind keys a spend already revealed",
-    "byType_one": "{{count}} address holds coins behind a key public from the first receive",
-    "byType_other": "{{count}} addresses hold coins behind keys public from the first receive",
-    "reused_one": "{{count}} address received more than once",
-    "reused_other": "{{count}} addresses received more than once",
-    "clean": "No address reuse and no funded exposed keys found",
-    "cleanPartial": "Nothing found in the transactions that could be checked",
-    "no_addresses": "No addresses to check yet",
-    "noneAssessable": "No addresses could be checked yet"
-  },
   "headlineBody": {
     "no_addresses": "Once a wallet has synced, the addresses it received to are checked here.",
     "noneAssessable": "The stored transactions carry no transaction graph or address list to check; a wallet sync adds them."
@@ -72,7 +60,7 @@
       "on_receive": "In the script, not listed",
       "spent": "Revealed by a spend; no single key to show (none stored, or a multisig or script spend)",
       "hidden": "Not on chain yet",
-      "taprootUncounted": "In the output itself; not counted while Taproot keys are not counted as exposed"
+      "taprootUncounted": "The output already shows the key. This view counts it from the first spend."
     },
     "outputs": "Outputs",
     "outputsHead": "Outputs: {{count}}, {{unspent}} unspent",
@@ -107,6 +95,12 @@
     "move": "If you want to prepare, move coins whose key is public to fresh native SegWit (P2WPKH) addresses, in batches, if at all: merging many addresses into one links them on chain, and every move costs fees."
   },
   "map": {
+    "total": "Assessed balance",
+    "exposed": "Exposed balance",
+    "share": "Exposed share",
+    "openExposed": "Show all exposed addresses",
+    "openAll": "Show all addresses",
+    "overview": "Overview",
     "barLabel": "Coins by key exposure",
     "grid": "Addresses by wallet",
     "noWallet": "No wallet",
@@ -116,29 +110,28 @@
     "cell": "{{address}} · {{risk}} · {{amount}}",
     "cellNoAmount": "{{address}} · {{risk}}",
     "risk": {
-      "revealed": "Key revealed by a spend",
-      "byType": "Key public by script type",
-      "reusedHidden": "Reused, key still hidden",
+      "revealed": "Revealed by spending",
+      "byType": "Public on receipt",
+      "reusedHidden": "Reused, key hidden",
       "safe": "Not exposed",
       "emptyReused": "Empty · reused",
       "emptyClean": "Empty · used once"
     },
     "hint": {
-      "revealed": "optional: move, in batches",
-      "byType": "only another address type helps",
-      "reusedHidden": "spend each out in one go",
-      "safe": "nothing to do"
+      "revealed": "A previous spend revealed the key. If you move these funds, consider small batches for privacy.",
+      "byType": "This address type publishes the key as soon as funds arrive.",
+      "reusedHidden": "This address received multiple payments. Spending the full balance avoids leaving funds behind a revealed key.",
+      "safe": "No exposure or reuse counted under the current rule."
     },
-    "emptyLeftOut_one": "{{count}} empty address not shown",
-    "emptyLeftOut_other": "{{count}} empty addresses not shown",
     "taproot": {
-      "label": "Count Taproot keys as exposed",
-      "hint": "On: a Taproot key counts as public from the first receive. Off: only once its address is spent from."
+      "label": "Count Taproot from",
+      "receive": "First receipt",
+      "spend": "First spend",
+      "hint": "Taproot keys are public when funds arrive. Choose when this report counts them as exposed."
     },
     "more_one": "+{{count}} more",
     "more_other": "+{{count}} more",
-    "fewer": "Show fewer",
-    "entryNote": "{{addresses}} · {{hint}}"
+    "fewer": "Show fewer"
   },
   "filter": {
     "show": "Show only: {{kind}}",
