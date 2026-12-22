@@ -464,6 +464,32 @@ pub fn plan(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
     partition(conn, profile, args).map(|snapshot| snapshot.plan)
 }
 
+/// Key material without a private key, blinding key or raw secret in it.
+fn public_key_text(value: &Value) -> bool {
+    let Value::Str(value) = value else {
+        return false;
+    };
+    let Some(text) = value.as_str().map(kassiber_pytext::strip) else {
+        return false;
+    };
+    let lowered = text.to_lowercase();
+    !text.is_empty()
+        && !lowered.starts_with("ct(")
+        && !lowered.contains("slip77(")
+        && ![
+            r"(?i)(?:^|[^a-z])(xprv|yprv|zprv|tprv|uprv|vprv)[a-z0-9]*",
+            r"(?<![A-Za-z0-9])[5KLc9][1-9A-HJ-NP-Za-km-z]{50,51}(?![A-Za-z0-9])",
+            r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])",
+        ]
+        .iter()
+        .any(|pattern| {
+            fancy_regex::Regex::new(pattern)
+                .expect("constant regex")
+                .is_match(text)
+                .unwrap_or(true)
+        })
+}
+
 pub fn public_wallet_config(config: &Value) -> Result<Value> {
     let config = object(config);
     let mut fields = Vec::new();
@@ -477,6 +503,7 @@ pub fn public_wallet_config(config: &Value) -> Result<Value> {
         "descriptor",
         "descriptor_source",
         "gap_limit",
+        "more_keys",
         "network",
         "policy_asset",
         "script_types",
@@ -484,32 +511,17 @@ pub fn public_wallet_config(config: &Value) -> Result<Value> {
         "xpub",
     ] {
         if let Some(v) = get(&config, key) {
-            if ["descriptor", "change_descriptor", "xpub"].contains(&key) {
-                let Value::Str(v) = v else {
-                    continue;
-                };
-                let Some(v) = v.as_str() else {
-                    continue;
-                };
-                let text = kassiber_pytext::strip(v);
-                if text.is_empty()
-                    || text.to_lowercase().starts_with("ct(")
-                    || text.to_lowercase().contains("slip77(")
-                {
-                    continue;
-                }
-                let mut private = false;
-                for pattern in [
-                    r"(?i)(?:^|[^a-z])(xprv|yprv|zprv|tprv|uprv|vprv)[a-z0-9]*",
-                    r"(?<![A-Za-z0-9])[5KLc9][1-9A-HJ-NP-Za-km-z]{50,51}(?![A-Za-z0-9])",
-                    r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])",
-                ] {
-                    private |= fancy_regex::Regex::new(pattern)
-                        .expect("constant regex")
-                        .is_match(text)
-                        .unwrap_or(true);
-                }
-                if private {
+            if ["descriptor", "change_descriptor", "xpub"].contains(&key) && !public_key_text(v) {
+                continue;
+            }
+            if key == "more_keys" {
+                // One wallet's other keys, each public or none of them.
+                let public = matches!(v, Value::List(keys) if keys.iter().all(|key| {
+                    ["descriptor", "change_descriptor", "xpub"].iter().all(|field| {
+                        get(key, field).is_none_or(|v| *v == Value::Null || public_key_text(v))
+                    })
+                }));
+                if !public {
                     continue;
                 }
             }

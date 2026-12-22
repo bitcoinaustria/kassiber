@@ -87,6 +87,7 @@ const PRIVATE: &[&str] = &[
     "change_descriptor",
     "descriptor",
     "gap_limit",
+    "more_keys",
     "network",
     "ownership_scan_to_index",
     "samourai",
@@ -203,7 +204,13 @@ pub fn safe(config: &Value) -> Result<Value, AppError> {
             };
         }
     }
-    for key in ["descriptor", "change_descriptor", "xpub", "sp_descriptor"] {
+    for key in [
+        "descriptor",
+        "change_descriptor",
+        "xpub",
+        "more_keys",
+        "sp_descriptor",
+    ] {
         if config.get(key).is_some() {
             safe[key] = json!("[redacted]");
         }

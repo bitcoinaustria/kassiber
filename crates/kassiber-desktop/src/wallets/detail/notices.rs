@@ -133,7 +133,7 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
     }
     if let Some((imported, utxo)) = reconciliation(c.balance, app.wallets.detail.utxos.ready()) {
         let delta = imported - utxo;
-        if delta.abs() > 1 {
+        if delta.abs() > 1 && !super::keys::twice(app) {
             out.cards
                 .push(reconcile_card(tk, imported, utxo, delta, hide));
         }

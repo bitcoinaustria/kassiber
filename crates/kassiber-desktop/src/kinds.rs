@@ -100,6 +100,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     // Reads a Wasabi Wallet on this computer, only on the dialog's button.
     "ui.backends.wasabi.find",
     "ui.backends.wasabi.history",
+    "ui.backends.wasabi.keys",
     // The backend page's "Ask this backend" card (settings/nodecard.rs).
     "ui.backends.query",
     "ui.profiles.snapshot",
@@ -312,6 +313,10 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.reports.cross_check",
     "ui.wallets.update",
     "ui.wallets.delete",
+    "ui.wallets.keys",
+    "ui.wallets.add_key",
+    "ui.wallets.remove_key",
+    "ui.wallets.merge",
     "ui.wallets.sync",
     "ui.wallets.sync_checked",
     "ui.freshness.status",
@@ -505,6 +510,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.transactions.dashboard"
             | "ui.transactions.signatures"
             | "ui.wallets.signers"
+            | "ui.wallets.keys"
             | "ui.review.badges"
             | "ui.transfers.suggest"
             | "ui.workspace.health"

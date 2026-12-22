@@ -172,8 +172,8 @@
   {
     "id": "partition-private-watch-material",
     "file": "crates/setup/src/network_partition.rs",
-    "find": "if private {",
-    "replace": "if false {",
+    "find": "    !text.is_empty()\n        && !lowered.starts_with(\"ct(\")",
+    "replace": "    true || !text.is_empty()\n        && !lowered.starts_with(\"ct(\")",
     "expect_failing": [
       "partition_public_wallet_material_drops_credentials_and_private_keys"
     ],

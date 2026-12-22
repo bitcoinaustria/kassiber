@@ -1,8 +1,8 @@
 //! Wasabi Wallet on this computer (docs/reference/imports.md#wasabi-wallet).
-//! Runs only under the two explicit `ui.backends.wasabi.*` actions. It reads
+//! Runs only under the explicit `ui.backends.wasabi.*` actions. It reads
 //! Wasabi's own settings file for the local RPC address and login, asks the
 //! running Wasabi for its wallet names, then for the history of the one wallet
-//! the user picked. It opens no wallet file, writes nothing, connects to
+//! the user picked, and for its public keys after a yes of their own. It opens no wallet file, writes nothing, connects to
 //! loopback only, and never returns the login. A situation the user can
 //! resolve is a `state`, not an error.
 use super::*;
@@ -14,11 +14,12 @@ use std::path::{Path, PathBuf};
 const SETTINGS_LIMIT: u64 = 1024 * 1024;
 const DEFAULT_ADDRESS: &str = "http://127.0.0.1:37128/";
 /// The only methods this module sends; none of them opens, spends or changes
-/// a wallet. `getwalletinfo` and `listkeys` stay out: they return keys.
+/// a wallet. `INFO` returns the accounts' public keys, so only [`keys`] sends it.
 const STATUS: &str = "getstatus";
 const WALLETS: &str = "listwallets";
 const HISTORY: &str = "gethistory";
 const COINS: &str = "listcoins";
+const INFO: &str = "getwalletinfo";
 
 /// Wasabi's data directory (`EnvironmentHelpers.GetDataDir`).
 pub(crate) fn data_dir() -> Result<PathBuf> {
@@ -223,6 +224,15 @@ fn unavailable(answer: &Answer) -> Value {
     })
 }
 
+/// The same for a call that names a wallet.
+fn refused(answer: &Answer) -> Value {
+    match answer {
+        Answer::Refused(message) if message.contains("no wallet loaded") => state("not_loaded"),
+        Answer::Refused(message) if message.contains("not found") => state("not_found"),
+        other => unavailable(other),
+    }
+}
+
 enum Ready<'a> {
     Yes(Wasabi<'a>),
     No(Value),
@@ -274,10 +284,7 @@ pub(crate) fn find(gate: &Gate, version: &str, root: &Path) -> Result<Value> {
 /// `ui.backends.wasabi.history`: one wallet's history and coins, as Wasabi's
 /// own responses the importer reads, with a summary for the user to check.
 pub(crate) fn history(gate: &Gate, version: &str, root: &Path, args: &Value) -> Result<Value> {
-    let name = args["wallet"]
-        .as_str()
-        .filter(|name| !name.trim().is_empty())
-        .ok_or_else(|| AppError::new("validation", "Wasabi wallet name is required"))?;
+    let name = wallet_name(args)?;
     let wasabi = match ready(gate, version, root)? {
         Ready::Yes(wasabi) => wasabi,
         Ready::No(state) => return Ok(state),
@@ -293,11 +300,7 @@ pub(crate) fn history(gate: &Gate, version: &str, root: &Path, args: &Value) -> 
     // Building the history of a large wallet takes Wasabi a while.
     let history = match wasabi.call(HISTORY, Some(name), 60)? {
         Answer::Result(history @ Value::Array(_)) => history,
-        Answer::Refused(message) if message.contains("no wallet loaded") => {
-            return Ok(state("not_loaded"))
-        }
-        Answer::Refused(message) if message.contains("not found") => return Ok(state("not_found")),
-        other => return Ok(unavailable(&other)),
+        other => return Ok(refused(&other)),
     };
     let mut bundle = json!({ "gethistory": history });
     // Wasabi is still reading blocks, so recent transactions may be missing.
@@ -341,6 +344,45 @@ pub(crate) fn history(gate: &Gate, version: &str, root: &Path, args: &Value) -> 
         "coins_unavailable": !coins,
         "bundle": bundle,
     }))
+}
+
+/// `ui.backends.wasabi.keys`: the public keys of one wallet's accounts, as
+/// `{key, script_type}`. The caller stores them; they never reach a reply.
+pub(crate) fn keys(gate: &Gate, version: &str, root: &Path, args: &Value) -> Result<Value> {
+    let name = wallet_name(args)?;
+    let wasabi = match ready(gate, version, root)? {
+        Ready::Yes(wasabi) => wasabi,
+        Ready::No(state) => return Ok(state),
+    };
+    let info = match wasabi.call(INFO, Some(name), 10)? {
+        Answer::Result(info @ Value::Object(_)) => info,
+        other => return Ok(refused(&other)),
+    };
+    let mut keys = vec![];
+    for account in info["accounts"].as_array().into_iter().flatten() {
+        let path = account["keyPath"].as_str().unwrap_or_default();
+        let path = path.trim_start_matches("m/").replace(['h', 'H'], "'");
+        // Mainnet accounts only. Silent payments and later kinds stay out.
+        let script_type = match path.split_once("/0'/") {
+            Some(("84'", _)) => "p2wpkh",
+            Some(("86'", _)) => "p2tr",
+            _ => continue,
+        };
+        if let Some(key) = account["publicKey"].as_str().filter(|key| !key.is_empty()) {
+            keys.push(json!({"key": key, "script_type": script_type}));
+        }
+    }
+    if keys.is_empty() {
+        return Ok(state("unexpected_answer"));
+    }
+    Ok(json!({"state": "ready", "keys": keys}))
+}
+
+fn wallet_name(args: &Value) -> Result<&str> {
+    args["wallet"]
+        .as_str()
+        .filter(|name| !name.trim().is_empty())
+        .ok_or_else(|| AppError::new("validation", "Wasabi wallet name is required"))
 }
 
 /// Whether the importer takes `height` as a block: Wasabi's two highest

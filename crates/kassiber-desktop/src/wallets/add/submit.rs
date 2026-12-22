@@ -145,6 +145,11 @@ pub enum Stage {
     ImportSamourai,
     ImportFile,
     WasabiImport,
+    /// The accounts' public keys, after the history, or without it when the wallet needs them
+    /// first (`wallet_key_missing`).
+    WasabiKeys {
+        imported: bool,
+    },
     PriorReport,
     BullCreate,
     BtcpayCreate,
@@ -526,7 +531,10 @@ pub fn submit_label(app: &App) -> String {
         "add.submit.refreshing"
     } else if stage == Some(Stage::ImportSamourai) {
         "add.submit.importingSamourai"
-    } else if matches!(stage, Some(Stage::ImportFile | Stage::WasabiImport)) {
+    } else if matches!(
+        stage,
+        Some(Stage::ImportFile | Stage::WasabiImport | Stage::WasabiKeys { .. })
+    ) {
         "add.submit.importing"
     } else if stage == Some(Stage::AssetPreview) {
         "add.submit.checkingAssets"
@@ -2154,6 +2162,41 @@ fn take_matching_job(app: &mut App) -> Option<Job> {
     idx.map(|i| stm(app).background_jobs.remove(i))
 }
 
+const WASABI_KEYS: &str = "ui.backends.wasabi.keys";
+
+/// The keys of the wallet this job's last request imported into, when the user wanted them.
+fn wasabi_keys(job: &Job) -> Option<Value> {
+    if meta(job.source_id).source_format != Some("wasabi_bundle") {
+        return None;
+    }
+    super::wasabi_connect::keys_request(&job.form, &job.sent.as_ref()?.1["wallet"])
+}
+
+/// The history is in, or waits for these keys; either way the dialog is done.
+fn wasabi_keys_done(app: &mut App, mut job: Job, imported: bool, r: &Reply) {
+    let say = |k: &str| t(&format!("connections:add.wasabi.connect.{k}"));
+    let ready = r.error.is_none() && r.data["state"] == "ready";
+    if !imported && !ready {
+        return fail_job(app, job, say("keyMissing"));
+    }
+    if !ready {
+        job.done = Some((
+            say("keysFailedTitle"),
+            say("keysFailedBody"),
+            ToastTone::Warning,
+        ));
+    } else if !imported {
+        job.done = Some((say("keysFirstTitle"), say("keysFirstBody"), ToastTone::Info));
+    } else if r.data["added"].as_u64().unwrap_or(0) > 0 {
+        job.done = Some((
+            say("keysAddedTitle"),
+            say("keysAddedBody"),
+            ToastTone::Success,
+        ));
+    }
+    finish_job(app, job);
+}
+
 fn on_job(app: &mut App, r: &Reply) {
     let Some(mut job) = take_matching_job(app) else {
         return;
@@ -2170,6 +2213,18 @@ fn on_job(app: &mut App, r: &Reply) {
         job.stay_open = false;
         finish_job(app, job);
         return;
+    }
+    if let Stage::WasabiKeys { imported } = job.stage {
+        return wasabi_keys_done(app, job, imported, r);
+    }
+    if r.error_detail["code"] == "wallet_key_missing" {
+        return match wasabi_keys(&job) {
+            Some(args) => {
+                let stage = Stage::WasabiKeys { imported: false };
+                dispatch_job(app, job, stage, WASABI_KEYS, args)
+            }
+            None => fail_job(app, job, t("connections:add.wasabi.connect.keyMissing")),
+        };
     }
     if let Some(e) = &r.error {
         if job.stage == Stage::ExchangeSync && r.error_detail["code"] != "stale_context" {
@@ -2398,8 +2453,14 @@ fn on_job(app: &mut App, r: &Reply) {
                     ToastTone::Warning,
                 ));
             }
+            if let Some(args) = wasabi_keys(&job) {
+                let stage = Stage::WasabiKeys { imported: true };
+                return dispatch_job(app, job, stage, WASABI_KEYS, args);
+            }
             finish_job(app, job);
         }
+        // Answered above.
+        Stage::WasabiKeys { .. } => finish_job(app, job),
         Stage::ImportSamourai => {
             let children: Vec<String> = d
                 .get("children")
@@ -3809,6 +3870,71 @@ mod tests {
             assert_eq!(args["wasabi_read"], "fixture-read");
             assert!(args.get("source_bundle").is_none());
         }
+    }
+
+    /// The keys are asked for only after a yes, only after the history or when the wallet needs
+    /// them first, and a failure never takes back the import.
+    #[test]
+    fn wasabi_keys_follow_the_history_after_their_own_yes() {
+        use super::super::wasabi_connect as connect;
+        let known = json!({"wallet_id": "w1", "wallet": "Existing", "known": 140, "update": true});
+        let missing = json!({"code": "wallet_key_missing", "message": "synthetic"});
+        for (yes, refused, answer, tone) in [
+            (false, false, None, Some(ToastTone::Success)),
+            (false, true, None, None),
+            (
+                true,
+                false,
+                Some(json!({"state": "ready", "added": 2})),
+                Some(ToastTone::Success),
+            ),
+            (
+                true,
+                false,
+                Some(json!({"state": "not_running"})),
+                Some(ToastTone::Warning),
+            ),
+            (
+                true,
+                true,
+                Some(json!({"state": "ready", "added": 1})),
+                Some(ToastTone::Info),
+            ),
+            (true, true, Some(json!({"state": "not_running"})), None),
+        ] {
+            let case = format!("{yes} {refused} {answer:?}");
+            let mut app = crate::app::tests::quiet_app();
+            app.onboarding.identity = Some(Default::default());
+            super::super::open(&mut app, Some("wasabi"));
+            connect::scene(&mut app, &connect::sample(known.clone()));
+            stm(&mut app).form.wasabi_keys = yes;
+            submit(&mut app);
+            let imported = json!({"imported": 2, "updated": 0, "skipped": 0});
+            let refusal = refused.then(|| missing.clone());
+            on_job(
+                &mut app,
+                &reply(if refused { Value::Null } else { imported }, refusal),
+            );
+            if let Some(answer) = answer {
+                let (_, kind, args) = sent(&app);
+                assert_eq!(kind, WASABI_KEYS, "{case}");
+                assert_eq!(args, json!({"wallet": "Alltag", "into": "w1"}), "{case}");
+                on_job(&mut app, &reply(answer, None));
+            }
+            assert!(st(&app).job.is_none(), "{case}");
+            match tone {
+                Some(tone) => assert_eq!(app.toasts.last().unwrap().tone, tone, "{case}"),
+                None => assert!(st(&app).setup_error.is_some(), "{case}"),
+            }
+        }
+        // Another wallet needs its own yes.
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        super::super::open(&mut app, Some("wasabi"));
+        connect::scene(&mut app, &connect::sample(Value::Null));
+        stm(&mut app).form.wasabi_keys = true;
+        connect::pick(&mut app, "Sparen");
+        assert!(!st(&app).form.wasabi_keys);
     }
 
     #[test]
