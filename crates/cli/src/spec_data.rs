@@ -4350,10 +4350,11 @@ pub(crate) static PARSERS: [Parser; 450] = [
         Action { kind: ActionKind::Store, option_strings: &["--batch"], dest: Some("batch"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Import run id from `imports list`"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--dry-run"], dest: Some("dry_run"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Report what would be removed without deleting anything"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--confirm"], dest: Some("confirm"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Required to actually delete; without it the command reports the plan"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--plan-digest"], dest: Some("plan_digest"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Use the plan_digest from the reviewed rollback preview with --confirm"), metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--batch", 3), ("--dry-run", 4), ("--confirm", 5)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--batch", 3), ("--dry-run", 4), ("--confirm", 5), ("--plan-digest", 6)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6] }],
         defaults: &[],
     },
     Parser {

@@ -722,6 +722,86 @@ fn test_attachment_import_flow_matches_python() {
     t.finish();
 }
 
+#[test]
+fn import_review_across_cli_desktop_and_restricted_ai() {
+    let book = sandbox("desktop");
+    book.sql(r#"INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted,rows_updated,rows_skipped)
+        VALUES('legacy','w','p','exchange','csv','sensitive.csv','2025',1,0,0);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('legacy','c');
+        UPDATE transactions SET raw_json='{"\ufeffdirection":"sensitive-value"}' WHERE id='c';"#);
+    let cli = book.machine(&["imports", "list", "--wallet", "exchange"]);
+    assert_eq!(cli.code, 0, "{}", cli.text());
+    let cli: Value = serde_json::from_str(&cli.text()).unwrap();
+    let review = json!({"reason":"csv_bom","rows":1});
+    assert_eq!(cli["data"]["batches"][0]["import_review"], review);
+    let mut request = tool(
+        "ui_imports_list",
+        json!({"wallet":"exchange"}),
+        "list",
+        state(REMOTE, "desktop", json!({})),
+    );
+    request["request_id"] = json!("list");
+    let lines = book.daemon(&[
+        json!({"request_id":"desktop","kind":"ui.imports.list","args":{"wallet":"exchange"}}),
+        request,
+    ]);
+    let desktop: Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(desktop["data"]["batches"][0]["import_review"], review);
+    let ai = output(&serde_json::from_str(&lines[1]).unwrap());
+    assert_eq!(
+        ai["envelope"]["data"]["batches"][0]["import_review"], review,
+        "{ai}"
+    );
+    assert!(!ai.to_string().contains("sensitive"));
+}
+
+#[test]
+fn rollback_discloses_detachment_across_cli_desktop_and_restricted_ai() {
+    let book = sandbox("desktop");
+    book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted)
+        VALUES('run','w','p','exchange','csv','sensitive.csv','2025',1);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('run','c');
+        INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,label,created_at)
+        VALUES('evidence','w','p','c','url','sensitive-file','2025');
+        INSERT INTO balance_checkpoints(id,workspace_id,profile_id,wallet_id,asset,as_of,amount_msat,origin,attachment_id,created_at)
+        VALUES('sensitive-checkpoint','w','p','exchange','BTC','2025-01-31T23:59:59Z',5,'manual','evidence','2025');
+        INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
+        VALUES('cc','lineage','w','p',1,'transfer','active','2025');
+        INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,created_at)
+        VALUES('sensitive-leg','cc','w','p',0,'source','bitcoin','BTC','asset','BTC',1000,'c','c','2025');");
+    let cli = book.machine(&["imports", "rollback", "--batch", "run"]);
+    assert_eq!(cli.code, 0, "{}", cli.text());
+    let cli: Value = serde_json::from_str(&cli.text()).unwrap();
+    let mut request = tool(
+        "ui_imports_rollback_plan",
+        json!({"batch":"run"}),
+        "review",
+        state(REMOTE, "desktop", json!({})),
+    );
+    request["request_id"] = json!("review");
+    let lines = book.daemon(&[
+        json!({"request_id":"desktop","kind":"ui.imports.rollback","args":{"batch":"run","dry_run":true}}),
+        request,
+    ]);
+    let desktop: Value = serde_json::from_str(&lines[0]).unwrap();
+    let ai = output(&serde_json::from_str(&lines[1]).unwrap());
+    let reviewed = &ai["envelope"]["data"];
+    for plan in [&cli["data"], &desktop["data"], reviewed] {
+        assert_eq!(plan["custody_legs_detached"], 1, "{plan}");
+        assert_eq!(plan["checkpoint_attachments_detached"], 1, "{plan}");
+        assert!(!plan.to_string().contains("sensitive-leg"));
+    }
+    assert_eq!(reviewed["ready"], false);
+    assert!(reviewed["blockers"].as_array().unwrap().iter().any(|b| {
+        b["code"] == "rollback_detaches_custody_legs" && b["remediation"]["desktop_only"] == true
+    }));
+    assert!(reviewed["blockers"].as_array().unwrap().iter().any(|b| {
+        b["code"] == "rollback_detaches_checkpoint_attachments"
+            && b["remediation"]["desktop_only"] == true
+    }));
+    assert!(!ai.to_string().contains("sensitive"));
+}
+
 /// The Rust-only balance checkpoint tools (docs/reference/ai.md#balance-checkpoints):
 /// the read projects away import references, the writes need consent and
 /// the input version the read returned, and a stale version or another book

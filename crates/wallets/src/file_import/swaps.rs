@@ -20,7 +20,7 @@ pub(super) fn pair(
     profile: &str,
     rows: &[csv::Row],
     records: &[Record],
-    selected: &[Option<String>],
+    selected: &[Option<Selected>],
 ) -> Result<Option<i64>, AppError> {
     // swap_ref -> (outbound transactions, inbound transactions)
     type Legs = (Vec<Option<String>>, Vec<Option<String>>);
@@ -30,12 +30,11 @@ pub(super) fn pair(
         if reference.is_empty() {
             continue;
         }
+        let transaction = transaction.as_ref().map(|selected| selected.id.clone());
         let entry = legs.entry(reference).or_default();
         match record.fields.get("direction") {
-            Some(Sql::Text(direction)) if direction == "outbound" => {
-                entry.0.push(transaction.clone())
-            }
-            _ => entry.1.push(transaction.clone()),
+            Some(Sql::Text(direction)) if direction == "outbound" => entry.0.push(transaction),
+            _ => entry.1.push(transaction),
         }
     }
     if legs.is_empty() {

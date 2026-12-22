@@ -11,6 +11,7 @@ pub(super) struct Bundle {
     pub(super) wallet_json: bool,
     pub(super) keys: usize,
     payments: usize,
+    wallet_info_unavailable: bool,
     #[cfg(test)]
     pub(super) payment_rows: Vec<Py>,
 }
@@ -66,10 +67,25 @@ fn pick(v: &Py, names: &[&str]) -> Py {
 fn key(v: &str) -> String {
     kassiber_pytext::casefold(&v.replace(['-', '_', '.'], ""))
 }
-fn section(v: &Py, names: &[&str]) -> Py {
+fn invalid_response() -> AppError {
+    AppError::new("validation", "Expected a successful Wasabi RPC response").with_hint(
+        "Use the sanitized gethistory response or a Wasabi bundle. Do not select a wallet backup.",
+    )
+}
+
+fn check_response(v: &Py) -> Result<(), AppError> {
+    if field(v, "error") != &Py::Null || matches!(get(v, "result"), Some(Py::Null)) {
+        return Err(invalid_response());
+    }
+    Ok(())
+}
+
+fn section(v: &Py, names: &[&str]) -> Result<Py, AppError> {
     let Py::Dict(items) = v else {
-        return Py::Null;
+        return Ok(Py::Null);
     };
+    check_response(v)?;
+    let mut matched = Py::Null;
     for (k, v) in items {
         if let Key::Str(k) = k {
             if names.iter().any(|n| {
@@ -79,17 +95,24 @@ fn section(v: &Py, names: &[&str]) -> Py {
                         .map(|p| char::from_u32(p).unwrap_or(char::REPLACEMENT_CHARACTER))
                         .collect::<String>())
             }) {
-                return get(v, "result").unwrap_or(v).clone();
+                if *v == Py::Null || matched != Py::Null {
+                    return Err(invalid_response());
+                }
+                check_response(v)?;
+                matched = get(v, "result").unwrap_or(v).clone();
             }
         }
     }
     for container in ["rpc", "responses", "exports", "wasabi"] {
-        let found = section(field(v, container), names);
+        let found = section(field(v, container), names)?;
         if found != Py::Null {
-            return found;
+            if matched != Py::Null {
+                return Err(invalid_response());
+            }
+            matched = found;
         }
     }
-    Py::Null
+    Ok(matched)
 }
 fn present(v: &Py, names: &[&str]) -> bool {
     let Py::Dict(items) = v else {
@@ -98,11 +121,13 @@ fn present(v: &Py, names: &[&str]) -> bool {
     items.iter().any(|(k,_)| matches!(k,Key::Str(k) if names.iter().any(|n| key(n)==key(&k.code_points().map(|p|char::from_u32(p).unwrap_or(char::REPLACEMENT_CHARACTER)).collect::<String>())))) || ["rpc","responses","exports","wasabi"].iter().any(|k| present(field(v,k),names))
 }
 fn list(v: &Py, names: &[&str]) -> Result<Vec<Py>, AppError> {
-    let mut value = section(v, names);
+    let mut value = section(v, names)?;
     if value == Py::Null {
         return Ok(vec![]);
     }
     if matches!(value, Py::Dict(_)) {
+        check_response(&value)?;
+        let mut nested = None;
         for key in [
             "items",
             "records",
@@ -112,10 +137,14 @@ fn list(v: &Py, names: &[&str]) -> Result<Vec<Py>, AppError> {
             "keys",
             "payments",
         ] {
-            if let Some(Py::List(items)) = get(&value, key) {
-                value = Py::List(items.clone());
-                break;
+            if let Some(items) = get(&value, key) {
+                if nested.replace(items).is_some() {
+                    return Err(invalid_response());
+                }
             }
+        }
+        if let Some(items) = nested {
+            value = items.clone();
         }
     }
     let Py::List(items) = value else {
@@ -124,10 +153,10 @@ fn list(v: &Py, names: &[&str]) -> Result<Vec<Py>, AppError> {
             format!("Wasabi bundle section '{}' must be a list", names[0]),
         ));
     };
-    Ok(items
-        .into_iter()
-        .filter(|v| matches!(v, Py::Dict(_)))
-        .collect())
+    if !items.iter().all(|v| matches!(v, Py::Dict(_))) {
+        return Err(invalid_response());
+    }
+    Ok(items)
 }
 fn boolean(v: &Py) -> bool {
     if let Py::Bool(b) = v {
@@ -325,6 +354,34 @@ fn path_hint(v: &Py) -> Py {
         _ => account_prefix(&p),
     }
 }
+fn block_height(row: &Py) -> Result<Py, AppError> {
+    // Zero means no known height, even when an alternate is also present.
+    let value = pick(row, &["height", "blockHeight"]);
+    if !truthy(&value) {
+        return Ok(Py::Null);
+    }
+    // Wasabi 2.8 serializes the two non-block states as names.
+    if matches!(&value, Py::Str(name) if matches!(name.as_str(), Some("Mempool" | "Unknown"))) {
+        return Ok(Py::Null);
+    }
+    let height = integral(&value, "height", false)?;
+    // The legacy metadata reader truncates fractions. A truncated height
+    // would invent a block and could give a transaction a confirmation.
+    let fractional = match &value {
+        Py::Float(n) => n.fract() != 0.0,
+        Py::Str(text) if text.as_str().is_some_and(|s| s.contains('.')) => {
+            dec(&py_str(&value))? != dec(&py_str(&height))?
+        }
+        _ => false,
+    };
+    if fractional {
+        return Err(AppError::new(
+            "validation",
+            "Wasabi block height must be a whole number",
+        ));
+    }
+    Ok(height)
+}
 fn history(v: &Py) -> Result<Py, AppError> {
     let tx = txid(&first(v, &["tx", "txid", "transactionId", "transactionid"]));
     let amount = integral(&pick(v, &["amount", "amountSats"]), "amount", true)?;
@@ -338,7 +395,36 @@ fn history(v: &Py) -> Result<Py, AppError> {
             .unwrap_or(field(v, "isLikelyCoinjoin")),
     );
     let label = text(&first(v, &["label", "labels"]));
-    let height = integral(&first(v, &["height", "blockHeight"]), "height", false)?;
+    let height = block_height(v)?;
+    // Wasabi 2.8 emits a JSON integer in seconds. Never infer units for
+    // strings or coerce floats, booleans or alternate fields to seconds.
+    let datetime = match field(v, "datetime") {
+        Py::Int(seconds) if *seconds != 0.into() => {
+            let utc = crate::time::from_unix(seconds).ok_or_else(|| {
+                AppError::new(
+                    "validation",
+                    "Wasabi datetime must be Unix seconds in range",
+                )
+            })?;
+            crate::time::check_crypto_epoch(&utc, "Wasabi datetime (Unix seconds)")?;
+            s(utc)
+        }
+        Py::Float(_) | Py::Bool(true) => {
+            return Err(AppError::new(
+                "validation",
+                "Wasabi datetime must be ISO text or integer Unix seconds",
+            ))
+        }
+        other => other.clone(),
+    };
+    let occurred = if !truthy(&datetime) {
+        first(v, &["date", "time"])
+    } else {
+        datetime.clone()
+    };
+    // Wasabi reserves the two highest signed 32-bit heights for mempool
+    // and unknown transactions. Neither is a mined block.
+    let confirmed = matches!(&height, Py::Int(n) if *n > 0.into() && *n < (i32::MAX - 1).into());
     let outbound = n.is_negative() || n.is_zero() && cj;
     let kind = if cj {
         "coinjoin"
@@ -361,11 +447,11 @@ fn history(v: &Py) -> Result<Py, AppError> {
     );
     Ok(dict([
         ("txid", tx),
-        ("occurred_at", first(v, &["datetime", "date", "time"])),
+        ("occurred_at", occurred),
         (
             "confirmed_at",
-            if truthy(&height) {
-                field(v, "datetime").clone()
+            if confirmed && truthy(&datetime) {
+                datetime
             } else {
                 Py::Null
             },
@@ -469,10 +555,7 @@ fn coin(v: &Py) -> Result<Py, AppError> {
                 confirmations
             },
         ),
-        (
-            "block_height",
-            integral(&first(v, &["height", "blockHeight"]), "height", false)?,
-        ),
+        ("block_height", block_height(v)?),
         ("address", text(field(v, "address"))),
         ("address_label", text(field(v, "label"))),
         ("branch_label", label),
@@ -704,18 +787,53 @@ pub(super) fn load(file: &str) -> Result<Bundle, AppError> {
     load_payload(csv::read_json(file, "Wasabi bundle", false)?)
 }
 
-/// `load_wasabi_bundle_payload`: a bundle the desktop sent inline.
-pub(super) fn load_payload(mut payload: Py) -> Result<Bundle, AppError> {
+// An unlabelled RPC result could be a coin list or any other method.
+// Require the native transaction shape before interpreting amounts as sats.
+fn history_shape(row: &Py) -> bool {
+    matches!(field(row,"tx"), Py::Str(id) if id.as_str().is_some_and(|id| id.len()==64 && id.bytes().all(|b| b.is_ascii_hexdigit())))
+        && get(row, "datetime").is_some()
+        && get(row, "amount").is_some()
+        && get(row, "index").is_none()
+        && get(row, "vout").is_none()
+}
+
+const HISTORY: &[&str] = &["gethistory", "history", "transactions"];
+const COINS: &[&str] = &["listcoins", "coins"];
+const UNSPENT: &[&str] = &["listunspentcoins", "unspentcoins", "unspent"];
+const INFO: &[&str] = &["getwalletinfo", "walletinfo"];
+const WALLET: &[&str] = &["wallet_json", "walletjson", "wallet"];
+const KEYS: &[&str] = &["listkeys", "keys"];
+const PAYMENTS: &[&str] = &["listpaymentsincoinjoin", "paymentsincoinjoin"];
+
+fn bundle_payload(mut payload: Py) -> Result<Py, AppError> {
+    check_response(&payload)?;
+    if present(
+        &payload,
+        &[
+            "HdPubKeys",
+            "EncryptedSecret",
+            "ChainCode",
+            "ExtPubKey",
+            "MinGapLimit",
+        ],
+    ) {
+        return Err(invalid_response());
+    }
+    let recognized = [HISTORY, COINS, UNSPENT, INFO, WALLET, KEYS, PAYMENTS]
+        .iter()
+        .any(|names| present(&payload, names));
+    if let Some(result) = get(&payload, "result") {
+        if recognized
+            || !matches!(result,Py::List(rows) if !rows.is_empty() && rows.iter().all(history_shape))
+        {
+            return Err(invalid_response());
+        }
+        payload = result.clone();
+    }
     if let Py::List(items) = payload {
-        payload = dict([(
-            "gethistory",
-            Py::List(
-                items
-                    .into_iter()
-                    .filter(|v| matches!(v, Py::Dict(_)))
-                    .collect(),
-            ),
-        )]);
+        payload = dict([("gethistory", Py::List(items))]);
+    } else if matches!(payload, Py::Dict(_)) && !recognized {
+        return Err(invalid_response());
     }
     if !matches!(payload, Py::Dict(_)) {
         return Err(AppError::new(
@@ -723,13 +841,27 @@ pub(super) fn load_payload(mut payload: Py) -> Result<Bundle, AppError> {
             "Wasabi bundle must be a JSON object",
         ));
     }
-    let history_rows = list(&payload, &["gethistory", "history", "transactions"])?;
-    let coin_sections = present(&payload, &["listcoins", "coins"])
-        || present(&payload, &["listunspentcoins", "unspentcoins", "unspent"]);
+    Ok(payload)
+}
+
+/// Recognition only. No raw fields or automatic wallet selection leave the scan.
+pub(super) fn history_count(text: &str) -> Option<usize> {
+    let payload = bundle_payload(kassiber_pytext::loads(text).ok()?).ok()?;
+    let Py::List(rows) = section(&payload, HISTORY).ok()? else {
+        return None;
+    };
+    (!rows.is_empty() && rows.iter().all(history_shape)).then_some(rows.len())
+}
+
+/// `load_wasabi_bundle_payload`: a bundle the desktop sent inline.
+pub(super) fn load_payload(payload: Py) -> Result<Bundle, AppError> {
+    let payload = bundle_payload(payload)?;
+    let history_rows = list(&payload, HISTORY)?;
+    let coin_sections = present(&payload, COINS) || present(&payload, UNSPENT);
     let mut coins: Vec<Py> = vec![];
-    for row in list(&payload, &["listcoins", "coins"])?
+    for row in list(&payload, COINS)?
         .iter()
-        .chain(list(&payload, &["listunspentcoins", "unspentcoins", "unspent"])?.iter())
+        .chain(list(&payload, UNSPENT)?.iter())
     {
         let row = coin(row)?;
         if let Some(i) = coins.iter().position(|c| {
@@ -740,18 +872,25 @@ pub(super) fn load_payload(mut payload: Py) -> Result<Bundle, AppError> {
             coins.push(row);
         }
     }
-    let info = section(&payload, &["getwalletinfo", "walletinfo"]);
-    let wallet = section(&payload, &["wallet_json", "walletjson", "wallet"]);
-    let wallet = if matches!(wallet, Py::Dict(_)) {
-        wallet
-    } else {
-        dict::<&str>([])
+    // Some Wasabi versions cannot return wallet info without a CoinJoin
+    // coordinator. History is still usable. Never treat a failed inventory
+    // response as an empty list, which would mark known coins spent.
+    let (info, wallet_info_unavailable) = match section(&payload, INFO) {
+        Ok(info @ (Py::Null | Py::Dict(_))) => (info, false),
+        _ if !history_rows.is_empty() => (Py::Null, true),
+        _ => return Err(invalid_response()),
     };
-    let payments = list(&payload, &["listpaymentsincoinjoin", "paymentsincoinjoin"])?
+    let wallet = section(&payload, WALLET)?;
+    let wallet = match wallet {
+        Py::Dict(_) => wallet,
+        Py::Null => dict::<&str>([]),
+        _ => return Err(invalid_response()),
+    };
+    let payments = list(&payload, PAYMENTS)?
         .iter()
         .map(payment)
         .collect::<Result<Vec<_>, _>>()?;
-    let keys = list(&payload, &["listkeys", "keys"])?;
+    let keys = list(&payload, KEYS)?;
     let mut metadata = metadata(&info, &wallet)?;
     if !keys.is_empty() {
         let mut counts: Vec<(Key, Py)> = vec![];
@@ -788,9 +927,37 @@ pub(super) fn load_payload(mut payload: Py) -> Result<Bundle, AppError> {
         wallet_json: truthy(&wallet),
         keys: keys.len(),
         payments: payments.len(),
+        wallet_info_unavailable,
         #[cfg(test)]
         payment_rows: payments,
     })
+}
+
+/// A CSV row may keep its original payload when Wasabi only added
+/// tags. The first Wasabi observation can enrich that row, but an older
+/// mempool export cannot subsequently replace the confirmed evidence.
+pub(super) fn stale(
+    conn: &Connection,
+    stored: &Fields,
+    incoming: &Record,
+) -> Result<bool, AppError> {
+    if !super::truthy(stored.get("confirmed_at"))
+        || super::truthy(incoming.fields.get("confirmed_at"))
+    {
+        return Ok(false);
+    }
+    if serde_json::from_str::<Json>(&string(stored, "raw_json"))
+        .is_ok_and(|j| j["source"] == "wasabi_gethistory")
+    {
+        return Ok(true);
+    }
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transaction_tags tt JOIN tags t ON t.id=tt.tag_id
+        WHERE tt.transaction_id=? AND t.code='wasabi')",
+        [string(stored, "id")],
+        |row| row.get(0),
+    )
+    .map_err(database_error)
 }
 
 pub(super) fn apply(
@@ -798,6 +965,7 @@ pub(super) fn apply(
     request: &Request,
     wallet: &crate::Wallet,
     bundle: &Bundle,
+    selected: &[Option<Selected>],
     ids: &mut Ids<'_>,
     mut result: Py,
 ) -> Result<Py, AppError> {
@@ -842,18 +1010,31 @@ pub(super) fn apply(
         tags.push(tag);
     }
     let (mut notes, mut added, mut marked, mut cleared) = (0i64, 0i64, 0i64, 0i64);
-    for row in &bundle.records {
+    // Follow the exact row accepted by the importer. A txid can occur on
+    // several rows. Stale snapshots have no selected transaction.
+    for (row, selected_id) in bundle.records.iter().zip(selected) {
+        let Some(Selected {
+            id: selected_id,
+            kept,
+        }) = selected_id
+        else {
+            continue;
+        };
         let external = text(field(row, "txid"));
         if blank(&external) {
             continue;
         }
         type MetadataRow = (String, Option<String>, Option<String>, Option<String>);
-        let tx:Option<MetadataRow>=conn.query_row("SELECT id,note,review_status,privacy_boundary FROM transactions WHERE profile_id=? AND wallet_id=? AND external_id=? ORDER BY created_at DESC LIMIT 1",params![request.profile_id,wallet.id,py_str(&external)],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(database_error)?;
+        let tx: Option<MetadataRow> = conn.query_row(
+            "SELECT id,note,review_status,privacy_boundary FROM transactions WHERE profile_id=? AND wallet_id=? AND external_id=? AND id=?",
+            params![request.profile_id,wallet.id,py_str(&external),selected_id],
+            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+        ).optional().map_err(database_error)?;
         let Some((id, note, review, boundary)) = tx else {
             continue;
         };
         let label = text(field(row, "_wasabi_label"));
-        if !blank(&label) && note.as_deref().is_none_or(str::is_empty) {
+        if !kept && !blank(&label) && note.as_deref().is_none_or(str::is_empty) {
             conn.execute(
                 "UPDATE transactions SET note=? WHERE id=?",
                 params![py_str(&label), id],
@@ -871,7 +1052,7 @@ pub(super) fn apply(
                 .map_err(database_error)?;
                 marked += 1;
             }
-        } else if boundary.as_deref().is_none_or(str::is_empty) {
+        } else if boundary.as_deref().is_none_or(str::is_empty) && !kept {
             let had:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM transaction_tags WHERE transaction_id=? AND tag_id=?)",[&id,&tags[2]],|r|r.get(0)).map_err(database_error)?;
             conn.execute(
                 "DELETE FROM transaction_tags WHERE transaction_id=? AND tag_id IN (?,?)",
@@ -981,6 +1162,13 @@ pub(super) fn apply(
         ("input_format", s("wasabi_bundle")),
     ] {
         set(&mut result, key, v);
+    }
+    if bundle.wallet_info_unavailable {
+        set(
+            &mut result,
+            "wasabi_wallet_info_unavailable",
+            Py::Bool(true),
+        );
     }
     if !truthy(field(&result, "journal_invalidated")) && notes + added + marked + cleared > 0 {
         invalidate_journals(conn, &request.profile_id)?;

@@ -29,7 +29,7 @@ pub struct Built {
 }
 
 fn parse_field(value: &str, slot: &mut Option<String>) -> Option<Value> {
-    let t = value.trim();
+    let t = value.strip_prefix('\u{feff}').unwrap_or(value).trim();
     if t.is_empty() {
         return None;
     }
@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn builds_bundle() {
         let b = build_bundle(
-            r#"{"result":[{"tx":"aa"}]}"#,
+            "\u{feff}{\"result\":[{\"tx\":\"aa\",\"datetime\":1576568069}]}",
             r#"{"result":[{"txid":"aa","index":0}]}"#,
             r#"{"result":{"walletName":"Wasabi"}}"#,
             r#"{"listpaymentsincoinjoin":{"result":[]}}"#,
@@ -92,7 +92,7 @@ mod tests {
         assert_eq!(
             b.bundle.unwrap(),
             json!({
-                "gethistory": {"result": [{"tx": "aa"}]},
+                "gethistory": {"result": [{"tx": "aa", "datetime": 1576568069}]},
                 "listcoins": {"result": [{"txid": "aa", "index": 0}]},
                 "getwalletinfo": {"result": {"walletName": "Wasabi"}},
                 "listpaymentsincoinjoin": {"result": []},

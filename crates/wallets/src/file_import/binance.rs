@@ -228,7 +228,7 @@ pub(super) fn investment(
         data: json!({"txid":reference,"occurred_at":occurred,"direction":"inbound","asset":base,"amount":repr(&amount),"fee":"0","fiat_rate":rate.as_ref().map(repr),"fiat_value":repr(&value),"fiat_currency":fiat,"pricing_source_kind":"exchange_execution","pricing_provider":"Binance","pricing_pair":format!("{base}-{}",fiat.as_deref().unwrap()),"pricing_timestamp":occurred,"pricing_method":"binance_supplemental_csv","pricing_external_ref":reference,"pricing_quality":"exact","kind":"buy","description":source.map_or_else(||"Binance autoinvest buy".into(), |s|format!("Binance autoinvest buy - {s}")),"counterparty":"Binance","raw_json":config::stored_json(&c.json()),"_synthetic_csv_id":true}),
     }))
 }
-fn epoch(value: Option<String>) -> Result<Option<String>, AppError> {
+pub(super) fn epoch(value: Option<String>) -> Result<Option<String>, AppError> {
     let Some(value) = value.filter(|v| !kassiber_pytext::strip(v).is_empty()) else {
         return Ok(None);
     };
@@ -307,8 +307,11 @@ pub(super) fn dividend(
     }
     let provided = c.opt(&["id", "tranId", "tran id"]);
     let synthetic_id = provided.is_none();
-    let occurred = epoch(c.get(&["divTime", "divtime", "time"]))?
-        .or_else(|| c.get(&["timestamp", "Timestamp"]));
+    let occurred = epoch(c.get(&["divTime", "divtime", "time"]))?;
+    if let Some(utc) = &occurred {
+        crate::time::check_crypto_epoch(utc, "Binance divTime (milliseconds)")?;
+    }
+    let occurred = occurred.or_else(|| c.get(&["timestamp", "Timestamp"]));
     let info = c.opt(&["enInfo", "info", "description"]);
     let kind = if info
         .as_ref()

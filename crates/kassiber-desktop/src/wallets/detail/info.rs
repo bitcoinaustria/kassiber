@@ -333,6 +333,52 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         .child(col().w_full().px(tk.r(1.0)).py(tk.r(0.75)).child(grid))
 }
 
+pub(super) fn import_warning(batch: &Value, tk: &Tk) -> Option<El> {
+    let review = batch.get("import_review")?;
+    let key = match s(review, "reason")? {
+        "dividend_time" => "connections:detail.imports.checkTime",
+        "csv_bom" => "connections:detail.imports.checkColumn",
+        _ => return None,
+    };
+    Some(
+        text(tc(key, f(review, "rows")? as usize, &[]))
+            .font(tk.tsm(500.0))
+            .color(tk.fg)
+            .wrap()
+            .w_full(),
+    )
+}
+
+/// Surviving records that change, shown on both local and assistant plans.
+pub(crate) fn rollback_warnings(plan: &Value, tk: &Tk) -> Vec<El> {
+    [
+        (
+            "checkpoint_attachments_detached",
+            "connections:detail.imports.checkpointsDetached",
+        ),
+        (
+            "custody_legs_detached",
+            "connections:detail.imports.custodyDetached",
+        ),
+        (
+            "reimport_ranges_cleared",
+            "connections:detail.imports.rangesCleared",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(field, key)| {
+        let count = plan.get(field)?.as_u64().filter(|n| *n > 0)?;
+        Some(
+            text(tc(key, count as usize, &[]))
+                .font(tk.tsm(500.0))
+                .color(tk.fg)
+                .wrap()
+                .w_full(),
+        )
+    })
+    .collect()
+}
+
 /// `ImportRunsPanel`: nothing when the connection has no file imports.
 fn imports(app: &App, tk: &Tk) -> Option<El> {
     let batches = &app.wallets.detail.imports;
@@ -394,6 +440,9 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
                 ),
             )
             .child(rb);
+        if let Some(warning) = import_warning(b, tk) {
+            item = col().w_full().child(item).child(warning);
+        }
         if i + 1 < n {
             item = item
                 .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)

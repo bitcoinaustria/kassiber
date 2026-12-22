@@ -172,6 +172,52 @@ pub(crate) fn instant(input: &str) -> Result<Option<i64>, AppError> {
     }
     Ok(value)
 }
+/// Generic exports and ledger tables also declare day.month.year. Leave a
+/// day without a clock as a date so custody retains its precision.
+pub(crate) fn table_date(text: &str) -> String {
+    let mut candidate = text.to_owned();
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(&format!(
+            r"^({d}{{1,2}})\.({d}{{1,2}})\.({d}{{4}})(?:[ T](.+))?$",
+            d = kassiber_pytext::REGEX_DIGIT
+        ))
+        .unwrap()
+    });
+    if let Some(c) = re.captures(text) {
+        let digits = |s: &str| -> String {
+            s.chars()
+                .map(|c| {
+                    char::from(b'0' + kassiber_pytext::decimal_value(u32::from(c)).unwrap() as u8)
+                })
+                .collect()
+        };
+        candidate = format!(
+            "{}-{:02}-{:02}",
+            &c[3],
+            digits(&c[2]).parse::<u32>().unwrap(),
+            digits(&c[1]).parse::<u32>().unwrap()
+        );
+        if let Some(rest) = c.get(4) {
+            candidate.push('T');
+            candidate.push_str(kassiber_pytext::strip(rest.as_str()));
+        }
+    }
+    candidate
+}
+
+/// Only apply to provider epoch fields after conversion in the declared
+/// unit. In particular a seconds value read as milliseconds lands in 1970.
+pub(crate) fn check_crypto_epoch(utc: &str, field: &str) -> Result<(), AppError> {
+    if utc < "2009-01-03T00:00:00Z" {
+        return Err(AppError::new(
+            "validation",
+            format!("{field} predates Bitcoin. Check the timestamp unit."),
+        ));
+    }
+    Ok(())
+}
+
 /// User/wallet import normalization; date-only inputs have a distinct Python rewrite.
 pub fn timestamp(input: &str) -> Result<String, AppError> {
     let raw = kassiber_pytext::strip(input);
