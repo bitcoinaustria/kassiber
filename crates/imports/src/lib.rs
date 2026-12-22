@@ -512,6 +512,13 @@ fn rollback_scope(
         }
         if row.wasabi() {
             coins = bind_rows(conn, &mut scope, "wallet_utxos", WASABI_COINS, [batch])?;
+            bind_rows(
+                conn,
+                &mut scope,
+                "wallet_utxo_refreshes",
+                WASABI_COINS,
+                [batch],
+            )?;
         }
         // SET NULL preserves the historical anchor but retracts the live
         // link. These legs survive, so keep them out of deletion counts.

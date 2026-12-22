@@ -609,6 +609,7 @@ pub fn rates_coverage(conn: &Connection, args: &Value) -> Result<Value> {
 /// `build_report_blockers_snapshot(conn)` over the caller's workspace health
 /// and `build_rates_coverage_snapshot(conn, {"limit": 10})`.
 pub fn snapshot(conn: &Connection, health: Value, rates_coverage: Value) -> Result<Value> {
+    let mut twice = vec![];
     let mut blockers = Vec::new();
     let mut custody_quantity = unavailable_custody_quantity();
     let profile = val(&health, "profile");
@@ -736,12 +737,25 @@ pub fn snapshot(conn: &Connection, health: Value, rates_coverage: Value) -> Resu
         }
         for double in kassiber_wallets::duplicate_wallets(conn, &profile_id)? {
             let label = |key: &str| double[key].as_str().unwrap_or_default().to_owned();
+            // Neither falsifies a report: what both have counts once, and
+            // receipts alone may belong to two wallets paid together.
+            let (title, says) = if double["certain"] == true {
+                (
+                    "A wallet is in the book twice",
+                    "are one wallet. What both have counts once. Merge them to keep one entry.",
+                )
+            } else {
+                (
+                    "A wallet may be in the book twice",
+                    "received exactly the same payments. If they are one wallet, merge them.",
+                )
+            };
             let mut item = blocker(
                 "wallet_twice",
-                "blocking",
-                "A wallet is in the book twice",
+                "warning",
+                title,
                 s(format!(
-                    "'{}' and '{}' hold the same history, so its coins count twice. Merge them into one wallet.",
+                    "'{}' and '{}' {says}",
                     label("same_as"),
                     label("wallet"),
                 )),
@@ -753,7 +767,7 @@ pub fn snapshot(conn: &Connection, health: Value, rates_coverage: Value) -> Resu
                 kassiber_custody::codec::from_json(&double)
                     .map_err(|error| AppError::new("internal_error", error.to_string()))?,
             );
-            blockers.push(item);
+            twice.push(item);
         }
         if truthy(&val(&journals, "needs_processing")) {
             let edits = int(&val(&edit_stale, "edit_count"))?;
@@ -853,6 +867,9 @@ pub fn snapshot(conn: &Connection, health: Value, rates_coverage: Value) -> Resu
         }
     }
     let mut warnings = val(&custody_quantity, "warnings");
+    if let Value::List(items) = &mut warnings {
+        items.extend(twice);
+    }
     if profile != Value::Null {
         let profile_id = py_str(&val(&profile, "id"));
         if let Some(item) = balance_checkpoint_warning(conn, &profile_id)? {

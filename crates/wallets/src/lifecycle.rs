@@ -9,7 +9,9 @@ mod tests;
 
 pub(crate) mod keys;
 mod merge;
-pub use merge::{duplicate_wallets, join_new_wallets};
+pub use merge::{
+    copies, duplicate_wallets, join_new_wallets, wallets_with_copies, Twin, COPY_REASON,
+};
 
 pub enum Operation {
     List {
@@ -635,6 +637,7 @@ fn write(
             let id = identity.id;
             let created_at = identity.created_at;
             conn.execute("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES(?,?,?,?,?,?,?,?)",params![id,workspace_id,profile_id,account,label,kind,config::stored_json(&config),created_at]).map_err(|e|if matches!(e,kassiber_store::rusqlite::Error::SqliteFailure(ref e,_) if e.code==kassiber_store::rusqlite::ErrorCode::ConstraintViolation){conflict(conn,&profile_id,&label,false)}else{database_error(e)})?;
+            keys::mark(conn, &profile_id, &config)?;
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &id)?)
         }
@@ -770,6 +773,7 @@ fn write(
             }
             let label = label.unwrap_or_else(|| w.label.clone());
             conn.execute("UPDATE wallets SET label=?,account_id=?,config_json=? WHERE id=?",params![label,account,config::stored_json(&config),w.id]).map_err(|e|if matches!(e,kassiber_store::rusqlite::Error::SqliteFailure(ref e,_) if e.code==kassiber_store::rusqlite::ErrorCode::ConstraintViolation){conflict(conn,&profile_id,&label,true)}else{database_error(e)})?;
+            keys::mark(conn, &profile_id, &config)?;
             refresh(conn, &w, &config)?;
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &w.id)?)

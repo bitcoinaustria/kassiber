@@ -137,7 +137,13 @@ fn find(app: &mut App) {
 
 /// Reads the wallet the user pressed, and no other.
 fn read(app: &mut App, name: String) {
-    if st(app).wasabi_connect.pending {
+    // The daemon holds one history: a second read would take it from an import on its way.
+    let importing = |app: &App| {
+        let s = st(app);
+        let mut jobs = s.job.iter().chain(&s.background_jobs);
+        jobs.any(|job| job.form.wasabi_mode == "connect" && job.form.wasabi_read.is_some())
+    };
+    if st(app).wasabi_connect.pending || importing(app) {
         return;
     }
     forget(app);
@@ -173,7 +179,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     s.pending = false;
     s.req = None;
     if let Some(error) = &r.error {
-        s.error = Some(error.clone());
+        s.error = Some(match r.error_detail["code"].as_str() {
+            Some("network_egress_disabled") => t(&key("errorOffline")),
+            Some("validation") => t(&key("errorSettings")),
+            _ => error.clone(),
+        });
         return;
     }
     if r.data["state"] != "ready" {
@@ -205,7 +215,9 @@ fn answered(app: &mut App, read: Value) {
         .iter()
         .flatten()
         .any(|name| name == typed);
-    if typed.is_empty() || typed == default || earlier {
+    // Another tab has its own name by now.
+    let here = s.form.wasabi_mode == "connect";
+    if here && (typed.is_empty() || typed == default || earlier) {
         s.form.label = TextEdit::new(text_of(&read, "wallet"));
     }
     s.form.wasabi_read = Some(read);

@@ -24,6 +24,7 @@ pub struct Repairs {
     pub source_overlap_repair: Option<Value>,
     pub source_overlap_warning: Option<Value>,
     pub wallets_joined: Vec<Value>,
+    pub counted_once: Option<Value>,
     pub custody_pair_evidence_repairs: usize,
 }
 
@@ -54,6 +55,7 @@ where
             source_overlap_repair: repaired.source_overlap_repair,
             source_overlap_warning: repaired.source_overlap_warning,
             wallets_joined: repaired.wallets_joined,
+            counted_once: repaired.counted_once,
             custody_pair_evidence_repairs: repaired.consolidation.activated,
         })
     }
@@ -307,6 +309,9 @@ fn build_in_transaction<'a>(
             if let Some(value) = value {
                 payload[key] = value;
             }
+        }
+        if let Some(once) = repairs.counted_once {
+            payload["counted_once"] = once;
         }
         if !repairs.wallets_joined.is_empty() {
             payload["wallets_joined"] = json!(repairs.wallets_joined);

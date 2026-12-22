@@ -172,7 +172,7 @@ pub(super) fn list(conn: &Connection, w: &Wallet) -> Result<Value, AppError> {
         .into_iter()
         .find_map(|double| {
             let other =
-                |id: &str, name: &str| json!({"wallet_id": double[id], "wallet": double[name]});
+                |id: &str, name: &str| json!({"wallet_id": double[id], "wallet": double[name], "certain": double["certain"]});
             if double["wallet_id"] == w.id.as_str() {
                 Some(other("same_as_id", "same_as"))
             } else {
@@ -429,6 +429,31 @@ pub(super) fn union(conn: &Connection, into: &Wallet, from: &Wallet) -> Result<V
         }
     }
     Ok(config)
+}
+
+/// Keeps builds out of the book that would read only the first key.
+pub(super) fn mark(conn: &Connection, profile_id: &str, config: &Value) -> Result<(), AppError> {
+    if config.get("more_keys").is_some_and(descriptors::truthy) {
+        kassiber_store::semantics::mark_wallet_keys(conn, profile_id).map_err(database_error)?;
+    }
+    Ok(())
+}
+
+/// Whether the wallet still has every key it ever watched. A retired one
+/// proves ownership of its addresses, so it must not go with the wallet.
+pub(super) fn all_current(conn: &Connection, w: &Wallet) -> Result<bool, AppError> {
+    let current = stored(&w.config);
+    let retired: Vec<String> = conn
+        .prepare("SELECT private_material_json FROM wallet_policy_epochs WHERE wallet_id=? AND status='retired'")
+        .map_err(database_error)?
+        .query_map([&w.id], |r| r.get(0))
+        .map_err(database_error)?
+        .collect::<Result<_, _>>()
+        .map_err(database_error)?;
+    Ok(retired.iter().all(|text| {
+        serde_json::from_str::<Value>(text)
+            .is_ok_and(|config| stored(&config).iter().all(|key| current.contains(key)))
+    }))
 }
 
 pub(super) fn store(

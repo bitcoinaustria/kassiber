@@ -585,8 +585,14 @@ chain observation. The sync counts such rows in `history_unexplained` and
 next sync. In the other order, importing the history into a wallet that lacks a
 key is refused (`wallet_key_missing`) and nothing is written.
 
-`wallets keys` lists `keys` (id, address types and whether the chain used it,
-never the key), the formats of imported `histories` and `unexplained`.
+A bare extended public key does not say its address type. Without
+`--script-type` the wallet watches all four instead of asking.
+
+`wallets keys` lists `keys` (id, address types, whether the chain used it and
+whether it is `removable`, never the key), the formats of imported `histories`,
+`unexplained`, whether the wallet `takes_keys`, and the entry of the book that
+is this wallet too (`twice`). The app shows them as **Sources** in the wallet's
+Details tab.
 `remove-key --all` leaves the imported history. If keys are the wallet's only
 source, the command refuses and points to deleting the wallet. A single key can
 go unless the wallet's history uses it, because the rest would misstate
@@ -597,31 +603,55 @@ coins and transactions.
 
 A history imported beside the same wallet's keys, or two exports of one wallet,
 start as two wallets: before the transactions are there, nobody can tell.
-Processing the journals recognises them for every way of adding a wallet, in
-either order.
+Processing the journals compares on-chain wallets that fill from files or keys
+(`wasabi`, `custom`, `ledgerlive`, `descriptor`, `xpub`), in either order.
 
-- A shared script proves it: an address in Wasabi's coin list that the other
-  wallet's keys own.
-- So does the same net change in at least half of the shorter history's
-  transactions, with the fee counted however a source states it. The other side
-  of a payment between two own wallets has the opposite sign. One shared receipt
-  alone proves nothing, because one payout can send two own wallets the same
-  amount.
-- A wallet the journals never booked joins the other before the first booking.
-  The result has the older wallet's name and account, both sources and one row
-  per transaction, attested by the chain where the wallet has keys. Notes, tags,
-  prices, classifications and attachments of both rows are kept. The result of
-  `journals process` lists it in `wallets_joined`.
-- Two wallets the owner already works with are not joined unasked. They block
-  the reports (`wallet_twice`) until `wallets merge --wallet W --into W2`
-  (`ui.wallets.merge`), which accepts only wallets that hold the same history.
-- A review, loan, pair or filed report that uses rows of both wallets stops the
-  merge (`wallet_in_review`), and nothing changes.
+**What proves it.** A script or an output both show as their own. Or the same
+net change in at least two transactions and half of the shorter history, with
+at least one of them a spend; the fee counts however a source states it. The
+other side of a payment between two own wallets has the opposite sign.
+Receipts alone prove nothing, because two wallets can be paid by the same
+payouts. If all of them agree, `wallet_twice` is only a warning.
+
+**What happens then.** Only an untouched wallet dissolves: one that holds
+nothing but what its source brought. No edit, exclusion, manual price, review,
+loan, pair or dismissed pair, attachment, checkpoint, filed report, setting of
+its own or journal entry. Any table that refers to it and is not known to come
+from a source counts as touched. The other wallet stays exactly as it is and
+gains the source. A transaction both have keeps its row, amount, price and
+notes; the others move over, and the next sync attests them. The result of
+`journals process` lists it in `wallets_joined`. With both untouched, the
+younger one dissolves.
+
+**When they cannot join.** Kassiber leaves both wallets whole when the owner
+worked with both, when they state one transaction differently, or when the
+dissolving one has rows without a transaction id or several for one
+transaction. One difference is known and stands: Wasabi's own figure against
+keys that miss an account.
+
+**Coins never count twice.** Of each transaction both wallets have, one copy
+counts and the other is left out with an audited edit (`counted_once` in the
+result). The chain's statement counts before a file's, then the older wallet's;
+a copy with a custody review stays. Rows without a transaction id are matched
+by time, direction, amount and fee, one for one. The choice is made again at
+every run, so a copy counts again when its counterpart goes away. An address
+that the keys watch leaves the file's coin list. A wallet with copies shows its
+book balance: what only it has. Reports note the pair (`wallet_twice`, a
+warning) and hold nothing back.
+
+`wallets merge --wallet W --into W2` (`ui.wallets.merge`) joins them on
+request. It also accepts a wallet the journals booked, because its entries are
+derived again. Otherwise it answers `wallet_in_review`: add the key or import
+the file of one wallet to the other, then delete the first.
+
+Books processed before this rule are marked stale once when a file wallet
+shares a movement with another on-chain wallet (`same-wallet-history-v1`).
 
 Exchange accounts are matched when they are imported
 ([imports](imports.md#import-runs)). Two wallets that both have keys are told
 apart by their scripts, and BTCPay wallets by
 [their own rules](custody-resolution.md#btcpay-on-chain-wallet-history).
+Address lists, Samourai, Silent Payments and Liquid wallets are not compared.
 
 ### Derivation ownership and source overlap
 

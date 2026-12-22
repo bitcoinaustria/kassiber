@@ -864,7 +864,8 @@ fn a_wallet_added_a_second_time_joins_the_first() {
     let rows = || {
         book.query_strings("SELECT (t.amount/1000)||' '||(t.fee/1000)||' '||t.note FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.label='Everyday' ORDER BY 1")
     };
-    assert_eq!(rows(), ["1000000 0 Salary", "200000 300 Everyday 1"]);
+    // The history's own figure, fee inside, until the chain attests it.
+    assert_eq!(rows(), ["1000000 0 Salary", "200300 0 Everyday 1"]);
     // It keeps syncing, and nothing is left to join.
     run(&book, &["wallets", "sync", "--wallet", "Everyday"]);
     assert!(run(&book, &["journals", "process"])["wallets_joined"].is_null());
@@ -906,13 +907,10 @@ fn wallets_in_use_are_merged_on_request() {
     exported(&book, "First", &all);
     exported(&book, "Second", &all);
     assert!(run(&book, &["journals", "process"])["wallets_joined"].is_null());
-    assert_eq!(wallets(&book), ["First wasabi 3", "Second wasabi 3"]);
-    let blockers = |book: &Sandbox| {
-        let lines =
-            book.daemon(&[json!({"request_id": "r", "kind": "ui.report.blockers", "args": {}})]);
-        lines[0].contains("wallet_twice")
-    };
-    assert!(blockers(&book));
+    assert_eq!(wallets(&book), ["First wasabi 3", "Second wasabi 0"]);
+    assert!(noted(&book));
+    // What both have counts once until then.
+    assert_eq!(held(&book), 804_700, "{:?}", wallets(&book));
     let refused = book.machine(&["wallets", "merge", "--wallet", "Second", "--into", "Second"]);
     assert_ne!(refused.code, 0);
     let merged = run(
@@ -921,5 +919,327 @@ fn wallets_in_use_are_merged_on_request() {
     );
     assert_eq!(merged["label"], "First");
     assert_eq!(wallets(&book), ["First wasabi 3"]);
-    assert!(!blockers(&book));
+    assert!(!noted(&book));
+}
+
+fn csv(book: &Sandbox, label: &str, rows: &str) {
+    let path = book.path(&format!("{label}.csv"));
+    let body = format!("date,txid,direction,asset,amount,fee\n{rows}");
+    std::fs::write(&path, body).unwrap();
+    let file = path.to_str().unwrap();
+    book.machine(&["wallets", "create", "--label", label, "--kind", "custom"]);
+    run(
+        book,
+        &[
+            "wallets",
+            "import-csv",
+            "--wallet",
+            label,
+            "--file",
+            file,
+            "--amount-includes-fee",
+            "false",
+        ],
+    );
+}
+fn report(book: &Sandbox) -> Value {
+    let ask = json!({"request_id": "r", "kind": "ui.report.blockers", "args": {}});
+    serde_json::from_str::<Value>(&book.daemon(&[ask])[0]).unwrap()["data"].clone()
+}
+fn names(list: &Value) -> Vec<&str> {
+    let ids = list.as_array().unwrap().iter();
+    ids.filter_map(|item| item["id"].as_str()).collect()
+}
+fn id(book: &Sandbox, wallet: &str, n: usize) -> String {
+    book.query_strings(&format!(
+        "SELECT t.id FROM transactions t JOIN wallets w ON w.id=t.wallet_id
+         WHERE w.label='{wallet}' AND t.external_id='{}'",
+        txid(n)
+    ))
+    .remove(0)
+}
+
+/// Whether the report offers to merge, without holding anything back.
+fn noted(book: &Sandbox) -> bool {
+    let report = report(book);
+    assert!(
+        !names(&report["blockers"]).contains(&"wallet_twice"),
+        "{report}"
+    );
+    names(&report["warnings"]).contains(&"wallet_twice")
+}
+/// The book's holdings in sat, over all wallets.
+fn held(book: &Sandbox) -> i64 {
+    run(book, &["journals", "process"]);
+    book.query_strings(
+        "SELECT (coalesce(sum(CASE WHEN t.direction='inbound' THEN t.amount ELSE -t.amount-t.fee END),0)/1000)||''
+         FROM transactions t JOIN profiles p ON p.id=t.profile_id WHERE p.label='Home' AND t.excluded=0",
+    )
+    .remove(0)
+    .parse()
+    .unwrap()
+}
+
+/// Two people paid by the same payouts receive the same amounts in the same
+/// transactions. That is no proof: Kassiber mentions it and changes nothing.
+#[test]
+fn shared_receipts_are_mentioned_and_never_joined() {
+    let book = home();
+    exported(&book, "Mine", &[(0, 70_000), (1, 70_000)]);
+    exported(&book, "Partner", &[(0, 70_000), (1, 70_000), (3, 5_000)]);
+    assert!(run(&book, &["journals", "process"])["wallets_joined"].is_null());
+    assert_eq!(wallets(&book), ["Mine wasabi 2", "Partner wasabi 3"]);
+    assert!(noted(&book));
+}
+
+/// A longer export of a wallet in use brings its new transactions and touches
+/// nothing the owner stated or reviewed.
+#[test]
+fn a_join_leaves_the_wallet_in_use_as_it_is() {
+    let book = home();
+    exported(
+        &book,
+        "First",
+        &[(0, 1_000_000), (1, -200_300), (3, -100_300), (5, 777)],
+    );
+    exported(&book, "Other", &[(4, 100_000)]);
+    let price = |rate: &str, source: &str| {
+        book.sql(&format!(
+            "UPDATE transactions SET fiat_currency='EUR',fiat_rate={rate},fiat_rate_exact='{rate}',
+             fiat_price_source='{source}' WHERE fiat_rate IS NULL"
+        ))
+    };
+    price("90000", "manual");
+    let (out, into) = (id(&book, "First", 3), id(&book, "Other", 4));
+    run(
+        &book,
+        &["transfers", "pair", "--tx-out", &out, "--tx-in", &into],
+    );
+    book.sql(&format!(
+        "UPDATE transactions SET note='Salary' WHERE external_id='{}';
+         UPDATE transactions SET excluded=1 WHERE external_id='{}'",
+        txid(0),
+        txid(5)
+    ));
+    run(&book, &["journals", "process"]);
+    let blocked = names(&report(&book)["blockers"]).join(" ");
+    let stated = || {
+        book.query_strings(&format!(
+            "SELECT t.id||t.amount||' '||t.excluded||' '||t.note||' '||t.fiat_rate_exact||' '||t.fiat_price_source
+             FROM transactions t JOIN wallets w ON w.id=t.wallet_id
+             WHERE w.label='First' AND t.external_id<>'{}' ORDER BY 1",
+            txid(6)
+        ))
+    };
+    let legs = || {
+        book.query_strings(
+        "SELECT l.role||' '||coalesce(l.wallet_id,'-')||' '||coalesce(l.transaction_id,'-') FROM custody_component_legs l ORDER BY 1")
+    };
+    let before = (stated(), legs());
+    exported(
+        &book,
+        "Second",
+        &[
+            (0, 1_000_000),
+            (1, -200_300),
+            (3, -100_300),
+            (5, 777),
+            (6, 9_000),
+        ],
+    );
+    price("1", "import");
+    let processed = run(&book, &["journals", "process"]);
+    assert_eq!(
+        processed["wallets_joined"][0]["joined"], "Second",
+        "{processed}"
+    );
+    assert_eq!((stated(), legs()), before);
+    assert_eq!(wallets(&book), ["First wasabi 4", "Other wasabi 1"]);
+    assert_eq!(names(&report(&book)["blockers"]).join(" "), blocked);
+}
+
+/// What the owner did in both wallets, an amount they state differently, or
+/// rows nobody can match keep them apart and whole. Their coins still count
+/// once, in either order, and again when one of the wallets goes.
+#[test]
+fn wallets_that_cannot_join_stay_whole() {
+    let line = |n: usize, way: &str, amount: &str| {
+        format!(
+            "2025-01-0{}T10:00:00Z,{},{way},BTC,{amount},0\n",
+            n + 1,
+            txid(n)
+        )
+    };
+    let both = line(0, "inbound", "0.01") + &line(1, "outbound", "0.002");
+    let no_txid = "2025-01-08T10:00:00Z,,inbound,BTC,0.0005,0\n";
+    let mark = |book: &Sandbox, wallet: &str| {
+        let row = id(book, wallet, 1);
+        run(
+            book,
+            &["loans", "mark", "--txid", &row, "--as", "collateral"],
+        );
+    };
+    let cases: [(&str, String, String, i64); 4] = [
+        ("reviewed", both.clone(), both.clone(), 800_000),
+        (
+            "amount",
+            both.clone() + &line(2, "inbound", "0.003"),
+            both.clone() + &line(2, "inbound", "0.004"),
+            1_100_000,
+        ),
+        (
+            "no txid",
+            both.clone() + no_txid,
+            both.clone() + no_txid,
+            850_000,
+        ),
+        (
+            "batch",
+            both.clone() + &line(1, "outbound", "0.001"),
+            both.clone() + &line(1, "outbound", "0.001"),
+            700_000,
+        ),
+    ];
+    for (case, first, second, sats) in cases {
+        let book = home();
+        csv(&book, "First", &first);
+        csv(&book, "Second", &second);
+        if case == "reviewed" {
+            mark(&book, "First");
+            mark(&book, "Second");
+        }
+        let kept = || {
+            book.query_strings(
+                "SELECT w.label||' '||count(*) FROM transactions t JOIN wallets w ON w.id=t.wallet_id
+                 WHERE w.label IN ('First','Second') GROUP BY w.label ORDER BY w.label",
+            )
+        };
+        let before = kept();
+        assert_eq!(held(&book), sats, "{case}: {:?}", wallets(&book));
+        let refused = book.machine(&["wallets", "merge", "--wallet", "Second", "--into", "First"]);
+        let why = refused.text();
+        assert!(why.contains("wallet_in_review"), "{case}: {why}");
+        assert_eq!(kept(), before, "{case}");
+        assert!(noted(&book), "{case}");
+        // Nothing moves on another run, and the copy counts once it is alone.
+        assert_eq!(held(&book), sats, "{case}");
+        run(
+            &book,
+            &["wallets", "delete", "--wallet", "First", "--cascade"],
+        );
+        let alone = if case == "amount" {
+            sats + 100_000
+        } else {
+            sats
+        };
+        assert_eq!(held(&book), alone, "{case}: {:?}", wallets(&book));
+    }
+}
+
+/// The owner worked with both the imported history and the synced keys of one
+/// wallet. Balance, book and coins still state it once.
+#[test]
+fn a_synced_wallet_and_its_history_in_use_count_once() {
+    let book = home();
+    let path = book.path("segwit.txt");
+    std::fs::write(&path, SEGWIT).unwrap();
+    let file = path.to_str().unwrap();
+    run(
+        &book,
+        &["wallets", "create", "--label", "Keys", "--kind", "wasabi"],
+    );
+    let add = [
+        "wallets",
+        "add-key",
+        "--wallet",
+        "Keys",
+        "--descriptor-file",
+        file,
+        "--script-type",
+        "p2wpkh",
+    ];
+    run(&book, &add);
+    let derived = run(
+        &book,
+        &["wallets", "derive", "--wallet", "Keys", "--count", "1"],
+    );
+    let own = |n: usize, of: &str| derived[n][of].as_str().unwrap().to_owned();
+    let script = |n: usize| own(n, "script_pubkey");
+    let server = server(vec![
+        (
+            vec![(99, 0, FOREIGN.into(), 1_001_000)],
+            vec![(script(0), 1_000_000)],
+        ),
+        (
+            vec![(0, 0, script(0), 1_000_000)],
+            vec![(FOREIGN.into(), 200_000), (script(1), 799_700)],
+        ),
+    ]);
+    let url = server.base();
+    run(
+        &book,
+        &[
+            "backends",
+            "create",
+            "node",
+            "--kind",
+            "esplora",
+            "--url",
+            url,
+            "--chain",
+            "bitcoin",
+            "--network",
+            "main",
+        ],
+    );
+    run(
+        &book,
+        &[
+            "wallets",
+            "update",
+            "--wallet",
+            "Keys",
+            "--backend",
+            "node",
+            "--gap-limit",
+            "5",
+        ],
+    );
+    run(&book, &["wallets", "sync", "--wallet", "Keys"]);
+    let history = path.with_file_name("history.json");
+    let row = |n: usize, sats: i64| {
+        json!({"tx": txid(n), "datetime": 1_736_000_000 + n * 86_400, "height": 878_000 + n,
+            "amount": sats, "label": "", "islikelycoinjoin": false})
+    };
+    let coin = json!({"txid": txid(1), "index": 1, "amount": 799_700, "address": own(1, "address"),
+        "anonymityScore": 1, "confirmed": true, "confirmations": 9, "keyPath": "84'/0'/0'/1/0"});
+    let bundle = json!({"gethistory": [row(0, 1_000_000), row(1, -200_300)], "listcoins": [coin]});
+    std::fs::write(&history, bundle.to_string()).unwrap();
+    run(
+        &book,
+        &[
+            "wallets", "create", "--label", "History", "--kind", "wasabi",
+        ],
+    );
+    let import = ["wallets", "import-wasabi", "--wallet", "History", "--file"];
+    run(&book, &[&import[..], &[history.to_str().unwrap()]].concat());
+    // A price of the owner's own in both.
+    book.sql(
+        "UPDATE transactions SET fiat_currency='EUR',fiat_rate=90000,fiat_rate_exact='90000',fiat_price_source='manual'",
+    );
+    assert_eq!(held(&book), 799_700, "{:?}", wallets(&book));
+    let blocked = report(&book)["blockers"].clone();
+    assert!(names(&blocked).is_empty(), "{blocked}");
+    let lines =
+        book.daemon(&[json!({"request_id": "r", "kind": "ui.overview.snapshot", "args": {}})]);
+    let overview = &serde_json::from_str::<Value>(&lines[0]).unwrap()["data"];
+    let sats = |v: &Value| (v.as_f64().unwrap_or(0.0) * 1e8).round() as i64;
+    let shown: i64 = overview["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["kind"] != "backend")
+        .map(|c| sats(&c["balance"]))
+        .sum();
+    assert_eq!(shown, 799_700, "{overview}");
 }

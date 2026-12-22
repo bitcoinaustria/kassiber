@@ -802,7 +802,7 @@
       "removeAllTitle": "Alle Schlüssel entfernen?",
       "removeAllBody": "„{{wallet}}“ behält den importierten Verlauf, aktualisiert sich aber nicht mehr selbst.",
       "mergeTitle": "Wallets zusammenführen?",
-      "mergeBody": "Aus „{{wallet}}“ und „{{other}}“ wird eine Wallet mit allen Quellen. Jede Transaktion zählt danach einmal. Notizen, Tags und Belege bleiben. Das lässt sich nicht rückgängig machen.",
+      "mergeBody": "„{{wallet}}“ und „{{other}}“ werden ein Eintrag mit allen Quellen. Notizen, Tags und Prüfungen bleiben. Das lässt sich nicht rückgängig machen.",
       "addedTitle": "Schlüssel hinzugefügt",
       "addedBody": "Aktualisiere die Wallet, damit Kassiber die Transaktionen dieses Kontos lädt.",
       "removedTitle": "Quelle entfernt",
@@ -812,8 +812,12 @@
       "missingTitle": "Ein Schlüssel fehlt",
       "missingBody_one": "{{count}} Transaktion aus dem Verlauf passt nicht zu den Schlüsseln dieser Wallet. Wasabi hat einen für SegWit und einen für Taproot.",
       "missingBody_other": "{{count}} Transaktionen aus dem Verlauf passen nicht zu den Schlüsseln dieser Wallet. Wasabi hat einen für SegWit und einen für Taproot.",
-      "twiceTitle": "Diese Wallet ist doppelt im Buch",
-      "twiceBody": "„{{wallet}}“ hat denselben Verlauf, deshalb zählen die Coins zweimal."
+      "twiceTitle": "Diese Wallet hat zwei Einträge",
+      "twiceBody": "„{{wallet}}“ ist dieselbe Wallet. Gemeinsame Transaktionen zählen nur einmal. Du kannst beide zu einem Eintrag zusammenführen.",
+      "maybeTitle": "Vielleicht zwei Einträge für eine Wallet",
+      "maybeBody": "„{{wallet}}“ hat genau dieselben Eingänge. Ist es dieselbe Wallet, führe beide zusammen. Sonst ist nichts zu tun.",
+      "inReview": "An beiden Wallets hängen eigene Änderungen oder Prüfungen, deshalb kann keine von selbst wegfallen. Gezählt wird trotzdem alles nur einmal. Zum Zusammenführen füge den Schlüssel oder die Datei der einen bei der anderen hinzu und lösche sie danach.",
+      "badKey": "Das ist kein lesbarer öffentlicher Schlüssel, oder die Wallet hat ihn schon."
     }
   },
   "node": {
@@ -1540,7 +1544,10 @@
         "keysFirstTitle": "Fehlender Schlüssel ergänzt",
         "keysFirstBody": "Aktualisiere jetzt die Wallet. Danach kannst du den Verlauf aus Wasabi übernehmen.",
         "keysFailedTitle": "Verlauf übernommen, Schlüssel nicht",
-        "keysFailedBody": "Wasabi hat die Schlüssel nicht geliefert. Du kannst sie in der Wallet unter „Quellen“ hinzufügen."
+        "keysFailedBody": "Wasabi hat die Schlüssel nicht geliefert. Du kannst sie in der Wallet unter „Quellen“ hinzufügen.",
+        "errorOffline": "Kassiber ist offline. Schalte den Offline-Modus aus, um Wasabi auf diesem Computer zu lesen.",
+        "errorSettings": "Wasabis Einstellungen lassen sich nicht lesen. Prüfe, ob Wasabi normal startet, und versuche es erneut.",
+        "errorFirst": "Wähle zuerst eine Wallet aus Wasabi."
       }
     },
     "fileWallet": {

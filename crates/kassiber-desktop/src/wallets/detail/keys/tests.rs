@@ -7,6 +7,7 @@ use crate::app::{
 fn app() -> App {
     let mut a = quiet_app();
     a.locked = false;
+    a.onboarding.identity = Some(Default::default());
     a.route = Route("/connections/w".into());
     let connections = json!([
         {"id": "w", "kind": "wasabi", "chain": "bitcoin", "label": "Everyday"},
@@ -51,7 +52,7 @@ fn respond(a: &mut App, kind: &str, data: Value) {
 fn data() -> Value {
     json!({"sources": {"takes_keys": true, "histories": ["wasabi_bundle"], "unexplained": 3,
         "keys": [{"id": "k1", "script_types": ["p2wpkh"], "used": true, "removable": true}],
-        "twice": {"wallet_id": "older", "wallet": "Older"}}})
+        "twice": {"wallet_id": "older", "wallet": "Older", "certain": true}}})
 }
 
 fn opened() -> App {
@@ -106,7 +107,7 @@ fn a_key_is_added_once_bound_to_the_wallet_and_never_kept() {
     );
     a.pump();
     let d = a.wallets.detail.keys.dialog.as_ref().unwrap();
-    assert!(d.pending.is_none() && d.error.as_ref().unwrap().contains("already has"));
+    assert!(d.pending.is_none() && d.error.as_ref().unwrap() == &t(&k("badKey")));
     submit(&mut a);
     assert!(close(&mut a));
     let toasts = a.toasts.len();

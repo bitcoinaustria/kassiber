@@ -41,8 +41,8 @@ pub mod psbt_privacy;
 pub mod spend_cost;
 pub use lifecycle::keys::key_material;
 pub use lifecycle::{
-    account as resolve_account, duplicate_wallets, execute, execute_with_creation_identity,
-    join_new_wallets, CreationIdentity, Operation,
+    account as resolve_account, copies, duplicate_wallets, execute, execute_with_creation_identity,
+    join_new_wallets, wallets_with_copies, CreationIdentity, Operation, Twin, COPY_REASON,
 };
 pub mod descriptors;
 pub mod fetch;

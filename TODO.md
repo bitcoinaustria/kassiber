@@ -2514,6 +2514,10 @@ See [tax countries](docs/reference/tax-countries.md) and
   Windows. The tests use a stand-in built from Wasabi's public source.
 - [ ] Reading a history from Wasabi holds the daemon's request loop for up to
   100 seconds when Wasabi hangs. Move it to a worker.
+- [ ] Merging a wallet into a book with 100,000 journal postings takes about
+  10 ms per dropped transaction, because `journal_quantity_postings` has no
+  index on `transaction_id`. Undoing an import and deleting a wallet pay the
+  same.
 - [ ] Repair synced wallets into which an older version imported a Wasabi
   bundle: `source_format="wasabi_bundle"` hides their synced coins.
 - [ ] Recognise BTCPay wallets that are also in the book by file or key; the

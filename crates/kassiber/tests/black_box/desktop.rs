@@ -408,12 +408,26 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
     assert_eq!(known(&read(false).0), (json!(3), json!(true)));
     book.sql(&format!("UPDATE wallets SET kind='address' {alltag}"));
     assert_eq!(known(&read(false).0), (json!(3), json!(false)));
+    // Without a common coin, shared receipts alone are no wallet.
+    book.sql(&format!("UPDATE wallets SET kind='wasabi' {alltag}"));
+    book.sql("UPDATE wallet_utxos SET vout=vout+7");
+    assert_eq!(known(&read(false).0), (json!(3), json!(true)));
+    let send = format!("{of} AND direction='outbound' AND amount>0");
+    book.sql(&format!(
+        "UPDATE transactions SET amount=amount+1 WHERE {send}"
+    ));
+    assert_eq!(read(false).0["same"], Value::Null);
+    book.sql(&format!(
+        "UPDATE transactions SET amount=amount-1 WHERE {send}"
+    ));
+    book.sql("UPDATE wallet_utxos SET vout=vout-7");
     // An exchange, and the other side of a payment, only share the transaction.
     book.sql(&format!("UPDATE wallets SET kind='kraken' {alltag}"));
     assert_eq!(read(false).0["same"], Value::Null);
     let flip = "CASE direction WHEN 'inbound' THEN 'outbound' ELSE 'inbound' END";
     book.sql(&format!(
-        "UPDATE wallets SET kind='wasabi' {alltag}; UPDATE transactions SET direction={flip} WHERE {of};"
+        "UPDATE wallets SET kind='wasabi' {alltag}; UPDATE transactions SET direction={flip} WHERE {of};
+         UPDATE wallet_utxos SET vout=vout+7;"
     ));
     assert_eq!(read(false).0["same"], Value::Null);
 

@@ -6,6 +6,7 @@ mod legacy;
 mod overlap;
 mod pipeline;
 mod pricing;
+mod same_wallet;
 mod sources;
 
 pub use legacy::{refresh_drifted_legacy_pair_components, ConsolidationResult, LegacyRefresh};
@@ -16,6 +17,7 @@ pub use overlap::{
 pub use pipeline::{
     prepare_journals, repair_journal_inputs, with_prebuild, Prepared, RepairedInputs,
 };
+pub(crate) use same_wallet::EXCLUDED_BY;
 
 pub struct PricingScope<'a> {
     pub profile_id: &'a str,

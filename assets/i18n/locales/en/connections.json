@@ -802,7 +802,7 @@
       "removeAllTitle": "Remove all keys?",
       "removeAllBody": "“{{wallet}}” keeps its imported history but no longer refreshes itself.",
       "mergeTitle": "Merge these wallets?",
-      "mergeBody": "“{{wallet}}” and “{{other}}” become one wallet with all sources. Each transaction then counts once. Notes, tags and attachments stay. This cannot be undone.",
+      "mergeBody": "“{{wallet}}” and “{{other}}” become one entry with all sources. Notes, tags and reviews stay. This cannot be undone.",
       "addedTitle": "Key added",
       "addedBody": "Refresh the wallet so Kassiber loads this account's transactions.",
       "removedTitle": "Source removed",
@@ -812,8 +812,12 @@
       "missingTitle": "A key is missing",
       "missingBody_one": "{{count}} transaction in the history does not match this wallet's keys. Wasabi has one for SegWit and one for Taproot.",
       "missingBody_other": "{{count}} transactions in the history do not match this wallet's keys. Wasabi has one for SegWit and one for Taproot.",
-      "twiceTitle": "This wallet is in the book twice",
-      "twiceBody": "“{{wallet}}” has the same history, so its coins count twice."
+      "twiceTitle": "This wallet has two entries",
+      "twiceBody": "“{{wallet}}” is the same wallet. Transactions they share count only once. You can merge both into one entry.",
+      "maybeTitle": "Possibly two entries for one wallet",
+      "maybeBody": "“{{wallet}}” received exactly the same payments. If it is the same wallet, merge them. Otherwise there is nothing to do.",
+      "inReview": "Both wallets have your own edits or reviews, so neither can go by itself. Everything still counts only once. To merge them, add the key or file of one to the other, then delete the first.",
+      "badKey": "This is not a readable public key, or the wallet already has it."
     }
   },
   "node": {
@@ -1540,7 +1544,10 @@
         "keysFirstTitle": "Missing key added",
         "keysFirstBody": "Refresh the wallet now. After that you can take over the history from Wasabi.",
         "keysFailedTitle": "History taken over, keys not",
-        "keysFailedBody": "Wasabi did not return the keys. You can add them in the wallet under “Sources”."
+        "keysFailedBody": "Wasabi did not return the keys. You can add them in the wallet under “Sources”.",
+        "errorOffline": "Kassiber is offline. Turn off offline mode to read the Wasabi on this computer.",
+        "errorSettings": "Wasabi's settings could not be read. Check that Wasabi opens normally, then try again.",
+        "errorFirst": "Pick a wallet from Wasabi first."
       }
     },
     "fileWallet": {

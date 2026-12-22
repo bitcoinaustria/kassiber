@@ -104,15 +104,14 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         return;
     }
     if let Some(error) = &r.error {
-        let hint = r.error_detail["hint"].as_str().unwrap_or_default();
+        let code = r.error_detail["code"].as_str().unwrap_or_default();
         if let Some(d) = &mut a.wallets.detail.keys.dialog {
             d.pending = None;
-            d.error = Some(
-                format!("{error}. {hint}")
-                    .trim_end_matches([' ', '.'])
-                    .to_owned()
-                    + ".",
-            );
+            d.error = Some(match (code, &d.ask) {
+                ("wallet_in_review", _) => t(&k("inReview")),
+                ("validation", Ask::Add(_)) => t(&k("badKey")),
+                _ => error.clone(),
+            });
         }
         return;
     }
@@ -218,13 +217,18 @@ fn submit(a: &mut App) {
 
 // ---- View ------------------------------------------------------------------------------------
 
+/// Whether another entry of the book is this wallet. Its coins are then not all counted here.
+pub(super) fn twice(a: &App) -> bool {
+    current(a).is_some_and(|s| s.data["twice"]["certain"] == true)
+}
+
 /// The Status card's rows: a missing key, and the same wallet a second time.
 pub(super) fn status_rows(a: &App, tk: &Tk) -> Vec<El> {
     let Some(s) = current(a) else {
         return vec![];
     };
-    let (_, _, ink) = ui::amber(tk);
-    let line = |key: &str, glyph, title: String, body: String, action: El| {
+    let (_, _, amber) = ui::amber(tk);
+    let line = |key: &str, glyph, ink, title: String, body: String, action: El| {
         ui::status_row(
             tk,
             key,
@@ -251,17 +255,25 @@ pub(super) fn status_rows(a: &App, tk: &Tk) -> Vec<El> {
         rows.push(line(
             "wd-status-key-missing",
             &I::KEY_ROUND,
+            amber,
             t(&k("missingTitle")),
             tc(&k("missingBody"), n as usize, &[]),
             action("wd-key-missing-add", "add").on_press(open_add),
         ));
     }
     if let Some(name) = s.data["twice"]["wallet"].as_str() {
+        // An offer, not a problem: shared transactions count once either way.
+        let (title, body) = if twice(a) {
+            ("twiceTitle", "twiceBody")
+        } else {
+            ("maybeTitle", "maybeBody")
+        };
         rows.push(line(
             "wd-status-twice",
-            &I::TRIANGLE_ALERT,
-            t(&k("twiceTitle")),
-            tr(&k("twiceBody"), &[("wallet", name)]),
+            &I::LINK_2,
+            tk.fg,
+            t(&k(title)),
+            tr(&k(body), &[("wallet", name)]),
             action("wd-merge", "merge").on_press(open_merge),
         ));
     }
@@ -510,7 +522,7 @@ pub(super) fn scene(a: &mut App, missing: bool, twice: bool) {
         generation: a.book_generation,
         data: json!({"takes_keys": true, "keys": keys, "histories": ["wasabi_bundle"],
             "unexplained": if missing { 18 } else { 0 },
-            "twice": twice.then(|| json!({"wallet_id": "other", "wallet": "Wasabi alt"}))}),
+            "twice": twice.then(|| json!({"wallet_id": "other", "wallet": "Wasabi alt", "certain": true}))}),
         ..State::default()
     };
 }
