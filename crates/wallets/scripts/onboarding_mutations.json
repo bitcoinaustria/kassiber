@@ -684,8 +684,8 @@
   {
     "id": "RV-material-fields",
     "file": "crates/wallets/src/lib.rs",
-    "find": "[\"descriptor\", \"change_descriptor\", \"sp_descriptor\"]\n        .into_iter()\n        .filter_map(|key| kassiber_envelope::get(config, key))",
-    "replace": "[\"descriptor\", \"change_descriptor\"]\n        .into_iter()\n        .filter_map(|key| kassiber_envelope::get(config, key))",
+    "find": "[\"descriptor\", \"change_descriptor\", \"sp_descriptor\"]\n                .into_iter()\n                .filter_map(|field| kassiber_envelope::get(key, field))",
+    "replace": "[\"descriptor\", \"change_descriptor\"]\n                .into_iter()\n                .filter_map(|field| kassiber_envelope::get(key, field))",
     "expect_failing": [
       "kassiber/desktop_onboarding:onboarding_reveal_plaintext_acknowledgement_and_material_match_python"
     ],

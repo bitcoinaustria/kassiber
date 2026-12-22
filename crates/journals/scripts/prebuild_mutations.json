@@ -302,8 +302,8 @@
   {
     "id": "JS-audit-clock-order",
     "file": "crates/journals/src/prebuild/overlap.rs",
-    "find": "let at = clock()?;\n        let id = identity()?;\n        let field = identity()?;",
-    "replace": "let id = identity()?;\n        let field = identity()?;\n        let at = clock()?;",
+    "find": "    let at = clock()?;\n    let id = identity()?;\n    conn.execute(",
+    "replace": "    let id = identity()?;\n    let at = clock()?;\n    conn.execute(",
     "expect_failing": ["prebuild_sources_clock_refusal_restores_earlier_audits"],
     "rule": "Refuse a failed clock before allocating that event's durable identities."
   },
