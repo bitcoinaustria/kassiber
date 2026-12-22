@@ -118,6 +118,18 @@ fn wallet_history_answers_without_a_current_sync_but_only_on_its_network() {
     .unwrap();
     let found = read_with(&conn, json!({})).unwrap();
     assert_eq!(found["hex"], encode::serialize_hex(&tx));
+    // A copy on the row must match the wallet's own, witness included.
+    assert_eq!(
+        read_with(&conn, json!({"hex": found["hex"]})).unwrap(),
+        found
+    );
+    let mut stripped = tx.clone();
+    stripped.input[0].witness.clear();
+    let stripped = json!({"hex": encode::serialize_hex(&stripped)});
+    assert_eq!(
+        read_with(&conn, stripped).unwrap_err().code,
+        "transaction_bytes_inconsistent"
+    );
     conn.execute("UPDATE chain_observer_instances SET network='main'", [])
         .unwrap();
     assert_eq!(

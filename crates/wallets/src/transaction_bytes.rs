@@ -153,15 +153,21 @@ fn observe(conn: &Connection, row: &str, backends: Option<&Config>) -> Result<Op
         return Ok(None);
     }
     let mut found = stored(&raw, txid)?;
-    if found.is_none() {
-        found = historical(conn, [&workspace, &profile, &wallet, &network], txid)?;
+    if let Some(tx) = historical(conn, [&workspace, &profile, &wallet, &network], txid)? {
+        agree(&mut found, tx, txid)?;
     }
     let source = match (found, backends) {
         (Some(tx), _) => Source::Local(Box::new(tx)),
-        (None, Some(backends)) => {
-            own_server(conn, backends, &kind, &config_json, &config, &network)
-                .map_or(Source::Missing, Source::Electrum)
-        }
+        (None, Some(backends)) => own_server(
+            conn,
+            backends,
+            &wallet,
+            &kind,
+            &config_json,
+            &config,
+            &network,
+        )
+        .map_or(Source::Missing, Source::Electrum),
         (None, None) => Source::Missing,
     };
     Ok(Some(Observed {
@@ -244,11 +250,13 @@ fn historical(
     Ok(found)
 }
 
-/// The Electrum server this wallet syncs from, if the user marked it as
-/// their own. No default or fallback server is ever chosen.
+/// The Electrum server this wallet last synced from, if it is still the
+/// wallet's configured one and the user marked it as their own. A default
+/// changed since that sync has never seen this wallet and is not asked.
 fn own_server(
     conn: &Connection,
     backends: &Config,
+    wallet: &str,
     kind: &str,
     config_json: &str,
     config: &Value,
@@ -275,7 +283,15 @@ fn own_server(
     {
         return None;
     }
-    Some(backend)
+    let synced: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM wallet_utxo_refreshes WHERE wallet_id=?1
+               AND backend_name=?2 AND backend_kind='electrum' AND chain='bitcoin')",
+            params![wallet, backend["name"].as_str()?],
+            |r| r.get(0),
+        )
+        .ok()?;
+    synced.then_some(backend)
 }
 
 /// The server learns the transaction ID only after its genesis block shows

@@ -176,7 +176,7 @@ fn only_an_expansion_with_the_setting_on_asks_for_a_lookup() {
                 elapsed: Default::default(),
             },
         );
-        assert!(!poll(&mut a) && a.sent.is_empty());
+        assert!(!drop_stale(&mut a) && a.sent.is_empty());
         press(&mut a);
         let expected = on && !offline && super::super::graph::auto::allowed_here();
         assert_eq!(a.sent[0].1["lookup"] == "wallet_electrum", expected);
@@ -244,7 +244,7 @@ fn a_parked_tab_keeps_no_bytes_and_payment_hashes_offer_none() {
         parked,
         pinned: true,
     }];
-    poll(&mut a);
+    drop_stale(&mut a);
     assert!(a.detail.tabs[0].parked.as_ref().unwrap().raw.is_none());
 
     let mut a = app();

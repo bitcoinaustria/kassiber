@@ -54,7 +54,9 @@ fn missing_bytes_only_ask_the_synced_wallets_own_server_on_request() {
         ('raw-wallet','w','p','Raw','address','{{"addresses":["bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"],"chain":"bitcoin","network":"main","backend":"raw-home","last_synced_at":"2025-06-01T00:00:00Z"}}','2025');
         INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,
         occurred_at,direction,asset,amount,fee,created_at) VALUES('raw-row','w','p','raw-wallet','{TXID}','txid',
-        'raw-fingerprint','2026','inbound','BTC',1000000,0,'2026');"#,
+        'raw-fingerprint','2026','inbound','BTC',1000000,0,'2026');
+        INSERT INTO wallet_utxo_refreshes(wallet_id,workspace_id,profile_id,backend_name,backend_kind,chain,network,last_seen_at)
+        VALUES('raw-wallet','w','p','raw-home','electrum','bitcoin','main','2025');"#,
         home.url(),
         spare.url()
     ));
@@ -98,6 +100,19 @@ fn missing_bytes_only_ask_the_synced_wallets_own_server_on_request() {
     desk.change(
         r#"UPDATE backends SET config_json='{"infrastructure_owner":"self"}' WHERE name='raw-home'"#,
     );
+    // The wallet follows the book's default, which changed after its sync.
+    let config = |sql: &str| {
+        desk.change(&format!(
+            "UPDATE wallets SET config_json={sql} WHERE id='raw-wallet'"
+        ))
+    };
+    config("json_remove(config_json,'$.backend')");
+    assert_eq!(
+        ask(&desk, &lookup)["data"],
+        unavailable,
+        "a server never synced"
+    );
+    config("json_set(config_json,'$.backend','raw-home')");
     desk.change(&format!(
         r#"UPDATE transactions SET raw_json='{{"raw_hex":"{hex}"}}' WHERE id='raw-row'"#
     ));

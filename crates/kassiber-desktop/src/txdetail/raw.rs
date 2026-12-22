@@ -9,6 +9,7 @@ use crate::{
     app::{App, Reply, Ticket, ToastTone},
     i18n::{t, tr},
     icons as I,
+    osleaks::clipboard::{self, Publication},
     theme::Tk,
     ui::{
         self,
@@ -33,6 +34,8 @@ pub(super) struct State {
     pending: Option<Ticket>,
     error: Option<&'static str>,
     shown: Option<Preview>,
+    /// A copy the system has not taken yet, and when to give up on it.
+    copying: Option<(rune::SecretCopy, f64)>,
 }
 
 struct Preview {
@@ -213,7 +216,7 @@ fn current<'a>(app: &App, o: &'a Open) -> Option<&'a State> {
 
 /// Drops bytes whose transaction, book or privacy state is no longer shown.
 /// A parked tab keeps none either; its section opens again on request.
-pub(crate) fn poll(app: &mut App) -> bool {
+fn drop_stale(app: &mut App) -> bool {
     for parked in app.detail.tabs.iter_mut().filter_map(|t| t.parked.as_mut()) {
         parked.raw = None;
     }
@@ -225,6 +228,54 @@ pub(crate) fn poll(app: &mut App) -> bool {
     }
     app.detail.open.as_mut().unwrap().raw = None;
     true
+}
+
+pub(crate) fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    let wait = std::time::Duration::from_millis(30);
+    let dropped = drop_stale(app);
+    let clock = app.clock;
+    let Some(state) = app.detail.open.as_mut().and_then(|o| o.raw.as_mut()) else {
+        return dropped;
+    };
+    let Some((copy, until)) = &state.copying else {
+        return dropped;
+    };
+    if copy.state() == rune::SecretState::Pending && clock < *until {
+        tx.wake_after(wait);
+        return dropped;
+    }
+    let taken = copy.state() == rune::SecretState::Holding;
+    if !taken {
+        copy.clear_now();
+    }
+    state.copying = None;
+    copied(app, taken);
+    true
+}
+
+fn copied(app: &mut App, taken: bool) {
+    let (tone, text) = if taken {
+        (ToastTone::Success, "transactions:raw.copied")
+    } else {
+        (ToastTone::Error, "transactions:raw.copyFailed")
+    };
+    app.toast(tone, &t(text), None, None);
+}
+
+fn copy(app: &mut App, serial: u64, tx: &mut Tx) {
+    let Some(hex) = preview_mut(app, serial).map(|p| p.hex.clone()) else {
+        return;
+    };
+    match clipboard::copy_reported(app, tx, hex) {
+        Publication::Complete(taken) => copied(app, taken),
+        Publication::Queued(handle) => {
+            let until = app.clock + 5.0;
+            if let Some(state) = app.detail.open.as_mut().and_then(|o| o.raw.as_mut()) {
+                state.copying = Some((handle, until));
+            }
+            tx.wake_after(std::time::Duration::from_millis(30));
+        }
+    }
 }
 
 /// The setting that already covers the graph's lookup from the wallet's own
@@ -258,11 +309,12 @@ fn toggle(app: &mut App, panel: u64) {
         pending: Some(ticket),
         error: None,
         shown: None,
+        copying: None,
     });
 }
 
 pub(super) fn reply(app: &mut App, r: &Reply) {
-    if poll(app) {
+    if drop_stale(app) {
         return;
     }
     let waiting = app
@@ -428,18 +480,7 @@ fn shown(tk: &Tk, p: &Preview, serial: u64) -> El {
                 &t("transactions:raw.copy"),
                 true,
             )
-            .on_press(move |a: &mut App, tx: &mut Tx| {
-                if let Some(p) = preview_mut(a, serial) {
-                    let hex = p.hex.clone();
-                    crate::osleaks::clipboard::copy(a, tx, hex);
-                    a.toast(
-                        ToastTone::Success,
-                        &t("transactions:raw.copied"),
-                        None,
-                        None,
-                    );
-                }
-            }),
+            .on_press(move |a: &mut App, tx: &mut Tx| copy(a, serial, tx)),
         )
         .children(pager(tk, p, serial));
     col()
@@ -545,6 +586,7 @@ pub(super) fn scene(app: &mut App, selected: usize) {
         pending: None,
         error: None,
         shown,
+        copying: None,
     });
 }
 

@@ -2242,10 +2242,10 @@ The desktop excludes this reply from its shared cache.
 `ui.transactions.raw` is an explicit desktop-only, admin-class read. It
 requires `expected_scope` and takes a transaction `row` of the active book. The
 row must be a Bitcoin observation with a transaction ID. The bytes come from
-the row's own stored observation, else from the wallet's stored BDK history,
-which needs no current sync. They must hash to the row's transaction ID, and
-two stored copies or a stored `wtxid` that disagree on the witness are refused
-with `transaction_bytes_inconsistent`.
+the row's own stored observation or the wallet's stored BDK history, which
+needs no current sync. They must hash to the row's transaction ID. Stored
+copies, or a stored `wtxid`, that disagree on the witness are refused with
+`transaction_bytes_inconsistent`.
 
 `lookup: "wallet_electrum"` additionally allows one request to the wallet's own
 Electrum server when no bytes are stored

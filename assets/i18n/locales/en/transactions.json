@@ -1518,6 +1518,7 @@
     "hint": "Point at a field to decode it. Click to keep its details here.",
     "copy": "Copy hex",
     "copied": "Raw transaction copied",
+    "copyFailed": "The raw transaction couldn't be copied. Try again.",
     "input": "Input",
     "output": "Output",
     "byte": "Byte {{at}}",
