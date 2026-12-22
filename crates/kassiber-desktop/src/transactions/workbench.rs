@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::model::*;
 use super::{Popup, changed};
 use crate::app::{App, Currency};
+use crate::chart::axes::{nice_ticks, tick_decimals};
 use crate::format;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -474,44 +475,14 @@ struct Bar {
     stats: Value,
 }
 
-/// Recharts' `getAdaptiveStep` (the default `niceTicks` algorithm).
-fn adaptive_step(rough: f64) -> f64 {
-    if rough <= 0.0 {
-        return 0.0;
+/// Five round ticks around a labelled zero, with a little air over the tallest bar. Counts get
+/// whole steps.
+fn flow_ticks(max_abs: f64, whole: bool) -> Vec<f64> {
+    let mut top = if max_abs > 0.0 { max_abs * 1.04 } else { 1.0 };
+    if whole {
+        top = (top / 2.0).ceil() * 2.0;
     }
-    let digits = rough.abs().log10().floor() + 1.0;
-    let unit = 10f64.powf(digits);
-    let ratio = rough / unit;
-    let scale = if digits != 1.0 { 0.05 } else { 0.1 };
-    let amend = (ratio / scale - 1e-12).ceil() * scale;
-    let step = amend * unit;
-    // decimal.js-light keeps this exact; trim the binary noise.
-    let mag = 10f64.powi(12 - step.abs().log10().ceil() as i32);
-    (step * mag).round() / mag
-}
-
-/// Recharts' `getTickValuesFixedDomain([min, max], tickCount)`: ticks from `min` by the nice
-/// step while below `max`, then `max` itself. A fixed numeric domain takes this path.
-fn fixed_domain_ticks(min: f64, max: f64, count: usize) -> Vec<f64> {
-    if min == max {
-        return vec![min];
-    }
-    let step = adaptive_step((max - min) / (count.max(2) - 1) as f64);
-    let mut out = Vec::new();
-    if step > 0.0 {
-        let mut i = 0;
-        loop {
-            let v = min + step * i as f64;
-            let v = (v * 1e10).round() / 1e10;
-            if v >= max || i > 1000 {
-                break;
-            }
-            out.push(v);
-            i += 1;
-        }
-    }
-    out.push(max);
-    out
+    nice_ticks(-top, top, 5)
 }
 
 /// Plot geometry of the Recharts BarChart: margins `{top 18, right 42, bottom 0, left 0}`,
@@ -592,12 +563,13 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
         count_total as usize,
         &[("buckets", &format::count(n_active))],
     );
-    // `flowAxisDomain`: ±1.12 × the largest absolute value (count mode at least 1).
     let max_abs = active
         .iter()
         .flat_map(|b| b.values.iter().map(|(_, v)| v.abs()))
         .fold(if ui.chart_count { 1.0 } else { 0.0 }, f64::max);
-    let domain = if max_abs == 0.0 { 1.0 } else { max_abs * 1.12 };
+    let ticks = flow_ticks(max_abs, ui.chart_count);
+    let domain = ticks[ticks.len() - 1];
+    let btc_decimals = tick_decimals(&ticks);
     let sel = ui.filters.chart.as_ref();
     let hide = app.prefs.hide_sensitive();
     let c = cur(app);
@@ -611,8 +583,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
         if fiat {
             format::fiat_compact(v, &c)
         } else {
-            // formatBtc(v, {precision 4, sign: v !== 0}) with every space removed.
-            format::btc(v, 4, v != 0.0).replace(' ', "")
+            format::btc(v, btc_decimals, v != 0.0).replace(' ', "")
         }
     };
     // Header: legend buttons over the metric/mode toggles, right.
@@ -708,7 +679,6 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
     let (x0, x1) = (PLOT_LEFT, (width - PLOT_RIGHT_MARGIN).max(PLOT_LEFT + 1.0));
     let (min, max) = (-domain, domain);
     let y_of = |v: f64| PLOT_BOTTOM - ((v - min) / (max - min)) as f32 * (PLOT_BOTTOM - PLOT_TOP);
-    let ticks = fixed_domain_ticks(min, max, 5);
     let tick_font = tk.px(10.0, 400.0);
     let tick_lh = tick_font.line_px();
     let mut plot = el()
@@ -1229,4 +1199,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.card_gap())
         .child(tiles)
         .child(card.child(chart(app, cx, tk, d, layer)))
+}
+
+#[test]
+fn flow_axis_steps_are_round_and_include_zero() {
+    let bar = 0.2528;
+    let ticks = flow_ticks(bar, false);
+    assert_eq!(ticks.len(), 5);
+    assert_eq!(ticks[2], 0.0);
+    assert!(ticks[4] > bar && ticks[4] == -ticks[0]);
+    assert!(tick_decimals(&ticks) <= 2, "{ticks:?}");
+    for n in [1.0, 3.0, 13.0, 207.0] {
+        let ticks = flow_ticks(n, true);
+        assert!(ticks[4] >= n && ticks.iter().all(|t| t.fract() == 0.0));
+    }
 }

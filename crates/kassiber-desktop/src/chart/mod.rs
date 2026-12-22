@@ -7,7 +7,7 @@
 //! The web keeps the period per book in the persisted UI store and mirrors chart settings in
 //! the URL; here they live in `ChartUi` for the session.
 
-mod axes;
+pub(crate) mod axes;
 mod brush;
 mod controls;
 mod data;

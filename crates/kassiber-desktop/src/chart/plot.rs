@@ -333,6 +333,8 @@ pub fn plot(
     // Last-value reference lines and tags. The dashed lines go under the series: in the web
     // they sit exactly on the line in its own colour at 45 % and never show through it.
     let mut tags: Vec<El> = Vec::new();
+    // The heights of the tags in the left and right gutters: they cover the tick label there.
+    let mut tag_ys: [Vec<f32>; 2] = Default::default();
     let pct_span = geo.btc_axis.hi - geo.btc_axis.lo;
     let btc_label = |v: f64| {
         if geo.pct {
@@ -366,7 +368,12 @@ pub fn plot(
                     );
                 }
                 let w = 30f32.max((label.chars().count() as f32 * 5.8).round() + 10.0);
-                let x = if left { f.left + 2.0 } else { f.right + 2.0 };
+                let x = if left {
+                    f.left - 2.0 - w
+                } else {
+                    f.right + 2.0
+                };
+                tag_ys[usize::from(!left)].push(y);
                 tags.push(last_tag(
                     series,
                     vk,
@@ -698,11 +705,16 @@ pub fn plot(
                 .child(text(label).font(tick_style).color(tick_ink)),
         );
     }
+    // A label under a tag showed only its cut-off rest ("25 000" over half of "EUR").
+    let covered = |side: usize, y: f32, lines: usize| {
+        let reach = (TAG_H + lines as f32 * TICK_LINE) / 2.0;
+        tag_ys[side].iter().any(|t| (t - y).abs() < reach)
+    };
     if values_shown {
         let btc_tick_decimals = super::axes::tick_decimals(&geo.btc_axis.ticks);
         for t in &geo.btc_axis.ticks {
             let y = c.y_btc(*t);
-            if y.is_finite() {
+            if y.is_finite() && !covered(0, y, 1) {
                 let n = labels.len();
                 labels.push(
                     row()
@@ -730,6 +742,9 @@ pub fn plot(
                     // Recharts' `Text` wraps at spaces when the label is wider than the axis
                     // (64 − 6 − 4 = 54 pt): `120 000` over `EUR`, centred on the value.
                     let lines = super::metrics::wrap(&format::fiat_price(*t, c.cur), 10.0, 54.0);
+                    if covered(1, y, lines.len()) {
+                        continue;
+                    }
                     let top = y - lines.len() as f32 * TICK_LINE / 2.0;
                     let mut col_el = rune::col()
                         .key(format!("fiattick-{vk}-{}", labels.len()))
@@ -837,8 +852,7 @@ pub fn plot(
         )
         .children(labels)
         .children(dots)
-        // The last-value tags cover the dots and the axis ticks (the web's `zIndex={2100}`):
-        // zoomed in, the first dot can sit on the balance tag at the plot's left edge.
+        // The last-value tags sit in the gutters, off the lines and dots.
         .children(tags)
         .children(overlays)
         .child(cursor_layer);
@@ -923,7 +937,7 @@ fn surface(key: &str) -> El {
     el().key(key.to_owned()).instant_changes()
 }
 
-/// One last-value tag: the pill on the plot's edge at `y`, `w` wide, in its series' colour.
+/// One last-value tag: the pill beside the plot's edge at `y`, `w` wide, in its series' colour.
 /// Keyed per series and view: an unkeyed tag was matched by its index among the plot's children,
 /// so a range change that shifted the label and dot counts handed it the full-plot cursor layer's
 /// rect, and the balance tag swept the whole chart orange while it shrank back to its place.
