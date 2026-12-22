@@ -1495,7 +1495,11 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   environment. It limits text to 1 MiB and QR images to 4096 × 4096 pixels.
   The parent enforces a five-second timeout, revalidates at most 16 public
   policies in a 64 KiB reply and derives addresses locally. Neither this read
-  nor the device catalog contacts a wallet, USB device or provider. The
+  nor the device catalog contacts a wallet, USB device or provider. **Find USB devices** and
+  **Read from device** are separate local actions: the first lists USB HID
+  devices once and asks a single Ledger whether its Bitcoin app is open, the
+  second requests the master fingerprint and one public account key from the
+  chosen device. Neither polls, signs or opens a network connection. The
   review is sensitive and unavailable to AI and MCP. Saving uses the reviewed
   policy without reopening the file. Sync requires a separate opt-in.
 - **Clipboard.** Every copy (addresses, transaction ids, `txid:vout`, payment

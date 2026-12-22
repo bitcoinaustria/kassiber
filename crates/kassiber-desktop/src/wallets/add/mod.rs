@@ -27,6 +27,7 @@ mod public;
 pub mod scanner;
 mod setup;
 mod submit;
+mod usb;
 
 use crate::gpu::Frost;
 use std::collections::HashMap;
@@ -314,6 +315,7 @@ pub struct State {
     /// Derived addresses (`previewAddresses`): branch, index, address.
     pub preview_addresses: Option<Vec<(String, u64, String)>>,
     import: public::Import,
+    usb: usb::State,
     hardware: bool,
     pub preview_error: Option<String>,
     pub preview_pending: bool,
@@ -785,6 +787,9 @@ fn setup_back(a: &mut App) {
     if submitting(a) {
         return;
     }
+    if usb::cancel(a) {
+        return;
+    }
     if st(a).step == Step::Source {
         stm(a).hardware = false;
         return;
@@ -869,12 +874,20 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     let height = (if importing && !public::available(app) {
         tk.r(15.)
     } else if hardware && win_w >= tk.r(45.) {
-        tk.r(29.)
+        tk.r(usb::catalog_height(app, 3))
     } else if hardware && win_w >= tk.r(34.) {
-        tk.r(36.)
+        tk.r(usb::catalog_height(app, 2))
+    } else if usb::busy(app) {
+        tk.r(if usb::pairing(app).is_some() {
+            27.
+        } else {
+            22.
+        })
     } else if importing && !st(app).import.advanced {
         if reviewing || !st(app).import.accounts.is_empty() {
             tk.r(41.)
+        } else if usb::model(app).is_some() {
+            tk.r(43.)
         } else if st(app).form.wallet_material.text.is_empty() && st(app).setup_error.is_none() {
             tk.r(27.)
         } else {
@@ -996,7 +1009,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         true,
     )
     .on_press(close);
-    let primary = if hardware {
+    let primary = if hardware || usb::busy(app) {
         el()
     } else if importing && !reviewing {
         let ready = public::ready(app);
@@ -1216,6 +1229,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         stm(app).scanner = scanner::State::default();
         changed = true;
     }
+    if !app.ov.add_open {
+        changed |= usb::poll(app, tx);
+    }
     if app.ov.add_open {
         // The web's `useEffect([selected])`: a new selection gets a fresh form.
         let sel = selected(app);
@@ -1225,6 +1241,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         }
         changed |= btcpay::poll(app, tx);
         changed |= scanner::poll(app);
+        changed |= usb::poll(app, tx);
         if let Some(key) = stm(app).focus_required.take() {
             tx.focus(key.to_owned(), true);
             changed = true;
@@ -1304,6 +1321,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         } else if st(app).select.is_some() {
             stm(app).select = None;
         } else if (st(app).step == Step::Source && st(app).hardware)
+            || usb::busy(app)
             || public::review(app).is_some()
             || !st(app).import.accounts.is_empty()
         {
@@ -1470,6 +1488,22 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-add-hardware", |a| {
         scene_pick(a, "descriptor");
         stm(a).hardware = true;
+    }),
+    #[cfg(feature = "tooling")]
+    ("wallets-add-usb-found", |a| {
+        scene_pick(a, "descriptor");
+        stm(a).hardware = true;
+        usb::scene_found(a);
+    }),
+    ("wallets-add-usb", |a| {
+        scene_pick(a, "descriptor");
+        picker::open_device(a, "coldcard");
+    }),
+    #[cfg(feature = "tooling")]
+    ("wallets-add-usb-wait", |a| {
+        scene_pick(a, "descriptor");
+        picker::open_device(a, "bitbox");
+        usb::scene_wait(a);
     }),
     ("wallets-add-key", |a| {
         crate::wallets::scene_route(a, "/connections");
@@ -1711,6 +1745,24 @@ mod tests {
                 panic!("missing element {key:?}; present keys: {keys:?}")
             })
             .rect
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn a_select_menu_highlights_its_rows_over_the_whole_field() {
+        let mut rt = headless_descriptor_runtime();
+        rt.state.locked = false;
+        // A bare key asks for its address type.
+        let key = PUBLIC_SAMPLE.split([']', '/']).nth(4).unwrap();
+        assert!(key.starts_with("xpub"));
+        on_material_scanned(&mut rt.state, key.into());
+        stm(&mut rt.state).select = Some("connection-script-type".into());
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+        let field = el_rect(&rt, "connection-script-type");
+        let row = el_rect(&rt, "connection-script-type-opt-p2wpkh");
+        assert!(field[2] - row[2] < rt.state.tk().r(1.), "{field:?} {row:?}");
     }
 
     #[cfg(feature = "tooling")]
