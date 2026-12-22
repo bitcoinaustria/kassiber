@@ -1267,8 +1267,8 @@ impl RealBook {
     fn hold_wasabi_read(&mut self, answer: &mut serde_json::Value) -> Result<(), AppError> {
         let profile_id = self.context()?.profile_id;
         let bundle = answer["bundle"].take();
-        answer["matches"] =
-            kassiber_wallets::file_import::wasabi_matches(self.conn()?, &profile_id, &bundle)?;
+        answer["same"] =
+            kassiber_wallets::file_import::wasabi_same_wallet(self.conn()?, &profile_id, &bundle)?;
         let id: String = self
             .conn()?
             .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))

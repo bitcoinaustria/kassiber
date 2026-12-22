@@ -42,50 +42,60 @@ fn key(k: &str) -> String {
     format!("connections:add.wasabi.connect.{k}")
 }
 
-/// Whether this form reads from Wasabi, and has no history yet to import.
+/// Whether this form reads from Wasabi, and has nothing to import yet, or at all.
 pub fn waiting(app: &App) -> bool {
     let f = &st(app).form;
     f.wasabi_mode == "connect"
         && super::meta::meta(super::selected(app).id).source_format == Some("wasabi_bundle")
         && f.wasabi_read.as_ref().is_none_or(|read| {
             count(read, "transactions") == 0
-                || (!super::history_uses_existing(app) && covered(read).is_some_and(|c| c.1))
+                || matches!(place(app, read), Place::Covered | Place::Other)
         })
 }
 
-/// Whether `m` holds most of the history: the same wallet, not one it traded with.
-fn most(read: &Value, m: &Value) -> bool {
-    count(m, "known") * 2 >= count(read, "transactions")
+/// Where the read history goes. The daemon recognised the wallet; nobody has to choose.
+#[derive(PartialEq)]
+enum Place {
+    /// A new wallet, or the existing one this dialog was opened for.
+    Here,
+    /// The wallet in the book that has this history gets what is missing.
+    Update,
+    /// That wallet fetches its transactions itself.
+    Covered,
+    /// The dialog was opened for a wallet, and the history is another one's.
+    Other,
 }
-
-/// A wallet with its own source that already has this history, and whether it has most of it.
-/// Importing again would count its coins twice.
-fn covered(read: &Value) -> Option<(&Value, bool)> {
-    if matches(read).any(|m| m["update"] == true && most(read, m)) {
-        return None;
+fn place(app: &App, read: &Value) -> Place {
+    let same = &read["same"];
+    if !same.is_object() {
+        return Place::Here;
     }
-    matches(read)
-        .filter(|m| m["update"] != true)
-        .max_by_key(|m| count(m, "known"))
-        .map(|m| (m, most(read, m)))
+    if super::history_uses_existing(app) {
+        return match super::history_target(app) {
+            Some(wallet) if wallet["id"] == same["wallet_id"] => Place::Here,
+            _ => Place::Other,
+        };
+    }
+    if same["update"] == true {
+        Place::Update
+    } else {
+        Place::Covered
+    }
 }
 
-/// The existing wallet the user chose to update: id and label. Pasted responses and files
+/// Whether the read history goes into a new wallet, which needs a name.
+pub fn names_wallet(app: &App) -> bool {
+    !waiting(app) && target(&st(app).form).is_none()
+}
+
+/// The wallet in the book this history belongs to: id and label. Pasted responses and files
 /// never go there: only the read history was compared with it.
 pub fn target(f: &Form) -> Option<(String, String)> {
-    if f.wasabi_mode != "connect" {
-        return None;
-    }
-    let id = f.wasabi_target.as_deref()?;
-    let read = f.wasabi_read.as_ref()?;
-    matches(read)
-        .find(|m| m["wallet_id"] == id)
-        .map(|m| (id.to_owned(), text_of(m, "wallet")))
+    let same = &f.wasabi_read.as_ref()?["same"];
+    (f.wasabi_mode == "connect" && same["update"] == true)
+        .then(|| (text_of(same, "wallet_id"), text_of(same, "wallet")))
 }
 
-fn matches(read: &Value) -> impl Iterator<Item = &Value> {
-    read["matches"].as_array().into_iter().flatten()
-}
 fn count(v: &Value, k: &str) -> usize {
     v[k].as_u64().unwrap_or(0) as usize
 }
@@ -96,9 +106,7 @@ fn text_of(v: &Value, k: &str) -> String {
 /// Drops the picked history: another search or wallet replaces it.
 fn forget(app: &mut App) {
     super::inputs_changed(app);
-    let f = &mut stm(app).form;
-    f.wasabi_read = None;
-    f.wasabi_target = None;
+    stm(app).form.wasabi_read = None;
 }
 
 fn send(app: &mut App, kind: &str, args: Value, tag: &'static str) {
@@ -185,11 +193,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 fn answered(app: &mut App, read: Value) {
     let default = super::selected(app).title();
     let s = stm(app);
-    // A wallet that already holds most of this history is this wallet: offer to update it.
-    s.form.wasabi_target = matches(&read)
-        .find(|m| m["update"] == true)
-        .filter(|m| most(&read, m))
-        .and_then(|m| m["wallet_id"].as_str().map(str::to_owned));
     // The wallet's own name, unless the user already typed one.
     let typed = s.form.label.text.trim();
     let earlier = s
@@ -296,17 +299,17 @@ fn wallets(app: &App, tk: &Tk, names: &[String]) -> El {
     setup_field(tk, &t(&key("walletsLabel")), list, None, None)
 }
 
+/// The day of `time` without its hour: enough to recognise a history.
+fn date(time: &str) -> String {
+    let text = super::btcpay::format_medium(time);
+    text.rsplit_once(", ")
+        .map_or(text.clone(), |(day, _)| day.to_owned())
+}
+
 /// What was read, for the user to recognise their wallet.
 fn summary(tk: &Tk, read: &Value) -> El {
     let n = |k: &str, label: &str| tc(&key(label), count(read, k), &[]);
-    let day = |k: &str| {
-        read[k]
-            .as_str()
-            .map(super::btcpay::format_medium)
-            // The day is enough to recognise a history.
-            .map(|time| time.split(", ").next().unwrap_or_default().to_owned())
-            .unwrap_or_default()
-    };
+    let day = |k: &str| read[k].as_str().map(date).unwrap_or_default();
     let mut facts = vec![];
     if read["first"].is_string() {
         facts.push(tr(
@@ -334,53 +337,21 @@ fn summary(tk: &Tk, read: &Value) -> El {
     out
 }
 
-/// Update the wallet that already holds this history, or make a new one.
-fn targets(app: &App, tk: &Tk, read: &Value) -> El {
-    let chosen = st(app).form.wasabi_target.as_deref();
-    let total = count(read, "transactions");
-    let mut list = col().w_full().gap(tk.r(0.5)).role("radiogroup");
-    for (i, m) in matches(read)
-        .filter(|m| m["update"] == true)
-        .take(3)
-        .enumerate()
-    {
-        let id = text_of(m, "wallet_id");
-        let help = tc(
-            &key("targetUpdateHelp"),
-            total,
-            &[("known", &crate::format::count(count(m, "known")))],
-        );
-        let on = chosen == Some(id.as_str());
-        list = list.child(
-            card(
-                tk,
-                format!("add-wasabi-target-{i}"),
-                on,
-                tr(&key("targetUpdate"), &[("wallet", &text_of(m, "wallet"))]),
-                Some(help),
-            )
-            .on_press(move |a: &mut App| pick_target(a, Some(id.clone()))),
-        );
-    }
-    list = list.child(
-        card(
-            tk,
-            "add-wasabi-target-new".into(),
-            chosen.is_none(),
-            t(&key("targetNew")),
-            Some(t(&key("targetNewHelp"))),
-        )
-        .on_press(|a: &mut App| pick_target(a, None)),
-    );
-    setup_field(tk, &t(&key("targetLabel")), list, None, None)
-}
-fn pick_target(app: &mut App, id: Option<String>) {
-    super::inputs_changed(app);
-    stm(app).form.wasabi_target = id;
+/// What Kassiber does with the history, where it is not a new wallet.
+fn recognised(app: &App, tk: &Tk, read: &Value) -> Option<El> {
+    let k = match place(app, read) {
+        Place::Here => return None,
+        Place::Update => "sameUpdate",
+        Place::Covered => "sameCovered",
+        Place::Other => "sameOther",
+    };
+    let wallet = text_of(&read["same"], "wallet");
+    let text = tr(&key(k), &[("wallet", &wallet)]);
+    Some(notice(tk, Tone::Neutral, text))
 }
 
-/// The panel. `existing`: the dialog already imports into a named wallet.
-pub fn fields(app: &App, tk: &Tk, existing: bool) -> Vec<El> {
+/// The panel.
+pub fn fields(app: &App, tk: &Tk) -> Vec<El> {
     let s = &st(app).wasabi_connect;
     let mut out = vec![];
     if let Some(error) = &s.error {
@@ -404,20 +375,7 @@ pub fn fields(app: &App, tk: &Tk, existing: bool) -> Vec<El> {
     }
     if let Some(read) = &st(app).form.wasabi_read {
         out.push(summary(tk, read));
-        let covered = covered(read).filter(|_| !existing);
-        if let Some((m, whole)) = covered {
-            let k = if whole { "covered" } else { "coveredPart" };
-            let known = crate::format::count(count(m, "known"));
-            let vars = [("wallet", text_of(m, "wallet")), ("known", known)];
-            let vars = vars.each_ref().map(|(k, v)| (*k, v.as_str()));
-            let tone = if whole { Tone::Neutral } else { Tone::Warning };
-            let text = tc(&key(k), count(read, "transactions"), &vars);
-            out.push(notice(tk, tone, text));
-        }
-        let whole = covered.is_some_and(|c| c.1);
-        if !existing && !whole && matches(read).any(|m| m["update"] == true) {
-            out.push(targets(app, tk, read));
-        }
+        out.extend(recognised(app, tk, read));
     }
     out
 }
@@ -440,7 +398,7 @@ pub fn scene(app: &mut App, answers: &[(&'static str, Value)]) {
     }
 }
 
-pub fn sample(matches: Value) -> Vec<(&'static str, Value)> {
+pub fn sample(same: Value) -> Vec<(&'static str, Value)> {
     vec![
         (
             FIND,
@@ -450,8 +408,24 @@ pub fn sample(matches: Value) -> Vec<(&'static str, Value)> {
             READ,
             json!({"state": "ready", "wallet": "Alltag", "transactions": 142, "coinjoins": 18,
                 "unconfirmed": 1, "first": "2021-03-12T09:20:00Z", "last": "2026-12-20T18:02:00Z",
-                "syncing": false, "coins_unavailable": false, "matches": matches,
+                "syncing": false, "coins_unavailable": false, "same": same,
                 "read": "fixture-read"}),
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::i18n::{Lang, lang, set_lang};
+
+    #[test]
+    fn the_period_keeps_its_year_in_both_languages() {
+        let before = lang();
+        for lang in [Lang::En, Lang::De] {
+            set_lang(lang);
+            let day = super::date("2021-03-12T09:20:00Z");
+            assert!(day.contains("2021") && !day.contains(':'), "{day}");
+        }
+        set_lang(before);
+    }
 }

@@ -2505,6 +2505,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   100 seconds when Wasabi hangs. Move it to a worker.
 - [ ] Repair synced wallets into which an older version imported a Wasabi
   bundle: `source_format="wasabi_bundle"` hides their synced coins.
+- [ ] Recognise a wallet that is added twice through any route. Two wallets with
+  the same history count its coins twice; only **Connect to Wasabi** compares
+  them, not pasted or file imports, nor a descriptor added after a file.
 - [ ] Suggest wallets found in the default folders of Sparrow, Electrum and
   other wallet apps, on a press and with the same up-front notice as Wasabi.
 

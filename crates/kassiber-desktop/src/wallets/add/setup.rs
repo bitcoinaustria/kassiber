@@ -2142,9 +2142,9 @@ fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
         }),
     )];
     // Named once there is a wallet to name; an update keeps its own name.
-    let named = !connect || (f.wasabi_read.is_some() && f.wasabi_target.is_none());
+    let named = !connect || super::wasabi_connect::names_wallet(app);
     if connect {
-        out.extend(super::wasabi_connect::fields(app, tk, existing));
+        out.extend(super::wasabi_connect::fields(app, tk));
     }
     if named && !existing {
         out.push(label_field(app, tk));

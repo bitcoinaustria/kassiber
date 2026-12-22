@@ -979,9 +979,9 @@ situation the user can resolve is a state, not an error: `not_installed`,
 `busy`, `login_refused`, `not_loaded`, `not_found`, `unexpected_answer`. With `ready`,
 `find` returns the wallet names in `wallets`; `history` returns `wallet`,
 `transactions`, `coinjoins`, `unconfirmed`, `first`, `last`, `syncing`,
-`coins_unavailable`, `read` and `matches`. `matches` names the wallets of the
-book that already hold transactions of this history (`wallet_id`, `wallet`,
-`known`) and whether it can be imported there (`update`).
+`coins_unavailable`, `read` and `same`. `same` is the wallet of the book whose
+history this is, or null: `wallet_id`, `wallet`, `known` transactions, and
+whether the history can be imported there (`update`).
 
 The history itself stays in the daemon's memory: a long one is larger than a
 request line may be. `ui.wallets.import_file` takes the id in `read` as

@@ -101,8 +101,6 @@ pub struct Form {
     pub wasabi_mode: &'static str,
     /// What Wasabi answered for the picked wallet (`ui.backends.wasabi.history`).
     pub wasabi_read: Option<Value>,
-    /// The wallet the read history updates; `None` makes a new one.
-    pub wasabi_target: Option<String>,
     /// History, Coins, Wallet info, Additional.
     pub wasabi: [TextEdit; 4],
     /// "csv" | "json" (the generic CSV source's format select).
@@ -219,7 +217,6 @@ impl Form {
                 "bundle-file"
             },
             wasabi_read: None,
-            wasabi_target: None,
             wasabi: [te(""), te(""), te(""), te("")],
             source_format: "csv",
             bull_import_mode: "relevant",
@@ -1570,16 +1567,16 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-add-wasabi-read", |a| {
         scene_continue(a, "wasabi");
-        wasabi_connect::scene(a, &wasabi_connect::sample(serde_json::json!([])));
+        wasabi_connect::scene(a, &wasabi_connect::sample(serde_json::Value::Null));
     }),
     ("wallets-add-wasabi-update", |a| {
         scene_continue(a, "wasabi");
-        let known = serde_json::json!([{"wallet_id": "w", "wallet": "Wasabi Alltag", "known": 140, "update": true}]);
+        let known = serde_json::json!({"wallet_id": "w", "wallet": "Wasabi Alltag", "known": 140, "update": true});
         wasabi_connect::scene(a, &wasabi_connect::sample(known));
     }),
     ("wallets-add-wasabi-covered", |a| {
         scene_continue(a, "wasabi");
-        let known = serde_json::json!([{"wallet_id": "w", "wallet": "Hardware-Wallet", "known": 141, "update": false}]);
+        let known = serde_json::json!({"wallet_id": "w", "wallet": "Hardware-Wallet", "known": 141, "update": false});
         wasabi_connect::scene(a, &wasabi_connect::sample(known));
     }),
     ("wallets-add-wasabi-manual", |a| {

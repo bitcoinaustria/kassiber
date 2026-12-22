@@ -44,7 +44,7 @@ pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
 mod twentyone;
 mod wasabi;
-pub use wasabi::{matches as wasabi_matches, RECORDED as WASABI_RECORDED};
+pub use wasabi::{same_wallet as wasabi_same_wallet, RECORDED as WASABI_RECORDED};
 pub mod workbook;
 use crate::{config, database_error, invalidate_journals, lifecycle, network, resolve};
 use kassiber_envelope::{dict, s, AppError};

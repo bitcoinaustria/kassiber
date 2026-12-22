@@ -3752,12 +3752,11 @@ mod tests {
     }
 
     /// Nothing is asked of Wasabi before a press; the picked wallet's history imports into a new
-    /// wallet under its own name, or into the wallet that already holds most of it.
+    /// wallet under its own name, or into the wallet the daemon recognised, without a question.
     #[test]
     fn wasabi_is_read_only_on_a_press_and_updates_the_wallet_that_has_the_history() {
         use super::super::wasabi_connect as connect;
-        // Transactions a wallet in the book already has, and whether it takes the history.
-        for (known, update) in [(0, true), (1, true), (140, true), (1, false), (140, false)] {
+        for update in [None, Some(true), Some(false)] {
             let mut app = crate::app::tests::quiet_app();
             app.onboarding.identity = Some(Default::default());
             super::super::open(&mut app, Some("wasabi"));
@@ -3767,34 +3766,30 @@ mod tests {
                     .any(|(kind, _)| kind.starts_with("ui.backends.wasabi")),
                 "opening the dialog asks nothing"
             );
-            assert!(connect::waiting(&app));
-            let matches = match known {
-                0 => json!([]),
-                n => {
-                    json!([{"wallet_id": "w1", "wallet": "Existing", "known": n, "update": update}])
-                }
-            };
-            connect::scene(&mut app, &connect::sample(matches));
-            // A synced wallet that has it all needs no import.
-            assert_eq!(connect::waiting(&app), known == 140 && !update);
+            assert!(connect::waiting(&app) && !connect::names_wallet(&app));
+            let same = update.map_or(Value::Null, |update| {
+                json!({"wallet_id": "w1", "wallet": "Existing", "known": 140, "update": update})
+            });
+            connect::scene(&mut app, &connect::sample(same));
+            assert_eq!(connect::names_wallet(&app), update.is_none());
+            // A wallet that syncs itself needs no import.
+            assert_eq!(connect::waiting(&app), update == Some(false));
             if connect::waiting(&app) {
                 continue;
             }
             assert_eq!(txt(&st(&app).form.label), "Alltag");
-            // A few shared transactions are payments between two wallets.
-            assert_eq!(st(&app).form.wasabi_target.is_some(), known == 140);
-            // Switching to pasted responses leaves the compared wallet alone.
+            // Switching to pasted responses leaves the recognised wallet alone.
             stm(&mut app).form.wasabi_mode = "rpc";
             assert!(connect::target(&st(&app).form).is_none());
             stm(&mut app).form.wasabi_mode = "connect";
-            if known == 140 {
+            if update.is_some() {
                 // The hidden name of a new wallet does not hold up an update.
                 stm(&mut app).form.label = rune::TextEdit::new("");
             }
             assert!(validate(&mut app).is_empty());
             submit(&mut app);
             let (stage, kind, args) = sent(&app);
-            if known == 140 {
+            if update.is_some() {
                 assert_eq!(
                     (stage, kind.as_str()),
                     (Stage::ImportFile, "ui.wallets.import_file")

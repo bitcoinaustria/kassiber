@@ -1941,12 +1941,13 @@ is imported.
   opens the wallet in Wasabi.
 - Kassiber does not switch Wasabi's RPC server on. When it is off, the dialog
   shows the setting and the user changes it.
-- The dialog compares the history with the wallets in the book. A transaction
-  counts when its ID, direction and amount agree, so the other side of a
-  payment between two own wallets does not. A wallet filled from files can be
-  updated, and is preselected when it holds at least half of the history. A
-  wallet that syncs from its own backend is not offered: with half of the
-  history there, nothing needs importing.
+- Kassiber recognises a wallet that is already in the book, and asks nothing.
+  Transactions are stored per wallet, so a second wallet with the same history
+  would count its coins twice. A transaction agrees when its ID, direction and
+  amount do; the other side of a payment between two own wallets does not. When
+  at least half of the shorter history agrees, it is the same wallet. One
+  filled from files gets what is missing. One that syncs from its own backend
+  needs no import, and the dialog says so. Otherwise a new wallet is made.
 - The coin list is left out when Wasabi did not return it or is still loading
   blocks, so the stored coins stay as they are.
 - The import records a run. Undoing it from the connection's Imports panel

@@ -1196,12 +1196,14 @@ const OWN_SOURCE: [&str; 5] = [
     "silent-payment",
 ];
 
-/// The wallets of `profile` that already hold transactions of a history, most
-/// first, so its coins are not counted twice. A transaction counts only with
-/// the same direction and amount: the other side of a payment between two own
-/// wallets shares its id, and is another wallet. `update` says whether the
-/// history can be imported there; the others have their own source.
-pub fn matches(conn: &Connection, profile: &str, bundle: &Json) -> Result<Json, AppError> {
+/// The wallet of `profile` whose history this is, or null. Transactions are
+/// stored per wallet, so a second wallet with the same history would count its
+/// coins twice. One counts only with the same direction and amount: the other
+/// side of a payment between two own wallets shares its id, and is another
+/// wallet. Half of the shorter history must agree, so a wallet last imported
+/// long ago is still found. `update` says whether the history belongs there;
+/// a wallet with its own source fetches it itself, and is named first.
+pub fn same_wallet(conn: &Connection, profile: &str, bundle: &Json) -> Result<Json, AppError> {
     let rows: Vec<Json> = bundle["gethistory"]
         .as_array()
         .into_iter()
@@ -1213,35 +1215,36 @@ pub fn matches(conn: &Connection, profile: &str, bundle: &Json) -> Result<Json, 
             Some(json!([id, direction, msat.checked_abs()?]))
         })
         .collect();
-    let mut statement = conn
-        .prepare(
+    let found = conn
+        .query_row(
             // Wasabi's amount includes the fee; a synced wallet stores it apart.
             "WITH history(id,direction,msat) AS MATERIALIZED (
-               SELECT value->>0,value->>1,value->>2 FROM json_each(?2))
-             SELECT w.id,w.label,count(DISTINCT h.id),
-               w.kind IN ('wasabi','custom','ledgerlive')
-             FROM transactions t
-             JOIN history h ON h.id=lower(t.external_id) AND h.direction=t.direction
-               AND h.msat IN (t.amount,t.amount+t.fee)
-             JOIN wallets w ON w.id=t.wallet_id
-             WHERE t.profile_id=?1 AND t.asset='BTC' AND w.kind IN
-               ('wasabi','custom','descriptor','xpub','address','samourai','silent-payment','ledgerlive')
-             GROUP BY w.id ORDER BY 4 DESC,3 DESC,w.label,w.id",
+               SELECT value->>0,value->>1,value->>2 FROM json_each(?2)),
+             known AS (
+               SELECT t.wallet_id,count(DISTINCT h.id) AS known FROM transactions t
+               JOIN history h ON h.id=lower(t.external_id) AND h.direction=t.direction
+                 AND h.msat IN (t.amount,t.amount+t.fee)
+               WHERE t.profile_id=?1 AND t.asset='BTC' GROUP BY t.wallet_id)
+             SELECT w.id,w.label,k.known,w.kind IN ('wasabi','custom','ledgerlive') AS updatable
+             FROM known k JOIN wallets w ON w.id=k.wallet_id
+             WHERE w.kind IN
+               ('wasabi','custom','ledgerlive','descriptor','xpub','address','samourai','silent-payment')
+             AND k.known*2>=min((SELECT count(*) FROM history),
+               (SELECT count(*) FROM transactions t WHERE t.wallet_id=w.id AND t.asset='BTC'))
+             ORDER BY updatable,k.known DESC,w.label,w.id LIMIT 1",
+            params![profile, json!(rows).to_string()],
+            |r| {
+                Ok(json!({
+                    "wallet_id": r.get::<_, String>(0)?,
+                    "wallet": r.get::<_, String>(1)?,
+                    "known": r.get::<_, i64>(2)?,
+                    "update": r.get::<_, bool>(3)?,
+                }))
+            },
         )
+        .optional()
         .map_err(database_error)?;
-    let rows = statement
-        .query_map(params![profile, json!(rows).to_string()], |r| {
-            Ok(json!({
-                "wallet_id": r.get::<_, String>(0)?,
-                "wallet": r.get::<_, String>(1)?,
-                "known": r.get::<_, i64>(2)?,
-                "update": r.get::<_, bool>(3)?,
-            }))
-        })
-        .map_err(database_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(database_error)?;
-    Ok(Json::Array(rows))
+    Ok(found.unwrap_or(Json::Null))
 }
 
 /// `import_batches.record_batch` for a bundle file (06ddfc545) and for
