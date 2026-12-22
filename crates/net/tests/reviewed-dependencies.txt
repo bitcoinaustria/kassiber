@@ -59,7 +59,7 @@ sha2
 p256 ecdsa pkcs8 alloc
 # In-process OpenSSH release-signature verification (Ed25519 via
 # ed25519-dalek); no I/O, no transport. `signature` is ssh-key's own trait crate.
-ssh-key std ed25519
+ssh-key alloc ed25519
 signature
 tauri
 tauri-build
