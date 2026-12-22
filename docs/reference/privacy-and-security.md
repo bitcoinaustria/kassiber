@@ -355,9 +355,9 @@ server (`ui.transactions.raw` with `lookup: "wallet_electrum"`, row above). The
 section reads nothing until it is opened. Stored bytes always answer first.
 Loaded bytes stay in the open panel: they are not written to the book, enter no
 shared read cache, log or diagnostic, and are dropped when the section closes,
-the transaction or book changes, or amounts are hidden. **Copy hex** and
-**Save .hex** are the only ways out of the panel. Copies use the protected
-clipboard and saving never replaces a file. The read is desktop-only.
+the transaction or book changes, or amounts are hidden. **Copy hex** is the
+only way out of the panel and uses the protected clipboard. The read is
+desktop-only.
 `crates/kassiber/tests/raw_transaction.rs` proves the refusals and the choice
 of server against loopback fakes.
 

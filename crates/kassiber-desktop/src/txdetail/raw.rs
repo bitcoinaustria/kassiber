@@ -1,15 +1,14 @@
 //! The raw bytes of the shown Bitcoin transaction, decoded field by field.
 //!
 //! Nothing is read until the section is expanded. The daemon owns the bytes
-//! and their meaning (`ui.transactions.raw`); this view colours, explains,
-//! copies and saves them. Closing the section, changing the transaction or
+//! and their meaning (`ui.transactions.raw`); this view colours, explains and
+//! copies them. Closing the section, changing the transaction or
 //! hiding amounts drops the reply.
 use super::Open;
 use crate::{
     app::{App, Reply, Ticket, ToastTone},
     i18n::{t, tr},
     icons as I,
-    new_export::{SaveError, write_new},
     theme::Tk,
     ui::{
         self,
@@ -23,13 +22,13 @@ use std::ops::Range;
 pub(super) const TAG: &str = "txd.raw";
 const KIND: &str = "ui.transactions.raw";
 /// Hex characters per page. Bounds text layout for a transaction with
-/// thousands of outputs; copy and save always use all of it.
+/// thousands of outputs; copying always takes all of it.
 const PAGE: usize = 2048;
 
 pub(super) struct State {
     row: String,
     generation: u64,
-    /// This expansion: a late reply or a native picker must not act on another.
+    /// This expansion: a late reply or click must not act on another.
     serial: u64,
     pending: Option<Ticket>,
     error: Option<&'static str>,
@@ -37,7 +36,6 @@ pub(super) struct State {
 }
 
 struct Preview {
-    txid: String,
     hex: String,
     own_server: bool,
     fields: Vec<Field>,
@@ -178,7 +176,6 @@ impl Preview {
             fields.push(field);
         }
         (at * 2 == hex.len()).then(|| Preview {
-            txid: data["txid"].as_str().unwrap_or_default().to_owned(),
             hex: hex.to_owned(),
             own_server: data["source"] == "wallet_electrum",
             fields,
@@ -303,38 +300,6 @@ fn preview_mut(app: &mut App, serial: u64) -> Option<&mut Preview> {
         return None;
     }
     app.detail.open.as_mut()?.raw.as_mut()?.shown.as_mut()
-}
-
-fn save(app: &mut App, serial: u64, tx: &mut Tx) {
-    let Some(p) = preview_mut(app, serial) else {
-        return;
-    };
-    let dialog = rune::FileDialogOptions {
-        file_name: Some(format!("{}.hex", p.txid)),
-        ..Default::default()
-    }
-    .filter("Hex", &["hex", "txt"]);
-    tx.save_file(dialog, move |a: &mut App, result, _| {
-        let Some(p) = preview_mut(a, serial) else {
-            return;
-        };
-        let error = match result {
-            Ok(None) => return,
-            Ok(Some(path)) => match write_new(&path, p.hex.as_bytes()) {
-                Ok(()) => {
-                    crate::toastopen::file_saved(a, &path, "txd-raw-saved");
-                    return;
-                }
-                Err(SaveError::NotSaved(std::io::ErrorKind::AlreadyExists)) => {
-                    "transactions:raw.exists"
-                }
-                Err(SaveError::DirectorySync) => "transactions:confirmation.syncFailed",
-                Err(_) => "transactions:raw.saveFailed",
-            },
-            Err(_) => "transactions:raw.saveFailed",
-        };
-        a.toast(ToastTone::Error, &t(error), None, None);
-    });
 }
 
 fn body(tk: &Tk, p: &Preview, serial: u64) -> El {
@@ -475,18 +440,6 @@ fn shown(tk: &Tk, p: &Preview, serial: u64) -> El {
                     );
                 }
             }),
-        )
-        .child(
-            button(
-                tk,
-                "txd-raw-save",
-                Variant::Ghost,
-                Size::Sm,
-                Some(&I::DOWNLOAD),
-                &t("transactions:raw.save"),
-                true,
-            )
-            .on_press(move |a: &mut App, tx: &mut Tx| save(a, serial, tx)),
         )
         .children(pager(tk, p, serial));
     col()

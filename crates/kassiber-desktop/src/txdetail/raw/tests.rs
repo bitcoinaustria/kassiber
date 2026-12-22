@@ -102,7 +102,7 @@ fn the_section_reads_on_request_and_explains_each_field() {
     for _ in 0..4 {
         rt.frame(1. / 60.);
     }
-    assert!(rt.find("txd-raw-copy").is_some() && rt.find("txd-raw-save").is_some());
+    assert!(rt.find("txd-raw-copy").is_some());
     let (x, y) = rt.find("txd-raw-field-4").unwrap();
     rt.pointer_move(x, y);
     rt.frame(1. / 60.);
