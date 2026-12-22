@@ -333,7 +333,8 @@ fn declining_a_match_asks_the_open_question_and_never_expires() {
         (&args["tx_out"], &args["tx_in"]),
         (&json!("sent"), &json!("got"))
     );
-    assert_eq!(args["expires_in_days"], 0);
+    // The daemon would turn 0 into its default of 90 days.
+    assert_eq!(args["expires_in_days"], 3650);
     assert_eq!(current(&rt), "got");
     assert!(rt.find("history-answer-income-got").is_some());
     let index = rt.state.txs.timeline.index(&rt.state.txs);
@@ -629,6 +630,15 @@ fn missing_wallets_get_a_lane_and_one_button_leads_through_every_gap() {
 
 #[test]
 fn a_proven_detour_is_joined_with_its_cost_and_reopened_against_the_current_book() {
+    joined_and_reopened(false);
+}
+
+#[test]
+fn a_detour_joined_after_its_card_was_closed_can_still_be_undone() {
+    joined_and_reopened(true);
+}
+
+fn joined_and_reopened(closed: bool) {
     let mut rt = with_gaps();
     rt.update(|a, _| {
         let slot = Slot::new("2024-10-08", super::super::Scale::Month);
@@ -646,6 +656,9 @@ fn a_proven_detour_is_joined_with_its_cost_and_reopened_against_the_current_book
     );
     assert_eq!(ops[1]["classification"], "network_fee");
     press(&mut rt, "history-answer-join-away");
+    if closed {
+        press(&mut rt, "history-answer-close");
+    }
     respond(&mut rt, "ui.review.apply", Ok(json!({})));
     assert!(!rt.state.txs.answers.showing());
     undo(&mut rt);

@@ -14,6 +14,7 @@ use super::index::{Goal, Index, Slot};
 use super::paths::{self, Detour};
 use super::{ListState, TxUi, selected_row};
 use crate::app::{App, Reply, Ticket, ToastTone};
+use crate::custody::model::AUTOMATIC_UNDO_DAYS;
 use crate::custody::unlink::common;
 use crate::i18n::{has, t, tr};
 use crate::icons as I;
@@ -92,9 +93,10 @@ struct Save {
     kind: &'static str,
     goal: Goal,
     stage: Stage,
-    /// Declining a move in parts declines each part: what is still to be sent,
-    /// and how to take back what was.
+    /// Declining a move in parts declines each part. This is still to be sent.
     rest: Vec<Value>,
+    /// What takes back the parts already saved. A joined detour knows it
+    /// beforehand, because the card can be closed by the time it is saved.
     undo: Vec<Edit>,
 }
 
@@ -578,7 +580,21 @@ fn apply(a: &mut App) {
         "expected_scope":{"workspace_id":book["workspace_id"], "profile_id":book["profile_id"]},
         "artifact":artifact, "idempotency_key":key,
     });
+    let undo = q
+        .detour
+        .as_ref()
+        .filter(|_| stage == Stage::Bridge)
+        .map(|d| {
+            // Reopening is planned again, against the book as it is by then.
+            (
+                REOPEN,
+                json!({"action":"reopen", "gap_id":d.gap, "reason":"Undone on the timeline"}),
+            )
+        });
     save(a, "ui.review.apply", args, kind, stage);
+    if let Some(s) = &mut a.txs.answers.saving {
+        s.undo.extend(undo);
+    }
 }
 
 fn decline(a: &mut App) {
@@ -586,11 +602,11 @@ fn decline(a: &mut App) {
         return;
     }
     let Some(q) = &a.txs.answers.open else { return };
-    // A clear "no" does not expire.
+    // A clear "no" gets the longest expiry. The daemon reads 0 as its default.
     let mut rest: Vec<_> = legs(q)
         .into_iter()
         .map(|[out, input]| {
-            json!({"tx_out":out, "tx_in":input, "expires_in_days":0,
+            json!({"tx_out":out, "tx_in":input, "expires_in_days":AUTOMATIC_UNDO_DAYS,
                 "reason":"Declined on the timeline", "expected_scope":a.expected_scope()})
         })
         .collect();
@@ -761,22 +777,7 @@ fn saved(a: &mut App, r: &Reply) {
                 )
             })
             .collect(),
-        // Reopening is planned again, against the book as it is by then.
-        Stage::Bridge => a
-            .txs
-            .answers
-            .open
-            .as_ref()
-            .filter(|q| q.row.id == s.id)
-            .and_then(|q| Some(q.detour.as_ref()?.gap.clone()))
-            .map(|gap| {
-                (
-                    REOPEN,
-                    json!({"action":"reopen", "gap_id":gap, "reason":"Undone on the timeline"}),
-                )
-            })
-            .into_iter()
-            .collect(),
+        Stage::Bridge => std::mem::take(&mut s.undo),
         Stage::Decline => {
             s.undo.extend(r.data["id"].as_str().map(|id| {
                 (

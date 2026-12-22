@@ -1326,8 +1326,11 @@ fn an_exchange_payout_without_an_arrival_is_missing_not_just_unexplained() {
         ('arrival','w','p','cold','p3','BTC','inbound',700000000,0,'2026-02-10T11:00:00Z','2026','deposit',''),
         ('sold','w','p','exchange','p4','BTC','outbound',100000000,0,'2026-03-10T10:00:00Z','2026','sell',''),
         ('told','w','p','exchange','p5','BTC','outbound',100000000,0,'2026-04-10T10:00:00Z','2026','withdrawal',''),
-        ('wallet','w','p','cold','p6','BTC','outbound',100000000,0,'2026-05-10T10:00:00Z','2026','withdrawal','');
+        ('wallet','w','p','cold','p6','BTC','outbound',100000000,0,'2026-05-10T10:00:00Z','2026','withdrawal',''),
+        ('old','w','p','exchange','p7','BTC','outbound',100000000,0,'2026-06-10T10:00:00Z','2026','withdrawal',''),
+        ('older','w','p','cold','p8','BTC','outbound',100000000,0,'2026-07-10T10:00:00Z','2026','withdrawal','');
       UPDATE transactions SET note='Gift to a friend' WHERE id='told';
+      UPDATE transactions SET at_regime_override='alt' WHERE id IN ('old','older');
       UPDATE profiles SET last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id='p' AND excluded=0) WHERE id='p';").unwrap();
     let base = dict([("questions", Value::Bool(true))]);
     let list = timeline_read(conn, &base).unwrap();
@@ -1350,7 +1353,9 @@ fn an_exchange_payout_without_an_arrival_is_missing_not_just_unexplained() {
     for (key, n) in [("missing", 1), ("matches", 1), ("questions", 1)] {
         assert_eq!(get(year, key), Some(&Value::Int(n.into())), "{key}");
     }
-    let ids = ["gone", "sold", "wallet", "g"].map(str::to_owned).into();
+    let ids = ["gone", "sold", "wallet", "g", "old", "older"]
+        .map(str::to_owned)
+        .into();
     let scope = Scope {
         workspace_id: "w",
         profile_id: "p",
@@ -1358,5 +1363,6 @@ fn an_exchange_payout_without_an_arrival_is_missing_not_just_unexplained() {
     let asking = desktop::asking(conn, &scope, &ids).unwrap();
     assert_eq!(asking["gone"], "missing");
     assert_eq!(asking["wallet"], "question");
-    assert!(!asking.contains_key("sold"));
+    // A tax regime the owner chose is an answer too.
+    assert_eq!(asking.len(), 2);
 }

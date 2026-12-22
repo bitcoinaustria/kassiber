@@ -202,7 +202,7 @@ pub(super) const QUESTION: &str = r#"(CASE
             AND lower(trim(COALESCE(t.kind,''))) IN
                 ('','deposit','withdrawal','receive','received','send','sent')
             AND t.taxability_override IS NULL
-            AND trim(COALESCE(t.at_category_override,''))=''
+            AND trim(COALESCE(t.at_regime_override,''))='' AND trim(COALESCE(t.at_category_override,''))=''
             AND trim(COALESCE(t.counterparty,''))='' AND trim(COALESCE(t.note,''))=''
             AND (trim(COALESCE(t.description,''))=''
               OR t.description GLOB 'Synced from *'
@@ -224,7 +224,8 @@ pub(super) const UNARRIVED: &str = r#"(CASE
               'bullbitcoin', 'coinfinity', 'strike', 'exchange', '21bitcoin', 'pocketbitcoin')
             AND trim(COALESCE(t.kind_override,''))=''
             AND t.taxability_override IS NULL
-            AND trim(COALESCE(t.at_category_override,''))='' AND trim(COALESCE(t.note,''))=''
+            AND trim(COALESCE(t.at_regime_override,''))='' AND trim(COALESCE(t.at_category_override,''))=''
+            AND trim(COALESCE(t.note,''))=''
             AND NOT EXISTS(SELECT 1 FROM transaction_tags x WHERE x.transaction_id=t.id)
             AND NOT EXISTS(SELECT 1 FROM loan_legs x WHERE x.profile_id=t.profile_id AND x.transaction_id=t.id AND x.deleted_at IS NULL)
             AND t.id NOT IN (SELECT x.transaction_id FROM commercial_links x WHERE x.transaction_id IS NOT NULL AND x.state!='rejected')
