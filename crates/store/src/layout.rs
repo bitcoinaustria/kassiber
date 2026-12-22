@@ -414,6 +414,21 @@ pub fn write_private_json(path: &Path, value: &Value) -> Result<()> {
     )
 }
 
+/// Flush a freshly published book and its directory entries before another
+/// database can commit removal of the source rows.
+pub fn sync_new_project(root: &Path, file_profile: Option<&str>) -> Result<()> {
+    let data = root.join("data");
+    durable::sync_file(&data.join(kassiber_paths::DB_FILENAME))?;
+    durable::sync_directory(&data)?;
+    if let Some(id) = file_profile {
+        let files = root.join("attachments");
+        durable::sync_directory(&files.join(id))?;
+        durable::sync_directory(&files)?;
+    }
+    durable::sync_directory(root)?;
+    durable::sync_directory(parent_directory(root))
+}
+
 #[cfg(test)]
 mod tests {
     thread_local! {

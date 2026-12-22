@@ -39,6 +39,23 @@ fn field(value: &Value, key: &str) -> String {
 }
 
 #[test]
+fn encryption_failure_does_not_publish_or_select_the_new_set() {
+    let f = Fixture::new();
+    f.create("Original", false);
+    let before = std::fs::read(f.catalog()).unwrap();
+    let create =
+        |pass: &str| projects::create_for_desktop(&f.context, "Second", None, true, Some(pass));
+    assert!(create("invalid\0passphrase").is_err());
+    assert_eq!(std::fs::read(f.catalog()).unwrap(), before);
+    let second = create("disposable test passphrase").unwrap();
+    assert!(second.encrypted);
+    assert_eq!(
+        create("another test passphrase").unwrap_err().code,
+        "project_exists"
+    );
+}
+
+#[test]
 fn project_list_on_new_install_does_not_create_a_default_project() {
     let f = Fixture::new();
     let result = f.run("projects.list", dict::<&str>([]));
@@ -229,4 +246,34 @@ fn two_encrypted_projects_keep_passphrases_and_initialization_independent() {
         "alpha-passphrase-12345"
     )
     .unwrap());
+}
+
+#[test]
+fn rename_default_only_changes_its_alias_even_after_reopening() {
+    let f = Fixture::new();
+    let p = f.create("Default", false);
+    f.create("Studio", true);
+    let root = std::path::PathBuf::from(field(&p, "data_root"));
+    let old = std::fs::read(f.catalog()).unwrap();
+    for (id, from, to) in [
+        ("default", "Default", "  "),
+        ("default", "Default", "STUDIO"),
+        ("studio", "Studio", "Test"),
+        ("default", "Old", "Test"),
+        ("default", "Default", "One\nTwo"),
+    ] {
+        assert!(projects::rename(&f.context, id, &root, from, to).is_err());
+    }
+    assert_eq!(std::fs::read(f.catalog()).unwrap(), old);
+    let renamed = projects::rename(&f.context, "default", &root, "Default", "  Privat  ").unwrap();
+    let mut expected = p;
+    kassiber_envelope::set(&mut expected, "name", s("Privat"));
+    assert_eq!(projects::payload(&renamed), expected);
+    let after = projects::record_opened(&f.context, "default", &root, None, true).unwrap();
+    assert_eq!(projects::payload(&after), expected);
+    assert_eq!(
+        projects::payload(&projects::get_project(&f.context, "default").unwrap()),
+        expected
+    );
+    assert!(!root.join("kassiber.sqlite3").exists());
 }

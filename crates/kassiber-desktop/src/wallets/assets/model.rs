@@ -184,34 +184,9 @@ impl Replay {
     }
 }
 
-/// The acknowledgement a plaintext book's wallet changes ask for.
-pub const PLAINTEXT_CHANGE_ACK: &str = "CHANGE LOCAL DATA";
-
-/// Why a confirmation cannot be sent yet: the missing passphrase or acknowledgement, as an
-/// `assets.confirm.*` key.
-pub fn auth_issue(encrypted: bool, secret: &str) -> Option<&'static str> {
-    if encrypted && secret.is_empty() {
-        Some("errorPassphrase")
-    } else if !encrypted && secret.trim() != PLAINTEXT_CHANGE_ACK {
-        Some("errorAck")
-    } else {
-        None
-    }
-}
-
-/// The `ui.wallets.update` arguments that store `scope` (`App::send` binds them to the open
-/// book with `expected_scope`).
-pub fn update_args(wallet: &str, scope: Scope, encrypted: bool, secret: &str) -> Value {
-    let auth = if encrypted {
-        serde_json::json!({"passphrase_secret": secret})
-    } else {
-        serde_json::json!({"plaintext_change_ack": PLAINTEXT_CHANGE_ACK})
-    };
-    serde_json::json!({
-        "wallet": wallet,
-        "asset_scope": scope.as_str(),
-        "auth_response": auth,
-    })
+/// App::send binds the identified source to the open book.
+pub fn update_args(wallet: &str, scope: Scope) -> Value {
+    serde_json::json!({"wallet":wallet,"expected_wallet_id":wallet,"asset_scope":scope.as_str()})
 }
 
 #[cfg(test)]
@@ -220,19 +195,10 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_scope_change_asks_for_the_passphrase_or_the_typed_acknowledgement() {
-        assert_eq!(auth_issue(true, ""), Some("errorPassphrase"));
-        assert_eq!(auth_issue(true, "pw"), None);
-        assert_eq!(auth_issue(false, "change local data"), Some("errorAck"));
-        assert_eq!(auth_issue(false, " CHANGE LOCAL DATA "), None);
+    fn a_scope_change_identifies_the_selected_wallet() {
         assert_eq!(
-            update_args("w1", Scope::Crypto, true, "pw"),
-            json!({"wallet": "w1", "asset_scope": "crypto",
-                   "auth_response": {"passphrase_secret": "pw"}})
-        );
-        assert_eq!(
-            update_args("w1", Scope::Bitcoin, false, "ignored")["auth_response"],
-            json!({"plaintext_change_ack": "CHANGE LOCAL DATA"})
+            update_args("w1", Scope::Crypto),
+            json!({"wallet":"w1","expected_wallet_id":"w1","asset_scope":"crypto"})
         );
     }
 }

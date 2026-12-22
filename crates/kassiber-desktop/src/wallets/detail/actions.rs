@@ -5,9 +5,7 @@
 use rune::TextEdit;
 use serde_json::{Map, Value, json};
 
-use super::{
-    CHANGE_ACK, CLEAR_BACKEND, DELETE_ACK, EditForm, MAX_GAP_LIMIT, REVEAL_ACK, Rollback, s,
-};
+use super::{CLEAR_BACKEND, EditForm, MAX_GAP_LIMIT, REVEAL_ACK, Rollback, s};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tr};
 use crate::settings::certtrust::{problem_from_code, problem_from_text};
@@ -493,10 +491,15 @@ pub fn open_edit(app: &mut App) {
 }
 
 pub fn open_delete(app: &mut App) {
+    let Some(c) = conn(app) else { return };
+    let scope = app.expected_scope();
     let d = &mut app.wallets.detail;
     d.menu = false;
     d.dialogs += 1;
     d.delete = Some(super::DeleteForm {
+        wallet: c.id,
+        label: c.label,
+        scope,
         serial: d.dialogs,
         ..Default::default()
     });
@@ -562,7 +565,6 @@ fn auth(app: &App, passphrase: &str, ack_key: &str, ack: &str) -> Value {
 /// `onEditSubmit`.
 pub fn submit_edit(app: &mut App) {
     let Some(c) = conn(app) else { return };
-    let enc = super::encrypted(app);
     let Some(e) = app.wallets.detail.edit.as_ref() else {
         return;
     };
@@ -572,31 +574,11 @@ pub fn submit_edit(app: &mut App) {
     if e.label.text.trim().is_empty() {
         return edit_error(app, t("connections:detail.edit.errorEnterLabel"));
     }
-    let (mut args, housekeeping) = match edit_request(app, &c, e) {
+    let mut args = match edit_request(app, &c, e) {
         Ok(request) => request,
         Err(message) => return edit_error(app, message),
     };
-    // A new name needs no re-authentication: it opens no connection and changes no
-    // accounting (docs/reference/daemon.md). Anything else does.
-    if !housekeeping {
-        if enc && e.passphrase.text.is_empty() {
-            return edit_error(app, t("connections:detail.auth.enterPassphrase"));
-        }
-        if !enc && e.ack.text.trim() != CHANGE_ACK {
-            return edit_error(
-                app,
-                tr(
-                    "connections:detail.edit.errorPlaintextAck",
-                    &[("ack", CHANGE_ACK)],
-                ),
-            );
-        }
-        args.insert(
-            "auth_response".into(),
-            auth(app, &e.passphrase.text, "plaintext_change_ack", CHANGE_ACK),
-        );
-    }
-
+    args.insert("expected_wallet_id".into(), json!(c.id));
     args.insert("expected_scope".into(), app.expected_scope());
     let (next, serial) = app
         .wallets
@@ -623,21 +605,7 @@ pub fn submit_edit(app: &mut App) {
     }
 }
 
-/// Whether the open Edit form changes more than the name, so it asks for the passphrase or the
-/// typed confirmation: not while nothing, or only the name, changed.
-pub fn edit_needs_confirm(app: &App, c: &Conn) -> bool {
-    let Some(e) = app.wallets.detail.edit.as_ref() else {
-        return false;
-    };
-    match edit_request(app, c, e) {
-        Ok((_, housekeeping)) => !housekeeping,
-        Err(message) => message != t("connections:detail.edit.errorChangeNothing"),
-    }
-}
-
-/// The `ui.wallets.update` arguments the Edit form asks for (without re-authentication), and
-/// whether they only rename the wallet.
-fn edit_request(app: &App, c: &Conn, e: &EditForm) -> Result<(Map<String, Value>, bool), String> {
+fn edit_request(app: &App, c: &Conn, e: &EditForm) -> Result<Map<String, Value>, String> {
     let next_label = e.label.text.trim().to_owned();
     let kind = edit_kind(c);
     let label_changed = next_label != c.label;
@@ -748,9 +716,6 @@ fn edit_request(app: &App, c: &Conn, e: &EditForm) -> Result<(Map<String, Value>
     if !label_changed && changes.is_empty() && clear.is_empty() {
         return Err(t("connections:detail.edit.errorChangeNothing"));
     }
-    // A new name needs no confirmation; any other change does (archiving has its own
-    // authenticated dialog).
-    let housekeeping = changes.is_empty() && clear.is_empty();
     let mut args = Map::new();
     args.insert("wallet".into(), json!(c.id));
     if label_changed {
@@ -760,7 +725,7 @@ fn edit_request(app: &App, c: &Conn, e: &EditForm) -> Result<(Map<String, Value>
     if !clear.is_empty() {
         args.insert("clear".into(), json!(clear));
     }
-    Ok((args, housekeeping))
+    Ok(args)
 }
 
 fn same_set(a: &[String], b: &[String]) -> bool {
@@ -770,32 +735,20 @@ fn same_set(a: &[String], b: &[String]) -> bool {
 /// `onDeleteSubmit`.
 pub fn submit_delete(app: &mut App) {
     let Some(c) = conn(app) else { return };
-    let enc = super::encrypted(app);
     let Some(d) = app.wallets.detail.delete.as_ref() else {
         return;
     };
     if d.pending {
         return;
     }
-    let err = if d.confirm.text.trim() != c.label {
-        Some(tr(
-            "connections:detail.delete.errorConfirmLabel",
-            &[("label", &c.label)],
-        ))
-    } else if enc && d.passphrase.text.is_empty() {
-        Some(t("connections:detail.auth.enterPassphrase"))
-    } else if !enc && d.ack.text.trim() != DELETE_ACK {
-        Some(tr(
-            "connections:detail.delete.errorPlaintextAck",
-            &[("ack", DELETE_ACK)],
-        ))
-    } else {
-        None
-    };
-    if let Some(m) = err {
-        if let Some(d) = app.wallets.detail.delete.as_mut() {
-            d.error = Some(m);
-        }
+    if d.wallet != c.id || d.label != c.label || d.scope != app.expected_scope() {
+        app.wallets.detail.delete = None;
+        app.toast(
+            ToastTone::Error,
+            &t("connections:detail.delete.changed"),
+            None,
+            None,
+        );
         return;
     }
     let args = json!({
@@ -803,7 +756,7 @@ pub fn submit_delete(app: &mut App) {
         "confirm": "DELETE",
         "confirm_wallet": c.label,
         "cascade": true,
-        "auth_response": auth(app, &d.passphrase.text, "plaintext_delete_ack", DELETE_ACK),
+        "expected_wallet_id": d.wallet,
         "expected_scope": app.expected_scope(),
     });
     let serial = app.wallets.detail.delete.as_ref().map_or(0, |d| d.serial);

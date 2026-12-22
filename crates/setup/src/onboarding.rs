@@ -61,6 +61,7 @@ impl Config {
             return Err(AppError::new("validation", "Book name is required.")
                 .with_hint("Enter a book name."));
         };
+        crate::profile_desktop::check_book_name(&profile_label)?;
         let tax_country = optional_string(args, "tax_country")?
             .unwrap_or_else(|| kassiber_tax_countries::DEFAULT_CODE.into());
         let fiat = optional_string(args, "fiat_currency")?.unwrap_or_else(|| "EUR".into());

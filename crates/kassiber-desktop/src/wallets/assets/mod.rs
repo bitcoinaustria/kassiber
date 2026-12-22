@@ -6,8 +6,7 @@
 //! assets**; says that a `crypto` wallet tracks them, with **Track Bitcoin only**; names the
 //! non-crypto holdings no scope imports and the coins of an exchange Kassiber reads only Bitcoin
 //! from; and the swaps the import paired. Changing the scope is a wallet change
-//! (`ui.wallets.update` with `asset_scope`), so it asks for the passphrase or, in a plaintext
-//! book, the typed acknowledgement, like any other wallet edit. Nothing leaves the machine:
+//! (`ui.wallets.update` with `asset_scope`). The confirmation describes the follow-up:
 //! after storing `crypto` the exchange card runs its own Sync now, and the import result
 //! imports the same file again only when this dialog kept the path the user chose.
 //!
@@ -16,18 +15,18 @@
 
 pub mod model;
 
-use rune::{El, TextEdit, col, row, text};
+use rune::{El, col, row, text};
 use serde_json::Value;
 
 use crate::app::{App, Reply};
-use crate::i18n::{t, tc, tr};
+use crate::i18n::{t, tc};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
 use crate::ui::field_error;
 use crate::ui::ic;
-use crate::wallets::add::btcpay::form::{self, input, xs};
-use model::{ImportAssets, PLAINTEXT_CHANGE_ACK, Rerun, Scope, Shown};
+use crate::wallets::add::btcpay::form::xs;
+use model::{ImportAssets, Rerun, Scope, Shown};
 
 /// Where a notice is mounted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +44,6 @@ pub struct Notice {
     pub wallet: String,
     /// The scope the open confirmation would store.
     pub confirming: Option<Scope>,
-    pub secret: TextEdit,
     pub error: Option<String>,
     /// `crypto` is stored and the file has to be chosen again.
     pub pick_again: bool,
@@ -110,7 +108,6 @@ fn begin(app: &mut App, s: Surface, wallet: &str, next: Scope) {
         };
     }
     n.confirming = Some(next);
-    n.secret = TextEdit::default();
     n.error = None;
 }
 
@@ -122,7 +119,6 @@ pub fn scene_confirm(app: &mut App, s: Surface, wallet: &str) {
 fn cancel(app: &mut App, s: Surface) {
     let n = notice_mut(app, s);
     n.confirming = None;
-    n.secret = TextEdit::default();
     n.error = None;
     let wallet = n.wallet.clone();
     if let Some(sent) = n.pending.as_mut().filter(|p| p.wallet == wallet) {
@@ -131,21 +127,12 @@ fn cancel(app: &mut App, s: Surface) {
 }
 
 fn confirm(app: &mut App, s: Surface) {
-    let encrypted = app.encrypted;
     let n = notice(app, s);
     let Some(next) = n.confirming else { return };
     if n.pending.is_some() {
         return;
     }
-    if let Some(issue) = model::auth_issue(encrypted, &n.secret.text) {
-        let msg = tr(
-            &format!("connections:assets.confirm.{issue}"),
-            &[("ack", PLAINTEXT_CHANGE_ACK)],
-        );
-        notice_mut(app, s).error = Some(msg);
-        return;
-    }
-    let args = model::update_args(&n.wallet, next, encrypted, &n.secret.text);
+    let args = model::update_args(&n.wallet, next);
     let tag = match s {
         Surface::Card => "wallets.assets.card.update",
         Surface::Import => "wallets.assets.import.update",
@@ -161,17 +148,6 @@ fn confirm(app: &mut App, s: Surface) {
     }
 }
 
-/// The daemon's message for a failed request (`local_auth_denied` in the UI language).
-fn failure(r: &Reply, fallback: &str) -> String {
-    if r.error_detail["code"].as_str() == Some("local_auth_denied") {
-        return t("connections:assets.confirm.errorDenied");
-    }
-    r.error
-        .clone()
-        .filter(|m| !m.is_empty())
-        .unwrap_or_else(|| fallback.to_owned())
-}
-
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let (s, step) = match tag {
         "wallets.assets.card.update" => (Surface::Card, "update"),
@@ -183,7 +159,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         notice_mut(app, s).reimport_pending = false;
         match &r.error {
             // The scope is stored; only the import after it failed.
-            Some(_) => notice_mut(app, s).error = Some(failure(r, "")),
+            Some(e) => notice_mut(app, s).error = Some(e.clone()),
             None => {
                 crate::shell::maint::record_journal_step(app, &r.data["journals"]);
                 app.wallets.add.last_import = Some(r.data.clone());
@@ -197,9 +173,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     };
     let shown_here = notice(app, s).wallet == sent.wallet;
-    if r.error.is_some() {
+    if let Some(e) = &r.error {
         if shown_here {
-            notice_mut(app, s).error = Some(failure(r, ""));
+            notice_mut(app, s).error = Some(e.clone());
         }
         return;
     }
@@ -207,7 +183,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         let n = notice_mut(app, s);
         if n.confirming == Some(sent.scope) {
             n.confirming = None;
-            n.secret = TextEdit::default();
         }
     }
     app.refresh_reads();
@@ -380,17 +355,6 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
     }
 
     if let Some(next) = confirming {
-        let encrypted = app.encrypted;
-        let secret = st.map(|n| &n.secret);
-        let empty = TextEdit::default();
-        let field_label = if encrypted {
-            t("connections:assets.confirm.passphrase")
-        } else {
-            tr(
-                "connections:assets.confirm.ack",
-                &[("ack", PLAINTEXT_CHANGE_ACK)],
-            )
-        };
         let (title, body, submit) = match next {
             Scope::Crypto => (
                 t("connections:assets.confirm.trackTitle"),
@@ -430,23 +394,7 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
             .role("group")
             .label(title.clone())
             .child(text(title).font(tk.txs(500.0)).color(tk.fg).wrap())
-            .child(muted(body))
-            .child(form::setup_field(
-                tk,
-                &field_label,
-                input(
-                    tk,
-                    &format!("asset-scope-secret-{}", surface_key(surface)),
-                    secret.unwrap_or(&empty),
-                    move |a: &mut App| &mut notice_mut(a, surface).secret,
-                    &field_label,
-                    (!encrypted).then_some(PLAINTEXT_CHANGE_ACK),
-                    encrypted,
-                    |_| {},
-                ),
-                None,
-                None,
-            ));
+            .child(muted(body));
         if let Some(e) = &error {
             form_box = form_box.child(field_error(tk, e.clone(), true));
         }
@@ -522,9 +470,13 @@ pub fn import_view(app: &App, tk: &Tk, result: &Value) -> Option<El> {
     let pairs = result.get("swap_pairs").and_then(Value::as_u64);
     let replay = app.wallets.add.last_import_replay.as_ref();
     // An import sent to the wallet holding the exchange account asks about that wallet's assets.
-    let merged = result["merged_into"]["wallet"].as_str().map(str::to_owned);
+    let merged = result["merged_into"]["wallet_id"]
+        .as_str()
+        .or_else(|| result["merged_into"]["wallet"].as_str())
+        .map(str::to_owned);
     let wallet = merged
         .or_else(|| replay.map(|r| r.wallet.clone()))
+        .or_else(|| result["wallet_id"].as_str().map(str::to_owned))
         .or_else(|| {
             result
                 .get("wallet")
@@ -613,12 +565,10 @@ mod tests {
         app.encrypted = true;
         app.wallets.add.exchange.sync.wallet = Some("a".into());
         begin(&mut app, Surface::Card, "a", Scope::Crypto);
-        app.wallets.assets.card.secret = TextEdit::new("pw");
         confirm(&mut app, Surface::Card);
         assert_eq!(sent(&app, "ui.wallets.update"), 1);
         app.wallets.add.exchange.sync.wallet = Some("b".into());
         begin(&mut app, Surface::Card, "b", Scope::Crypto);
-        app.wallets.assets.card.secret = TextEdit::new("pw");
         confirm(&mut app, Surface::Card);
         assert_eq!(sent(&app, "ui.wallets.update"), 1);
         on_reply(

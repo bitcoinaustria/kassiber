@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 #[path = "network_scopes.rs"]
-mod scopes;
+pub(crate) mod scopes;
 type Tables = Vec<(&'static str, Vec<Value>)>;
 struct Partition {
     plan: Value,

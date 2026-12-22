@@ -333,3 +333,30 @@ fn plaintext_sensitive_actions_require_the_exact_typed_acknowledgement() {
     assert!(lines[2].contains("requires plaintext acknowledgement"));
     assert!(lines[3].contains("not_implemented"));
 }
+
+#[test]
+fn book_move_authorizes_the_source_even_after_unlock() {
+    let input = r#"{"kind":"daemon.unlock","args":{"auth_response":{"passphrase_secret":"old fixture"}}}
+{"kind":"ui.profiles.separate_plan","args":{}}
+{"kind":"ui.profiles.separate","args":{"expected_scope":{"profile_id":"pf-1","workspace_id":"ws-1"},"confirm_profile":"Main","confirm":"MOVE","new_passphrase_secret":"new fixture key"}}
+{"kind":"ui.profiles.separate","args":{"expected_scope":{"profile_id":"pf-1","workspace_id":"ws-1"},"confirm_profile":"Main","confirm":"MOVE","new_passphrase_secret":"new fixture key","auth_response":{"passphrase_secret":"new fixture key"}}}
+{"kind":"ui.profiles.separate","args":{"expected_scope":{"profile_id":"pf-1","workspace_id":"ws-1"},"confirm_profile":"Main","confirm":"MOVE","new_passphrase_secret":"new fixture key","auth_response":{"passphrase_secret":"old fixture"}}}
+"#;
+    let (_, lines, events) = run(
+        FakeConfig {
+            encrypted: true,
+            passphrase: Some("old fixture".into()),
+            ..Default::default()
+        },
+        input,
+    );
+    assert!(lines[2].contains("validation"));
+    assert_eq!(text(&parse(&lines[3]), "kind"), "auth_required");
+    assert!(lines[4].contains("local_auth_denied"));
+    assert!(lines[5].contains("not_implemented")); // fake has no move service
+    assert!(events.contains(&"verify move_book false".to_owned()));
+    assert!(events.contains(&"verify move_book true".to_owned()));
+    assert!(!lines
+        .iter()
+        .any(|line| line.contains("new fixture key") || line.contains("old fixture")));
+}

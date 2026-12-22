@@ -179,9 +179,12 @@ fn asset_scope_toggle_stays_out_of_ai_tools() {
 }
 
 #[test]
-fn extension_pages_are_local_desktop_only() {
+fn extension_pages_and_book_moves_are_local_desktop_only() {
     let allowed = desktop_allowlist();
     for kind in [
+        "ui.projects.rename",
+        "ui.profiles.separate_plan",
+        "ui.profiles.separate",
         "ui.extensions.inspect",
         "ui.extensions.run",
         "ui.extensions.preview",

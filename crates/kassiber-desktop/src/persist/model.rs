@@ -10,8 +10,9 @@
 //! `launchBook` (the Welcome gate) is kept without paths: an opened folder is named by its book key,
 //! its path lives only in the approved-projects file (`onboarding::projects`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
@@ -109,6 +110,8 @@ pub struct UiPrefs {
     pub chat_modes: BTreeMap<String, &'static str>,
     /// `bookChartPeriods`: book key → period key (`auto`, `30days` … `all`, a year).
     pub book_periods: BTreeMap<String, String>,
+    /// Local display order only. Each entry hashes the data root and profile ID together.
+    pub pinned_books: Arc<BTreeSet<String>>,
     /// `tableSorts`: table → remembered sort (`None` = deliberately unsorted). Absent tables
     /// keep their own default.
     pub table_sorts: BTreeMap<&'static str, Option<Sort>>,
@@ -179,6 +182,7 @@ impl Default for UiPrefs {
             tool_profiles: BTreeMap::new(),
             chat_modes: BTreeMap::new(),
             book_periods: BTreeMap::new(),
+            pinned_books: Default::default(),
             table_sorts: BTreeMap::new(),
             holdings_view: HoldingsView::default(),
             overview_layout: Default::default(),
@@ -406,6 +410,16 @@ impl UiPrefs {
                 .take(MAX_PROFILES)
                 .collect(),
             book_periods,
+            pinned_books: Arc::new(
+                ui["pinnedBooks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|k| is_book_key(k))
+                    .map(str::to_owned)
+                    .collect(),
+            ),
             table_sorts,
             holdings_view: HoldingsView::from_json(&ui["holdingsView"]),
             overview_layout: crate::overview::grid::model::Layout::from_json(&ui["overviewLayout"]),
@@ -536,6 +550,7 @@ impl UiPrefs {
             json!(self.chat_modes),
         );
         ui.insert("bookChartPeriods".into(), json!(self.book_periods));
+        ui.insert("pinnedBooks".into(), json!(&*self.pinned_books));
         let mut sorts = Map::new();
         for (table, sort) in &self.table_sorts {
             let v = sort.as_ref().map_or(
@@ -597,11 +612,21 @@ pub fn is_book_key(k: &str) -> bool {
 
 /// The book key of a data root: FNV-1a 64 of its path, as `db#<hex>` (`bookIdentityKey`).
 pub fn book_key(data_root: Option<&std::path::Path>) -> String {
-    let text = data_root
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let text = data_root.map(|p| p.to_string_lossy()).unwrap_or_default();
+    preference_key(text.as_bytes())
+}
+
+pub(super) fn pin_key(root: Option<&Path>, profile: &str) -> String {
+    let path = root
+        .map(Path::as_os_str)
+        .unwrap_or_default()
+        .as_encoded_bytes();
+    preference_key(path.iter().chain([&0]).chain(profile.as_bytes()))
+}
+
+fn preference_key<'a>(bytes: impl IntoIterator<Item = &'a u8>) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in text.as_bytes() {
+    for b in bytes {
         h ^= u64::from(*b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
@@ -850,6 +875,7 @@ mod tests {
                 .launch_book(),
             ),
             first_sync_done: [(book_key(None), true)].into(),
+            pinned_books: Arc::new([pin_key(Some(Path::new("/b")), "private-id")].into()),
             touch_id_asked: [book_key(Some(std::path::Path::new("/books/a/data")))].into(),
             touch_id_saved: [book_key(Some(std::path::Path::new("/books/b/data")))].into(),
             star_prompt: crate::star::Prompt {
@@ -874,6 +900,21 @@ mod tests {
             }),
         );
         assert_eq!(roundtrip(&p), p);
+    }
+
+    #[test]
+    fn pins_are_private_and_scoped_to_the_data_root_and_book() {
+        let root = Some(Path::new("/private-set"));
+        let key = pin_key(root, "profile-id");
+        assert_ne!(key, pin_key(Some(Path::new("/other")), "profile-id"));
+        assert_ne!(key, pin_key(root, "another-id"));
+        let prefs = UiPrefs::read(&json!({"ui": {"pinnedBooks": [
+            key, key, "/private-set", "profile-id", null
+        ]}}));
+        let mut doc = Map::new();
+        prefs.write(&mut doc);
+        assert_eq!(doc["ui"]["pinnedBooks"], json!([key]));
+        assert_eq!(roundtrip(&prefs), prefs);
     }
 
     /// The model choice's row (kind and endpoint) is read only whole and only beside a valid
