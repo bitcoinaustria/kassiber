@@ -756,7 +756,7 @@ fn toggle2(tk: &Tk, key: &str, a: (&str, bool, fn(&mut App)), b: (&str, bool, fn
 }
 
 /// Text with `<code>…</code>` spans (react-i18next `Trans` with `code: <InlineCode/>`).
-fn code_text(tk: &Tk, template: &str, color: Color) -> El {
+pub(super) fn code_text(tk: &Tk, template: &str, color: Color) -> El {
     let mut plain = String::new();
     let mut spans = Vec::new();
     let mut rest = template;
@@ -799,7 +799,7 @@ fn command(tk: &Tk, s: &str) -> El {
 }
 
 /// A muted info box (`rounded-md border bg-muted/25 p-3 text-xs text-muted-foreground`).
-fn info_box(tk: &Tk, children: Vec<El>) -> El {
+pub(super) fn info_box(tk: &Tk, children: Vec<El>) -> El {
     let mut c = col()
         .w_full()
         .padding(tk.r(0.75))
@@ -2125,11 +2125,33 @@ fn samourai_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
 
 fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
     let f = &st(app).form;
-    let mut out = if super::history_uses_existing(app) {
-        vec![]
-    } else {
-        vec![label_field(app, tk)]
-    };
+    let existing = super::history_uses_existing(app);
+    let connect = f.wasabi_mode == "connect";
+    let mut out = vec![toggle2(
+        tk,
+        "connection-wasabi-way",
+        (&t("connections:add.wasabi.connect.mode"), connect, |a| {
+            stm(a).form.wasabi_mode = "connect";
+            super::inputs_changed(a);
+        }),
+        (&t("connections:add.wasabi.manual"), !connect, |a| {
+            if st(a).form.wasabi_mode == "connect" {
+                stm(a).form.wasabi_mode = "rpc";
+            }
+            super::inputs_changed(a);
+        }),
+    )];
+    // Named once there is a wallet to name; an update keeps its own name.
+    let named = !connect || (f.wasabi_read.is_some() && f.wasabi_target.is_none());
+    if connect {
+        out.extend(super::wasabi_connect::fields(app, tk, existing));
+    }
+    if named && !existing {
+        out.push(label_field(app, tk));
+    }
+    if connect {
+        return out;
+    }
     let rpc = f.wasabi_mode == "rpc";
     out.push(setup_field(
         tk,
@@ -2185,7 +2207,7 @@ fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
     ));
     let curl = |m: &str| {
         format!(
-            "curl -s --data-binary '{{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"{m}\",\"params\":[]}}' http://127.0.0.1:37128/WalletName | jq"
+            "curl -s --data-binary '{{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"{m}\",\"params\":[]}}' http://127.0.0.1:37128/WalletName"
         )
     };
     type Field<'a> = (
@@ -2287,7 +2309,6 @@ fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
                     &[
                         ("listkeys", "listkeys"),
                         ("listpayments", "listpaymentsincoinjoin"),
-                        ("walletJson", "wallet_json"),
                     ],
                 ),
                 tk.muted_fg,

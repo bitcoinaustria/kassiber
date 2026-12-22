@@ -314,7 +314,12 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
             request: file_import::Request {
                 profile_id,
                 wallet,
-                file: "inline:wasabi_bundle".into(),
+                file: if get(args, "record_run") == Some(&Value::Bool(true)) {
+                    file_import::WASABI_RECORDED
+                } else {
+                    "inline:wasabi_bundle"
+                }
+                .into(),
                 format: file_import::Format::Wasabi,
                 mode: None,
                 companion: None,

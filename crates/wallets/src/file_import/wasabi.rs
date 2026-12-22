@@ -1180,9 +1180,48 @@ pub(super) fn apply(
     Ok(result)
 }
 
-/// `import_batches.record_batch` for a bundle file (06ddfc545): the rows this
-/// run created, linked before commit so the run can be rolled back. An inline
-/// bundle records none.
+/// The request file of inline responses whose run is recorded, so it can be
+/// undone (`record_run` of `ui.wallets.import_file`).
+pub const RECORDED: &str = "inline:wasabi";
+
+/// The own on-chain wallets of `profile` that already hold transactions of a
+/// history, most first, so the owner updates one instead of counting its coins
+/// twice. An exchange with the same transaction paid this wallet; it is not it.
+pub fn matches(conn: &Connection, profile: &str, bundle: &Json) -> Result<Json, AppError> {
+    let ids: Vec<String> = bundle["gethistory"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["tx"].as_str())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let mut statement = conn
+        .prepare(
+            "SELECT w.id,w.label,count(DISTINCT lower(t.external_id)) FROM transactions t
+             JOIN wallets w ON w.id=t.wallet_id
+             WHERE t.profile_id=?1
+             AND w.kind IN ('descriptor','xpub','address','wasabi','samourai','ledgerlive','custom')
+             AND lower(t.external_id) IN (SELECT value FROM json_each(?2))
+             GROUP BY w.id ORDER BY 3 DESC,w.label,w.id",
+        )
+        .map_err(database_error)?;
+    let rows = statement
+        .query_map(params![profile, json!(ids).to_string()], |r| {
+            Ok(json!({
+                "wallet_id": r.get::<_, String>(0)?,
+                "wallet": r.get::<_, String>(1)?,
+                "known": r.get::<_, i64>(2)?,
+            }))
+        })
+        .map_err(database_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(database_error)?;
+    Ok(Json::Array(rows))
+}
+
+/// `import_batches.record_batch` for a bundle file (06ddfc545) and for
+/// [`RECORDED`] responses: the rows this run created, linked before commit so
+/// the run can be rolled back. Any other inline bundle records none.
 pub(super) fn record_batch(
     conn: &Connection,
     request: &Request,
@@ -1215,7 +1254,11 @@ pub(super) fn record_batch(
             |r| r.get(0),
         )
         .map_err(database_error)?;
-    let filename = std::path::Path::new(&request.file)
+    let source = match request.file.as_str() {
+        RECORDED => "Wasabi Wallet",
+        file => file,
+    };
+    let filename = std::path::Path::new(source)
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()

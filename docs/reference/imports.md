@@ -1092,8 +1092,10 @@ Bitcoin.de statement rows and Coinbase API fallbacks) likewise stay per-wallet.
   refused (`conflict`) until their scopes match. An API sync compares the
   scope it read the rows for.
 
-Wasabi bundle files record runs. Inline Wasabi responses and document OCR
-imports have no batch rollback token.
+Wasabi bundle files record runs, and so does a Wasabi history the desktop
+imports. Other callers of `ui.wallets.import_file` ask for a run on an inline
+Wasabi bundle with `record_run: true`. Document OCR imports have no batch
+rollback token.
 
 ### Checking older files
 
@@ -1919,7 +1921,35 @@ seeds, encrypted secrets, chain code, xpub/extpub/public keys, full key paths,
 backend URLs, or raw wallet blobs through UI, AI, diagnostics, or public report
 surfaces.
 
-The desktop Add Connection flow asks for the real Wasabi RPC outputs directly:
+The desktop's **Connect to Wasabi** reads the Wasabi running on the same
+computer. Opening the dialog does nothing. **Find Wasabi** opens `Config.json`
+and `network` in Wasabi's data folder (`~/.walletwasabi/client`, on Windows
+`%APPDATA%\WalletWasabi\Client`), takes the RPC address and login from there,
+and asks for `getstatus` and `listwallets`. Pressing a wallet name asks for
+that wallet's `gethistory` and `listcoins`, and for no other wallet. Kassiber
+shows the number of transactions, the period and the CoinJoins before anything
+is imported.
+
+- Only plain HTTP addresses on this computer are used, and only mainnet.
+- The login is used for the requests of that press. It is neither saved nor
+  shown nor part of any reply.
+- Wallet files are not opened. `getwalletinfo` and `listkeys` are not called
+  because they return keys, and `loadwallet` is not called either: the user
+  opens the wallet in Wasabi.
+- Kassiber does not switch Wasabi's RPC server on. When it is off, the dialog
+  shows the setting and the user changes it.
+- If an on-chain wallet in the book already holds transactions of this history, the
+  dialog offers to update it. It is preselected when it holds at least half of
+  them. A new wallet stays available.
+- A coin list Wasabi did not return is left out, so the stored coins stay as
+  they are.
+- The import records a run and can be undone from the connection's Imports
+  panel.
+
+The daemon requests are described under
+[Wasabi on this computer](daemon.md#wasabi-on-this-computer).
+
+Under **Manual**, the flow asks for the real Wasabi RPC outputs instead:
 paste `gethistory` JSON, optionally paste `listcoins` / `listunspentcoins` and
 `getwalletinfo`, and use the advanced additional-sections box for `listkeys`,
 `listpaymentsincoinjoin`, or `wallet_json`. The UI converts those pasted

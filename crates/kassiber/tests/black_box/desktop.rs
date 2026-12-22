@@ -281,6 +281,114 @@ fn wasabi_file_sync_and_inline_history_share_one_transaction() {
     );
 }
 
+/// The Wasabi running on this computer, end to end: nothing is read before
+/// the two explicit requests, the history imports, a second read finds the
+/// wallet that has it, and the run can be undone.
+#[test]
+fn a_running_wasabi_is_read_imported_recognised_and_undone() {
+    use kassiber_net::test_support::HandledProvider;
+    use std::sync::{Arc, Mutex};
+    let book = book();
+    book.sql(
+        "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at)
+          VALUES('treasury','w','p','treasury','Treasury','asset','2025')",
+    );
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    let wasabi = HandledProvider::start(move |request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let method = body["method"].as_str().unwrap().to_owned();
+        let result = match method.as_str() {
+            "getstatus" => json!({"network": "Main", "filtersLeft": 0}),
+            "listwallets" => json!([{"walletName": "Alltag"}]),
+            "gethistory" => json!([
+                {"tx": "ab".repeat(32), "datetime": 1576568069, "height": "608500", "amount": 12345, "label": "", "islikelycoinjoin": false},
+                {"tx": "cd".repeat(32), "datetime": 1576654469, "height": "608700", "amount": 50000, "label": "", "islikelycoinjoin": true}
+            ]),
+            _ => json!([]),
+        };
+        seen.lock().unwrap().push(method);
+        (200, json!({ "result": result }).to_string())
+    })
+    .unwrap();
+    let folder = if cfg!(windows) {
+        book.path("home/AppData/Roaming/WalletWasabi/Client")
+    } else {
+        book.path("home/.walletwasabi/client")
+    };
+    let ask = |kind: &str, args: Value| -> Value {
+        let lines = book.daemon(&[json!({"request_id": "r", "kind": kind, "args": args})]);
+        serde_json::from_str::<Value>(&lines[0]).unwrap()["data"].clone()
+    };
+    let find = || ask("ui.backends.wasabi.find", json!({}));
+    let read = || ask("ui.backends.wasabi.history", json!({"wallet": "Alltag"}));
+    assert_eq!(find(), json!({"state": "not_installed"}));
+    std::fs::create_dir_all(&folder).unwrap();
+    let settings = |on: bool| {
+        let config = json!({"JsonRpcServerEnabled": on, "JsonRpcUser": "wasabi-user",
+            "JsonRpcPassword": "wasabi-secret", "JsonRpcServerPrefixes": [wasabi.base()]});
+        std::fs::write(folder.join("Config.json"), config.to_string()).unwrap();
+    };
+    settings(false);
+    assert_eq!(find(), json!({"state": "rpc_off"}));
+    assert!(calls.lock().unwrap().is_empty());
+    settings(true);
+    assert_eq!(find(), json!({"state": "ready", "wallets": ["Alltag"]}));
+    let first = read();
+    assert_eq!(first["transactions"], 2, "{first}");
+    assert_eq!(first["matches"], json!([]));
+
+    let created = book.machine(&["wallets", "create", "--label", "Alltag", "--kind", "wasabi"]);
+    assert_eq!(created.code, 0, "{}", created.text());
+    let import = |bundle: &Value| {
+        ask(
+            "ui.wallets.import_file",
+            json!({"wallet": "Alltag", "source_format": "wasabi_bundle",
+                "source_bundle": bundle, "record_run": true}),
+        )
+    };
+    let imported = import(&first["bundle"]);
+    assert_eq!(imported["imported"], 2, "{imported}");
+    let batch = imported["import_batch_id"].as_str().unwrap().to_owned();
+    let again = read();
+    assert_eq!(again["matches"][0]["wallet"], "Alltag");
+    assert_eq!(again["matches"][0]["known"], 2);
+    assert_eq!(import(&again["bundle"])["imported"], 0);
+    // An exchange that shares a withdrawal is not the same wallet.
+    book.sql("UPDATE wallets SET kind='kraken' WHERE label='Alltag'");
+    assert_eq!(read()["matches"], json!([]));
+    book.sql("UPDATE wallets SET kind='wasabi' WHERE label='Alltag'");
+
+    let data = |args: &[&str]| {
+        let out = book.machine(args);
+        assert_eq!(out.code, 0, "{}", out.text());
+        out.json()["data"].clone()
+    };
+    let plan = data(&["imports", "rollback", "--batch", &batch]);
+    let digest = plan["plan_digest"].as_str().unwrap();
+    data(&[
+        "imports",
+        "rollback",
+        "--batch",
+        &batch,
+        "--confirm",
+        "--plan-digest",
+        digest,
+    ]);
+    assert_eq!(read()["matches"], json!([]));
+
+    // Only the reading methods, and the login reaches neither book nor reply.
+    let methods: std::collections::BTreeSet<String> =
+        calls.lock().unwrap().iter().cloned().collect();
+    assert_eq!(
+        methods.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["gethistory", "getstatus", "listcoins", "listwallets"]
+    );
+    for text in [book.dump(), first.to_string(), again.to_string()] {
+        assert!(!text.contains("wasabi-secret") && !text.contains("wasabi-user"));
+    }
+}
+
 pub const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");
 pub const ACTIVITY: &str = include_str!("sql/activity.sql");
 pub const DECADE: &str = include_str!("sql/decade.sql");

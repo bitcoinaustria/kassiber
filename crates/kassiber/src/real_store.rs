@@ -2078,6 +2078,15 @@ impl Book for RealBook {
                 saved,
                 Some(&consent),
             )?;
+            let mut value = value;
+            if operation == "ui.backends.wasabi.history" && value["state"] == "ready" {
+                let profile = self.context()?.profile_id;
+                value["matches"] = kassiber_wallets::file_import::wasabi_matches(
+                    self.conn()?,
+                    &profile,
+                    &value["bundle"],
+                )?;
+            }
             return Ok(kassiber_chain::probes::python_payload(operation, &value));
         }
         if matches!(

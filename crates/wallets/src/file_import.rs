@@ -44,6 +44,7 @@ pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
 mod twentyone;
 mod wasabi;
+pub use wasabi::{matches as wasabi_matches, RECORDED as WASABI_RECORDED};
 pub mod workbook;
 use crate::{config, database_error, invalidate_journals, lifecycle, network, resolve};
 use kassiber_envelope::{dict, s, AppError};
@@ -2606,13 +2607,7 @@ fn run(
             if let Some(bundle) = &bundle {
                 let wallet = wallet.as_ref().expect("wallet import");
                 wasabi::apply(conn, &request, wallet, bundle, &selected, &mut ids, result).and_then(
-                    |result| {
-                        if from_file {
-                            wasabi::record_batch(conn, &request, wallet, &mut ids, result)
-                        } else {
-                            Ok(result)
-                        }
-                    },
+                    |result| wasabi::record_batch(conn, &request, wallet, &mut ids, result),
                 )
             } else {
                 Ok(result)
