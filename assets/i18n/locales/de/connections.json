@@ -1082,7 +1082,7 @@
   "walletImport": {
     "title": "Wallet importieren",
     "hardware": "Hardware-Wallet",
-    "hardwareHint": "Wähle das Gerät, von dem der Export stammt. Für andere Geräte kannst du „Wallet-Export“ verwenden. Kassiber liest den Export lokal und verbindet sich nicht mit dem Gerät.",
+    "hardwareHint": "Wähle dein Gerät. Einige Modelle liest Kassiber über USB. Ein Export als Datei, Text oder QR-Code geht bei allen.",
     "help": "Verwende einen öffentlichen Bitcoin-Export einer bestehenden Wallet. Kassiber prüft die Adressen lokal.",
     "drop": "Füge einen Deskriptor, BSMS-Datensatz oder erweiterten öffentlichen Schlüssel ein oder ziehe eine Datei oder ein QR-Bild hierher.",
     "file": "Datei wählen",
@@ -2948,5 +2948,45 @@
     "failed": "Die Signer konnten nicht aktualisiert werden. Öffne diese Wallet neu und versuche es noch einmal.",
     "empty": "Noch keine Zahlung geprüft. Öffne eine ausgehende Zahlung, um ihre Signaturen zu prüfen.",
     "checked": "Geprüfte Zahlungen"
+  },
+  "usb": {
+    "tile": "USB, Datei oder QR-Code",
+    "tileExport": "Datei oder QR-Code",
+    "find": "USB-Geräte suchen",
+    "searching": "Suche läuft…",
+    "findAgain": "Erneut suchen",
+    "none": "Kein Gerät gefunden. Schließe es an, entsperre es und suche erneut. Schließe andere Wallet-Apps.",
+    "title": "Vom Gerät lesen",
+    "read": "Vom Gerät lesen",
+    "orExport": "Oder verwende einen Export vom Gerät",
+    "account": "Konto {{n}}",
+    "accountNumber": "Kontonummer",
+    "accountInvalid": "Gib eine Kontonummer von 0 bis 2147483647 ein.",
+    "wait": "Prüfe die Anfrage am Gerät und bestätige sie dort oder lehne sie ab.",
+    "pair": "Vergleiche diesen Code mit deiner BitBox02. Bestätige nur bei Übereinstimmung.",
+    "stop": "Lesen abbrechen",
+    "cancelled": "Abgebrochen. Zeigt {{device}} noch eine Anfrage an, lehne sie dort ab.",
+    "prepare": {
+      "ledger": "Entsperre deinen Ledger und öffne die Bitcoin-App, im Testnetzwerk „Bitcoin Test“. Schließe Ledger Live.",
+      "coldcard": "Entsperre deine COLDCARD und schalte USB in ihren Einstellungen ein.",
+      "bitbox": "Schließe deine BitBox02 an und entsperre sie. Schließe die BitBoxApp."
+    },
+    "problem": {
+      "notFound": "{{device}} nicht gefunden. Schließe das Gerät an, entsperre es und versuche es erneut.",
+      "multiple": "Mehrere Geräte vom Typ {{device}} sind angeschlossen. Lass nur eines angeschlossen.",
+      "busy": "{{device}} lässt sich nicht öffnen. Schließe andere Wallet-Apps und prüfe die USB-Berechtigungen.",
+      "app": "Entsperre deinen {{device}} und öffne die Bitcoin-App, im Testnetzwerk „Bitcoin Test“.",
+      "refused": "Die Anfrage wurde auf {{device}} abgelehnt.",
+      "network": "{{device}} oder dieses Buch verwendet ein anderes Bitcoin-Netzwerk. Prüfe beide und versuche es erneut.",
+      "timeout": "{{device}} antwortet nicht. Schließe das Gerät neu an und versuche es erneut.",
+      "other": "Dieses Konto lässt sich nicht von {{device}} lesen. Prüfe den Adresstyp oder verwende einen Export."
+    },
+    "state": {
+      "connected": "Verbunden",
+      "ready": "Bereit",
+      "app": "Entsperren und Bitcoin-App öffnen",
+      "busy": "Wird von einer anderen App verwendet",
+      "multiple": "Lass nur ein Gerät dieses Typs angeschlossen und suche erneut."
+    }
   }
 }
