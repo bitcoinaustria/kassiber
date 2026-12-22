@@ -188,11 +188,20 @@ pub(super) fn amount(r: &Row, wallet: Option<&str>) -> String {
     units(r.amount_sat, &r.asset)
 }
 
+/// How much of a card its row has room for.
+#[derive(Clone, Copy, PartialEq)]
+enum Face {
+    Line,
+    Footer,
+    Full,
+}
+
 pub(super) struct Board<'a> {
     pub ui: &'a TxUi,
     pub tk: &'a Tk,
     pub hide: bool,
     pub index: &'a Index,
+    pub span: super::overview::Span,
     pub first: usize,
     pub offset: f32,
     pub columns: &'a [Column],
@@ -335,6 +344,10 @@ impl Board<'_> {
 
     fn gutter(&self) -> f32 {
         self.tk.r(if self.detailed() { 1.75 } else { 1.25 })
+    }
+
+    fn card_w(&self) -> f32 {
+        (self.cell_w - self.gutter()).min(self.node_limit)
     }
 
     fn padding(&self) -> f32 {
@@ -523,10 +536,11 @@ impl Board<'_> {
         cell: Cell,
         link: Option<Link>,
         heading: &str,
-        width: f32,
+        face: Face,
         pinned: bool,
     ) -> El {
         let tk = self.tk;
+        let width = self.card_w();
         let Cell { lane, col } = cell;
         let r = self.shown(cell);
         let gap = !self.hide && activity.first_gap.is_some();
@@ -583,10 +597,9 @@ impl Board<'_> {
             parts.push(t("transactions:timeline.answer.unexplained"));
         }
         let more = activity.total - 1;
-        let full = self.detailed();
+        let full = face == Face::Full;
         let summary = self.summary();
-        let show_footer = !summary && (full || activity.review || more > 0);
-        let footer = show_footer.then(|| {
+        let footer = (face != Face::Line).then(|| {
             let detail = if more > 0 && !gap {
                 tc("transactions:timeline.more", more, &[])
             } else {
@@ -726,11 +739,17 @@ impl Board<'_> {
     }
 
     /// The time in the unknown wallet, as long as it lasted.
-    fn void_node(&self, v: &Void, card_x: &impl Fn(usize) -> f32, w: f32, y: f32) -> El {
+    fn void_node(
+        &self,
+        v: &Void,
+        card_x: &impl Fn(usize) -> f32,
+        w: f32,
+        [y, row_h]: [f32; 2],
+    ) -> El {
         let tk = self.tk;
         let x = card_x(v.from.col);
         let width = v.to.map_or(w, |to| card_x(to.col) - x + w);
-        let h = tk.r(2.125);
+        let h = tk.r(2.125).min(row_h - tk.r(0.15));
         let (slot, wallet, pos) = self.place(v.from);
         let label = t(if v.to.is_some() {
             "transactions:timeline.answer.between"
@@ -834,17 +853,20 @@ impl Board<'_> {
         let extra = !self.voids.is_empty();
         let depth = ends.len().div_ceil(2);
         let count = (self.lanes.len() + depth) as f32;
-        // Extra height belongs between the wallets. Card heights depend only on zoom.
-        let vertical = count * min_pitch > room + 0.5;
-        // When scrolling, the bottom band is below the fold. Use its space
-        // for full wallet rows instead of cutting through the last amount.
-        let pitch = if vertical {
+        // Extra height belongs between the wallets. When scrolling, the bottom
+        // band is below the fold. Use its space for full wallet rows instead
+        // of cutting through the last amount.
+        let usual = if count * min_pitch > room + 0.5 {
             let rows = ((room + band) / min_pitch).floor();
             (room + band) / rows
         } else {
             (room / count).min(tk.r(6.))
         };
-        let full = self.detailed();
+        // Dragging the wallet names squeezes the rows down to one line each.
+        let pitch = (usual * self.ui.timeline.rows.exp2()).max(tk.r(2.5).min(usual));
+        let vertical = count * pitch > room + 0.5;
+        let tallest = pitch - tk.r(0.35);
+        let full = self.detailed() && tk.r(3. + 0.375 * zoom) <= tallest;
         let links = self.links();
         let fold = self.ui.timeline.fold.layout(self, &links);
         // The date axis, external bands, scroll extent and navigator stay
@@ -853,23 +875,34 @@ impl Board<'_> {
         let bottom = band + count * pitch;
         let height = bottom + band;
         let lane_y = |i: usize| (boundary(i) + boundary(i + 1)) * 0.5;
+        let name_h = tk.r(2.75).min(pitch);
         let context = 1. - 0.6 * fold.compression();
         let void_top = boundary(self.lanes.len());
         let void_h = pitch * depth as f32;
         let void_y = |i: usize| void_top + void_h * (void_rows[i] as f32 + 0.5) / ends.len() as f32;
+        let void_row = void_h / ends.len().max(1) as f32;
         let mut plot = el().size(self.width, height);
         let mut dates = el()
             .key("history-dates")
             .size(self.width - self.label_w, header)
-            .clip_rounded(0.);
+            .clip_rounded(0.)
+            .cursor(rune::Cursor::ResizeColumn)
+            .hover_fill(tk.fg.alpha(0.03))
+            .on_drag(self.span.squeeze())
+            .on_double_press(self.span.unsqueeze());
+        if !self.ui.timeline.known[0] {
+            dates = dates.help(t("transactions:timeline.dragTime"));
+        }
         let mut shape = Shape::new();
+        // The wallet names, which also scale the rows like a price axis.
+        let mut rail = vec![];
         let mut labels = vec![];
         let mut overlays = vec![];
         let mut highlights = vec![];
         let mut details = None;
         let mut routes = vec![];
         let channel = |idx: usize| (9. + (idx % 5) as f32 * 3.) * unit;
-        let w = (self.cell_w - self.gutter()).min(self.node_limit);
+        let w = self.card_w();
         let card_x = |c: usize| {
             self.cell_w * c as f32 - self.offset
                 + 23. * unit
@@ -990,14 +1023,14 @@ impl Board<'_> {
             } else {
                 ui::ic(&I::WALLET, tk.r(1.), tk.muted_fg)
             };
-            labels.push(
+            rail.push(
                 row()
                     .key(format!("history-lane-{lane}"))
                     .opacity(alpha)
                     .center_y()
                     .gap(tk.r(0.35))
-                    .absolute(tk.r(0.65), y - tk.r(1.375))
-                    .size(self.label_w - tk.r(0.75), tk.r(2.75))
+                    .absolute(tk.r(0.65), y - band - name_h / 2.)
+                    .size(self.label_w - tk.r(0.75), name_h)
                     .child(icon)
                     .child(self.lane_label(i, &name)),
             );
@@ -1020,13 +1053,13 @@ impl Board<'_> {
                     LineCap::Butt,
                     tk.border,
                 );
-            labels.push(
+            rail.push(
                 row()
                     .key("history-lane-missing")
                     .opacity(context)
                     .center_y()
                     .gap(tk.r(0.35))
-                    .absolute(tk.r(0.65), void_top + void_h / 2. - tk.r(1.375))
+                    .absolute(tk.r(0.65), void_top - band + void_h / 2. - tk.r(1.375))
                     .size(self.label_w - tk.r(0.75), tk.r(2.75))
                     .help(t("transactions:timeline.answer.laneHint"))
                     .child(ui::ic(&I::LINK_2_OFF, tk.r(1.), tk.warn.text))
@@ -1110,12 +1143,15 @@ impl Board<'_> {
                     });
                 let owner = link.map_or(here, |link| link.from);
                 let tone = style::flow_chip(tk, r.flow).fg;
-                let half = if full {
-                    tk.r(3. + 0.375 * zoom) / 2.
-                } else if !self.summary() && (activity.review || activity.total > 1) {
-                    tk.r(2.625) / 2.
+                let (face, half) = if full {
+                    (Face::Full, tk.r(3. + 0.375 * zoom) / 2.)
+                } else if !self.summary()
+                    && tk.r(2.625) <= tallest
+                    && (activity.review || activity.total > 1)
+                {
+                    (Face::Footer, tk.r(2.625) / 2.)
                 } else {
-                    tk.r(2.125 + 0.5 * zoom) / 2.
+                    (Face::Line, tk.r(2.125 + 0.5 * zoom).min(tallest) / 2.)
                 };
                 let track = channel(i);
                 let peer_alpha = link.map_or(1., |l| {
@@ -1204,13 +1240,13 @@ impl Board<'_> {
                 // Each endpoint highlights its own wallet label.
                 let wallet = el()
                     .key(format!("history-wallet-{lane}-{}", self.first + c))
-                    .size(self.label_w - tk.r(0.5), tk.r(2.75))
+                    .size(self.label_w - tk.r(0.5), name_h)
                     .radius(tk.r(0.5))
                     .fill(ink.alpha(0.12 * alpha))
                     .inert();
 
                 let left = tk.r(0.25);
-                let top = y - tk.r(1.375);
+                let top = y - name_h / 2.;
                 highlights.push(if pinned {
                     wallet.absolute(left, top)
                 } else {
@@ -1253,7 +1289,7 @@ impl Board<'_> {
                 // The board group quiets borders only while a cell is active.
                 // Its own movement's hover overrides that, including at the peer.
                 let node = self
-                    .node(activity, here, link, &heading, w, pinned)
+                    .node(activity, here, link, &heading, face, pinned)
                     .size(w, 2. * half)
                     .reveal_shared(movement);
                 let cell = if alpha < 1. {
@@ -1402,7 +1438,10 @@ impl Board<'_> {
             }
         }
         for (n, v) in self.voids.iter().enumerate() {
-            overlays.push(self.void_node(v, &card_x, w, void_y(n)).opacity(context));
+            overlays.push(
+                self.void_node(v, &card_x, w, [void_y(n), void_row])
+                    .opacity(context),
+            );
         }
         plot = plot
             .child(
@@ -1420,38 +1459,56 @@ impl Board<'_> {
                     .children(overlays),
             )
             .children(highlights)
+            .child(super::navigation::rail(
+                if self.ui.timeline.known[1] {
+                    el()
+                } else {
+                    el().help(t("transactions:timeline.dragRows"))
+                }
+                .key("history-rail")
+                .absolute(0., band)
+                .size(self.label_w, count * pitch)
+                .hover_fill(tk.fg.alpha(0.03))
+                .children(rail),
+                vertical,
+                tk.r(4.),
+            ))
             .children(labels);
         // Keep the detail pane reachable with many wallets. Reveal the
         // selected lane when a gap jump lands outside the current viewport.
         let limit = room + 2. * band;
+        if vertical
+            && let Some((_, name)) = &self.ui.timeline.selected
+            && let Some(lane) = self
+                .lanes
+                .iter()
+                .position(|&i| self.index.wallets[i] == *name)
+        {
+            let target = (lane_y(lane) - limit / 2.).max(0.);
+            plot = plot.child(
+                el().key(format!("history-lane-anchor-{lane}"))
+                    .size(0., 0.)
+                    .absolute(0., 0.)
+                    .on_mount(move |_: &mut App, tx| {
+                        tx.scroll_to_instant(super::navigation::SCROLL, 0., target);
+                    }),
+            );
+        }
+        // The same element with and without scrolling, or a drag that makes
+        // the rows outgrow the board would lose what it is holding.
+        let mut rows = rune::col()
+            .key(super::navigation::SCROLL)
+            .w_full()
+            .child(plot);
         if vertical {
-            if let Some((_, name)) = &self.ui.timeline.selected
-                && let Some(lane) = self
-                    .lanes
-                    .iter()
-                    .position(|&i| self.index.wallets[i] == *name)
-            {
-                let target = (lane_y(lane) - limit / 2.).max(0.);
-                plot = plot.child(
-                    el().key(format!("history-lane-anchor-{lane}"))
-                        .size(0., 0.)
-                        .absolute(0., 0.)
-                        .on_mount(move |_: &mut App, tx| {
-                            tx.scroll_to_instant("history-wallet-scroll", 0., target);
-                        }),
-                );
-            }
-            plot = rune::col()
-                .key("history-wallet-scroll")
-                .w_full()
+            rows = rows
                 .h(limit)
                 .role("region")
                 .label(t("transactions:timeline.wallets"))
                 .focusable(true)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                })
-                .child(plot);
+                });
         }
         let caption = if let Some((status, color)) = fallback {
             text(status.clone())
@@ -1473,7 +1530,7 @@ impl Board<'_> {
             .clip_rounded(tk.r(0.75))
             .child(heading)
             .child(ui::hairline(tk.border))
-            .child(plot);
+            .child(rows);
         (graph, details, vertical)
     }
 }

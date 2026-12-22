@@ -1123,7 +1123,7 @@ fn eight_wallets_share_the_available_height_before_scrolling() {
         page(a, json!(rows), false);
     });
     settle(&mut rt);
-    assert!(rt.find("history-wallet-scroll").is_none());
+    assert!(!scrolls(&rt));
     let pitch = rt.find("history-lane-1").unwrap().1 - rt.find("history-lane-0").unwrap().1;
     assert!(pitch >= 65., "{pitch}");
     let [_, y, _, h] = rt.presented("history-scope").unwrap().0;
@@ -1600,7 +1600,7 @@ fn keyboard_fold_works_across_the_scroll_window_without_motion_or_unmasking() {
         page(a,json!(rows),false);
     });
     settle(&mut rt);
-    assert!(rt.find("history-wallet-scroll").is_some());
+    assert!(scrolls(&rt));
     assert!(rt.accessibility_action("history-cell-0-0", rune::rune_a11y::Action::Focus, None));
     rt.frame(0.2);
     rt.frame(0.2);
@@ -1623,5 +1623,207 @@ fn keyboard_fold_works_across_the_scroll_window_without_motion_or_unmasking() {
     for secret in ["Alpha", "Zulu", "0.01234", "0.01233", "0,01234", "0,01233"] {
         assert!(!tree.contains(secret));
     }
+    assert!(rt.state.sent.is_empty());
+}
+
+fn scrolls(rt: &Runtime<App>) -> bool {
+    let bottom = |key: &str| {
+        let [_, y, _, h] = rt.presented(key).unwrap().0;
+        y + h
+    };
+    bottom("history-rail") > bottom("history-wallet-scroll")
+}
+
+fn months(accounts: usize) -> Value {
+    json!(
+        (2019..=2026)
+            .flat_map(|year| (1..=12).map(move |month| (year, month)))
+            .flat_map(|(year, month)| (0..accounts).map(move |n| json!({
+                "id":format!("{year}-{month}-{n}"),"account":format!("Wallet {n:02}"),
+                "asset":"BTC","amountSat":100,"date":format!("{year}-{month:02}-04 10:45")
+            })))
+            .collect::<Vec<_>>()
+    )
+}
+
+/// First and last period on the board.
+fn shown(rt: &Runtime<App>) -> [String; 2] {
+    let h = &rt.state.txs.timeline;
+    let index = h.index(&rt.state.txs);
+    let first = h.position(index, h.visible.get()) as usize;
+    [first, first + h.visible.get() - 1].map(|n| index.columns[n].slot.label(h.scale))
+}
+
+#[test]
+fn dragging_the_dates_squeezes_time_towards_the_last_one() {
+    let mut rt = scene(1080., Lang::De);
+    rt.update(|a, _| page(a, months(1), false));
+    settle(&mut rt);
+    let before = shown(&rt);
+    let usual = rt.state.txs.timeline.visible.get();
+    let [left, y, width, h] = rt.presented("history-dates").unwrap().0;
+    let grab = |rt: &mut Runtime<App>, from: f32, to: f32, up: bool| {
+        let y = y + h / 2.;
+        rt.pointer_down(left + width * from, y);
+        for x in [(from + to) / 2., to] {
+            rt.pointer_move(left + width * x, y);
+            settle(rt);
+        }
+        if up {
+            rt.pointer_up(left + width * to, y);
+            settle(rt);
+        }
+    };
+    // Away from the last date: fewer, wider periods up to the same end.
+    grab(&mut rt, 0.4, 0.1, true);
+    let near = rt.state.txs.timeline.visible.get();
+    assert!(near < usual, "{near} {usual}");
+    assert_eq!(shown(&rt)[1], before[1]);
+    // And back towards it.
+    grab(&mut rt, 0.1, 0.45, true);
+    assert!(rt.state.txs.timeline.visible.get() > near);
+    assert_eq!(shown(&rt)[1], before[1]);
+    // A double-click restores the size and keeps the place.
+    for _ in 0..2 {
+        rt.pointer_down(left + width / 2., y + h / 2.);
+        rt.pointer_up(left + width / 2., y + h / 2.);
+    }
+    settle(&mut rt);
+    assert_eq!((shown(&rt), rt.state.txs.timeline.zoom), (before, 0.));
+    // Far enough and the months become years.
+    grab(&mut rt, 0.05, 0.9, false);
+    assert!(rt.state.txs.timeline.scale == Scale::Month);
+    rt.pointer_up(left + width * 0.9, y + h / 2.);
+    settle(&mut rt);
+    assert!(rt.state.txs.timeline.scale == Scale::Year);
+    assert!(rt.state.sent.is_empty());
+}
+
+#[test]
+fn dragging_the_wallets_squeezes_rows_and_survives_a_change_of_period() {
+    let mut rt = scene(1080., Lang::En);
+    rt.update(|a, _| page(a, months(14), false));
+    settle(&mut rt);
+    let pitch = |rt: &Runtime<App>| {
+        rt.presented("history-lane-1").unwrap().0[1] - rt.presented("history-lane-0").unwrap().0[1]
+    };
+    let usual = pitch(&rt);
+    assert!(scrolls(&rt));
+    let [x, y, w, _] = rt.presented("history-rail").unwrap().0;
+    let pull = |rt: &mut Runtime<App>, from: f32, to: f32| {
+        rt.pointer_down(x + w / 2., y + from);
+        rt.pointer_move(x + w / 2., y + to);
+        settle(rt);
+        rt.pointer_up(x + w / 2., y + to);
+        settle(rt);
+    };
+    pull(&mut rt, 300., 220.);
+    let small = pitch(&rt);
+    assert!(
+        (small / usual - 220. / 300.).abs() < 0.02,
+        "{small} {usual}"
+    );
+    // The cards give up their second line before they would touch.
+    let card = rt.presented("history-cell-0-95").unwrap().0;
+    assert!(card[3] < small, "{card:?} {small}");
+    press(&mut rt, "history-year");
+    assert!((pitch(&rt) - small).abs() < 0.5);
+    for _ in 0..2 {
+        rt.pointer_down(x + w / 2., y + 200.);
+        rt.pointer_up(x + w / 2., y + 200.);
+    }
+    settle(&mut rt);
+    assert!((pitch(&rt) - usual).abs() < 0.5);
+    // The keyboard does the same from the diagram, and 0 restores it.
+    assert!(rt.accessibility_action("history-plot", rune::rune_a11y::Action::Focus, None));
+    for key in [Key::Up, Key::Up] {
+        rt.key(KeyEvent {
+            key,
+            mods: rune::Mods {
+                alt: true,
+                ..Default::default()
+            },
+        });
+    }
+    settle(&mut rt);
+    assert!(pitch(&rt) > usual * 1.3);
+    rt.key(KeyEvent {
+        key: Key::Text("0".into()),
+        mods: Default::default(),
+    });
+    settle(&mut rt);
+    assert!((pitch(&rt) - usual).abs() < 0.5);
+}
+
+#[test]
+fn stretched_rows_stay_in_the_hand_when_they_outgrow_the_board() {
+    let mut rt = scene(1080., Lang::En);
+    rt.update(|a, _| page(a, months(4), false));
+    settle(&mut rt);
+    assert!(!scrolls(&rt));
+    let [x, y, w, h] = rt.presented("history-rail").unwrap().0;
+    let x = x + w / 2.;
+    rt.pointer_down(x, y + 200.);
+    for to in [240., 300., 360.] {
+        rt.pointer_move(x, y + to);
+        settle(&mut rt);
+        let now = rt.presented("history-rail").unwrap().0[3];
+        assert!((now / h - to / 200.).abs() < 0.02, "{now} {h} {to}");
+    }
+    assert!(scrolls(&rt));
+    // And all the way back in the same movement.
+    rt.pointer_move(x, y + 200.);
+    settle(&mut rt);
+    rt.pointer_up(x, y + 200.);
+    settle(&mut rt);
+    assert!((rt.presented("history-rail").unwrap().0[3] - h).abs() < 1.);
+}
+
+#[test]
+fn dragging_the_board_moves_through_wallets_and_dates_together() {
+    let mut rt = scene(1080., Lang::En);
+    rt.update(|a, _| page(a, months(14), false));
+    settle(&mut rt);
+    let before = shown(&rt);
+    // Between two cards, where the board itself is under the pointer.
+    let [x, y, _, h] = rt.presented("history-cell-1-90").unwrap().0;
+    let (x, y) = (x - 4., y + h + 6.);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 60., y - 40.);
+    settle(&mut rt);
+    rt.pointer_move(x + 200., y - 90.);
+    settle(&mut rt);
+    rt.pointer_up(x + 200., y - 90.);
+    settle(&mut rt);
+    let offset = rt.scroll_offset_f64("history-wallet-scroll").unwrap().1;
+    assert!((offset - 90.).abs() < 1., "{offset}");
+    assert_ne!(shown(&rt), before);
+}
+
+#[test]
+fn pinching_past_the_last_step_changes_the_period_under_the_pointer() {
+    let mut rt = scene(1080., Lang::En);
+    rt.update(|a, _| page(a, months(1), false));
+    settle(&mut rt);
+    let pinch = |rt: &mut Runtime<App>, by: f32| {
+        let (x, y) = rt.find("history-plot").unwrap();
+        rt.magnify_event(rune::MagnifyEvent::new(by).at(x, y));
+        settle(rt);
+    };
+    // One pinch to the limit stops there. Pinching on crosses it.
+    pinch(&mut rt, -0.35);
+    assert!(rt.state.txs.timeline.scale == Scale::Month);
+    assert_eq!(rt.state.txs.timeline.zoom, MIN_ZOOM);
+    pinch(&mut rt, -0.15);
+    assert!(rt.state.txs.timeline.scale == Scale::Month);
+    pinch(&mut rt, -0.15);
+    assert!(rt.state.txs.timeline.scale == Scale::Year);
+    // All eight years fit, so there is nothing longer to change to.
+    pinch(&mut rt, -0.6);
+    pinch(&mut rt, -0.6);
+    assert!(rt.state.txs.timeline.scale == Scale::Year);
+    pinch(&mut rt, 2.);
+    pinch(&mut rt, 0.6);
+    assert!(rt.state.txs.timeline.scale == Scale::Month);
     assert!(rt.state.sent.is_empty());
 }

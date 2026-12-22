@@ -38,11 +38,19 @@ pub(super) struct Timeline {
     pub(in crate::transactions) fold: board::Fold,
     scale: Scale,
     zoom: f32,
+    /// Zoomed past the last step, until the period changes.
+    over: f32,
+    /// Row height as a power of two of the usual one.
+    rows: f32,
     index: OnceCell<Index>,
     // Calendar and label anchors survive late imports, page overlaps and reordering.
     start: Option<Slot>,
     fraction: f32,
     drag: Option<(Slot, f32, f32)>,
+    /// Row height and position of a press on the wallet names.
+    held_rows: Option<(f32, f32)>,
+    /// Dates and rows were dragged once, so their hint is no longer needed.
+    known: [bool; 2],
     brush: overview::Brush,
     visible: std::cell::Cell<usize>,
     index_version: u64,
@@ -164,6 +172,8 @@ impl Timeline {
             open: true,
             scale,
             zoom,
+            rows: self.rows,
+            known: self.known,
             paths: self.paths.take(),
             start: start.map(|s| s.at_scale(scale)),
             ..Default::default()
@@ -172,6 +182,7 @@ impl Timeline {
 
     fn set_zoom(&mut self, zoom: f32, first: Option<usize>) {
         self.fold.clear();
+        self.over = 0.;
         self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         self.fraction = 0.;
         if let Some(col) = first.and_then(|n| self.index.get()?.columns.get(n)) {
@@ -441,8 +452,15 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .collect::<Vec<_>>();
     // A zoomed board keeps the navigator that can zoom it back.
     let count = index.columns.len();
+    let span = overview::Span {
+        count,
+        visible,
+        width,
+        rem: tk.r(1.),
+        position,
+    };
     let strip = (count > visible || count > 1 && (h.zoom != 0. || h.brush.active()))
-        .then(|| overview::strip(tk, h, index, visible, width, label_w, hide));
+        .then(|| overview::strip(tk, h, index, span, label_w, hide));
     if lanes.is_empty() {
         return card
             .child(
@@ -485,6 +503,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         tk,
         hide,
         index,
+        span,
         first,
         offset: position.fract() * cell_w,
         columns: cols,
@@ -513,8 +532,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .min_w(0.)
                 .child({
-                    let plot =
-                        navigation::interactive_plot(graph, &board, width, visible, vertical);
+                    let plot = navigation::interactive_plot(graph, &board, vertical);
                     if board.width > width + 0.5 {
                         ui::table::hscroll(
                             "history-wide-amount",

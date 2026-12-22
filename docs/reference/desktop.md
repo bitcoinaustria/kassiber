@@ -683,6 +683,17 @@ or the page. With the diagram focused, use Left and Right for one period,
 Shift with an arrow for half a window, or Home and End for the first and
 last active periods. Use + and − to zoom and 0 to restore the default zoom.
 
+Both scales can be dragged, as on a price chart. Drag the dates above the
+diagram to squeeze or stretch time: the date under the pointer follows it and
+the last one stays. Drag the wallet names to squeeze or stretch the rows, down
+to one line for each wallet. A double-click on either restores its usual size.
+A pinch or the mouse wheel over the wallet names changes the row height too,
+and so do Alt+Up and Alt+Down with the diagram focused. When the rows need to
+scroll, dragging the diagram moves through them and through time at once.
+Keep pinching or turning the wheel past the last zoom step and days become
+months, or months days, at the date under the pointer. The end of a pinch or
+one step of the wheel does not cross that limit.
+
 For large selections, the timeline first reads counts for all matching
 periods from the book. Scroll or jump directly to an old date without
 loading the intervening transactions. The app reads wallet previews around

@@ -98,19 +98,23 @@ impl Axis {
     }
 }
 
-/// What the handlers need from the board that was built.
-#[derive(Clone)]
-struct Nav {
-    axis: Axis,
-    count: usize,
-    visible: usize,
-    width: f32,
-    rem: f32,
-    window: [f32; 2],
+/// How much of the history the board shows, and what fits at another zoom.
+#[derive(Clone, Copy)]
+pub(super) struct Span {
+    pub count: usize,
+    pub visible: usize,
+    pub width: f32,
+    pub rem: f32,
+    /// First column on the board, with its hidden fraction.
+    pub position: f32,
 }
 
-impl Nav {
-    fn fits(&self, zoom: f32) -> usize {
+impl Span {
+    fn window(&self) -> [f32; 2] {
+        [self.position, self.position + self.visible as f32]
+    }
+
+    pub fn fits(&self, zoom: f32) -> usize {
         columns(self.width, self.rem, min_column(self.rem, zoom), self.count).0
     }
 
@@ -186,6 +190,127 @@ impl Nav {
         }
     }
 
+    fn restore(&self, h: &mut Timeline, held: &Held) {
+        h.zoom = held.zoom;
+        h.pan(held.at[0], self.fits(held.zoom));
+    }
+
+    /// Dragging the date axis: the date under the hand follows it while the
+    /// last one stays, so the time between them is squeezed or stretched.
+    pub fn squeeze(self) -> impl Fn(&mut App, &mut Drag, &mut Tx) + 'static {
+        move |a: &mut App, d: &mut Drag, tx: &mut Tx| {
+            let h = &mut a.txs.timeline;
+            tx.instant();
+            if d.phase == Phase::Down {
+                let at = self.window();
+                d.data = (d.w - d.x).max(6. * self.rem);
+                h.brush.held = Some(Held {
+                    part: Part::Start,
+                    at,
+                    zoom: h.zoom,
+                    now: at,
+                });
+                return;
+            }
+            let Some(mut held) = h.brush.held.take() else {
+                return;
+            };
+            if d.phase == Phase::Up && d.cancelled() {
+                return self.restore(h, &held);
+            }
+            let [lo, hi] = held.at;
+            let count = self.count as f32;
+            let distance = (d.data - d.dx).max(2. * self.rem);
+            let wanted = ((hi - lo) * d.data / distance).clamp(1., count);
+            let lo = (hi - wanted).max(0.);
+            held.now = [lo, (lo + wanted).min(count)];
+            if d.phase == Phase::Move {
+                h.known[0] = true;
+                self.resize(h, held.part, held.now);
+                h.brush.held = Some(held);
+            } else if d.dx != 0. {
+                self.commit(h, held.part, held.now);
+            }
+        }
+    }
+
+    /// The usual size, still ending at the same date.
+    pub fn unsqueeze(self) -> impl Fn(&mut App, &mut Tx) + 'static {
+        move |a: &mut App, tx: &mut Tx| {
+            let end = self.window()[1].round() as usize;
+            let h = &mut a.txs.timeline;
+            h.brush = Brush::default();
+            h.set_zoom(0., Some(end.saturating_sub(self.fits(0.))));
+            tx.instant();
+        }
+    }
+
+    /// Zooming on past the last step changes to longer or shorter periods.
+    /// `at` is the period under the pointer, `share` where on the board that is.
+    pub fn cross(&self, h: &mut Timeline, delta: f32, at: usize, share: f32) -> bool {
+        let Some(index) = h.index.get() else {
+            return false;
+        };
+        let slot = index.columns[at.min(self.count - 1)].slot;
+        let (scale, zoom) = match h.scale {
+            Scale::Day if delta < 0. => (Scale::Month, 0.),
+            Scale::Month if delta < 0. => (Scale::Year, 0.),
+            Scale::Year if delta > 0. => (Scale::Month, MIN_ZOOM),
+            Scale::Month if delta > 0. => (Scale::Day, MIN_ZOOM),
+            _ => return false,
+        };
+        // Longer periods have nothing to add once all of them are on the board.
+        if slot == Slot::Unknown || delta < 0. && self.visible >= self.count {
+            return false;
+        }
+        if h.over * delta < 0. {
+            h.over = 0.;
+        }
+        h.over += delta;
+        if h.over.abs() < OVERSHOOT {
+            return true;
+        }
+        let mut start = slot;
+        if delta < 0. {
+            let mut slots: Vec<_> = index
+                .columns
+                .iter()
+                .map(|c| c.slot.at_scale(scale))
+                .collect();
+            slots.dedup();
+            let here = slots.partition_point(|s| *s < slot.at_scale(scale));
+            let shown = columns(
+                self.width,
+                self.rem,
+                min_column(self.rem, zoom),
+                slots.len(),
+            )
+            .0;
+            start = slots[here
+                .saturating_sub((share * shown as f32) as usize)
+                .min(slots.len() - shown)];
+        }
+        h.rescale(scale, Some(start), zoom);
+        true
+    }
+}
+
+/// What the navigator's handlers need from the board that was built.
+#[derive(Clone)]
+struct Nav {
+    axis: Axis,
+    span: Span,
+}
+
+impl std::ops::Deref for Nav {
+    type Target = Span;
+
+    fn deref(&self) -> &Span {
+        &self.span
+    }
+}
+
+impl Nav {
     fn drag(self, part: Part) -> impl Fn(&mut App, &mut Drag, &mut Tx) + 'static {
         move |a: &mut App, d: &mut Drag, tx: &mut Tx| {
             let h = &mut a.txs.timeline;
@@ -195,7 +320,7 @@ impl Nav {
             let span = self.visible as f32;
             match d.phase {
                 Phase::Down => {
-                    let mut at = self.window;
+                    let mut at = self.window();
                     if part == Part::Track {
                         let last = self.count as f32 - span;
                         let lo = (axis.column(d.x) - span / 2.).clamp(0., last);
@@ -220,9 +345,7 @@ impl Nav {
                     };
                     let [lo, hi] = held.at;
                     if d.phase == Phase::Up && d.cancelled() {
-                        h.zoom = held.zoom;
-                        h.pan(lo, self.visible);
-                        return;
+                        return self.restore(h, &held);
                     }
                     let shifted = |edge: f32| axis.column(axis.x(edge) + d.dx);
                     held.now = match held.part {
@@ -255,7 +378,7 @@ impl Nav {
 
     /// Moves a limiter or the window by whole columns.
     fn step(&self, h: &mut Timeline, part: Part, by: f32) {
-        let [lo, hi] = self.window;
+        let [lo, hi] = self.window();
         let count = self.count as f32;
         match part {
             Part::Start => self.commit(h, part, [(lo + by).clamp(0., hi - 1.), hi]),
@@ -293,17 +416,13 @@ fn reset(a: &mut App, tx: &mut Tx) {
     tx.instant();
 }
 
+/// How far to zoom past the last step before the period changes. Large enough
+/// that the end of an ordinary pinch or a single wheel step does not cross it.
+const OVERSHOOT: f32 = 0.75;
+
 /// `left` is where the board's dates start, so both share one axis edge.
-pub(super) fn strip(
-    tk: &Tk,
-    h: &Timeline,
-    index: &Index,
-    visible: usize,
-    width: f32,
-    left: f32,
-    hide: bool,
-) -> El {
-    let count = index.columns.len();
+pub(super) fn strip(tk: &Tk, h: &Timeline, index: &Index, span: Span, left: f32, hide: bool) -> El {
+    let (count, width) = (span.count, span.width);
     let tw = (width - left).max(1.);
     let max = (tw / tk.r(3.9)).clamp(4., 32.) as usize;
     // Undated observations retain their own part of the track at every width.
@@ -353,9 +472,7 @@ pub(super) fn strip(
         bounds: (0..=bins).map(extent).collect(),
         pitch: tw / bins as f32,
     };
-    let position = h.position(index, visible);
-    let shown = [position, position + visible as f32];
-    let window = h.brush.held.as_ref().map_or(shown, |held| held.now);
+    let window = h.brush.held.as_ref().map_or(span.window(), |held| held.now);
     let frame = Frame {
         x0: left,
         width: tw,
@@ -396,14 +513,7 @@ pub(super) fn strip(
     let track = navigator::track(tk, shape, &frame)
         .children(labels)
         .children(gaps);
-    let nav = Nav {
-        axis,
-        count,
-        visible,
-        width,
-        rem: tk.r(1.),
-        window: shown,
-    };
+    let nav = Nav { axis, span };
     let first = |x: f32| (x.round() as usize).min(count - 1);
     let last = |x: f32| (x.round() as usize).clamp(1, count) - 1;
     let (from, to) = (date(first(window[0])), date(last(window[1])));

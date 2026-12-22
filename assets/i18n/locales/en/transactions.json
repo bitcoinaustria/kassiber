@@ -5,6 +5,8 @@
     "year": "Year",
     "month": "Month",
     "day": "Day",
+    "dragTime": "Drag to squeeze or stretch time. Double-click for the usual size.",
+    "dragRows": "Drag to squeeze or stretch the rows. Double-click for the usual height.",
     "hidden": "Hide all conceals the timeline, including dates and wallet connections.",
     "partial_one": "{{count}} matching transaction loaded · Scroll for more",
     "partial_other": "{{count}} matching transactions loaded · Scroll for more",

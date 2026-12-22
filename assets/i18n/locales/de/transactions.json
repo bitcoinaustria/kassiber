@@ -5,6 +5,8 @@
     "year": "Jahr",
     "month": "Monat",
     "day": "Tag",
+    "dragTime": "Ziehen staucht oder streckt die Zeit. Doppelklick stellt die übliche Größe her.",
+    "dragRows": "Ziehen staucht oder streckt die Zeilen. Doppelklick stellt die übliche Höhe her.",
     "hidden": "„Alles ausblenden“ verbirgt die Zeitachse samt Datumsangaben und Verbindungen zwischen Wallets.",
     "partial_one": "{{count}} passende Transaktion geladen · Für weitere scrollen",
     "partial_other": "{{count}} passende Transaktionen geladen · Für weitere scrollen",

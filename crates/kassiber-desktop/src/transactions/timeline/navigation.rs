@@ -9,7 +9,68 @@ use crate::{
     transactions::model::{Dir, SortKey},
 };
 
+pub(super) const SCROLL: &str = "history-wallet-scroll";
+
+/// Two rows in the space of one, up to one in the space of two.
+const ROWS: f32 = 1.;
+
+/// Dragging the wallet names squeezes or stretches the rows below the top one.
+pub(super) fn rail(names: El, vertical: bool, least: f32) -> El {
+    names
+        .cursor(rune::Cursor::ResizeRow)
+        .on_drag(move |a: &mut App, d: &mut rune::Drag, tx: &mut Tx| {
+            let h = &mut a.txs.timeline;
+            if d.phase == Phase::Down {
+                h.held_rows = Some((h.rows, d.y.max(least)));
+                return;
+            }
+            let Some((rows, y)) = h.held_rows else { return };
+            tx.instant();
+            if d.cancelled() {
+                h.set_rows(rows);
+            } else if d.phase == Phase::Move {
+                h.known[1] = true;
+                h.set_rows(rows + ((y + d.dy) / y).max(0.1).log2());
+            }
+            if d.phase == Phase::Up {
+                h.held_rows = None;
+            }
+        })
+        .on_double_press(|a: &mut App, tx: &mut Tx| {
+            a.txs.timeline.set_rows(0.);
+            tx.instant();
+        })
+        .on_wheel(move |a: &mut App, e: WheelEvent, tx: &mut Tx| {
+            // As on the dates: a mouse wheel scales, unless there are rows to scroll to.
+            let scales = e.mods.ctrl || e.mods.cmd || !(e.precise || vertical);
+            if e.cancelled || e.touch || e.momentum || e.mods.shift || e.dy == 0. || !scales {
+                return false;
+            }
+            let delta = if e.precise {
+                e.dy / 200.
+            } else {
+                e.ticks.unwrap_or(e.dy.signum()) * 0.25
+            };
+            a.txs.timeline.stretch(delta, tx)
+        })
+        .on_magnify(|a: &mut App, e: rune::MagnifyEvent, tx: &mut Tx| {
+            !e.cancelled && a.txs.timeline.stretch((1. + e.delta).max(0.1).log2(), tx)
+        })
+}
+
 impl Timeline {
+    fn set_rows(&mut self, rows: f32) {
+        self.fold.clear();
+        self.rows = rows.clamp(-ROWS, ROWS);
+    }
+
+    fn stretch(&mut self, by: f32, tx: &mut Tx) -> bool {
+        let before = self.rows;
+        self.set_rows(before + by);
+        tx.instant();
+        self.rows != before
+    }
+
     pub(super) fn jump(&mut self, slot: super::Slot) {
         self.fold.clear();
         self.start = Some(slot);
@@ -121,14 +182,14 @@ pub(super) fn prefetch(app: &mut App) -> bool {
     app.txs.loading_more
 }
 
-pub(super) fn interactive_plot(
-    graph: El,
-    board: &board::Board<'_>,
-    width: f32,
-    visible: usize,
-    vertical: bool,
-) -> El {
-    let count = board.index.columns.len();
+pub(super) fn interactive_plot(graph: El, board: &board::Board<'_>, vertical: bool) -> El {
+    let span = board.span;
+    let super::overview::Span {
+        count,
+        visible,
+        width,
+        ..
+    } = span;
     let last = count.saturating_sub(visible);
     let cell = board.cell_w;
     let label = board.label_w;
@@ -142,13 +203,16 @@ pub(super) fn interactive_plot(
         let Some(index) = h.index.get() else {
             return false;
         };
+        let at = ((x - label) / cell).clamp(0., visible as f32 - 0.001);
         if next == h.zoom {
-            return false;
+            let anchor = (h.position(index, visible) + at) as usize;
+            tx.instant();
+            return span.cross(h, delta, anchor, at / visible as f32);
         }
+        h.over = 0.;
         h.fold.clear();
         let (target, next_label) = columns(width, rem, min_column(rem, next), count);
         if target != visible {
-            let at = ((x - label) / cell).clamp(0., visible as f32 - 0.001);
             // Keep the period under the pointer and land on whole columns
             // so the amounts at either edge remain readable after a pinch.
             let next_cell = ((width - next_label) / target as f32).max(1.);
@@ -210,13 +274,11 @@ pub(super) fn interactive_plot(
             zoom_at(h, e.x, delta, tx)
         })
         .on_magnify(move |a: &mut App, e: rune::MagnifyEvent, tx: &mut Tx| {
-            !e.cancelled
-                && zoom_at(
-                    &mut a.txs.timeline,
-                    e.x,
-                    (1. + e.delta).max(0.1).log(1.4),
-                    tx,
-                )
+            let h = &mut a.txs.timeline;
+            if e.phase == rune::GesturePhase::Began {
+                h.over = 0.;
+            }
+            !e.cancelled && zoom_at(h, e.x, (1. + e.delta).max(0.1).log(1.4), tx)
         })
         .on_smart_magnify(move |a: &mut App, x, _, tx| {
             let h = &mut a.txs.timeline;
@@ -227,15 +289,25 @@ pub(super) fn interactive_plot(
         .role("region")
         .label(t("transactions:timeline.title"))
         .on_key(move |a: &mut App, ev: &KeyEvent, tx: &mut Tx| {
-            if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
+            if ev.mods.cmd || ev.mods.ctrl {
                 return false;
             }
             let h = &mut a.txs.timeline;
+            if ev.mods.alt {
+                return match ev.key {
+                    Key::Up => h.stretch(0.25, tx),
+                    Key::Down => h.stretch(-0.25, tx),
+                    _ => false,
+                };
+            }
             if let Key::Text(s) = &ev.key {
                 let delta = match s.as_str() {
                     "+" | "=" => super::ZOOM_STEP,
                     "-" | "−" | "_" => -super::ZOOM_STEP,
-                    "0" => -h.zoom,
+                    "0" => {
+                        let rows = h.stretch(-h.rows, tx);
+                        return zoom_at(h, (width + label) / 2., -h.zoom, tx) || rows;
+                    }
                     _ => return false,
                 };
                 return zoom_at(h, (width + label) / 2., delta, tx);
@@ -263,7 +335,7 @@ pub(super) fn interactive_plot(
             tx.focus("history-plot", true);
             true
         });
-    if last == 0 {
+    if last == 0 && !vertical {
         return graph;
     }
     graph
@@ -275,6 +347,12 @@ pub(super) fn interactive_plot(
                     h.drag = Some(origin);
                 }
                 Phase::Move => {
+                    // Like a map: the rows follow the hand as the dates do.
+                    if vertical {
+                        tx.instant();
+                        tx.scroll_by_f64(SCROLL, None, Some((d.data - d.dy).into()));
+                        d.data = d.dy;
+                    }
                     if let Some((date, fraction, pitch)) = h.drag
                         && let Some(index) = h.index.get()
                     {
