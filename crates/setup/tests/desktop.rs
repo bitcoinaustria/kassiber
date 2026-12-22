@@ -125,6 +125,18 @@ fn sensitive_selection_requires_exact_current_names_and_boolean_rate_scope() {
             "DELETE LOCAL DATA"
         );
     }
+    let args = dict([("confirm", s("MOVE")), ("confirm_profile", s("Book"))]);
+    let auth = sensitive::prepare("ui.profiles.separate", &args, &context).unwrap();
+    assert_eq!(
+        (auth.scope, auth.ack_key, auth.ack_value),
+        ("move_book", "plaintext_move_ack", "MOVE BOOK")
+    );
+    assert!(sensitive::prepare(
+        "ui.profiles.separate",
+        &dict([("confirm", s("MOVE")), ("confirm_profile", s("Other"))]),
+        &context
+    )
+    .is_err());
     for flag in [s("false"), Value::Int(1.into()), Value::List(vec![])] {
         let args = dict([
             ("confirm", s("RESET")),

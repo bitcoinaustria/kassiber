@@ -42,8 +42,6 @@ pub const RECENT_LIMIT: usize = 100;
 /// The daemon's balance-history row cap (`HISTORY_ROW_LIMIT`).
 pub const HISTORY_LIMIT: usize = 500;
 pub const MAX_GAP_LIMIT: i64 = 5000;
-pub const CHANGE_ACK: &str = "CHANGE LOCAL DATA";
-pub const DELETE_ACK: &str = "DELETE LOCAL DATA";
 pub const REVEAL_ACK: &str = "COPY LOCAL SECRET";
 pub const CLEAR_BACKEND: &str = "__kassiber_clear_backend__";
 pub(crate) const WALLET_ONLY_SYNC: &str = "wallets.detail.sync_only";
@@ -187,8 +185,6 @@ pub struct EditForm {
     /// when its request was sent from this opening.
     pub serial: u64,
     pub label: TextEdit,
-    pub passphrase: TextEdit,
-    pub ack: TextEdit,
     pub material: TextEdit,
     pub script_types: Vec<String>,
     pub gap: TextEdit,
@@ -218,9 +214,9 @@ pub struct DeleteForm {
     /// Which opening of the dialog this is (`State::dialogs`); a reply belongs to it only
     /// when its request was sent from this opening.
     pub serial: u64,
-    pub passphrase: TextEdit,
-    pub ack: TextEdit,
-    pub confirm: TextEdit,
+    pub wallet: String,
+    pub label: String,
+    pub scope: Value,
     pub error: Option<String>,
     pub pending: bool,
 }

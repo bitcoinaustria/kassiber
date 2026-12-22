@@ -1,5 +1,15 @@
 //! Desktop policy mutations delegate to the same profile services as the CLI.
 use super::*;
+pub(crate) fn check_book_name(name: &str) -> Result<()> {
+    if !book_name::supported(name) {
+        return Err(AppError::new(
+            "validation",
+            "Book name contains characters unsupported by reports.",
+        )
+        .with_hint("Remove line breaks and any of these characters: # , : ; = [ ] %"));
+    }
+    Ok(())
+}
 pub(super) fn required(args: &Value, key: &str, message: &str, hint: &str) -> Result<String> {
     match get(args, key) {
         Some(Value::Str(s))
@@ -172,6 +182,7 @@ pub fn execute(
         }
         "rename" => {
             let name = name.unwrap();
+            check_book_name(&name)?;
             conn.execute("UPDATE profiles SET label=? WHERE id=?", [&name, &id])
                 .map_err(|e| {
                     if integrity(&e) {
@@ -224,6 +235,7 @@ fn create(conn: &Connection, args: &Value, sources: &dyn Sources) -> Result<Valu
         "Book name is required.",
         "Enter a book name.",
     )?;
+    check_book_name(&label)?;
     let source = if optional(args, "source_profile_id").is_some() {
         Some(required(
             args,

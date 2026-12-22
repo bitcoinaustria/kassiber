@@ -224,6 +224,9 @@ fn tables_match_python() {
         ("ui.transfers.pair_options", "ui.transfers.list"),
         // Any book's settings and choices: a read beside the books snapshot.
         ("ui.profiles.settings", "ui.profiles.snapshot"),
+        ("ui.projects.rename", "ui.projects.create"),
+        ("ui.profiles.separate_plan", "ui.profiles.reset_data"),
+        ("ui.profiles.separate", "ui.profiles.reset_data"),
         (
             "ui.documents.import_statement",
             "ui.documents.import_report",

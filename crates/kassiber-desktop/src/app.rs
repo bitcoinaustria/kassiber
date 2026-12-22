@@ -624,31 +624,21 @@ fn graph_followup_event(env: &Value) -> bool {
     }
 }
 
-/// The lock screen's words for a refused unlock (`unlockFailureKey` + `formatDaemonEnvelopeError`).
+/// Only show local messages before unlock. Daemon hints can include private paths.
 pub fn unlock_failure(r: &Reply) -> String {
-    match r.error_detail["code"].as_str() {
-        Some("local_auth_denied") => t("chrome:lock.passphraseFailed"),
-        Some("auth_required") => t("chrome:lock.passphraseRequiredError"),
-        _ => {
-            let e = &r.error_detail;
-            let mut parts: Vec<String> = [e["message"].as_str().or(e["code"].as_str())]
-                .into_iter()
-                .flatten()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect();
-            if let Some(h) = e["hint"].as_str().filter(|h| !h.is_empty()) {
-                parts.push(h.to_owned());
-            }
-            if parts.is_empty() {
-                r.error
-                    .clone()
-                    .unwrap_or_else(|| t("chrome:lock.unlockFailed"))
-            } else {
-                parts.join("\n\n")
-            }
+    t(match r.error_detail["code"].as_str() {
+        Some("local_auth_denied") => "chrome:lock.passphraseFailed",
+        Some("auth_required" | "passphrase_required") => "chrome:lock.passphraseRequiredError",
+        Some("local_auth_rate_limited") => "chrome:lock.retryLater",
+        Some("project_in_use") => "chrome:lock.setInUse",
+        Some("database_busy") => "chrome:lock.setBusy",
+        Some("missing_database" | "project_not_found" | "not_initialized") => {
+            "chrome:lock.setMissing"
         }
-    }
+        Some("project_owner_lock_unavailable") => "chrome:lock.setAccess",
+        Some("invalid_project_database") => "chrome:lock.setInvalid",
+        _ => "chrome:lock.unlockFailed",
+    })
 }
 
 impl App {
@@ -1537,8 +1527,10 @@ impl App {
         // `mutationAdvancesDaemonSession`: another book is open, whoever switched (the title
         // bar's switcher, the Books page, a book set's overview). Welcome's own switch enters
         // the app afresh already.
-        if reply.kind == "ui.profiles.switch"
-            && reply.error.is_none()
+        if matches!(
+            reply.kind.as_str(),
+            "ui.profiles.switch" | "ui.profiles.separate"
+        ) && reply.error.is_none()
             && tag != "onboarding.import_switch"
         {
             self.begin_book_session();
@@ -1557,6 +1549,8 @@ impl App {
             self.encrypted = true;
             self.lock_session(false);
             self.lock.pending_project = Some(env["data"]["project"].clone());
+            // This challenge follows an explicit request to open a set.
+            self.secrets.auto_prompt_pending = true;
             return true;
         }
         if scope == "unlock_database" {
@@ -1591,6 +1585,7 @@ impl App {
         self.session += 1;
         self.locked = true;
         self.lock = Default::default();
+        self.lock.sets = crate::shell::overlays::sets::catalog(self);
         if let Some(id) = self.onboarding.identity.as_mut() {
             let alias = id.project_alias.take();
             *id = id.launch_book().resume();
@@ -1611,7 +1606,7 @@ impl App {
     /// The lock screen's submit (`unlockApp`): `daemon.unlock`, or `ui.projects.select` for a
     /// book that asked for its passphrase on opening, with the passphrase as `auth_response`.
     pub fn submit_unlock(&mut self) {
-        if self.lock.submitting {
+        if self.lock.submitting || self.lock.retry_seconds > 0 {
             return;
         }
         let passphrase = self.lock.passphrase.text.clone();
@@ -1645,7 +1640,15 @@ impl App {
             if r.error_detail["code"] == "auth_required" {
                 self.daemon_auth_required = true;
             }
-            self.lock.error = Some(unlock_failure(r));
+            self.lock.error = None;
+            if r.error_detail["code"] == "local_auth_rate_limited"
+                && let Some(seconds @ 1..=30) =
+                    r.error_detail["details"]["retry_after_seconds"].as_u64()
+            {
+                self.lock.wait_before_retry(self.clock, seconds);
+            } else {
+                self.lock.error = Some(unlock_failure(r));
+            }
             self.lock.passphrase = rune::TextEdit::new("");
             self.lock.passphrase.focused = true;
             return;

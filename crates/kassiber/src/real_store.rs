@@ -969,11 +969,6 @@ impl BookStore for RealStore {
                 ))
             }
             ProjectCatalog::Get(id) => catalog::get_project(&context, id)?,
-            ProjectCatalog::Create {
-                name,
-                project_id,
-                select,
-            } => catalog::create_for_desktop(&context, name, project_id, select)?,
             ProjectCatalog::Opened {
                 project_id,
                 data_root,
@@ -986,17 +981,38 @@ impl BookStore for RealStore {
                 stamp.then(timestamp).transpose()?.as_deref(),
                 select,
             )?,
+            ProjectCatalog::Rename {
+                project_id,
+                data_root,
+                expected_name,
+                name,
+            } => catalog::rename(
+                &context,
+                project_id,
+                Path::new(data_root),
+                expected_name,
+                name,
+            )?,
             ProjectCatalog::Select(id) => catalog::set_selected(&context, id, Some(&timestamp()?))?,
         };
         Ok(catalog::payload(&entry))
     }
-    fn create_encrypted_database(
+    fn create_project(
         &self,
-        database: &str,
-        passphrase: &Secret,
-    ) -> Result<(), AppError> {
-        kassiber_store::encryption::create_empty_database(Path::new(database), passphrase.expose())
-            .map_err(error)
+        name: &str,
+        project_id: Option<&str>,
+        select: bool,
+        passphrase: Option<&Secret>,
+    ) -> Result<Value, AppError> {
+        use kassiber_setup::projects as catalog;
+        let entry = catalog::create_for_desktop(
+            &context()?,
+            name,
+            project_id,
+            select,
+            passphrase.map(Secret::expose),
+        )?;
+        Ok(catalog::payload(&entry))
     }
     fn runtime_config_for(&self, data_root: &str) -> Result<RuntimeConfig, AppError> {
         let resolved = context()?
@@ -2063,6 +2079,18 @@ impl Book for RealBook {
                 Some(&consent),
             )?;
             return Ok(kassiber_chain::probes::python_payload(operation, &value));
+        }
+        if matches!(
+            operation,
+            "ui.profiles.separate_plan" | "ui.profiles.separate"
+        ) {
+            return kassiber_setup::projects::separate::execute(
+                self.conn()?,
+                &context()?,
+                Path::new(&self.data_root),
+                args,
+                operation == "ui.profiles.separate",
+            );
         }
         if operation == "ui.profiles.reset_data" {
             let attachments = context()?

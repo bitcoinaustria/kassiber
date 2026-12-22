@@ -1,7 +1,7 @@
 //! The pixel "Kassiber" wordmark (ui-tauri/src/components/kb/KassiberWordmark.tsx) and its K as
 //! a busy indicator (`KassiberWorkingMark`). Each `#` of the grid is one filled cell; a frame is
 //! drawn as one canvas of horizontal runs, settled cells in the mark's colour and cells still
-//! moving or decoding in Bitcoin orange.
+//! moving or decoding in Bitcoin orange, or a softer foreground on the lock screen.
 //!
 //! The animated marks sit at fixed sites, each mounted when the web mounts its component:
 //! - the nav's wordmark (AppShell's `SidebarBrand`): decrypts in each time the shell opens or
@@ -221,9 +221,9 @@ fn macos_visible(number: u32) -> bool {
 }
 
 /// The cells of a frame at `cell` points each.
-fn shape(frame: &Frame, cell: f32, color: Color) -> Shape {
+fn shape(frame: &Frame, cell: f32, color: Color, moving: Color) -> Shape {
     let mut s = Shape::new();
-    for (runs, c) in [(&frame.solid, color), (&frame.noise, noise())] {
+    for (runs, c) in [(&frame.solid, color), (&frame.noise, moving)] {
         for r in runs {
             let (x0, x1) = (r.x as f32 * cell, (r.x + r.w) as f32 * cell);
             let (y0, y1) = (r.y as f32 * cell, (r.y + 1) as f32 * cell);
@@ -235,7 +235,7 @@ fn shape(frame: &Frame, cell: f32, color: Color) -> Shape {
 
 /// The word in its clip: folded, only the K shows (the clip falls mid-gap after it); open, a
 /// point of slack keeps the clip off the R. Rain enters from above the box, so the clip trims it.
-fn word_el(frame: &Frame, cell: f32, color: Color, folded: bool) -> El {
+fn word_el(frame: &Frame, cell: f32, color: Color, moving: Color, folded: bool) -> El {
     let w = if folded {
         (grid::K_COLUMNS as f32 + 0.5) * cell
     } else {
@@ -248,7 +248,11 @@ fn word_el(frame: &Frame, cell: f32, color: Color, folded: bool) -> El {
         .clip_rounded(0.0)
         .role("img")
         .label("Kassiber")
-        .child(canvas(shape(frame, cell, color)).size(cw, ch).a11y_hidden())
+        .child(
+            canvas(shape(frame, cell, color, moving))
+                .size(cw, ch)
+                .a11y_hidden(),
+        )
 }
 
 /// "ALPHA" in the wordmark's pixel language (an owner request: the pre-alpha tag reads as part of
@@ -306,7 +310,7 @@ pub fn alpha_mark(cell: f32, color: Color) -> El {
 
 /// The wordmark at rest, at `cell` points per cell (Welcome's setup and open-books pages).
 pub fn wordmark(cell: f32, color: Color, folded: bool) -> El {
-    word_el(&grid::word(), cell, color, folded).key("sh-wordmark")
+    word_el(&grid::word(), cell, color, noise(), folded).key("sh-wordmark")
 }
 
 /// When the mark comes on screen, ask the poll for the next frame, which starts its play: a
@@ -327,7 +331,12 @@ pub fn animated(app: &App, site: Site, cell: f32, color: Color, folded: bool) ->
     let frame = frame.unwrap_or_else(grid::word);
     // A new key is a remount, as React's `key={decryptKey}`.
     let key = format!("sh-wordmark-{site:?}-{}", want.map_or(0, |w| w.key)).to_lowercase();
-    kick(word_el(&frame, cell, color, folded).key(key))
+    let moving = if site == Site::Lock {
+        color.alpha(0.55)
+    } else {
+        noise()
+    };
+    kick(word_el(&frame, cell, color, moving, folded).key(key))
 }
 
 /// The K as a busy indicator (`KassiberWorkingMark`): decrypts in, holds, scrambles back out
@@ -337,7 +346,7 @@ pub fn working_mark(app: &App, cell: f32, color: Color) -> El {
     let frame = frame(app, Site::Working).0.unwrap_or_else(grid::k);
     let (w, h) = (grid::K_COLUMNS as f32 * cell, grid::K_ROWS as f32 * cell);
     kick(
-        canvas(shape(&frame, cell, color))
+        canvas(shape(&frame, cell, color, noise()))
             .size(w, h)
             .key("sh-working-mark")
             .a11y_hidden(),
@@ -376,6 +385,26 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         rt.stats.commits - before
+    }
+
+    #[test]
+    fn lock_wordmark_sits_above_the_card_at_the_unlock_animation_origin() {
+        let mut rt = runtime(|a| {
+            a.locked = true;
+            a.encrypted = true;
+        });
+        rt.frame(1.0 / 60.0);
+        // Rune delivers the first layout report on the following frame.
+        rt.frame(1.0 / 60.0);
+        let [x, y, w, h] = rt.state.dawn.mark.expect("unlock animation origin");
+        let card = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("sh-lock-card"))
+            .unwrap()
+            .target;
+        assert!((x + w / 2. - card[0] - card[2] / 2.).abs() <= 1.);
+        assert!((24.0..=32.0).contains(&(card[1] - y - h)));
     }
 
     /// The lock screen's decrypt plays from the first frame, then the mark rests: no commit and

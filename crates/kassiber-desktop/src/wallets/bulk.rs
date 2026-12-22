@@ -204,7 +204,7 @@ fn close(app: &mut App) {
     state.input = Default::default();
 }
 
-/// Navigation dismisses the prompt and clears secrets immediately. The
+/// Navigation dismisses the prompt and clears the input immediately. The
 /// in-flight write still owns its ticket until we can reconcile the reply.
 pub fn leave(state: &mut State) {
     state.input = Default::default();
@@ -294,14 +294,7 @@ fn submit(app: &mut App) {
                 args["expected_exclusive_store"] =
                     json!({"backend":store.backend,"store_id":store.store_id});
             }
-            args["auth_response"] = if app.encrypted {
-                if state.input.text.is_empty() {
-                    return;
-                }
-                json!({"passphrase_secret":state.input.text})
-            } else {
-                json!({"plaintext_change_ack":detail::CHANGE_ACK})
-            };
+            args["expected_wallet_id"] = json!(c.id);
             "ui.wallets.update"
         }
     };
@@ -369,8 +362,8 @@ pub fn on_reply(app: &mut App, tag: &str, reply: &Reply) {
     if let Some(msg) = error {
         r.error = Some(format!("{} — {}", c.label, msg));
     }
-    // A refusal (especially failed re-authentication) stops the batch. Never replay
-    // earlier successes or send the same incorrect passphrase to every wallet.
+    // A refusal stops the batch. Never replay
+    // earlier successes.
     if r.error.is_some() {
         if r.dismissed {
             let error = r.error.take();
@@ -483,14 +476,9 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             ),
         ));
     }
-    let secure = matches!(r.action, Action::Archive | Action::Restore) && app.encrypted;
     let rename = r.action == Action::Rename;
-    if !failed && !busy && (secure || rename) {
-        let name = t(if secure {
-            "connections:detail.reveal.passphrase"
-        } else {
-            "connections:manage.newName"
-        });
+    if !failed && !busy && rename {
+        let name = t("connections:manage.newName");
         body = body.child(ui::input_submit(
             tk,
             "wallets-review-input",
@@ -498,7 +486,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             &name,
             &name,
             |a| &mut a.wallets.list.bulk.input,
-            secure,
+            false,
             submit,
         ));
     }
@@ -525,7 +513,6 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     ];
     if !failed {
         let enabled = !busy
-            && (!secure || !state.input.text.is_empty())
             && (!rename
                 || (!state.input.text.trim().is_empty()
                     && r.targets
@@ -753,14 +740,11 @@ mod tests {
     }
 
     #[test]
-    fn archives_are_serial_authenticated_and_stop_on_refusal() {
+    fn archives_are_serial_scope_bound_and_stop_on_refusal() {
         let mut a = page();
         a.encrypted = true;
         open_store(&mut a, Action::Archive, "shop");
         assert_eq!(a.wallets.list.bulk.review.as_ref().unwrap().total, 2);
-        submit(&mut a);
-        assert!(requests(&a).is_empty());
-        a.wallets.list.bulk.input = TextEdit::new("example");
         submit(&mut a);
         submit(&mut a);
         let first = requests(&a);
@@ -768,7 +752,8 @@ mod tests {
         let args = &a.sent_args[&first[0]];
         assert_eq!(args["wallet"], "a");
         assert_eq!(args["deprecated"], true);
-        assert_eq!(args["auth_response"]["passphrase_secret"], "example");
+        assert_eq!(args["expected_wallet_id"], "a");
+        assert!(args.get("auth_response").is_none());
         a.deliver_as(TAG, &first[0], crate::scene_reply(json!({}), None));
         let next = requests(&a)
             .into_iter()
@@ -847,7 +832,7 @@ mod tests {
         let id = requests(&a).pop().unwrap();
         assert_eq!(
             a.sent_args[&id],
-            json!({"wallet":"d","deprecated":false,"expected_exclusive_store":{"backend":"west","store_id":"same"},"expected_scope":a.expected_scope(),"auth_response":{"plaintext_change_ack":detail::CHANGE_ACK}})
+            json!({"wallet":"d","deprecated":false,"expected_exclusive_store":{"backend":"west","store_id":"same"},"expected_scope":a.expected_scope(),"expected_wallet_id":"d"})
         );
         a.deliver_as(TAG, &id, crate::scene_reply(json!({}), None));
         open(&mut a, Action::Rename, "a");

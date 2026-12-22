@@ -438,6 +438,15 @@ fn backup(app: &App, tk: &Tk) -> El {
                 ));
         }
         (Some(mode), None) => {
+            if mode == "export" {
+                g = g.row(srow(
+                    app,
+                    tk,
+                    t("settings:backup.exportScope"),
+                    desc(tk, t("settings:backup.exportWarning")),
+                    vec![],
+                ));
+            }
             let second_label = t(if mode == "export" {
                 "settings:backup.confirmPassphrase"
             } else {
