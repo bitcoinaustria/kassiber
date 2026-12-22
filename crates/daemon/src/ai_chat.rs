@@ -128,6 +128,7 @@ enum BookReply {
     Maybe(Result<Maintenance, ToolError>),
     Value(Result<Value, ToolError>),
     Text(Result<String, ToolError>),
+    Pending(Result<Option<Value>, ToolError>),
     Run(Result<(Value, Option<Value>), ToolError>),
     /// The book is locked: no call runs.
     Locked,
@@ -359,6 +360,11 @@ impl AiBook for ProxyBook<'_> {
             &arguments,
             authored_source
         ))
+    }
+    fn price_history(&mut self, start: Option<&Value>) -> Result<Option<Value>, ToolError> {
+        let start = start.cloned();
+        answer!(self, Pending, |book: &mut HostBook<'_>| book
+            .price_history(start.as_ref()))
     }
     fn maintenance_run(
         &mut self,

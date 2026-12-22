@@ -252,6 +252,36 @@ fn needs_lists_unpriced_coins_once_and_stops_when_the_cache_covers_them() {
     // The one within a day of the stored price is covered, the other not.
     assert_eq!(list()[1].1, 1);
 
+    // A minute candle an import brought is finer than the hour that closes with it.
+    let granularity = || {
+        let used = cached_at_or_before(conn, "ETH-EUR", "2024-05-02T10:30:00Z").unwrap();
+        text(&used.unwrap(), "granularity").unwrap().to_owned()
+    };
+    assert_eq!(granularity(), "hourly");
+    conn.execute(
+        "UPDATE rates_cache SET granularity='minute' WHERE pair='ETH-EUR'",
+        [],
+    )
+    .unwrap();
+    store(conn, &fetched.histories).unwrap();
+    assert_eq!(granularity(), "minute");
+
+    // Half a second later is later, although it sorts first.
+    conn.execute(
+        "INSERT INTO rates_cache(pair,timestamp,rate,source,fetched_at) VALUES('ETH-EUR','2024-05-02T10:29:59.500000Z',7,'manual','now')",
+        [],
+    )
+    .unwrap();
+    let rate = |at: &str| {
+        let used = cached_at_or_before(conn, "ETH-EUR", at).unwrap().unwrap();
+        text(&used, "timestamp").unwrap().to_owned()
+    };
+    assert_eq!(rate("2024-05-02T10:29:59Z"), "2024-05-02T10:00:00Z");
+    assert_eq!(
+        rate("2024-05-02T10:29:59.700000Z"),
+        "2024-05-02T10:29:59.500000Z"
+    );
+
     // The instant decides, not how a row spells it: 09:00-02:00 is after a
     // transaction at 10:30, and 11:00+02:00 is before it.
     let spelled = |at: &str| {

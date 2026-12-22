@@ -463,6 +463,11 @@ pub trait Book {
     ) -> Result<Value, ToolError> {
         Err(not_native(kind, "this book").into())
     }
+    /// Loads missing prices beside the request loop: `Some` starts the
+    /// download, `None` asks for its answer. No answer means it still runs.
+    fn price_history(&mut self, _start: Option<&Value>) -> Result<Option<Value>, ToolError> {
+        Err(not_native("ui.rates.history.fetch", "this book").into())
+    }
     /// `_maintenance_run_payload(..., state=...)`: the payload, and the
     /// automatic refresh it attempted, if any. With `sync_attempted`, an
     /// `if_enabled` refresh is skipped as the turn already ran one.

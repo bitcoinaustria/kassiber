@@ -1921,10 +1921,6 @@ impl Book for RealBook {
         if command == "ui.rates.rebuild" {
             return self.rates_rebuild(args);
         }
-        if command == rates_history::FETCH {
-            // The assistant's call: its consent was asked before, and it waits.
-            return self.history_request(args, None, true)?.run(self);
-        }
         if command == rates_history::STATUS {
             return self.history_status();
         }

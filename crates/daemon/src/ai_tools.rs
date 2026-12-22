@@ -336,6 +336,9 @@ impl AiBook for HostBook<'_> {
         Ok(kassiber_transactions::bank_statements::ai_project_bank_evidence(&value))
     }
 
+    fn price_history(&mut self, start: Option<&Value>) -> Result<Option<Value>, ToolError> {
+        self.daemon.assistant_prices(start).map_err(tool_error)
+    }
     fn maintenance_run(
         &mut self,
         arguments: &Value,

@@ -647,12 +647,27 @@ fn mutate(
         "ui.journals.quarantine.resolve" => scoped(runtime, host, &mut |book, _| {
             Ok(envelope(kind, book.mutate(kind, arguments, "ai_tool")?))
         }),
-        "ui.rates.rebuild"
-        | "ui.rates.latest"
-        | "ui.rates.history.fetch"
-        | "ui.maintenance.configure" => scoped(runtime, host, &mut |book, _| {
-            Ok(envelope(kind, book.mutate(kind, arguments, "gui")?))
-        }),
+        // Each question is a turn of its own, so the user can lock, go offline
+        // or use the app while Kraken answers.
+        "ui.rates.history.fetch" => {
+            let mut start = Some(arguments);
+            loop {
+                let step = scoped(runtime, host, &mut |book, _| {
+                    let answer = book.price_history(start)?;
+                    Ok(answer.map_or(Value::Null, |payload| envelope(kind, payload)))
+                })?;
+                if !matches!(step, Value::Null) {
+                    return Ok(step);
+                }
+                start = None;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+        "ui.rates.rebuild" | "ui.rates.latest" | "ui.maintenance.configure" => {
+            scoped(runtime, host, &mut |book, _| {
+                Ok(envelope(kind, book.mutate(kind, arguments, "gui")?))
+            })
+        }
         "ui.maintenance.run" => scoped(runtime, host, &mut |book, state| {
             let attempted =
                 get(state, "auto_sync_attempted").is_some_and(kassiber_envelope::truthy);

@@ -694,7 +694,7 @@ fn clear_counter_legs(conn: &Connection, profile: &str) -> Result<BTreeSet<Strin
 /// up lends, or the only one with a price. A Bitcoin row (a transfer between
 /// own wallets included) is never priced from its pair, a price from anywhere
 /// but the cache is never replaced (a market source chosen by hand names no
-/// provider), and a pair converting only part of its
+/// provider), a transfer of one coin is no swap and prices nothing, and a pair converting only part of its
 /// source transaction (a reviewed `out_amount`) prices nothing.
 ///
 /// An unpaired or re-paired swap, an excluded leg or one the user priced by
@@ -758,7 +758,8 @@ fn counter_legs(
             pricing_timestamp,pricing_fetched_at,pricing_granularity,pricing_quality
          FROM transactions WHERE id=? AND profile_id=? AND excluded=0 AND fiat_price_source='rates_cache'
             AND pricing_source_kind IN ({MARKET})
-            AND (pricing_provider IS NOT NULL OR upper(trim(asset)) IN ('BTC','LBTC','L-BTC'))",
+            AND (pricing_provider IS NOT NULL OR upper(trim(asset)) IN ('BTC','LBTC','L-BTC'))
+            AND upper(trim(asset))<>upper(trim(?))",
     ))?;
     // A pair that converts only part of its source transaction (a reviewed
     // `out_amount`): the counter-leg is no copy of the whole leg's value.
@@ -799,7 +800,7 @@ fn counter_legs(
         if part {
             continue;
         }
-        let mut found = cached.query(params![other, scope.profile_id])?;
+        let mut found = cached.query(params![other, scope.profile_id, row.asset])?;
         let Some(leg) = found.next()? else {
             continue;
         };

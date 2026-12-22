@@ -452,6 +452,7 @@
     "historyUnlisted_one": "{{count}} Transaktion, für die Kraken keinen Kurs hat",
     "historyUnlisted_other": "{{count}} Transaktionen, für die Kraken keinen Kurs hat",
     "historyUnlistedHint": "Trag den Preis bei der Transaktion ein.",
+    "historyBlocked": "Die Kurse sind gespeichert, aber die Journale sind noch blockiert: {{error}}",
     "historyPartial": "Nicht alle Kurse wurden geladen: {{error}}",
     "openLinkErrorTitle": "Link konnte nicht geöffnet werden",
     "openLinkErrorBody": "Der Link konnte nicht im Standardbrowser geöffnet werden.",

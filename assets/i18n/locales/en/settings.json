@@ -452,6 +452,7 @@
     "historyUnlisted_one": "{{count}} transaction Kraken has no price for",
     "historyUnlisted_other": "{{count}} transactions Kraken has no price for",
     "historyUnlistedHint": "Enter the price on the transaction.",
+    "historyBlocked": "The prices are saved, but the journals are still blocked: {{error}}",
     "historyPartial": "Not all prices were loaded: {{error}}",
     "openLinkErrorTitle": "Could not open link",
     "openLinkErrorBody": "Could not open the link in the default browser.",

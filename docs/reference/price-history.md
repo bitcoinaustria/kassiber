@@ -33,7 +33,9 @@ download before any connection.
 
 The assistant and external agents have the same download as
 `ui_rates_history_fetch` (MCP `rates_history_fetch`, from the `operator` grant).
-It writes and egresses, so it always asks first. A chat waits for it.
+It writes and egresses, so it needs the same consent as the other networked
+writes: a card, unless the user allowed the tool for the chat or gave full
+access. The chat waits for the answer while the app stays usable.
 
 **What Kraken learns:** the IP address and which coins are asked for. No date,
 amount or identifier is part of a request, since a coin's whole file is read.
@@ -50,7 +52,7 @@ Advanced import a downloaded archive, an update or single CSV files. Without
 ignores the rest. Bitcoin takes the finest candles there are; other coins take
 hourly ones before minute ones. Prices from the download above and from a local
 archive are the same rows (`kraken-csv`, `ohlcvt_csv`), so either can complete
-the other. Public candles say `ohlc_api`.
+the other; a download never replaces a finer candle. Public candles say `ohlc_api`.
 
 ## Swaps have one value
 
@@ -61,6 +63,8 @@ A swap is one trade, so both legs carry one value
   other coin.
 - Between two other coins, the one given up decides, or the only one with a
   price.
+- A transfer of one coin between own wallets is no swap; each side keeps the
+  price of its own time.
 - A price that did not come from the cache is never replaced, and lends nothing.
 
 The value is derived again on every run, so unpairing a swap leaves nothing

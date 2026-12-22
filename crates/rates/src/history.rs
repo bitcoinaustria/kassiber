@@ -579,8 +579,28 @@ impl Client {
 pub fn store(conn: &Connection, histories: &[History]) -> Result<Value> {
     let fetched_at = time::iso_now();
     let mut rows = Vec::new();
+    // An imported minute file or an earlier archive read may know a close
+    // better than this download: finer candles stay.
+    let mut stored = conn
+        .prepare_cached(
+            "SELECT granularity FROM rates_cache WHERE pair=? AND timestamp=? AND source='kraken-csv'",
+        )
+        .map_err(sql_error)?;
+    let rank = |granularity: Option<&str>| match granularity {
+        Some("minute") => 0,
+        Some("hourly") => 1,
+        Some("coarse") => 2,
+        _ => 3,
+    };
     for history in histories {
         for price in &history.prices {
+            let known: Option<Option<String>> = stored
+                .query_row([&history.pair, &price.candle.timestamp], |r| r.get(0))
+                .optional()
+                .map_err(sql_error)?;
+            if known.is_some_and(|known| rank(known.as_deref()) < rank(Some(price.granularity))) {
+                continue;
+            }
             price.candle.store(
                 conn,
                 &history.pair,

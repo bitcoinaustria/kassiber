@@ -1020,3 +1020,80 @@ fn test_daemon_lock_fails_on_unconfirmed_broker_revocation_while_wiping_passphra
     assert!(daemon.unlocked_passphrase.is_none());
     assert!(daemon.agent_access.lease.is_some());
 }
+
+/// An assistant's price download runs beside the request loop: starting it
+/// and asking for its answer both return at once, a second one waits its
+/// turn, and going offline reaches it.
+#[test]
+fn an_assistant_price_download_leaves_the_request_loop_free() {
+    use kassiber_envelope::{dict, AppError};
+    use kassiber_pyjson::Value;
+    use kassiber_runtime::store::{Book, BookContext, ConnectionReply, FinishRead, StatusFacts};
+    #[derive(Default)]
+    struct Prices {
+        asked: usize,
+        interrupted: bool,
+    }
+    impl Book for Prices {
+        fn connection_request(
+            &mut self,
+            kind: &str,
+            _: &Value,
+            _: Option<&BookContext>,
+        ) -> Result<ConnectionReply, AppError> {
+            assert_eq!(kind, "ui.rates.history.fetch");
+            self.asked = 0;
+            let id = std::thread::current().id();
+            Ok(ConnectionReply::Reading(id, Default::default()))
+        }
+        fn interrupt_connection(&mut self, _: std::thread::ThreadId, _: AppError) {
+            self.interrupted = true;
+        }
+        fn finish_connection(
+            &mut self,
+            _: std::thread::ThreadId,
+            mode: FinishRead,
+        ) -> Option<Result<Value, AppError>> {
+            assert!(mode == FinishRead::Poll);
+            self.asked += 1;
+            let done = self.asked > 2;
+            done.then(|| Ok(dict([("interrupted", Value::Bool(self.interrupted))])))
+        }
+        fn resolve_scope(
+            &self,
+            _: Option<&Value>,
+            _: Option<&Value>,
+        ) -> Result<(String, String), AppError> {
+            unreachable!()
+        }
+        fn is_initialized(&self) -> Result<bool, AppError> {
+            unreachable!()
+        }
+        fn context(&self) -> Result<BookContext, AppError> {
+            unreachable!()
+        }
+        fn status_facts(&self) -> Result<StatusFacts, AppError> {
+            unreachable!()
+        }
+        fn rollback(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+    }
+    let mut fixture = Fixture::new();
+    let mut daemon = desktop_daemon(&mut fixture);
+    daemon.book = Some(Box::new(Prices::default()));
+    let args = dict::<&str>([]);
+    assert!(daemon.assistant_prices(Some(&args)).unwrap().is_none());
+    assert!(daemon.assistant_prices(None).unwrap().is_none());
+    let busy = daemon.assistant_prices(Some(&args)).unwrap_err();
+    assert_eq!(busy.code, "project_operation_in_progress");
+    daemon.interrupt_offline_reads();
+    let answer = daemon.assistant_prices(None).unwrap();
+    assert_eq!(answer, Some(dict([("interrupted", Value::Bool(true))])));
+    // The answer is given once, and the next download may start.
+    assert_eq!(daemon.assistant_prices(None).unwrap_err().code, "cancelled");
+    assert!(daemon.assistant_prices(Some(&args)).unwrap().is_none());
+}

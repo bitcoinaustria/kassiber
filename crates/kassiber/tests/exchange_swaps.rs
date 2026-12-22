@@ -833,6 +833,43 @@ fn a_counter_leg_price_follows_its_pair_on_every_pass() {
     assert_eq!(counter_leg(&book, "L5"), unpriced);
 }
 
+/// 0.5 ETH leaves and arrives an hour later at another rate. Linked as a
+/// transfer they are no swap: each keeps the price of its own time.
+#[test]
+fn a_linked_transfer_of_one_coin_copies_no_value() {
+    let (buy, out, back) = (1_704_880_800, 1_740_823_200, 1_740_826_800);
+    let funding = |kind: &str, amount: &str, at: i64| json!({"type": kind, "asset": "XETH", "amount": amount, "fee": "0", "time": at, "aclass": "currency"});
+    let fake = kraken(
+        json!({
+            "L1": row("XETH", "1.0", "T1", buy),
+            "L1E": row("ZEUR", "-2000", "T1", buy),
+            "W1": funding("withdrawal", "-0.5", out),
+            "D1": funding("deposit", "0.5", back),
+        }),
+        json!({
+            "T1": {"pair": "XETHZEUR", "cost": "2000", "fee": "0", "price": "2000"},
+        }),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let book = Book::new(home.path(), "crypto", fake.base());
+    book.ok(&SYNC);
+    book.run(&["rates", "set", "ETH-EUR", "2025-03-01T00:00:00Z", "3000"]);
+    book.run(&["rates", "set", "ETH-EUR", "2025-03-01T10:30:00Z", "3100"]);
+    book.ok(&[
+        "transfers",
+        "pair",
+        "--tx-out",
+        "kraken:W1",
+        "--tx-in",
+        "kraken:D1",
+        "--policy",
+        "carrying-value",
+    ]);
+    book.ok(&["journals", "process"]);
+    assert_eq!(counter_leg(&book, "W1"), json!(["1500.0", "manual"]));
+    assert_eq!(counter_leg(&book, "D1"), json!(["1550.0", "manual"]));
+}
+
 /// The coins without a price are named from the book alone, and a refused
 /// download changes nothing.
 #[test]

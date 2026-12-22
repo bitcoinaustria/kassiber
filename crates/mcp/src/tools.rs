@@ -144,8 +144,8 @@ pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 68] = [
     ("ui.maintenance.configure", false, true),
     ("ui.maintenance.run", false, true),
     ("ui.rates.rebuild", false, true),
-    // Loading the same prices again changes nothing.
-    ("ui.rates.history.fetch", false, true),
+    // Loading a named pair again marks the journals for another run.
+    ("ui.rates.history.fetch", false, false),
     ("ui.rates.latest", false, false),
     ("ui.journals.quarantine.resolve", false, true),
     // A batch has no single undo; the idempotency key replays an earlier

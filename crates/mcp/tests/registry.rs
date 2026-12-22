@@ -172,7 +172,7 @@ fn the_price_download_egresses_from_the_operator_grant() {
         .find(|tool| tool.entry.name == "ui.rates.history.fetch")
         .expect("rates_history_fetch exposed");
     assert_eq!(tool.required.as_str(), "operator");
-    assert!(tool.egress && !tool.destructive && tool.idempotent);
+    assert!(tool.egress && !tool.destructive && !tool.idempotent);
 }
 
 /// The holdings check asks a backend, so it is an egressing operator tool.

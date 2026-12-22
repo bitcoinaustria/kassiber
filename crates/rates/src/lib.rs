@@ -329,7 +329,33 @@ pub fn cached_at_or_before(
 ) -> Result<Option<Value>> {
     let pair = require_price_pair(pair)?;
     let ts = timestamp(occurred_at, "occurred_at")?;
-    Ok(query(conn,&format!("SELECT {COLUMNS} FROM rates_cache WHERE pair=? AND timestamp <= ? ORDER BY {LOOKUP_ORDER} LIMIT 1"),[pair,ts])?.pop())
+    // `10:00:00.5Z` sorts before `10:00:00Z`: text only gets near, and within
+    // one second the instant decides.
+    let at = time::parse(&ts);
+    let near = at.and_then(|at| time::format(at + 1_000_000)).unwrap_or(ts);
+    let mut lookup = conn
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM rates_cache WHERE pair=? AND timestamp <= ? ORDER BY {LOOKUP_ORDER}"
+        ))
+        .map_err(sql_error)?;
+    let mut rows = lookup.query([pair, near]).map_err(sql_error)?;
+    let mut best: Option<(i64, Value)> = None;
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        let row = row_value(row).map_err(sql_error)?;
+        let Some(instant) = text(&row, "timestamp").and_then(time::parse) else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_some_and(|(found, _)| *found - instant >= 1_000_000)
+        {
+            break;
+        }
+        if Some(instant) <= at && best.as_ref().is_none_or(|(found, _)| instant > *found) {
+            best = Some((instant, row));
+        }
+    }
+    Ok(best.map(|(_, row)| row))
 }
 pub fn range(conn: &Connection, args: &Value) -> Result<Value> {
     let pair = normalize_pair(text(args, "pair").unwrap_or(""))?;

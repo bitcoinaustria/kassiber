@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
 
-use super::controls::{desc, group, srow, srow_a};
+use super::controls::{desc, group, srow_a};
 use super::{is_open, send, toggle_open};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
@@ -23,7 +23,9 @@ pub const ANCHOR: &str = "priceHistory";
 pub struct Prices {
     /// `pairs` of the last status: coins with unpriced transactions.
     needs: Vec<Value>,
-    /// Coins the last download found no price for, so they are not offered again.
+    /// The book `needs` are of.
+    scope: Value,
+    /// Pairs Kraken has no market for, so they are not offered again.
     unlisted: BTreeSet<String>,
     error: Option<String>,
 }
@@ -57,9 +59,7 @@ impl Prices {
     fn split(&self) -> (Coins, Coins) {
         let (open, closed): (Vec<_>, Vec<_>) = self.needs.iter().partition(|row| {
             row["available"].as_bool() == Some(true)
-                && !self
-                    .unlisted
-                    .contains(&coin(row["pair"].as_str().unwrap_or("")))
+                && !self.unlisted.contains(row["pair"].as_str().unwrap_or(""))
         });
         (coins(open.into_iter()), coins(closed.into_iter()))
     }
@@ -67,6 +67,13 @@ impl Prices {
 
 /// Reads which coins lack a price, from the book alone.
 pub fn load(app: &mut App) {
+    let scope = app.expected_scope();
+    if app.settings.prices.scope != scope {
+        app.settings.prices = Prices {
+            scope,
+            ..Default::default()
+        };
+    }
     send(app, "ui.rates.history.status", Value::Null, STATUS);
 }
 
@@ -84,16 +91,23 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         (STATUS, None) => app.settings.prices.needs = pairs(&r.data),
         (LOAD, None) => {
             let rows = pairs(&r.data);
-            let (loaded, missing): (Vec<_>, Vec<_>) =
-                rows.iter().partition(|row| row["status"] == "loaded");
-            let (loaded, missing) = (coins(loaded.into_iter()), coins(missing.into_iter()));
-            app.settings
-                .prices
-                .unlisted
-                .extend(missing.into_iter().map(|(coin, _)| coin));
-            app.settings.prices.error = r.data["error"]["message"]
-                .as_str()
-                .map(|error| tr("settings:marketData.historyPartial", &[("error", error)]));
+            let of = |status: &'static str| rows.iter().filter(move |row| row["status"] == status);
+            let loaded = coins(of("loaded"));
+            let unlisted: Vec<String> = of("not_listed")
+                .filter_map(|row| row["pair"].as_str().map(str::to_owned))
+                .collect();
+            app.settings.prices.unlisted.extend(unlisted);
+            let told = |of: &Value, key| {
+                of["message"]
+                    .as_str()
+                    .map(|error| tr(&format!("settings:marketData.{key}"), &[("error", error)]))
+            };
+            let errors = [
+                told(&r.data["error"], "historyPartial"),
+                told(&r.data["journals"]["error"], "historyBlocked"),
+            ];
+            let errors: Vec<String> = errors.into_iter().flatten().collect();
+            app.settings.prices.error = (!errors.is_empty()).then(|| errors.join(" "));
             if !loaded.is_empty() {
                 let priced = r.data["journals"]["result"]["auto_priced"]
                     .as_u64()
@@ -212,12 +226,13 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
         g = g.row(
             col()
                 .w_full()
-                .child(srow(
+                .child(srow_a(
                     app,
                     tk,
                     tc("settings:marketData.historyUnlisted", total(&closed), &[]),
                     desc(tk, t("settings:marketData.historyUnlistedHint")),
                     vec![],
+                    open.is_empty().then_some(ANCHOR),
                 ))
                 .child(marks(app, tk, "set-prices-closed", &closed)),
         );
@@ -232,7 +247,11 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
 /// actions who learns what. `None` when Kraken is known to have none of them.
 pub fn offer(app: &App, tk: &Tk, key: &str, assets: &[&str]) -> Option<(El, El)> {
     let state = &app.settings.prices;
-    if !assets.iter().any(|asset| !state.unlisted.contains(*asset)) {
+    let (open, closed) = state.split();
+    let known = |of: &Coins, asset: &str| of.iter().any(|(coin, _)| coin == asset);
+    // Until the book has answered, a coin counts as one Kraken may know.
+    let hopeless = |asset: &str| known(&closed, asset) && !known(&open, asset);
+    if assets.iter().all(|asset| hopeless(asset)) {
         return None;
     }
     let load = load_button(
@@ -287,6 +306,7 @@ mod tests {
     #[test]
     fn a_coin_kraken_lacks_is_named_and_not_offered_again() {
         let mut app = crate::app::tests::quiet_app();
+        load(&mut app);
         app.settings.prices.needs = vec![
             json!({"pair": "SOL-EUR", "transactions": 3, "available": true}),
             json!({"pair": "ETH-EUR", "transactions": 14, "available": true}),
@@ -303,13 +323,22 @@ mod tests {
             &reply(json!({"pairs": [
                 {"pair": "ETH-EUR", "status": "loaded"},
                 {"pair": "SOL-EUR", "status": "not_listed"},
-            ], "error": {"message": "offline"}, "journals": null})),
+                {"pair": "ETH-USD", "status": "no_prices"},
+            ], "error": {"message": "offline"},
+            "journals": {"ok": false, "error": {"message": "held"}}})),
         );
         let state = &app.settings.prices;
         assert_eq!(state.split().1, [coin("SOL", 3), coin("LUNA", 1)]);
-        assert!(state.error.as_ref().unwrap().contains("offline"));
+        // A listed pair without prices yet can be asked again.
+        assert_eq!(state.split().0, [coin("ETH", 14)]);
+        let error = state.error.as_ref().unwrap();
+        assert!(
+            error.contains("offline") && error.contains("held"),
+            "{error}"
+        );
         let tk = app.tk();
         assert!(offer(&app, &tk, "k", &["SOL"]).is_none());
+        assert!(offer(&app, &tk, "k", &["LUNA"]).is_none());
         assert!(offer(&app, &tk, "k", &["SOL", "ETH"]).is_some());
     }
 }

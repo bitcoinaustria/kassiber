@@ -631,6 +631,8 @@ pub(crate) struct Daemon {
     select_project_on_open: bool,
     freshness_requests: freshness::Requests,
     connection_reads: Vec<connections::Reading>,
+    /// The price download an assistant or agent waits for.
+    assistant_prices: Option<std::thread::ThreadId>,
     book: Option<Box<dyn Book>>,
     owner: Option<Box<dyn ProjectOwner>>,
     retired: Vec<Retired>,
@@ -695,6 +697,7 @@ impl Daemon {
             chats: Default::default(),
             previews: Default::default(),
             connection_reads: Vec::new(),
+            assistant_prices: None,
         }
     }
 

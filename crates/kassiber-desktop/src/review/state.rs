@@ -583,6 +583,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = false;
     if app.route.path() == "/review" && app.review.rv.blockers_generation != app.book_generation {
         load_blockers(app);
+        // Which coins the price card can help with: read from the book alone.
+        crate::settings::prices::load(app);
         changed = true;
     }
     // The undo offer lapses.

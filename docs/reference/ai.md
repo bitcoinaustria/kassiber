@@ -2796,7 +2796,9 @@ addresses or the backend's URL.
 
 `ui_rates_history_fetch` loads hourly prices for the coins whose transactions
 have none ([price history](price-history.md)). It writes and egresses, so it
-always asks first; the card names Kraken and the pair, if one was given.
+needs consent like the other networked writes: a card that names Kraken and the
+pair, if one was given, unless the user allowed the tool for this chat or gave
+full access. The app stays usable while it runs.
 
 ### Spending cost
 
