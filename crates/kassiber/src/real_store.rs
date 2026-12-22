@@ -1574,6 +1574,36 @@ impl RealBook {
             .map(StoredBook::connection)
             .ok_or_else(|| AppError::new("internal_error", "book is closed"))
     }
+
+    /// Stored bytes first. Only an explicit `lookup` can ask the wallet's own
+    /// Electrum server, and only while the same setting that covers the
+    /// graph's wallet-backend lookup allows it. The gate checks both again
+    /// for every request.
+    fn raw_transaction(&mut self, args: &Value) -> Result<Value, AppError> {
+        let invalid = || AppError::new("validation", "Invalid raw transaction request");
+        let raw = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
+        let request: serde_json::Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        let allowed = || {
+            context().is_ok_and(|ctx| {
+                !wallet_backend_offline(&ctx)
+                    && kassiber_setup::wallet_backend_lookup::enabled_for(&ctx)
+            })
+        };
+        let gate = kassiber_net::Gate::new(
+            move || {
+                if allowed() {
+                    kassiber_net::Offline::Online
+                } else {
+                    kassiber_net::Offline::Offline
+                }
+            },
+            kassiber_net::Ledger::process(),
+        );
+        let grant =
+            (request.get("lookup").is_some() && allowed()).then_some((&self.backends, &gate));
+        let data = kassiber_wallets::transaction_bytes::read(self.conn()?, &request, grant)?;
+        kassiber_pytext::loads(&data.to_string()).map_err(|_| invalid())
+    }
 }
 
 impl Book for RealBook {
@@ -2055,6 +2085,9 @@ impl Book for RealBook {
         }
         if operation == "ui.wallets.identify" {
             return self.identify_wallets(args);
+        }
+        if operation == kassiber_wallets::transaction_bytes::KIND {
+            return self.raw_transaction(args);
         }
         if operation == "ui.wallets.output_descriptor" {
             return kassiber_wallets::descriptors::output_descriptor(self.conn()?, args);
