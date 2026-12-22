@@ -156,12 +156,8 @@ fn a_wasabi_that_cannot_answer_says_why() {
     let online = gate(Offline::Online);
     let args = json!({"wallet": "Main Wallet"});
     // Enabled, but nothing listens.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let closed = root(&enabled(&format!("http://127.0.0.1:{port}/")));
+    let gone = wasabi(running).0.base().to_owned();
+    let closed = root(&enabled(&gone));
     assert_eq!(
         find(&online, "fixture", closed.path()).unwrap(),
         json!({"state": "not_running"})
@@ -212,11 +208,11 @@ fn a_wasabi_that_cannot_answer_says_why() {
         json!({"state": "unexpected_answer"})
     );
     // Connected, but no answer in time.
-    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let busy = root(&enabled(&format!(
-        "http://{}/",
-        silent.local_addr().unwrap()
-    )));
+    let (silent, _) = wasabi(|method| {
+        std::thread::sleep(Duration::from_secs(6));
+        running(method)
+    });
+    let busy = root(&enabled(silent.base()));
     assert_eq!(
         find(&online, "fixture", busy.path()).unwrap(),
         json!({"state": "busy"})
