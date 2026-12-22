@@ -286,6 +286,11 @@ fn wasabi_file_sync_and_inline_history_share_one_transaction() {
 /// wallet that has it, and the run can be undone with its coins.
 #[test]
 fn a_running_wasabi_is_read_imported_recognised_and_undone() {
+    // The published BIP 84 and BIP 86 test vector accounts.
+    const ACCOUNTS: [&str; 2] = [
+        "xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V",
+        "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ",
+    ];
     use kassiber_net::test_support::HandledProvider;
     use std::sync::{Arc, Mutex};
     let mut book = book();
@@ -310,6 +315,12 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
                 {"tx": tx_out, "datetime": 1576654469, "height": "608700", "amount": -12345, "label": "", "islikelycoinjoin": true},
                 {"tx": "ef".repeat(32), "datetime": 1576740869, "height": "608800", "amount": 0, "label": "", "islikelycoinjoin": true}
             ]),
+            "getwalletinfo" => json!({"walletName": "Alltag", "masterKeyFingerprint": "73c5da0a",
+                "accounts": [
+                    {"name": "segwit", "publicKey": ACCOUNTS[0], "keyPath": "m/84'/0'/0'"},
+                    {"name": "taproot", "publicKey": ACCOUNTS[1], "keyPath": "m/86'/0'/0'"},
+                    {"name": "silent payment", "publicKey": ACCOUNTS[1], "keyPath": "m/352'/0'/0'"}
+                ]}),
             _ => json!([{"txid": tx_out, "index": 1, "amount": 37655, "anonymityScore": 5,
                 "confirmed": true, "confirmations": 9, "keyPath": "84'/0'/0'/1/0", "address": ""}]),
         };
@@ -385,7 +396,7 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
     assert_eq!(known(&again), (json!(3), json!(true)), "{again}");
     assert_eq!(imported["imported"], 0, "{imported}");
 
-    // A synced wallet stores the fee apart, and gets nothing imported.
+    // A synced wallet stores the fee apart. One of single addresses gets nothing.
     let alltag = "WHERE label='Alltag'";
     let of = "wallet_id=(SELECT id FROM wallets WHERE label='Alltag')";
     let sent = format!(
@@ -394,6 +405,8 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
     book.sql(&format!(
         "UPDATE wallets SET kind='descriptor' {alltag}; {sent};"
     ));
+    assert_eq!(known(&read(false).0), (json!(3), json!(true)));
+    book.sql(&format!("UPDATE wallets SET kind='address' {alltag}"));
     assert_eq!(known(&read(false).0), (json!(3), json!(false)));
     // An exchange, and the other side of a payment, only share the transaction.
     book.sql(&format!("UPDATE wallets SET kind='kraken' {alltag}"));
@@ -433,12 +446,52 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
         assert_eq!(left, ["0"], "{table}");
     }
 
+    // The accounts' keys are read on their own request, once, and stay out of the reply.
+    let info = || {
+        let calls = calls.lock().unwrap();
+        calls.iter().filter(|m| *m == "getwalletinfo").count()
+    };
+    assert_eq!(info(), 0);
+    let id = book.query_strings("SELECT id FROM wallets WHERE label='Alltag'");
+    let keys = |args: Value| {
+        let mut daemon = crate::support::Live::start(&book);
+        let answer = call(&mut daemon, "ui.backends.wasabi.keys", args);
+        daemon.finish();
+        answer
+    };
+    let refused = keys(json!({"wallet": "Alltag", "into": id[0]}));
+    assert_eq!(refused["error"]["code"], "validation", "{refused}");
+    assert_eq!(info(), 0);
+    for added in [2, 0] {
+        let answer = keys(json!({"wallet": "Alltag", "into": id[0],
+            "expected_scope": {"workspace_id": "w", "profile_id": "p"}}));
+        assert_eq!(
+            answer["data"],
+            json!({"state": "ready", "added": added}),
+            "{answer}"
+        );
+    }
+    let sources = data(&["wallets", "keys", "--wallet", "Alltag"]);
+    let types: Vec<&Value> = sources["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| &k["script_types"])
+        .collect();
+    assert_eq!(types, [&json!(["p2wpkh"]), &json!(["p2tr"])], "{sources}");
+
     // Only the reading methods, and the login reaches neither book nor reply.
     let methods: std::collections::BTreeSet<String> =
         calls.lock().unwrap().iter().cloned().collect();
     assert_eq!(
         methods.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["gethistory", "getstatus", "listcoins", "listwallets"]
+        [
+            "gethistory",
+            "getstatus",
+            "getwalletinfo",
+            "listcoins",
+            "listwallets"
+        ]
     );
     for text in [book.dump(), first.to_string(), again.to_string()] {
         assert!(!text.contains("wasabi-secret") && !text.contains("wasabi-user"));

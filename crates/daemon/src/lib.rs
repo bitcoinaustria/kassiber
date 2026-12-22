@@ -198,6 +198,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     // Reading the Wasabi on this computer (docs/reference/imports.md).
     "ui.backends.wasabi.find",
     "ui.backends.wasabi.history",
+    "ui.backends.wasabi.keys",
     "ui.wallets.keys",
     "ui.wallets.add_key",
     "ui.wallets.remove_key",
@@ -262,6 +263,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
                 "ui.backends.lightning.test",
                 "ui.backends.wasabi.find",
                 "ui.backends.wasabi.history",
+                "ui.backends.wasabi.keys",
                 "ui.backends.query",
                 "ui.backends.certificate.fetch",
                 "ui.backends.certificate.trust",
@@ -1070,6 +1072,7 @@ impl Daemon {
             || matches!(
                 kind_text.as_str(),
                 "ui.wallets.read_public_export"
+                    | "ui.backends.wasabi.keys"
                     | "ui.wallets.add_key"
                     | "ui.wallets.remove_key"
                     | "ui.wallets.merge"

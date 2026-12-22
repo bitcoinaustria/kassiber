@@ -17,7 +17,7 @@ const KEY_FIELDS: [&str; 6] = [
 ];
 
 /// The key in public material (`material::normalize`), without its scope.
-pub fn public_key(material: &Value) -> Value {
+fn public_key(material: &Value) -> Value {
     let mut key = json!({});
     for field in KEY_FIELDS {
         if let Some(value) = material.get(field).filter(|v| !v.is_null()) {
@@ -25,6 +25,19 @@ pub fn public_key(material: &Value) -> Value {
         }
     }
     key
+}
+
+/// The public key in `text`, for [`super::Operation::AddKey`]. A bare extended
+/// public key does not say its address type, so without `script_type` the
+/// wallet watches all of them: the unused ones never show a transaction.
+pub fn key_material(text: &str, script_type: Option<&str>) -> Result<Value, AppError> {
+    let options = match script_type.filter(|kind| !kind.trim().is_empty()) {
+        Some(kind) => json!({ "script_type": kind }),
+        None => json!({ "script_types": descriptors::SCRIPT_TYPES }),
+    };
+    let material = crate::material::normalize(kassiber_pytext::strip(text), &options)
+        .map_err(descriptors::Error::into_app)?;
+    Ok(public_key(&material))
 }
 
 /// The keys in `config`, the wallet's first one before `more_keys`.
@@ -59,8 +72,8 @@ fn with(config: &Value, keys: Vec<Value>) -> Value {
     config
 }
 
-/// A key's public identity: what it watches, never the key.
-fn describe(config: &Value, key: &Value) -> Result<(String, Vec<&'static str>), AppError> {
+/// The descriptors one key of the wallet watches.
+fn watches(config: &Value, key: &Value) -> Result<Vec<String>, AppError> {
     let mut alone = key.clone();
     for field in ["chain", "network"] {
         alone[field] = config[field].clone();
@@ -73,10 +86,18 @@ fn describe(config: &Value, key: &Value) -> Result<(String, Vec<&'static str>), 
                 "A bare extended public key needs its script type",
             )
         })?;
+    Ok(plan
+        .branches
+        .iter()
+        .map(descriptors::Branch::selected_descriptor)
+        .collect())
+}
+
+/// A key's public identity: what it watches, never the key.
+fn describe(config: &Value, key: &Value) -> Result<(String, Vec<&'static str>), AppError> {
     let mut hash = Sha256::new();
     let mut types = vec![];
-    for branch in &plan.branches {
-        let text = branch.selected_descriptor();
+    for text in watches(config, key)? {
         let kind = script_type(&text);
         if !types.contains(&kind) {
             types.push(kind);
@@ -100,15 +121,37 @@ fn script_type(descriptor: &str) -> &'static str {
     }
 }
 
-/// The wallet's sources: its keys as `{id, script_types, used}` (no key, xpub
-/// or descriptor), the formats of its imported histories, and how many
-/// transactions of a history the synced keys do not explain. Any means that a
-/// key is missing.
+/// Whether the wallet can hold keys: it is on chain and has no other live source.
+fn takes_keys(w: &Wallet) -> bool {
+    TAKES_KEYS.contains(&w.kind.as_str())
+        && config::optional_text(w.config.get("sync_source")).is_none()
+        && w.config["chain"] != "liquid"
+}
+
+/// Whether [`remove`] lets one of `keys` keys go: another source must stay, and
+/// an imported history needs every key it moved coins through.
+fn removable(keys: usize, histories: usize, used: bool) -> bool {
+    if keys > 1 {
+        histories == 0 || !used
+    } else {
+        histories > 0
+    }
+}
+
+/// The wallet's sources: its keys as `{id, script_types, used, removable}` (no
+/// key, xpub or descriptor), the formats of its imported histories, whether it
+/// `takes_keys`, how many transactions of a history the synced keys do not
+/// explain (any means that a key is missing), and the other wallet of the book
+/// that is this one (`twice`).
 pub(super) fn list(conn: &Connection, w: &Wallet) -> Result<Value, AppError> {
+    let histories = histories(conn, w)?;
+    let all = stored(&w.config);
     let mut keys = vec![];
-    for key in &stored(&w.config) {
+    for key in &all {
         let (id, types) = describe(&w.config, key)?;
-        keys.push(json!({"id": id, "script_types": types, "used": used(conn, w, key)?}));
+        let used = used(conn, w, key)?;
+        let removable = removable(all.len(), histories.len(), used);
+        keys.push(json!({"id": id, "script_types": types, "used": used, "removable": removable}));
     }
     let synced = !keys.is_empty()
         && w.config
@@ -125,7 +168,21 @@ pub(super) fn list(conn: &Connection, w: &Wallet) -> Result<Value, AppError> {
             |r| r.get(0),
         )
         .map_err(database_error)?;
-    Ok(json!({"keys": keys, "histories": histories(conn, w)?, "unexplained": unexplained}))
+    let twice = merge::duplicate_wallets(conn, &w.profile_id)?
+        .into_iter()
+        .find_map(|double| {
+            let other =
+                |id: &str, name: &str| json!({"wallet_id": double[id], "wallet": double[name]});
+            if double["wallet_id"] == w.id.as_str() {
+                Some(other("same_as_id", "same_as"))
+            } else {
+                (double["same_as_id"] == w.id.as_str()).then(|| other("wallet_id", "wallet"))
+            }
+        });
+    Ok(json!({
+        "keys": keys, "histories": histories, "unexplained": unexplained,
+        "takes_keys": takes_keys(w), "twice": twice,
+    }))
 }
 
 /// Whether a transaction the chain showed for this wallet pays or spends one
@@ -147,9 +204,9 @@ fn used(conn: &Connection, w: &Wallet, key: &Value) -> Result<bool, AppError> {
         .collect();
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM transactions t
-           JOIN json_each(t.raw_json,'$.observer_owned_scripts') owned
-           WHERE t.wallet_id=?1 AND json_valid(t.raw_json)
-             AND owned.value IN (SELECT value FROM json_each(?2)))",
+           JOIN json_each(CASE WHEN typeof(t.raw_json)='text' AND json_valid(t.raw_json)
+             THEN t.raw_json ELSE '{}' END,'$.observer_owned_scripts') owned
+           WHERE t.wallet_id=?1 AND owned.value IN (SELECT value FROM json_each(?2)))",
         params![w.id, json!(scripts).to_string()],
         |r| r.get(0),
     )
@@ -163,10 +220,7 @@ pub(super) fn add(
     key: Value,
 ) -> Result<Py, AppError> {
     let w = load(conn, profile_id, wallet)?;
-    if !TAKES_KEYS.contains(&w.kind.as_str())
-        || config::optional_text(w.config.get("sync_source")).is_some()
-        || w.config["chain"] == "liquid"
-    {
+    if !takes_keys(&w) {
         return Err(
             AppError::new("validation", "This wallet cannot take a key").with_hint(
                 "Keys can be added to on-chain Bitcoin wallets that fill from files or keys.",
@@ -191,6 +245,31 @@ pub(super) fn add(
     store(conn, &w, kind, config)
 }
 
+/// Adds those of `keys` that the wallet does not watch yet, and says how many.
+pub(super) fn complete(
+    conn: &Connection,
+    profile_id: &str,
+    wallet: &str,
+    keys: Vec<Value>,
+) -> Result<Py, AppError> {
+    let mut added = 0;
+    for key in keys {
+        let w = load(conn, profile_id, wallet)?;
+        let mut watched = vec![];
+        for known in stored(&w.config) {
+            watched.extend(watches(&w.config, &known)?);
+        }
+        if !watches(&w.config, &key)?
+            .iter()
+            .all(|text| watched.contains(text))
+        {
+            add(conn, profile_id, &w.id, key)?;
+            added += 1;
+        }
+    }
+    Ok(projection(&json!({ "added": added })))
+}
+
 pub(super) fn remove(
     conn: &Connection,
     profile_id: &str,
@@ -212,7 +291,13 @@ pub(super) fn remove(
         return Err(AppError::new("not_found", "This wallet has no such key")
             .with_hint("Open the wallet again to see its current sources."));
     };
-    if keys.len() > 1 && !histories(conn, &w)?.is_empty() && used(conn, &w, &keys[found])? {
+    if keys.len() > 1
+        && !removable(
+            keys.len(),
+            histories(conn, &w)?.len(),
+            used(conn, &w, &keys[found])?,
+        )
+    {
         return Err(
             AppError::new("validation", "This wallet's history needs all of its keys").with_hint(
                 "Remove all keys to keep only the imported history, or delete the wallet.",

@@ -407,7 +407,11 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
         assert_eq!(sources["unexplained"], 0, "{sources}");
         let ids = sources["keys"].as_array().unwrap();
         assert_eq!(ids.len(), 2);
-        assert!(ids.iter().all(|key| key["used"] == true), "{sources}");
+        assert!(
+            ids.iter()
+                .all(|key| key["used"] == true && key["removable"] == false),
+            "{sources}"
+        );
         let refused = |args: &[&str], why: &str| {
             let out = book.machine(args);
             assert!(
@@ -463,6 +467,40 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
         );
     }
     assert_eq!(outcomes[0], outcomes[1]);
+}
+
+/// A bare extended public key does not say its address type, and Kassiber does
+/// not ask: the wallet watches every type.
+#[test]
+fn a_bare_key_needs_no_address_type() {
+    let book = home();
+    run(
+        &book,
+        &["wallets", "create", "--label", "Old", "--kind", "custom"],
+    );
+    let path = book.path("key.txt");
+    std::fs::write(&path, SEGWIT).unwrap();
+    let file = path.to_str().unwrap();
+    let add = |args: &[&str]| {
+        let base = [
+            "wallets",
+            "add-key",
+            "--wallet",
+            "Old",
+            "--descriptor-file",
+            file,
+        ];
+        book.machine(&[&base[..], args].concat())
+    };
+    let added = add(&[]);
+    assert_eq!(added.code, 0, "{}", added.text());
+    let keys = run(&book, &["wallets", "keys", "--wallet", "Old"]);
+    assert_eq!(keys["takes_keys"], true);
+    let key = &keys["keys"][0];
+    assert_eq!(key["script_types"].as_array().unwrap().len(), 4, "{keys}");
+    // The wallet's only source goes with the wallet.
+    assert_eq!(key["removable"], false, "{keys}");
+    assert_ne!(add(&["--script-type", "p2wpkh"]).code, 0);
 }
 
 /// With only one of the wallet's two keys the chain view is incomplete: the

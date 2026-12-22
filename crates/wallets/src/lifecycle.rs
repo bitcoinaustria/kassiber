@@ -51,6 +51,12 @@ pub enum Operation {
         /// Public material as `material::normalize` returns it.
         key: Value,
     },
+    /// The keys of all its accounts; those it already watches are left alone.
+    CompleteKeys {
+        profile_id: String,
+        wallet: String,
+        keys: Vec<Value>,
+    },
     /// One key by its id, or all of them.
     RemoveKey {
         profile_id: String,
@@ -637,6 +643,11 @@ fn write(
             wallet,
             key,
         } => keys::add(conn, &profile_id, &wallet, key),
+        Operation::CompleteKeys {
+            profile_id,
+            wallet,
+            keys,
+        } => keys::complete(conn, &profile_id, &wallet, keys),
         Operation::RemoveKey {
             profile_id,
             wallet,

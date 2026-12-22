@@ -226,6 +226,7 @@ fn tables_match_python() {
         // fetching is an explicit connection test, trusting is admin.
         // Reading the Wasabi on this computer, like finding its Bitcoin Core.
         ("ui.backends.wasabi.find", "ui.backends.detect_core"),
+        ("ui.backends.wasabi.keys", "ui.wallets.update"),
         ("ui.wallets.keys", "ui.wallets.list"),
         ("ui.wallets.add_key", "ui.wallets.update"),
         ("ui.wallets.remove_key", "ui.wallets.update"),

@@ -544,12 +544,10 @@ fn keys(daemon: &mut Daemon, kind: &str, args: Option<&Value>, request_id: &Requ
         _ => {
             let text = required(args, "wallet_material", "Public key")?;
             let script = crate::imports::optional_string(args, "script_type")?;
-            let key = material::normalize(&text, &json!({ "script_type": script }))
-                .map_err(descriptors::Error::into_app)?;
             Operation::AddKey {
                 profile_id,
                 wallet,
-                key: kassiber_wallets::public_key(&key),
+                key: kassiber_wallets::key_material(&text, script.as_deref())?,
             }
         }
     };

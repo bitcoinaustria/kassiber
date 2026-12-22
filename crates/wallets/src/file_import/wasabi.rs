@@ -1201,8 +1201,9 @@ const OWN_SOURCE: [&str; 5] = [
 /// coins twice. One counts only with the same direction and amount: the other
 /// side of a payment between two own wallets shares its id, and is another
 /// wallet. Half of the shorter history must agree, so a wallet last imported
-/// long ago is still found. `update` says whether the history belongs there;
-/// a wallet with its own source fetches it itself, and is named first.
+/// long ago is still found. A wallet with its own source is named first.
+/// `update` says whether the history adds something there: beside a wallet's
+/// keys it brings labels and CoinJoin marks, and shows a missing key.
 pub fn same_wallet(conn: &Connection, profile: &str, bundle: &Json) -> Result<Json, AppError> {
     let rows: Vec<Json> = bundle["gethistory"]
         .as_array()
@@ -1231,13 +1232,13 @@ pub fn same_wallet(conn: &Connection, profile: &str, bundle: &Json) -> Result<Js
                JOIN history h ON h.id=lower(t.external_id) AND h.direction=t.direction
                  AND h.msat IN (t.amount,t.amount+t.fee)
                WHERE t.profile_id=?1 AND t.asset='BTC' GROUP BY t.wallet_id)
-             SELECT w.id,w.label,k.known,w.kind IN ('wasabi','custom','ledgerlive') AS updatable
+             SELECT w.id,w.label,k.known,w.kind IN ('wasabi','custom','ledgerlive','descriptor','xpub')
              FROM known k JOIN wallets w ON w.id=k.wallet_id
              WHERE w.kind IN
                ('wasabi','custom','ledgerlive','descriptor','xpub','address','samourai','silent-payment')
              AND k.known*2>=min((SELECT count(*) FROM history),
                (SELECT count(*) FROM transactions t WHERE t.wallet_id=w.id AND t.asset='BTC'))
-             ORDER BY updatable,k.known DESC,w.label,w.id LIMIT 1",
+             ORDER BY w.kind IN ('wasabi','custom','ledgerlive'),k.known DESC,w.label,w.id LIMIT 1",
             params![profile, json!(rows).to_string()],
             |r| {
                 Ok(json!({

@@ -91,6 +91,7 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32, status: Option<El>) -> Ve
                 width
             },
         ));
+    connection = connection.children(super::keys::card(app, tk));
     connection = connection.children(super::signers::card(app, tk));
     if !routes.is_empty() {
         connection = connection.child(provenance(app, tk, &routes));

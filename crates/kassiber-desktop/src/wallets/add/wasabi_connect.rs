@@ -1,6 +1,7 @@
 //! "Connect to Wasabi": reads one wallet's history from the Wasabi running on this computer
 //! (`ui.backends.wasabi.find` and `.history`), each only on its press. The panel says before the
-//! first press what is read. The answer goes through the same import as pasted responses.
+//! first press what is read. The keys of the wallet's accounts are a third read, only after a
+//! yes of their own (`.keys`, after the import). The history goes through the same import as pasted responses.
 
 use rune::{El, TextEdit, col, row};
 use serde_json::{Value, json};
@@ -60,7 +61,7 @@ enum Place {
     Here,
     /// The wallet in the book that has this history gets what is missing.
     Update,
-    /// That wallet fetches its transactions itself.
+    /// That wallet watches single addresses or has another source, and gains nothing.
     Covered,
     /// The dialog was opened for a wallet, and the history is another one's.
     Other,
@@ -106,7 +107,10 @@ fn text_of(v: &Value, k: &str) -> String {
 /// Drops the picked history: another search or wallet replaces it.
 fn forget(app: &mut App) {
     super::inputs_changed(app);
-    stm(app).form.wasabi_read = None;
+    let f = &mut stm(app).form;
+    f.wasabi_read = None;
+    // The yes was for the wallet read before.
+    f.wasabi_keys = false;
 }
 
 fn send(app: &mut App, kind: &str, args: Value, tag: &'static str) {
@@ -350,6 +354,35 @@ fn recognised(app: &App, tk: &Tk, read: &Value) -> Option<El> {
     Some(notice(tk, Tone::Neutral, text))
 }
 
+/// The extra yes for the keys. The daemon reads and stores them; the app never sees one.
+fn keys_offer(app: &App, tk: &Tk) -> El {
+    let on = st(app).form.wasabi_keys;
+    let toggle = |a: &mut App| {
+        let f = &mut stm(a).form;
+        f.wasabi_keys = !f.wasabi_keys;
+    };
+    col()
+        .w_full()
+        .gap(tk.r(0.25))
+        .child(super::setup::checkbox(
+            tk,
+            "add-wasabi-keys",
+            on,
+            &t(&key("keys")),
+            false,
+            toggle,
+        ))
+        .child(xs(tk, t(&key("keysHelp")), tk.muted_fg).pl(tk.r(1.5)))
+}
+
+/// The request for the keys after the import, when the user said yes: Wasabi's name of the
+/// wallet, and the wallet they go into.
+pub fn keys_request(f: &Form, into: &Value) -> Option<Value> {
+    let read = f.wasabi_read.as_ref()?;
+    (f.wasabi_mode == "connect" && f.wasabi_keys)
+        .then(|| json!({"wallet": read["wallet"], "into": into}))
+}
+
 /// The panel.
 pub fn fields(app: &App, tk: &Tk) -> Vec<El> {
     let s = &st(app).wasabi_connect;
@@ -376,6 +409,9 @@ pub fn fields(app: &App, tk: &Tk) -> Vec<El> {
     if let Some(read) = &st(app).form.wasabi_read {
         out.push(summary(tk, read));
         out.extend(recognised(app, tk, read));
+        if matches!(place(app, read), Place::Here | Place::Update) {
+            out.push(keys_offer(app, tk));
+        }
     }
     out
 }
@@ -396,6 +432,11 @@ pub fn scene(app: &mut App, answers: &[(&'static str, Value)]) {
         };
         on_reply(app, tag, &reply);
     }
+}
+
+#[cfg(test)]
+pub fn pick(app: &mut App, name: &str) {
+    read(app, name.to_owned());
 }
 
 pub fn sample(same: Value) -> Vec<(&'static str, Value)> {
