@@ -727,6 +727,18 @@
       "tag": "Beispiel",
       "note": "Demo-Buch: Beispielverbindungen. Es wird nichts kontaktiert."
     },
+    "exposure": {
+      "offline": "Offline: Niemand sieht Abfragen deiner Wallets.",
+      "own": "Deine Wallets fragen nur eigene Server.",
+      "shielded": "Deine Wallets fragen fremde Server, aber über Tor oder einen Proxy.",
+      "exposed_one": "{{count}} fremder Server sieht Adressen deiner Wallets und deine IP-Adresse.",
+      "exposed_other": "{{count}} fremde Server sehen Adressen deiner Wallets und deine IP-Adresse.",
+      "remoteItem": "{{name}}: fremder Server, ohne Tor oder Proxy",
+      "shieldedItem": "{{name}}: fremder Server über Tor oder Proxy, sieht Adressen, aber nicht deine IP-Adresse",
+      "hint": "Nutze einen eigenen Server oder Tor. Gehört dir ein Server in der Liste, markiere ihn in den Einstellungen als deinen.",
+      "prices": "Kurse kommen von {{name}}. Dort sieht man deine IP-Adresse, aber keine Wallet-Daten.",
+      "manage": "Datenschutz öffnen"
+    },
     "route": {
       "tor": "Tor",
       "proxy": "Proxy",

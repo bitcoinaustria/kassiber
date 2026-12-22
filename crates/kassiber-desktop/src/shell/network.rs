@@ -47,7 +47,7 @@ fn offline_note(app: &App) -> Option<&'static str> {
     }
 }
 
-fn demo(app: &App) -> bool {
+pub(super) fn demo(app: &App) -> bool {
     app.demo.active.is_some() || app.demo.preview
 }
 
@@ -300,14 +300,33 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if open {
         b = b.fill(button::soft_fill(tk));
     }
+    // The dot is who sees the wallets' queries; the glyph stays the connection's state.
+    let exposure = super::exposure::level(app);
+    let mut says = label(s);
+    let mut mark = None;
+    if let Some(level) = exposure {
+        says = format!("{says}\n{}", super::exposure::summary(app, level));
+        mark = Some(
+            dot(tk.r(0.4375), super::exposure::tone(tk, level))
+                .absolute(tk.r(1.25), tk.r(1.1875))
+                .a11y_hidden(),
+        );
+    }
     let b = b
         .role("button")
-        .label(label(s))
-        .help(label(s))
+        .label(says.clone())
+        .help(says)
         .expanded(open)
         .focusable(true)
-        .on_press(|s: &mut App| s.shell.toggle(Popup::Network))
-        .child(ic(glyph, tk.r(1.0), tn));
+        .on_press(|s: &mut App| {
+            s.shell.toggle(Popup::Network);
+            // Which price source is on: a local read.
+            if s.read("ui.maintenance.settings").is_none() {
+                s.send("ui.maintenance.settings", Value::Null, "shell.maintenance");
+            }
+        })
+        .child(ic(glyph, tk.r(1.0), tn))
+        .children(mark);
     if open {
         mount_popup(
             tk,
@@ -643,6 +662,7 @@ fn panel(app: &App, tk: &Tk) -> El {
                     .shrink(),
             )
     };
+    out = out.children(super::exposure::section(app, tk));
     // Offline first, so a demo panel still ends with its sample note.
     if let Some(key) = offline_note(app) {
         out = out.child(note(key));

@@ -727,6 +727,18 @@
       "tag": "Sample",
       "note": "Demo book: sample connections. Nothing is contacted."
     },
+    "exposure": {
+      "offline": "Offline: nobody sees your wallets' queries.",
+      "own": "Your wallets ask only your own servers.",
+      "shielded": "Your wallets ask other people's servers, but through Tor or a proxy.",
+      "exposed_one": "{{count}} server run by someone else sees your wallets' addresses and your IP address.",
+      "exposed_other": "{{count}} servers run by someone else see your wallets' addresses and your IP address.",
+      "remoteItem": "{{name}}: someone else's server, without Tor or a proxy",
+      "shieldedItem": "{{name}}: someone else's server through Tor or a proxy; it sees addresses but not your IP address",
+      "hint": "Use your own server or Tor. If a server in the list is yours, mark it as yours in the settings.",
+      "prices": "Prices come from {{name}}. It sees your IP address but no wallet data.",
+      "manage": "Open privacy"
+    },
     "route": {
       "tor": "Tor",
       "proxy": "Proxy",

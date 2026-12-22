@@ -538,6 +538,55 @@ fn scene_visual_hover(a: &mut App, call: &str, chart: &str, index: usize) {
     a.assistant.thread.chart_hover = Some((chart.to_owned(), index));
 }
 
+/// The network dropdown with who sees the wallets' queries: one own server, and with `remote`
+/// also someone else's and live prices.
+fn scene_network_privacy(a: &mut App, remote: bool) {
+    a.settle(std::time::Duration::from_secs(20));
+    let mut put = |kind: &str, data: serde_json::Value| {
+        let reply = app::Reply {
+            kind: kind.into(),
+            data,
+            error: None,
+            error_detail: serde_json::Value::Null,
+            elapsed: std::time::Duration::ZERO,
+        };
+        a.reads.insert(kind.into(), reply);
+    };
+    let server = |name: &str, kind: &str, url: &str, default: bool| {
+        serde_json::json!({"name": name, "display_name": name, "kind": kind, "chain": "bitcoin",
+            "network": "main", "url": url, "has_url": true, "is_default": default,
+            "wallet_refs": ["Privat/Privat/Alltag"]})
+    };
+    let mut servers = vec![server(
+        "Heim-Node",
+        "electrum",
+        "tcp://192.168.1.20:50001",
+        true,
+    )];
+    if remote {
+        servers.push(server(
+            "mempool.space",
+            "esplora",
+            "https://mempool.space/api",
+            false,
+        ));
+    }
+    put(
+        "ui.network.offline",
+        serde_json::json!({"offline": false, "environment_blocked": false}),
+    );
+    put(
+        "ui.backends.settings.list",
+        serde_json::json!({ "backends": servers }),
+    );
+    put(
+        "ui.maintenance.settings",
+        serde_json::json!({"settings": {"market_rate_provider": "coinbase-exchange",
+            "source_classes": {"market_rates": remote}}}),
+    );
+    a.shell.toggle(shell::Popup::Network);
+}
+
 /// The network dropdown as a demo visitor sees it. SYNTHETIC: `demo.preview` shows the demo's
 /// sample connections on the open book without opening a demo (nothing is created, and nothing
 /// else treats the book as the demo). Scenes run with `KASSIBER_NO_EGRESS`, so the dropdown
@@ -776,6 +825,9 @@ static SCENES: &[crate::app::Scene] = &[
     ("privacy-menu", |a| a.shell.toggle(shell::Popup::Privacy)),
     ("theme-menu", |a| a.shell.toggle(shell::Popup::More)),
     ("network", |a| a.shell.toggle(shell::Popup::Network)),
+    // SYNTHETIC: saved servers, injected; nothing is contacted.
+    ("network-privacy", |a| scene_network_privacy(a, true)),
+    ("network-privacy-own", |a| scene_network_privacy(a, false)),
     // The demo book's dropdown: three sample rows, tagged, and no Check connections.
     ("network-demo", scene_network_demo),
     ("network-demo-de", |a| {
