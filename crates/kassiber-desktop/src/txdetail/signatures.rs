@@ -182,8 +182,10 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     }
     s.data = r.data.clone();
     s.error = None;
-    if asked == Some(Asked::Check) && s.data["versions"] == true {
-        s.expanded = true;
+    if asked == Some(Asked::Check) {
+        s.expanded |= s.data["versions"] == true;
+        // The wallet's Signers card lists checked payments.
+        crate::wallets::detail::signers::reload(app, r.data["wallet"].as_str().unwrap_or_default());
     }
 }
 
@@ -261,7 +263,7 @@ pub(crate) fn key_line(tk: &Tk, fingerprint: &str, name: &str) -> El {
 
 pub(crate) fn checked_at(check: &Value) -> String {
     let time = check["time"].as_str().unwrap_or_default();
-    let time = time.replace('T', " ").replace('Z', " UTC");
+    let time = crate::assistant::page::medium_datetime(time) + " UTC";
     tr("transactions:signatures.checkedAt", &[("time", &time)])
 }
 

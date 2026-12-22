@@ -152,3 +152,29 @@ fn a_failed_first_read_says_so_and_can_be_repeated() {
     respond(&mut a, KIND, data(1, "Alice"));
     assert_eq!(a.wallets.detail.signers.error, None);
 }
+
+#[test]
+fn a_checked_payment_reloads_the_shown_card_but_never_a_pending_rename() {
+    let mut a = app();
+    reload(&mut a, "w");
+    assert!(a.sent.is_empty(), "nothing shown yet");
+    assert!(poll(&mut a));
+    respond(&mut a, KIND, data(3, ""));
+    reload(&mut a, "other");
+    assert_eq!(a.sent.len(), 1);
+    edit(&mut a, Some("c7d82f40".into()));
+    reload(&mut a, "w");
+    assert_eq!(a.sent.len(), 2);
+    let mut page = data(3, "");
+    page["payments"] = json!([{"row": "row"}]);
+    respond(&mut a, KIND, page);
+    let s = &a.wallets.detail.signers;
+    assert_eq!(s.data["payments"][0]["row"], "row");
+    assert!(s.editing.is_some(), "a name being typed stays");
+    a.wallets.detail.signers.name = TextEdit::new("Alice");
+    save(&mut a);
+    reload(&mut a, "w");
+    assert_eq!(a.sent.len(), 3);
+    respond(&mut a, RENAME, data(4, "Alice"));
+    assert!(a.wallets.detail.signers.editing.is_none());
+}

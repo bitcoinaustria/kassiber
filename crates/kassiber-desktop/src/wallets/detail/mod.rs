@@ -25,7 +25,7 @@ pub(crate) mod menu;
 mod notices;
 mod overview;
 mod pages;
-mod signers;
+pub(crate) mod signers;
 mod txs;
 pub mod ui;
 
