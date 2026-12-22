@@ -31,6 +31,10 @@ stops it.
 or Review contacts nobody; offline mode and `KASSIBER_NO_EGRESS` refuse the
 download before any connection.
 
+The assistant and external agents have the same download as
+`ui_rates_history_fetch` (MCP `rates_history_fetch`, from the `operator` grant).
+It writes and egresses, so it always asks first. A chat waits for it.
+
 **What Kraken learns:** the IP address and which coins are asked for. No date,
 amount or identifier is part of a request, since a coin's whole file is read.
 

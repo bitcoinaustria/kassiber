@@ -264,10 +264,9 @@ implements six CLI leaves, four daemon kinds and the shared cache/provider API.
 - [ ] Finish the native rates intent inventory and the remaining provider
   error/Retry-After-date, archive/resource, label-context and installed-resource
   parity gates documented in the checkpoint before calling the slice complete.
-- [ ] Offer the [price history](docs/reference/price-history.md) download as an
-  assistant and MCP tool behind the usual network consent.
 - [ ] Let the live price providers fetch other coins than Bitcoin, still one
-  provider at a time and without a silent fallback.
+  provider at a time and without a silent fallback. Their
+  [history](docs/reference/price-history.md) already covers any coin.
 
 ## Rust backend R5 setup
 

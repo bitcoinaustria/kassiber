@@ -9,7 +9,7 @@ pub(crate) const KINDS: &[&str] = &[
     "ui.rates.coverage",
     "ui.rates.kraken_csv.import",
     "ui.rates.latest",
-    // Rust only (docs/reference/price-history.md); never AI tools.
+    // Rust only (docs/reference/price-history.md).
     "ui.rates.history.status",
     HISTORY_FETCH,
     "ui.rates.rebuild",

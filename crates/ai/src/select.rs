@@ -31,7 +31,7 @@ pub const TOOL_CAPABILITY_NAMES: [&str; 12] = [
 
 /// `CORE_TOOL_NAMES` (after its union with `REVIEW_TOOL_NAMES`): the default
 /// `kassiber chat` profile.
-pub const CORE_TOOL_NAMES: [&str; 75] = [
+pub const CORE_TOOL_NAMES: [&str; 76] = [
     "read_skill_reference",
     "status",
     "ui.attachments.add_from_chat",
@@ -62,6 +62,7 @@ pub const CORE_TOOL_NAMES: [&str; 75] = [
     "ui.overview.snapshot",
     "ui.profiles.snapshot",
     "ui.rates.coverage",
+    "ui.rates.history.fetch",
     "ui.rates.rebuild",
     "ui.rates.summary",
     "ui.report.blockers",

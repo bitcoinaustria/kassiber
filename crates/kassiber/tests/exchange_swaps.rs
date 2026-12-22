@@ -871,6 +871,27 @@ fn missing_coin_prices_are_listed_without_network_and_fetched_only_with_it() {
     assert_eq!(status()["pairs"].as_array().unwrap().len(), 3);
 }
 
+/// A downloaded archive prices any coin the user names, without a network
+/// grant: the book is offline.
+#[test]
+fn a_local_archive_prices_a_named_coin_offline() {
+    let fake = eth_into_btc_and_sol();
+    let home = tempfile::tempdir().unwrap();
+    let book = Book::new(home.path(), "crypto", fake.base());
+    book.ok(&SYNC);
+    book.run(&["offline", "on"]);
+    let file = home.path().join("ETHEUR_60.csv");
+    // The hour that closes at the swap.
+    std::fs::write(&file, "1740819600,2900,2900,2900,2900,1.5,3\n").unwrap();
+    let file = file.to_str().unwrap();
+    let import = ["rates", "sync", "--source", "kraken-csv", "--path", file];
+    let loaded = book.run(&[&import[..], &["--pair", "ETH-EUR"]].concat());
+    assert_eq!(loaded[0]["pair"], "ETH-EUR", "{loaded}");
+    assert_eq!(loaded[0]["samples"], 1, "{loaded}");
+    book.ok(&["journals", "process"]);
+    assert_eq!(counter_leg(&book, "L2"), json!(["1450.0", "ohlcvt_csv"]));
+}
+
 /// A pair converting only part of its source (0.25 of the 0.5 ETH leg) does
 /// not copy the BTC leg's whole value onto the ETH leg: it stays unpriced.
 #[test]

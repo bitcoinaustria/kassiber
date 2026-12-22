@@ -647,11 +647,12 @@ fn mutate(
         "ui.journals.quarantine.resolve" => scoped(runtime, host, &mut |book, _| {
             Ok(envelope(kind, book.mutate(kind, arguments, "ai_tool")?))
         }),
-        "ui.rates.rebuild" | "ui.rates.latest" | "ui.maintenance.configure" => {
-            scoped(runtime, host, &mut |book, _| {
-                Ok(envelope(kind, book.mutate(kind, arguments, "gui")?))
-            })
-        }
+        "ui.rates.rebuild"
+        | "ui.rates.latest"
+        | "ui.rates.history.fetch"
+        | "ui.maintenance.configure" => scoped(runtime, host, &mut |book, _| {
+            Ok(envelope(kind, book.mutate(kind, arguments, "gui")?))
+        }),
         "ui.maintenance.run" => scoped(runtime, host, &mut |book, state| {
             let attempted =
                 get(state, "auto_sync_attempted").is_some_and(kassiber_envelope::truthy);

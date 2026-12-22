@@ -1890,6 +1890,10 @@ impl Book for RealBook {
         if command == "ui.rates.rebuild" {
             return self.rates_rebuild(args);
         }
+        if command == rates_history::FETCH {
+            // The assistant's call: its consent was asked before, and it waits.
+            return self.history_request(args, None, true)?.run(self);
+        }
         if command == rates_history::STATUS {
             return self.history_status();
         }
@@ -1904,7 +1908,11 @@ impl Book for RealBook {
         if command.starts_with("ui.") {
             return kassiber_rates::desktop_command(self.conn()?, command, args, &self.rates);
         }
-        let consent = if ["sync", "rebuild"].contains(&command) {
+        // A local archive needs no network grant, and knows more pairs than one covers.
+        let local = kassiber_envelope::get(args, "source")
+            .map(py_str)
+            .is_some_and(|source| source.trim().eq_ignore_ascii_case("kraken-csv"));
+        let consent = if !local && ["sync", "rebuild"].contains(&command) {
             let source = kassiber_envelope::get(args, "source")
                 .map(py_str)
                 .unwrap_or_else(|| "coinbase-exchange".into())
