@@ -5,6 +5,7 @@ use crate::{
     output::{with_request_id, RequestId},
     Daemon,
 };
+use kassiber_ai::executor::{PriceReply, PriceStep};
 use kassiber_envelope::{dict, get, s, success, AppError};
 use kassiber_pyjson::Value;
 use kassiber_runtime::store::{Book, BookContext, ConnectionReply, FinishRead};
@@ -143,43 +144,48 @@ impl Daemon {
         Ok(dict([("cancelled", Value::Bool(running))]))
     }
 
-    /// Starts the price download of an assistant call, or asks for its
-    /// answer. The worker is the desktop's own; only the waiting differs.
-    pub(crate) fn assistant_prices(
-        &mut self,
-        start: Option<&Value>,
-    ) -> Result<Option<Value>, AppError> {
-        if let Some(id) = self.assistant_prices {
-            let answer = self.book_mut()?.finish_connection(id, FinishRead::Poll);
-            if answer.is_some() {
-                self.assistant_prices = None;
+    /// Starts the price download of an assistant call, or asks for the answer
+    /// of the one it started. The worker is the desktop's own; only the
+    /// waiting differs.
+    pub(crate) fn assistant_prices(&mut self, step: PriceStep<'_>) -> Result<PriceReply, AppError> {
+        let args = match step {
+            PriceStep::Start(args) => args,
+            PriceStep::Ask(id) => {
+                let known = self.assistant_prices.iter().position(|(n, _)| *n == id);
+                let Some(at) = known else {
+                    return Err(AppError::new(
+                        "cancelled",
+                        "The price download was cancelled",
+                    ));
+                };
+                let worker = self.assistant_prices[at].1;
+                let answer = self.book_mut()?.finish_connection(worker, FinishRead::Poll);
+                return match answer {
+                    None => Ok(PriceReply::Running(id)),
+                    Some(answer) => {
+                        self.assistant_prices.remove(at);
+                        answer.map(PriceReply::Ready)
+                    }
+                };
             }
-            if start.is_none() {
-                return answer.transpose();
-            }
-            // Nobody waits for the earlier one any more if it is done.
-            if answer.is_none() {
-                return Err(AppError::new(
-                    "project_operation_in_progress",
-                    "Prices are already being loaded",
-                )
-                .retryable(true));
-            }
-        }
-        let Some(args) = start else {
-            return Err(AppError::new(
-                "cancelled",
-                "The price download was cancelled",
-            ));
         };
+        if self.assistant_prices.len() >= 4 {
+            return Err(AppError::new(
+                "project_operation_in_progress",
+                "Several price downloads are already running",
+            )
+            .retryable(true));
+        }
         let reply = self
             .book_mut()?
             .connection_request(crate::rates::HISTORY_FETCH, args, None)?;
         Ok(match reply {
-            ConnectionReply::Ready(data) => Some(data),
-            ConnectionReply::Reading(id, _) => {
-                self.assistant_prices = Some(id);
-                None
+            ConnectionReply::Ready(data) => PriceReply::Ready(data),
+            ConnectionReply::Reading(worker, _) => {
+                self.assistant_prices_started += 1;
+                let id = self.assistant_prices_started;
+                self.assistant_prices.push((id, worker));
+                PriceReply::Running(id)
             }
         })
     }
@@ -187,7 +193,7 @@ impl Daemon {
     pub(crate) fn interrupt_offline_reads(&mut self) {
         if let Some(book) = self.book.as_mut() {
             let reads = self.connection_reads.iter().map(|job| job.id);
-            for id in reads.chain(self.assistant_prices) {
+            for id in reads.chain(self.assistant_prices.iter().map(|(_, worker)| *worker)) {
                 book.interrupt_connection(id, kassiber_net::Error::Offline.app_error());
             }
         }

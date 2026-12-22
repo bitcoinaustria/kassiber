@@ -16,7 +16,8 @@ use kassiber_pyjson::{Key, PyStr, Value};
 
 use crate::catalog::{get_tool_py, KindClass, ToolEntry};
 use crate::executor::{
-    assert_scope, consented, is_advertised, tool_result_denied, Book, ReadHost, Runtime,
+    assert_scope, consented, is_advertised, tool_result_denied, Book, PriceReply, PriceStep,
+    ReadHost, Runtime,
 };
 use crate::projections::{redact_evidence_for_ai, redact_source_funds_for_ai};
 use crate::redact::redact_ai_tool_result;
@@ -650,16 +651,22 @@ fn mutate(
         // Each question is a turn of its own, so the user can lock, go offline
         // or use the app while Kraken answers.
         "ui.rates.history.fetch" => {
-            let mut start = Some(arguments);
+            let mut step = PriceStep::Start(arguments);
             loop {
-                let step = scoped(runtime, host, &mut |book, _| {
-                    let answer = book.price_history(start)?;
-                    Ok(answer.map_or(Value::Null, |payload| envelope(kind, payload)))
+                let mut running = None;
+                let answer = scoped(runtime, host, &mut |book, _| {
+                    Ok(match book.price_history(step)? {
+                        PriceReply::Ready(payload) => envelope(kind, payload),
+                        PriceReply::Running(id) => {
+                            running = Some(id);
+                            Value::Null
+                        }
+                    })
                 })?;
-                if !matches!(step, Value::Null) {
-                    return Ok(step);
-                }
-                start = None;
+                let Some(id) = running else {
+                    return Ok(answer);
+                };
+                step = PriceStep::Ask(id);
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }

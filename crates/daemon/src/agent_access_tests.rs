@@ -1022,17 +1022,19 @@ fn test_daemon_lock_fails_on_unconfirmed_broker_revocation_while_wiping_passphra
 }
 
 /// An assistant's price download runs beside the request loop: starting it
-/// and asking for its answer both return at once, a second one waits its
-/// turn, and going offline reaches it.
+/// and asking for its answer both return at once, two chats each get their
+/// own, and going offline reaches both.
 #[test]
 fn an_assistant_price_download_leaves_the_request_loop_free() {
+    use kassiber_ai::executor::{PriceReply, PriceStep};
     use kassiber_envelope::{dict, AppError};
     use kassiber_pyjson::Value;
     use kassiber_runtime::store::{Book, BookContext, ConnectionReply, FinishRead, StatusFacts};
     #[derive(Default)]
     struct Prices {
-        asked: usize,
-        interrupted: bool,
+        /// Every worker started, and how often its answer was asked for.
+        asked: Vec<(std::thread::ThreadId, i64)>,
+        interrupted: i64,
     }
     impl Book for Prices {
         fn connection_request(
@@ -1042,22 +1044,29 @@ fn an_assistant_price_download_leaves_the_request_loop_free() {
             _: Option<&BookContext>,
         ) -> Result<ConnectionReply, AppError> {
             assert_eq!(kind, "ui.rates.history.fetch");
-            self.asked = 0;
-            let id = std::thread::current().id();
+            let id = std::thread::spawn(|| ()).thread().id();
+            self.asked.push((id, 0));
             Ok(ConnectionReply::Reading(id, Default::default()))
         }
         fn interrupt_connection(&mut self, _: std::thread::ThreadId, _: AppError) {
-            self.interrupted = true;
+            self.interrupted += 1;
         }
         fn finish_connection(
             &mut self,
-            _: std::thread::ThreadId,
+            id: std::thread::ThreadId,
             mode: FinishRead,
         ) -> Option<Result<Value, AppError>> {
             assert!(mode == FinishRead::Poll);
-            self.asked += 1;
-            let done = self.asked > 2;
-            done.then(|| Ok(dict([("interrupted", Value::Bool(self.interrupted))])))
+            let at = self.asked.iter().position(|(of, _)| *of == id).unwrap();
+            self.asked[at].1 += 1;
+            // The one started later is done first.
+            let done = self.asked[at].1 > 2 || at == 1;
+            done.then(|| {
+                Ok(dict([
+                    ("download", Value::from(at as i64)),
+                    ("interrupted", Value::from(self.interrupted)),
+                ]))
+            })
         }
         fn resolve_scope(
             &self,
@@ -1086,14 +1095,32 @@ fn an_assistant_price_download_leaves_the_request_loop_free() {
     let mut daemon = desktop_daemon(&mut fixture);
     daemon.book = Some(Box::new(Prices::default()));
     let args = dict::<&str>([]);
-    assert!(daemon.assistant_prices(Some(&args)).unwrap().is_none());
-    assert!(daemon.assistant_prices(None).unwrap().is_none());
-    let busy = daemon.assistant_prices(Some(&args)).unwrap_err();
-    assert_eq!(busy.code, "project_operation_in_progress");
+    let mut step = |step| daemon.assistant_prices(step);
+    let running = |reply| match reply {
+        Ok(PriceReply::Running(id)) => id,
+        _ => panic!("the download still runs"),
+    };
+    let ready = |reply| match reply {
+        Ok(PriceReply::Ready(value)) => value,
+        _ => panic!("the download is done"),
+    };
+    let answer = |at: i64, interrupted: i64| {
+        dict([
+            ("download", Value::from(at)),
+            ("interrupted", Value::from(interrupted)),
+        ])
+    };
+    let first = running(step(PriceStep::Start(&args)));
+    assert_eq!(running(step(PriceStep::Ask(first))), first);
+    let second = running(step(PriceStep::Start(&args)));
+    assert_ne!(first, second);
+    assert_eq!(ready(step(PriceStep::Ask(second))), answer(1, 0));
+    assert_eq!(running(step(PriceStep::Ask(first))), first);
     daemon.interrupt_offline_reads();
-    let answer = daemon.assistant_prices(None).unwrap();
-    assert_eq!(answer, Some(dict([("interrupted", Value::Bool(true))])));
-    // The answer is given once, and the next download may start.
-    assert_eq!(daemon.assistant_prices(None).unwrap_err().code, "cancelled");
-    assert!(daemon.assistant_prices(Some(&args)).unwrap().is_none());
+    let mut step = |step| daemon.assistant_prices(step);
+    assert_eq!(ready(step(PriceStep::Ask(first))), answer(0, 1));
+    // An answer is given once.
+    for id in [first, second] {
+        assert!(step(PriceStep::Ask(id)).is_err());
+    }
 }

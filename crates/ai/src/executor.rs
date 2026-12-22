@@ -341,6 +341,18 @@ pub struct Maintenance {
 
 /// What a read needs from the open book. Implemented by the daemon; every
 /// method runs on its request loop.
+/// See [`Book::price_history`].
+#[derive(Clone, Copy)]
+pub enum PriceStep<'a> {
+    Start(&'a Value),
+    Ask(u64),
+}
+pub enum PriceReply {
+    Ready(Value),
+    /// Still running, under this number.
+    Running(u64),
+}
+
 pub trait Book {
     /// Opaque local restore point, if this book is encrypted.
     fn before_write(&mut self) -> Result<Option<String>, ToolError> {
@@ -463,9 +475,9 @@ pub trait Book {
     ) -> Result<Value, ToolError> {
         Err(not_native(kind, "this book").into())
     }
-    /// Loads missing prices beside the request loop: `Some` starts the
-    /// download, `None` asks for its answer. No answer means it still runs.
-    fn price_history(&mut self, _start: Option<&Value>) -> Result<Option<Value>, ToolError> {
+    /// Loads missing prices beside the request loop: one step starts the
+    /// download, the next ones ask for the answer of that very download.
+    fn price_history(&mut self, _step: PriceStep<'_>) -> Result<PriceReply, ToolError> {
         Err(not_native("ui.rates.history.fetch", "this book").into())
     }
     /// `_maintenance_run_payload(..., state=...)`: the payload, and the
