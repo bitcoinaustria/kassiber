@@ -735,6 +735,22 @@ pub fn snapshot(conn: &Connection, health: Value, rates_coverage: Value) -> Resu
             set(&mut item, "repair_preview", repair_preview);
             blockers.push(item);
         }
+        let conflicts = kassiber_wallets::counted(conn, &profile_id)?.conflicts;
+        if !conflicts.is_empty() {
+            let mut item = blocker(
+                "wallet_twice_conflict",
+                "blocking",
+                "Two entries of one wallet disagree",
+                s(format!(
+                    "{} transaction(s) are classified, priced or reviewed in one entry and not the same way in the other. State them alike in both, or clear one.",
+                    conflicts.len()
+                )),
+                "ui.transactions.list",
+            );
+            let ids = conflicts.iter().take(20).map(|id| s(id.as_str())).collect();
+            set(&mut item, "transaction_ids", Value::List(ids));
+            blockers.push(item);
+        }
         for double in kassiber_wallets::duplicate_wallets(conn, &profile_id)? {
             let label = |key: &str| double[key].as_str().unwrap_or_default().to_owned();
             // Neither falsifies a report: what both have counts once, and

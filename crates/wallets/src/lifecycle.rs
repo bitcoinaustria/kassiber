@@ -9,8 +9,11 @@ mod tests;
 
 pub(crate) mod keys;
 mod merge;
-pub use merge::{
-    copies, duplicate_wallets, join_new_wallets, wallets_with_copies, Twin, COPY_REASON,
+mod same;
+pub use merge::join_new_wallets;
+pub use same::{
+    counted, duplicate_wallets, wallets_with_copies, Counted, CARRY_REASON, COPY_REASON,
+    EXCLUDED_BY, PRICE,
 };
 
 pub enum Operation {

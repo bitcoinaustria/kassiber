@@ -59,8 +59,8 @@ fn with(config: &Value, keys: Vec<Value>) -> Value {
     config
 }
 
-/// A key's public identity: what it watches, never the key.
-fn describe(config: &Value, key: &Value) -> Result<(String, Vec<&'static str>), AppError> {
+/// The descriptors one key of the wallet watches.
+fn watches(config: &Value, key: &Value) -> Result<Vec<String>, AppError> {
     let mut alone = key.clone();
     for field in ["chain", "network"] {
         alone[field] = config[field].clone();
@@ -73,10 +73,18 @@ fn describe(config: &Value, key: &Value) -> Result<(String, Vec<&'static str>), 
                 "A bare extended public key needs its script type",
             )
         })?;
+    Ok(plan
+        .branches
+        .iter()
+        .map(descriptors::Branch::selected_descriptor)
+        .collect())
+}
+
+/// A key's public identity: what it watches, never the key.
+fn describe(config: &Value, key: &Value) -> Result<(String, Vec<&'static str>), AppError> {
     let mut hash = Sha256::new();
     let mut types = vec![];
-    for branch in &plan.branches {
-        let text = branch.selected_descriptor();
+    for text in watches(config, key)? {
         let kind = script_type(&text);
         if !types.contains(&kind) {
             types.push(kind);
@@ -369,6 +377,35 @@ pub(super) fn all_current(conn: &Connection, w: &Wallet) -> Result<bool, AppErro
         serde_json::from_str::<Value>(text)
             .is_ok_and(|config| stored(&config).iter().all(|key| current.contains(key)))
     }))
+}
+
+/// Everything the wallet's readable keys watch.
+pub(super) fn watched(config: &Value) -> std::collections::BTreeSet<String> {
+    stored(config)
+        .iter()
+        .filter_map(|key| watches(config, key).ok())
+        .flatten()
+        .collect()
+}
+
+/// `config` and the kind it gives `w`, when it is one [`store`] takes.
+pub(super) fn accepted(
+    conn: &Connection,
+    w: &Wallet,
+    config: Value,
+) -> Result<(String, Value), AppError> {
+    let has = |field: &str| config.get(field).is_some_and(descriptors::truthy);
+    let kind = if has("descriptor") {
+        "descriptor"
+    } else if has("xpub") {
+        "xpub"
+    } else {
+        &w.kind
+    };
+    let checked = network::new_config(conn, &w.profile_id, kind, config.clone())?;
+    config::validate(kind, &checked)?;
+    descriptors::load(&checked).map_err(descriptors::Error::into_app)?;
+    Ok((kind.to_owned(), config))
 }
 
 pub(super) fn store(

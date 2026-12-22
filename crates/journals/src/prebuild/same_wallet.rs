@@ -2,18 +2,13 @@
 //! Two wallets that are one but could not join keep their transactions. Of
 //! each transaction both have, one copy counts. The other is excluded with an
 //! audited edit, and comes back by itself when its counterpart goes away.
-use super::overlap::{conflict, set_excluded};
+use super::overlap::set_excluded;
 use super::sources::{rows, text};
 use crate::Refusal;
 use kassiber_store::rusqlite::Connection;
-use kassiber_wallets::COPY_REASON;
+use kassiber_wallets::{CARRY_REASON, COPY_REASON, EXCLUDED_BY};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// Why row `t` is excluded, by the last word on it.
-pub(crate) const EXCLUDED_BY: &str = "coalesce((SELECT e.reason FROM transaction_edit_events e \
-    JOIN transaction_edit_fields f ON f.event_id=e.id AND f.field='excluded' \
-    WHERE e.transaction_id=t.id ORDER BY e.rowid DESC LIMIT 1),'')";
 
 /// Brings the exclusions in line with what the book holds now, and says how
 /// many changed.
@@ -23,81 +18,98 @@ pub(super) fn count_once(
     clock: &mut impl FnMut() -> Result<String, Refusal>,
     identity: &mut impl FnMut() -> Result<String, Refusal>,
 ) -> Result<Option<Value>, Refusal> {
-    let excluded = |mine: bool| -> Result<BTreeSet<String>, Refusal> {
-        let test = if mine { "=" } else { "<>" };
-        Ok(rows(
-            conn,
-            &format!(
-                "SELECT t.id FROM transactions t WHERE t.profile_id=? AND t.excluded<>0
-                 AND {EXCLUDED_BY}{test}?"
-            ),
-            [profile, COPY_REASON],
-        )?
-        .iter()
-        .map(|row| text(&row["id"]))
-        .collect())
-    };
-    let (now, theirs) = (excluded(true)?, excluded(false)?);
-    let mut wanted = BTreeSet::new();
-    for twin in kassiber_wallets::copies(conn, profile).map_err(super::app)? {
-        // Without both copies nothing is counted twice: the owner left one
-        // out, or a third wallet already has the original.
-        let gone = |ids: &[String]| {
-            ids.iter()
-                .any(|id| theirs.contains(id) || wanted.contains(id))
-        };
-        if gone(&twin.kept) || gone(&twin.copy) {
-            continue;
-        }
-        let reviewed = |ids: &[String]| -> Result<bool, Refusal> {
-            for id in ids {
-                if conflict(conn, profile, id)?.is_some() {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        };
-        // A reviewed copy stays, so its review keeps its evidence.
-        let copy = if reviewed(&twin.copy)? && !reviewed(&twin.kept)? {
-            twin.kept
-        } else {
-            twin.copy
-        };
-        wanted.extend(copy);
-    }
+    let now: BTreeSet<String> = rows(
+        conn,
+        &format!(
+            "SELECT t.id FROM transactions t WHERE t.profile_id=? AND t.excluded<>0
+             AND {EXCLUDED_BY}=?"
+        ),
+        [profile, COPY_REASON],
+    )?
+    .iter()
+    .map(|row| text(&row["id"]))
+    .collect();
+    let counted = kassiber_wallets::counted(conn, profile).map_err(super::app)?;
+    let wanted = &counted.copies;
     let (mut left_out, mut restored) = (0, 0);
     for id in wanted.difference(&now) {
         set_excluded(conn, profile, id, true, COPY_REASON, clock, identity)?;
         left_out += 1;
     }
-    for id in now.difference(&wanted) {
+    for id in now.difference(wanted) {
         set_excluded(conn, profile, id, false, COPY_REASON, clock, identity)?;
         restored += 1;
     }
-    if !wanted.is_empty() {
-        one_owner(conn, profile)?;
+    for (from, to, fact) in &counted.carry {
+        carry(conn, profile, from, to, fact, clock, identity)?;
     }
-    Ok((left_out + restored > 0).then(|| json!({"left_out": left_out, "restored": restored})))
+    let carried = counted.carry.len();
+    if !wanted.is_empty() {
+        one_owner(conn, profile, &counted.wallets)?;
+    }
+    Ok((left_out + restored + carried > 0)
+        .then(|| json!({"left_out": left_out, "restored": restored, "carried": carried})))
+}
+
+/// Puts a tax fact the owner stated on a copy into the blank field of the row
+/// that counts.
+fn carry(
+    conn: &Connection,
+    profile: &str,
+    from: &str,
+    to: &str,
+    fact: &str,
+    clock: &mut impl FnMut() -> Result<String, Refusal>,
+    identity: &mut impl FnMut() -> Result<String, Refusal>,
+) -> Result<(), Refusal> {
+    // A value follows from the rate where the amounts differ by the fee.
+    const PRICE_COLUMNS: &str = "fiat_currency,fiat_rate,fiat_price_source,fiat_rate_exact,\
+        pricing_source_kind,pricing_provider,pricing_pair,pricing_timestamp,pricing_fetched_at,\
+        pricing_granularity,pricing_method,pricing_external_ref,pricing_quality";
+    let (columns, more, values) = if fact == kassiber_wallets::PRICE {
+        let value =
+            |name: &str| format!(",CASE WHEN c.amount=transactions.amount THEN c.{name} END");
+        (
+            PRICE_COLUMNS,
+            ",fiat_value,fiat_value_exact",
+            value("fiat_value") + &value("fiat_value_exact"),
+        )
+    } else {
+        (fact, "", String::new())
+    };
+    conn.execute(
+        &format!(
+            "UPDATE transactions SET ({columns}{more})=(SELECT {columns}{values}
+             FROM transactions c WHERE c.id=?1) WHERE id=?2"
+        ),
+        [from, to],
+    )?;
+    let tx = rows(
+        conn,
+        "SELECT id,wallet_id,external_id,occurred_at FROM transactions WHERE id=?",
+        [to],
+    )?
+    .remove(0);
+    let edit = [(fact, String::new(), format!("as on {from}"))];
+    super::overlap::record_edit(conn, profile, &tx, CARRY_REASON, &edit, clock, identity)?;
+    Ok(())
 }
 
 /// An address has one owner. Where a file's coin list names one that the other
 /// wallet's keys watch, the list gives way: the keys show the same coins, and
 /// the next read of the file lists them again. Without its list the wallet
 /// shows its book balance.
-fn one_owner(conn: &Connection, profile: &str) -> Result<(), Refusal> {
-    let twins: BTreeSet<(String, String)> = kassiber_wallets::duplicate_wallets(conn, profile)
-        .map_err(super::app)?
-        .iter()
-        .filter(|double| double["certain"] == true)
-        .map(|double| (text(&double["wallet_id"]), text(&double["same_as_id"])))
-        .collect();
+fn one_owner(
+    conn: &Connection,
+    profile: &str,
+    wallets: &[BTreeSet<String>],
+) -> Result<(), Refusal> {
     let mut given = BTreeMap::<String, BTreeSet<String>>::new();
     for ((_, _, script), owners) in super::sources::index(conn, profile)?.groups {
         for listed in owners.iter().filter(|o| o.source == "inventory") {
-            let twin = |other: &str| {
-                let pair = |a: &str, b: &str| twins.contains(&(a.to_owned(), b.to_owned()));
-                pair(&listed.wallet, other) || pair(other, &listed.wallet)
-            };
+            let one = wallets.iter().find(|one| one.contains(&listed.wallet));
+            let twin =
+                |other: &String| *other != listed.wallet && one.is_some_and(|w| w.contains(other));
             if owners
                 .iter()
                 .any(|other| other.source == "descriptor_config" && twin(&other.wallet))
