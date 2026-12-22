@@ -190,6 +190,9 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
+    // Reading the Wasabi on this computer (docs/reference/imports.md).
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
 ];
 
 /// Every kind `daemon.ready` advertises.
