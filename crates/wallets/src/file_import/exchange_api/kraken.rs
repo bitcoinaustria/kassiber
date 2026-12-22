@@ -1143,14 +1143,14 @@ fn uneven_moves(rows: &[(PyStr, Py)]) -> BTreeSet<usize> {
             .push((index, code, amount));
     }
     let balanced = |group: &[(usize, String, PriceNumber)]| -> Result<bool, AppError> {
-        let mut net = BTreeMap::new();
+        let mut sums = BTreeMap::new();
         let (mut incoming, mut outgoing) = (false, false);
         for (_, code, amount) in group {
             incoming |= positive(amount)?;
             outgoing |= !at_least_zero(amount)?;
-            add(&mut net, code, amount)?;
+            add(&mut sums, code, amount)?;
         }
-        for sum in net.values() {
+        for sum in sums.values() {
             if incoming && outgoing && !is_zero(sum)? {
                 return Ok(false);
             }
@@ -1165,15 +1165,15 @@ fn uneven_moves(rows: &[(PyStr, Py)]) -> BTreeSet<usize> {
 }
 
 fn add(
-    net: &mut BTreeMap<String, PriceNumber>,
+    sums: &mut BTreeMap<String, PriceNumber>,
     code: &str,
     amount: &PriceNumber,
 ) -> Result<(), AppError> {
-    let sum = match net.get(code) {
+    let sum = match sums.get(code) {
         Some(sum) => arithmetic(sum, amount, '+')?,
         None => amount.clone(),
     };
-    net.insert(code.to_owned(), sum);
+    sums.insert(code.to_owned(), sum);
     Ok(())
 }
 
@@ -1197,16 +1197,16 @@ impl Moves {
                 "Moves between your own Kraken balances and accounts are skipped only when they cost nothing.",
             ));
         }
-        let net = match leg.subtype.as_str() {
+        let sums = match leg.subtype.as_str() {
             ACCOUNT_TRANSFER => &mut self.accounts,
             _ => &mut self.balances,
         };
-        add(net, balance(&leg.code), &leg.parsed.amount)
+        add(sums, balance(&leg.code), &leg.parsed.amount)
     }
 
     fn notices(&self, mapper: &mut Mapper) {
-        let open = |net: &BTreeMap<String, PriceNumber>| {
-            net.iter()
+        let open = |sums: &BTreeMap<String, PriceNumber>| {
+            sums.iter()
                 .filter(|(_, sum)| !is_zero(sum).unwrap_or(false))
                 .map(|(code, sum)| match sum.exact() {
                     Ok(sum) => format!("{sum} {code}"),
