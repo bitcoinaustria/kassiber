@@ -3,9 +3,11 @@
 pub(super) use super::signer_view as view;
 mod discovery;
 mod keystore;
+mod network;
 mod quorum;
 mod roster;
 use keystore::{Summary, Via};
+use network::{NetworkIssue, Proposal};
 #[cfg(feature = "tooling")]
 mod simulation;
 mod verification;
@@ -34,11 +36,6 @@ enum Source {
     Connected,
     Airgap,
     Public,
-}
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-enum NetworkIssue {
-    Unbound,
-    Unavailable,
 }
 #[derive(Default)]
 struct Slot {
@@ -97,6 +94,8 @@ pub(super) struct Setup {
     name: TextEdit,
     network: String,
     network_issue: Option<NetworkIssue>,
+    proposal: Option<Proposal>,
+    path_open: bool,
     slots: Vec<Slot>,
     search: TextEdit,
     k: usize,
@@ -109,6 +108,8 @@ pub(super) struct Setup {
     comparison: verification::Check,
     setup: Value,
     error: Option<String>,
+    /// A result that is not an error, such as a cancelled device read.
+    note: Option<String>,
     backend: String,
 }
 impl Setup {
@@ -131,6 +132,7 @@ impl Setup {
         self.index = index;
         self.search = TextEdit::default();
         self.error = None;
+        self.note = None;
         self.review = None;
         self.comparison = Default::default();
         self.setup = Value::Null;
@@ -249,6 +251,25 @@ impl Setup {
                     .unwrap_or_default()
             });
         }
+    }
+    /// Starts the form on a known network.
+    fn adopt(&mut self, network: &str) {
+        self.network = network.into();
+        if let Some(parent) = &self.parent {
+            let (total, required) = (parent.total, parent.required);
+            self.resize(total);
+            self.k = required.clamp(1, total);
+        } else {
+            self.resize(1);
+            self.select(0);
+        }
+    }
+    /// No usable network. Keys entered for another one cannot be kept.
+    fn network_lost(&mut self, issue: NetworkIssue) {
+        self.slots.clear();
+        self.review = None;
+        self.proposal = None;
+        self.network_issue = Some(issue);
     }
     fn next_empty(&self) -> Option<usize> {
         (1..=self.slots.len())
@@ -386,34 +407,8 @@ fn open(a: &mut App) {
     let s = &mut a.wallets.pro;
     s.open = true;
     s.generation = a.book_generation;
-    request_network(a);
+    network::request(a);
     a.send("ui.backends.options", Value::Null, "wallets.add.backends");
-}
-
-fn request_network(a: &mut App) {
-    let s = &mut a.wallets.pro;
-    if !s.open
-        || a.locked
-        || a.prefs.hide_sensitive()
-        || s.busy.is_some()
-        || !s.slots.is_empty()
-        || s.generation != a.book_generation
-    {
-        return;
-    }
-    s.network_issue = None;
-    a.wallets.pro.busy =
-        Some(a.send_ticket(CONFIG, json!({"action":"network"}), "wallets.pro.network"));
-}
-
-fn review_network(a: &mut App) {
-    if visible(a)
-        && a.wallets.pro.network_issue == Some(NetworkIssue::Unbound)
-        && a.demo.active.is_none()
-    {
-        close(a);
-        a.navigate("/settings/bitcoin#bookNetwork");
-    }
 }
 
 fn leave_demo(a: &mut App) {
@@ -535,6 +530,28 @@ pub(super) fn scene_hardware(a: &mut App, model: usb::Device, checked: bool) {
 }
 
 #[cfg(feature = "tooling")]
+pub(super) fn scene_wait(a: &mut App) {
+    scene_device(a);
+    if !a.wallets.pro.slots.is_empty() {
+        a.wallets.pro.usb = Some(usb::Job::scene(usb::Device::Coldcard, None));
+    }
+}
+
+#[cfg(feature = "tooling")]
+pub(super) fn scene_binds(a: &mut App) {
+    scene_review(a);
+    if a.wallets.pro.review.is_some() {
+        a.wallets.pro.proposal = Some(Proposal::scene("signet"));
+    }
+}
+
+#[cfg(feature = "tooling")]
+pub(super) fn scene_found(a: &mut App) {
+    scene_connect(a);
+    super::add::hardware::scene_found(a);
+}
+
+#[cfg(feature = "tooling")]
 fn simulate_read(a: &mut App) {
     if !visible(a) {
         return;
@@ -602,11 +619,22 @@ fn device(a: &mut App, model: usb::Device) {
     };
     s.signer().path = TextEdit::new(&raw);
     s.error = None;
+    s.note = None;
     s.usb = Some(usb::Job::start(
         model,
         &s.network,
         usb::Action::Read(vec![path]),
     ));
+}
+// Dropping the job discards a late answer. The device itself may still ask.
+fn cancel_usb(a: &mut App) {
+    let s = &mut a.wallets.pro;
+    if let Some(job) = s.usb.take() {
+        s.note = Some(tr(
+            "connections:usb.cancelled",
+            &[("device", job.model.label())],
+        ));
+    }
 }
 pub(super) fn in_dialog(a: &App) -> bool {
     a.wallets.pro.dialog_route.is_some() && visible(a)
@@ -655,6 +683,7 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
             usb::Output::Accounts(fp, keys) if s.discovery.is_some() => {
                 discovery::accept(s, fp, keys)
             }
+            usb::Output::Failed(problem) => s.error = Some(problem.text(model)),
             usb::Output::Accounts(fp, keys) if keys.len() == 1 => {
                 s.signer().model = Some(model);
                 accept_account(s, fp, keys[0]);
@@ -897,6 +926,10 @@ fn create(a: &mut App) {
     {
         return;
     }
+    if let Some(p) = s.proposal.clone() {
+        network::bind(a, &p);
+        return;
+    }
     let mut args = json!({"action":"create","label":s.name.text.trim(),"material":review["material"],"setup":s.setup,"backend":s.backend});
     if let Some(p) = &s.parent {
         args["account_group"] = json!({"wallet":p.wallet,"label":p.label,"revision":p.revision});
@@ -919,15 +952,11 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         discovery::reply(a, r);
         return;
     }
+    if network::reply(a, tag, r) {
+        return;
+    }
+    let s = &mut a.wallets.pro;
     if r.error.is_some() {
-        if tag == "wallets.pro.network" {
-            s.network_issue = Some(if r.error_detail["code"] == "book_network_unbound" {
-                NetworkIssue::Unbound
-            } else {
-                NetworkIssue::Unavailable
-            });
-            return;
-        }
         if tag == "wallets.pro.review"
             && let Some(n) = r.error_detail["details"]["slot"].as_u64()
             && (1..=s.slots.len() as u64).contains(&n)
@@ -946,25 +975,6 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         return;
     }
     match tag {
-        "wallets.pro.network" => {
-            let Some(network @ ("main" | "test" | "testnet4" | "signet" | "regtest")) =
-                r.data["network"].as_str()
-            else {
-                s.network_issue = Some(NetworkIssue::Unavailable);
-                return;
-            };
-            s.network = network.into();
-            if let Some(parent) = &s.parent {
-                let (total, required) = (parent.total, parent.required);
-                s.resize(total);
-                s.k = required.clamp(1, total);
-            } else {
-                s.resize(1);
-            }
-            if s.parent.is_none() {
-                s.select(0);
-            }
-        }
         "wallets.pro.review"
             if r.data["network"] == s.network
                 && r.data["script_type"] == s.script.id()
@@ -1306,6 +1316,50 @@ fn path_editor(tk: &Tk, s: &Setup, layout: workspace::Layout) -> El {
     panel
 }
 
+/// The standard account needs no input. Its path stays one press away.
+fn path_line(tk: &Tk, s: &Setup) -> El {
+    let path = account_path(s).unwrap_or_default();
+    let account = if s.script == Script::Sh {
+        String::new()
+    } else {
+        format!(
+            "{}  ·  ",
+            tr(
+                "connections:usb.account",
+                &[("n", s.slots[s.index].account.text.trim())]
+            )
+        )
+    };
+    row()
+        .key("pro-account-line")
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(
+            text(format!("{account}{path}"))
+                .font(tk.tsm(450.))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        )
+        .child(
+            button(
+                tk,
+                "pro-path-open",
+                Variant::Link,
+                Size::Sm,
+                None,
+                &t("common:actions.edit"),
+                true,
+            )
+            .label(format!(
+                "{} · {}",
+                t("connections:pro.path"),
+                t("common:actions.edit")
+            ))
+            .on_press(|a: &mut App| a.wallets.pro.path_open = true),
+        )
+}
+
 fn policy_panel(
     tk: &Tk,
     s: &Setup,
@@ -1432,13 +1486,28 @@ fn signer_panel(
     #[cfg(feature = "tooling")]
     let model = model.or_else(|| simulation::model(s));
     if let Some(model) = model.filter(|_| slot.summary.is_none()) {
+        let mut about = col()
+            .grow(1.)
+            .w(0.)
+            .min_w(0.)
+            .gap(tk.r(0.3))
+            .child(workspace::heading(tk, model.label()));
+        if slot.source == Source::Connected && slot.key.text.is_empty() {
+            about = about.child(
+                text(usb::prepare(model, s.network != "main"))
+                    .key("pro-prepare")
+                    .font(tk.tsm(400.))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            );
+        }
         let head = row()
             .w_full()
             .min_h(tk.r(1.45))
             .center_y()
-            .gap(tk.r(0.6))
+            .gap(tk.r(0.85))
             .child(usb::logo(a, tk, model.source()))
-            .child(workspace::heading(tk, model.label()));
+            .child(about);
         items.push(head);
     } else if n == 1 && slot.source == Source::Choose {
         items.push(workspace::heading(tk, &t("connections:pro.addKeys")));
@@ -1556,7 +1625,11 @@ fn signer_panel(
             items.push(ui::helper(tk, &t("connections:pro.airHelp")));
         }
         (_, Source::Connected) if slot.key.text.is_empty() => {
-            items.push(path_editor(tk, s, layout));
+            if s.path_open || slot.custom || account_path(s).is_none() {
+                items.push(path_editor(tk, s, layout));
+            } else {
+                items.push(path_line(tk, s));
+            }
             #[cfg(feature = "tooling")]
             if s.simulation {
                 let ready = simulation::model(s).is_some();
@@ -1593,7 +1666,6 @@ fn signer_panel(
                     .on_press(discovery::open),
                 );
             }
-            items.push(ui::helper(tk, &t("connections:pro.instruction")));
             if let Some(model) = slot.model {
                 actions.push(
                     button(
@@ -1782,7 +1854,9 @@ pub(super) fn escape(a: &mut App) {
     } else if s.slots.is_empty() && s.catalog.is_some() {
         // Back while the initial local network read is pending drops its ticket.
         back_to_catalog(a);
-    } else if s.busy.is_some() || s.usb.is_some() {
+    } else if s.usb.is_some() {
+        cancel_usb(a);
+    } else if s.busy.is_some() {
         close(a);
     } else if s.slots.is_empty() || !s.adding {
         back_to_catalog(a);
@@ -1838,6 +1912,16 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
         && s.pending_change.is_none()
     {
         content = content.child(crate::ui::error_line(tk, error));
+    } else if let Some(note) = s.note.as_ref().filter(|_| s.usb.is_none()) {
+        content = content.child(
+            text(note.clone())
+                .key("pro-note")
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .role("status")
+                .wrap()
+                .w_full(),
+        );
     }
     if let Some(issue) = s.network_issue {
         actions
@@ -1868,7 +1952,7 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
                         &t("connections:pro.reviewNetwork"),
                         true,
                     )
-                    .on_press(review_network)
+                    .on_press(network::open_settings)
                 });
             }
             NetworkIssue::Unavailable => {
@@ -1878,7 +1962,7 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
                 ));
                 actions.push(
                     choice(tk, "network-retry", &t("common:actions.retry"), true)
-                        .on_press(request_network),
+                        .on_press(network::request),
                 );
             }
         }
@@ -1925,10 +2009,17 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
                 .child(ui::label(tk, &t("connections:pro.checking"))),
         );
     } else if let Some(job) = &s.usb {
-        content = content.child(job.status(tk));
+        content = content.child(job.status(a, tk));
+        actions.push(
+            choice(tk, "cancel-usb", &t("common:actions.cancel"), false).on_press(cancel_usb),
+        );
     } else if let Some(v) = &s.review {
         if s.parent.is_none() {
             content = content.child(field(tk, "name", &s.name, |a| &mut a.wallets.pro.name));
+        }
+        // Permanent for the book, so it comes before the addresses.
+        if let Some(p) = &s.proposal {
+            content = content.child(network::notice(tk, p));
         }
         content = content.child(verification::panel(a, tk, layout, v));
         actions
@@ -2042,25 +2133,33 @@ mod tests {
         a
     }
 
-    fn network_answer(a: &mut App, result: Result<Value, &str>) {
+    fn reply(a: &mut App, wanted: &str, result: Result<Value, &str>) {
         use crate::app::tests::{answer, answer_error, drop_answers};
-        let id = a
+        let (id, kind) = a
             .pending
             .iter()
-            .find(|(_, (tag, _, _))| *tag == "wallets.pro.network")
-            .unwrap()
-            .0
-            .clone();
+            .find(|(_, (tag, _, _))| *tag == wanted)
+            .map(|(id, (_, kind, _))| (id.clone(), kind.clone()))
+            .unwrap_or_else(|| panic!("no pending {wanted}"));
         drop_answers(a);
         match result {
-            Ok(data) => answer(a, &id, CONFIG, data),
-            Err(code) => answer_error(
-                a,
-                &id,
-                json!({"code":code,"message":"Network lookup failed"}),
-            ),
+            Ok(data) => answer(a, &id, &kind, data),
+            Err(code) => answer_error(a, &id, json!({"code":code,"message":"Failed"})),
         }
         a.pump();
+    }
+    fn network_answer(a: &mut App, result: Result<Value, &str>) {
+        reply(a, network::LOOKUP, result);
+    }
+    fn plan(network: &str, id: &str, undeclared: &[&str]) -> Value {
+        json!({"can_apply":true,"environment":network,"declared_wallet_ids":undeclared,"plan_id":id})
+    }
+    fn sent(a: &App, kind: &str) -> Vec<Value> {
+        a.sent
+            .iter()
+            .filter(|(k, _)| k == kind)
+            .map(|(_, v)| v.clone())
+            .collect()
     }
 
     #[test]
@@ -2102,15 +2201,92 @@ mod tests {
     }
 
     #[test]
-    fn bitbox_unbound_book_links_to_its_own_network_settings() {
+    fn an_unbound_book_uses_its_recorded_network_and_binds_only_on_create() {
         let mut a = bitbox_setup();
         network_answer(&mut a, Err("book_network_unbound"));
+        reply(
+            &mut a,
+            network::INVENTORY,
+            Ok(json!({"environments":["main"],"wallets":[
+                {"wallet_id":"known","requires_declaration":false},
+                {"wallet_id":"cash","requires_declaration":true}]})),
+        );
+        let recipe = sent(&a, "ui.networks.plan").pop().unwrap();
+        assert_eq!(recipe["environment"], "main");
+        assert_eq!(recipe["declared_wallet_ids"], json!(["cash"]));
+        reply(&mut a, network::PLAN, Ok(plan("main", "p1", &["cash"])));
+        let s = &mut a.wallets.pro;
+        assert_eq!((s.network.as_str(), s.network_issue), ("main", None));
+        assert_eq!(s.slots[0].model, Some(usb::Device::BitBox));
+        assert!(sent(&a, "ui.networks.bind").is_empty());
+
+        let s = &mut a.wallets.pro;
+        s.name = TextEdit::new("Savings");
+        s.setup = json!({"action":"preview"});
+        s.review = Some(json!({"material":"m","receive":"a","change":"b"}));
+        create(&mut a);
+        // The book changed after the plan: nothing is bound or created, the
+        // entered wallet stays and the renewed plan waits for another press.
+        reply(&mut a, network::BIND, Err("stale_context"));
+        assert!(a.wallets.pro.error.is_some());
+        reply(
+            &mut a,
+            network::INVENTORY,
+            Ok(json!({"environments":["main"],"wallets":[]})),
+        );
+        reply(&mut a, network::PLAN, Ok(plan("main", "p2", &[])));
+        assert!(a.wallets.pro.review.is_some() && a.wallets.pro.busy.is_none());
+        assert!(sent(&a, CONFIG).iter().all(|v| v["action"] != "create"));
+
+        create(&mut a);
+        let bind = sent(&a, "ui.networks.bind").pop().unwrap();
+        assert_eq!(bind["plan_id"], "p2");
+        reply(&mut a, network::BIND, Ok(json!({"state":"bound"})));
+        assert!(a.wallets.pro.proposal.is_none());
+        let create = sent(&a, CONFIG).pop().unwrap();
+        assert_eq!(
+            (&create["action"], &create["label"]),
+            (&json!("create"), &json!("Savings"))
+        );
+    }
+
+    #[test]
+    fn records_that_disagree_still_go_to_settings() {
+        let mut a = bitbox_setup();
+        network_answer(&mut a, Err("book_network_unbound"));
+        reply(
+            &mut a,
+            network::INVENTORY,
+            Ok(json!({"environments":["main","signet"],"wallets":[]})),
+        );
         assert_eq!(a.wallets.pro.network_issue, Some(NetworkIssue::Unbound));
         assert!(a.wallets.pro.slots.is_empty() && a.wallets.pro.usb.is_none());
-        review_network(&mut a);
+        network::open_settings(&mut a);
         assert!(!a.wallets.pro.open);
         assert_eq!(a.settings.pending_anchor.map(|p| p.0), Some("bookNetwork"));
-        assert!(a.sent.iter().all(|(k, _)| k != "ui.networks.bind"));
+        assert!(sent(&a, "ui.networks.plan").is_empty());
+        assert!(sent(&a, "ui.networks.bind").is_empty());
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn cancelling_a_device_read_keeps_the_form() {
+        let mut a = bitbox_setup();
+        network_answer(&mut a, Ok(json!({"network":"main"})));
+        a.wallets.pro.signer().account = TextEdit::new("3");
+        for by_key in [false, true] {
+            a.wallets.pro.usb = Some(usb::Job::scene(usb::Device::BitBox, None));
+            if by_key {
+                escape(&mut a);
+            } else {
+                cancel_usb(&mut a);
+            }
+            let s = &a.wallets.pro;
+            assert!(s.open && s.usb.is_none());
+            assert!(s.error.is_none());
+            assert!(s.note.as_ref().unwrap().contains("BitBox02"));
+            assert_eq!(s.slots[0].account.text, "3");
+        }
     }
 
     #[test]
@@ -2118,11 +2294,11 @@ mod tests {
         let mut a = bitbox_setup();
         network_answer(&mut a, Err("stale_context"));
         assert_eq!(a.wallets.pro.network_issue, Some(NetworkIssue::Unavailable));
-        request_network(&mut a);
+        network::request(&mut a);
         network_answer(&mut a, Ok(json!({})));
         assert_eq!(a.wallets.pro.network_issue, Some(NetworkIssue::Unavailable));
         assert!(a.wallets.pro.slots.is_empty());
-        request_network(&mut a);
+        network::request(&mut a);
         network_answer(&mut a, Ok(json!({"network":"main"})));
         let s = &a.wallets.pro;
         assert_eq!(s.network_issue, None);
@@ -2369,7 +2545,8 @@ mod tests {
             assert_eq!(back[1], read[1]);
             assert!(back[0] + back[2] < read[0] && read[1] + read[3] <= size.1);
             let script = rect("pro-script");
-            let edit = rect("pro-custom-path");
+            let edit = rect("pro-path-open");
+            assert!(rt.find("pro-custom-path").is_none());
             assert!(rt.find("pro-slots").is_none());
             let rule = rect("pro-type");
             assert!(script[1] >= rule[1] + rule[3]);

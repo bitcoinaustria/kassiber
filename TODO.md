@@ -36,6 +36,13 @@ lasting contract in its owning reference. Git history retains prior checkpoints.
 - [ ] Verify Trezor WebUSB BIP48 signing and address display on physical
   devices, including rejection, interrupted signing and firmware limits
   on large batches. The Rust client has an offline protocol replay test.
+- [ ] Unlock a Jade over USB. A locked Jade needs its PIN server for this, so
+  the request must be opt-in, show the server, allow a self-hosted one and
+  respect offline mode, with a regression proving no traffic before consent.
+  Until then setup asks the user to unlock it first or use QR or a file.
+- [ ] Verify the search status and the error for a locked, closed-app, in-use
+  and declined Ledger, Trezor, Jade, BitBox02 and COLDCARD on physical devices.
+  On macOS, plug one in between two searches.
 - [ ] Evaluate native Rust support for KeepKey, OneKey, additional device
   address display paths, encrypted BSMS and direct USB BIP322 signing.
   Verify external BIP322 Simple PSBT exchange and the ten-account USB

@@ -486,7 +486,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                 .child(identifier(tk, proof))
                 .child(ui::copy_button(tk, key, proof, None, false, copied));
         } else if let Some(job) = &f.usb {
-            body = body.child(job.status(tk));
+            body = body.child(job.status(a, tk));
         } else if f.pending.is_some() {
             body = body.child(ui::helper(tk, &t("connections:explorer.checking")));
         } else {

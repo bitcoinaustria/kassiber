@@ -1,6 +1,8 @@
 //! One explicit USB action at a time. Never use service discovery, simulator
 //! fallbacks, host PIN/passphrase collection, or a Jade network unlock.
 mod hid;
+mod problem;
+pub(super) mod search;
 #[cfg(feature = "pro")]
 mod trezor_witness;
 use super::detail::ui;
@@ -13,7 +15,8 @@ use bitcoin::{
     Network,
     bip32::{DerivationPath, Fingerprint, Xpub},
 };
-use rune::{El, Tx, col, row};
+pub use problem::{Problem, prepare};
+use rune::{El, Tx, col, row, text};
 use std::{
     sync::{
         Arc,
@@ -79,36 +82,6 @@ pub const DEVICES: &[Device] = &[
     Device::Jade,
     Device::Specter,
 ];
-
-/// One local enumeration, without opening a session or requesting a key.
-/// Serial ports are candidates only. Never use Trezor's UDP emulator discovery.
-pub(super) fn candidates() -> Vec<(Device, usize)> {
-    use trezor_client::transport::webusb::WebUsbTransport;
-    let hid = hid::devices();
-    DEVICES
-        .iter()
-        .copied()
-        .filter_map(|model| {
-            let count = match model {
-                Device::Ledger => ledger::Ledger::enumerate(hid.as_ref()?).count(),
-                Device::BitBox => hid
-                    .as_ref()?
-                    .device_list()
-                    .filter(|d| bitbox::is_bitbox02(d))
-                    .count(),
-                Device::Trezor => WebUsbTransport::find_devices(false).ok()?.len(),
-                Device::Coldcard => hid::coldcards()?.1.len(),
-                Device::Jade => jade::SerialTransport::enumerate_potential_ports()
-                    .ok()?
-                    .len(),
-                Device::Specter => specter::SerialTransport::enumerate_potential_ports()
-                    .ok()?
-                    .len(),
-            };
-            (count > 0).then_some((model, count))
-        })
-        .collect()
-}
 
 pub fn choices<const COLUMNS: usize>(a: &App, tk: &Tk, select: fn(&mut App, Device)) -> El {
     grid(a, tk, DEVICES, COLUMNS, select)
@@ -179,7 +152,7 @@ fn grid_row(
             .label(d.label())
             .focusable(true)
             .child(mark(a, tk, id, 1.9))
-            .child(rune::text(d.label()).font(tk.tsm(500.0)).color(tk.fg))
+            .child(text(d.label()).font(tk.tsm(500.0)).color(tk.fg))
             .on_press(move |a: &mut App| select(a, d));
         line = line.child(item);
     }
@@ -284,7 +257,7 @@ pub enum Output {
     Proof(String),
     #[cfg(feature = "pro")]
     Signed(Vec<u8>),
-    Failed,
+    Failed(Problem),
 }
 enum Update {
     Pair(String),
@@ -316,22 +289,21 @@ impl Job {
             _ => None,
         };
         std::thread::spawn(move || {
-            let result = network.and_then(|network_id| {
+            let result = network.ok_or(Problem::Other).and_then(|network_id| {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .ok()?;
+                    .map_err(|_| Problem::Other)?;
                 rt.block_on(async {
                     tokio::time::timeout(
                         Duration::from_secs(119),
                         run(model, network_id, action, &send, &active),
                     )
                     .await
-                    .ok()
-                    .flatten()
+                    .unwrap_or(Err(Problem::Timeout))
                 })
             });
-            let _ = send.send(Update::Done(result.unwrap_or(Output::Failed)));
+            let _ = send.send(Update::Done(result.unwrap_or_else(Output::Failed)));
         });
         Self {
             model,
@@ -341,9 +313,22 @@ impl Job {
             code: None,
         }
     }
+    /// A request that never answers, for previews and tests.
+    #[cfg(feature = "tooling")]
+    pub fn scene(model: Device, code: Option<String>) -> Self {
+        let (send, rx) = mpsc::channel();
+        std::mem::forget(send);
+        Self {
+            model,
+            rx,
+            live: Arc::new(AtomicBool::new(true)),
+            start: Instant::now(),
+            code,
+        }
+    }
     pub fn poll(&mut self, tx: &mut Tx) -> (bool, Option<Output>) {
         if self.start.elapsed() > Duration::from_secs(120) {
-            return (true, Some(Output::Failed));
+            return (true, Some(Output::Failed(Problem::Timeout)));
         }
         tx.wake_after(Duration::from_millis(100));
         match self.rx.try_recv() {
@@ -352,28 +337,75 @@ impl Job {
                 self.code = Some(code);
                 (true, None)
             }
-            Err(mpsc::TryRecvError::Disconnected) => (true, Some(Output::Failed)),
+            Err(mpsc::TryRecvError::Disconnected) => (true, Some(Output::Failed(Problem::Other))),
             Err(_) => (false, None),
         }
     }
-    pub fn status(&self, tk: &Tk) -> El {
-        if let Some(code) = &self.code {
-            ui::group(
-                tk,
-                vec![
-                    ui::helper(tk, &t("connections:pro.pair")),
-                    ui::label(tk, code),
-                ],
-            )
+    pub fn status(&self, a: &App, tk: &Tk) -> El {
+        let message = t(if self.code.is_some() {
+            "connections:pro.pair"
         } else {
-            ui::helper(tk, &t("connections:pro.wait"))
+            "connections:pro.wait"
+        });
+        let mut about = col()
+            .grow(1.)
+            .w(0.)
+            .min_w(0.)
+            .gap(tk.r(0.4))
+            .child(text(self.model.label()).font(tk.tsm(600.)).color(tk.fg))
+            .child(ui::helper(tk, &message).role("status"));
+        if let Some(code) = &self.code {
+            about = about.child(
+                text(code.clone())
+                    .font(tk.tlg(600.).mono())
+                    .color(tk.fg)
+                    .wrap_anywhere(),
+            );
         }
+        row()
+            .key("usb-status")
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.9))
+            .child(logo(a, tk, self.model.source()))
+            .child(about)
+            .child(crate::ui::loading(tk.r(1.2), tk.muted_fg))
     }
 }
 
-fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let value = values.next()?;
-    values.next().is_none().then_some(value)
+fn single<T>(mut values: impl Iterator<Item = T>) -> Result<T, Problem> {
+    let value = values.next().ok_or(Problem::NotFound)?;
+    match values.next() {
+        None => Ok(value),
+        Some(_) => Err(Problem::Multiple),
+    }
+}
+#[cfg(feature = "pro")]
+fn one<T>(values: impl Iterator<Item = T>) -> Option<T> {
+    single(values).ok()
+}
+fn open_jade() -> Result<jade::Jade<jade::SerialTransport>, Problem> {
+    let ports = jade::SerialTransport::enumerate_potential_ports().map_err(|_| Problem::Other)?;
+    let port = single(ports.into_iter())?;
+    Ok(jade::Jade::new(
+        jade::SerialTransport::new(port).map_err(|_| Problem::Busy)?,
+    ))
+}
+// Unlocking a Jade needs a PIN server on the network. Say so instead of
+// letting the read fail.
+async fn jade_state(device: &jade::Jade<jade::SerialTransport>) -> Result<(), Problem> {
+    use jade::api::JadeState;
+    match device.get_info().await?.jade_state {
+        JadeState::Ready | JadeState::Temp => Ok(()),
+        JadeState::Locked => Err(Problem::Locked),
+        JadeState::Uninit | JadeState::Unsaved => Err(Problem::NotSetUp),
+    }
+}
+// The top-level find_devices also probes the UDP emulator.
+fn open_trezor() -> Result<trezor_client::Trezor, Problem> {
+    use trezor_client::transport::webusb::WebUsbTransport;
+    let devices = WebUsbTransport::find_devices(false).map_err(|_| Problem::Other)?;
+    Ok(single(devices.into_iter())?.connect()?)
 }
 // A 32-bit fingerprint is only a hint. Before sharing other cosigners'
 // public keys or a payment, derive every input key from the USB account.
@@ -456,9 +488,9 @@ async fn run(
     action: Action,
     tx: &mpsc::Sender<Update>,
     live: &AtomicBool,
-) -> Option<Output> {
+) -> Result<Output, Problem> {
     if !live.load(Ordering::Acquire) {
-        return None;
+        return Err(Problem::Other);
     }
     #[cfg(feature = "pro")]
     if let Action::Message(r, message) = &action
@@ -469,35 +501,37 @@ async fn run(
             || message.trim() != message
             || !message.bytes().all(|c| (32..=126).contains(&c)))
     {
-        return None;
+        return Err(Problem::Other);
     }
     #[cfg(feature = "pro")]
     if let Action::Display(_) = &action
         && (network_id == Network::Regtest || !model.can_display())
     {
-        return None;
+        return Err(Problem::Other);
     }
     #[cfg(feature = "pro")]
     let mut verified = false;
     let device: Box<dyn HWI> = match model {
         Device::Trezor => return trezor(network_id, action, live),
         Device::Ledger => {
-            let api = hid::devices()?;
+            let api = hid::devices().ok_or(Problem::Other)?;
             #[cfg_attr(not(feature = "pro"), allow(unused_mut))]
-            let mut dev =
-                ledger::Ledger::connect(&api, one(ledger::Ledger::enumerate(&api))?).ok()?;
+            let mut dev = ledger::Ledger::connect(&api, single(ledger::Ledger::enumerate(&api))?)
+                .map_err(|_| Problem::Busy)?;
             #[cfg(feature = "pro")]
             let policy = match &action {
                 Action::Sign(p, policy, expected, _) => {
-                    verify_device(&dev, p, *expected, live).await?;
+                    verify_device(&dev, p, *expected, live)
+                        .await
+                        .ok_or(Problem::Other)?;
                     Some(policy)
                 }
                 Action::Display(r) => {
-                    r.check(&dev, live).await?;
+                    r.check(&dev, live).await.ok_or(Problem::Other)?;
                     Some(&r.policy)
                 }
                 Action::Read(_) => None,
-                Action::Message(..) => return None,
+                Action::Message(..) => return Err(Problem::Other),
             };
             #[cfg(feature = "pro")]
             if let Some(policy) = policy {
@@ -505,54 +539,53 @@ async fn run(
                 let policy = policy.replace("/<0;1>/*", "/**");
                 let (name, hmac) = if policy.starts_with("wsh(") {
                     let name = policy_name(&policy);
-                    let hmac = dev.register_wallet(&name, &policy).await.ok()??;
+                    let hmac = dev
+                        .register_wallet(&name, &policy)
+                        .await?
+                        .ok_or(Problem::Other)?;
                     (name, Some(hmac))
                 } else {
                     (String::new(), None)
                 };
-                dev = dev.with_wallet(name, &policy, hmac).ok()?;
+                dev = dev.with_wallet(name, &policy, hmac)?;
             }
             Box::new(dev)
         }
         Device::Coldcard => {
-            let (api, serials) = hid::coldcards()?;
-            let serial = one(serials.into_iter())?;
-            Box::new(coldcard::Coldcard::from(api.open(serial, None).ok()?.0))
+            let (api, serials) = hid::coldcards().ok_or(Problem::Other)?;
+            let serial = single(serials.into_iter())?;
+            Box::new(coldcard::Coldcard::from(
+                api.open(serial, None).map_err(|_| Problem::Busy)?.0,
+            ))
         }
         Device::Jade => {
-            let port = one(jade::SerialTransport::enumerate_potential_ports()
-                .ok()?
-                .into_iter())?;
-            let dev =
-                jade::Jade::new(jade::SerialTransport::new(port).ok()?).with_network(network_id);
-            dev.ping().await.ok()?;
-            Box::new(dev)
+            let dev = open_jade()?;
+            jade_state(&dev).await?;
+            Box::new(dev.with_network(network_id))
         }
         Device::Specter => {
-            let port = one(specter::SerialTransport::enumerate_potential_ports()
-                .ok()?
-                .into_iter())?;
-            Box::new(specter::Specter::new(port).ok()?)
+            let ports = specter::SerialTransport::enumerate_potential_ports()
+                .map_err(|_| Problem::Other)?;
+            let port = single(ports.into_iter())?;
+            Box::new(specter::Specter::new(port).map_err(|_| Problem::Busy)?)
         }
         Device::BitBox => {
-            let api = hid::devices()?;
-            let info = one(api.device_list().filter(|d| bitbox::is_bitbox02(d)))?;
+            let api = hid::devices().ok_or(Problem::Other)?;
+            let info = single(api.device_list().filter(|d| bitbox::is_bitbox02(d)))?;
             let bb = bitbox::PairingBitbox02::<bitbox::api::runtime::TokioRuntime>::connect(
-                info.open_device(&api).ok()?,
+                info.open_device(&api).map_err(|_| Problem::Busy)?,
                 None,
             )
-            .await
-            .ok()?;
+            .await?;
             if let Some(code) = bb.pairing_code() {
-                tx.send(Update::Pair(code)).ok()?;
+                tx.send(Update::Pair(code)).map_err(|_| Problem::Other)?;
             }
             #[cfg_attr(not(feature = "pro"), allow(unused_mut))]
-            let mut dev =
-                bitbox::BitBox02::from(bb.wait_confirm().await.ok()?).with_network(network_id);
+            let mut dev = bitbox::BitBox02::from(bb.wait_confirm().await?).with_network(network_id);
             #[cfg(feature = "pro")]
             if let Action::Message(r, message) = &action {
                 use bitbox::api::{btc::make_script_config_simple, pb};
-                let path = r.check(&dev, live).await?;
+                let path = r.check(&dev, live).await.ok_or(Problem::Other)?;
                 let coin = if network_id == Network::Bitcoin {
                     pb::BtcCoin::Btc
                 } else {
@@ -567,18 +600,19 @@ async fn run(
                 let sig = dev
                     .client
                     .btc_sign_message(coin, script, message.as_bytes())
-                    .await
-                    .ok()?;
-                return proof(sig.electrum_sig65);
+                    .await?;
+                return proof(sig.electrum_sig65).ok_or(Problem::Other);
             }
             #[cfg(feature = "pro")]
             let policy = match &action {
                 Action::Sign(p, policy, expected, _) if policy.starts_with("wsh(") => {
-                    verify_device(&dev, p, *expected, live).await?;
+                    verify_device(&dev, p, *expected, live)
+                        .await
+                        .ok_or(Problem::Other)?;
                     Some(policy)
                 }
                 Action::Display(r) => {
-                    let path = r.check(&dev, live).await?;
+                    let path = r.check(&dev, live).await.ok_or(Problem::Other)?;
                     if r.accounts.len() == 1 {
                         use bitbox::api::{Keypath, btc::make_script_config_simple, pb};
                         let coin = if network_id == Network::Bitcoin {
@@ -591,9 +625,10 @@ async fn run(
                         let address = dev
                             .client
                             .btc_address(coin, &Keypath::from(&path), &config, true)
-                            .await
-                            .ok()?;
-                        return (address == r.address).then_some(Output::Displayed);
+                            .await?;
+                        return (address == r.address)
+                            .then_some(Output::Displayed)
+                            .ok_or(Problem::Other);
                     }
                     Some(&r.policy)
                 }
@@ -602,21 +637,19 @@ async fn run(
             #[cfg(feature = "pro")]
             if let Some(policy) = policy {
                 verified = true;
-                if !dev.is_policy_registered(policy).await.ok()? {
+                if !dev.is_policy_registered(policy).await? {
                     if !live.load(Ordering::Acquire) {
-                        return None;
+                        return Err(Problem::Other);
                     }
-                    dev.register_wallet(&policy_name(policy), policy)
-                        .await
-                        .ok()?;
+                    dev.register_wallet(&policy_name(policy), policy).await?;
                 }
-                dev = dev.with_policy(policy).ok()?;
+                dev = dev.with_policy(policy)?;
             }
             Box::new(dev)
         }
     };
     if !live.load(Ordering::Acquire) {
-        return None;
+        return Err(Problem::Other);
     }
     match action {
         #[cfg(feature = "pro")]
@@ -626,31 +659,32 @@ async fn run(
                     index: r.index,
                     change: r.branch == 1,
                 })
-                .await
-                .ok()?;
-            Some(Output::Displayed)
+                .await?;
+            Ok(Output::Displayed)
         }
         #[cfg(feature = "pro")]
-        Action::Display(_) | Action::Message(..) => None,
+        Action::Display(_) | Action::Message(..) => Err(Problem::Other),
         Action::Read(paths) => {
-            let fp = device.get_master_fingerprint().await.ok()?;
+            let fp = device.get_master_fingerprint().await?;
             device.display(true);
             let mut keys = Vec::new();
             for path in paths {
                 if !live.load(Ordering::Acquire) {
-                    return None;
+                    return Err(Problem::Other);
                 }
-                keys.push(device.get_extended_pubkey(&path).await.ok()?);
+                keys.push(device.get_extended_pubkey(&path).await?);
             }
-            Some(Output::Accounts(fp, keys))
+            Ok(Output::Accounts(fp, keys))
         }
         #[cfg(feature = "pro")]
         Action::Sign(mut psbt, _, expected, _) => {
             if !verified {
-                verify_device(&*device, &psbt, expected, live).await?;
+                verify_device(&*device, &psbt, expected, live)
+                    .await
+                    .ok_or(Problem::Other)?;
             }
-            device.sign_tx(&mut psbt).await.ok()?;
-            Some(Output::Signed(psbt.serialize()))
+            device.sign_tx(&mut psbt).await?;
+            Ok(Output::Signed(psbt.serialize()))
         }
     }
 }
@@ -664,30 +698,25 @@ fn policy_name(policy: &str) -> String {
     )
 }
 
-fn trezor(network_id: Network, action: Action, live: &AtomicBool) -> Option<Output> {
-    use trezor_client::{client::handle_interaction, transport::webusb::WebUsbTransport};
-    // The top-level find_devices also probes the UDP emulator.
-    let mut dev = one(WebUsbTransport::find_devices(false).ok()?.into_iter())?
-        .connect()
-        .ok()?;
-    dev.init_device(None).ok()?;
-    let parent = "m/84'".parse().ok()?;
-    let fp = handle_interaction(dev.get_public_key(&parent, network_id, false).ok()?)
-        .ok()?
-        .parent_fingerprint;
+fn trezor(network_id: Network, action: Action, live: &AtomicBool) -> Result<Output, Problem> {
+    use trezor_client::client::handle_interaction;
+    let mut dev = open_trezor()?;
+    dev.init_device(None)?;
+    let parent = "m/84'".parse().map_err(|_| Problem::Other)?;
+    let fp =
+        handle_interaction(dev.get_public_key(&parent, network_id, false)?)?.parent_fingerprint;
     if !live.load(Ordering::Acquire) {
-        return None;
+        return Err(Problem::Other);
     }
     match action {
         #[cfg(feature = "pro")]
         Action::Message(r, message) => {
             use trezor_client::{protos, utils};
-            let (prefix, _) = r.accounts.get(&fp)?;
-            let key =
-                handle_interaction(dev.get_public_key(prefix, network_id, false).ok()?).ok()?;
-            let path = r.account(fp, key)?;
+            let (prefix, _) = r.accounts.get(&fp).ok_or(Problem::Other)?;
+            let key = handle_interaction(dev.get_public_key(prefix, network_id, false)?)?;
+            let path = r.account(fp, key).ok_or(Problem::Other)?;
             if !live.load(Ordering::Acquire) || r.accounts.len() != 1 {
-                return None;
+                return Err(Problem::Other);
             }
             // trezor-client 0.1.6's sign_message parser only handles legacy
             // recovery headers. Ask for the native BIP137 bytes via the same
@@ -695,47 +724,44 @@ fn trezor(network_id: Network, action: Action, live: &AtomicBool) -> Option<Outp
             let mut req = protos::SignMessage::new();
             req.address_n = utils::convert_path(&path);
             req.set_message(message.into_bytes());
-            req.set_coin_name(utils::coin_name(network_id).ok()?);
+            req.set_coin_name(utils::coin_name(network_id)?);
             req.set_script_type(trezor_client::InputScriptType::SPENDWITNESS);
             req.set_no_script_type(false);
-            let reply = dev
-                .call(req, Box::new(|_, m: protos::MessageSignature| Ok(m)))
-                .ok()?;
-            let response = handle_interaction(reply).ok()?;
+            let reply = dev.call(req, Box::new(|_, m: protos::MessageSignature| Ok(m)))?;
+            let response = handle_interaction(reply)?;
             if response.address() != r.address {
-                return None;
+                return Err(Problem::Other);
             }
-            proof(response.signature().to_vec())
+            proof(response.signature().to_vec()).ok_or(Problem::Other)
         }
         #[cfg(feature = "pro")]
         Action::Display(r) => {
-            let (prefix, _) = r.accounts.get(&fp)?;
-            let key =
-                handle_interaction(dev.get_public_key(prefix, network_id, false).ok()?).ok()?;
-            let path = r.account(fp, key)?;
+            let (prefix, _) = r.accounts.get(&fp).ok_or(Problem::Other)?;
+            let key = handle_interaction(dev.get_public_key(prefix, network_id, false)?)?;
+            let path = r.account(fp, key).ok_or(Problem::Other)?;
             if !live.load(Ordering::Acquire) {
-                return None;
+                return Err(Problem::Other);
             }
-            trezor_witness::display(&mut dev, network_id, &r, &path)
+            trezor_witness::display(&mut dev, network_id, &r, &path).ok_or(Problem::Other)
         }
         Action::Read(paths) => {
             let mut keys = Vec::new();
             for path in paths {
                 if !live.load(Ordering::Acquire) {
-                    return None;
+                    return Err(Problem::Other);
                 }
-                keys.push(
-                    handle_interaction(dev.get_public_key(&path, network_id, true).ok()?).ok()?,
-                );
+                keys.push(handle_interaction(
+                    dev.get_public_key(&path, network_id, true)?,
+                )?);
             }
-            Some(Output::Accounts(fp, keys))
+            Ok(Output::Accounts(fp, keys))
         }
         #[cfg(feature = "pro")]
         Action::Sign(p, _, expected, required) => {
             if fp != expected {
-                return None;
+                return Err(Problem::Other);
             }
-            trezor_witness::sign(&mut dev, network_id, p, fp, required, live)
+            trezor_witness::sign(&mut dev, network_id, p, fp, required, live).ok_or(Problem::Other)
         }
     }
 }

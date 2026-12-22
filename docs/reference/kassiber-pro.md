@@ -78,23 +78,32 @@ or search across all categories by source or format.
 In narrow windows the category menu sits next to search.
 
 An older book can have synced wallets without a network set for the book.
-If setup offers **Review book network**, it opens **Settings → Bitcoin →
-Book network** for this book. Review the existing connections before
-confirming the permanent binding. Then reopen wallet setup. If the local
-network read fails, **Retry** keeps the selected device and repeats only
+If its records agree on one network, setup uses that network and shows it in
+the header. A book without any record starts on mainnet. The review step says
+that **Create wallet** also sets this network for the book, permanently, and
+how many connections without a record of their own it includes. Nothing is
+stored before that. **Use another network**, and a book whose records
+disagree or show a local regtest chain, lead to **Settings → Bitcoin → Book
+network** instead. If the local network read fails, **Retry** keeps the selected device and repeats only
 that read. In a demo book without a network binding, **Back** returns to the
 catalog and **Leave demo** returns to your own books or Welcome. Setup does
 not use a sample wallet’s network to configure the book.
 
-1. In a book bound to a Bitcoin network, open **Wallets & sources → + Add**.
+1. Open **Wallets & sources → + Add**.
    In **Wallets**, choose **Import wallet** for an existing descriptor or
    plaintext BSMS configuration. Choose **Set up with account keys (xpub)**
    to use one extended public key for a single signer or combine several
    for multisig. Under **Connect hardware wallet**, filter by
    name and select a device logo, or choose the offline QR or file option.
-   **Find USB devices** lists possible matches once, locally. If several
-   devices of one type appear, disconnect the others and search again.
-   Confirm the account path before requesting a key. Reading a device and
+   **Find USB devices** searches once, locally. It also asks a Ledger,
+   Trezor or Jade whether it is ready, so a locked device or a closed
+   Bitcoin app shows up before you read a key. This opens a short session,
+   needs no approval on the device and keeps no result. The other models
+   are only listed as connected. If several devices of one type appear,
+   disconnect the others and search again.
+   Close other wallet apps first. Only one app can use a device at a time.
+   The standard account needs no input. **Edit** beside its path selects
+   another account or path. Reading a device and
    starting the camera each require a separate action. Ledger Live CSV
    import has its own entry.
    **Address list** watches individual addresses.
@@ -240,8 +249,11 @@ has not been verified.
 
 USB signing requires the account origin. The desktop checks that the
 device's account derives the expected key for every input before sharing
-the transaction. A cancelled action drops the result. A blocking device
-operation can outlive its page, so also reject unwanted device prompts.
+the transaction. **Cancel** or Escape drops the result of a read and keeps the
+form. A blocking device operation can outlive its page, so also reject
+unwanted device prompts. A failed action names the cause where the device
+reports one: not found, locked, Bitcoin app closed, in use, declined, wrong
+network or no answer. Raw device messages are never shown.
 KeepKey and OneKey have no dedicated USB driver here. Other devices can
 participate through compatible public exports and binary PSBT files.
 

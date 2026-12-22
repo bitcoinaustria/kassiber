@@ -1,5 +1,8 @@
 //! Catalog actions open setup forms. Browsing never opens a device.
-use super::super::usb::{DEVICES, Device};
+use super::super::usb::{
+    DEVICES, Device,
+    search::{Found, State},
+};
 use crate::ui::button::{Size, Variant, button};
 use crate::{app::App, i18n::t, icons as I, theme::Tk};
 use rune::{El, Tx, col, row, text};
@@ -90,8 +93,8 @@ pub(super) enum Devices {
     #[default]
     Closed,
     Ready,
-    Finding(mpsc::Receiver<Vec<(Device, usize)>>),
-    Found(Vec<(Device, usize)>),
+    Finding(mpsc::Receiver<Vec<Found>>),
+    Found(Vec<Found>),
 }
 
 pub(in crate::wallets) fn active(a: &App) -> bool {
@@ -114,7 +117,7 @@ fn find(a: &mut App) {
     let (send, rx) = mpsc::channel();
     super::stm(a).devices = Devices::Finding(rx);
     std::thread::spawn(move || {
-        let _ = send.send(super::super::usb::candidates());
+        let _ = send.send(super::super::usb::search::devices());
     });
 }
 pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
@@ -184,7 +187,7 @@ fn select(a: &mut App, model: Device) {
         return;
     }
     if let Devices::Found(found) = &super::st(a).devices
-        && found.iter().any(|&(m, n)| m == model && n != 1)
+        && found.iter().any(|f| f.model == model && f.count != 1)
     {
         return;
     }
@@ -205,7 +208,12 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
     let scan = button(
         tk,
         "add-find-usb",
-        Variant::Default,
+        // A device that was found is the next step, not another search.
+        if matches!(devices, Devices::Found(found) if !found.is_empty()) {
+            Variant::Outline
+        } else {
+            Variant::Default
+        },
         Size::Sm,
         Some(&I::CABLE),
         &t(match devices {
@@ -240,40 +248,13 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
         if found.is_empty() {
             body = body.child(muted("connections:pro.noUsb").role("status"));
         }
-        models.retain(|model| !found.iter().any(|(m, _)| m == model));
-        for &(model, count) in found {
-            let hint = t(if count > 1 {
-                "connections:pro.multipleUsb"
-            } else {
-                "connections:pro.candidateUsb"
-            });
-            let item = row()
+        models.retain(|model| !found.iter().any(|f| f.model == *model));
+        body = body.child(
+            col()
                 .w_full()
-                .gap(tk.r(0.75))
-                .center_y()
-                .child(super::super::usb::logo(a, tk, model.source()))
-                .child(text(model.label()).color(tk.fg).font(tk.tsm(600.)))
-                .child(
-                    text(hint.clone())
-                        .color(tk.muted_fg)
-                        .font(tk.txs(400.))
-                        .wrap()
-                        .grow(1.)
-                        .min_w(0.),
-                );
-            body = body.child(if count == 1 {
-                item.key(format!("detected-{}", model.source()))
-                    .role("button")
-                    .focusable(true)
-                    .label(format!("{} · {hint}", model.label()))
-                    .hover(tk.row_hover)
-                    .padding(tk.r(0.5))
-                    .child(crate::ui::ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
-                    .on_press(move |a: &mut App| select(a, model))
-            } else {
-                item
-            });
-        }
+                .gap(tk.r(0.5))
+                .children(found.iter().map(|f| found_row(a, tk, f))),
+        );
     }
     if !searching && !models.is_empty() {
         let columns = if width >= tk.r(33.) {
@@ -304,6 +285,65 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
     )
 }
 
+/// A connected device with what it needs next.
+fn found_row(a: &App, tk: &Tk, f: &Found) -> El {
+    let model = f.model;
+    let one = f.count == 1;
+    let (key, ink) = match f.state {
+        _ if !one => ("connections:pro.multipleUsb", tk.muted_fg),
+        State::Ready => ("connections:usb.state.ready", tk.good.text),
+        State::Connected => ("connections:usb.state.connected", tk.muted_fg),
+        State::Locked => ("connections:usb.state.locked", tk.warn.text),
+        State::App => ("connections:usb.state.app", tk.warn.text),
+        State::NotSetUp => ("connections:usb.state.notSetUp", tk.warn.text),
+        State::Busy => ("connections:usb.state.busy", tk.warn.text),
+    };
+    let status = t(key);
+    let item = row()
+        .key(format!("detected-{}", model.source()))
+        .w_full()
+        .gap(tk.r(0.9))
+        .center_y()
+        .padding(tk.r(0.85))
+        .radius(tk.r(0.5))
+        .border(1., tk.border)
+        .fill(tk.background)
+        .child(super::super::usb::logo(a, tk, model.source()))
+        .child(
+            col()
+                .grow(1.)
+                .w(0.)
+                .min_w(0.)
+                .gap(tk.r(0.2))
+                .child(text(model.label()).color(tk.fg).font(tk.tsm(600.)))
+                .child(text(status.clone()).color(ink).font(tk.txs(450.)).wrap()),
+        );
+    if !one {
+        return item;
+    }
+    item.role("button")
+        .focusable(true)
+        .label(format!("{} · {status}", model.label()))
+        .hover(tk.accent)
+        .child(crate::ui::ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
+        .on_press(move |a: &mut App| select(a, model))
+}
+
+#[cfg(feature = "tooling")]
+pub(in crate::wallets) fn scene_found(a: &mut App) {
+    show(a);
+    let found = |model, state| Found {
+        model,
+        count: 1,
+        state,
+    };
+    super::stm(a).devices = Devices::Found(vec![
+        found(Device::BitBox, State::Connected),
+        found(Device::Ledger, State::App),
+        found(Device::Trezor, State::Ready),
+    ]);
+}
+
 #[cfg(all(test, feature = "tooling"))]
 mod tests {
     use super::*;
@@ -319,8 +359,18 @@ mod tests {
     #[test]
     fn ambiguous_devices_cannot_be_chosen_by_enter() {
         let mut a = picker();
-        super::super::stm(&mut a).devices =
-            Devices::Found(vec![(Device::BitBox, 2), (Device::Trezor, 1)]);
+        super::super::stm(&mut a).devices = Devices::Found(vec![
+            Found {
+                model: Device::BitBox,
+                count: 2,
+                state: State::Connected,
+            },
+            Found {
+                model: Device::Trezor,
+                count: 1,
+                state: State::Locked,
+            },
+        ]);
         a.wallets.add.device_search = rune::TextEdit::new("bitbox");
         submit_search(&mut a);
         assert!(active(&a));
@@ -341,6 +391,13 @@ mod tests {
         let (send, rx) = mpsc::channel();
         super::super::stm(&mut a).devices = Devices::Finding(rx);
         a.go_back();
-        assert!(send.send(vec![(Device::Ledger, 1)]).is_err());
+        assert!(
+            send.send(vec![Found {
+                model: Device::Ledger,
+                count: 1,
+                state: State::Ready,
+            }])
+            .is_err()
+        );
     }
 }

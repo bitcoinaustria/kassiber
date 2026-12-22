@@ -294,11 +294,10 @@
     "findUsb": "Find USB devices",
     "searchingUsb": "Searching…",
     "rescanUsb": "Search again",
-    "scanUsbHelp": "Search locally or choose your device below. You’ll confirm the account path before reading a key.",
+    "scanUsbHelp": "Connect your device and search for it, or choose it below.",
     "searchDevices": "Search devices…",
-    "noUsb": "No device found. Check the cable and USB permissions, then try again.",
+    "noUsb": "No device found. Connect and unlock it, then search again. Close other wallet apps.",
     "multipleUsb": "Disconnect all but one device of this type and search again.",
-    "candidateUsb": "Possible match · Set up wallet",
     "searchSources": "Search sources…",
     "showQr": "Show QR",
     "controlAddresses": "Check addresses",
@@ -405,7 +404,7 @@
     "clear": "Remove key",
     "launch": "Hardware wallet",
     "title": "Policy type",
-    "check": "Verify wallet policy",
+    "check": "Check wallet",
     "help": "Public keys only. Keep recovery words on your device.",
     "name": "Wallet name",
     "single": "Single signature",
@@ -414,8 +413,7 @@
     "signer": "Signer {{n}}",
     "path": "Account path",
     "fingerprint": "Master fingerprint",
-    "usb": "Read from USB",
-    "instruction": "Connect one unlocked device of the selected type. Check any prompt on its screen.",
+    "usb": "Read from device",
     "xpub": "Account public key",
     "file": "Import file",
     "hint": "Paste an xpub, a key with its origin or a public JSON export",
@@ -427,7 +425,7 @@
     "local": "Choose later",
     "create": "Create wallet",
     "created": "Wallet added. Sync when ready.",
-    "unbound": "This book has no Bitcoin network set yet. Review and confirm the network in Bitcoin settings before adding this wallet. You can’t change it later.",
+    "unbound": "The records in this book show no single Bitcoin network. Check the network in Bitcoin settings before adding this wallet.",
     "demoUnbound": "This demo book contains sample transactions and has no Bitcoin network set. Leave the demo to add a wallet to your own book.",
     "reviewNetwork": "Review book network",
     "duplicate": "Each signer needs a different public key and master fingerprint.",
@@ -3673,5 +3671,45 @@
     },
     "confirmed": "Reported balance matches the book",
     "menuAdd": "Add balance…"
+  },
+  "usb": {
+    "account": "Account {{n}}",
+    "cancelled": "Cancelled. If your {{device}} still shows a request, reject it there.",
+    "network": {
+      "binds": "Creating this wallet also sets the book to {{network}}. You can’t change this later.",
+      "undeclared_one": "{{count}} connection without a record of its network is included.",
+      "undeclared_other": "{{count}} connections without a record of their network are included.",
+      "other": "Use another network",
+      "changed": "The book changed in the meantime. Check the wallet again and create it once more."
+    },
+    "prepare": {
+      "ledger": "Unlock your Ledger and open the Bitcoin app. Close Ledger Live.",
+      "ledgerTest": "Unlock your Ledger and open the Bitcoin Test app. Close Ledger Live.",
+      "trezor": "Connect and unlock your Trezor. Close Trezor Suite.",
+      "coldcard": "Unlock your COLDCARD and turn on USB in its settings.",
+      "bitbox": "Connect and unlock your BitBox02. Close the BitBoxApp.",
+      "jade": "Unlock your Jade first. Kassiber can’t unlock it yet. QR code or file also works.",
+      "specter": "Unlock your Specter DIY and turn on USB in its settings."
+    },
+    "problem": {
+      "notFound": "{{device}} not found. Connect it, unlock it and try again.",
+      "multiple": "More than one {{device}} is connected. Leave only one connected.",
+      "busy": "Could not open {{device}}. Close other wallet apps and check the USB permissions.",
+      "locked": "{{device}} is locked. Unlock it and try again.",
+      "lockedJade": "{{device}} is locked and Kassiber can’t unlock it yet. Unlock it first or use QR code or file.",
+      "app": "Unlock your {{device}} and open the Bitcoin app. Use Bitcoin Test for a test network.",
+      "notSetUp": "{{device}} has no wallet yet. Set it up first.",
+      "refused": "The request was declined on your {{device}}.",
+      "network": "{{device}} is set to another Bitcoin network. Switch it and try again.",
+      "timeout": "No answer from {{device}}. Reconnect it and try again."
+    },
+    "state": {
+      "connected": "Connected",
+      "ready": "Ready",
+      "locked": "Locked · Unlock it first",
+      "app": "Unlock it and open the Bitcoin app",
+      "notSetUp": "Not set up yet",
+      "busy": "In use by another app"
+    }
   }
 }

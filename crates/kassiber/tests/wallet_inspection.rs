@@ -24,6 +24,51 @@ fn setup_distinguishes_unbound_books_from_stale_scope_without_changing_history()
 }
 
 #[test]
+fn setup_offers_the_recorded_network_and_saves_only_after_the_binding() {
+    let desk = Desk::with_seed("setup-binding", None);
+    kassiber_wallets::draft::fixture::seed(&desk.connection(), false, None);
+    desk.change("");
+    let ask = |kind: &str, mut args: Value| -> Value {
+        args["expected_scope"] = json!({"workspace_id":"ws","profile_id":"p"});
+        let reply = desk.ask(kind, &args.to_string());
+        serde_json::from_str(&kassiber_pyjson::dumps(&reply, &Default::default()).unwrap()).unwrap()
+    };
+    let before = desk.tables();
+    let inventory = ask("ui.networks.inventory", json!({}));
+    assert_eq!(inventory["data"]["environments"], json!(["signet"]));
+    let recipe = json!({"environment":"signet","chain_instance_id":null,"declared_wallet_ids":[]});
+    let plan = ask("ui.networks.plan", recipe.clone());
+    assert_eq!(plan["data"]["can_apply"], true, "{plan}");
+
+    let setup = |network: &str| {
+        json!({"action":"preview","network":network,"script_type":"p2wpkh","required":1,"signers":[{
+            "key":"tpubDDNRbZGvdA33cgpY5uy2mmphT7sK4uciRjcQScSd64S5KRyZDxHcPuzs24or84Hywugb2JbEEt2jWH8fduiN9cmZzkSj8sSSx6txXkhXyZs",
+            "fingerprint":"3442193e","path":"m/84'/1'/0'","custom_path":false,"name":""}]})
+    };
+    let preview = ask("ui.wallets.configuration", setup("signet"));
+    let receive = preview["data"]["receive"].as_str().unwrap_or_default();
+    assert!(receive.starts_with("tb1q"), "{preview}");
+    // A local regtest chain has no identity until Settings binds one.
+    assert!(ask("ui.wallets.configuration", setup("regtest"))["error"].is_object());
+
+    let create = json!({"action":"create","label":"Trezor","material":preview["data"]["material"],
+        "setup":setup("signet"),"backend":""});
+    let refused = ask("ui.wallets.configuration", create.clone());
+    assert_eq!(
+        refused["error"]["code"], "book_network_unbound",
+        "{refused}"
+    );
+    assert_eq!(before, desk.tables());
+
+    let mut bind = recipe;
+    bind["plan_id"] = plan["data"]["plan_id"].clone();
+    let bound = ask("ui.networks.bind", bind);
+    assert_eq!(bound["data"]["environment"], "signet", "{bound}");
+    let created = ask("ui.wallets.configuration", create);
+    assert!(created["data"]["wallet"].is_string(), "{created}");
+}
+
+#[test]
 fn existing_wallet_import_reviews_and_saves_offline_in_the_selected_book() {
     let desk = Desk::with_seed("public-import", None);
     kassiber_wallets::draft::fixture::seed(&desk.connection(), true, Some("signet"));

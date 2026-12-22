@@ -1437,6 +1437,9 @@ Electrum lookup for `transaction_hex` can contact a server.
 The `network` action of `ui.wallets.configuration` reads the active book's
 binding locally. A missing binding returns `book_network_unbound`. A stale
 book scope or a failed read leaves the binding unknown to the caller.
+In an unbound book, `preview` with `signers` derives addresses for the
+standard network in the request without reading a wallet or storing anything.
+`create` still requires the binding (`ui.networks.plan`, `ui.networks.bind`).
 
 `ui.wallets.configuration` accepts `network`, `accounts` (up to 512 Core
 descriptor rows), `import_preview` (public Bitcoin wallet material),

@@ -108,7 +108,7 @@ pub(in crate::wallets) fn payment_page(
         });
     } else if f.opening {
         if pending {
-            content = content.child(progress(tk, f));
+            content = content.child(progress(a, tk, f));
         } else {
             actions.push(return_button(tk, "wd-open-back"));
             if let Some(scan) = &f.scan {
@@ -190,7 +190,7 @@ pub(in crate::wallets) fn payment_page(
         // hex check, particularly in the stacked layout.
         let checking_hex = matches!(f.destination, Some(Destination::PreviewTransaction));
         let side = if pending && !checking_hex {
-            progress(tk, f)
+            progress(a, tk, f)
         } else {
             controls(a, tk, layout, f, review, &mut actions)
         };
@@ -209,7 +209,7 @@ pub(in crate::wallets) fn payment_page(
     } else if f.batch.importing() {
         content = content.child(batch::import_view(a, tk, f, layout, &mut actions));
     } else if pending {
-        content = content.child(progress(tk, f));
+        content = content.child(progress(a, tk, f));
     } else {
         fiat::mount(a, tk, layer, f);
         compose::mount_units(a, tk, layer, f);
@@ -261,7 +261,7 @@ pub(in crate::wallets) fn payment_page(
     )
 }
 
-fn progress(tk: &Tk, f: &Form) -> El {
+fn progress(a: &App, tk: &Tk, f: &Form) -> El {
     if let Some(job) = &f.usb {
         if f.review.is_none()
             && let Some(id) = f.own.checking
@@ -282,9 +282,9 @@ fn progress(tk: &Tk, f: &Form) -> El {
                     address,
                     receive::compare("", address),
                 ))
-                .child(job.status(tk));
+                .child(job.status(a, tk));
         }
-        return job.status(tk);
+        return job.status(a, tk);
     }
     row()
         .w_full()
@@ -502,7 +502,7 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
     if f.step() == 3 && r["txid"].is_string() {
         side = side.child(
             if matches!(f.destination, Some(Destination::PreviewTransaction)) {
-                progress(tk, f)
+                progress(a, tk, f)
             } else {
                 transaction_hex::view(tk, f)
             },

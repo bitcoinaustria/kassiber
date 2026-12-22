@@ -2045,8 +2045,11 @@ preview. Import does not probe a server for the address type. Server
 selection is optional and scanning after import is off by default.
 Browsing the catalog or changing the device, script type, account index
 or derivation path starts no device scan. **Find USB devices** enumerates
-local USB devices and possible serial ports once. The list is provisional.
-It opens no signing session and requests no key. An explicit USB read sends the requested account path to
+local USB devices and possible serial ports once. It then opens one short
+local session with a connected Ledger, Trezor or Jade to learn whether it is
+ready: the Ledger Bitcoin app is asked for the master fingerprint, which is
+dropped, the others only for their status. No account key is requested and
+nothing is stored. Other models are only listed. An explicit USB read sends the requested account path to
 the selected device family. QR scanning starts only on request. Wallet
 configuration exchange works locally without a hosted service. Files,
 clipboard history and QR codes can expose every cosigner key, the signing

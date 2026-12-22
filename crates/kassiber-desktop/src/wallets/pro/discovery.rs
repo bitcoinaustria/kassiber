@@ -180,7 +180,10 @@ pub(super) fn panel(a: &App, tk: &Tk, scan: &Scan, actions: &mut Vec<El>) -> El 
             ),
         ));
     if let Some(job) = &s.usb {
-        return list.child(job.status(tk));
+        actions.push(
+            choice(tk, "cancel-usb", &t("common:actions.cancel"), false).on_press(cancel_usb),
+        );
+        return list.child(job.status(a, tk));
     }
     if scan.keys.is_none() {
         list = list.child(ui::helper(tk, &t("connections:explorer.readAccounts")));

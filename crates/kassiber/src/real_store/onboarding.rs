@@ -187,20 +187,17 @@ impl RealBook {
         };
         let chain = text("chain").unwrap_or_else(|| "bitcoin".into());
         if let Some(script) = text("account_script") {
-            let binding =
-                kassiber_wallets::draft::setup::preview(self.conn()?, &serde_json::json!({}))?;
+            let network = kassiber_wallets::draft::setup::search_network(
+                self.conn()?,
+                text("network").as_deref(),
+            )?;
             if chain != "bitcoin"
-                || text("network").as_deref() != binding["network"].as_str()
+                || text("network").as_deref() != Some(network.as_str())
                 || text("backend").as_deref() != backend["name"].as_str()
             {
                 return Err(AppError::new("validation", "Account search scope changed"));
             }
-            let action = Detection::account(
-                &material,
-                &script,
-                binding["network"].as_str().unwrap_or_default(),
-                &backend,
-            )?;
+            let action = Detection::account(&material, &script, &network, &backend)?;
             return action.run(
                 Some(&Grant::explicit(&action)),
                 network_gate(),

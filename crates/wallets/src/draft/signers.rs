@@ -441,6 +441,8 @@ fn create(conn: &Connection, args: &Value) -> Result<Value> {
     if !input["signers"].is_array() || input.get("wallet").is_some() {
         return Err(invalid());
     }
+    // A preview may precede the binding, a stored wallet may not.
+    setup::preview(conn, &json!({}))?;
     let preview = setup::preview(conn, input)?;
     if preview["material"] != args["material"] {
         return Err(stale());

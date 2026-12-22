@@ -138,17 +138,49 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
     kassiber_setup::networks::read_snapshot(conn, || preview_inner(conn, args))
 }
 
+pub(super) fn unbound() -> AppError {
+    AppError::new(
+        "book_network_unbound",
+        "This book has no Bitcoin network binding.",
+    )
+}
+
+/// The network for deriving addresses from supplied public keys before the
+/// book is bound. It reads no wallet of the book and stores nothing; creating
+/// the wallet still needs the binding. A local regtest chain has no default.
+fn proposed_network(args: &Value) -> Option<String> {
+    let network = args["network"].as_str()?;
+    (args["action"] == "preview"
+        && args["signers"].is_array()
+        && args.get("wallet").is_none()
+        && matches!(network, "main" | "test" | "testnet4" | "signet"))
+    .then(|| network.to_owned())
+}
+
+/// The network an account search on a server may use: the book's own, or the
+/// proposed one while the book has none.
+pub fn search_network(conn: &Connection, requested: Option<&str>) -> Result<String> {
+    let context = kassiber_setup::context::snapshot(conn)?;
+    let profile = py_str(get(&context, "profile_id").ok_or_else(stale)?);
+    match network::binding(conn, &profile)? {
+        Some((network, _)) => Ok(network),
+        None => requested
+            .filter(|n| matches!(*n, "main" | "test" | "testnet4" | "signet"))
+            .map(str::to_owned)
+            .ok_or_else(unbound),
+    }
+}
+
 fn preview_inner(conn: &Connection, args: &Value) -> Result<Value> {
     let context = kassiber_setup::context::snapshot(conn)?;
     let profile = py_str(get(&context, "profile_id").ok_or_else(stale)?);
-    let Some((network_id, instance)) = network::binding(conn, &profile)? else {
+    let Some((network_id, instance)) = network::binding(conn, &profile)?
+        .or_else(|| proposed_network(args).map(|network| (network, None)))
+    else {
         // Only the initial lookup can tell setup to offer a book binding.
         // Other operations keep their existing wallet-policy refusal.
         return Err(if args == &json!({}) {
-            AppError::new(
-                "book_network_unbound",
-                "This book has no Bitcoin network binding.",
-            )
+            unbound()
         } else {
             unsupported()
         });

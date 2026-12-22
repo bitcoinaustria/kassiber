@@ -379,7 +379,7 @@ fn remember(a: &mut App, device: bool) {
 fn check_panel(a: &App, tk: &Tk, f: &Form, review: &Value, address: &str) -> El {
     let mut view = col().w_full().gap(tk.r(0.7));
     if let Some(job) = &f.usb {
-        return view.child(job.status(tk));
+        return view.child(job.status(a, tk));
     }
     if f.pending.is_some() {
         return view.child(ui::helper(tk, &t("connections:draft.loadingAddress")));

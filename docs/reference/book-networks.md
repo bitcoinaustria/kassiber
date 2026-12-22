@@ -20,6 +20,11 @@ previews a binding; `networks bind --plan-id …` recomputes the same recipe aga
 a consistent database snapshot. Any intervening source change invalidates the
 preview. Unknown wallet scope requires an explicit `--declare-wallet ID`; the desktop
 offers one switch that declares every connection without source evidence.
+Desktop wallet setup applies the same plan in an unbound book: it previews
+addresses for the one recorded network, or mainnet without any record, names
+the permanent binding and the declared connections in the review, and binds
+only when the user creates the wallet. It never chooses between records that
+disagree and never names a regtest instance.
 Contradictory or mixed histories cannot be overridden by a declaration.
 
 For regtest, `--chain-instance-id UUID` identifies the user's particular local
