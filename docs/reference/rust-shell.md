@@ -490,15 +490,21 @@ or access to wallet configuration or material.
 The CLI preserves implicit planning without `--confirm`, the distinct
 `imports.rollback.plan` envelope and `--dry-run` precedence. The daemon kinds
 `ui.imports.list` and `ui.imports.rollback` preserve active-book scope checks,
-`confirm='DELETE'` and `applied`. Like Python, a successfully applied daemon
+`confirm='DELETE'` and `applied`. Since this checkpoint a confirmation
+also requires the preview's `plan_digest` (`--plan-digest` on the CLI).
+The writer checks the reviewed rows and input version again before
+[deleting the run](imports.md#import-runs-and-rolling-one-back).
+Like Python, a successfully applied daemon
 rollback writes its final response and closes the daemon; planning and errors
 leave it running. Python-only internal-error traceback text is not fabricated
 by Rust; expected application errors and successful records compare as bytes.
 
 Only rows created by the selected run are deleted. Enriched pre-existing rows
-and other runs remain. Collateral counts follow the schema's CASCADE graph,
-including transitive paths; repeated paths count each row once and SET NULL
-references are excluded. IDs are staged in an in-memory SQLite temp table,
+and other runs remain. Deletion counts follow the schema's CASCADE graph,
+including transitive paths. Repeated paths count each row once. The plan
+separately counts custody legs detached by SET NULL and other runs whose
+file coverage is cleared. Both effects are bound to the reviewed digest.
+IDs are staged in an in-memory SQLite temp table,
 without a parameter per transaction. Rollback and journal invalidation share a
 savepoint, including recovery from a failed cascade/invalidation. Empty runs
 do not change journal inputs. The owning profile's input version advances after
@@ -835,8 +841,9 @@ of those unported services.
 
 `wallets import-csv` now uses the network-free `crates/wallets::file_import`
 service on the admitted book connection. The CSV reader follows Python's
-default non-strict dialect: UTF-8, literal BOM headings, quoted commas and
-embedded CR/LF, duplicate headings, null short cells and its field-size limit.
+default non-strict dialect for quoted commas, embedded CR/LF, null short cells
+and its field-size limit. The current [text reader](imports.md#text-files-and-dates)
+strips a leading UTF-8 BOM and refuses duplicate headings.
 Amounts, fees, exact pricing and fingerprints reuse the existing decimal and
 JSON compatibility crates. ISO timestamps reuse the wallet timestamp parser.
 File enrichment cannot replace a current observer commitment; the custody
@@ -1937,7 +1944,7 @@ mode before wallet creation or file access. Provider row IDs remain separate
 from on-chain transaction IDs. BTC/LBTC aliases, trade/deposit/withdrawal legs,
 exact Decimal fiat values and fees, integer msat amounts, timestamps and raw
 provenance follow Python. Fiat sale proceeds are already net and retain that
-value. UTF-8 decoding retains BOM data; blank CSV rows are filtered before
+value. UTF-8 decoding removes a leading BOM. Blank CSV rows are filtered before
 header validation. Dotted dates preserve Python's two/three-digit year rules,
 UTC interpretation, fractional-second discard and integer-overflow refusals.
 
@@ -2048,7 +2055,7 @@ production Python code, dependencies or egress are changed.
 ## Pocket file-ingestion continuation (R5 importers batch 1, partial)
 
 Native `wallets import-pocket` and `import-pocketbitcoin` share the same parser
-and evidence coordinator. UTF-8 retains BOM data; delimiters, quoting and header
+and evidence coordinator. UTF-8 drops a leading BOM. Delimiters, quoting and header
 variants follow Python. Before sanitizing records, pairing uses the original
 header insertion order, canonical BTC/LBTC asset and exact Decimal gross amount
 (net withdrawal plus BTC fee). Candidates sort stably by their exported date
@@ -2158,7 +2165,7 @@ Relevant mode refuses before wallet/file admission; full mode creates/reuses the
 Strike wallet. Zero/fiat-only BTC rows are skipped only after provider-reference
 validation. UTC English-month dates preserve Python's month lookup and distinct
 Unicode day/year/clock regex rules, with ordinary timestamp normalization as
-the fallback. UTF-8 retains BOM data; CSV/header families and quoting follow
+the fallback. UTF-8 drops a leading BOM. CSV/header families and quoting follow
 Python.
 
 Fiat currency follows sanitized header insertion order, ignoring BTC families.
@@ -2998,9 +3005,9 @@ The following Python reference quirks remain, with an offline reproduction in
   integer-coercion error. Rust preserves the exact refusal.
 - A missing Wasabi file raises an uncaught `FileNotFoundError`, exposed as
   `internal_error`; the shared CSV reader uses a typed `not_found` refusal.
-- Wasabi returns before import-run recording. Successful imports create no
-  `import_batches` row and have no batch rollback token. This continuation
-  preserves that bug.
+- The original port skipped run recording. Wasabi bundle files now record a
+  run. Inline responses still have no batch rollback token. See the current
+  [Wasabi import contract](imports.md#wasabi-wallet) for amounts and timestamps.
 
 Run `uv run --locked python -m tests.rust_port.repro_wasabi_reference` offline.
 The new mutation mappings are appended to

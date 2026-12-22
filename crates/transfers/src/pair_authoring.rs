@@ -649,11 +649,18 @@ fn update(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
     store::invalidate(c, scope.profile_id)?;
     Ok(result)
 }
+fn incomplete_pair(component: &str) -> AppError {
+    AppError::new("conflict", "This transfer cannot be unpaired while its custody component is incomplete.")
+        .with_details(dict([("component_id",s(component))]))
+        .with_hint("Review the whole component with transfers components plan before deciding whether to supersede it.")
+}
+
 fn delete(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources) -> Result<Value> {
     let id = text(args, "pair_id");
     let result = dict([("deleted", s(&id))]);
     let records = records::pair_records(c, scope, true)?;
     let Some(row) = records.iter().find(|r| text(r, "id") == id) else {
+        // A term from an earlier revision can already be unlinked.
         if !rows(c,"SELECT 1 FROM custody_component_economic_terms WHERE profile_id=? AND legacy_source_id=? AND term_kind='transaction_pair' LIMIT 1",[scope.profile_id,&id])?.is_empty(){return Ok(result);}
         return Err(AppError::new("not_found", format!("Pair '{id}' not found")));
     };
@@ -666,10 +673,20 @@ fn delete(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
         [text(row, "component_id")],
     )?
     .remove(0);
-    let remaining = records::pair_records(c, scope, false)?
-        .into_iter()
+    // A replacement must retain every other pair, including ones whose
+    // last live membership disappeared in a subsequent rollback.
+    let remaining = records
+        .iter()
         .filter(|r| value(r, "component_id") == value(row, "component_id") && text(r, "id") != id)
-        .map(|r| boundary(c, &r))
+        .map(|r| {
+            boundary(c, r).map_err(|e| {
+                if e.code == "not_found" {
+                    incomplete_pair(&text(row, "component_id"))
+                } else {
+                    e
+                }
+            })
+        })
         .collect::<Result<Vec<_>>>()?;
     let now = sources.now(c)?;
     if !remaining.is_empty() {

@@ -41,7 +41,7 @@ pub fn map_path(file: &str) -> Result<std::path::PathBuf, AppError> {
 pub fn read_map(file: &str) -> Result<String, AppError> {
     let path = map_path(file)?;
     csv::read_text(&path.to_string_lossy()).map_err(|e| {
-        if e.message.starts_with("'utf-8'") {
+        if e.code == "validation" || e.message.starts_with("'utf-8'") {
             e
         } else {
             AppError::new(
@@ -76,7 +76,7 @@ fn cell(value: &Json) -> Option<String> {
     let value = kassiber_pytext::strip(&value);
     (!value.is_empty()).then(|| value.to_owned())
 }
-fn key(value: &str) -> String {
+pub(super) fn key(value: &str) -> String {
     kassiber_pytext::casefold(
         &value
             .split(|c| kassiber_pytext::is_space(u32::from(c)))
@@ -912,7 +912,8 @@ fn read(file: &str, sheet: Option<&SheetRef>) -> Result<Sheet, AppError> {
             "Leave sheet out for a CSV or TSV file.",
         ));
     }
-    let rows = platform_csv::raw_rows(file)?
+    let (text, _) = super::workbook::table_text(&csv::read_bytes(file)?)?;
+    let rows = platform_csv::text_rows(&text)?
         .into_iter()
         .map(|r| r.into_iter().map(Json::String).collect())
         .collect();
@@ -1011,6 +1012,8 @@ fn source(
         .iter()
         .map(|v| cell(v).unwrap_or_default())
         .collect();
+    // Empty spacer cells are not keys in this table's row dictionaries.
+    csv::validate_columns(headers.iter().enumerate().filter(|(_, s)| !s.is_empty()))?;
     let native = mapping.is_none() && native(header_row);
     let (plan, detected) = if native {
         (Json::Null, Json::Null)

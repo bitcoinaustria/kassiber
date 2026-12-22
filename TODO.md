@@ -739,6 +739,11 @@ projections stay Python. Progress and remaining work for this slice:
 
 ## Rust backend R5 wallets and imports
 
+- [x] Handle signed UTF-8 across transaction file readers, refuse colliding
+  headings, read marked UTF-16 ledger tables strictly, accept Wasabi 2.8
+  integer history seconds (#1110), and flag earlier BOM or Binance unit
+  errors for [local review](docs/reference/imports.md#checking-older-files).
+
 - [x] Port birthdays, watch-only Silent Payments config and desktop wallet listing;
   add successful-create wire/storage comparison, broader malformed-config vectors,
   native lifecycle disposition replacements and computation mutations. See

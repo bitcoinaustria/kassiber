@@ -384,7 +384,7 @@ fn screened_rows(
             let rows = records
                 .ok_or_else(|| super::preview_stale("selection"))?
                 .to_vec();
-            tax_platform::parse_table(platform_csv::table(rows), format, Some(target))
+            tax_platform::parse_table(platform_csv::table(rows)?, format, Some(target))
         }
         Format::LedgerLive => {
             let mut tally = assets::Tally::default();
@@ -417,9 +417,7 @@ impl SelectedFile {
         let text = if self.tax_table.is_some() {
             ""
         } else {
-            let text =
-                std::str::from_utf8(&self.bytes).map_err(|_| super::preview_stale("selection"))?;
-            text.strip_prefix('\u{feff}').unwrap_or(text)
+            csv::utf8(&self.bytes).map_err(|_| super::preview_stale("selection"))?
         };
         let (rows, tally) = screened_rows(self.format, text, self.tax_table.as_deref(), target)?;
         Ok((rows, Some(tally)))

@@ -9,6 +9,278 @@ use serde_json::{json, Value};
 
 use crate::support::{Sandbox, Transcript};
 
+#[test]
+fn legacy_csv_recovery_requires_review_and_explicit_rollback() {
+    let book = book();
+    book.sql(r#"UPDATE wallets SET config_json='{}' WHERE id='custom';
+        INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted,rows_updated,rows_skipped)
+        VALUES('legacy','w','p','custom','csv','source.csv','2025',1,0,0);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('legacy','e');
+        UPDATE transactions SET raw_json='{"\ufeffdirection":"outbound"}' WHERE id='e';"#);
+    let path = book.path("source.csv");
+    std::fs::write(
+        &path,
+        "\u{feff}direction,date,txid,amount\noutbound,2025-01-01,external-e,0.00000100001\n",
+    )
+    .unwrap();
+    let import = [
+        "wallets",
+        "import-csv",
+        "--wallet",
+        "custom",
+        "--file",
+        path.to_str().unwrap(),
+    ];
+    let stored =
+        || book.query_strings("SELECT direction FROM transactions WHERE wallet_id='custom'");
+    let blocked = book.machine(&import);
+    assert_ne!(blocked.code, 0);
+    assert!(blocked.text().contains("conflict"), "{}", blocked.text());
+    let plan = book.machine(&["imports", "rollback", "--batch", "legacy"]);
+    assert_eq!(plan.code, 0, "{}", plan.text());
+    assert!(plan.text().contains("csv_bom"), "{}", plan.text());
+    assert_eq!(stored(), ["inbound"]);
+    let preview: Value = serde_json::from_str(&plan.text()).unwrap();
+    let digest = preview["data"]["plan_digest"].as_str().unwrap();
+    let confirm = ["imports", "rollback", "--batch", "legacy", "--confirm"];
+    assert_ne!(book.machine(&confirm).code, 0);
+    let apply = |digest: &str| {
+        let mut args = confirm.to_vec();
+        args.extend(["--plan-digest", digest]);
+        book.machine(&args)
+    };
+    book.sql("UPDATE transactions SET note='reviewed after preview' WHERE id='e'");
+    let stale = apply(digest);
+    assert_ne!(stale.code, 0);
+    assert!(
+        stale.text().contains("rollback_plan_stale"),
+        "{}",
+        stale.text()
+    );
+    assert_eq!(stored(), ["inbound"]);
+    let plan = book.machine(&["imports", "rollback", "--batch", "legacy"]);
+    let preview: Value = serde_json::from_str(&plan.text()).unwrap();
+    let undo = apply(preview["data"]["plan_digest"].as_str().unwrap());
+    assert_eq!(undo.code, 0, "{}", undo.text());
+    assert!(stored().is_empty());
+    for _ in 0..2 {
+        let out = book.machine(&import);
+        assert_eq!(out.code, 0, "{}", out.text());
+        assert_eq!(stored(), ["outbound"]);
+    }
+}
+
+#[test]
+fn rollback_of_a_paired_transfer_keeps_the_anchor_and_allows_explicit_unpair() {
+    check_unpair_after_rollback(false);
+}
+
+#[test]
+fn unpair_after_both_imports_are_rolled_back_retires_the_component() {
+    check_unpair_after_rollback(true);
+}
+
+fn check_unpair_after_rollback(both: bool) {
+    let book = book();
+    // Isolate the two wallets under review from the fixture's mixed networks.
+    book.sql(
+        "DELETE FROM transactions WHERE id NOT IN ('b','c');
+              DELETE FROM wallets WHERE id NOT IN ('ln','exchange');",
+    );
+    book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted)
+        VALUES('run','w','p','exchange','csv','source.csv','2025',1);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('run','c');");
+    let run = |args: &[&str]| {
+        let out = book.machine(args);
+        assert_eq!(out.code, 0, "{args:?} {}", out.text());
+        serde_json::from_str::<Value>(&out.text()).unwrap()["data"].clone()
+    };
+    run(&["transfers", "pair", "--tx-out", "c", "--tx-in", "b"]);
+    let ids = book.query_strings("SELECT legacy_source_id FROM custody_component_economic_terms WHERE term_kind='transaction_pair'");
+    assert_eq!(ids.len(), 1);
+    let plan = run(&["imports", "rollback", "--batch", "run"]);
+    assert_eq!(plan["custody_legs_detached"], 1);
+    run(&[
+        "imports",
+        "rollback",
+        "--batch",
+        "run",
+        "--confirm",
+        "--plan-digest",
+        plan["plan_digest"].as_str().unwrap(),
+    ]);
+    assert_eq!(book.query_strings("SELECT anchor_transaction_id FROM custody_component_legs WHERE transaction_id IS NULL AND anchor_transaction_id='c'"),["c"]);
+    assert!(!run(&["transfers", "list"]).to_string().contains(&ids[0]));
+    run(&["journals", "quarantined"]);
+    let response =
+        book.daemon(&[json!({"request_id":"q","kind":"ui.journals.quarantine","args":{}})]);
+    let result: Value = serde_json::from_str(&response[0]).unwrap();
+    assert!(result["error"].is_null(), "{result}");
+    assert_eq!(book.query_strings("SELECT state FROM custody_components WHERE id IN (SELECT component_id FROM custody_component_economic_terms)"),["active"]);
+    if both {
+        book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted)
+            SELECT 'second','w','p',wallet_id,'csv','second.csv','2025',1 FROM transactions WHERE id='b';
+            INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('second','b');");
+        let preview = run(&["imports", "rollback", "--batch", "second"]);
+        assert_eq!(preview["custody_legs_detached"], 1);
+        run(&[
+            "imports",
+            "rollback",
+            "--batch",
+            "second",
+            "--confirm",
+            "--plan-digest",
+            preview["plan_digest"].as_str().unwrap(),
+        ]);
+        assert_eq!(book.query_strings("SELECT anchor_transaction_id FROM custody_component_legs WHERE transaction_id IS NULL AND anchor_transaction_id IS NOT NULL ORDER BY anchor_transaction_id"),["b","c"]);
+    }
+    // A rebuild between rollback and unpair removes all memberships of
+    // incomplete components, even when one side still exists.
+    book.sql("DELETE FROM custody_component_transaction_memberships");
+    run(&["transfers", "unpair", "--pair-id", &ids[0]]);
+    assert_eq!(book.query_strings("SELECT state FROM custody_components WHERE id IN (SELECT component_id FROM custody_component_economic_terms)"),["superseded"]);
+    run(&["transfers", "unpair", "--pair-id", &ids[0]]);
+    run(&["journals", "process"]);
+    run(&["reports", "summary"]);
+}
+
+#[test]
+fn unpair_after_rollback_cannot_silently_discard_a_shared_payee() {
+    let book = book();
+    book.sql(
+        "UPDATE transactions SET amount=200002 WHERE id='c';
+        UPDATE wallets SET config_json='{}' WHERE id='custom';
+        UPDATE transactions SET kind='deposit',occurred_at='2025-02-01T00:00:00Z' WHERE id='e';",
+    );
+    let run = |args: &[&str]| {
+        let out = book.machine(args);
+        assert_eq!(out.code, 0, "{args:?} {}", out.text());
+        serde_json::from_str::<Value>(&out.text()).unwrap()["data"].clone()
+    };
+    run(&["transfers", "pair", "--tx-out", "c", "--tx-in", "b"]);
+    let ids=book.query_strings("SELECT legacy_source_id FROM custody_component_economic_terms WHERE term_kind='transaction_pair'");
+    run(&["transfers", "pair", "--tx-out", "c", "--tx-in", "e"]);
+    // Retract both ends of the first pair and rebuild memberships.
+    for id in ["c", "b"] {
+        book.sql(&format!("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted)
+            SELECT '{id}','w','p',wallet_id,'csv','source.csv','2025',1 FROM transactions WHERE id='{id}';
+            INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('{id}','{id}');"));
+        let plan = run(&["imports", "rollback", "--batch", id]);
+        run(&[
+            "imports",
+            "rollback",
+            "--batch",
+            id,
+            "--confirm",
+            "--plan-digest",
+            plan["plan_digest"].as_str().unwrap(),
+        ]);
+    }
+    book.sql("DELETE FROM custody_component_transaction_memberships");
+    let result = book.machine(&["transfers", "unpair", "--pair-id", &ids[0]]);
+    let error = serde_json::from_str::<Value>(&result.text()).unwrap();
+    assert_eq!(error["error"]["code"], "conflict", "{error}");
+    assert!(error["error"]["details"]["component_id"].is_string());
+    assert_eq!(book.query_strings("SELECT term.legacy_source_id FROM custody_component_economic_terms term JOIN custody_components c ON c.id=term.component_id WHERE c.state='active'").len(),2);
+}
+
+#[test]
+fn desktop_rollback_rechecks_the_reviewed_scope() {
+    let book = book();
+    book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted,rows_updated,rows_skipped)
+        VALUES('reviewed','w','p','custom','csv','source.csv','2025',1,0,0);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('reviewed','e');");
+    let send = |args: Value| -> Value {
+        let mut daemon = crate::support::Live::start(&book);
+        daemon.write(&json!({"request_id":"r","kind":"ui.imports.rollback","args":args}));
+        let response = serde_json::from_str(&daemon.read()).unwrap();
+        daemon.finish();
+        response
+    };
+    let preview = || send(json!({"batch":"reviewed","dry_run":true}));
+    let apply = |plan: &Value| {
+        send(json!({"batch":"reviewed","confirm":"DELETE",
+        "expected_scope":{"workspace_id":"w","profile_id":"p"},
+        "plan_digest":plan["data"]["plan_digest"]}))
+    };
+    let first = preview();
+    assert!(first["data"]["plan_digest"].is_string(), "{first}");
+    book.sql("UPDATE transactions SET note='new note' WHERE id='e'");
+    let rejected = apply(&first);
+    assert_eq!(
+        rejected["error"]["code"], "rollback_plan_stale",
+        "{rejected}"
+    );
+    assert_eq!(
+        book.query_strings("SELECT note FROM transactions WHERE id='e'"),
+        ["new note"]
+    );
+    let accepted = apply(&preview());
+    assert_eq!(accepted["data"]["transactions_deleted"], 1, "{accepted}");
+}
+
+#[test]
+fn wasabi_file_sync_and_inline_history_share_one_transaction() {
+    let book = book();
+    book.sql(
+        "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,created_at)
+          VALUES('treasury','w','p','treasury','Treasury','asset','2025')",
+    );
+    let path = book.path("history.json");
+    let txid = "ab".repeat(32);
+    let bundle = json!({"gethistory": {"result": [
+        {"tx": txid, "datetime": 1576568069, "height": 608500, "amount": 12345}
+    ]}});
+    std::fs::write(&path, format!("\u{feff}{bundle}")).unwrap();
+    for args in [
+        vec![
+            "wallets",
+            "create",
+            "--label",
+            "History",
+            "--kind",
+            "wasabi",
+            "--source-file",
+            path.to_str().unwrap(),
+            "--source-format",
+            "wasabi_bundle",
+        ],
+        vec![
+            "wallets",
+            "import-wasabi",
+            "--wallet",
+            "History",
+            "--file",
+            path.to_str().unwrap(),
+        ],
+        vec!["wallets", "sync", "--wallet", "History"],
+    ] {
+        let out = book.machine(&args);
+        assert_eq!(out.code, 0, "{}", out.text());
+    }
+    // A successful import ends the daemon session.
+    let mut daemon = crate::support::Live::start(&book);
+    daemon.write(
+        &json!({"request_id":"paste","kind":"ui.wallets.import_file","args":{
+            "wallet":"History","source_format":"wasabi_bundle","source_bundle":bundle
+        }}),
+    );
+    let response: Value = serde_json::from_str(&daemon.read()).unwrap();
+    daemon.finish();
+    assert_eq!(response["data"]["unchanged"], 1);
+    assert_eq!(
+        response["data"]["source"], "inline:wasabi_bundle",
+        "{response}"
+    );
+    assert_eq!(
+        book.query_strings(
+            "SELECT t.occurred_at || '/' || t.confirmed_at || '/' || t.amount
+        FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.label='History'"
+        ),
+        ["2019-12-17T07:34:29Z/2019-12-17T07:34:29Z/12345000"]
+    );
+}
+
 pub const DESKTOP: &str = include_str!("../../../transactions/tests/data/desktop.sql");
 pub const ACTIVITY: &str = include_str!("sql/activity.sql");
 pub const DECADE: &str = include_str!("sql/decade.sql");

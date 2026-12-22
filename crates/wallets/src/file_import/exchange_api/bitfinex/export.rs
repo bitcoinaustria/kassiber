@@ -28,7 +28,7 @@ fn files(file: &str) -> Result<Vec<String>, AppError> {
     let read = std::fs::File::open(file).and_then(|mut f| std::io::Read::read(&mut f, &mut magic));
     if !read.is_ok_and(|n| n == 4 && magic == *b"PK\x03\x04") {
         // A BOM is dropped as in a zip member, so an extracted member imports.
-        return Ok(vec![csv::read_sig(file)?]);
+        return Ok(vec![csv::read_text(file)?]);
     }
     let members = super::ledger::xlsx::archive(file)
         .map_err(|_| refused("Reports zip could not be read", EXPORT))?;
@@ -40,12 +40,12 @@ fn files(file: &str) -> Result<Vec<String>, AppError> {
     if csvs.is_empty() || csvs.len() > 16 {
         return Err(refused("Reports zip does not hold its CSV exports", EXPORT));
     }
-    let utf8 = |bytes| {
-        String::from_utf8(bytes).map_err(|_| refused("Reports CSV is not UTF-8 text", EXPORT))
-    };
-    let texts = csvs.into_iter().map(utf8);
-    texts
-        .map(|text| Ok(text?.trim_start_matches('\u{feff}').to_owned()))
+    csvs.iter()
+        .map(|bytes| {
+            csv::utf8(bytes)
+                .map(str::to_owned)
+                .map_err(|_| refused("Reports CSV is not UTF-8 text", EXPORT))
+        })
         .collect()
 }
 

@@ -1309,23 +1309,23 @@
   },
   {
     "id": "W-river-alias-order",
-    "file": "crates/wallets/src/file_import/river.rs",
-    "find": ".iter()\n                .rev()",
-    "replace": ".iter()",
+    "file": "crates/wallets/src/file_import/csv.rs",
+    "find": "let key = ledger::key(name);",
+    "replace": "let key = kassiber_pytext::strip(name).to_owned();",
     "expect_failing": [
       "python_river_import_vectors"
     ],
-    "rule": "Header aliases preserve original dict insertion order."
+    "rule": "Case variants of River columns must be refused."
   },
   {
     "id": "W-river-header-duplicates",
-    "file": "crates/wallets/src/file_import/river.rs",
-    "find": "if !original_keys.insert(key) {",
-    "replace": "if false && !original_keys.insert(key) {",
+    "file": "crates/wallets/src/file_import/csv.rs",
+    "find": "validate_headers(&header)?;",
+    "replace": "",
     "expect_failing": [
       "python_river_import_vectors"
     ],
-    "rule": "Exact duplicate CSV headings do not move dict keys."
+    "rule": "Reject duplicate CSV headings before building dictionaries."
   },
   {
     "id": "W-river-parentheses",
@@ -1624,13 +1624,13 @@
   },
   {
     "id": "W-river-strip-collision",
-    "file": "crates/wallets/src/file_import/river.rs",
-    "find": "*old = value;",
-    "replace": "drop(value);",
+    "file": "crates/wallets/src/file_import/csv.rs",
+    "find": "let key = ledger::key(name);",
+    "replace": "let key = kassiber_pytext::casefold(name);",
     "expect_failing": [
-      "python_river_import_vectors"
+      "river_refuses_spacing_collisions_even_without_data_rows"
     ],
-    "rule": "Stripped duplicate headings retain the last value at their original position."
+    "rule": "Whitespace variants of River headings must be refused."
   },
   {
     "id": "W-river-empty-cell",
@@ -2104,13 +2104,13 @@
   },
   {
     "id": "W-bull-columns-order",
-    "file": "crates/wallets/src/file_import/exchange.rs",
-    "find": "                .rev()\n                .find",
-    "replace": "                .find",
+    "file": "crates/wallets/src/file_import/csv.rs",
+    "find": "let key = ledger::key(name);",
+    "replace": "let key = name.clone();",
     "expect_failing": [
-      "python_bull_import_vectors"
+      "bull_refuses_conflicting_transaction_ids"
     ],
-    "rule": "Preserve Python Bull columns order behavior."
+    "rule": "Refuse colliding Bull headings before any lookup."
   },
   {
     "id": "W-bull-columns-whitespace",
@@ -2684,9 +2684,9 @@
   },
   {
     "id": "W-coinfinity-bom",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "Self::Coinfinity => coinfinity::parse(\n                csv::rows(&csv::read_sig(file)?)?,",
-    "replace": "Self::Coinfinity => coinfinity::parse(\n                csv::rows(&csv::read_text(file)?)?,",
+    "file": "crates/wallets/src/file_import/csv.rs",
+    "find": "let bytes = bytes.strip_prefix(b\"\\xef\\xbb\\xbf\").unwrap_or(bytes);",
+    "replace": "let bytes = bytes;",
     "expect_failing": [
       "python_coinfinity_import_vectors"
     ],
@@ -3956,13 +3956,13 @@
   },
   {
     "id": "W-pocket-pair-header-order",
-    "file": "crates/wallets/src/file_import/exchange.rs",
-    "find": "Self::collect(row, false)",
-    "replace": "Self::collect(row, true)",
+    "file": "crates/wallets/src/file_import/csv.rs",
+    "find": "validate_headers(&header)?;",
+    "replace": "",
     "expect_failing": [
       "python_pocket_import_vectors"
     ],
-    "rule": "Withdrawal pairing uses original header insertion order before record sanitization."
+    "rule": "Refuse ambiguous Pocket pairing columns before matching."
   },
   {
     "id": "W-pocket-provider-dedupe",
@@ -4978,9 +4978,9 @@
   },
   {
     "id": "W-ledgerlive-bom",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "Self::LedgerLive => ledgerlive::parse(\n                csv::rows(&csv::read_sig(file)?)?,",
-    "replace": "Self::LedgerLive => ledgerlive::parse(\n                csv::load(file)?,",
+    "file": "crates/wallets/src/file_import/csv.rs",
+    "find": "let bytes = bytes.strip_prefix(b\"\\xef\\xbb\\xbf\").unwrap_or(bytes);",
+    "replace": "let bytes = bytes;",
     "expect_failing": [
       "python_ledgerlive_import_vectors"
     ],
@@ -5048,9 +5048,9 @@
   },
   {
     "id": "W-cointracking-decode-bom",
-    "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "text_rows(&csv::read_sig(file)?)",
-    "replace": "text_rows(&csv::read_text(file)?)",
+    "file": "crates/wallets/src/file_import/csv.rs",
+    "find": "let bytes = bytes.strip_prefix(b\"\\xef\\xbb\\xbf\").unwrap_or(bytes);",
+    "replace": "let bytes = bytes;",
     "expect_failing": [
       "python_cointracking_import_vectors"
     ],
@@ -5428,9 +5428,9 @@
   },
   {
     "id": "W-blockpit-decode-bom",
-    "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "text_rows(&csv::read_sig(file)?)",
-    "replace": "text_rows(&csv::read_text(file)?)",
+    "file": "crates/wallets/src/file_import/csv.rs",
+    "find": "let bytes = bytes.strip_prefix(b\"\\xef\\xbb\\xbf\").unwrap_or(bytes);",
+    "replace": "let bytes = bytes;",
     "expect_failing": [
       "python_blockpit_import_vectors"
     ],
@@ -6338,9 +6338,9 @@
   },
   {
     "id": "W-binance-bom",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "Self::Binance => binance::parse(\n                csv::rows(&csv::read_sig(file)?)?,",
-    "replace": "Self::Binance => binance::parse(\n                csv::rows(&csv::read_text(file)?)?,",
+    "file": "crates/wallets/src/file_import/csv.rs",
+    "find": "let bytes = bytes.strip_prefix(b\"\\xef\\xbb\\xbf\").unwrap_or(bytes);",
+    "replace": "let bytes = bytes;",
     "expect_failing": [
       "python_binance_import_vectors"
     ],
@@ -7159,8 +7159,8 @@
   {
     "id": "W-wasabi-rpc-result",
     "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "return get(v, \"result\").unwrap_or(v).clone();",
-    "replace": "return v.clone();",
+    "find": "matched = get(v, \"result\").unwrap_or(v).clone();",
+    "replace": "matched = v.clone();",
     "expect_failing": [
       "python_wasabi_import_vectors"
     ],
@@ -7169,8 +7169,8 @@
   {
     "id": "W-wasabi-nested-section",
     "file": "crates/wallets/src/file_import/wasabi.rs",
-    "find": "let found = section(field(v, container), names);",
-    "replace": "let found = section(&Py::Null, names);",
+    "find": "let found = section(field(v, container), names)?;",
+    "replace": "let found = section(&Py::Null, names)?;",
     "expect_failing": [
       "python_wasabi_import_vectors"
     ],
@@ -8664,8 +8664,8 @@
   {
     "id": "W-bullw-negative-merge",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "let changes = if r.bull.as_ref().is_some_and(Bull::negative) {",
-    "replace": "let changes = if false {",
+    "find": "let changes = if !accepted || r.bull.as_ref().is_some_and(Bull::negative) {",
+    "replace": "let changes = if !accepted {",
     "expect_failing": [
       "bull_wallet_negative_rows_are_held_for_review_and_never_change_a_holding"
     ],

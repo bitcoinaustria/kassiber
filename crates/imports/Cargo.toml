@@ -14,6 +14,7 @@ kassiber-pyjson = { path = "../pyjson" }
 kassiber-pytext = { path = "../pytext" }
 kassiber-store = { path = "../store" }
 kassiber-wallets = { path = "../wallets" }
+sha2 = "0.11"
 
 [lints.rust]
 unsafe_code = "forbid"

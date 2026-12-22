@@ -220,7 +220,7 @@ fn sniff_decided(text: &str) -> (Dialect, bool) {
     )
 }
 pub(super) fn raw_rows(file: &str) -> Result<Vec<Vec<String>>, AppError> {
-    text_rows(&csv::read_sig(file)?)
+    text_rows(&csv::read_text(file)?)
 }
 /// [`raw_rows`] over text that is already decoded.
 pub(super) fn text_rows(text: &str) -> Result<Vec<Vec<String>>, AppError> {
@@ -380,11 +380,11 @@ fn visit(
     Ok(())
 }
 pub(super) fn load(file: &str) -> Result<(Vec<String>, Vec<csv::Row>), AppError> {
-    Ok(table(raw_rows(file)?))
+    table(raw_rows(file)?)
 }
 
 /// Use the same header normalization for a bounded, already-read inbox selection.
-pub(super) fn table(records: Vec<Vec<String>>) -> (Vec<String>, Vec<csv::Row>) {
+pub(super) fn table(records: Vec<Vec<String>>) -> Result<(Vec<String>, Vec<csv::Row>), AppError> {
     let mut records = records
         .into_iter()
         .filter(|r| r.iter().any(|s| !kassiber_pytext::strip(s).is_empty()));
@@ -394,6 +394,7 @@ pub(super) fn table(records: Vec<Vec<String>>) -> (Vec<String>, Vec<csv::Row>) {
         .iter()
         .map(|s| kassiber_pytext::strip(s).to_owned())
         .collect();
+    csv::validate_columns(header.iter().enumerate().filter(|(_, s)| !s.is_empty()))?;
     let rows = records
         .map(|r| {
             let mut data = serde_json::Map::new();
@@ -411,7 +412,7 @@ pub(super) fn table(records: Vec<Vec<String>>) -> (Vec<String>, Vec<csv::Row>) {
             }
         })
         .collect();
-    (header, rows)
+    Ok((header, rows))
 }
 
 #[cfg(test)]
