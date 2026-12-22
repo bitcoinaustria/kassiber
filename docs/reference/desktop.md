@@ -1733,30 +1733,34 @@ Key exposure (Extras, `/key-exposure`) reads `ui.reports.key_exposure` and
 shows the book's own Bitcoin addresses flagged for address reuse and for public
 keys already on chain, after Keyhole (see [key exposure](key-exposure.md)). Its
 wording presents it as optional Q-day preparation for the extra careful, not an
-urgent problem: a public key alone cannot spend coins today. Nothing on it is styled as an alarm (no red). Its header follows the
-title bar, which names the page, so the header does not repeat the title: an
-"Optional · Q-day prep" tag, the answer in one line by the report's state (a key revealed by a spend leads, then keys
-public by script type; never reassuring while coverage is incomplete), and
-coverage gaps as tags. Three cards with Overview-style captions follow. "Coins
-by key exposure" shows per funded kind (revealed by a spend, public by script
-type, reused with the key still hidden, not exposed; the report's summary
-totals) its amount, count and what to do, as entries that filter the list, over
-one bar; then a "Count Taproot keys as exposed" switch, like Keyhole's (on by
-default, kept for the session across pages and books; off re-reads with
-`taproot_hidden`). "Addresses by wallet" draws one square per funded address,
-most exposed kind and then largest amount first, at most 120 per wallet before
-a "+N more" toggle. Select an active Bitcoin descriptor wallet's name
+urgent problem. A public key alone cannot spend coins today. Nothing on it is
+styled as an alarm (no red). The page shows the assessed balance, the balance
+behind exposed keys and its share. Coverage gaps stay visible as tags above the
+map and the list. The information icon beside refresh explains the check.
+**Coins by key exposure** shows one bar with amounts and counts below it.
+Hover over a group for guidance or select it to list just that group.
+**Count Taproot from** offers **First receipt** (the default) and **First
+spend**. Changing the choice reads the local report again (`taproot_hidden`).
+It lasts for the session across pages and books. Below the bar, each wallet has
+one square per funded address, most exposed kind and then largest amount first.
+The preview fits about two lines per wallet, capped at 120 squares, before a
+"+N more" toggle. Select an active Bitcoin descriptor wallet's name
 to open its **Addresses** tab with key exposure visible for this visit.
-This shortcut leaves the saved switch unchanged. Pressing a square opens and
-scrolls to its row, clearing a filter that hides it. The address list shows
-funded addresses, most exposed first, 100 rows at a time, each as its colour,
-address, kind and counts; "Show N empty addresses" adds the rest. A row opens to its outputs, unspent first with a copy
-button for the outpoint (what a wallet's coin control selects), its full
-address, and its public key folded away. A folded "What this is about" explains
-Q-day, when each script type shows its key, and that the check is local. Amounts blur while amounts are
-hidden; addresses, outpoints, scripts and public keys blur too (named "Hidden
-address"), the squares' labels then omit both, and with shares hidden the bar is left out. A kind holding an
-output of unknown amount shows "Amount unknown" and no bar. The read goes out
+This shortcut leaves the saved switch unchanged. Select a square to see
+the outputs, address or script and available public key over the map.
+
+**Show all exposed addresses** replaces the map with the list of both funded
+exposure groups across wallets. Clear the filter to see all funded addresses.
+When no funded keys count as exposed, **Show all addresses** opens the list
+including empty addresses. **Overview** or Escape returns to the map.
+The list shows most exposed addresses first, 100 rows at a time, each as its
+colour, address, kind and counts. "Show N empty addresses" adds the rest. A row
+opens to its outputs, unspent first with a copy button for the outpoint (what a
+wallet's coin control selects), its full address, and its public key folded
+away. Hiding amounts masks addresses, outpoints, scripts and public keys too.
+The map then omits amounts and addresses from its labels, and its squares open
+nothing. Hiding shares removes the bar and percentage. An unknown funded amount
+also suppresses both and shows "Amount unknown" for affected totals. The read goes out
 with `App::send_ticket`, so a newer read or a book change drops an older answer. The read is local and read-only like Privacy Mirror's (refetched on
 mount and each book refresh cycle, retried before an error shows). Nothing the
 page shows reaches the assistant: asked from this page, it gets the
