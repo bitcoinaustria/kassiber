@@ -39,6 +39,23 @@ fn field(value: &Value, key: &str) -> String {
 }
 
 #[test]
+fn encryption_failure_does_not_publish_or_select_the_new_set() {
+    let f = Fixture::new();
+    f.create("Original", false);
+    let before = std::fs::read(f.catalog()).unwrap();
+    let create =
+        |pass: &str| projects::create_for_desktop(&f.context, "Second", None, true, Some(pass));
+    assert!(create("invalid\0passphrase").is_err());
+    assert_eq!(std::fs::read(f.catalog()).unwrap(), before);
+    let second = create("disposable test passphrase").unwrap();
+    assert!(second.encrypted);
+    assert_eq!(
+        create("another test passphrase").unwrap_err().code,
+        "project_exists"
+    );
+}
+
+#[test]
 fn project_list_on_new_install_does_not_create_a_default_project() {
     let f = Fixture::new();
     let result = f.run("projects.list", dict::<&str>([]));

@@ -901,6 +901,9 @@ application of active settings. Changes after preview require fresh review.
 inside the current database. The daemon makes this workspace current and
 clears the active book until the user creates or switches to a book. A new
 book set uses `ui.projects.create` and has a separate database.
+Encrypted creation initializes and verifies the database in a temporary
+directory before publishing the new folder and selecting it in the catalog.
+An encryption failure leaves the previous selection unchanged.
 
 `ui.workspace.delete` accepts
 `{"confirm":"DELETE","confirm_workspace":"..."}` for the current group.

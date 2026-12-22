@@ -625,7 +625,7 @@ mod tests {
             home: home.path().to_owned(),
             environ: Default::default(),
         };
-        let root = create_for_desktop(&ctx, "Source", None, true)
+        let root = create_for_desktop(&ctx, "Source", None, true, None)
             .unwrap()
             .path
             .join("data");
@@ -874,7 +874,7 @@ mod tests {
             "stale_context"
         );
         let args = plan(db, &ctx, &root);
-        create_for_desktop(&ctx, "Destination", None, false).unwrap();
+        create_for_desktop(&ctx, "Destination", None, false, None).unwrap();
         assert_eq!(
             execute(db, &ctx, &root, &args, true).unwrap_err().code,
             "project_exists"

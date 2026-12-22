@@ -165,15 +165,10 @@ fn create(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> {
         // publishing the new project as selected in the catalog.
         daemon.agent_access.end_lease(true)?;
     }
-    let mut entry = daemon.store.project_catalog(ProjectCatalog::Create {
-        name,
-        project_id,
-        select,
-    })?;
-    if let Some(secret) = &secret {
-        daemon
-            .store
-            .create_encrypted_database(&field(&entry, "database"), secret)?;
+    let mut entry = daemon
+        .store
+        .create_project(name, project_id, select, secret.as_ref())?;
+    if secret.is_some() {
         entry = daemon.store.project_catalog(ProjectCatalog::Opened {
             project_id: &field(&entry, "id"),
             data_root: &field(&entry, "data_root"),

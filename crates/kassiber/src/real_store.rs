@@ -969,11 +969,6 @@ impl BookStore for RealStore {
                 ))
             }
             ProjectCatalog::Get(id) => catalog::get_project(&context, id)?,
-            ProjectCatalog::Create {
-                name,
-                project_id,
-                select,
-            } => catalog::create_for_desktop(&context, name, project_id, select)?,
             ProjectCatalog::Opened {
                 project_id,
                 data_root,
@@ -1002,13 +997,22 @@ impl BookStore for RealStore {
         };
         Ok(catalog::payload(&entry))
     }
-    fn create_encrypted_database(
+    fn create_project(
         &self,
-        database: &str,
-        passphrase: &Secret,
-    ) -> Result<(), AppError> {
-        kassiber_store::encryption::create_empty_database(Path::new(database), passphrase.expose())
-            .map_err(error)
+        name: &str,
+        project_id: Option<&str>,
+        select: bool,
+        passphrase: Option<&Secret>,
+    ) -> Result<Value, AppError> {
+        use kassiber_setup::projects as catalog;
+        let entry = catalog::create_for_desktop(
+            &context()?,
+            name,
+            project_id,
+            select,
+            passphrase.map(Secret::expose),
+        )?;
+        Ok(catalog::payload(&entry))
     }
     fn runtime_config_for(&self, data_root: &str) -> Result<RuntimeConfig, AppError> {
         let resolved = context()?

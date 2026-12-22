@@ -138,13 +138,6 @@ pub enum ProjectCatalog<'a> {
     },
     /// `get_project(id)`.
     Get(&'a str),
-    /// `create_project(name, project_id=..., select=...,
-    /// replace_existing=False, allow_existing_database=False)`.
-    Create {
-        name: &'a str,
-        project_id: Option<&'a str>,
-        select: bool,
-    },
     /// `mark_project_opened(id, data_root, select)` when `stamp`, otherwise
     /// `refresh_project_metadata(id, data_root)`.
     Opened {
@@ -1047,9 +1040,15 @@ pub trait BookStore: Send + Sync {
     fn project_catalog(&self, _operation: ProjectCatalog<'_>) -> Result<Value, AppError> {
         Err(not_implemented("store", "the project catalog"))
     }
-    /// `create_empty_encrypted_database(database, passphrase)`.
-    fn create_encrypted_database(&self, _database: &str, _: &Secret) -> Result<(), AppError> {
-        Err(not_implemented("store", "encrypted database creation"))
+    /// Only publish a new catalog entry once any requested encryption succeeded.
+    fn create_project(
+        &self,
+        _name: &str,
+        _id: Option<&str>,
+        _select: bool,
+        _passphrase: Option<&Secret>,
+    ) -> Result<Value, AppError> {
+        Err(not_implemented("store", "project creation"))
     }
     /// `load_runtime_config(resolve_effective_env_file(None, data_root))`,
     /// without creating the layout.
