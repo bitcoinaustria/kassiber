@@ -714,30 +714,44 @@
     "hideHint": "You can show it again in Settings → Desktop → Developer tools."
   },
   "network": {
-    "outboundConnections": "Outbound connections",
+    "outboundConnections": "Connections",
     "checkConnections": "Check connections",
     "loading": "Loading connections…",
     "loadError": "Could not load configured connections.",
     "noneConfigured": "Nothing is connected.",
     "addConnection": "Add a connection",
-    "columnState": "State",
-    "columnConnection": "Connection",
-    "columnEndpoint": "Endpoint",
     "sample": {
       "tag": "Sample",
       "note": "Demo book: sample connections. Nothing is contacted."
     },
+    "checked": {
+      "reachable_one": "{{count}} reachable",
+      "reachable_other": "{{count}} reachable",
+      "unreachable_one": "{{count}} unreachable",
+      "unreachable_other": "{{count}} unreachable"
+    },
+    "kinds": {
+      "bitcoin": "Bitcoin",
+      "liquid": "Liquid",
+      "lightning": "Lightning",
+      "btcpay": "BTCPay",
+      "exchange": "Exchanges",
+      "prices": "Prices"
+    },
     "exposure": {
-      "offline": "Offline: nobody sees your wallets' queries.",
-      "own": "Your wallets ask only your own servers.",
-      "shielded": "Your wallets ask other people's servers, but through Tor or a proxy.",
-      "exposed_one": "{{count}} server run by someone else sees your wallets' addresses and your IP address.",
-      "exposed_other": "{{count}} servers run by someone else see your wallets' addresses and your IP address.",
-      "remoteItem": "{{name}}: someone else's server, without Tor or a proxy",
-      "shieldedItem": "{{name}}: someone else's server through Tor or a proxy; it sees addresses but not your IP address",
-      "hint": "Use your own server or Tor. If a server in the list is yours, mark it as yours in the settings.",
-      "prices": "Prices come from {{name}}. It sees your IP address but no wallet data.",
-      "manage": "Open privacy"
+      "exposed_one": "Someone else's server sees your addresses and IP.",
+      "exposed_other": "{{count}} servers run by others see your addresses and IP.",
+      "device": "On this computer",
+      "lan": "In your network",
+      "among_one": "{{count}} run by someone else",
+      "among_other": "{{count}} run by others",
+      "own": "Your own server",
+      "shielded": "Someone else's server via Tor or proxy, sees addresses",
+      "foreign": "Someone else's server, sees addresses and IP",
+      "unused": "Saved, not in use",
+      "account": "Your account at the exchange",
+      "prices": "Sees your IP, no wallet data",
+      "manage": "Privacy settings"
     },
     "route": {
       "tor": "Tor",
@@ -756,8 +770,8 @@
       "sample": "Sample connections (demo book)"
     },
     "health": {
-      "healthy": "Healthy",
-      "failed": "Failed",
+      "healthy": "Reachable",
+      "failed": "Unreachable",
       "checking": "Checking",
       "notCheckable": "Not checkable",
       "notChecked": "Not checked",

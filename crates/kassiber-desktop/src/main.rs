@@ -587,6 +587,55 @@ fn scene_network_privacy(a: &mut App, remote: bool) {
     a.shell.toggle(shell::Popup::Network);
 }
 
+/// SYNTHETIC: more connections beside those of `scene_network_privacy`, as a check left them.
+fn scene_network_many(a: &mut App) {
+    let more = [
+        (
+            "Büro-Fulcrum",
+            "electrum",
+            "bitcoin",
+            "ssl://10.0.0.4:50002",
+        ),
+        (
+            "Liquid-Esplora",
+            "esplora",
+            "liquid",
+            "https://blockstream.info/liquid/api",
+        ),
+        ("LND Shop", "lnd", "bitcoin", "https://10.0.0.5:8080"),
+        ("Core Lightning", "coreln", "bitcoin", "cln://local"),
+        ("Shop", "btcpay", "bitcoin", "https://pay.example.org"),
+        ("Kraken", "kraken", "bitcoin", "https://api.kraken.com"),
+        (
+            "Bitpanda",
+            "bitpanda",
+            "bitcoin",
+            "https://api.bitpanda.com",
+        ),
+        ("Bitvavo", "bitvavo", "bitcoin", "https://api.bitvavo.com"),
+    ];
+    if let Some(list) = a.reads.get_mut("ui.backends.settings.list")
+        && let Some(list) = list.data["backends"].as_array_mut()
+    {
+        list.extend(more.iter().map(|(name, kind, chain, url)| {
+            serde_json::json!({"name": name, "display_name": name, "kind": kind, "chain": chain,
+                "network": "main", "url": url, "has_url": true, "is_default": false,
+                "wallet_refs": ["Privat/Privat/Alltag"]})
+        }));
+        a.shell.probes = list
+            .iter()
+            .filter_map(|b| b["name"].as_str())
+            .map(|name| {
+                let probe = match name {
+                    "LND Shop" => shell::Probe::Failed("connection refused".into()),
+                    _ => shell::Probe::Ok,
+                };
+                (name.to_owned(), probe)
+            })
+            .collect();
+    }
+}
+
 /// The network dropdown as a demo visitor sees it. SYNTHETIC: `demo.preview` shows the demo's
 /// sample connections on the open book without opening a demo (nothing is created, and nothing
 /// else treats the book as the demo). Scenes run with `KASSIBER_NO_EGRESS`, so the dropdown
@@ -828,6 +877,11 @@ static SCENES: &[crate::app::Scene] = &[
     // SYNTHETIC: saved servers, injected; nothing is contacted.
     ("network-privacy", |a| scene_network_privacy(a, true)),
     ("network-privacy-own", |a| scene_network_privacy(a, false)),
+    // The same with many connections of every kind, checked, one of them down.
+    ("network-many", |a| {
+        scene_network_privacy(a, true);
+        scene_network_many(a);
+    }),
     // The demo book's dropdown: three sample rows, tagged, and no Check connections.
     ("network-demo", scene_network_demo),
     ("network-demo-de", |a| {

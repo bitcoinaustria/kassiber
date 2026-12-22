@@ -1,155 +1,108 @@
-//! Who sees the wallets' queries, as one colour beside the network button and a checklist in its
-//! dropdown. Judged from saved settings alone; nothing is contacted.
+//! Whose servers the connections are, and what one run by someone else gets to see. Stated from
+//! saved settings alone; nothing is contacted.
 //!
-//! It covers the servers wallets ask: they see addresses. A price source sees only an IP address
-//! and that prices are fetched, so the dropdown names it and the colour leaves it out.
+//! Only facts, never a promise: that a server is the user's own does not say that nobody
+//! watches the line to it. So a server run by someone else is marked, and nothing is marked safe.
 
-use rune::{Color, El, col, row, text};
+use rune::El;
 
+use super::network::{demo, exchange, listed, offline};
 use crate::app::App;
-use crate::i18n::{t, tc, tr};
+use crate::i18n::{t, tc};
 use crate::settings::model::{self, Backend, Net, Posture};
 use crate::theme::Tk;
-use crate::ui::dot;
 
-/// The weakest server wallets use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Level {
-    /// Offline, or only the user's own servers.
-    Own,
-    /// Someone else's server, but through Tor or a proxy.
-    Shielded,
-    /// Someone else's server sees the IP address and the addresses.
-    Exposed,
+/// What the dropdown lists: the servers, and the price source while live prices are on.
+pub(super) fn list(app: &App) -> Vec<Backend> {
+    let servers = serde_json::json!({ "backends": listed(app) });
+    let maintenance = app.read("ui.maintenance.settings").filter(|_| !demo(app));
+    let mut list = model::backends(Some(&servers), maintenance);
+    list.retain(|b| b.on);
+    list
 }
 
-fn list(app: &App) -> Vec<Backend> {
-    let maintenance = app.read("ui.maintenance.settings");
-    model::backends(app.read("ui.backends.settings.list"), maintenance)
+/// Whether wallets ask this server: one names it, or it is the default, which serves the others.
+/// An exchange knows its account and a price source an IP address; neither sees a wallet.
+fn asked(b: &Backend) -> bool {
+    b.net_kind != Net::Fx
+        && !exchange(&b.kind.as_deref().unwrap_or("").to_lowercase())
+        && (b.is_default || !b.wallet_refs.is_empty())
 }
-
-/// The servers wallets ask: those a wallet names, and the default, which serves the others.
-fn asked(app: &App) -> Vec<(Backend, Posture)> {
-    let used = |b: &Backend| b.net_kind != Net::Fx && (b.is_default || !b.wallet_refs.is_empty());
-    list(app)
-        .into_iter()
-        .filter(|b| b.on && used(b))
-        .map(|b| {
-            let posture = model::backend_trust(&b).posture;
-            (b, posture)
-        })
-        .collect()
-}
-
-/// `None` in the demo and while no wallet has a server to ask.
-pub(super) fn level(app: &App) -> Option<Level> {
-    if super::network::demo(app) {
-        return None;
-    }
-    if super::network::offline(app) {
-        return Some(Level::Own);
-    }
-    asked(app)
-        .into_iter()
-        .map(|(_, posture)| match posture {
-            Posture::OnDevice | Posture::SelfHosted => Level::Own,
-            Posture::Shielded => Level::Shielded,
-            Posture::Remote => Level::Exposed,
-        })
-        .max_by_key(|level| *level as u8)
-}
-
-pub(super) fn tone(tk: &Tk, level: Level) -> Color {
-    match level {
-        Level::Own => tk.good.text,
-        Level::Shielded => tk.muted_fg,
-        Level::Exposed => tk.warn.text,
-    }
+fn exposed(b: &Backend) -> bool {
+    asked(b) && model::backend_trust(b).posture == Posture::Remote
 }
 
 fn key(name: &str) -> String {
     format!("chrome:network.exposure.{name}")
 }
 
-/// One line for the button's tooltip and the dropdown's heading.
-pub(super) fn summary(app: &App, level: Level) -> String {
-    let count = |posture: Posture| asked(app).iter().filter(|(_, p)| *p == posture).count();
-    match level {
-        Level::Own if super::network::offline(app) => t(&key("offline")),
-        Level::Own => t(&key("own")),
-        Level::Shielded => t(&key("shielded")),
-        Level::Exposed => tc(&key("exposed"), count(Posture::Remote), &[]),
+/// The title bar's hint while someone else's server sees the wallets' addresses.
+pub(super) fn warning(app: &App) -> Option<String> {
+    if demo(app) || offline(app) {
+        return None;
     }
+    let count = list(app).iter().filter(|b| exposed(b)).count();
+    (count > 0).then(|| tc(&key("exposed"), count, &[]))
 }
 
-/// The checklist: what keeps the queries from staying with the user, and where to change it.
-pub(super) fn section(app: &App, tk: &Tk) -> Option<El> {
-    let level = level(app)?;
-    let line = |s: String| {
-        text(s)
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg)
-            .wrap()
-            .w_full()
+/// Whether an address is this very computer and not another one in the user's network.
+fn loopback(url: &str) -> bool {
+    let host = model::endpoint_host(url);
+    host == "localhost"
+        || host == "::1"
+        || host.starts_with("127.")
+        || host.ends_with(".localhost")
+        || url.trim().to_lowercase().starts_with("cln://local")
+}
+
+/// One line on whose server `b` is, and whether it is worth a warning.
+pub(super) fn fact(app: &App, b: &Backend) -> (String, bool) {
+    if demo(app) {
+        return (t("chrome:network.sample.tag"), false);
+    }
+    let name = match model::backend_trust(b).posture {
+        _ if b.net_kind == Net::Fx => "prices",
+        _ if exchange(&b.kind.as_deref().unwrap_or("").to_lowercase()) => "account",
+        Posture::OnDevice if loopback(&b.url) => "device",
+        Posture::OnDevice => "lan",
+        Posture::SelfHosted => "own",
+        _ if !asked(b) => "unused",
+        Posture::Shielded => "shielded",
+        Posture::Remote => "foreign",
     };
-    let mut body = col().w(0.0).grow(1.0).gap(tk.r(0.25)).child(
-        text(summary(app, level))
-            .font(tk.tsm(500.0))
-            .color(tk.fg)
-            .wrap()
-            .w_full(),
-    );
-    if level != Level::Own {
-        for (b, posture) in asked(app) {
-            let how = match posture {
-                Posture::Remote => "remoteItem",
-                Posture::Shielded => "shieldedItem",
-                Posture::OnDevice | Posture::SelfHosted => continue,
-            };
-            body = body.child(line(tr(&key(how), &[("name", &b.name)])));
-        }
-        body = body.child(line(t(&key("hint"))));
+    (t(&key(name)), exposed(b) && !offline(app))
+}
+
+pub(super) fn open(app: &mut App, section: &str) {
+    app.shell.popup = None;
+    crate::settings::open_section(app, section);
+}
+
+/// The way to the settings that decide all this.
+pub(super) fn manage(app: &App, tk: &Tk) -> Option<El> {
+    if demo(app) {
+        return None;
     }
-    if !super::network::offline(app) {
-        let prices = list(app)
-            .into_iter()
-            .find(|b| b.net_kind == Net::Fx && b.on)
-            .filter(|b| model::backend_trust(b).posture == Posture::Remote);
-        if let Some(b) = prices {
-            body = body.child(line(tr(&key("prices"), &[("name", &b.name)])));
-        }
-    }
-    let manage = crate::ui::button::button(
-        tk,
-        "sh-net-exposure-manage",
-        crate::ui::button::Variant::Outline,
-        crate::ui::button::Size::Xs,
-        None,
-        &t(&key("manage")),
-        true,
-    )
-    .on_press(|a: &mut App| {
-        a.shell.popup = None;
-        crate::settings::open_section(a, "privacy");
-    });
+    let label = t(&key("manage"));
     Some(
-        row()
-            .key("sh-net-exposure")
-            .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
-            .gap(tk.r(0.75))
-            .items_start()
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .border_layout()
-            .child(
-                row()
-                    .h(tk.r(1.25))
-                    .center_y()
-                    .child(dot(tk.r(0.625), tone(tk, level))),
-            )
-            .child(body)
-            .child(manage),
+        rune::col().w_full().padding(super::menu_pad(tk)).child(
+            super::network::entry(tk, "sh-net-exposure-manage".into())
+                .min_h(tk.r(2.25))
+                .child(crate::ui::ic(
+                    &crate::icons::SLIDERS_HORIZONTAL,
+                    tk.r(1.0),
+                    tk.muted_fg,
+                ))
+                .child(
+                    rune::text(label.clone())
+                        .font(tk.tsm(400.0))
+                        .color(tk.muted_fg),
+                )
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .on_press(|a: &mut App| open(a, "privacy")),
+        ),
     )
 }
 
@@ -189,9 +142,10 @@ mod tests {
         b
     }
 
-    /// The weakest server a wallet uses decides. One that is only saved asks nothing.
+    /// Only someone else's server that a wallet asks is worth a mark. The user's own, one behind
+    /// Tor, one only saved, an exchange account and a price source are not.
     #[test]
-    fn the_weakest_server_in_use_decides() {
+    fn only_a_foreign_server_in_use_is_marked() {
         let used = json!({"wallet_refs": ["b/p/w"]});
         let own = server("tcp://192.168.1.5:50001", json!({"is_default": true}));
         let idle = server("ssl://electrum.example:50002", json!({}));
@@ -199,37 +153,27 @@ mod tests {
             "tcp://abcdefghij.onion:50001",
             json!({"wallet_refs": ["b/p/w"], "tor_proxy": "socks5h://127.0.0.1:9050"}),
         );
-        let remote = server("ssl://electrum.example:50002", used);
-        for (servers, expected) in [
-            (vec![], None),
-            (vec![idle.clone()], None),
-            (vec![own.clone(), idle], Some(Level::Own)),
-            (vec![own.clone(), tor.clone()], Some(Level::Shielded)),
-            (vec![own, tor, remote], Some(Level::Exposed)),
-        ] {
-            assert_eq!(level(&with(json!(servers))), expected, "{servers:?}");
-        }
+        let cln = json!({"kind": "coreln", "wallet_refs": ["b/p/w"]});
+        let cln = server("cln://local", cln);
+        let kraken = json!({"kind": "kraken", "wallet_refs": ["b/p/w"]});
+        let kraken = server("https://api.kraken.com", kraken);
         let mine = json!({"wallet_refs": ["b/p/w"], "infrastructure_owner": "self"});
         let mine = server("ssl://node.example:50002", mine);
-        assert_eq!(level(&with(json!([mine]))), Some(Level::Own));
-    }
-
-    #[test]
-    fn offline_is_private_whatever_is_saved_and_prices_never_colour() {
-        let remote = server("ssl://electrum.example:50002", json!({"is_default": true}));
-        let mut app = with(json!([remote]));
-        assert_eq!(level(&app), Some(Level::Exposed));
-        let network = json!({"offline": true, "environment_blocked": false});
-        read(&mut app, "ui.network.offline", network);
-        assert_eq!(level(&app), Some(Level::Own));
-
-        let own = server("tcp://127.0.0.1:50001", json!({"is_default": true}));
-        let mut app = with(json!([own]));
+        let remote = server("ssl://electrum.example:50002", used);
+        let mut app = with(json!([own, idle, tor, cln, kraken, mine]));
         let live = json!({"settings": {"market_rate_provider": "coinbase-exchange",
             "source_classes": {"market_rates": true}}});
         read(&mut app, "ui.maintenance.settings", live);
-        assert_eq!(level(&app), Some(Level::Own));
-        assert!(section(&app, &Tk::new(true, 1.0)).is_some());
+        assert_eq!(warning(&app), None);
+        assert_eq!(list(&app).len(), 7);
+        assert!(list(&app).iter().all(|b| !fact(&app, b).1));
+
+        let mut app = with(json!([own, remote]));
+        assert!(warning(&app).is_some());
+        assert_eq!(list(&app).iter().filter(|b| fact(&app, b).1).count(), 1);
+        let network = json!({"offline": true, "environment_blocked": false});
+        read(&mut app, "ui.network.offline", network);
+        assert_eq!(warning(&app), None);
         assert!(app.sent.is_empty(), "{:?}", app.sent);
     }
 }

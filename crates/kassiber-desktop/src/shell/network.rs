@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 
 use super::{Popup, Probe, mount_popup};
 use crate::app::{App, Reply};
-use crate::i18n::t;
+use crate::i18n::{t, tc};
 use crate::icons as I;
+use crate::settings::model::{Backend, Net};
 use crate::theme::Tk;
 use crate::ui::button;
 use crate::ui::{dot, ic};
@@ -52,7 +53,7 @@ pub(super) fn demo(app: &App) -> bool {
 }
 
 /// The rows the dropdown lists: the book's backends, or in the demo the sample rows.
-fn listed(app: &App) -> Vec<Value> {
+pub(super) fn listed(app: &App) -> Vec<Value> {
     if demo(app) {
         demo_samples()
     } else {
@@ -300,14 +301,14 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if open {
         b = b.fill(button::soft_fill(tk));
     }
-    // The dot is who sees the wallets' queries; the glyph stays the connection's state.
-    let exposure = super::exposure::level(app);
+    // The glyph is the connection's state. The dot only says that someone else's server sees
+    // addresses; its absence promises nothing.
     let mut says = label(s);
     let mut mark = None;
-    if let Some(level) = exposure {
-        says = format!("{says}\n{}", super::exposure::summary(app, level));
+    if let Some(warning) = super::exposure::warning(app) {
+        says = format!("{says}\n{warning}");
         mark = Some(
-            dot(tk.r(0.4375), super::exposure::tone(tk, level))
+            dot(tk.r(0.4375), tk.warn.text)
                 .absolute(tk.r(1.25), tk.r(1.1875))
                 .a11y_hidden(),
         );
@@ -340,35 +341,15 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     b
 }
 
-/// `backendProtocolLabel` (settings/SettingsModel.ts).
-fn protocol_label(b: &Value) -> String {
-    match b["kind"]
-        .as_str()
-        .unwrap_or_default()
-        .to_lowercase()
-        .as_str()
-    {
-        "esplora" | "liquid-esplora" => "Explorer API".into(),
-        "electrum" => "Electrum / Fulcrum".into(),
-        "bitcoinrpc" => "Bitcoin Core RPC".into(),
-        "btcpay" => "BTCPay".into(),
-        "lnd" => "LND REST".into(),
-        "coreln" => "Core Lightning".into(),
-        _ if b["net"].as_str() == Some("FX") => "Rate provider".into(),
-        _ => "Endpoint".into(),
-    }
-}
-
 fn panel(app: &App, tk: &Tk) -> El {
     let is_offline = offline(app);
     let in_demo = demo(app);
-    // `w-[min(64rem,calc(100vw-1rem))]` inside the menu surface (`p-1`, 1 px border).
     // Before the first layout the window width is unknown (0): take the full width then, as a
     // headless snapshot's single frame does.
     let width = if app.shell.window_w > 0.0 {
-        tk.r(64.0).min(app.shell.window_w - tk.rem)
+        tk.r(25.0).min(app.shell.window_w - tk.rem)
     } else {
-        tk.r(64.0)
+        tk.r(25.0)
     };
     // The switch is the preference: drawing the combined state made it read "off" under
     // KASSIBER_NO_EGRESS, and a press then wrote the preference it already had.
@@ -429,18 +410,19 @@ fn panel(app: &App, tk: &Tk) -> El {
     if !in_demo {
         controls = controls.child(check);
     }
+    let summary = checked_summary(app);
     let header = super::popover_header(
         tk,
         &t("chrome:network.outboundConnections"),
-        None,
+        summary.as_deref(),
         Some(controls),
     );
-    let list = listed(app);
+    let list = super::exposure::list(app);
     let pad = super::menu_pad(tk);
     let mut wrap = col().key("sh-net-body").w_full().padding(pad);
     if !in_demo && app.read("ui.backends.settings.list").is_none() {
         wrap = wrap.child(
-            row().w_full().px(tk.r(0.5)).py(tk.r(1.0)).child(
+            row().w_full().px(tk.r(0.625)).py(tk.r(1.0)).child(
                 text(t("chrome:network.loading"))
                     .font(tk.tsm(400.0))
                     .color(tk.muted_fg),
@@ -450,7 +432,7 @@ fn panel(app: &App, tk: &Tk) -> El {
         wrap = wrap.child(
             col()
                 .w_full()
-                .px(tk.r(0.5))
+                .px(tk.r(0.625))
                 .py(tk.r(1.0))
                 .gap(tk.r(0.75))
                 .child(
@@ -472,174 +454,20 @@ fn panel(app: &App, tk: &Tk) -> El {
                 ),
         );
     } else {
-        // `table-fixed` with columns 4rem / 30rem / 26rem, stretched to the table's width.
-        let table_w = width - 2.0 - 2.0 * pad;
-        let scale = table_w / tk.r(60.0);
-        let cols = [tk.r(4.0) * scale, tk.r(30.0) * scale, tk.r(26.0) * scale];
-        let head = |s: &str, w: f32| {
-            row()
-                .w(w)
-                .h(tk.r(2.5))
-                .px(tk.r(0.5))
-                .center_y()
-                .child(text(s.to_owned()).font(tk.tsm(500.0)).color(tk.fg))
-        };
-        wrap = wrap.child(
-            row()
-                .w_full()
-                .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-                .border_layout()
-                .child(head(&t("chrome:network.columnState"), cols[0]))
-                .child(head(&t("chrome:network.columnConnection"), cols[1]))
-                .child(head(&t("chrome:network.columnEndpoint"), cols[2])),
-        );
-        let mut rows = col()
-            .w_full()
-            .max_h(tk.r(8.0 * 3.25))
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .border_layout()
-            .scroll(rune::ScrollSpec {
-                stick_bottom: false,
-            });
-        let n = list.len();
-        for (i, b) in list.iter().enumerate() {
-            let name = b["name"].as_str().unwrap_or_default();
-            let display = b["display_name"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(name);
-            let probe = app
-                .shell
-                .probes
-                .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, p)| p.clone());
-            // `connectionDotClassName`: unknown `bg-muted-foreground/35`, unavailable slate-400.
-            let (color, state_text) = match &probe {
-                _ if in_demo && !is_offline => (
-                    tk.muted_fg.alpha(0.35),
-                    t("chrome:network.health.notContacted"),
-                ),
-                _ if is_offline => (
-                    rune::color::hex("#94a3b8").unwrap(),
-                    t("chrome:network.health.offline"),
-                ),
-                None => (
-                    tk.muted_fg.alpha(0.35),
-                    t("chrome:network.health.notChecked"),
-                ),
-                Some(Probe::Waiting) | Some(Probe::Running) => (
-                    rune::color::hex("#f59e0b").unwrap(),
-                    t("chrome:network.health.checking"),
-                ),
-                Some(Probe::Ok) => (
-                    rune::color::hex("#10b981").unwrap(),
-                    t("chrome:network.health.healthy"),
-                ),
-                Some(Probe::Failed(_)) => (
-                    rune::color::hex("#ef4444").unwrap(),
-                    t("chrome:network.health.failed"),
-                ),
-            };
-            let title = match &probe {
-                Some(Probe::Failed(e)) => e.clone(),
-                _ => state_text.clone(),
-            };
-            let subtitle = format!("{} · {state_text}", protocol_label(b));
-            let url = b["url"].as_str().unwrap_or_default().trim().to_owned();
-            // The name, and in the demo its **Sample** tag (the demo's amber flask).
-            let mut name_line = row().w_full().min_w(0.0).gap(tk.r(0.5)).center_y().child(
-                crate::ui::oneline::revealed(display.to_owned(), crate::ui::oneline::Cut::Middle)
-                    .font(tk.tsm(500.0))
-                    .color(tk.fg)
-                    .shrink(),
-            );
-            if in_demo {
-                name_line = name_line.child(crate::ui::tag(
-                    tk,
-                    crate::demo::amber(tk),
-                    Some(&I::FLASK_CONICAL),
-                    t("chrome:network.sample.tag"),
-                ));
+        let mut groups = col().w_full().max_h(tk.r(28.0)).scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
+        // A few read best as they are; many fold into one line per kind.
+        if list.len() <= FEW {
+            for b in &list {
+                groups = groups.child(server(app, tk, b, true));
             }
-            let mut conn = col()
-                .key(format!("sh-net-conn{i}"))
-                .shrink()
-                .child(name_line)
-                .child(
-                    text(subtitle.clone())
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate()
-                        // The whole line (protocol and state, or the failure reason).
-                        .help(if title == state_text {
-                            subtitle.clone()
-                        } else {
-                            format!("{subtitle}\n{title}")
-                        }),
-                );
-            // Endpoint cut in the middle at the column's width: scheme and host on the left,
-            // port and path on the right (`abbreviateEndpointMiddle`).
-            let mut endpoint = row()
-                .key(format!("sh-net-endpoint{i}"))
-                .shrink()
-                .help(url.clone())
-                .child(
-                    text(url.clone())
-                        .font(tk.txs(400.0).mono())
-                        .color(tk.muted_fg)
-                        .truncate_middle(),
-                );
-            // A real row opens its settings; a sample row has none to open.
-            if !in_demo {
-                conn = conn
-                    .role("button")
-                    .label(format!("{display} {subtitle}"))
-                    .focusable(true)
-                    .on_press(crate::settings::open);
-                endpoint = endpoint
-                    .role("button")
-                    .label(url.clone())
-                    .focusable(true)
-                    .on_press(crate::settings::open);
+        } else {
+            for group in groups_of(app, list) {
+                groups = groups.child(group.view(app, tk));
             }
-            let mut r = row()
-                .key(format!("sh-net-row{i}"))
-                .w_full()
-                .h(tk.r(3.25))
-                .center_y()
-                .hover(tk.muted.alpha(0.5))
-                .child(
-                    row().w(cols[0]).px(tk.r(0.5)).center_y().child(
-                        dot(tk.r(0.625), color)
-                            .label(state_text.clone())
-                            .help(title.clone()),
-                    ),
-                )
-                .child(
-                    row()
-                        .w(cols[1])
-                        .min_w(0.0)
-                        .px(tk.r(0.5))
-                        .center_y()
-                        .child(conn),
-                )
-                .child(
-                    row()
-                        .w(cols[2])
-                        .min_w(0.0)
-                        .px(tk.r(0.5))
-                        .center_y()
-                        .child(endpoint),
-                );
-            if i + 1 < n {
-                r = r
-                    .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-                    .border_layout();
-            }
-            rows = rows.child(r);
         }
-        wrap = wrap.child(rows);
+        wrap = wrap.child(groups);
     }
     let mut out = col()
         .w(width)
@@ -662,7 +490,6 @@ fn panel(app: &App, tk: &Tk) -> El {
                     .shrink(),
             )
     };
-    out = out.children(super::exposure::section(app, tk));
     // Offline first, so a demo panel still ends with its sample note.
     if let Some(key) = offline_note(app) {
         out = out.child(note(key));
@@ -670,7 +497,291 @@ fn panel(app: &App, tk: &Tk) -> El {
     if in_demo {
         out = out.child(note("chrome:network.sample.note").key("sh-net-sample-note"));
     }
-    out
+    out.children(super::exposure::manage(app, tk))
+}
+
+/// What the last check found, once there was one: `8 reachable · 1 failed`.
+fn checked_summary(app: &App) -> Option<String> {
+    let count = |wanted: fn(&Probe) -> bool| {
+        let probes = app.shell.probes.iter();
+        probes.filter(|(_, probe)| wanted(probe)).count()
+    };
+    let ok = count(|p| *p == Probe::Ok);
+    let failed = count(|p| matches!(p, Probe::Failed(_)));
+    let parts: Vec<String> = [("reachable", ok), ("unreachable", failed)]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(name, n)| tc(&format!("chrome:network.checked.{name}"), n, &[]))
+        .collect();
+    (!parts.is_empty() && !offline(app)).then(|| parts.join(" · "))
+}
+
+/// The kinds of connection, in the order the dropdown lists them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Bitcoin,
+    Liquid,
+    Lightning,
+    BtcPay,
+    Exchange,
+    Prices,
+}
+const KINDS: [Kind; 6] = [
+    Kind::Bitcoin,
+    Kind::Liquid,
+    Kind::Lightning,
+    Kind::BtcPay,
+    Kind::Exchange,
+    Kind::Prices,
+];
+impl Kind {
+    fn of(b: &Backend) -> Self {
+        let kind = b.kind.as_deref().unwrap_or("").to_lowercase();
+        match b.net_kind {
+            _ if exchange(&kind) => Self::Exchange,
+            _ if kind == "btcpay" => Self::BtcPay,
+            Net::Btc => Self::Bitcoin,
+            Net::Liquid => Self::Liquid,
+            Net::Ln => Self::Lightning,
+            Net::Fx => Self::Prices,
+        }
+    }
+    /// Glyph, fold key, and settings section.
+    fn parts(self) -> (&'static rune::Icon, &'static str, &'static str) {
+        match self {
+            Self::Bitcoin => (&I::BITCOIN, "bitcoin", "bitcoin"),
+            Self::Liquid => (&I::DROPLETS, "liquid", "liquid"),
+            Self::Lightning => (&I::ZAP, "lightning", "bitcoin"),
+            Self::BtcPay => (&I::RECEIPT, "btcpay", "bitcoin"),
+            Self::Exchange => (&I::ARROW_LEFT_RIGHT, "exchange", "bitcoin"),
+            Self::Prices => (&I::CHART_LINE, "prices", "market"),
+        }
+    }
+}
+/// An exchange account's API. It knows the account, not the wallets.
+pub(super) fn exchange(kind: &str) -> bool {
+    matches!(
+        kind,
+        "kraken"
+            | "coinbase"
+            | "binance"
+            | "bitpanda"
+            | "bitvavo"
+            | "bitstamp"
+            | "bitfinex"
+            | "bitcoinde"
+            | "coinos"
+    )
+}
+
+/// Up to this many connections show without folding.
+const FEW: usize = 5;
+
+struct Group {
+    kind: Kind,
+    servers: Vec<Backend>,
+    /// A failure never hides in a fold.
+    open: bool,
+}
+fn probe<'a>(app: &'a App, id: &str) -> Option<&'a Probe> {
+    let mut probes = app.shell.probes.iter();
+    probes.find(|(name, _)| name == id).map(|(_, probe)| probe)
+}
+fn groups_of(app: &App, list: Vec<Backend>) -> Vec<Group> {
+    let mut groups: Vec<Group> = KINDS
+        .into_iter()
+        .map(|kind| {
+            let of = list.iter().filter(|b| Kind::of(b) == kind);
+            let servers: Vec<Backend> = of.cloned().collect();
+            let failed = servers
+                .iter()
+                .any(|b| matches!(probe(app, &b.id), Some(Probe::Failed(_))));
+            Group {
+                kind,
+                servers,
+                open: failed,
+            }
+        })
+        .filter(|group| !group.servers.is_empty())
+        .collect();
+    groups.sort_by_key(|group| !group.open);
+    groups
+}
+
+/// How the last check went. Nothing before one: the row then has no state to show.
+fn mark(app: &App, tk: &Tk, probe: Option<&Probe>) -> Option<(Color, String)> {
+    if offline(app) || demo(app) {
+        return None;
+    }
+    let (color, name) = match probe? {
+        Probe::Ok => (tk.good.text, "healthy"),
+        Probe::Failed(_) => (tk.alert.text, "failed"),
+        Probe::Waiting | Probe::Running => (tk.muted_fg, "checking"),
+    };
+    Some((color, t(&format!("chrome:network.health.{name}"))))
+}
+
+impl Group {
+    fn view(&self, app: &App, tk: &Tk) -> El {
+        if let [only] = self.servers.as_slice() {
+            return server(app, tk, only, true);
+        }
+        let (glyph, name, _) = self.kind.parts();
+        let key = format!("sh-net-g-{name}");
+        let open = crate::settings::is_open(app, &key, self.open);
+        let title = t(&format!("chrome:network.kinds.{name}"));
+        let names: Vec<&str> = self.servers.iter().map(|b| b.name.as_str()).collect();
+        let worst = self
+            .servers
+            .iter()
+            .filter_map(|b| probe(app, &b.id))
+            .max_by_key(|p| match p {
+                Probe::Ok => 0,
+                Probe::Waiting | Probe::Running => 1,
+                Probe::Failed(_) => 2,
+            });
+        // Folded, the line names its servers, unless one of them is worth a warning.
+        let foreign = self
+            .servers
+            .iter()
+            .filter(|b| super::exposure::fact(app, b).1);
+        let foreign = foreign.count();
+        let (caption, ink) = match foreign {
+            _ if open => (String::new(), tk.muted_fg),
+            0 => (names.join(", "), tk.muted_fg),
+            n => (tc("chrome:network.exposure.among", n, &[]), tk.warn.text),
+        };
+        let mut head = entry(tk, key.clone())
+            .min_h(tk.r(2.25))
+            .child(ic(glyph, tk.r(1.0), tk.muted_fg))
+            .child(
+                text(title.clone())
+                    .font(tk.tsm(500.0))
+                    .color(tk.fg)
+                    .single_line(),
+            )
+            .child(
+                text(caption.clone())
+                    .font(tk.txs(400.0))
+                    .color(ink)
+                    .truncate()
+                    .w(0.0)
+                    .grow(1.0),
+            );
+        let state = mark(app, tk, worst);
+        let mut label = format!("{title}, {}", names.join(", "));
+        if let Some((color, state)) = state.filter(|_| !open) {
+            label = format!("{label}, {state}");
+            head = head.child(dot(tk.r(0.4375), color));
+        }
+        let head = head
+            .child(
+                text(crate::format::count(self.servers.len()))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg),
+            )
+            .child(ic(
+                if open {
+                    &I::CHEVRON_UP
+                } else {
+                    &I::CHEVRON_DOWN
+                },
+                tk.r(0.875),
+                tk.muted_fg,
+            ))
+            .role("button")
+            .label(label)
+            .expanded(open);
+        let first = self.open;
+        let head = head
+            .focusable(true)
+            .on_press(move |a: &mut App| crate::settings::toggle_open(a, &key, first));
+        let mut out = col().w_full().child(head);
+        if open {
+            for b in &self.servers {
+                out = out.child(server(app, tk, b, false));
+            }
+        }
+        out
+    }
+}
+
+/// One connection: its name, whose it is, and how the last check went. `alone` shows its kind,
+/// which its group says otherwise.
+fn server(app: &App, tk: &Tk, b: &Backend, alone: bool) -> El {
+    let (glyph, _, section) = Kind::of(b).parts();
+    let probe = probe(app, &b.id);
+    let state = mark(app, tk, probe);
+    let (fact, warns) = super::exposure::fact(app, b);
+    let mut help = format!("{}\n{}", crate::settings::model::protocol_label(b), b.url);
+    if let Some(Probe::Failed(error)) = probe {
+        help = format!("{help}\n{error}");
+    }
+    let label = [
+        Some(b.name.clone()),
+        Some(fact.clone()),
+        state.as_ref().map(|(_, state)| state.clone()),
+    ];
+    let label: Vec<String> = label.into_iter().flatten().collect();
+    let mut r = entry(tk, format!("sh-net-row-{}", b.id));
+    r = if alone {
+        r.child(ic(glyph, tk.r(1.0), tk.muted_fg))
+    } else {
+        r.pl(tk.r(2.25))
+    };
+    r = r
+        .child(
+            col()
+                .w(0.0)
+                .grow(1.0)
+                .gap(tk.r(0.125))
+                .child(
+                    crate::ui::oneline::revealed(b.name.clone(), crate::ui::oneline::Cut::Middle)
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg),
+                )
+                .child(
+                    text(fact)
+                        .font(tk.txs(400.0))
+                        .color(if warns { tk.warn.text } else { tk.muted_fg })
+                        .truncate(),
+                ),
+        )
+        .help(help);
+    if let Some((color, state)) = state {
+        // Only what is not as it should be needs words.
+        let words =
+            (probe != Some(&Probe::Ok)).then(|| text(state).font(tk.txs(400.0)).color(tk.muted_fg));
+        r = r.child(
+            row()
+                .gap(tk.r(0.375))
+                .center_y()
+                .children(words)
+                .child(dot(tk.r(0.4375), color)),
+        );
+    }
+    // A real row opens its settings; a sample row has none to open.
+    if demo(app) {
+        return r;
+    }
+    r.role("button")
+        .label(label.join(", "))
+        .focusable(true)
+        .on_press(move |a: &mut App| super::exposure::open(a, section))
+}
+
+/// One line of the dropdown's list.
+pub(super) fn entry(tk: &Tk, key: String) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .min_h(tk.r(2.875))
+        .px(tk.r(0.625))
+        .py(tk.r(0.3125))
+        .gap(tk.r(0.625))
+        .center_y()
+        .radius(tk.r(0.625))
+        .hover(tk.muted.alpha(0.5))
 }
 
 #[cfg(test)]
@@ -706,6 +817,65 @@ mod probe_tls_tests {
         );
         assert_eq!(probe_failure(&json!({"ok": false, "url": "u"})), Some(None));
         assert_eq!(probe_failure(&json!({"ok": true})), None);
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+    use crate::app::tests::{answer, inject, quiet_app};
+
+    fn with(servers: &[(&str, &str, &str)]) -> App {
+        let mut app = quiet_app();
+        let servers: Vec<Value> = servers
+            .iter()
+            .map(|(name, kind, chain)| {
+                json!({"name": name, "kind": kind, "chain": chain, "url": "https://example.org"})
+            })
+            .collect();
+        let id = inject(&mut app, "ui.backends.settings.list", "app.backends");
+        let data = json!({ "backends": servers });
+        answer(&mut app, &id, "ui.backends.settings.list", data);
+        app.pump();
+        app
+    }
+
+    /// Many connections fold into one line per kind, and the kind with a failure comes first
+    /// and open.
+    #[test]
+    fn many_connections_fold_by_kind_and_a_failure_stays_in_sight() {
+        let mut app = with(&[
+            ("a", "electrum", "bitcoin"),
+            ("b", "esplora", "bitcoin"),
+            ("c", "liquid-esplora", "liquid"),
+            ("d", "lnd", "bitcoin"),
+            ("e", "btcpay", "bitcoin"),
+            ("f", "kraken", ""),
+            ("g", "bitpanda", ""),
+        ]);
+        let shape = |app: &App| -> Vec<(&str, usize, bool)> {
+            groups_of(app, super::super::exposure::list(app))
+                .iter()
+                .map(|g| (g.kind.parts().1, g.servers.len(), g.open))
+                .collect()
+        };
+        assert_eq!(
+            shape(&app),
+            [
+                ("bitcoin", 2, false),
+                ("liquid", 1, false),
+                ("lightning", 1, false),
+                ("btcpay", 1, false),
+                ("exchange", 2, false),
+            ]
+        );
+        assert_eq!(checked_summary(&app), None);
+        app.shell.probes = vec![
+            ("a".into(), Probe::Ok),
+            ("g".into(), Probe::Failed("no answer".into())),
+        ];
+        assert_eq!(shape(&app)[0], ("exchange", 2, true));
+        assert!(checked_summary(&app).is_some());
     }
 }
 
@@ -752,7 +922,10 @@ mod demo_tests {
             ]
         );
         assert_eq!(
-            rows.iter().map(protocol_label).collect::<Vec<_>>(),
+            super::super::exposure::list(&app)
+                .iter()
+                .map(crate::settings::model::protocol_label)
+                .collect::<Vec<_>>(),
             ["Electrum / Fulcrum", "Explorer API", "Explorer API"]
         );
         for b in &rows {

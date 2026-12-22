@@ -188,13 +188,18 @@ in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
 override applies to installed-app CLI forwarding.
 
-A dot on the title bar's network button says who sees the wallets' queries:
-green while Kassiber is offline or wallets ask only the user's own servers,
-grey through Tor or a proxy, amber when someone else's server sees addresses and
-the IP address. The weakest server a wallet uses decides; a server that is only
-saved does not count. The dropdown lists what keeps it from green. It also names
-the price source, which sees an IP address but no wallet data and therefore does
-not colour the dot. All of it comes from saved settings; nothing is contacted.
+The title bar's network button opens **Connections**: every saved server and the
+price source, with its kind, whose it is, and how the last check went. Up to
+five show as they are. More fold into one line per kind (Bitcoin, Liquid,
+Lightning, BTCPay, exchanges, prices); a kind with an unreachable server comes
+first and open. The address and an error are in the tooltip.
+
+The panel states facts and promises nothing: a server of the user's own does not
+mean that nobody watches the line to it. So nothing is marked as safe. A server
+run by someone else that a wallet asks, without Tor or a proxy, is marked in
+amber, and so is the button in the title bar. A server that is only saved, an
+exchange account and the price source are not. All of it comes from saved
+settings; only **Check connections** contacts them.
 
 The 40 pt title bar aligns the page title with the content beside the expanded
 sidebar. Navigation and history stay on the left. Refresh, notifications,

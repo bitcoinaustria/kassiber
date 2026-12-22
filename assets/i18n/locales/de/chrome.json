@@ -714,30 +714,44 @@
     "hideHint": "Du kannst den Hinweis unter Einstellungen → Desktop → Entwicklerwerkzeuge wieder einblenden."
   },
   "network": {
-    "outboundConnections": "Ausgehende Verbindungen",
+    "outboundConnections": "Verbindungen",
     "checkConnections": "Verbindungen prüfen",
     "loading": "Verbindungen werden geladen…",
     "loadError": "Die konfigurierten Verbindungen konnten nicht geladen werden.",
     "noneConfigured": "Nichts ist verbunden.",
     "addConnection": "Verbindung hinzufügen",
-    "columnState": "Status",
-    "columnConnection": "Verbindung",
-    "columnEndpoint": "Endpunkt",
     "sample": {
       "tag": "Beispiel",
       "note": "Demo-Buch: Beispielverbindungen. Es wird nichts kontaktiert."
     },
+    "checked": {
+      "reachable_one": "{{count}} erreichbar",
+      "reachable_other": "{{count}} erreichbar",
+      "unreachable_one": "{{count}} nicht erreichbar",
+      "unreachable_other": "{{count}} nicht erreichbar"
+    },
+    "kinds": {
+      "bitcoin": "Bitcoin",
+      "liquid": "Liquid",
+      "lightning": "Lightning",
+      "btcpay": "BTCPay",
+      "exchange": "Börsen",
+      "prices": "Kurse"
+    },
     "exposure": {
-      "offline": "Offline: Niemand sieht Abfragen deiner Wallets.",
-      "own": "Deine Wallets fragen nur eigene Server.",
-      "shielded": "Deine Wallets fragen fremde Server, aber über Tor oder einen Proxy.",
-      "exposed_one": "{{count}} fremder Server sieht Adressen deiner Wallets und deine IP-Adresse.",
-      "exposed_other": "{{count}} fremde Server sehen Adressen deiner Wallets und deine IP-Adresse.",
-      "remoteItem": "{{name}}: fremder Server, ohne Tor oder Proxy",
-      "shieldedItem": "{{name}}: fremder Server über Tor oder Proxy, sieht Adressen, aber nicht deine IP-Adresse",
-      "hint": "Nutze einen eigenen Server oder Tor. Gehört dir ein Server in der Liste, markiere ihn in den Einstellungen als deinen.",
-      "prices": "Kurse kommen von {{name}}. Dort sieht man deine IP-Adresse, aber keine Wallet-Daten.",
-      "manage": "Datenschutz öffnen"
+      "exposed_one": "Ein fremder Server sieht deine Adressen und IP.",
+      "exposed_other": "{{count}} fremde Server sehen deine Adressen und IP.",
+      "device": "Auf diesem Computer",
+      "lan": "In deinem Netzwerk",
+      "among_one": "{{count}} fremder Server",
+      "among_other": "{{count}} fremde Server",
+      "own": "Eigener Server",
+      "shielded": "Fremder Server über Tor oder Proxy, sieht Adressen",
+      "foreign": "Fremder Server, sieht Adressen und IP",
+      "unused": "Gespeichert, nicht in Verwendung",
+      "account": "Dein Konto bei der Börse",
+      "prices": "Sieht deine IP, keine Wallet-Daten",
+      "manage": "Datenschutz-Einstellungen"
     },
     "route": {
       "tor": "Tor",
@@ -756,8 +770,8 @@
       "sample": "Beispielverbindungen (Demo-Buch)"
     },
     "health": {
-      "healthy": "In Ordnung",
-      "failed": "Fehlgeschlagen",
+      "healthy": "Erreichbar",
+      "failed": "Nicht erreichbar",
       "checking": "Wird geprüft",
       "notCheckable": "Nicht prüfbar",
       "notChecked": "Nicht geprüft",
