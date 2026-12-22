@@ -81,7 +81,7 @@ const CLI_OPERATOR_PATHS: &str = "
     networks.bind networks.split offline.on offline.off
     projects.select chat backends.create backends.update backends.set-default backends.query
     backends.clear-default context.set workspaces.create profiles.create
-    accounts.create wallets.create wallets.update wallets.add-key wallets.remove-key
+    accounts.create wallets.create wallets.update wallets.add-key wallets.remove-key wallets.merge
     wallets.import-json wallets.import-csv wallets.import-btcpay
     wallets.import-phoenix wallets.import-coinosv3 wallets.import-wasabi wallets.import-river
     wallets.import-bull wallets.import-bullbitcoin wallets.import-coinfinity
@@ -271,7 +271,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.connections.btcpay.discover ui.connections.btcpay.test
     ui.connections.exchange.test ui.connections.exchange.preview ui.connections.exchange.cancel ui.connections.exchange.create ui.connections.exchange.sync
     ui.connections.coinos.test ui.connections.coinos.discover ui.connections.coinos.create
-    ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update ui.wallets.add_key ui.wallets.remove_key
+    ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update ui.wallets.add_key ui.wallets.remove_key ui.wallets.merge
     ui.wallets.sync ui.wallets.sync_checked
     ai.chat ai.chat.cancel ai.chat.permission_mode ai.tool_call.consent ui.chat.attachments.upload
 ";

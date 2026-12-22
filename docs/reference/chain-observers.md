@@ -593,6 +593,36 @@ go unless the wallet's history uses it, because the rest would misstate
 payments between the accounts. Deleting a wallet removes its keys, histories,
 coins and transactions.
 
+### One wallet that arrived twice
+
+A history imported beside the same wallet's keys, or two exports of one wallet,
+start as two wallets: before the transactions are there, nobody can tell.
+Processing the journals recognises them for every way of adding a wallet, in
+either order.
+
+- A shared script proves it: an address in Wasabi's coin list that the other
+  wallet's keys own.
+- So does the same net change in at least half of the shorter history's
+  transactions, with the fee counted however a source states it. The other side
+  of a payment between two own wallets has the opposite sign. One shared receipt
+  alone proves nothing, because one payout can send two own wallets the same
+  amount.
+- A wallet the journals never booked joins the other before the first booking.
+  The result has the older wallet's name and account, both sources and one row
+  per transaction, attested by the chain where the wallet has keys. Notes, tags,
+  prices, classifications and attachments of both rows are kept. The result of
+  `journals process` lists it in `wallets_joined`.
+- Two wallets the owner already works with are not joined unasked. They block
+  the reports (`wallet_twice`) until `wallets merge --wallet W --into W2`
+  (`ui.wallets.merge`), which accepts only wallets that hold the same history.
+- A review, loan, pair or filed report that uses rows of both wallets stops the
+  merge (`wallet_in_review`), and nothing changes.
+
+Exchange accounts are matched when they are imported
+([imports](imports.md#import-runs)). Two wallets that both have keys are told
+apart by their scripts, and BTCPay wallets by
+[their own rules](custody-resolution.md#btcpay-on-chain-wallet-history).
+
 ### Derivation ownership and source overlap
 
 - `core.ownership.build_owned_index`, `_seed_from_inventory`,

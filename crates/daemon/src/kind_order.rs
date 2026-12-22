@@ -286,6 +286,7 @@ pub(crate) const PYTHON: &[&str] = &[
     "ui.wallets.keys",
     "ui.wallets.add_key",
     "ui.wallets.remove_key",
+    "ui.wallets.merge",
     "ui.wallets.sync",
     "daemon.lock",
     "daemon.unlock",

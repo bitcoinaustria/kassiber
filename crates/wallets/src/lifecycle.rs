@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 mod tests;
 
 pub(crate) mod keys;
+mod merge;
+pub use merge::{duplicate_wallets, join_new_wallets};
 
 pub enum Operation {
     List {
@@ -54,6 +56,12 @@ pub enum Operation {
         profile_id: String,
         wallet: String,
         key: Option<String>,
+    },
+    /// Two wallets that hold one wallet's history become one.
+    Merge {
+        profile_id: String,
+        wallet: String,
+        into: String,
     },
     StoreArchive {
         profile_id: String,
@@ -634,6 +642,11 @@ fn write(
             wallet,
             key,
         } => keys::remove(conn, &profile_id, &wallet, key.as_deref()),
+        Operation::Merge {
+            profile_id,
+            wallet,
+            into,
+        } => merge::merge(conn, &profile_id, &wallet, &into),
         Operation::StoreArchive {
             profile_id,
             wallet,

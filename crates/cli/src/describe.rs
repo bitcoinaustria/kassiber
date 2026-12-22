@@ -57,6 +57,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "wallets.keys",
     "wallets.add-key",
     "wallets.remove-key",
+    "wallets.merge",
     "wallets.checkpoints.list",
     "wallets.checkpoints.add",
     "wallets.checkpoints.remove",

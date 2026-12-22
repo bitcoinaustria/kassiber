@@ -5,7 +5,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 /// Wallets that can take a key: they are on chain and fill from files or keys.
-const TAKES_KEYS: [&str; 5] = ["wasabi", "custom", "ledgerlive", "descriptor", "xpub"];
+pub(super) const TAKES_KEYS: [&str; 5] = ["wasabi", "custom", "ledgerlive", "descriptor", "xpub"];
 const HISTORIES: &str = "histories";
 const KEY_FIELDS: [&str; 6] = [
     "descriptor",
@@ -28,7 +28,7 @@ pub fn public_key(material: &Value) -> Value {
 }
 
 /// The keys in `config`, the wallet's first one before `more_keys`.
-fn stored(config: &Value) -> Vec<Value> {
+pub(super) fn stored(config: &Value) -> Vec<Value> {
     let first = public_key(config);
     let known = ["descriptor", "xpub"]
         .iter()
@@ -310,7 +310,48 @@ pub(crate) fn remember_history(
     Ok(())
 }
 
-fn store(conn: &Connection, w: &Wallet, kind: &str, config: Value) -> Result<Py, AppError> {
+/// `into`'s configuration with the sources of `from` as well.
+pub(super) fn union(conn: &Connection, into: &Wallet, from: &Wallet) -> Result<Value, AppError> {
+    let mut all = stored(&into.config);
+    let mut known = vec![];
+    for key in &all {
+        known.push(describe(&into.config, key)?.0);
+    }
+    for key in stored(&from.config) {
+        if !known.contains(&describe(&from.config, &key)?.0) {
+            all.push(key);
+        }
+    }
+    let keyed = !all.is_empty();
+    let mut config = with(&into.config, all);
+    if keyed {
+        let mut formats = histories(conn, into)?;
+        for format in histories(conn, from)? {
+            if !formats.contains(&format) {
+                formats.push(format);
+            }
+        }
+        config[HISTORIES] = json!(formats);
+        for field in ["source_file", "source_format"] {
+            config.as_object_mut().expect("wallet config").remove(field);
+        }
+    }
+    for field in ["wasabi_metadata", "backend", "birthday"] {
+        if config.get(field).is_none_or(Value::is_null) {
+            if let Some(value) = from.config.get(field).filter(|v| !v.is_null()) {
+                config[field] = value.clone();
+            }
+        }
+    }
+    Ok(config)
+}
+
+pub(super) fn store(
+    conn: &Connection,
+    w: &Wallet,
+    kind: &str,
+    config: Value,
+) -> Result<Py, AppError> {
     let config = network::new_config(conn, &w.profile_id, kind, config)?;
     let config = config::validate(kind, &config)?;
     let has_history: bool = conn

@@ -253,6 +253,11 @@ pub fn execute(
         "list" => Operation::ListWithCompleteness { profile_id },
         "get" => Operation::Get { profile_id, wallet },
         "keys" => Operation::Keys { profile_id, wallet },
+        "merge" => Operation::Merge {
+            profile_id,
+            wallet,
+            into: namespace.text("into").unwrap_or_default().into(),
+        },
         "add-key" => {
             let text = match secret(namespace, "descriptor", "Descriptor", stdin, stderr)? {
                 Some(text) if !text.is_empty() => text,

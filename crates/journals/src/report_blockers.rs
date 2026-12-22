@@ -734,6 +734,27 @@ pub fn snapshot(conn: &Connection, health: Value, rates_coverage: Value) -> Resu
             set(&mut item, "repair_preview", repair_preview);
             blockers.push(item);
         }
+        for double in kassiber_wallets::duplicate_wallets(conn, &profile_id)? {
+            let label = |key: &str| double[key].as_str().unwrap_or_default().to_owned();
+            let mut item = blocker(
+                "wallet_twice",
+                "blocking",
+                "A wallet is in the book twice",
+                s(format!(
+                    "'{}' and '{}' hold the same history, so its coins count twice. Merge them into one wallet.",
+                    label("same_as"),
+                    label("wallet"),
+                )),
+                "ui.wallets.merge",
+            );
+            set(
+                &mut item,
+                "wallets",
+                kassiber_custody::codec::from_json(&double)
+                    .map_err(|error| AppError::new("internal_error", error.to_string()))?,
+            );
+            blockers.push(item);
+        }
         if truthy(&val(&journals, "needs_processing")) {
             let edits = int(&val(&edit_stale, "edit_count"))?;
             let reason = val(&journals, "reason");
