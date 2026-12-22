@@ -205,7 +205,8 @@ its books. A demo or a launch pinned to a data folder omits **New set**.
 A padlock on a folder means its database is encrypted. With five or more
 books and other sets combined, search filters open groups and books by
 name, tax policy, country or currency. Closed sets match only their public
-names. Selecting a book row opens it. Hover or tab into a row for actions.
+names. Selecting a book row opens it. Right-click any book to see its actions
+without switching books, or hover or tab into the row and choose **⋯**.
 
 To split a managed set with at least two books, open the book to move,
 then choose **Move to a new set** in its row menu. Review the counts,

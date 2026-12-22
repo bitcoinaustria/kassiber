@@ -701,8 +701,8 @@ fn calendar_note(app: &App, p: &Profile) -> Option<String> {
 }
 
 /// One book: who it is ("Austria · EUR · Moving average (Austrian) · 13 wallets"), what it
-/// needs (only when something waits), and its "⋯". The row itself opens another book; the open
-/// one is marked Current and does nothing.
+/// needs (only when something waits), and its "⋯". A primary click opens another book.
+/// A secondary click opens the same actions as "⋯", including on the current book.
 #[allow(clippy::too_many_arguments)]
 fn book_row(
     app: &App,
@@ -815,15 +815,31 @@ fn book_row(
             .focus_highlight(tk.accent)
             .on_press(move |a: &mut App| open_book(a, &id));
     }
-    r.child(row_menu(app, tk, layer, p, w))
+    let pop = format!("book:{}", p.id);
+    if !locked {
+        let target = pop.clone();
+        r = r.on_secondary_press(
+            move |a: &mut App, pos: rune::PointerPress, tx: &mut rune::Tx| {
+                crate::ui::popup::note_open(tx.by_keys());
+                a.reports.books.book_menu_at = Some((pos.x, pos.y));
+                a.reports.books.popup = Some(target.clone());
+            },
+        );
+    }
+    r.child(row_menu(app, tk, layer, p, w, pop))
 }
 
-/// A book's rare actions: its settings (Settings › Book for the open one) and a new book from
-/// them.
-fn row_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Profile, w: &Workspace) -> El {
+fn row_menu(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    p: &Profile,
+    w: &Workspace,
+    pop: String,
+) -> El {
     let menu_key = format!("books-row-actions-{}", p.id);
-    let pop = format!("book:{}", p.id);
     let is_open = app.reports.books.popup.as_deref() == Some(pop.as_str());
+    let label = tr("onboarding:books.row.actions", &[("name", &p.name)]);
     let more = icon_button(
         tk,
         menu_key.clone(),
@@ -831,19 +847,18 @@ fn row_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Profile, w: &Workspace)
         tk.r(1.75),
         &I::ELLIPSIS,
         tk.r(0.875),
-        tr("onboarding:books.row.actions", &[("name", &p.name)]),
+        label.clone(),
     );
-    let toggle_key = pop.clone();
     let more = crate::ui::popup::trigger(
         more,
         crate::ui::popup::Kind::Menu,
         is_open,
         move |a: &mut App| {
-            a.reports.books.popup = if a.reports.books.popup.as_deref() == Some(toggle_key.as_str())
-            {
+            a.reports.books.book_menu_at = None;
+            a.reports.books.popup = if a.reports.books.popup.as_deref() == Some(pop.as_str()) {
                 None
             } else {
-                Some(toggle_key.clone())
+                Some(pop.clone())
             };
         },
     );
@@ -890,14 +905,62 @@ fn row_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Profile, w: &Workspace)
                 label,
             ));
         }
-        kit::dropdown(
-            tk,
-            layer,
-            &menu_key,
-            tk.r(17.0),
-            Placement::BottomEnd,
-            items,
-        );
+        let (anchor, placement) = if let Some((x, y)) = app.reports.books.book_menu_at {
+            let key = "books-row-context";
+            layer.push(el().key(key).absolute(x, y).size(1., 1.).label(label));
+            (key, Placement::BottomStart)
+        } else {
+            (menu_key.as_str(), Placement::BottomEnd)
+        };
+        kit::dropdown(tk, layer, anchor, tk.r(17.0), placement, items);
     }
     context_action(more, is_open)
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn right_click_targets_the_book_without_switching() {
+    use crate::app::tests::{answer, inject, quiet_app};
+
+    let size = (1100., 800.);
+    let mut spec = rune::AppSpec::new("books", size, quiet_app, |app, _| {
+        let mut layer = vec![];
+        let body = view(app, &app.tk(), &mut layer);
+        rune_kit::root(body, layer)
+    });
+    spec.on_key = Some(super::on_key);
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, _| {
+        let id = inject(a, "ui.profiles.snapshot", "app.profiles");
+        answer(
+            a,
+            &id,
+            "ui.profiles.snapshot",
+            json!({
+                "activeProfileId":"a", "activeWorkspaceId":"w",
+                "workspaces":[{"id":"w","name":"Group","profiles":[
+                    {"id":"a","name":"Current"}, {"id":"b","name":"Other"}
+                ]}]
+            }),
+        );
+        a.pump();
+    });
+    for (book, can_move) in [("b", false), ("a", true)] {
+        rt.frame(0.25);
+        let (x, y) = rt.find(&format!("books-row-{book}")).unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1. / 60.);
+        rt.frame(0.25);
+        assert!(rt.state.reports.books.pending_open.is_none());
+        assert!(rt.find(&format!("books-row-settings-{book}")).is_some());
+        assert!(rt.find(&format!("books-row-copy-{book}")).is_some());
+        assert_eq!(rt.find("books-row-move").is_some(), can_move);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.state.reports.books.popup.is_none());
+    }
 }

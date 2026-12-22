@@ -67,8 +67,10 @@ pub enum Dialog {
 pub struct Ui {
     /// Local search across open books and public set names.
     pub query: TextEdit,
-    /// The open select or menu: `ws:<id>` (set actions), `sel:<field>` (a dialog select).
+    /// The open select or menu: `set`, `ws:<id>`, `book:<id>` or `sel:<field>`.
     pub popup: Option<String>,
+    /// Position for a book menu opened by right-click. The ⋯ trigger uses its own bounds.
+    book_menu_at: Option<(f32, f32)>,
     pub dialog: Option<Dialog>,
     separate: separate::Form,
     /// The name field of whichever dialog is open.
