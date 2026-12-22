@@ -13,7 +13,7 @@ pub const CARRY_REASON: &str =
     "Auto-resolved: stated on this wallet's other entry for the same transaction.";
 /// Why row `t` is excluded, by the last word on it.
 pub const EXCLUDED_BY: &str = "coalesce((SELECT e.reason FROM transaction_edit_events e \
-    JOIN transaction_edit_fields f ON f.event_id=e.id AND f.field='excluded' \
+    CROSS JOIN transaction_edit_fields f ON f.event_id=e.id AND f.field='excluded' \
     WHERE e.transaction_id=t.id ORDER BY e.rowid DESC LIMIT 1),'')";
 
 /// The owner's facts a row can state in its own columns, as `carry` fills them.
@@ -25,15 +25,17 @@ const FACTS: [&str; 5] = [
     PRICE,
 ];
 pub const PRICE: &str = "price";
+/// A price a file stated. It fills a blank and contradicts nothing.
+pub const QUOTE: &str = "quote";
 
 /// Transaction id and asset; or time, direction, amount and fee (`true`).
 pub(super) type Event = (String, String, bool);
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Left {
     Counts,
-    /// Left out as a copy by an earlier run.
-    Copy,
+    /// Left out by an earlier run as a copy of these rows.
+    Copy(Vec<String>),
     /// Excluded by the owner, or by another rule.
     Owner,
 }
@@ -49,9 +51,10 @@ pub(super) struct Row {
     left: Left,
     /// The owner's tax facts: classification, own price, loan mark.
     pub facts: BTreeMap<&'static str, String>,
-    /// Facts it took over from another entry. The owner's later word on it
-    /// stands, whatever the other one still says.
-    taken: BTreeSet<String>,
+    /// Whether a source or the owner priced it, not the rate cache.
+    pub priced: bool,
+    /// Facts it took over from another entry, with the value it got.
+    taken: BTreeMap<String, String>,
     /// A custody review uses it.
     reviewed: bool,
 }
@@ -78,7 +81,7 @@ impl Member {
         }
     }
 }
-pub(super) fn net<'a>(rows: impl IntoIterator<Item = &'a Row>) -> i128 {
+pub(super) fn moved<'a>(rows: impl IntoIterator<Item = &'a Row>) -> i128 {
     rows.into_iter().map(|row| i128::from(row.change)).sum()
 }
 
@@ -137,7 +140,8 @@ pub(super) fn members(conn: &Connection, profile: &str) -> Result<Vec<Member>, A
 struct Stated {
     marks: BTreeMap<String, String>,
     reviews: BTreeSet<String>,
-    taken: BTreeMap<String, BTreeSet<String>>,
+    taken: BTreeMap<String, BTreeMap<String, String>>,
+    copy_of: BTreeMap<String, Vec<String>>,
 }
 fn statements(conn: &Connection, profile: &str) -> Result<Stated, AppError> {
     let mut marks = BTreeMap::<String, String>::new();
@@ -166,25 +170,43 @@ fn statements(conn: &Connection, profile: &str) -> Result<Stated, AppError> {
         .map_err(database_error)?
         .collect::<Result<_, _>>()
         .map_err(database_error)?;
-    let mut taken = BTreeMap::<String, BTreeSet<String>>::new();
-    let rows = conn
+    let mut taken = BTreeMap::<String, BTreeMap<String, String>>::new();
+    let mut copy_of = BTreeMap::new();
+    let edits = conn
         .prepare(
-            "SELECT e.transaction_id,f.field FROM transaction_edit_events e
-             JOIN transaction_edit_fields f ON f.event_id=e.id
-             WHERE e.profile_id=? AND e.reason=?",
+            "SELECT e.transaction_id,e.reason=?2,f.field,coalesce(f.after_value,''),
+               coalesce(f.diff_json,'')
+             FROM transaction_edit_events e CROSS JOIN transaction_edit_fields f ON f.event_id=e.id
+             WHERE e.profile_id=?1 AND e.reason IN (?2,?3) ORDER BY e.rowid",
         )
         .map_err(database_error)?
-        .query_map([profile, CARRY_REASON], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map([profile, CARRY_REASON, COPY_REASON], |r| {
+            Ok((
+                r.get(0)?,
+                r.get::<_, bool>(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })
         .map_err(database_error)?
-        .collect::<Result<Vec<(String, String)>, _>>()
+        .collect::<Result<Vec<(String, bool, String, String, String)>, _>>()
         .map_err(database_error)?;
-    for (id, field) in rows {
-        taken.entry(id).or_default().insert(field);
+    for (id, carried, field, value, diff) in edits {
+        if carried {
+            let value = serde_json::from_str(&value).unwrap_or_default();
+            taken.entry(id).or_default().insert(field, value);
+        } else if let Ok(diff) = serde_json::from_str::<Value>(&diff) {
+            let of = diff["copy_of"].as_array().into_iter().flatten();
+            let of = of.filter_map(Value::as_str).map(str::to_owned).collect();
+            copy_of.insert(id, of);
+        }
     }
     Ok(Stated {
         marks,
         reviews,
         taken,
+        copy_of,
     })
 }
 
@@ -199,7 +221,9 @@ fn read(conn: &Connection, member: &mut Member, stated: &Stated) -> Result<(), A
            CASE WHEN excluded=0 THEN 0 WHEN {EXCLUDED_BY}=?2 THEN 1 ELSE 2 END,
            kind_override,taxability_override,at_regime_override,at_category_override,
            CASE WHEN fiat_price_source='manual'
-             THEN coalesce(fiat_rate_exact,fiat_rate,fiat_value_exact,fiat_value) END
+             THEN coalesce(fiat_rate_exact,fiat_rate,fiat_value_exact,fiat_value) END,
+           coalesce(fiat_price_source,'')<>'rates_cache'
+             AND coalesce(fiat_rate_exact,fiat_rate,fiat_value_exact,fiat_value) IS NOT NULL
          FROM (SELECT *,occurred_at||' '||direction||' '||amount||' '||coalesce(fee,0) AS plain,
              coalesce(typeof(external_id)='text' AND length(external_id)=64
                AND external_id NOT GLOB '*[^0-9a-fA-F]*',0) AS named
@@ -219,11 +243,14 @@ fn read(conn: &Connection, member: &mut Member, stated: &Stated) -> Result<(), A
             let event = (named.unwrap_or_else(|| plain.clone()), r.get(3)?, nameless);
             let mut facts = BTreeMap::new();
             for (n, fact) in FACTS.iter().enumerate() {
-                match r.get_ref(7 + n)? {
-                    ValueRef::Null | ValueRef::Text(b"") => {}
-                    value => {
-                        facts.insert(*fact, format!("{value:?}"));
-                    }
+                let value = match r.get_ref(7 + n)? {
+                    ValueRef::Text(text) => String::from_utf8_lossy(text).into_owned(),
+                    ValueRef::Integer(n) => n.to_string(),
+                    ValueRef::Real(n) => n.to_string(),
+                    _ => String::new(),
+                };
+                if !value.is_empty() {
+                    facts.insert(*fact, value);
                 }
             }
             facts.extend(stated.marks.get(&id).map(|mark| ("loan", mark.clone())));
@@ -233,11 +260,12 @@ fn read(conn: &Connection, member: &mut Member, stated: &Stated) -> Result<(), A
                     reviewed: stated.reviews.contains(&id),
                     taken: stated.taken.get(&id).cloned().unwrap_or_default(),
                     facts,
+                    priced: r.get(12)?,
                     change: r.get(4)?,
                     wasabi: r.get(5)?,
                     left: match r.get(6)? {
                         0 => Left::Counts,
-                        1 => Left::Copy,
+                        1 => Left::Copy(stated.copy_of.get(&id).cloned().unwrap_or_default()),
                         _ => Left::Owner,
                     },
                     id,
@@ -299,8 +327,9 @@ pub(super) enum Same {
 /// So do two movements with the same net change in half of the shorter history
 /// when one of them spends: the other side of a payment between two own
 /// wallets has the opposite sign, and two wallets that spend in one
-/// transaction do not spend the same. A copy left out by an earlier run keeps
-/// a proof that has gone since, such as a coin that was spent.
+/// transaction do not spend the same. A copy left out by an earlier run names
+/// the row it repeats, which keeps a proof that has gone since, such as a coin
+/// that was spent.
 pub(super) fn same(a: &Member, b: &Member) -> Same {
     if a.network() != b.network() || a.keyed && b.keyed && !a.wasabi() && !b.wasabi() {
         return Same::No;
@@ -318,12 +347,19 @@ pub(super) fn same(a: &Member, b: &Member) -> Same {
         let Some(others) = b.rows.get(event) else {
             continue;
         };
-        if rows.iter().chain(others).any(|row| row.left == Left::Copy) {
+        // An earlier run left one out as the copy of the other.
+        let copy = |rows: &[Row], of: &[Row]| {
+            rows.iter().any(|row| match &row.left {
+                Left::Copy(ids) => of.iter().any(|row| ids.contains(&row.id)),
+                _ => false,
+            })
+        };
+        if copy(rows, others) || copy(others, rows) {
             return Same::Yes;
         }
-        if net(rows) == net(others) {
+        if moved(rows) == moved(others) {
             agreed += 1;
-            spends |= net(rows) < 0;
+            spends |= moved(rows) < 0;
         }
     }
     if agreed < 2 || agreed * 2 < shorter {
@@ -339,7 +375,10 @@ pub(super) fn same(a: &Member, b: &Member) -> Same {
 
 /// The entries that are one wallet, each group in order of age. Wasabi states
 /// one net change for all its accounts, which can be wallets of their own
-/// here: accounts whose changes add up to it exactly belong to it.
+/// here. Accounts belong to it when their changes in one transaction add up to
+/// it exactly, one of them spends there, and it knows all they did before its
+/// last transaction. One payout to several wallets adds up as well, so receipts
+/// prove nothing here either.
 pub(super) fn groups(members: &[Member]) -> Vec<Vec<usize>> {
     let mut group: Vec<usize> = (0..members.len()).collect();
     let join = |a: usize, b: usize, group: &mut Vec<usize>| {
@@ -356,6 +395,14 @@ pub(super) fn groups(members: &[Member]) -> Vec<Vec<usize>> {
         }
     }
     for (history, member) in members.iter().enumerate() {
+        let wasabi = member.rows.values().flatten().filter(|row| row.wasabi);
+        let last = wasabi.map(|row| row.plain.as_str()).max().unwrap_or("");
+        let known = |account: &Member| {
+            let mut rows = account.rows.iter();
+            rows.all(|(event, rows)| {
+                event.2 || rows[0].plain.as_str() > last || member.rows.contains_key(event)
+            })
+        };
         for (event, rows) in &member.rows {
             if event.2 || !rows.iter().any(|row| row.wasabi) {
                 continue;
@@ -363,18 +410,24 @@ pub(super) fn groups(members: &[Member]) -> Vec<Vec<usize>> {
             let accounts: Vec<(usize, i128)> = members
                 .iter()
                 .enumerate()
-                .filter(|(n, m)| *n != history && m.keyed && m.network() == member.network())
-                .filter_map(|(n, m)| Some((n, net(m.rows.get(event)?))))
+                .filter(|(n, m)| {
+                    *n != history && m.keyed && m.network() == member.network() && known(m)
+                })
+                .filter_map(|(n, m)| Some((n, moved(m.rows.get(event)?))))
                 .collect();
             if accounts.len() < 2 || accounts.len() > 6 {
                 continue;
             }
             let mut found = (1u32..1 << accounts.len()).filter(|set| {
-                let part = accounts
+                let part: Vec<i128> = accounts
                     .iter()
                     .enumerate()
-                    .filter(|(n, _)| set & (1 << n) != 0);
-                set.count_ones() > 1 && part.map(|(_, (_, net))| net).sum::<i128>() == net(rows)
+                    .filter(|(n, _)| set & (1 << n) != 0)
+                    .map(|(_, (_, moved))| *moved)
+                    .collect();
+                part.len() > 1
+                    && part.iter().any(|moved| *moved < 0)
+                    && part.iter().sum::<i128>() == moved(rows)
             });
             if let (Some(set), None) = (found.next(), found.next()) {
                 for (n, (account, _)) in accounts.iter().enumerate() {
@@ -425,15 +478,24 @@ pub fn duplicate_wallets(conn: &Connection, profile: &str) -> Result<Vec<Value>,
 /// What the entries of one wallet count.
 #[derive(Default)]
 pub struct Counted {
-    /// Rows that repeat what another entry states.
-    pub copies: BTreeSet<String>,
-    /// Facts of a copy that the counted row leaves blank: from, to, fact.
-    pub carry: Vec<(String, String, &'static str)>,
+    /// Rows that repeat what another entry states, with the rows they repeat.
+    pub copies: BTreeMap<String, Vec<String>>,
+    /// Facts the counted row takes over from a copy.
+    pub carry: Vec<Carry>,
     /// Copies with a tax fact, loan mark or review that the counted row
     /// contradicts or cannot take over.
     pub conflicts: BTreeSet<String>,
     /// The entries of each wallet, by id.
     pub wallets: Vec<BTreeSet<String>>,
+}
+
+pub struct Carry {
+    pub from: String,
+    pub to: String,
+    /// A column, [`PRICE`] or [`QUOTE`].
+    pub fact: &'static str,
+    /// What the copy says; empty where the owner cleared it.
+    pub value: String,
 }
 
 /// Who states a transaction: all keyed accounts together, one entry's file,
@@ -449,8 +511,8 @@ struct Statement<'a> {
     rows: Vec<&'a Row>,
 }
 impl Statement<'_> {
-    fn net(&self) -> i128 {
-        net(self.rows.iter().copied())
+    fn moved(&self) -> i128 {
+        moved(self.rows.iter().copied())
     }
     fn wasabi(&self) -> bool {
         self.rows.iter().any(|row| row.wasabi)
@@ -559,7 +621,7 @@ fn speakers(stated: &[(bool, Vec<Statement<'_>>)]) -> Vec<Source> {
             let of = files.entry(n).or_default();
             of.0 += 1;
             of.1 += usize::from(statement.reviewed());
-            if statement.wasabi() && seen.is_some_and(|keys| keys.net() != statement.net()) {
+            if statement.wasabi() && seen.is_some_and(|keys| keys.moved() != statement.moved()) {
                 short = short.or(Some(n));
             }
         }
@@ -629,13 +691,19 @@ fn name(events: &mut BTreeMap<Event, Vec<(usize, Vec<&Row>)>>) {
 }
 
 fn choose(statements: &[Statement<'_>], nameless: bool, order: &[Source], counted: &mut Counted) {
-    let mut leave_out = |statement: &Statement<'_>| {
-        let rows = statement.rows.iter().filter(|r| r.left != Left::Owner);
-        counted.copies.extend(rows.map(|row| row.id.clone()));
+    let ids = |statement: &Statement<'_>| -> Vec<String> {
+        statement.rows.iter().map(|row| row.id.clone()).collect()
+    };
+    let mut leave_out = |statement: &Statement<'_>, of: Vec<String>| {
+        for row in statement.rows.iter().filter(|r| r.left != Left::Owner) {
+            counted.copies.insert(row.id.clone(), of.clone());
+        }
     };
     // Excluding one copy means the transaction, not the copy.
-    if statements.iter().any(|s| s.left_out() == s.rows.len()) {
-        statements.iter().for_each(&mut leave_out);
+    if let Some(gone) = statements.iter().find(|s| s.left_out() == s.rows.len()) {
+        for statement in statements {
+            leave_out(statement, ids(gone));
+        }
         return;
     }
     let most = statements.iter().map(|s| s.rows.len()).max();
@@ -652,42 +720,67 @@ fn choose(statements: &[Statement<'_>], nameless: bool, order: &[Source], counte
         if n == chosen {
             continue;
         }
-        leave_out(statement);
+        leave_out(statement, ids(&statements[chosen]));
+        let kept = &statements[chosen].rows;
         for row in &statement.rows {
-            // What the owner stated there holds here too.
-            let kept = &statements[chosen].rows;
-            let mut conflict = row.reviewed;
-            for (fact, value) in &row.facts {
-                let known: Vec<_> = kept.iter().filter_map(|k| k.facts.get(fact)).collect();
-                let taken = kept.iter().any(|kept| kept.taken.contains(*fact));
-                if taken || !known.is_empty() && known.iter().all(|known| *known == value) {
-                    continue;
-                }
-                let new = match kept.as_slice() {
-                    [kept] if known.is_empty() && *fact != "loan" && statement.rows.len() == 1 => {
-                        (row.id.clone(), kept.id.clone(), *fact)
-                    }
-                    _ => {
-                        conflict = true;
-                        continue;
-                    }
-                };
-                // Two copies that state it apart contradict each other.
-                if counted
-                    .carry
-                    .iter()
-                    .any(|known| known.1 == new.1 && known.2 == new.2)
-                {
-                    conflict = true;
-                } else {
-                    counted.carry.push(new);
-                }
-            }
-            if conflict {
+            let one = match kept.as_slice() {
+                [kept] if statement.rows.len() == 1 => Some(*kept),
+                _ => None,
+            };
+            if !take_over(row, one, kept, &mut counted.carry) || row.reviewed {
                 counted.conflicts.insert(row.id.clone());
             }
         }
     }
+}
+
+/// What the owner stated on the copy `row` holds for the counted rows `kept`
+/// too, and follows when the owner changes it there. False where the two
+/// contradict each other. `one` is the counted row that can take a fact over.
+fn take_over(row: &Row, one: Option<&Row>, kept: &[&Row], carry: &mut Vec<Carry>) -> bool {
+    let mut agree = true;
+    let taken = one.map(|kept| &kept.taken);
+    let mut put = |kept: &Row, fact: &'static str, value: &str| {
+        // Two copies that state it apart contradict each other.
+        let mut known = carry.iter().filter(|c| c.to == kept.id && c.fact == fact);
+        if let Some(known) = known.next() {
+            return known.value == value;
+        }
+        carry.push(Carry {
+            from: row.id.clone(),
+            to: kept.id.clone(),
+            fact,
+            value: value.to_owned(),
+        });
+        true
+    };
+    for fact in FACTS {
+        let here = row.facts.get(fact).map_or("", String::as_str);
+        let there: Vec<&str> = kept
+            .iter()
+            .map(|kept| kept.facts.get(fact).map_or("", String::as_str))
+            .collect();
+        if there.iter().all(|known| *known == here) {
+            continue;
+        }
+        match (one, taken.and_then(|taken| taken.get(fact))) {
+            // Still what it took over: it follows the copy.
+            (Some(kept), Some(got)) if there[0] == got => agree &= put(kept, fact, here),
+            // The owner's later word on the counted row stands.
+            (Some(_), Some(got)) if here == got => {}
+            (Some(_), Some(_)) => agree = false,
+            _ if here.is_empty() => {}
+            (Some(kept), None) if there[0].is_empty() => agree &= put(kept, fact, here),
+            _ => agree &= there.contains(&here) && there.iter().all(|k| *k == here || k.is_empty()),
+        }
+    }
+    if let Some(kept) = one.filter(|kept| row.priced && !kept.priced) {
+        if !row.facts.contains_key(PRICE) && !kept.taken.contains_key(QUOTE) {
+            put(kept, QUOTE, "");
+        }
+    }
+    let loan = row.facts.get("loan");
+    agree && (loan.is_none() || kept.iter().any(|kept| kept.facts.get("loan") == loan))
 }
 
 /// Wallets with a copy that does not count. What they add to the book is their

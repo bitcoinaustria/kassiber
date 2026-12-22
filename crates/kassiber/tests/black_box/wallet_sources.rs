@@ -1401,6 +1401,12 @@ fn the_owners_facts_follow_the_counted_copy() {
     );
     let blockers = report(&book)["blockers"].clone();
     assert!(names(&blockers).is_empty(), "{blockers}");
+    // A correction where it was stated follows, too.
+    kind("History", "deposit");
+    settles(&book, 799_700, "corrected");
+    assert!(!counted().contains(&"Keys income".to_owned()));
+    kind("History", "income");
+    settles(&book, 799_700, "back");
     // The owner's later word on the counted copy stands.
     kind("Keys", "deposit");
     settles(&book, 799_700, "changed");
@@ -1536,4 +1542,92 @@ fn what_cannot_move_stays_an_entry() {
     );
     exported(&book, "File", &rows);
     settles(&book, 799_700, "a key without its type");
+}
+
+/// Another own wallet that one in two entries pays stays a wallet of its own,
+/// also once an earlier run has left the copies out.
+#[test]
+fn an_own_wallet_paid_from_two_entries_stays_apart() {
+    let book = home();
+    let own = keyed(&book, "Keys", SEGWIT, "wpkh");
+    let savings = keyed(&book, "Savings", TAPROOT, "tr");
+    let server = server(vec![
+        (
+            vec![(99, 0, FOREIGN.into(), 1_001_000)],
+            vec![(own[0].0.clone(), 1_000_000)],
+        ),
+        (
+            vec![(0, 0, own[0].0.clone(), 1_000_000)],
+            vec![(savings[0].0.clone(), 200_000), (own[1].0.clone(), 799_700)],
+        ),
+    ]);
+    synced(&book, server.base(), &["Keys", "Savings"]);
+    bundle(&book, "History", &[(0, 1_000_000), (1, -200_300)], &[]);
+    priced(&book);
+    for wallet in ["Keys", "History"] {
+        touch(&book, wallet);
+    }
+    settles(&book, 999_700, "paid");
+    let list = wallets(&book);
+    assert_eq!(list.len(), 3, "{list:?}");
+    assert!(
+        list.contains(&"Savings descriptor 1".to_owned()),
+        "{list:?}"
+    );
+    settles(&book, 999_700, "and later");
+}
+
+/// One payout to three own wallets can add up. That proves nothing.
+#[test]
+fn a_payout_that_adds_up_joins_nothing() {
+    let book = home();
+    let a = keyed(&book, "Cold A", SEGWIT, "wpkh");
+    let b = keyed(&book, "Cold B", TAPROOT, "tr");
+    let server = server(vec![(
+        vec![(99, 0, FOREIGN.into(), 1_001_000)],
+        vec![
+            (FOREIGN.into(), 500_000),
+            (a[0].0.clone(), 250_000),
+            (b[0].0.clone(), 250_000),
+        ],
+    )]);
+    synced(&book, server.base(), &["Cold A", "Cold B"]);
+    bundle(&book, "Wasabi", &[(0, 500_000), (1, 30_000)], &[]);
+    settles(&book, 1_030_000, "paid at once");
+    assert_eq!(wallets(&book).len(), 3);
+}
+
+/// The price a file stated moves with its rows, and a key nobody can read
+/// keeps an entry apart without stopping the book.
+#[test]
+fn a_join_keeps_file_prices_and_survives_a_damaged_key() {
+    let book = home();
+    exported(&book, "History", &[(0, 1_000_000), (1, -200_300)]);
+    let line = |day: usize, way: &str, amount: &str| {
+        let id = txid(day - 1);
+        format!("2025-01-0{day}T10:00:00Z,{id},{way},BTC,{amount},0,EUR,90000\n")
+    };
+    let path = book.path("priced.csv");
+    let head = "date,txid,direction,asset,amount,fee,fiat_currency,fiat_rate\n";
+    let body = line(1, "inbound", "0.01") + &line(2, "outbound", "0.002003");
+    std::fs::write(&path, head.to_owned() + &body).unwrap();
+    let create = ["wallets", "create", "--kind", "custom", "--label", "Priced"];
+    run(&book, &create);
+    let import = ["wallets", "import-csv", "--wallet", "Priced", "--file"];
+    run(&book, &[&import[..], &[path.to_str().unwrap()]].concat());
+    settles(&book, 799_700, "joined");
+    assert_eq!(wallets(&book), ["History wasabi 2"]);
+    let rates = book.query_strings(
+        "SELECT DISTINCT fiat_rate_exact FROM transactions WHERE fiat_rate_exact IS NOT NULL",
+    );
+    assert_eq!(rates, ["90000"]);
+
+    keyed(&book, "Damaged", SEGWIT, "wpkh");
+    exported(&book, "Again", &[(0, 1_000_000), (1, -200_300)]);
+    book.sql(
+        "UPDATE transactions SET wallet_id=(SELECT id FROM wallets WHERE label='Damaged')
+           WHERE wallet_id=(SELECT id FROM wallets WHERE label='Again');
+         UPDATE wallets SET config_json=replace(config_json,'xpub6','xpub7') WHERE label='Damaged'",
+    );
+    assert_eq!(held(&book), 799_700, "{:?}", wallets(&book));
 }
