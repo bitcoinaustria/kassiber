@@ -309,7 +309,14 @@ pub(crate) fn history(gate: &Gate, version: &str, root: &Path, args: &Value) -> 
         Some(Ok(Answer::Result(Value::Array(mut coins)))) => {
             for coin in &mut coins {
                 if let Some(coin) = coin.as_object_mut() {
-                    coin.remove("keyPath");
+                    // The importer needs receive or change and the index, not the account.
+                    if let Some(path) = coin.remove("keyPath") {
+                        let path = path.as_str().unwrap_or_default();
+                        let mut steps = path.rsplit('/');
+                        if let (Some(index), Some(branch)) = (steps.next(), steps.next()) {
+                            coin.insert("keyPath".into(), json!(format!("{branch}/{index}")));
+                        }
+                    }
                 }
             }
             bundle["listcoins"] = Value::Array(coins);
@@ -336,8 +343,13 @@ pub(crate) fn history(gate: &Gate, version: &str, root: &Path, args: &Value) -> 
     }))
 }
 
+/// Whether the importer takes `height` as a block: Wasabi's two highest
+/// 32-bit heights mean mempool and unknown.
 fn mined(height: &Value) -> bool {
-    height.as_i64().is_some() || height.as_str().is_some_and(|h| h.parse::<u32>().is_ok())
+    height
+        .as_i64()
+        .or_else(|| height.as_str()?.parse().ok())
+        .is_some_and(|h| h > 0 && h < i64::from(i32::MAX - 1))
 }
 
 #[cfg(test)]

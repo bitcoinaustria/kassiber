@@ -1496,6 +1496,8 @@
         "sameOther": "This history belongs to your wallet “{{wallet}}”. Import it there.",
         "updatedTitle": "Wallet updated",
         "updatedBody": "The history from Wasabi is now in “{{wallet}}”.",
+        "errorOffline": "Kassiber is offline. Turn off offline mode to read the Wasabi on this computer.",
+        "errorSettings": "Wasabi's settings could not be read. Check that Wasabi opens normally, then try again.",
         "errorFirst": "Pick a wallet from Wasabi first."
       }
     },

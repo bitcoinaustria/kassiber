@@ -307,7 +307,8 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
             "listwallets" => json!([{"walletName": "Alltag"}]),
             "gethistory" => json!([
                 {"tx": tx_in, "datetime": 1576568069, "height": "608500", "amount": 50000, "label": "", "islikelycoinjoin": false},
-                {"tx": tx_out, "datetime": 1576654469, "height": "608700", "amount": -12345, "label": "", "islikelycoinjoin": true}
+                {"tx": tx_out, "datetime": 1576654469, "height": "608700", "amount": -12345, "label": "", "islikelycoinjoin": true},
+                {"tx": "ef".repeat(32), "datetime": 1576740869, "height": "608800", "amount": 0, "label": "", "islikelycoinjoin": true}
             ]),
             _ => json!([{"txid": tx_out, "index": 1, "amount": 37655, "anonymityScore": 5,
                 "confirmed": true, "confirmations": 9, "keyPath": "84'/0'/0'/1/0", "address": ""}]),
@@ -365,12 +366,14 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
     let created = book.machine(&["wallets", "create", "--label", "Alltag", "--kind", "wasabi"]);
     assert_eq!(created.code, 0, "{}", created.text());
     let (first, imported) = read(true);
-    assert_eq!(first["transactions"], 2, "{first}");
+    assert_eq!(first["transactions"], 3, "{first}");
     assert_eq!(first["same"], Value::Null);
     // The history stays in the daemon.
     assert!(first.get("bundle").is_none() && !first.to_string().contains(&received));
-    assert_eq!(imported["imported"], 2, "{imported}");
+    assert_eq!(imported["imported"], 3, "{imported}");
     assert_eq!(imported["wasabi_coins_active"], 1, "{imported}");
+    let place = "SELECT branch_label||address_index FROM wallet_utxos";
+    assert_eq!(book.query_strings(place), ["change0"]);
     let batch = imported["import_batch_id"].as_str().unwrap().to_owned();
     let (again, imported) = read(true);
     let known = |read: &Value| {
@@ -379,25 +382,39 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
             read["same"]["update"].clone(),
         )
     };
-    assert_eq!(known(&again), (json!(2), json!(true)), "{again}");
+    assert_eq!(known(&again), (json!(3), json!(true)), "{again}");
     assert_eq!(imported["imported"], 0, "{imported}");
 
     // A synced wallet stores the fee apart, and gets nothing imported.
     let alltag = "WHERE label='Alltag'";
     let of = "wallet_id=(SELECT id FROM wallets WHERE label='Alltag')";
     let sent = format!(
-        "UPDATE transactions SET amount=amount-345000,fee=345000 WHERE {of} AND direction='outbound'"
+        "UPDATE transactions SET amount=amount-345000,fee=345000 WHERE {of} AND amount>345000 AND direction='outbound'"
     );
     book.sql(&format!(
         "UPDATE wallets SET kind='descriptor' {alltag}; {sent};"
     ));
-    assert_eq!(known(&read(false).0), (json!(2), json!(false)));
+    assert_eq!(known(&read(false).0), (json!(3), json!(false)));
+    // Without a common coin, shared receipts alone are no wallet.
+    book.sql(&format!("UPDATE wallets SET kind='wasabi' {alltag}"));
+    book.sql("UPDATE wallet_utxos SET vout=vout+7");
+    assert_eq!(known(&read(false).0), (json!(3), json!(true)));
+    let send = format!("{of} AND direction='outbound' AND amount>0");
+    book.sql(&format!(
+        "UPDATE transactions SET amount=amount+1 WHERE {send}"
+    ));
+    assert_eq!(read(false).0["same"], Value::Null);
+    book.sql(&format!(
+        "UPDATE transactions SET amount=amount-1 WHERE {send}"
+    ));
+    book.sql("UPDATE wallet_utxos SET vout=vout-7");
     // An exchange, and the other side of a payment, only share the transaction.
     book.sql(&format!("UPDATE wallets SET kind='kraken' {alltag}"));
     assert_eq!(read(false).0["same"], Value::Null);
     let flip = "CASE direction WHEN 'inbound' THEN 'outbound' ELSE 'inbound' END";
     book.sql(&format!(
-        "UPDATE wallets SET kind='wasabi' {alltag}; UPDATE transactions SET direction={flip} WHERE {of};"
+        "UPDATE wallets SET kind='wasabi' {alltag}; UPDATE transactions SET direction={flip} WHERE {of};
+         UPDATE wallet_utxos SET vout=vout+7;"
     ));
     assert_eq!(read(false).0["same"], Value::Null);
 
@@ -406,6 +423,12 @@ fn a_running_wasabi_is_read_imported_recognised_and_undone() {
         assert_eq!(out.code, 0, "{}", out.text());
         out.json()["data"].clone()
     };
+    // Coins of a server the user named "wasabi" are not this import's.
+    let kind = |kind| book.sql(&format!("UPDATE wallet_utxos SET backend_kind='{kind}'"));
+    kind("electrum");
+    let plan = data(&["imports", "rollback", "--batch", &batch]);
+    assert_eq!(plan["wasabi_coins_cleared"], Value::Null, "{plan}");
+    kind("wasabi_bundle");
     let plan = data(&["imports", "rollback", "--batch", &batch]);
     assert_eq!(plan["wasabi_coins_cleared"], 1, "{plan}");
     let digest = plan["plan_digest"].as_str().unwrap();

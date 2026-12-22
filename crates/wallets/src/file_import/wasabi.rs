@@ -1200,8 +1200,10 @@ const OWN_SOURCE: [&str; 5] = [
 /// stored per wallet, so a second wallet with the same history would count its
 /// coins twice. One counts only with the same direction and amount: the other
 /// side of a payment between two own wallets shares its id, and is another
-/// wallet. Half of the shorter history must agree, so a wallet last imported
-/// long ago is still found. `update` says whether the history belongs there;
+/// wallet. A coin both list proves it. So do two such transactions, one of them
+/// a spend, in half of the shorter history, so a wallet last imported long ago
+/// is still found. Receipts alone prove nothing: one payout can pay two wallets
+/// the same. `update` says whether the history belongs there;
 /// a wallet with its own source fetches it itself, and is named first.
 pub fn same_wallet(conn: &Connection, profile: &str, bundle: &Json) -> Result<Json, AppError> {
     let rows: Vec<Json> = bundle["gethistory"]
@@ -1210,9 +1212,24 @@ pub fn same_wallet(conn: &Connection, profile: &str, bundle: &Json) -> Result<Js
         .flatten()
         .filter_map(|row| {
             let msat = row["amount"].as_i64()?.checked_mul(1000)?;
-            let direction = if msat < 0 { "outbound" } else { "inbound" };
+            // As `history` stores it: a CoinJoin that changed nothing is outbound.
+            let joined = msat == 0 && row["islikelycoinjoin"] == true;
+            let direction = if msat < 0 || joined {
+                "outbound"
+            } else {
+                "inbound"
+            };
             let id = row["tx"].as_str()?.to_ascii_lowercase();
             Some(json!([id, direction, msat.checked_abs()?]))
+        })
+        .collect();
+    let coins: Vec<String> = bundle["listcoins"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|coin| {
+            let id = coin["txid"].as_str()?.to_ascii_lowercase();
+            Some(format!("{id}:{}", coin["index"].as_u64()?))
         })
         .collect();
     let found = conn
@@ -1221,18 +1238,23 @@ pub fn same_wallet(conn: &Connection, profile: &str, bundle: &Json) -> Result<Js
             "WITH history(id,direction,msat) AS MATERIALIZED (
                SELECT value->>0,value->>1,value->>2 FROM json_each(?2)),
              known AS (
-               SELECT t.wallet_id,count(DISTINCT h.id) AS known FROM transactions t
+               SELECT t.wallet_id,count(DISTINCT h.id) AS known,
+                 max(h.direction='outbound' AND h.msat>0) AS spends FROM transactions t
                JOIN history h ON h.id=lower(t.external_id) AND h.direction=t.direction
                  AND h.msat IN (t.amount,t.amount+t.fee)
-               WHERE t.profile_id=?1 AND t.asset='BTC' GROUP BY t.wallet_id)
-             SELECT w.id,w.label,k.known,w.kind IN ('wasabi','custom','ledgerlive') AS updatable
-             FROM known k JOIN wallets w ON w.id=k.wallet_id
-             WHERE w.kind IN
+               WHERE t.profile_id=?1 AND t.asset='BTC' GROUP BY t.wallet_id),
+             listed AS (
+               SELECT DISTINCT wallet_id FROM wallet_utxos WHERE profile_id=?1
+                 AND lower(txid)||':'||vout IN (SELECT value FROM json_each(?3)))
+             SELECT w.id,w.label,coalesce(k.known,0),w.kind IN ('wasabi','custom','ledgerlive') AS updatable
+             FROM wallets w LEFT JOIN known k ON w.id=k.wallet_id
+             WHERE w.profile_id=?1 AND w.kind IN
                ('wasabi','custom','ledgerlive','descriptor','xpub','address','samourai','silent-payment')
-             AND k.known*2>=min((SELECT count(*) FROM history),
-               (SELECT count(*) FROM transactions t WHERE t.wallet_id=w.id AND t.asset='BTC'))
+             AND (w.id IN (SELECT wallet_id FROM listed)
+               OR k.known>1 AND k.spends AND k.known*2>=min((SELECT count(*) FROM history),
+                 (SELECT count(*) FROM transactions t WHERE t.wallet_id=w.id AND t.asset='BTC')))
              ORDER BY updatable,k.known DESC,w.label,w.id LIMIT 1",
-            params![profile, json!(rows).to_string()],
+            params![profile, json!(rows).to_string(), json!(coins).to_string()],
             |r| {
                 Ok(json!({
                     "wallet_id": r.get::<_, String>(0)?,
