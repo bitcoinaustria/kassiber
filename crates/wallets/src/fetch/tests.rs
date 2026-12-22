@@ -1512,6 +1512,104 @@ fn electrum_compatibility_fetch_reuses_connection_statuses_and_skips_null_utxos(
     assert_eq!(fetch["adapter_meta"]["utxos"].as_array().unwrap().len(), 1);
 }
 
+/// The dependency observer holds one receive and one change branch. A wallet
+/// with a second key takes the route that reads its whole plan, so a payment
+/// to that key is found.
+#[test]
+fn electrum_reads_every_key_of_a_wallet() {
+    let conn = book();
+    let account = "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ";
+    let mut config: Value = serde_json::from_str(
+        &conn
+            .query_row("SELECT config_json FROM wallets WHERE id='a'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    config["gap_limit"] = json!(2);
+    config["more_keys"] = json!([{"descriptor": format!("tr({account}/<0;1>/*)")}]);
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id='a'",
+        [config.to_string()],
+    )
+    .unwrap();
+    let preview = Fetch::new(&conn, "p", "a", &backend("electrum"), false, "fixture").unwrap();
+    assert_eq!(preview.reason, "several_keys");
+    let labels = preview.plan.as_ref().unwrap().branches.iter();
+    let labels: Vec<String> = labels.map(|b| b.label.clone()).collect();
+    let used = labels.iter().position(|l| l == "key 2 receive").unwrap();
+    let script = preview
+        .targets
+        .iter()
+        .find(|t| t["branch_label"] == "key 2 receive")
+        .unwrap()["script_pubkey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tx = bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![bitcoin::TxIn::default()],
+        output: vec![bitcoin::TxOut {
+            value: bitcoin::Amount::from_sat(12_000),
+            script_pubkey: bitcoin::ScriptBuf::from_hex(&script).unwrap(),
+        }],
+    };
+    let txid = tx.compute_txid().to_string();
+    let mut id = 0u64;
+    let mut reply = |values: &[Value]| {
+        let lines: String = values
+            .iter()
+            .map(|value| {
+                id += 1;
+                format!("{}\n", json!({"id": id, "result": value}))
+            })
+            .collect();
+        (values.len(), lines)
+    };
+    let tip = json!({"height": 5, "hex": "00".repeat(80)});
+    let mut session = vec![
+        reply(&[json!(["fixture", "1.6"])]),
+        reply(std::slice::from_ref(&tip)),
+    ];
+    for branch in 0..labels.len() {
+        if branch == used {
+            session.push(reply(&[json!("st0"), Value::Null]));
+        }
+        session.push(reply(&[Value::Null, Value::Null]));
+    }
+    for answer in [
+        tip.clone(),
+        json!([{"tx_hash": txid, "height": 3}]),
+        json!(bitcoin::consensus::encode::serialize_hex(&tx)),
+        json!(header(1_700_000_000)),
+        tip,
+        json!([{"tx_hash": txid, "tx_pos": 0, "value": 12_000, "height": 3}]),
+    ] {
+        session.push(reply(&[answer]));
+    }
+    let server = kassiber_net::test_support::FakeElectrum::sessions(vec![session]).unwrap();
+    let mut config = backend("electrum");
+    config["url"] = json!(server.url());
+    config["batch_size"] = json!(2);
+    let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+    let grant = FetchConsent::explicit_trigger(&action);
+    let gate = Gate::new(|| Offline::Online, Ledger::default());
+    let fetch = action
+        .run(
+            &gate,
+            action.scope(),
+            Some(&grant),
+            Instant::now() + Duration::from_secs(10),
+            &Cancellation::default(),
+            100,
+        )
+        .unwrap();
+    assert_eq!(fetch["normalized_records"].as_array().unwrap().len(), 1);
+    assert_eq!(fetch["adapter_meta"]["utxos"][0]["txid"], json!(txid));
+}
+
 #[test]
 fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
     let conn = book();

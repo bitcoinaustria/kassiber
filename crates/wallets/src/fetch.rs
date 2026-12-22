@@ -670,6 +670,13 @@ impl Fetch {
         if !dropped.is_empty() && reason.is_empty() {
             reason = "source_overlap_partial_descriptor";
         }
+        // It also holds one receive and one change branch at most.
+        let several = config["more_keys"]
+            .as_array()
+            .is_some_and(|k| !k.is_empty());
+        if several && reason.is_empty() {
+            reason = "several_keys";
+        }
         let liquid_observers = if liquid && reason.is_empty() {
             Some(liquid_observers(
                 conn,

@@ -104,6 +104,8 @@ pub struct Form {
     pub wasabi_mode: &'static str,
     /// What Wasabi answered for the picked wallet (`ui.backends.wasabi.history`).
     pub wasabi_read: Option<Value>,
+    /// The user also wants the public keys of that wallet's accounts.
+    pub wasabi_keys: bool,
     /// History, Coins, Wallet info, Additional.
     pub wasabi: [TextEdit; 4],
     /// "csv" | "json" (the generic CSV source's format select).
@@ -221,6 +223,7 @@ impl Form {
                 "bundle-file"
             },
             wasabi_read: None,
+            wasabi_keys: false,
             wasabi: [te(""), te(""), te(""), te("")],
             source_format: "csv",
             bull_import_mode: "relevant",

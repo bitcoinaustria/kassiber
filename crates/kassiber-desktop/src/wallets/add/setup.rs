@@ -177,7 +177,7 @@ pub(super) fn checkbox_box(tk: &Tk, on: bool) -> El {
 }
 
 /// `<label className="flex items-center|start gap-2 text-sm"><Checkbox/>{text}</label>`.
-fn checkbox(
+pub(super) fn checkbox(
     tk: &Tk,
     key: &str,
     on: bool,

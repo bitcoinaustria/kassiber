@@ -2526,11 +2526,19 @@ See [tax countries](docs/reference/tax-countries.md) and
   Windows. The tests use a stand-in built from Wasabi's public source.
 - [ ] Reading a history from Wasabi holds the daemon's request loop for up to
   100 seconds when Wasabi hangs. Move it to a worker.
+- [ ] Two entries of one wallet, both in use, that each hold transactions the
+  other lacks: a spend only one of them has can miss the lots of a receipt that
+  counts in the other. It stays in review (`insufficient_lots`) and reports
+  wait. Giving a group one lot pool in the journals would solve it.
+- [ ] Merging a wallet into a book with 100,000 journal postings takes about
+  10 ms per dropped transaction, because `journal_quantity_postings` has no
+  index on `transaction_id`. Undoing an import and deleting a wallet pay the
+  same.
 - [ ] Repair synced wallets into which an older version imported a Wasabi
   bundle: `source_format="wasabi_bundle"` hides their synced coins.
-- [ ] Recognise a wallet that is added twice through any route. Two wallets with
-  the same history count its coins twice; only **Connect to Wasabi** compares
-  them, not pasted or file imports, nor a descriptor added after a file.
+- [ ] Recognise BTCPay wallets that are also in the book by file or key; the
+  [recognition](docs/reference/chain-observers.md#one-wallet-that-arrived-twice)
+  leaves them to the BTCPay rules.
 - [ ] Suggest wallets found in the default folders of Sparrow, Electrum and
   other wallet apps, on a press and with the same up-front notice as Wasabi.
 
