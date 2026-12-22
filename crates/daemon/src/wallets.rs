@@ -547,7 +547,8 @@ fn keys(daemon: &mut Daemon, kind: &str, args: Option<&Value>, request_id: &Requ
             Operation::AddKey {
                 profile_id,
                 wallet,
-                key: kassiber_wallets::key_material(&text, script.as_deref())?,
+                material: text,
+                script_type: script,
             }
         }
     };

@@ -1303,7 +1303,7 @@ impl RealBook {
             .flatten()
             .map(|account| {
                 let text = |name: &str| account[name].as_str().unwrap_or_default();
-                kassiber_wallets::key_material(text("key"), Some(text("script_type")))
+                kassiber_wallets::key_material(text("key"), Some(text("script_type")), Some("main"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let stored = self.execute_wallet(kassiber_wallets::Operation::CompleteKeys {

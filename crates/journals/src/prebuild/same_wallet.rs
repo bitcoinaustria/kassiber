@@ -2,7 +2,7 @@
 //! Two wallets that are one but could not join keep their transactions. Of
 //! each transaction both have, one copy counts. The other is excluded with an
 //! audited edit, and comes back by itself when its counterpart goes away.
-use super::overlap::set_excluded;
+use super::overlap::{record_edit, set_excluded, Why};
 use super::sources::{rows, text};
 use crate::Refusal;
 use kassiber_store::rusqlite::Connection;
@@ -33,17 +33,21 @@ pub(super) fn count_once(
     let wanted: BTreeSet<String> = counted.copies.keys().cloned().collect();
     let (mut left_out, mut restored) = (0, 0);
     for id in wanted.difference(&now) {
-        set_excluded(conn, profile, id, true, COPY_REASON, clock, identity)?;
-        // The proof for later runs, whatever becomes of the coins.
-        conn.execute(
-            "UPDATE transaction_edit_fields SET diff_json=?1 WHERE field='excluded' AND event_id=
-               (SELECT id FROM transaction_edit_events WHERE transaction_id=?2 ORDER BY rowid DESC LIMIT 1)",
-            [json!({"copy_of": counted.copies[id]}).to_string(), id.clone()],
-        )?;
+        // Naming the rows it repeats is the proof for later runs, whatever
+        // becomes of the coins.
+        let why = Why {
+            reason: COPY_REASON,
+            of: &counted.copies[id],
+        };
+        set_excluded(conn, profile, id, true, why, clock, identity)?;
         left_out += 1;
     }
     for id in now.difference(&wanted) {
-        set_excluded(conn, profile, id, false, COPY_REASON, clock, identity)?;
+        let why = Why {
+            reason: COPY_REASON,
+            of: &[],
+        };
+        set_excluded(conn, profile, id, false, why, clock, identity)?;
         restored += 1;
     }
     for fact in &counted.carry {
@@ -85,7 +89,11 @@ fn carry(
         json!("").to_string(),
         json!(new.value).to_string(),
     )];
-    super::overlap::record_edit(conn, profile, &tx, CARRY_REASON, &edit, clock, identity)?;
+    let why = Why {
+        reason: CARRY_REASON,
+        of: std::slice::from_ref(&new.from),
+    };
+    record_edit(conn, profile, &tx, why, &edit, clock, identity)?;
     Ok(())
 }
 

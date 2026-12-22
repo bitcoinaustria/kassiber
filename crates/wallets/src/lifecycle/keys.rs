@@ -30,11 +30,19 @@ fn public_key(material: &Value) -> Value {
 /// The public key in `text`, for [`super::Operation::AddKey`]. A bare extended
 /// public key does not say its address type, so without `script_type` the
 /// wallet watches all of them: the unused ones never show a transaction.
-pub fn key_material(text: &str, script_type: Option<&str>) -> Result<Value, AppError> {
-    let options = match script_type.filter(|kind| !kind.trim().is_empty()) {
+pub fn key_material(
+    text: &str,
+    script_type: Option<&str>,
+    network: Option<&str>,
+) -> Result<Value, AppError> {
+    let mut options = match script_type.filter(|kind| !kind.trim().is_empty()) {
         Some(kind) => json!({ "script_type": kind }),
         None => json!({ "script_types": descriptors::SCRIPT_TYPES }),
     };
+    // An export can name its network, which must be the wallet's.
+    if let Some(network) = network.filter(|network| !network.is_empty()) {
+        options["network"] = json!(network);
+    }
     let material = crate::material::normalize(kassiber_pytext::strip(text), &options)
         .map_err(descriptors::Error::into_app)?;
     Ok(public_key(&material))
@@ -186,7 +194,7 @@ pub(super) fn list(conn: &Connection, w: &Wallet) -> Result<Value, AppError> {
 }
 
 /// Whether a transaction the chain showed for this wallet pays or spends one
-/// of the key's first addresses. A mistyped or foreign key has none.
+/// of the key's addresses. A mistyped or foreign key has none.
 fn used(conn: &Connection, w: &Wallet, key: &Value) -> Result<bool, AppError> {
     let mut alone = key.clone();
     for field in ["chain", "network", "gap_limit"] {
@@ -195,32 +203,60 @@ fn used(conn: &Connection, w: &Wallet, key: &Value) -> Result<bool, AppError> {
     let Some(plan) = descriptors::load(&alone).map_err(descriptors::Error::into_app)? else {
         return Ok(false);
     };
-    let scripts = plan
-        .derive(None, 0, plan.gap_limit)
-        .map_err(descriptors::Error::into_app)?;
-    let scripts: Vec<&str> = scripts
-        .iter()
-        .filter_map(|target| target["script_pubkey"].as_str())
-        .collect();
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM transactions t
-           JOIN json_each(CASE WHEN typeof(t.raw_json)='text' AND json_valid(t.raw_json)
-             THEN t.raw_json ELSE '{}' END,'$.observer_owned_scripts') owned
-           WHERE t.wallet_id=?1 AND owned.value IN (SELECT value FROM json_each(?2)))",
-        params![w.id, json!(scripts).to_string()],
-        |r| r.get(0),
-    )
-    .map_err(database_error)
+    // The gap limit can be lower than when a payment was found.
+    let known: Option<i64> = conn
+        .query_row(
+            "SELECT max(n) FROM (
+               SELECT max(address_index) AS n FROM wallet_utxos WHERE wallet_id=?1
+               UNION ALL SELECT max(cast(used.value AS integer)) FROM freshness_source_states f
+                 JOIN json_each(CASE WHEN json_valid(f.checkpoint_json) THEN f.checkpoint_json
+                   ELSE '{}' END,'$.highest_used') used
+                 WHERE f.source_key='onchain_wallet:'||?1)",
+            [&w.id],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    let known = known.map_or(0, |n| u32::try_from(n).unwrap_or(0).min(20_000) + 1);
+    let near = plan.gap_limit.max(known);
+    for (from, to) in [(0, near), (near, near.max(1_000))] {
+        let scripts = plan
+            .derive(None, from, to)
+            .map_err(descriptors::Error::into_app)?;
+        let scripts: Vec<&str> = scripts
+            .iter()
+            .filter_map(|target| target["script_pubkey"].as_str())
+            .collect();
+        let found: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM transactions t
+                   JOIN json_each(CASE WHEN typeof(t.raw_json)='text' AND json_valid(t.raw_json)
+                     THEN t.raw_json ELSE '{}' END,'$.observer_owned_scripts') owned
+                   WHERE t.wallet_id=?1 AND owned.value IN (SELECT value FROM json_each(?2)))",
+                params![w.id, json!(scripts).to_string()],
+                |r| r.get(0),
+            )
+            .map_err(database_error)?;
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn add(
     conn: &Connection,
     profile_id: &str,
     wallet: &str,
-    key: Value,
+    material: &str,
+    script_type: Option<&str>,
 ) -> Result<Py, AppError> {
     let w = load(conn, profile_id, wallet)?;
-    if !takes_keys(&w) {
+    let key = key_material(material, script_type, w.config["network"].as_str())?;
+    put(conn, &w, key)
+}
+
+fn put(conn: &Connection, w: &Wallet, key: Value) -> Result<Py, AppError> {
+    if !takes_keys(w) {
         return Err(
             AppError::new("validation", "This wallet cannot take a key").with_hint(
                 "Keys can be added to on-chain Bitcoin wallets that fill from files or keys.",
@@ -242,7 +278,7 @@ pub(super) fn add(
     for field in ["source_file", "source_format"] {
         config.as_object_mut().expect("wallet config").remove(field);
     }
-    store(conn, &w, kind, config)
+    store(conn, w, kind, config)
 }
 
 /// Adds those of `keys` that the wallet does not watch yet, and says how many.
@@ -263,7 +299,7 @@ pub(super) fn complete(
             .iter()
             .all(|text| watched.contains(text))
         {
-            add(conn, profile_id, &w.id, key)?;
+            put(conn, &w, key)?;
             added += 1;
         }
     }
@@ -326,7 +362,7 @@ fn store_keys(conn: &Connection, w: &Wallet, keys: Vec<Value>) -> Result<Py, App
                     .with_hint("Delete the wallet instead, or add another source first."),
             );
         };
-        for field in ["backend", "gap_limit", "last_synced_at", HISTORIES] {
+        for field in ["backend", "gap_limit", "last_synced_at"] {
             config.as_object_mut().expect("wallet config").remove(field);
         }
         match format.as_str() {

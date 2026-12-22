@@ -53,8 +53,9 @@ pub enum Operation {
     AddKey {
         profile_id: String,
         wallet: String,
-        /// Public material as `material::normalize` returns it.
-        key: Value,
+        /// A descriptor, export or extended public key as the owner has it.
+        material: String,
+        script_type: Option<String>,
     },
     /// The keys of all its accounts; those it already watches are left alone.
     CompleteKeys {
@@ -647,8 +648,15 @@ fn write(
         Operation::AddKey {
             profile_id,
             wallet,
-            key,
-        } => keys::add(conn, &profile_id, &wallet, key),
+            material,
+            script_type,
+        } => keys::add(
+            conn,
+            &profile_id,
+            &wallet,
+            &material,
+            script_type.as_deref(),
+        ),
         Operation::CompleteKeys {
             profile_id,
             wallet,

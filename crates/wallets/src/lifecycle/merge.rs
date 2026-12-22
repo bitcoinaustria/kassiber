@@ -132,7 +132,7 @@ pub(super) fn merge(
         )
         .with_hint("Only wallets whose transactions or addresses agree can be merged."));
     };
-    join(conn, profile, ids, true)?;
+    let joined = join(conn, profile, ids, true)?;
     let left = |id: &str| -> Result<bool, AppError> {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM wallets WHERE id=?)",
@@ -155,9 +155,13 @@ pub(super) fn merge(
         (false, true) => into.id,
         // Both went into a third entry of the same wallet.
         (false, false) => {
-            let rest = members(conn, profile)?;
-            let of = |m: &&Member| m.wasabi() || m.keyed;
-            let third = rest.iter().find(of).map(|m| m.wallet.id.clone());
+            let mut third = None;
+            for step in joined.iter().rev() {
+                let id = step["wallet_id"].as_str().unwrap_or_default();
+                if third.is_none() && left(id)? {
+                    third = Some(id.to_owned());
+                }
+            }
             third.ok_or_else(|| AppError::new("internal_error", "The merged wallet is gone"))?
         }
     };
@@ -302,12 +306,12 @@ fn dissolve(
         if row.priced && !other.priced {
             run(&price_sql(), [&row.id, &other.id])?;
         }
-        for table in ["transaction_tags", "import_batch_transactions"] {
-            run(
-                &format!("UPDATE OR IGNORE {table} SET transaction_id=?2 WHERE transaction_id=?1"),
-                [&row.id, &other.id],
-            )?;
-        }
+        // An import run owns the rows it created, and undoing it deletes them. The
+        // row that stays is not this run's.
+        run(
+            "UPDATE OR IGNORE transaction_tags SET transaction_id=?2 WHERE transaction_id=?1",
+            [&row.id, &other.id],
+        )?;
     }
     run(
         "UPDATE import_batches SET wallet_id=?2 WHERE wallet_id=?1",

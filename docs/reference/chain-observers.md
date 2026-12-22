@@ -648,6 +648,10 @@ entry, so a receipt in one and its spend in the other would not meet.
 - Excluding the copy that counts excludes the transaction.
 - The choice is made again at every run, so a copy counts again when its
   counterpart goes away. Archiving an entry changes nothing.
+- Transactions only one entry has count there. A spend among them can miss the
+  lots of a receipt that counts in the other entry; it then waits in review
+  (`insufficient_lots`). Importing the newer file into the entry that counts
+  settles it.
 - An address the keys watch leaves the file's coin list. An entry with copies
   shows its book balance: what only it has.
 

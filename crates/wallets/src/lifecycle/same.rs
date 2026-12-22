@@ -53,8 +53,8 @@ pub(super) struct Row {
     pub facts: BTreeMap<&'static str, String>,
     /// Whether a source or the owner priced it, not the rate cache.
     pub priced: bool,
-    /// Facts it took over from another entry, with the value it got.
-    taken: BTreeMap<String, String>,
+    /// Facts it took over from another entry: the value it got, and from which row.
+    taken: BTreeMap<String, (String, String)>,
     /// A custody review uses it.
     reviewed: bool,
 }
@@ -140,7 +140,7 @@ pub(super) fn members(conn: &Connection, profile: &str) -> Result<Vec<Member>, A
 struct Stated {
     marks: BTreeMap<String, String>,
     reviews: BTreeSet<String>,
-    taken: BTreeMap<String, BTreeMap<String, String>>,
+    taken: BTreeMap<String, BTreeMap<String, (String, String)>>,
     copy_of: BTreeMap<String, Vec<String>>,
 }
 fn statements(conn: &Connection, profile: &str) -> Result<Stated, AppError> {
@@ -170,7 +170,7 @@ fn statements(conn: &Connection, profile: &str) -> Result<Stated, AppError> {
         .map_err(database_error)?
         .collect::<Result<_, _>>()
         .map_err(database_error)?;
-    let mut taken = BTreeMap::<String, BTreeMap<String, String>>::new();
+    let mut taken = BTreeMap::<String, BTreeMap<String, (String, String)>>::new();
     let mut copy_of = BTreeMap::new();
     let edits = conn
         .prepare(
@@ -193,12 +193,14 @@ fn statements(conn: &Connection, profile: &str) -> Result<Stated, AppError> {
         .collect::<Result<Vec<(String, bool, String, String, String)>, _>>()
         .map_err(database_error)?;
     for (id, carried, field, value, diff) in edits {
+        let diff: Value = serde_json::from_str(&diff).unwrap_or_default();
+        let of = diff["copy_of"].as_array().into_iter().flatten();
+        let mut of: Vec<String> = of.filter_map(Value::as_str).map(str::to_owned).collect();
         if carried {
             let value = serde_json::from_str(&value).unwrap_or_default();
-            taken.entry(id).or_default().insert(field, value);
-        } else if let Ok(diff) = serde_json::from_str::<Value>(&diff) {
-            let of = diff["copy_of"].as_array().into_iter().flatten();
-            let of = of.filter_map(Value::as_str).map(str::to_owned).collect();
+            let from = of.pop().unwrap_or_default();
+            taken.entry(id).or_default().insert(field, (value, from));
+        } else {
             copy_of.insert(id, of);
         }
     }
@@ -248,6 +250,13 @@ fn read(conn: &Connection, member: &mut Member, stated: &Stated) -> Result<(), A
                     ValueRef::Integer(n) => n.to_string(),
                     ValueRef::Real(n) => n.to_string(),
                     _ => String::new(),
+                };
+                // 90000 and 90000.00 are one price.
+                let value = match value.trim_end_matches('0') {
+                    short if *fact == PRICE && value.contains('.') => {
+                        short.trim_end_matches('.').to_owned()
+                    }
+                    _ => value,
                 };
                 if !value.is_empty() {
                     facts.insert(*fact, value);
@@ -739,7 +748,11 @@ fn choose(statements: &[Statement<'_>], nameless: bool, order: &[Source], counte
 /// contradict each other. `one` is the counted row that can take a fact over.
 fn take_over(row: &Row, one: Option<&Row>, kept: &[&Row], carry: &mut Vec<Carry>) -> bool {
     let mut agree = true;
-    let taken = one.map(|kept| &kept.taken);
+    // Only the entry it came from can change it later.
+    let taken = |fact: &str| {
+        let (value, from) = one?.taken.get(fact)?;
+        (*from == row.id).then_some(value)
+    };
     let mut put = |kept: &Row, fact: &'static str, value: &str| {
         // Two copies that state it apart contradict each other.
         let mut known = carry.iter().filter(|c| c.to == kept.id && c.fact == fact);
@@ -763,7 +776,7 @@ fn take_over(row: &Row, one: Option<&Row>, kept: &[&Row], carry: &mut Vec<Carry>
         if there.iter().all(|known| *known == here) {
             continue;
         }
-        match (one, taken.and_then(|taken| taken.get(fact))) {
+        match (one, taken(fact)) {
             // Still what it took over: it follows the copy.
             (Some(kept), Some(got)) if there[0] == got => agree &= put(kept, fact, here),
             // The owner's later word on the counted row stands.
@@ -786,11 +799,10 @@ fn take_over(row: &Row, one: Option<&Row>, kept: &[&Row], carry: &mut Vec<Carry>
 /// Wallets with a copy that does not count. What they add to the book is their
 /// book balance: the coins they list are the other wallet's.
 pub fn wallets_with_copies(conn: &Connection, profile: &str) -> Result<BTreeSet<String>, AppError> {
-    conn.prepare_cached(
+    conn.prepare_cached(&format!(
         "SELECT DISTINCT t.wallet_id FROM transactions t
-         JOIN transaction_edit_events e ON e.transaction_id=t.id AND e.reason=?2
-         WHERE t.profile_id=?1 AND t.excluded<>0",
-    )
+         WHERE t.profile_id=?1 AND t.excluded<>0 AND {EXCLUDED_BY}=?2"
+    ))
     .map_err(database_error)?
     .query_map([profile, COPY_REASON], |r| r.get(0))
     .map_err(database_error)?

@@ -274,7 +274,8 @@ pub fn execute(
             Operation::AddKey {
                 profile_id,
                 wallet,
-                key: kassiber_wallets::key_material(&text, namespace.text("script_type"))?,
+                material: text,
+                script_type: namespace.text("script_type").map(Into::into),
             }
         }
         "remove-key" => Operation::RemoveKey {

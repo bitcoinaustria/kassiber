@@ -433,7 +433,25 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
             ],
             "already has that key",
         );
-        // One of two keys alone would misstate the payments between them.
+        // One of two keys alone would misstate the payments between them, also
+        // once the gap limit no longer reaches what it found.
+        let gap = [
+            "wallets",
+            "update",
+            "--wallet",
+            "Everyday",
+            "--gap-limit",
+            "1",
+        ];
+        run(&book, &gap);
+        let used = keys()["keys"].clone();
+        assert!(
+            used.as_array()
+                .unwrap()
+                .iter()
+                .all(|key| key["used"] == true),
+            "{used}"
+        );
         refused(
             &[
                 "wallets",
@@ -450,6 +468,7 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
             &["wallets", "remove-key", "--wallet", "Everyday", "--all"],
         );
         assert_eq!(keys()["keys"], json!([]));
+        assert_eq!(keys()["histories"], json!(["wasabi_bundle"]));
         assert_eq!(
             book.query_strings("SELECT kind FROM wallets WHERE label='Everyday'"),
             ["wasabi"]
@@ -501,6 +520,29 @@ fn a_bare_key_needs_no_address_type() {
     // The wallet's only source goes with the wallet.
     assert_eq!(key["removable"], false, "{keys}");
     assert_ne!(add(&["--script-type", "p2wpkh"]).code, 0);
+}
+
+/// An export that names its network fits a wallet of that network.
+#[test]
+fn a_key_export_follows_the_wallets_network() {
+    let book = home();
+    let create = ["wallets", "create", "--label", "Test", "--kind", "custom"];
+    let scope = ["--chain", "bitcoin", "--network", "test"];
+    run(&book, &[&create[..], &scope].concat());
+    let path = book.path("export.json");
+    let key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let export = json!({"descriptor": format!("wpkh({key})"), "network": "test"});
+    std::fs::write(&path, export.to_string()).unwrap();
+    let add = [
+        "wallets",
+        "add-key",
+        "--wallet",
+        "Test",
+        "--descriptor-file",
+    ];
+    run(&book, &[&add[..], &[path.to_str().unwrap()]].concat());
+    let keys = run(&book, &["wallets", "keys", "--wallet", "Test"]);
+    assert_eq!(keys["keys"][0]["script_types"], json!(["p2wpkh"]));
 }
 
 /// With only one of the wallet's two keys the chain view is incomplete: the
@@ -1668,4 +1710,62 @@ fn a_join_keeps_file_prices_and_survives_a_damaged_key() {
          UPDATE wallets SET config_json=replace(config_json,'xpub6','xpub7') WHERE label='Damaged'",
     );
     assert_eq!(held(&book), 799_700, "{:?}", wallets(&book));
+}
+
+/// Three entries in use: what one states reaches the counted row and stays,
+/// whatever the third leaves blank. Two spellings of a price are one price.
+#[test]
+fn a_blank_third_entry_clears_nothing() {
+    let book = home();
+    let rows = [(0, 1_000_000), (1, -200_300)];
+    for wallet in ["First", "Second", "Third"] {
+        exported(&book, wallet, &rows);
+    }
+    priced(&book);
+    book.sql("UPDATE transactions SET fiat_rate_exact='90000.00' WHERE wallet_id=(SELECT id FROM wallets WHERE label='Third')");
+    for wallet in ["First", "Second", "Third"] {
+        touch(&book, wallet);
+    }
+    let row = id(&book, "Second", 0);
+    let set = ["metadata", "records", "kind", "set", "--transaction", &row];
+    run(&book, &[&set[..], &["--kind", "income"]].concat());
+    for run_ in ["first", "second"] {
+        settles(&book, 799_700, run_);
+        let income = book
+            .query_strings("SELECT count(*)||'' FROM journal_entries WHERE entry_type='income'");
+        assert_eq!(income, ["1"], "{run_}");
+    }
+    let blockers = report(&book)["blockers"].clone();
+    assert!(names(&blockers).is_empty(), "{blockers}");
+}
+
+/// Undoing a later import takes back what that run created, not the rows the
+/// wallet had before.
+#[test]
+fn undoing_a_joined_import_keeps_the_older_rows() {
+    let book = home();
+    let both = format!(
+        "2025-01-04T14:13:20Z,{},inbound,BTC,0.01,0\n2025-01-05T14:13:20Z,{},outbound,BTC,0.002,0\n",
+        txid(0),
+        txid(1)
+    );
+    csv(&book, "First", &both);
+    touch(&book, "First");
+    let more = format!("2025-01-06T14:13:20Z,{},inbound,BTC,0.003,0\n", txid(2));
+    csv(&book, "Second", &(both + &more));
+    settles(&book, 1_100_000, "joined");
+    assert_eq!(wallets(&book), ["First custom 3"]);
+    let batch = book
+        .query_strings("SELECT id FROM import_batches ORDER BY imported_at DESC,rowid DESC")
+        .remove(0);
+    let plan = run(&book, &["imports", "rollback", "--batch", &batch]);
+    let digest = plan["plan_digest"].as_str().unwrap();
+    let confirm = ["--confirm", "--plan-digest", digest];
+    run(
+        &book,
+        &[&["imports", "rollback", "--batch", &batch][..], &confirm].concat(),
+    );
+    settles(&book, 800_000, "undone");
+    let note = book.query_strings("SELECT note FROM transactions WHERE note LIKE 'mine%'");
+    assert_eq!(note, ["mine in First"]);
 }
