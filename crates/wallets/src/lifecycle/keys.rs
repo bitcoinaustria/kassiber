@@ -17,7 +17,7 @@ const KEY_FIELDS: [&str; 6] = [
 ];
 
 /// The key in public material (`material::normalize`), without its scope.
-pub fn public_key(material: &Value) -> Value {
+fn public_key(material: &Value) -> Value {
     let mut key = json!({});
     for field in KEY_FIELDS {
         if let Some(value) = material.get(field).filter(|v| !v.is_null()) {
@@ -25,6 +25,27 @@ pub fn public_key(material: &Value) -> Value {
         }
     }
     key
+}
+
+/// The public key in `text`, for [`super::Operation::AddKey`]. A bare extended
+/// public key does not say its address type, so without `script_type` the
+/// wallet watches all of them: the unused ones never show a transaction.
+pub fn key_material(
+    text: &str,
+    script_type: Option<&str>,
+    network: Option<&str>,
+) -> Result<Value, AppError> {
+    let mut options = match script_type.filter(|kind| !kind.trim().is_empty()) {
+        Some(kind) => json!({ "script_type": kind }),
+        None => json!({ "script_types": descriptors::SCRIPT_TYPES }),
+    };
+    // An export can name its network, which must be the wallet's.
+    if let Some(network) = network.filter(|network| !network.is_empty()) {
+        options["network"] = json!(network);
+    }
+    let material = crate::material::normalize(kassiber_pytext::strip(text), &options)
+        .map_err(descriptors::Error::into_app)?;
+    Ok(public_key(&material))
 }
 
 /// The keys in `config`, the wallet's first one before `more_keys`.
@@ -108,15 +129,37 @@ fn script_type(descriptor: &str) -> &'static str {
     }
 }
 
-/// The wallet's sources: its keys as `{id, script_types, used}` (no key, xpub
-/// or descriptor), the formats of its imported histories, and how many
-/// transactions of a history the synced keys do not explain. Any means that a
-/// key is missing.
+/// Whether the wallet can hold keys: it is on chain and has no other live source.
+fn takes_keys(w: &Wallet) -> bool {
+    TAKES_KEYS.contains(&w.kind.as_str())
+        && config::optional_text(w.config.get("sync_source")).is_none()
+        && w.config["chain"] != "liquid"
+}
+
+/// Whether [`remove`] lets one of `keys` keys go: another source must stay, and
+/// an imported history needs every key it moved coins through.
+fn removable(keys: usize, histories: usize, used: bool) -> bool {
+    if keys > 1 {
+        histories == 0 || !used
+    } else {
+        histories > 0
+    }
+}
+
+/// The wallet's sources: its keys as `{id, script_types, used, removable}` (no
+/// key, xpub or descriptor), the formats of its imported histories, whether it
+/// `takes_keys`, how many transactions of a history the synced keys do not
+/// explain (any means that a key is missing), and the other wallet of the book
+/// that is this one (`twice`).
 pub(super) fn list(conn: &Connection, w: &Wallet) -> Result<Value, AppError> {
+    let histories = histories(conn, w)?;
+    let all = stored(&w.config);
     let mut keys = vec![];
-    for key in &stored(&w.config) {
+    for key in &all {
         let (id, types) = describe(&w.config, key)?;
-        keys.push(json!({"id": id, "script_types": types, "used": used(conn, w, key)?}));
+        let used = used(conn, w, key)?;
+        let removable = removable(all.len(), histories.len(), used);
+        keys.push(json!({"id": id, "script_types": types, "used": used, "removable": removable}));
     }
     let synced = !keys.is_empty()
         && w.config
@@ -133,11 +176,25 @@ pub(super) fn list(conn: &Connection, w: &Wallet) -> Result<Value, AppError> {
             |r| r.get(0),
         )
         .map_err(database_error)?;
-    Ok(json!({"keys": keys, "histories": histories(conn, w)?, "unexplained": unexplained}))
+    let twice = same::duplicate_wallets(conn, &w.profile_id)?
+        .into_iter()
+        .find_map(|double| {
+            let other =
+                |id: &str, name: &str| json!({"wallet_id": double[id], "wallet": double[name], "certain": double["certain"]});
+            if double["wallet_id"] == w.id.as_str() {
+                Some(other("same_as_id", "same_as"))
+            } else {
+                (double["same_as_id"] == w.id.as_str()).then(|| other("wallet_id", "wallet"))
+            }
+        });
+    Ok(json!({
+        "keys": keys, "histories": histories, "unexplained": unexplained,
+        "takes_keys": takes_keys(w), "twice": twice,
+    }))
 }
 
 /// Whether a transaction the chain showed for this wallet pays or spends one
-/// of the key's first addresses. A mistyped or foreign key has none.
+/// of the key's addresses. A mistyped or foreign key has none.
 fn used(conn: &Connection, w: &Wallet, key: &Value) -> Result<bool, AppError> {
     let mut alone = key.clone();
     for field in ["chain", "network", "gap_limit"] {
@@ -146,35 +203,60 @@ fn used(conn: &Connection, w: &Wallet, key: &Value) -> Result<bool, AppError> {
     let Some(plan) = descriptors::load(&alone).map_err(descriptors::Error::into_app)? else {
         return Ok(false);
     };
-    let scripts = plan
-        .derive(None, 0, plan.gap_limit)
-        .map_err(descriptors::Error::into_app)?;
-    let scripts: Vec<&str> = scripts
-        .iter()
-        .filter_map(|target| target["script_pubkey"].as_str())
-        .collect();
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM transactions t
-           JOIN json_each(CASE WHEN typeof(t.raw_json)='text' AND json_valid(t.raw_json)
-             THEN t.raw_json ELSE '{}' END,'$.observer_owned_scripts') owned
-           WHERE t.wallet_id=?1 AND owned.value IN (SELECT value FROM json_each(?2)))",
-        params![w.id, json!(scripts).to_string()],
-        |r| r.get(0),
-    )
-    .map_err(database_error)
+    // The gap limit can be lower than when a payment was found.
+    let known: Option<i64> = conn
+        .query_row(
+            "SELECT max(n) FROM (
+               SELECT max(address_index) AS n FROM wallet_utxos WHERE wallet_id=?1
+               UNION ALL SELECT max(cast(used.value AS integer)) FROM freshness_source_states f
+                 JOIN json_each(CASE WHEN json_valid(f.checkpoint_json) THEN f.checkpoint_json
+                   ELSE '{}' END,'$.highest_used') used
+                 WHERE f.source_key='onchain_wallet:'||?1)",
+            [&w.id],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    let known = known.map_or(0, |n| u32::try_from(n).unwrap_or(0).min(20_000) + 1);
+    let near = plan.gap_limit.max(known);
+    for (from, to) in [(0, near), (near, near.max(1_000))] {
+        let scripts = plan
+            .derive(None, from, to)
+            .map_err(descriptors::Error::into_app)?;
+        let scripts: Vec<&str> = scripts
+            .iter()
+            .filter_map(|target| target["script_pubkey"].as_str())
+            .collect();
+        let found: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM transactions t
+                   JOIN json_each(CASE WHEN typeof(t.raw_json)='text' AND json_valid(t.raw_json)
+                     THEN t.raw_json ELSE '{}' END,'$.observer_owned_scripts') owned
+                   WHERE t.wallet_id=?1 AND owned.value IN (SELECT value FROM json_each(?2)))",
+                params![w.id, json!(scripts).to_string()],
+                |r| r.get(0),
+            )
+            .map_err(database_error)?;
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn add(
     conn: &Connection,
     profile_id: &str,
     wallet: &str,
-    key: Value,
+    material: &str,
+    script_type: Option<&str>,
 ) -> Result<Py, AppError> {
     let w = load(conn, profile_id, wallet)?;
-    if !TAKES_KEYS.contains(&w.kind.as_str())
-        || config::optional_text(w.config.get("sync_source")).is_some()
-        || w.config["chain"] == "liquid"
-    {
+    let key = key_material(material, script_type, w.config["network"].as_str())?;
+    put(conn, &w, key)
+}
+
+fn put(conn: &Connection, w: &Wallet, key: Value) -> Result<Py, AppError> {
+    if !takes_keys(w) {
         return Err(
             AppError::new("validation", "This wallet cannot take a key").with_hint(
                 "Keys can be added to on-chain Bitcoin wallets that fill from files or keys.",
@@ -196,7 +278,32 @@ pub(super) fn add(
     for field in ["source_file", "source_format"] {
         config.as_object_mut().expect("wallet config").remove(field);
     }
-    store(conn, &w, kind, config)
+    store(conn, w, kind, config)
+}
+
+/// Adds those of `keys` that the wallet does not watch yet, and says how many.
+pub(super) fn complete(
+    conn: &Connection,
+    profile_id: &str,
+    wallet: &str,
+    keys: Vec<Value>,
+) -> Result<Py, AppError> {
+    let mut added = 0;
+    for key in keys {
+        let w = load(conn, profile_id, wallet)?;
+        let mut watched = vec![];
+        for known in stored(&w.config) {
+            watched.extend(watches(&w.config, &known)?);
+        }
+        if !watches(&w.config, &key)?
+            .iter()
+            .all(|text| watched.contains(text))
+        {
+            put(conn, &w, key)?;
+            added += 1;
+        }
+    }
+    Ok(projection(&json!({ "added": added })))
 }
 
 pub(super) fn remove(
@@ -220,7 +327,13 @@ pub(super) fn remove(
         return Err(AppError::new("not_found", "This wallet has no such key")
             .with_hint("Open the wallet again to see its current sources."));
     };
-    if keys.len() > 1 && !histories(conn, &w)?.is_empty() && used(conn, &w, &keys[found])? {
+    if keys.len() > 1
+        && !removable(
+            keys.len(),
+            histories(conn, &w)?.len(),
+            used(conn, &w, &keys[found])?,
+        )
+    {
         return Err(
             AppError::new("validation", "This wallet's history needs all of its keys").with_hint(
                 "Remove all keys to keep only the imported history, or delete the wallet.",
@@ -249,7 +362,7 @@ fn store_keys(conn: &Connection, w: &Wallet, keys: Vec<Value>) -> Result<Py, App
                     .with_hint("Delete the wallet instead, or add another source first."),
             );
         };
-        for field in ["backend", "gap_limit", "last_synced_at", HISTORIES] {
+        for field in ["backend", "gap_limit", "last_synced_at"] {
             config.as_object_mut().expect("wallet config").remove(field);
         }
         match format.as_str() {

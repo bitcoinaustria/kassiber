@@ -7,7 +7,9 @@
 //! that holds nothing but what its source brought. The other wallet keeps its
 //! rows, amounts, notes, prices and reviews exactly as they are, and gains the
 //! source. Everything else stays two wallets, and the owner is told.
-use super::same::{groups, members, moved, same, Member, Same, CARRY_REASON, COPY_REASON};
+use super::same::{
+    groups, members, moved, same, Member, Same, CARRY_REASON, COPY_REASON, KIND_REASON,
+};
 use super::*;
 
 /// Tables that hold what a source brought for a wallet or its transactions.
@@ -132,7 +134,7 @@ pub(super) fn merge(
         )
         .with_hint("Only wallets whose transactions or addresses agree can be merged."));
     };
-    join(conn, profile, ids, true)?;
+    let joined = join(conn, profile, ids, true)?;
     let left = |id: &str| -> Result<bool, AppError> {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM wallets WHERE id=?)",
@@ -155,9 +157,13 @@ pub(super) fn merge(
         (false, true) => into.id,
         // Both went into a third entry of the same wallet.
         (false, false) => {
-            let rest = members(conn, profile)?;
-            let of = |m: &&Member| m.wasabi() || m.keyed;
-            let third = rest.iter().find(of).map(|m| m.wallet.id.clone());
+            let mut third = None;
+            for step in joined.iter().rev() {
+                let id = step["wallet_id"].as_str().unwrap_or_default();
+                if third.is_none() && left(id)? {
+                    third = Some(id.to_owned());
+                }
+            }
             third.ok_or_else(|| AppError::new("internal_error", "The merged wallet is gone"))?
         }
     };
@@ -175,7 +181,7 @@ fn fits(from: &Member, into: &Member) -> bool {
                 && shared(event).is_none_or(|kept| {
                     // The owner's own words must not go with the row.
                     let told = |(fact, value)| kept[0].facts.get(fact) == Some(value);
-                    if !rows[0].facts.iter().all(told) {
+                    if !rows[0].facts.iter().all(told) || !rows[0].kind_fits(&kept[0]) {
                         return false;
                     }
                     moved(kept) == moved(rows)
@@ -218,8 +224,14 @@ fn untouched(
                ON e.transaction_id=t.id WHERE t.wallet_id=?1 AND e.reason=?2)
              OR EXISTS(SELECT 1 FROM transactions t JOIN transaction_edit_events e
                ON e.transaction_id=t.id WHERE t.wallet_id=?1
-               AND coalesce(e.reason,'') NOT IN (?2,?3))",
-            params![member.wallet.id, COPY_REASON, CARRY_REASON, booked],
+               AND coalesce(e.reason,'') NOT IN (?2,?3,?5))",
+            params![
+                member.wallet.id,
+                COPY_REASON,
+                CARRY_REASON,
+                booked,
+                KIND_REASON
+            ],
             |r| r.get(0),
         )
         .map_err(database_error)?;
@@ -302,12 +314,20 @@ fn dissolve(
         if row.priced && !other.priced {
             run(&price_sql(), [&row.id, &other.id])?;
         }
-        for table in ["transaction_tags", "import_batch_transactions"] {
+        if row.kind_new(other) {
+            // Still a source's word and not the owner's: a third entry that says
+            // otherwise contradicts it.
             run(
-                &format!("UPDATE OR IGNORE {table} SET transaction_id=?2 WHERE transaction_id=?1"),
-                [&row.id, &other.id],
+                "UPDATE transactions SET kind=?1 WHERE id=?2",
+                [row.kind.as_deref().unwrap_or_default(), &other.id],
             )?;
         }
+        // An import run owns the rows it created, and undoing it deletes them. The
+        // row that stays is not this run's.
+        run(
+            "UPDATE OR IGNORE transaction_tags SET transaction_id=?2 WHERE transaction_id=?1",
+            [&row.id, &other.id],
+        )?;
     }
     run(
         "UPDATE import_batches SET wallet_id=?2 WHERE wallet_id=?1",

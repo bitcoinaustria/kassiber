@@ -18833,6 +18833,7 @@ native fetch now does too:
 | `proxy_transport` | A `tor_proxy` or `proxy`, or an `.onion` endpoint (`bdk_electrum` has no `socks5h`) |
 | `custom_ca` | A `certificate` (`bdk_electrum` has no custom trust store); the proxy reason wins |
 | `source_overlap_partial_descriptor` | The ownership preflight trimmed the descriptor |
+| `several_keys` | A wallet with [several keys](chain-observers.md#several-keys-in-one-wallet): BDK holds one receive and one change branch |
 | `source_overlap_dependency_discovery` | BDK discovered a script past the horizon that a better wallet owns: its prepared updates are discarded and the compatibility observer runs |
 
 `fetch.rs::electrum_reason` follows `bdk_compatibility_reason`'s order. A

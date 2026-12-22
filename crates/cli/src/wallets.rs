@@ -271,16 +271,11 @@ pub fn execute(
                     }
                 },
             };
-            let mut options = json!({});
-            if let Some(kind) = namespace.text("script_type") {
-                options["script_type"] = json!(kind);
-            }
-            let key = material::normalize(kassiber_pytext::strip(&text), &options)
-                .map_err(descriptors::Error::into_app)?;
             Operation::AddKey {
                 profile_id,
                 wallet,
-                key: kassiber_wallets::public_key(&key),
+                material: text,
+                script_type: namespace.text("script_type").map(Into::into),
             }
         }
         "remove-key" => Operation::RemoveKey {

@@ -407,7 +407,11 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
         assert_eq!(sources["unexplained"], 0, "{sources}");
         let ids = sources["keys"].as_array().unwrap();
         assert_eq!(ids.len(), 2);
-        assert!(ids.iter().all(|key| key["used"] == true), "{sources}");
+        assert!(
+            ids.iter()
+                .all(|key| key["used"] == true && key["removable"] == false),
+            "{sources}"
+        );
         let refused = |args: &[&str], why: &str| {
             let out = book.machine(args);
             assert!(
@@ -429,7 +433,25 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
             ],
             "already has that key",
         );
-        // One of two keys alone would misstate the payments between them.
+        // One of two keys alone would misstate the payments between them, also
+        // once the gap limit no longer reaches what it found.
+        let gap = [
+            "wallets",
+            "update",
+            "--wallet",
+            "Everyday",
+            "--gap-limit",
+            "1",
+        ];
+        run(&book, &gap);
+        let used = keys()["keys"].clone();
+        assert!(
+            used.as_array()
+                .unwrap()
+                .iter()
+                .all(|key| key["used"] == true),
+            "{used}"
+        );
         refused(
             &[
                 "wallets",
@@ -446,6 +468,7 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
             &["wallets", "remove-key", "--wallet", "Everyday", "--all"],
         );
         assert_eq!(keys()["keys"], json!([]));
+        assert_eq!(keys()["histories"], json!(["wasabi_bundle"]));
         assert_eq!(
             book.query_strings("SELECT kind FROM wallets WHERE label='Everyday'"),
             ["wasabi"]
@@ -463,6 +486,63 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
         );
     }
     assert_eq!(outcomes[0], outcomes[1]);
+}
+
+/// A bare extended public key does not say its address type, and Kassiber does
+/// not ask: the wallet watches every type.
+#[test]
+fn a_bare_key_needs_no_address_type() {
+    let book = home();
+    run(
+        &book,
+        &["wallets", "create", "--label", "Old", "--kind", "custom"],
+    );
+    let path = book.path("key.txt");
+    std::fs::write(&path, SEGWIT).unwrap();
+    let file = path.to_str().unwrap();
+    let add = |args: &[&str]| {
+        let base = [
+            "wallets",
+            "add-key",
+            "--wallet",
+            "Old",
+            "--descriptor-file",
+            file,
+        ];
+        book.machine(&[&base[..], args].concat())
+    };
+    let added = add(&[]);
+    assert_eq!(added.code, 0, "{}", added.text());
+    let keys = run(&book, &["wallets", "keys", "--wallet", "Old"]);
+    assert_eq!(keys["takes_keys"], true);
+    let key = &keys["keys"][0];
+    assert_eq!(key["script_types"].as_array().unwrap().len(), 4, "{keys}");
+    // The wallet's only source goes with the wallet.
+    assert_eq!(key["removable"], false, "{keys}");
+    assert_ne!(add(&["--script-type", "p2wpkh"]).code, 0);
+}
+
+/// An export that names its network fits a wallet of that network.
+#[test]
+fn a_key_export_follows_the_wallets_network() {
+    let book = home();
+    let create = ["wallets", "create", "--label", "Test", "--kind", "custom"];
+    let scope = ["--chain", "bitcoin", "--network", "test"];
+    run(&book, &[&create[..], &scope].concat());
+    let path = book.path("export.json");
+    let key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let export = json!({"descriptor": format!("wpkh({key})"), "network": "test"});
+    std::fs::write(&path, export.to_string()).unwrap();
+    let add = [
+        "wallets",
+        "add-key",
+        "--wallet",
+        "Test",
+        "--descriptor-file",
+    ];
+    run(&book, &[&add[..], &[path.to_str().unwrap()]].concat());
+    let keys = run(&book, &["wallets", "keys", "--wallet", "Test"]);
+    assert_eq!(keys["keys"][0]["script_types"], json!(["p2wpkh"]));
 }
 
 /// With only one of the wallet's two keys the chain view is incomplete: the
@@ -1401,6 +1481,15 @@ fn the_owners_facts_follow_the_counted_copy() {
     );
     let blockers = report(&book)["blockers"].clone();
     assert!(names(&blockers).is_empty(), "{blockers}");
+    // The history shows it like an edit of the owner's own, with both values.
+    assert_eq!(
+        book.query_strings(
+            "SELECT f.field||' '||f.before_value||' '||f.after_value FROM transaction_edit_fields f
+             JOIN transaction_edit_events e ON e.id=f.event_id
+             WHERE e.reason LIKE 'Auto-resolved: stated on%' AND f.field='kind'"
+        ),
+        ["kind null \"income\""]
+    );
     // A correction where it was stated follows, too.
     kind("History", "deposit");
     settles(&book, 799_700, "corrected");
@@ -1411,6 +1500,154 @@ fn the_owners_facts_follow_the_counted_copy() {
     kind("Keys", "deposit");
     settles(&book, 799_700, "changed");
     assert!(!counted().contains(&"Keys income".to_owned()));
+}
+
+/// A file that calls a receipt income says something the other entry does not
+/// know. It holds whether the two become one entry or count once.
+#[test]
+fn what_a_file_calls_a_receipt_is_kept() {
+    let file = |book: &Sandbox, label: &str, kind: &str| {
+        let path = book.path(&format!("{label}.csv"));
+        let body = format!(
+            "date,txid,direction,asset,amount,fee,kind\n\
+             2025-01-04T14:13:20Z,{},inbound,BTC,0.01,0,{kind}\n\
+             2025-01-05T14:13:20Z,{},outbound,BTC,0.002003,0,withdrawal\n",
+            txid(0),
+            txid(1)
+        );
+        std::fs::write(&path, body).unwrap();
+        run(
+            book,
+            &["wallets", "create", "--label", label, "--kind", "custom"],
+        );
+        let import = ["wallets", "import-csv", "--wallet", label, "--file"];
+        run(book, &[&import[..], &[path.to_str().unwrap()]].concat());
+        book.sql(
+            "UPDATE transactions SET fiat_currency='EUR',fiat_rate=90000,fiat_rate_exact='90000',
+             fiat_price_source='import' WHERE fiat_rate IS NULL",
+        );
+    };
+    let entries = |book: &Sandbox| {
+        book.query_strings(
+            "SELECT DISTINCT w.label||' '||j.entry_type FROM journal_entries j
+             JOIN wallets w ON w.id=j.wallet_id ORDER BY 1",
+        )
+    };
+    let all = ["First acquisition", "First disposal", "First income"];
+    for in_use in [false, true] {
+        let book = home();
+        exported(&book, "First", &[(0, 1_000_000), (1, -200_300)]);
+        file(&book, "Ledger", "Income");
+        if in_use {
+            touch(&book, "First");
+            touch(&book, "Ledger");
+        }
+        settles(&book, 799_700, "both");
+        assert_eq!(wallets(&book).len(), 1 + usize::from(in_use));
+        assert_eq!(entries(&book), all, "in use: {in_use}");
+        if in_use {
+            // It can be undone like any edit, and stays undone.
+            let event = book.query_strings(
+                "SELECT e.id FROM transaction_edit_events e JOIN transaction_edit_fields f
+                 ON f.event_id=e.id WHERE f.field='kind' AND f.after_value='\"income\"'",
+            );
+            let row = id(&book, "First", 0);
+            run(
+                &book,
+                &[
+                    "metadata",
+                    "records",
+                    "history",
+                    "revert",
+                    "--transaction",
+                    &row,
+                    "--event",
+                    &event[0],
+                ],
+            );
+            settles(&book, 799_700, "undone");
+            assert!(!entries(&book).contains(&"First income".to_owned()));
+        }
+        let blockers = report(&book)["blockers"].clone();
+        assert!(names(&blockers).is_empty(), "{blockers}");
+    }
+    // Two that say it apart beside an entry that says nothing do not outvote
+    // each other, on no run.
+    for in_use in [false, true] {
+        let book = home();
+        exported(&book, "First", &[(0, 1_000_000), (1, -200_300)]);
+        file(&book, "Ledger", "income");
+        file(&book, "Other", "gift");
+        if in_use {
+            for wallet in ["First", "Ledger", "Other"] {
+                touch(&book, wallet);
+            }
+        }
+        for run in ["first run", "second run"] {
+            settles(&book, 799_700, run);
+            // The entry that says nothing takes up one of them, not both.
+            assert_eq!(wallets(&book).len(), 2 + usize::from(in_use));
+            let blockers = report(&book)["blockers"].clone();
+            let blockers = names(&blockers);
+            assert!(blockers.contains(&"wallet_twice_conflict"), "{run}");
+        }
+    }
+    // Two files that say it apart stay two entries and wait for the owner.
+    let book = home();
+    file(&book, "First", "income");
+    file(&book, "Second", "gift");
+    settles(&book, 799_700, "apart");
+    assert_eq!(wallets(&book).len(), 2);
+    let blockers = report(&book)["blockers"].clone();
+    assert!(
+        names(&blockers).contains(&"wallet_twice_conflict"),
+        "{blockers}"
+    );
+}
+
+/// A file may state a send with its fee inside the amount. What left the
+/// wallet decides whether it is the observed one.
+#[test]
+fn a_fee_inside_the_amount_is_not_counted_twice() {
+    let book = home();
+    let own = keyed(&book, "Keys", SEGWIT, "wpkh");
+    let server = server(vec![
+        (
+            vec![(99, 0, FOREIGN.into(), 1_001_000)],
+            vec![(own[0].0.clone(), 1_000_000)],
+        ),
+        (
+            vec![(0, 0, own[0].0.clone(), 1_000_000)],
+            vec![(FOREIGN.into(), 200_000), (own[1].0.clone(), 799_700)],
+        ),
+    ]);
+    synced(&book, server.base(), &["Keys"]);
+    let path = book.path("sends.csv");
+    let import = |amount: &str, fee: &str| {
+        let body = format!(
+            "date,txid,direction,asset,amount,fee\n2025-01-05T14:13:20Z,{},outbound,BTC,{amount},{fee}\n",
+            txid(1)
+        );
+        std::fs::write(&path, body).unwrap();
+        let file = path.to_str().unwrap();
+        book.machine(&[
+            "wallets",
+            "import-csv",
+            "--wallet",
+            "Keys",
+            "--file",
+            file,
+            "--amount-includes-fee",
+            "true",
+        ])
+    };
+    // 200,100 sat left the wallet here, not 200,300.
+    let other = import("0.002001", "0.000002");
+    assert_ne!(other.code, 0, "{}", other.text());
+    let same = import("0.002003", "0.000003");
+    assert_eq!(same.code, 0, "{}", same.text());
+    assert_eq!(wallets(&book), ["Keys descriptor 2"]);
+    assert_eq!(held(&book), 799_700);
 }
 
 #[test]
@@ -1630,4 +1867,62 @@ fn a_join_keeps_file_prices_and_survives_a_damaged_key() {
          UPDATE wallets SET config_json=replace(config_json,'xpub6','xpub7') WHERE label='Damaged'",
     );
     assert_eq!(held(&book), 799_700, "{:?}", wallets(&book));
+}
+
+/// Three entries in use: what one states reaches the counted row and stays,
+/// whatever the third leaves blank. Two spellings of a price are one price.
+#[test]
+fn a_blank_third_entry_clears_nothing() {
+    let book = home();
+    let rows = [(0, 1_000_000), (1, -200_300)];
+    for wallet in ["First", "Second", "Third"] {
+        exported(&book, wallet, &rows);
+    }
+    priced(&book);
+    book.sql("UPDATE transactions SET fiat_rate_exact='90000.00' WHERE wallet_id=(SELECT id FROM wallets WHERE label='Third')");
+    for wallet in ["First", "Second", "Third"] {
+        touch(&book, wallet);
+    }
+    let row = id(&book, "Second", 0);
+    let set = ["metadata", "records", "kind", "set", "--transaction", &row];
+    run(&book, &[&set[..], &["--kind", "income"]].concat());
+    for run_ in ["first", "second"] {
+        settles(&book, 799_700, run_);
+        let income = book
+            .query_strings("SELECT count(*)||'' FROM journal_entries WHERE entry_type='income'");
+        assert_eq!(income, ["1"], "{run_}");
+    }
+    let blockers = report(&book)["blockers"].clone();
+    assert!(names(&blockers).is_empty(), "{blockers}");
+}
+
+/// Undoing a later import takes back what that run created, not the rows the
+/// wallet had before.
+#[test]
+fn undoing_a_joined_import_keeps_the_older_rows() {
+    let book = home();
+    let both = format!(
+        "2025-01-04T14:13:20Z,{},inbound,BTC,0.01,0\n2025-01-05T14:13:20Z,{},outbound,BTC,0.002,0\n",
+        txid(0),
+        txid(1)
+    );
+    csv(&book, "First", &both);
+    touch(&book, "First");
+    let more = format!("2025-01-06T14:13:20Z,{},inbound,BTC,0.003,0\n", txid(2));
+    csv(&book, "Second", &(both + &more));
+    settles(&book, 1_100_000, "joined");
+    assert_eq!(wallets(&book), ["First custom 3"]);
+    let batch = book
+        .query_strings("SELECT id FROM import_batches ORDER BY imported_at DESC,rowid DESC")
+        .remove(0);
+    let plan = run(&book, &["imports", "rollback", "--batch", &batch]);
+    let digest = plan["plan_digest"].as_str().unwrap();
+    let confirm = ["--confirm", "--plan-digest", digest];
+    run(
+        &book,
+        &[&["imports", "rollback", "--batch", &batch][..], &confirm].concat(),
+    );
+    settles(&book, 800_000, "undone");
+    let note = book.query_strings("SELECT note FROM transactions WHERE note LIKE 'mine%'");
+    assert_eq!(note, ["mine in First"]);
 }

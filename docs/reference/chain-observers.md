@@ -585,8 +585,14 @@ chain observation. The sync counts such rows in `history_unexplained` and
 next sync. In the other order, importing the history into a wallet that lacks a
 key is refused (`wallet_key_missing`) and nothing is written.
 
-`wallets keys` lists `keys` (id, address types and whether the chain used it,
-never the key), the formats of imported `histories` and `unexplained`.
+A bare extended public key does not say its address type. Without
+`--script-type` the wallet watches all four instead of asking.
+
+`wallets keys` lists `keys` (id, address types, whether the chain used it and
+whether it is `removable`, never the key), the formats of imported `histories`,
+`unexplained`, whether the wallet `takes_keys`, and the entry of the book that
+is this wallet too (`twice`). The app shows them as **Sources** in the wallet's
+Details tab.
 `remove-key --all` leaves the imported history. If keys are the wallet's only
 source, the command refuses and points to deleting the wallet. A single key can
 go unless the wallet's history uses it, because the rest would misstate
@@ -636,12 +642,17 @@ entry, so a receipt in one and its spend in the other would not meet.
 - A classification, price or tax treatment the owner stated on the copy goes
   into the blank field of the counted row as an audited edit, and follows when
   the owner changes it there. The owner's own later word on the counted row
-  stands. A price from a file fills a blank as well. A contradiction, or a loan mark or custody review that only the copy has,
+  stands. A price from a file fills a blank as well, and so does a kind
+  that decides the tax, such as `income` or `gift`. A contradiction, or a loan mark or custody review that only the copy has,
   blocks the reports (`wallet_twice_conflict`) until the owner states both
   alike or clears one.
 - Excluding the copy that counts excludes the transaction.
 - The choice is made again at every run, so a copy counts again when its
   counterpart goes away. Archiving an entry changes nothing.
+- Transactions only one entry has count there. A spend among them can miss the
+  lots of a receipt that counts in the other entry; it then waits in review
+  (`insufficient_lots`). Importing the newer file into the entry that counts
+  settles it.
 - An address the keys watch leaves the file's coin list. An entry with copies
   shows its book balance: what only it has.
 

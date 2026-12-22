@@ -1936,9 +1936,16 @@ is imported.
 - Only plain HTTP addresses on this computer are used, and only mainnet.
 - The login is used for the requests of that press. It is neither saved nor
   shown nor part of any reply.
-- Wallet files are not opened. `getwalletinfo` and `listkeys` are not called
-  because they return keys, and `loadwallet` is not called either: the user
-  opens the wallet in Wasabi.
+- Wallet files are not opened, and `listkeys` and `loadwallet` are not called:
+  the user opens the wallet in Wasabi.
+- The public keys of the wallet's accounts are read only when the user ticks
+  **Also take over this wallet's public keys**, and only after the history is
+  in. The daemon then asks for `getwalletinfo`, takes the SegWit and Taproot
+  account keys from it and stores them as sources of that wallet
+  ([several keys in one wallet](chain-observers.md#several-keys-in-one-wallet)).
+  They never reach the app, a log or a reply. A failure leaves the history as
+  it is. Nothing is synced by this; a later refresh shows the wallet's
+  addresses to the server set in Kassiber, and the dialog says so.
 - Kassiber does not switch Wasabi's RPC server on. When it is off, the dialog
   shows the setting and the user changes it.
 - Kassiber recognises a wallet that is already in the book, and asks nothing.
@@ -1948,8 +1955,9 @@ is imported.
   is the same wallet when both list one coin, or when at least two
   transactions agree, one of them a spend, and they are half of the shorter
   history. Receipts alone prove nothing: a payout can pay two wallets. One
-  filled from files gets what is missing. One that syncs from its own backend
-  needs no import, and the dialog says so. Otherwise a new wallet is made.
+  filled from files gets what is missing. One with keys gets labels and CoinJoin
+  marks; if it lacks a key, the import says so. One that watches single
+  addresses or has another live source needs no import, and the dialog says so. Otherwise a new wallet is made.
 - The coin list is left out when Wasabi did not return it or is still loading
   blocks, so the stored coins stay as they are.
 - The import records a run. Undoing it from the connection's Imports panel

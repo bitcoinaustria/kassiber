@@ -1203,8 +1203,9 @@ const OWN_SOURCE: [&str; 5] = [
 /// wallet. A coin both list proves it. So do two such transactions, one of them
 /// a spend, in half of the shorter history, so a wallet last imported long ago
 /// is still found. Receipts alone prove nothing: one payout can pay two wallets
-/// the same. `update` says whether the history belongs there;
-/// a wallet with its own source fetches it itself, and is named first.
+/// the same. A wallet with its own source is named first. `update` says
+/// whether the history adds something there: beside a wallet's keys it brings
+/// labels and CoinJoin marks, and shows a missing key.
 pub fn same_wallet(conn: &Connection, profile: &str, bundle: &Json) -> Result<Json, AppError> {
     let rows: Vec<Json> = bundle["gethistory"]
         .as_array()
@@ -1246,14 +1247,14 @@ pub fn same_wallet(conn: &Connection, profile: &str, bundle: &Json) -> Result<Js
              listed AS (
                SELECT DISTINCT wallet_id FROM wallet_utxos WHERE profile_id=?1
                  AND lower(txid)||':'||vout IN (SELECT value FROM json_each(?3)))
-             SELECT w.id,w.label,coalesce(k.known,0),w.kind IN ('wasabi','custom','ledgerlive') AS updatable
+             SELECT w.id,w.label,coalesce(k.known,0),w.kind IN ('wasabi','custom','ledgerlive','descriptor','xpub')
              FROM wallets w LEFT JOIN known k ON w.id=k.wallet_id
              WHERE w.profile_id=?1 AND w.kind IN
                ('wasabi','custom','ledgerlive','descriptor','xpub','address','samourai','silent-payment')
              AND (w.id IN (SELECT wallet_id FROM listed)
                OR k.known>1 AND k.spends AND k.known*2>=min((SELECT count(*) FROM history),
                  (SELECT count(*) FROM transactions t WHERE t.wallet_id=w.id AND t.asset='BTC')))
-             ORDER BY updatable,k.known DESC,w.label,w.id LIMIT 1",
+             ORDER BY w.kind IN ('wasabi','custom','ledgerlive'),k.known DESC,w.label,w.id LIMIT 1",
             params![profile, json!(rows).to_string(), json!(coins).to_string()],
             |r| {
                 Ok(json!({

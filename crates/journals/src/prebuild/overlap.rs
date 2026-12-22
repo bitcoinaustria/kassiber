@@ -285,7 +285,18 @@ fn exclude(
     clock: &mut impl FnMut() -> Result<String, Refusal>,
     identity: &mut impl FnMut() -> Result<String, Refusal>,
 ) -> Result<Value, Refusal> {
-    set_excluded(conn, profile, tx, true, REASON, clock, identity)
+    let why = Why {
+        reason: REASON,
+        of: &[],
+    };
+    set_excluded(conn, profile, tx, true, why, clock, identity)
+}
+
+/// A rule's reason, and the rows of another entry the edit follows.
+#[derive(Clone, Copy)]
+pub(super) struct Why<'a> {
+    pub reason: &'a str,
+    pub of: &'a [String],
 }
 
 /// Records an edit of `tx` made by a rule, and marks the journals stale.
@@ -294,17 +305,23 @@ pub(super) fn record_edit(
     conn: &Connection,
     profile: &str,
     tx: &Value,
-    reason: &str,
+    why: Why<'_>,
     fields: &[(&str, String, String)],
     clock: &mut impl FnMut() -> Result<String, Refusal>,
     identity: &mut impl FnMut() -> Result<String, Refusal>,
 ) -> Result<String, Refusal> {
+    let Why { reason, of } = why;
     let p = rows(conn, "SELECT workspace_id,journal_input_version,last_processed_input_version,last_processed_at,last_processed_tx_count FROM profiles WHERE id=?", [profile])?.remove(0);
     let at = clock()?;
     let id = identity()?;
     conn.execute("INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,wallet_id,transaction_external_id,transaction_occurred_at,source,reason,changed_at,journal_input_version,journal_input_version_after,last_processed_input_version,last_processed_at,last_processed_tx_count) VALUES(?,?,?,?,?,?,?,'cli',?,?,?,?,?,?,?)",params![id,text(&p["workspace_id"]),profile,text(&tx["id"]),tx["wallet_id"].as_str(),tx["external_id"].as_str(),tx["occurred_at"].as_str(),reason,at,p["journal_input_version"].as_i64().unwrap_or(0),p["journal_input_version"].as_i64().unwrap_or(0)+1,p["last_processed_input_version"].as_i64().unwrap_or(0),p["last_processed_at"].as_str(),p["last_processed_tx_count"].as_i64().unwrap_or(0)])?;
+    let diff = if of.is_empty() {
+        "{}".to_owned()
+    } else {
+        json!({ "copy_of": of }).to_string()
+    };
     for (name, before, after) in fields {
-        conn.execute("INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json) VALUES(?,?,?,?,?,'{}')",params![identity()?,id,name,before,after])?;
+        conn.execute("INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json) VALUES(?,?,?,?,?,?)",params![identity()?,id,name,before,after,diff])?;
     }
     conn.execute("UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1,ownership_review_counts_json=NULL WHERE id=?",[profile])?;
     Ok(id)
@@ -317,7 +334,7 @@ pub(super) fn set_excluded(
     profile: &str,
     tx: &str,
     excluded: bool,
-    reason: &str,
+    why: Why<'_>,
     clock: &mut impl FnMut() -> Result<String, Refusal>,
     identity: &mut impl FnMut() -> Result<String, Refusal>,
 ) -> Result<Value, Refusal> {
@@ -331,7 +348,7 @@ pub(super) fn set_excluded(
         )?;
         let edit = [("excluded", (!excluded).to_string(), excluded.to_string())];
         event = json!(record_edit(
-            conn, profile, &tx, reason, &edit, clock, identity
+            conn, profile, &tx, why, &edit, clock, identity
         )?);
     }
     // `get_transaction_record` reads the row back after the audited write, and

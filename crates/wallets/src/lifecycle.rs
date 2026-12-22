@@ -12,8 +12,8 @@ mod merge;
 mod same;
 pub use merge::{join_new_wallets, price_sql};
 pub use same::{
-    counted, duplicate_wallets, wallets_with_copies, Carry, Counted, CARRY_REASON, COPY_REASON,
-    EXCLUDED_BY, PRICE, QUOTE,
+    counted, duplicate_wallets, edit_of, wallets_with_copies, Carry, Counted, CARRY_REASON,
+    COPY_REASON, EXCLUDED_BY, KIND, KIND_REASON, KIND_SQL, PRICE, QUOTE,
 };
 
 pub enum Operation {
@@ -53,8 +53,15 @@ pub enum Operation {
     AddKey {
         profile_id: String,
         wallet: String,
-        /// Public material as `material::normalize` returns it.
-        key: Value,
+        /// A descriptor, export or extended public key as the owner has it.
+        material: String,
+        script_type: Option<String>,
+    },
+    /// The keys of all its accounts; those it already watches are left alone.
+    CompleteKeys {
+        profile_id: String,
+        wallet: String,
+        keys: Vec<Value>,
     },
     /// One key by its id, or all of them.
     RemoveKey {
@@ -641,8 +648,20 @@ fn write(
         Operation::AddKey {
             profile_id,
             wallet,
-            key,
-        } => keys::add(conn, &profile_id, &wallet, key),
+            material,
+            script_type,
+        } => keys::add(
+            conn,
+            &profile_id,
+            &wallet,
+            &material,
+            script_type.as_deref(),
+        ),
+        Operation::CompleteKeys {
+            profile_id,
+            wallet,
+            keys,
+        } => keys::complete(conn, &profile_id, &wallet, keys),
         Operation::RemoveKey {
             profile_id,
             wallet,

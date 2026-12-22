@@ -2,11 +2,14 @@
 //! Two wallets that are one but could not join keep their transactions. Of
 //! each transaction both have, one copy counts. The other is excluded with an
 //! audited edit, and comes back by itself when its counterpart goes away.
-use super::overlap::set_excluded;
+use super::overlap::{record_edit, set_excluded, Why};
 use super::sources::{rows, text};
 use crate::Refusal;
 use kassiber_store::rusqlite::Connection;
-use kassiber_wallets::{Carry, CARRY_REASON, COPY_REASON, EXCLUDED_BY, PRICE, QUOTE};
+use kassiber_wallets::{
+    edit_of, Carry, CARRY_REASON, COPY_REASON, EXCLUDED_BY, KIND, KIND_REASON, KIND_SQL, PRICE,
+    QUOTE,
+};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,17 +36,21 @@ pub(super) fn count_once(
     let wanted: BTreeSet<String> = counted.copies.keys().cloned().collect();
     let (mut left_out, mut restored) = (0, 0);
     for id in wanted.difference(&now) {
-        set_excluded(conn, profile, id, true, COPY_REASON, clock, identity)?;
-        // The proof for later runs, whatever becomes of the coins.
-        conn.execute(
-            "UPDATE transaction_edit_fields SET diff_json=?1 WHERE field='excluded' AND event_id=
-               (SELECT id FROM transaction_edit_events WHERE transaction_id=?2 ORDER BY rowid DESC LIMIT 1)",
-            [json!({"copy_of": counted.copies[id]}).to_string(), id.clone()],
-        )?;
+        // Naming the rows it repeats is the proof for later runs, whatever
+        // becomes of the coins.
+        let why = Why {
+            reason: COPY_REASON,
+            of: &counted.copies[id],
+        };
+        set_excluded(conn, profile, id, true, why, clock, identity)?;
         left_out += 1;
     }
     for id in now.difference(&wanted) {
-        set_excluded(conn, profile, id, false, COPY_REASON, clock, identity)?;
+        let why = Why {
+            reason: COPY_REASON,
+            of: &[],
+        };
+        set_excluded(conn, profile, id, false, why, clock, identity)?;
         restored += 1;
     }
     for fact in &counted.carry {
@@ -65,27 +72,38 @@ fn carry(
     clock: &mut impl FnMut() -> Result<String, Refusal>,
     identity: &mut impl FnMut() -> Result<String, Refusal>,
 ) -> Result<(), Refusal> {
-    let sql = if [PRICE, QUOTE].contains(&new.fact) {
-        kassiber_wallets::price_sql()
-    } else {
-        let fact = new.fact;
-        format!(
-            "UPDATE transactions SET {fact}=(SELECT {fact} FROM transactions WHERE id=?1) WHERE id=?2"
-        )
+    let (sql, before) = match new.fact {
+        PRICE | QUOTE => (kassiber_wallets::price_sql(), String::new()),
+        KIND => (KIND_SQL.to_owned(), String::new()),
+        fact => (
+            format!(
+                "UPDATE transactions SET {fact}=(SELECT {fact} FROM transactions WHERE id=?1) WHERE id=?2"
+            ),
+            conn.query_row(
+                &format!("SELECT coalesce(cast({fact} AS text),'') FROM transactions WHERE id=?"),
+                [&new.to],
+                |r| r.get(0),
+            )?,
+        ),
     };
-    conn.execute(&sql, [&new.from, &new.to])?;
+    let (given, fact, reason) = match new.fact {
+        KIND => (&new.value, "kind_override", KIND_REASON),
+        fact => (&new.from, fact, CARRY_REASON),
+    };
+    conn.execute(&sql, [given, &new.to])?;
     let tx = rows(
         conn,
         "SELECT id,wallet_id,external_id,occurred_at FROM transactions WHERE id=?",
         [&new.to],
     )?
     .remove(0);
-    let edit = [(
-        new.fact,
-        json!("").to_string(),
-        json!(new.value).to_string(),
-    )];
-    super::overlap::record_edit(conn, profile, &tx, CARRY_REASON, &edit, clock, identity)?;
+    let (field, after) = edit_of(fact, &new.value);
+    let edit = [(field.as_str(), edit_of(fact, &before).1, after)];
+    let why = Why {
+        reason,
+        of: std::slice::from_ref(&new.from),
+    };
+    record_edit(conn, profile, &tx, why, &edit, clock, identity)?;
     Ok(())
 }
 
