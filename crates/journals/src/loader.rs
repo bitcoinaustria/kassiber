@@ -249,7 +249,6 @@ fn query(conn: &Connection, sql: &str, parameters: impl Params) -> Result<Vec<Va
     let mut seen = BTreeSet::new();
     let columns: Vec<_> = statement
         .column_names()
-        .into_iter()
         .enumerate()
         .filter(|(_, name)| seen.insert(*name))
         .map(|(index, name)| (index, Key::from(name)))

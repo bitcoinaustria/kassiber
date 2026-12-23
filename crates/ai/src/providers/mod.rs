@@ -987,7 +987,6 @@ fn rows(conn: &Connection, sql: &str, values: &[&str]) -> Result<Vec<Value>, App
     let mut statement = conn.prepare(sql).map_err(database_error)?;
     let names: Vec<String> = statement
         .column_names()
-        .iter()
         .map(|name| (*name).to_owned())
         .collect();
     let rows = statement
@@ -1641,9 +1640,10 @@ struct SqlValue<'a>(&'a Value);
 impl kassiber_store::rusqlite::ToSql for SqlValue<'_> {
     fn to_sql(
         &self,
-    ) -> kassiber_store::rusqlite::Result<kassiber_store::rusqlite::types::ToSqlOutput<'_>> {
-        use kassiber_store::rusqlite::types::{ToSqlOutput, Value as Sql};
-        Ok(ToSqlOutput::Owned(match self.0 {
+        target: kassiber_store::rusqlite::types::Assign,
+    ) -> kassiber_store::rusqlite::Result<()> {
+        use kassiber_store::rusqlite::types::Value as Sql;
+        match self.0 {
             Value::Null => Sql::Null,
             Value::Bool(value) => Sql::Integer(i64::from(*value)),
             Value::Int(value) => Sql::Integer(i64::try_from(value).unwrap_or(i64::MAX)),
@@ -1651,7 +1651,8 @@ impl kassiber_store::rusqlite::ToSql for SqlValue<'_> {
             Value::Bytes(value) => Sql::Blob(value.clone()),
             Value::Str(text) => Sql::Text(crate::pyval::lossy(text)),
             other => Sql::Text(kassiber_envelope::py_str(other)),
-        }))
+        }
+        .to_sql(target)
     }
 }
 

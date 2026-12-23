@@ -1,6 +1,6 @@
 //! Preserve the SQLite binding type and Python's numeric set/order semantics.
 use super::*;
-use rusqlite::types::{ToSql, ToSqlOutput, Value as SqlValue};
+use rusqlite::types::{Assign, ToSql, Value as SqlValue};
 use std::cmp::Ordering;
 
 #[derive(Debug)]
@@ -94,8 +94,8 @@ impl PartialEq for Reference {
 }
 impl Eq for Reference {}
 impl ToSql for Reference {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        self.0.to_sql()
+    fn to_sql(&self, target: Assign) -> rusqlite::Result<()> {
+        self.0.to_sql(target)
     }
 }
 
@@ -196,9 +196,10 @@ mod byte_tests {
         assert!(text > a);
         assert!(a > number);
         assert!(number < a);
-        assert_eq!(
-            a.to_sql().unwrap(),
-            ToSqlOutput::Borrowed(ValueRef::Blob(b"77"))
-        );
+        let bound: SqlValue = rusqlite::Connection::open_in_memory()
+            .unwrap()
+            .query_row("SELECT ?1", [&a], |r| r.get(0))
+            .unwrap();
+        assert_eq!(bound, SqlValue::Blob(b"77".to_vec()));
     }
 }

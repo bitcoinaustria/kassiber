@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(super) fn rows(conn: &Connection, sql: &str, args: impl Params) -> Result<Vec<Value>, Refusal> {
     let mut stmt = conn.prepare(sql)?;
-    let names: Vec<_> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+    let names: Vec<_> = stmt.column_names().map(|s| s.to_string()).collect();
     let mut cursor = stmt.query(args)?;
     let mut output = Vec::new();
     while let Some(row) = cursor.next()? {

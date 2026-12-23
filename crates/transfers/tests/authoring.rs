@@ -58,7 +58,7 @@ fn rows(c: &Connection, table: &str) -> Value {
     q = c
         .prepare(&format!("SELECT * FROM \"{quoted}\" ORDER BY {order}"))
         .unwrap();
-    let names: Vec<_> = q.column_names().iter().map(|s| s.to_string()).collect();
+    let names: Vec<_> = q.column_names().map(|s| s.to_string()).collect();
     let mut cursor = q.query([]).unwrap();
     let mut rows = vec![];
     while let Some(row) = cursor.next().unwrap() {

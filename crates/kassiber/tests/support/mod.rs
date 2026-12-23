@@ -413,11 +413,7 @@ impl Desk {
         let mut tables = BTreeMap::new();
         for name in names {
             let mut statement = conn.prepare(&format!("SELECT * FROM \"{name}\"")).unwrap();
-            let columns: Vec<String> = statement
-                .column_names()
-                .iter()
-                .map(|c| c.to_string())
-                .collect();
+            let columns: Vec<String> = statement.column_names().map(|c| c.to_string()).collect();
             let mut rows = Vec::new();
             let mut query = statement.query([]).unwrap();
             while let Some(row) = query.next().unwrap() {
