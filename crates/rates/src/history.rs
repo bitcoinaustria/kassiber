@@ -22,7 +22,9 @@ use std::{
     time::Duration,
 };
 
-/// The one history provider, as `rates sync --source` spells it.
+pub mod approximate;
+
+/// The history provider with exact prices, as `rates sync --source` spells it.
 pub const PROVIDER: &str = "kraken";
 const ARCHIVE: &str = "https://assets.kraken.com/marketing/institutions/Kraken_OHLCVT_Full.zip";
 const CANDLES: &str = "https://api.kraken.com/0/public/OHLC";
@@ -521,6 +523,18 @@ impl Client {
                 }
                 self.get(size_only, url, range, consent)
             },
+            needs,
+            time::unix(time::now()),
+        )
+    }
+    /// [`Self::fetch`] for approximate prices from DefiLlama.
+    pub fn approximate(
+        &self,
+        needs: &[Need],
+        consent: &mut dyn FnMut(&Request, Cancel) -> Option<Consent>,
+    ) -> approximate::Approximate {
+        approximate::read(
+            &mut |size_only, url, range| self.get(size_only, url, range, consent),
             needs,
             time::unix(time::now()),
         )

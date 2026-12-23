@@ -2795,8 +2795,9 @@ add. Its answer lists differing outpoints and amounts, never scripts,
 addresses or the backend's URL.
 
 `ui_rates_history_fetch` loads hourly prices for the coins whose transactions
-have none ([price history](price-history.md)). It writes and egresses, so it
-needs consent like the other networked writes: a card that names Kraken and the
+have none ([price history](price-history.md)), with `provider: "defillama"`
+approximate ones for the coins Kraken lacks. It writes and egresses, so it
+needs consent like the other networked writes: a card that names the source and the
 pair, if one was given, unless the user allowed the tool for this chat or gave
 full access. The app stays usable while it runs.
 

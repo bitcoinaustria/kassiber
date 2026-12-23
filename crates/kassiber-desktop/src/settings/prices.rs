@@ -1,8 +1,9 @@
 //! Prices for coins without one (docs/reference/price-history.md): one press loads them from
-//! Kraken's public archive. Offered where the gap shows, in Review and in Settings › Market
-//! data; opening either contacts nobody.
+//! Kraken's public archive, a second one approximate prices of the coins Kraken has none of.
+//! Offered where the gap shows, in Review and in Settings › Market data; opening either contacts
+//! nobody.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
@@ -25,13 +26,44 @@ pub struct Prices {
     needs: Vec<Value>,
     /// The book `needs` are of.
     scope: Value,
-    /// Pairs Kraken has no market for, so they are not offered again.
-    unlisted: BTreeSet<String>,
+    /// Pairs a source has given all it has for, so they are not offered from it again, with the
+    /// transactions still left without a price then: more of them are a new gap.
+    spent: BTreeMap<(Source, String), Left>,
     error: Option<String>,
-    /// The claims on the newest status and on the running download. A new book drops both, and
-    /// with them the answers of the old one.
+    /// The claims on the newest status and on the running download, with the source it asks. A
+    /// new book drops both, and with them the answers of the old one.
     status: Option<Ticket>,
-    running: Option<Ticket>,
+    running: Option<(Source, Ticket)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Left {
+    /// The source does not have the coin at all.
+    Never,
+    /// The next status says how many.
+    Unknown,
+    Some(u64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Source {
+    Kraken,
+    DefiLlama,
+}
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Kraken => "kraken",
+            Self::DefiLlama => "defillama",
+        }
+    }
+    /// The status field that says whether the source can be asked for a pair.
+    fn field(self) -> &'static str {
+        match self {
+            Self::Kraken => "available",
+            Self::DefiLlama => "approximate",
+        }
+    }
 }
 
 fn coin(pair: &str) -> String {
@@ -59,13 +91,43 @@ fn total(coins: &Coins) -> usize {
 }
 
 impl Prices {
-    /// The coins a press can help and those it cannot.
-    fn split(&self) -> (Coins, Coins) {
-        let (open, closed): (Vec<_>, Vec<_>) = self.needs.iter().partition(|row| {
-            row["available"].as_bool() == Some(true)
-                && !self.unlisted.contains(row["pair"].as_str().unwrap_or(""))
+    /// The coins each source can still help, and those left to the owner.
+    fn split(&self) -> (Coins, Coins, Coins) {
+        let can = |row: &Value, source: Source| {
+            let pair = row["pair"].as_str().unwrap_or("").to_owned();
+            row[source.field()].as_bool() == Some(true) && !self.spent.contains_key(&(source, pair))
+        };
+        let (open, rest): (Vec<_>, Vec<_>) =
+            self.needs.iter().partition(|row| can(row, Source::Kraken));
+        let (rough, closed): (Vec<_>, Vec<_>) = rest
+            .into_iter()
+            .partition(|row| can(row, Source::DefiLlama));
+        (
+            coins(open.into_iter()),
+            coins(rough.into_iter()),
+            coins(closed.into_iter()),
+        )
+    }
+}
+
+impl Prices {
+    /// Takes a new status. A pair with more unpriced transactions than its source left behind has
+    /// a new gap, from an import or a sync, and is offered again.
+    fn update(&mut self, needs: Vec<Value>) {
+        self.needs = needs;
+        let needs = &self.needs;
+        self.spent.retain(|(_, pair), left| {
+            let row = needs.iter().find(|row| row["pair"] == pair.as_str());
+            let now = row
+                .and_then(|row| row["transactions"].as_u64())
+                .unwrap_or(0);
+            match *left {
+                Left::Never => return true,
+                Left::Some(before) if now > before => return false,
+                _ => *left = Left::Some(now),
+            }
+            true
         });
-        (coins(open.into_iter()), coins(closed.into_iter()))
     }
 }
 
@@ -82,34 +144,44 @@ pub fn load(app: &mut App) {
     app.settings.prices.status = Some(ticket);
 }
 
-fn start(app: &mut App) {
+fn start(app: &mut App, source: Source) {
     if app.settings.prices.running.is_some() {
         return;
     }
     app.settings.prices.error = None;
-    let args = json!({"expected_scope": app.expected_scope()});
+    let args = json!({"expected_scope": app.expected_scope(), "provider": source.name()});
     let ticket = app.send_ticket("ui.rates.history.fetch", args, LOAD);
-    app.settings.prices.running = Some(ticket);
+    app.settings.prices.running = Some((source, ticket));
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
-    let held = |ticket: &Option<Ticket>| ticket.as_ref().is_some_and(|t| t.answers(app));
     let state = &app.settings.prices;
-    match tag {
-        STATUS if held(&state.status) => app.settings.prices.status = None,
-        LOAD if held(&state.running) => app.settings.prices.running = None,
+    let mut source = Source::Kraken;
+    match (tag, &state.status, &state.running) {
+        (STATUS, Some(ticket), _) if ticket.answers(app) => app.settings.prices.status = None,
+        (LOAD, _, Some((asked, ticket))) if ticket.answers(app) => {
+            source = *asked;
+            app.settings.prices.running = None;
+        }
         _ => return,
     }
     match (tag, &r.error) {
-        (STATUS, None) => app.settings.prices.needs = pairs(&r.data),
+        (STATUS, None) => app.settings.prices.update(pairs(&r.data)),
         (LOAD, None) => {
             let rows = pairs(&r.data);
             let of = |status: &'static str| rows.iter().filter(move |row| row["status"] == status);
             let loaded = coins(of("loaded"));
-            let unlisted: Vec<String> = of("not_listed")
-                .filter_map(|row| row["pair"].as_str().map(str::to_owned))
-                .collect();
-            app.settings.prices.unlisted.extend(unlisted);
+            // What still lacks a price after a complete answer, the source does not have.
+            let complete = r.data["error"].is_null();
+            for row in &rows {
+                let left = match row["status"].as_str() {
+                    Some("not_listed") => Left::Never,
+                    _ if complete => Left::Unknown,
+                    _ => continue,
+                };
+                let pair = row["pair"].as_str().unwrap_or("").to_owned();
+                app.settings.prices.spent.insert((source, pair), left);
+            }
             let told = |of: &Value, key| {
                 of["message"]
                     .as_str()
@@ -140,15 +212,30 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
-fn load_button(app: &App, tk: &Tk, key: String, variant: Variant, label: &str) -> El {
-    let busy = app.settings.prices.running.is_some();
-    let label = if busy {
+fn load_button(app: &App, tk: &Tk, key: String, source: Source, label: &str) -> El {
+    let running = app.settings.prices.running.as_ref();
+    let busy = running.is_some();
+    let mine = running.is_some_and(|(asked, _)| *asked == source);
+    let label = if mine {
         t("settings:marketData.historyPending")
     } else {
         t(label)
     };
-    let b = button_busy(tk, key, variant, Size::Sm, busy, None, &label, !busy);
-    if busy { b } else { b.on_press(start) }
+    let b = button_busy(
+        tk,
+        key,
+        Variant::Outline,
+        Size::Sm,
+        mine,
+        None,
+        &label,
+        !busy,
+    );
+    if busy {
+        b
+    } else {
+        b.on_press(move |a: &mut App| start(a, source))
+    }
 }
 
 /// More coins than this wait behind a count.
@@ -208,47 +295,57 @@ fn marks(app: &App, tk: &Tk, key: &'static str, coins: &Coins) -> El {
 /// The settings group; nothing when every transaction has its price.
 pub fn view(app: &App, tk: &Tk) -> Option<El> {
     let state = &app.settings.prices;
-    let (open, closed) = state.split();
-    if open.is_empty() && closed.is_empty() && state.error.is_none() {
+    let (open, rough, closed) = state.split();
+    let mut rows = Vec::new();
+    let mut add = |coins: &Coins, key: &'static str, label: &str, hint: &str, load: Option<El>| {
+        if coins.is_empty() {
+            return;
+        }
+        let row = srow_a(
+            app,
+            tk,
+            tc(&format!("settings:marketData.{label}"), total(coins), &[]),
+            desc(tk, t(&format!("settings:marketData.{hint}"))),
+            load.into_iter().collect(),
+            rows.is_empty().then_some(ANCHOR),
+        );
+        rows.push(col().w_full().child(row).child(marks(app, tk, key, coins)));
+    };
+    let load = |key: &str, source, label: &str| {
+        let label = format!("settings:marketData.{label}");
+        Some(load_button(app, tk, key.into(), source, &label))
+    };
+    add(
+        &open,
+        "set-prices-open",
+        "historyLabel",
+        "historyDescription",
+        load("set-prices-load", Source::Kraken, "historyButton"),
+    );
+    add(
+        &rough,
+        "set-prices-rough",
+        "historyRough",
+        "historyRoughDescription",
+        load(
+            "set-prices-load-rough",
+            Source::DefiLlama,
+            "historyRoughButton",
+        ),
+    );
+    add(
+        &closed,
+        "set-prices-closed",
+        "historyUnlisted",
+        "historyUnlistedHint",
+        None,
+    );
+    if rows.is_empty() && state.error.is_none() {
         return None;
     }
     let mut g = group().title(t("settings:marketData.historyHeading"));
-    if !open.is_empty() {
-        let load = load_button(
-            app,
-            tk,
-            "set-prices-load".into(),
-            Variant::Outline,
-            "settings:marketData.historyButton",
-        );
-        g = g.row(
-            col()
-                .w_full()
-                .child(srow_a(
-                    app,
-                    tk,
-                    tc("settings:marketData.historyLabel", total(&open), &[]),
-                    desc(tk, t("settings:marketData.historyDescription")),
-                    vec![load],
-                    Some(ANCHOR),
-                ))
-                .child(marks(app, tk, "set-prices-open", &open)),
-        );
-    }
-    if !closed.is_empty() {
-        g = g.row(
-            col()
-                .w_full()
-                .child(srow_a(
-                    app,
-                    tk,
-                    tc("settings:marketData.historyUnlisted", total(&closed), &[]),
-                    desc(tk, t("settings:marketData.historyUnlistedHint")),
-                    vec![],
-                    open.is_empty().then_some(ANCHOR),
-                ))
-                .child(marks(app, tk, "set-prices-closed", &closed)),
-        );
+    for row in rows {
+        g = g.row(row);
     }
     if let Some(error) = &state.error {
         g = g.row(error_line(tk, error.clone()).py(tk.r(0.9375)));
@@ -257,25 +354,38 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
 }
 
 /// What a missing-price cause in Review offers for its `assets`: the button, and below the
-/// actions who learns what. `None` when Kraken is known to have none of them.
+/// actions who learns what. Approximate prices once Kraken has none of them; `None` when no
+/// source has.
 pub fn offer(app: &App, tk: &Tk, key: &str, assets: &[&str]) -> Option<(El, El)> {
     let state = &app.settings.prices;
-    let (open, closed) = state.split();
-    let known = |of: &Coins, asset: &str| of.iter().any(|(coin, _)| coin == asset);
+    let (open, rough, closed) = state.split();
+    let any = |of: &Coins| of.iter().any(|(coin, _)| assets.contains(&coin.as_str()));
     // Until the book has answered, a coin counts as one Kraken may know.
-    let hopeless = |asset: &str| known(&closed, asset) && !known(&open, asset);
-    if assets.iter().all(|asset| hopeless(asset)) {
+    let unknown = |asset: &&str| {
+        ![&open, &rough, &closed]
+            .iter()
+            .any(|of| of.iter().any(|(coin, _)| coin == asset))
+    };
+    let (source, label, hint) = if any(&open) || assets.iter().any(unknown) {
+        (Source::Kraken, "historyCardButton", "historyDescription")
+    } else if any(&rough) {
+        (
+            Source::DefiLlama,
+            "historyRoughButton",
+            "historyRoughDescription",
+        )
+    } else {
         return None;
-    }
+    };
     let load = load_button(
         app,
         tk,
         format!("{key}-prices"),
-        Variant::Outline,
-        "settings:marketData.historyCardButton",
+        source,
+        &format!("settings:marketData.{label}"),
     );
     let mut note = col().w_full().mt(tk.r(0.5)).gap(tk.r(0.25)).child(
-        text(t("settings:marketData.historyDescription"))
+        text(t(&format!("settings:marketData.{hint}")))
             .font(tk.txs(400.0))
             .color(tk.muted_fg)
             .wrap()
@@ -287,17 +397,20 @@ pub fn offer(app: &App, tk: &Tk, key: &str, assets: &[&str]) -> Option<(El, El)>
     Some((load, note))
 }
 
-/// SYNTHETIC: `n` coins without a price; Kraken cannot answer for the last two.
+/// SYNTHETIC: `n` coins without a price; Kraken cannot answer for the last four, nobody for the
+/// last.
 pub(super) fn scene(app: &mut App, n: usize) {
     let coins = "ETH SOL DOGE ADA DOT XRP LTC LINK AVAX ATOM UNI AAVE NEAR ARB OP TRX XLM ALGO FIL \
-                 ICP PEPE SHIB BONK WIF INJ SUI APT SEI TIA JUP";
+                 ICP PEPE SHIB BONK WIF INJ SUI APT SEI TIA JUP BEST CRO MATIC LUNA";
     app.settings.prices.needs = coins
         .split_whitespace()
+        .filter(|coin| n > 9 || ["ETH", "SOL", "BEST", "CRO", "LUNA"].contains(coin))
         .take(n)
         .enumerate()
         .map(|(i, coin)| {
             json!({"pair": format!("{coin}-EUR"), "transactions": 420 / (i + 1),
-                "available": i + 2 < n})
+                "available": !["BEST", "CRO", "MATIC", "LUNA"].contains(&coin),
+                "approximate": coin != "LUNA"})
         })
         .collect();
 }
@@ -309,9 +422,11 @@ mod tests {
     use crate::app::tests::{answer, inject_ticket, quiet_app};
 
     /// Answers a download the way the daemon does.
-    fn loaded(app: &mut App, data: Value) {
+    fn loaded(app: &mut App, source: Source, rows: Value, error: Value) {
+        let data = json!({"pairs": rows, "error": error,
+            "journals": {"ok": false, "error": {"message": "held"}}});
         let (id, ticket) = inject_ticket(app, "ui.rates.history.fetch", LOAD);
-        app.settings.prices.running = Some(ticket);
+        app.settings.prices.running = Some((source, ticket));
         answer(app, &id, "ui.rates.history.fetch", data);
         app.pump();
         assert!(app.settings.prices.running.is_none());
@@ -334,51 +449,75 @@ mod tests {
         assert_eq!(app.settings.prices.split().0, [("ETH".to_owned(), 1)]);
 
         let (fetch, ticket) = inject_ticket(&mut app, "ui.rates.history.fetch", LOAD);
-        app.settings.prices.running = Some(ticket);
+        app.settings.prices.running = Some((Source::Kraken, ticket));
         app.settings.prices.scope = json!("another book");
         load(&mut app);
         assert!(app.settings.prices.running.is_none());
         let late = json!({"pairs": [{"pair": "ETH-EUR", "status": "not_listed"}]});
         answer(&mut app, &fetch, "ui.rates.history.fetch", late);
         app.pump();
-        assert!(app.settings.prices.unlisted.is_empty());
+        assert!(app.settings.prices.spent.is_empty());
     }
 
+    /// Kraken first, then approximate prices, then the owner; a source that has said all it knows
+    /// is not offered again.
     #[test]
-    fn a_coin_kraken_lacks_is_named_and_not_offered_again() {
+    fn a_coin_moves_on_when_a_source_has_nothing_for_it() {
         let mut app = quiet_app();
         load(&mut app);
+        let need = |pair: &str, count: u64, exact: bool, rough: bool| json!({"pair": pair, "transactions": count, "available": exact, "approximate": rough});
         app.settings.prices.needs = vec![
-            json!({"pair": "SOL-EUR", "transactions": 3, "available": true}),
-            json!({"pair": "ETH-EUR", "transactions": 14, "available": true}),
-            json!({"pair": "LUNA-EUR", "transactions": 1, "available": false}),
+            need("SOL-EUR", 3, true, true),
+            need("ETH-EUR", 14, true, true),
+            need("BEST-EUR", 2, false, true),
+            need("LUNA-EUR", 1, false, false),
         ];
-        let coin = |name: &str, count| (name.to_owned(), count);
-        assert_eq!(
-            app.settings.prices.split(),
-            (vec![coin("ETH", 14), coin("SOL", 3)], vec![coin("LUNA", 1)])
-        );
+        let names = |app: &App| {
+            let (open, rough, closed) = app.settings.prices.split();
+            [open, rough, closed].map(|of| {
+                let names: Vec<String> = of.into_iter().map(|(coin, _)| coin).collect();
+                names.join(" ")
+            })
+        };
+        assert_eq!(names(&app), ["ETH SOL", "BEST", "LUNA"]);
+        // Not all of it came: only what Kraken does not list moves on.
         loaded(
             &mut app,
-            json!({"pairs": [
-                {"pair": "ETH-EUR", "status": "loaded"},
-                {"pair": "SOL-EUR", "status": "not_listed"},
-                {"pair": "ETH-USD", "status": "no_prices"},
-            ], "error": {"message": "offline"},
-            "journals": {"ok": false, "error": {"message": "held"}}}),
+            Source::Kraken,
+            json!([{"pair": "ETH-EUR", "status": "loaded"},
+                {"pair": "SOL-EUR", "status": "not_listed"}]),
+            json!({"message": "offline"}),
         );
-        let state = &app.settings.prices;
-        assert_eq!(state.split().1, [coin("SOL", 3), coin("LUNA", 1)]);
-        // A listed pair without prices yet can be asked again.
-        assert_eq!(state.split().0, [coin("ETH", 14)]);
-        let error = state.error.as_ref().unwrap();
+        assert_eq!(names(&app), ["ETH", "SOL BEST", "LUNA"]);
+        let error = app.settings.prices.error.clone().unwrap();
         assert!(
             error.contains("offline") && error.contains("held"),
             "{error}"
         );
+        // All of it came and ETH still lacks one: older than Kraken's first price.
+        let all = json!([{"pair": "ETH-EUR", "status": "loaded"}]);
+        loaded(&mut app, Source::Kraken, all, Value::Null);
+        assert_eq!(names(&app), ["", "ETH SOL BEST", "LUNA"]);
         let tk = app.tk();
-        assert!(offer(&app, &tk, "k", &["SOL"]).is_none());
         assert!(offer(&app, &tk, "k", &["LUNA"]).is_none());
-        assert!(offer(&app, &tk, "k", &["SOL", "ETH"]).is_some());
+        assert!(offer(&app, &tk, "k", &["LUNA", "BEST"]).is_some());
+        let rough = json!([{"pair": "BEST-EUR", "status": "no_prices"}]);
+        loaded(&mut app, Source::DefiLlama, rough, Value::Null);
+        assert_eq!(names(&app), ["", "ETH SOL", "BEST LUNA"]);
+        assert!(offer(&app, &tk, "k", &["BEST"]).is_none());
+        // The status after the downloads says what they left; more than that is a new gap, for
+        // which the sources that have the coin are offered again.
+        let status = |eth, sol, best| {
+            vec![
+                need("ETH-EUR", eth, true, true),
+                need("SOL-EUR", sol, true, true),
+                need("BEST-EUR", best, false, true),
+            ]
+        };
+        app.settings.prices.update(status(5, 3, 2));
+        assert_eq!(names(&app), ["", "ETH SOL", "BEST"]);
+        app.settings.prices.update(status(4, 3, 2));
+        app.settings.prices.update(status(5, 9, 3));
+        assert_eq!(names(&app), ["ETH", "SOL BEST", ""]);
     }
 }

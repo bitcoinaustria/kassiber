@@ -884,27 +884,34 @@ fn missing_coin_prices_are_listed_without_network_and_fetched_only_with_it() {
     assert_eq!(
         status(),
         json!({"provider": "kraken", "pairs": [
-            {"pair": "BTC-EUR", "transactions": 1, "available": true},
-            {"pair": "ETH-EUR", "transactions": 2, "available": true},
-            {"pair": "SOL-EUR", "transactions": 1, "available": true},
+            {"pair": "BTC-EUR", "transactions": 1, "available": true, "approximate": false},
+            {"pair": "ETH-EUR", "transactions": 2, "available": true, "approximate": true},
+            {"pair": "SOL-EUR", "transactions": 1, "available": true, "approximate": true},
         ]})
     );
     book.run(&["offline", "on"]);
-    let refused = daemon(home.path(), "ui.rates.history.fetch", &json!({}));
-    assert_eq!(refused["kind"], "error", "{refused}");
-    assert_eq!(
-        refused["error"]["code"], "network_egress_disabled",
-        "{refused}"
-    );
-    let sync = ["rates", "sync", "--source", "kraken"];
-    let output = binary(home.path(), &[&["--machine"], &sync[..]].concat())
-        .output()
-        .unwrap();
-    let refused = envelope(&output, &sync);
-    assert_eq!(
-        refused["error"]["code"], "network_egress_disabled",
-        "{refused}"
-    );
+    for (args, source, code) in [
+        (json!({}), "kraken", "network_egress_disabled"),
+        (
+            json!({"provider": "defillama"}),
+            "defillama",
+            "network_egress_disabled",
+        ),
+        (json!({"provider": "other"}), "", "validation"),
+    ] {
+        let refused = daemon(home.path(), "ui.rates.history.fetch", &args);
+        assert_eq!(refused["kind"], "error", "{refused}");
+        assert_eq!(refused["error"]["code"], code, "{refused}");
+        if source.is_empty() {
+            continue;
+        }
+        let sync = ["rates", "sync", "--source", source];
+        let output = binary(home.path(), &[&["--machine"], &sync[..]].concat())
+            .output()
+            .unwrap();
+        let refused = envelope(&output, &sync);
+        assert_eq!(refused["error"]["code"], code, "{refused}");
+    }
     assert_eq!(status()["pairs"].as_array().unwrap().len(), 3);
 }
 

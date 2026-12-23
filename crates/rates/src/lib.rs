@@ -37,6 +37,10 @@ const LATEST_ORDER: &str = "timestamp DESC, CASE WHEN source = 'manual' THEN 0 E
 const LOOKUP_ORDER: &str =
     "timestamp DESC, CASE WHEN source = 'manual' THEN 0 ELSE 1 END ASC, fetched_at DESC";
 
+/// Takes a price from the cache off a transaction; the next processing prices
+/// it again. Needs a condition.
+pub(crate) const UNPRICE: &str = "UPDATE transactions SET fiat_rate=NULL,fiat_value=NULL,fiat_price_source=NULL,fiat_rate_exact=NULL,fiat_value_exact=NULL,pricing_source_kind=NULL,pricing_provider=NULL,pricing_pair=NULL,pricing_timestamp=NULL,pricing_fetched_at=NULL,pricing_granularity=NULL,pricing_method=NULL,pricing_external_ref=NULL,pricing_quality=NULL";
+
 pub(crate) fn sql_error(e: rusqlite::Error) -> AppError {
     let e = kassiber_store::map_sqlite_error(e);
     AppError::new(e.code, e.message).retryable(e.retryable)
@@ -231,9 +235,12 @@ pub fn upsert(conn: &Connection, sample: &Sample<'_>) -> Result<Value> {
         ("method", optional(sample.method)),
     ]))
 }
+/// After new prices of `pair` from any source: approximate ones give way, and
+/// the books that use the currency need processing.
 pub(crate) fn invalidate(conn: &Connection, pair: &str) -> Result<()> {
     if price_pair(pair) {
         begin_write(conn)?;
+        history::approximate::retire(conn, pair)?;
         conn.execute("UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1,ownership_review_counts_json=NULL WHERE upper(fiat_currency)=?",[pair.split_once('-').unwrap().1]).map_err(sql_error)?;
     }
     Ok(())
@@ -554,7 +561,11 @@ fn rebuild(
             if !selected {
                 continue;
             }
-            conn.execute("UPDATE transactions SET fiat_rate=NULL,fiat_value=NULL,fiat_price_source=NULL,fiat_rate_exact=NULL,fiat_value_exact=NULL,pricing_source_kind=NULL,pricing_provider=NULL,pricing_pair=NULL,pricing_timestamp=NULL,pricing_fetched_at=NULL,pricing_granularity=NULL,pricing_method=NULL,pricing_external_ref=NULL,pricing_quality=NULL WHERE id=?",[text(&row,"id").unwrap_or("")]).map_err(sql_error)?;
+            conn.execute(
+                &format!("{UNPRICE} WHERE id=?"),
+                [text(&row, "id").unwrap_or("")],
+            )
+            .map_err(sql_error)?;
             profiles.insert(text(&row, "profile_id").unwrap_or("").to_owned());
             transactions += 1;
         }
