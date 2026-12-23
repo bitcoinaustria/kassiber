@@ -5189,22 +5189,22 @@
   {
     "id": "W-cointracking-fiat-fee",
     "file": "crates/wallets/src/file_import/tax_platform.rs",
-    "find": "arithmetic(&base, &fiat_fee, '+')?",
-    "replace": "base",
+    "find": "        Some(if included {\n            base",
+    "replace": "        Some(if false {\n            base",
     "expect_failing": [
-      "python_cointracking_import_vectors"
+      "tax_platform_assets::cointracking_amounts_already_contain_their_fee"
     ],
-    "rule": "Acquisition execution prices include same-currency fees."
+    "rule": "CoinTracking's cash leg already contains a fee in its currency."
   },
   {
     "id": "W-cointracking-sell-net",
     "file": "crates/wallets/src/file_import/tax_platform.rs",
-    "find": "nonnegative(arithmetic(&base, &fiat_fee, '-')?)?",
-    "replace": "base",
+    "find": "    if debit {\n        includes_fee(&mut rows[0]);",
+    "replace": "    if false {\n        includes_fee(&mut rows[0]);",
     "expect_failing": [
-      "python_cointracking_import_vectors"
+      "tax_platform_assets::cointracking_amounts_already_contain_their_fee"
     ],
-    "rule": "Disposal execution prices use nonnegative net proceeds."
+    "rule": "CoinTracking's send is the wallet debit, fee included."
   },
   {
     "id": "W-cointracking-date",
@@ -9665,12 +9665,92 @@
   {
     "id": "W-taxplatform-trade-third-fee",
     "file": "crates/wallets/src/file_import/tax_platform.rs",
-    "find": "Some(code) => third = Some((code, fee_raw.clone())),",
-    "replace": "Some(_) => third = None::<(String, Option<String>)>,",
+    "find": "                Some(code) => third = Some((code, fee_raw.clone())),",
+    "replace": "                Some(_) => third = None::<(String, Option<String>)>,",
     "expect_failing": [
       "tax_platform_assets::third_asset_fees_become_their_own_rows"
     ],
     "rule": "A fiat trade's fee in a third crypto asset becomes its own fee row."
+  },
+  {
+    "id": "W-cointracking-other-fee-once",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "            *left -= 1;\n            booked.insert(index);",
+    "replace": "            booked.insert(index);",
+    "expect_failing": [
+      "tax_platform_assets::a_third_currency_fee_is_booked_once"
+    ],
+    "rule": "Each Other Fee row answers for one trade."
+  },
+  {
+    "id": "W-cointracking-other-fee-order",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "    named.sort();\n",
+    "replace": "",
+    "expect_failing": [
+      "tax_platform_assets::a_third_currency_fee_is_booked_once"
+    ],
+    "rule": "Which trade an Other Fee row answers for does not depend on row order."
+  },
+  {
+    "id": "W-cointracking-receipt-net",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "    let btc_fee = if included && direction == \"inbound\" && !bitcoin {",
+    "replace": "    let btc_fee = if false {",
+    "expect_failing": [
+      "tax_platform_assets::cointracking_amounts_already_contain_their_fee"
+    ],
+    "rule": "CoinTracking states what arrived; its fee is not taken off again."
+  },
+  {
+    "id": "W-cointracking-swap-debit",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "        if debit && suffix == \"out\" {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "tax_platform_assets::cointracking_amounts_already_contain_their_fee"
+    ],
+    "rule": "A CoinTracking swap's outgoing leg contains its fee."
+  },
+  {
+    "id": "W-cointracking-principal-rate",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "    let priced_amount = if debit {",
+    "replace": "    let priced_amount = if false {",
+    "expect_failing": [
+      "tax_platform_assets::cointracking_amounts_already_contain_their_fee"
+    ],
+    "rule": "A sale prices what was sold, not the fee inside the debit."
+  },
+  {
+    "id": "W-cointracking-fee-within",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "    if positive(&left)? || !truth(&left) {",
+    "replace": "    if true {",
+    "expect_failing": [
+      "tax_platform_assets::a_fee_larger_than_the_amount_that_contains_it_is_refused"
+    ],
+    "rule": "A fee cannot exceed the amount that contains it."
+  },
+  {
+    "id": "W-cointracking-earlier-reading",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "                    .is_some_and(|rows| !rows.contains(&row(fields)))",
+    "replace": "                    .is_some_and(|_| false)",
+    "expect_failing": [
+      "tax_platform_assets::an_earlier_reading_with_other_quantities_is_never_booked_beside_the_new_one"
+    ],
+    "rule": "A row an earlier build stored with other quantities is never booked beside its new reading."
+  },
+  {
+    "id": "W-cointracking-other-fee-is-a-fee",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "        && type_key(c.get(provider.kind), provider)?.1 == \"other fee\"",
+    "replace": "        && false",
+    "expect_failing": [
+      "tax_platform_assets::a_third_currency_fee_is_booked_once"
+    ],
+    "rule": "An Other Fee row in another crypto asset is a fee-only spend, not a sale."
   },
   {
     "id": "W-taxplatform-envelope-assets",

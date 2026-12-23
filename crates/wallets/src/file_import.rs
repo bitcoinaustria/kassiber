@@ -2546,6 +2546,7 @@ fn run(
                 exchange::require_platform(&lock, wallet, label, kind)?;
             }
         }
+        tax_platform::refuse_earlier_fee_reading(&lock, &wallet.id, request.format, &records)?;
         // A coinos v3 export books Spending only, into its own wallet: never
         // into the Savings descriptor wallet or another source's.
         if request.format == Format::CoinosV3 {
