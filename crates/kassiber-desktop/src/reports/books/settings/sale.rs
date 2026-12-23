@@ -30,7 +30,7 @@ fn message(key: &str, values: &[(&str, &str)]) -> String {
 fn string(v: &Value) -> &str {
     v.as_str().unwrap_or("—")
 }
-pub(crate) fn date(v: &Value) -> String {
+pub(super) fn date(v: &Value) -> String {
     crate::format::Day::parse(string(v))
         .map(model::long_date)
         .unwrap_or_else(|| "—".into())

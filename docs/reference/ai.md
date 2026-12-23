@@ -2794,6 +2794,13 @@ It writes and egresses, so it always asks first, and it is bound to
 add. Its answer lists differing outpoints and amounts, never scripts,
 addresses or the backend's URL.
 
+`ui_rates_history_fetch` loads hourly prices for the coins whose transactions
+have none ([price history](price-history.md)), with `provider: "defillama"`
+approximate ones for the coins Kraken lacks. It writes and egresses, so it
+needs consent like the other networked writes: a card that names the source and the
+pair, if one was given, unless the user allowed the tool for this chat or gave
+full access. The app stays usable while it runs.
+
 ### Spending cost
 
 `ui_wallets_spend_cost` estimates what spending one chain-synced Bitcoin
@@ -2815,7 +2822,7 @@ consolidating, stuck transactions, RBF or CPFP offer the wallets area.
 
 `ui_reports_plan_sale` answers which wallet to sell from, this year or next,
 and what a sale at an assumed price would cost
-([planning a sale](tax-variants.md#planning-a-sale)). It runs the desktop's
+([planning a sale](tax-variants.md#planning-a-sale)). It runs the same
 calculation over the processed journals plus the planned sale: the cheapest way
 across all wallets, and each single wallet that holds enough. Without an amount
 it answers how much sells tax-free. The answer names wallets by label and gives gain, holdings, the

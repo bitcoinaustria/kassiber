@@ -6,7 +6,7 @@
 //! - `ledger`: Journals and Exit tax;
 //! - `diag`: Activity, Logs and the network monitor;
 //! - `books`: Books and the bird's-eye view;
-//! - `plan`: Plan a sale.
+//! - `plan`: a planned sale, on Reports and in the search.
 //!
 //! Request tags are `"reports.<part>.…"`.
 
@@ -39,11 +39,7 @@ pub struct Ui {
 
 /// Whether this area renders `path` (the route without its query).
 pub fn owns(path: &str) -> bool {
-    report::owns(path)
-        || ledger::owns(path)
-        || diag::owns(path)
-        || books::owns(path)
-        || plan::owns(path)
+    report::owns(path) || ledger::owns(path) || diag::owns(path) || books::owns(path)
 }
 
 /// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
@@ -58,8 +54,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         ledger::view(app, cx, tk, layer)
     } else if diag::owns(path) {
         diag::view(app, cx, tk, layer)
-    } else if plan::owns(path) {
-        plan::view(app, cx, tk)
     } else {
         books::view(app, cx, tk, layer)
     }

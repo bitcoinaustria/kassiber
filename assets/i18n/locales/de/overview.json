@@ -131,6 +131,14 @@
     "addConnection": "Verbindung hinzufügen",
     "addConnectionAria": "Verbindung hinzufügen"
   },
+  "firstSource": {
+    "title": "Wo sind deine Transaktionen?",
+    "search": "Wallets, Börsen und Dienste suchen",
+    "wallets": "Wallet hinzufügen",
+    "exchanges": "Börse verbinden",
+    "files": "Datei importieren",
+    "later": "Erst einmal umsehen"
+  },
   "readiness": {
     "connectSource": {
       "title": "Quelle verbinden",
@@ -668,12 +676,6 @@
       },
       "saved": "Bestandsziel gespeichert.",
       "removed": "Bestandsziel entfernt."
-    },
-    "sale": {
-      "description": "Wie viel du steuerfrei verkaufen kannst und was ein Verkauf kostet.",
-      "taxFree": "beim Verkauf steuerfrei",
-      "hint": "Sieh, wie viel Steuer ein Verkauf kostet",
-      "open": "Verkauf planen"
     },
     "grid": {
       "statsTitle": "Kennzahlen",

@@ -752,15 +752,14 @@ fn strings(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The two regime colours, shared by the split bar, the regime tags, the tile glyphs and
-/// Plan a sale:
+/// The page's two regime colours, shared by the split bar, the regime tags and the tile glyphs:
 /// bitcoin orange for what the tax touches (a deeper orange for the tax itself), emerald for
 /// what stays out of it. Colour marks data only (`docs/buttons.md`), never a control.
 pub(crate) struct Inks {
-    pub free: Color,
+    free: Color,
     pub free_text: Color,
     basis: Color,
-    pub gain: Color,
+    gain: Color,
     pub gain_text: Color,
     tax: Color,
 }

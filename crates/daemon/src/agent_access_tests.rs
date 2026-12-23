@@ -1020,3 +1020,141 @@ fn test_daemon_lock_fails_on_unconfirmed_broker_revocation_while_wiping_passphra
     assert!(daemon.unlocked_passphrase.is_none());
     assert!(daemon.agent_access.lease.is_some());
 }
+
+/// An assistant's price download runs beside the request loop: starting it
+/// and asking for its answer both return at once, two chats each get their
+/// own, and going offline reaches both.
+#[test]
+fn an_assistant_price_download_leaves_the_request_loop_free() {
+    use kassiber_ai::executor::{PriceReply, PriceStep};
+    use kassiber_envelope::{dict, AppError};
+    use kassiber_pyjson::Value;
+    use kassiber_runtime::store::{Book, BookContext, ConnectionReply, FinishRead, StatusFacts};
+    #[derive(Default)]
+    struct Prices {
+        /// Every worker started, and how often its answer was asked for.
+        asked: Vec<(std::thread::ThreadId, i64)>,
+        interrupted: i64,
+        /// Downloads ended with the book.
+        ended: usize,
+    }
+    impl Book for Prices {
+        fn connection_request(
+            &mut self,
+            kind: &str,
+            _: &Value,
+            _: Option<&BookContext>,
+        ) -> Result<ConnectionReply, AppError> {
+            assert_eq!(kind, "ui.rates.history.fetch");
+            let id = std::thread::spawn(|| ()).thread().id();
+            self.asked.push((id, 0));
+            Ok(ConnectionReply::Reading(id, Default::default()))
+        }
+        fn interrupt_connection(&mut self, _: std::thread::ThreadId, _: AppError) {
+            self.interrupted += 1;
+        }
+        fn finish_connection(
+            &mut self,
+            id: std::thread::ThreadId,
+            mode: FinishRead,
+        ) -> Option<Result<Value, AppError>> {
+            if mode != FinishRead::Poll {
+                self.ended += 1;
+                return Some(Err(AppError::new("cancelled", "closed")));
+            }
+            let at = self.asked.iter().position(|(of, _)| *of == id).unwrap();
+            self.asked[at].1 += 1;
+            // The one started later is done first.
+            let done = self.asked[at].1 > 2 || at == 1;
+            done.then(|| {
+                Ok(dict([
+                    ("download", Value::from(at as i64)),
+                    ("interrupted", Value::from(self.interrupted)),
+                ]))
+            })
+        }
+        fn resolve_scope(
+            &self,
+            _: Option<&Value>,
+            _: Option<&Value>,
+        ) -> Result<(String, String), AppError> {
+            unreachable!()
+        }
+        fn is_initialized(&self) -> Result<bool, AppError> {
+            unreachable!()
+        }
+        fn context(&self) -> Result<BookContext, AppError> {
+            unreachable!()
+        }
+        fn status_facts(&self) -> Result<StatusFacts, AppError> {
+            unreachable!()
+        }
+        fn rollback(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+    }
+    let mut fixture = Fixture::new();
+    let mut daemon = desktop_daemon(&mut fixture);
+    daemon.book = Some(Box::new(Prices::default()));
+    let args = dict::<&str>([]);
+    let mut step = |step| daemon.assistant_prices(step);
+    let running = |reply| match reply {
+        Ok(PriceReply::Running(id)) => id,
+        _ => panic!("the download still runs"),
+    };
+    let ready = |reply| match reply {
+        Ok(PriceReply::Ready(value)) => value,
+        _ => panic!("the download is done"),
+    };
+    let answer = |at: i64, interrupted: i64| {
+        dict([
+            ("download", Value::from(at)),
+            ("interrupted", Value::from(interrupted)),
+        ])
+    };
+    let first = running(step(PriceStep::Start(&args)));
+    assert_eq!(running(step(PriceStep::Ask(first))), first);
+    let second = running(step(PriceStep::Start(&args)));
+    assert_ne!(first, second);
+    assert_eq!(ready(step(PriceStep::Ask(second))), answer(1, 0));
+    assert_eq!(running(step(PriceStep::Ask(first))), first);
+    daemon.interrupt_offline_reads();
+    let mut step = |step| daemon.assistant_prices(step);
+    assert_eq!(ready(step(PriceStep::Ask(first))), answer(0, 1));
+    // An answer is given once.
+    for id in [first, second] {
+        assert!(step(PriceStep::Ask(id)).is_err());
+    }
+
+    // Four calls that ended without asking again block nobody.
+    for _ in 0..4 {
+        running(daemon.assistant_prices(PriceStep::Start(&args)));
+    }
+    let busy = daemon.assistant_prices(PriceStep::Start(&args));
+    assert_eq!(busy.err().unwrap().code, "project_operation_in_progress");
+    let past = std::time::Instant::now() - std::time::Duration::from_secs(600);
+    for read in &mut daemon.assistant_prices {
+        read.asked = past;
+    }
+    running(daemon.assistant_prices(PriceStep::Start(&args)));
+    for _ in 0..3 {
+        daemon.finish_connections(FinishRead::Poll).unwrap();
+    }
+    assert_eq!(daemon.assistant_prices.len(), 1);
+
+    // Stopping the chat stops its download at once, and the slot is free when
+    // the worker is done.
+    let last = running(daemon.assistant_prices(PriceStep::Start(&args)));
+    let stopped = daemon.assistant_prices(PriceStep::Stop(last));
+    assert_eq!(stopped.err().unwrap().code, "cancelled");
+    for _ in 0..3 {
+        daemon.finish_connections(FinishRead::Poll).unwrap();
+    }
+    assert_eq!(daemon.assistant_prices.len(), 1);
+    // Closing or changing the book ends the rest.
+    daemon.finish_connections(FinishRead::Cancel).unwrap();
+    assert!(daemon.assistant_prices.is_empty());
+}

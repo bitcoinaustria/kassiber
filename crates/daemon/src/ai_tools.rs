@@ -9,9 +9,9 @@
 use std::path::Path;
 
 use kassiber_ai::executor::Book as AiBook;
-use kassiber_ai::executor::Maintenance;
 #[cfg(feature = "test-kinds")]
 use kassiber_ai::executor::ReadHost;
+use kassiber_ai::executor::{Maintenance, PriceReply, PriceStep};
 use kassiber_ai::ToolError;
 use kassiber_envelope::{s, AppError};
 use kassiber_pyjson::Value;
@@ -336,6 +336,9 @@ impl AiBook for HostBook<'_> {
         Ok(kassiber_transactions::bank_statements::ai_project_bank_evidence(&value))
     }
 
+    fn price_history(&mut self, step: PriceStep<'_>) -> Result<PriceReply, ToolError> {
+        self.daemon.assistant_prices(step).map_err(tool_error)
+    }
     fn maintenance_run(
         &mut self,
         arguments: &Value,

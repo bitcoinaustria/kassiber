@@ -64,10 +64,11 @@ pub fn redact_secret_text(value: &str) -> String {
 /// [`redact_secret_text`] over code points.
 pub fn redact_secret_chars(value: &[char]) -> Vec<char> {
     let mut text = redact_credential_chars(value);
-    let rules: [(Rule, &str); 10] = [
+    let rules: [(Rule, &str); 11] = [
         (private_key, "[redacted-private-key]"),
         (nostr_secret, "[redacted-private-key]"),
         (wif, "[redacted-private-key]"),
+        (cashu_token, "[redacted-ecash-token]"),
         (extended_key, "[redacted-extended-key]"),
         (sp_descriptor, "[redacted-silent-payment-descriptor]"),
         (sp_key, "[redacted-silent-payment-key]"),
@@ -242,6 +243,24 @@ fn nostr_secret(text: &[char], pos: usize, _: &mut Runs) -> Option<usize> {
     bounded_run(text, pos + 5, 20, is_bech32_ci)
 }
 
+/// `cashu[AB][A-Za-z0-9_=+/-]{24,}`: a Cashu token, which anyone who reads it
+/// can spend. A cut-off one is redacted too.
+fn cashu_token(text: &[char], pos: usize, _: &mut Runs) -> Option<usize> {
+    let named = "cashu".chars().enumerate();
+    if !named
+        .into_iter()
+        .all(|(k, c)| text.get(pos + k) == Some(&c))
+        || !matches!(text.get(pos + 5), Some('A' | 'B'))
+    {
+        return None;
+    }
+    let body = pos + 6;
+    let end = run(text, body, |c| {
+        c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '=' | '+' | '/')
+    });
+    (end - body >= 24).then_some(end)
+}
+
 /// `5[base58]{49,50}|[KL][base58]{50,51}`.
 fn wif(text: &[char], pos: usize, _: &mut Runs) -> Option<usize> {
     if !word_start(text, pos) {
@@ -379,4 +398,20 @@ fn sk_secret(text: &[char], pos: usize, runs: &mut Runs) -> Option<usize> {
         return Some(end);
     }
     last_nonword.filter(|&at| at >= shortest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ecash_tokens_are_redacted_next_to_other_secrets() {
+        let token = format!("cashuB{}", "oGFteBhodHRw".repeat(6));
+        let nsec = format!("nsec1{}", "q".repeat(58));
+        let text = format!("paid cashu:{token}, key {nsec} \"{token}\" from cashuApp");
+        assert_eq!(
+            redact_secret_text(&text),
+            "paid cashu:[redacted-ecash-token], key [redacted-private-key] \"[redacted-ecash-token]\" from cashuApp"
+        );
+    }
 }

@@ -214,6 +214,29 @@ in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
 override applies to installed-app CLI forwarding.
 
+The title bar's network button opens **Connections**: a short list of the saved
+servers and the price source. Up to five are listed one by one. More show as one
+line per kind (Bitcoin, Liquid, Lightning, BTCPay, exchanges, prices) with the
+number of further servers ("+9"). A line has one dot, for the last check: red for
+a server that did not answer, green for one that did, none before a check. A kind
+with an unreachable server comes first.
+
+Resting the pointer on a line opens a card to its left with everything else:
+whose each server is, its state, address, protocol, proxy, wallets (hidden by the
+privacy modes as elsewhere) and last error. The list itself does not move.
+A press opens a server's own settings page, on the line or in the card; on a
+kind's line it opens the card. From the keyboard, focusing a line opens its card, Left or
+Right moves between the two, and Up and Down move within the card. Where the
+window has no room for the card, a press shows the same content under the line.
+
+Whose a server is stands in the card as a fact, without a warning in the list or
+the title bar: many do not mind, and a server of the user's own does not mean
+that nobody watches the line to it. Where a wallet asks a Bitcoin or Liquid server
+run by someone else, without Tor or a proxy, the card offers **Add your own
+server**. The server's own page takes a proxy and whose it is. Settings → Privacy
+lists all third-party services. All of it comes from saved settings; only **Check
+connections** contacts the servers, and it does not contact the price source.
+
 The 40 pt title bar aligns the page title with the content beside the expanded
 sidebar. Navigation and history stay on the left. Refresh, notifications,
 privacy, network, lock and the optional side panel stay directly available.
@@ -519,6 +542,8 @@ The command palette (Cmd/Ctrl+K) opens with the main pages and everyday
 actions. Type to search the current book alongside pages and settings.
 Use `wallet` followed by a name, type, network or status to narrow the results
 to wallets, `tx` for transactions, and `>` for pages and settings.
+`sell 0.5` answers what that sale would leave after tax, and Enter opens it as
+a [planned sale](tax-variants.md#planning-a-sale) on Reports.
 
 Transactions match IDs, counterparties, wallet names, tags, notes and dates.
 Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
@@ -1141,13 +1166,13 @@ addresses, their activity and balances. Chat asks you to confirm each
 range. MCP follows the host's approval policy. Neither can export the CSV.
 
 Overview shows a readiness action when the book needs attention. It takes
-you to the issue or reprocesses stale journals in place. A new book offers
-its first connection here. When there is no action or sync status, the
+you to the issue or reprocesses stale journals in place. When there is no action or sync status, the
 widgets start at the top of the page.
 
-**Plan a sale** is an optional widget: what the book can sell tax-free where its
-rules know such a part, and the way to the
-[planner](tax-variants.md#planning-a-sale). A new layout does not include it.
+A book without connections and transactions asks where they are instead of
+showing empty widgets: search, a wallet, an exchange or a file. Each choice
+opens Add connection. **Explore first** shows the widgets until the book
+is opened again. Node setup and missing Core credentials come first.
 
 Use **More actions** to edit the layout or open a widget's context menu
 to resize or remove it. The grid fits up to six columns and drops to a

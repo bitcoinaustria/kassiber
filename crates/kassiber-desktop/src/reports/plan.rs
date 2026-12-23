@@ -1,73 +1,79 @@
-//! Plan a sale (`/plan-sale`), laid out like a wallet's page: a card with the figure and the
-//! whole stack as one bar, tax-free part first, then the sales behind it as rows. Dragging
-//! across the bar changes how much is sold, and the figure says what stays. The page opens on
-//! the largest tax-free sale. The core finds the cheapest way to raise the amount from all
-//! wallets (docs/reference/tax-variants.md#planning-a-sale) and never books; the reads are
-//! local. The optional Overview widget (`crate::overview::sale`) opens it.
-use rune::{Color, Cx, Drag, El, Phase, TextEdit, TextStyle, Tx, col, el, row, text};
+//! A planned sale: one row of the current tax year on Reports, and an answer in the search
+//! ("sell 0.5"). Both ask the core what a sale would cost that has not happened
+//! (docs/reference/tax-variants.md#planning-a-sale). The row's figures join the year's tiles
+//! while it is open. Nothing is booked, stored or exported, and the reads are local.
+use rune::{El, TextEdit, TextStyle, Tx, col, row, text};
 use rune_kit::TextInput;
 use serde_json::{Value, json};
 
-use super::ledger::{common as lc, exit_tax::inks};
+use super::ledger::exit_tax::inks;
+use super::report::{country, model::Report};
 use crate::app::{App, Reply};
 use crate::i18n::{t, tr};
+use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::form_kit;
-use crate::ui::table::{self as tb, text_width};
+use crate::ui::table::{EDGE, text_width};
 
-pub(crate) const ROUTE: &str = "/plan-sale";
-const TAG: &str = "reports.plan";
-/// How long typing rests before the page asks. A drag asks as fast as answers come.
+const TAG: &str = "reports.plan.";
+/// How long typing rests before it is asked about.
 const SETTLE: f64 = 0.4;
 /// An answer that takes longer than this fades the old one.
 const SLOW: f64 = 0.35;
 /// Sales listed before "+n smaller".
-const LISTED: usize = 6;
-/// The strength of what is not sold.
-const LEFT: f32 = 0.26;
+const LISTED: usize = 5;
 
-/// `app.reports.plan`: the amount and price stay while the book is open; an answer only as
-/// long as the book's inputs do.
+/// Which of the two plans: the row on Reports, or the search's.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Which {
+    Row,
+    Search,
+}
+
+/// One question about a sale and its answer.
 #[derive(Default)]
-pub struct Ui {
+struct Plan {
     amount: TextEdit,
     price: TextEdit,
-    /// The first question, how much sells tax-free, has been asked.
-    started: bool,
-    /// When (`App::clock`) the page asks for the edited draft.
+    /// When (`App::clock`) the draft is asked about.
     due: Option<f64>,
     asked: f64,
     pending: Option<crate::app::Ticket>,
     submitted: Value,
     result: Value,
     error: Option<String>,
-    /// The core refused the amount or the price itself, so both stay on the page to correct.
-    correct: bool,
+}
+
+#[derive(Default)]
+pub struct Ui {
+    /// The row is open and counts in the year's figures.
+    open: bool,
+    /// Its sales are listed.
+    listed: bool,
+    row: Plan,
+    search: Plan,
+    /// The search text the search plan is about.
+    query: String,
     book: Option<String>,
     generation: u64,
     busy: bool,
-}
-
-pub fn owns(path: &str) -> bool {
-    path == ROUTE
 }
 
 fn label(key: &str) -> String {
     t(&format!("reports:plan.{key}"))
 }
 
-impl Ui {
+fn say(key: &str, values: &[(&str, &str)]) -> String {
+    tr(&format!("reports:plan.{key}"), values)
+}
+
+impl Plan {
     /// Drops what an earlier state of the book answered and keeps the draft.
     fn invalidate(&mut self) {
         self.pending = None;
         self.submitted = Value::Null;
         self.result = Value::Null;
         self.error = None;
-    }
-
-    /// Whether a request tagged `tag` only refreshes a number the page already shows.
-    pub(crate) fn follows_up(&self, tag: &str) -> bool {
-        tag == TAG && self.result.is_object()
     }
 
     /// The question the draft asks; without an amount, how much sells tax-free.
@@ -84,89 +90,133 @@ impl Ui {
         }
         Some(sell)
     }
+
+    /// The cheapest way to sell, once it is known.
+    fn best(&self) -> Option<&Value> {
+        Some(&self.result["best"]).filter(|best| best.is_object())
+    }
 }
 
-/// A book switch starts the page over. A sync, a journal run or an edit drops the answer.
-/// The open page asks whenever its draft has no answer yet, one question at a time.
+impl Ui {
+    fn plan(&mut self, which: Which) -> &mut Plan {
+        match which {
+            Which::Row => &mut self.row,
+            Which::Search => &mut self.search,
+        }
+    }
+
+    /// Whether a request tagged `tag` only refreshes a number that already shows.
+    pub(crate) fn follows_up(&self, tag: &str) -> bool {
+        match tag.strip_prefix(TAG) {
+            Some("row") => self.row.result.is_object(),
+            Some(_) => true,
+            None => false,
+        }
+    }
+}
+
+/// A book switch drops the plans. A sync, a journal run or an edit drops their answers. The
+/// open row and the open search ask whenever a draft has no answer yet, one question at a time.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let book = app
         .read("ui.profiles.snapshot")
         .and_then(|p| p["activeProfileId"].as_str())
         .map(str::to_owned);
     let busy = app.busy.processing || app.busy.syncing;
-    let generation = app.book_generation;
-    let (clock, open) = (app.clock, owns(app.route.path()));
+    let (generation, clock) = (app.book_generation, app.clock);
+    let visible = !app.locked && !app.prefs.hide_sensitive();
+    let searching = visible && app.shell.popup == Some(crate::shell::Popup::Search);
+    let text = if searching {
+        app.shell.search.text.trim().to_owned()
+    } else {
+        String::new()
+    };
     let ui = &mut app.reports.plan;
     let mut changed = false;
-    if book.is_some() && ui.book.is_some() && ui.book != book {
-        changed = true;
+    if app.locked || book.is_some() && ui.book.is_some() && ui.book != book {
+        changed = ui.open;
         *ui = Ui::default();
     } else if ui.generation != generation || ui.busy && !busy {
-        changed = !ui.result.is_null() || ui.pending.is_some();
-        ui.invalidate();
-        ui.due = ui.started.then_some(clock);
+        for plan in [&mut ui.row, &mut ui.search] {
+            changed |= !plan.result.is_null() || plan.pending.is_some();
+            plan.invalidate();
+            plan.due = Some(clock);
+        }
     }
     if book.is_some() {
         ui.book = book;
     }
     ui.generation = generation;
     ui.busy = busy;
-    if !open {
-        return changed;
-    }
-    if !ui.started && ui.book.is_some() && app.snapshot().is_some() {
-        start(app);
-        return true;
-    }
-    let ui = &app.reports.plan;
-    let wake = |tx: &mut Tx, at: f64| {
-        tx.wake_after(std::time::Duration::from_secs_f64((at - clock).max(0.0)));
-    };
-    if ui.pending.is_some() {
-        if clock < ui.asked + SLOW {
-            wake(tx, ui.asked + SLOW);
+    if ui.query != text {
+        ui.query = text;
+        let plan = &mut ui.search;
+        match asked_for(&ui.query) {
+            Some((Some(amount), price)) => {
+                plan.amount = TextEdit::new(amount);
+                plan.price = TextEdit::new(price.unwrap_or_default());
+                plan.error = None;
+                plan.due = Some(clock + SETTLE);
+            }
+            _ => ui.search = Plan::default(),
         }
-    } else if let Some(due) = ui.due {
-        if clock >= due {
-            ask(app);
-            changed = true;
-        } else {
-            wake(tx, due);
+        changed = true;
+    }
+    let row = ui.open && visible && app.route.path() == "/reports";
+    for (which, wanted) in [(Which::Row, row), (Which::Search, searching)] {
+        let plan = app.reports.plan.plan(which);
+        if !wanted {
+            continue;
+        }
+        let wake = |tx: &mut Tx, at: f64| {
+            tx.wake_after(std::time::Duration::from_secs_f64((at - clock).max(0.0)));
+        };
+        if plan.pending.is_some() {
+            if clock < plan.asked + SLOW {
+                wake(tx, plan.asked + SLOW);
+            }
+        } else if let Some(due) = plan.due {
+            if clock >= due {
+                ask(app, which);
+                changed = true;
+            } else {
+                wake(tx, due);
+            }
         }
     }
     changed
 }
 
-/// Opens on the current price and the largest tax-free sale.
-fn start(a: &mut App) {
-    let currency = crate::format::book_currency(a);
-    let rate = a
-        .snapshot()
-        .filter(|s| s.fiat_currency() == currency)
-        .map_or(0.0, |s| s.rate());
-    let ui = &mut a.reports.plan;
-    ui.started = true;
-    if ui.price.text.is_empty() && rate > 0.0 {
-        ui.price = TextEdit::new(plain_fiat(rate, &currency));
+/// What a search asks to sell: "sell 0.5", "verkaufe 0,5 BTC zu 90.000". `None` when it is
+/// about something else, and no amount when only the word is there.
+fn asked_for(query: &str) -> Option<(Option<String>, Option<String>)> {
+    let mut sells = false;
+    let mut numbers = Vec::new();
+    for word in query.split_whitespace() {
+        let lower = word.to_lowercase();
+        let number = lower.trim_matches(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | ','));
+        if ["sell", "verkauf"]
+            .iter()
+            .any(|verb| lower.starts_with(verb))
+        {
+            sells = true;
+        } else if number.bytes().any(|b| b.is_ascii_digit()) {
+            numbers.push(number.to_owned());
+        } else if ![
+            "btc", "bitcoin", "at", "for", "zu", "um", "bei", "€", "₿", "eur", "euro",
+        ]
+        .contains(&lower.as_str())
+        {
+            // A wallet or a counterparty by that name, perhaps.
+            return None;
+        }
     }
-    ask(a);
-}
-
-/// A whole price without its currency sign, as the line writes and reads it.
-fn plain_fiat(value: f64, currency: &str) -> String {
-    crate::format::fiat_whole(value, currency)
-        .chars()
-        .filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '\'' | '’'))
-        .collect::<String>()
-        .trim_matches(|c: char| !c.is_ascii_digit())
-        .to_owned()
-}
-
-fn edited(a: &mut App) {
-    let due = a.clock + SETTLE;
-    let ui = &mut a.reports.plan;
-    ui.error = None;
-    ui.due = Some(due);
+    let mut numbers = numbers.into_iter();
+    let amount = numbers.next();
+    if !sells || amount.as_deref().is_some_and(|n| parse_amount(n).is_none()) {
+        return None;
+    }
+    Some((amount, numbers.next()))
 }
 
 /// A typed amount as plain decimal text: one `,` or `.` is the decimal mark,
@@ -187,284 +237,255 @@ fn parse_amount(raw: &str) -> Option<String> {
         })
 }
 
+fn edited(a: &mut App) {
+    let due = a.clock + SETTLE;
+    let plan = &mut a.reports.plan.row;
+    plan.error = None;
+    plan.due = Some(due);
+}
+
+/// The current price as a field shows it.
+fn market(a: &App) -> String {
+    let currency = crate::format::book_currency(a);
+    a.snapshot()
+        .filter(|s| s.fiat_currency() == currency)
+        .map(|s| s.rate())
+        .filter(|rate| *rate > 0.0)
+        .map(|rate| {
+            crate::format::fiat_whole(rate, &currency)
+                .trim_matches(|c: char| !c.is_ascii_digit())
+                .to_owned()
+        })
+        .unwrap_or_default()
+}
+
 /// Asks for the draft; one that is still being typed ("0,") keeps the last answer.
-fn ask(a: &mut App) {
+fn ask(a: &mut App, which: Which) {
     let clock = a.clock;
-    let ui = &mut a.reports.plan;
-    if ui.pending.is_some() {
+    if a.reports.plan.plan(which).pending.is_some() {
         return;
     }
-    ui.due = None;
-    let Some(sell) = ui.sell() else { return };
-    if ui.submitted == sell && ui.result.is_object() {
+    if a.reports.plan.plan(which).price.text.trim().is_empty() {
+        a.reports.plan.plan(which).price = TextEdit::new(market(a));
+    }
+    let plan = a.reports.plan.plan(which);
+    plan.due = None;
+    let Some(sell) = plan.sell() else { return };
+    if plan.submitted == sell && plan.result.is_object() {
         return;
     }
     let scope = a.expected_scope();
     let args = json!({
         "profile_id": scope["profile_id"], "expected_scope": scope, "compare": { "sell": sell },
     });
-    let ticket = a.send_ticket("ui.profiles.settings", args, TAG);
-    let generation = a.book_generation;
-    let ui = &mut a.reports.plan;
-    // The answer belongs to the book as it is now, also before the page's first poll.
-    ui.generation = generation;
-    ui.pending = Some(ticket);
-    ui.asked = clock;
-    ui.submitted = sell;
-    ui.error = None;
+    let tag = match which {
+        Which::Row => "reports.plan.row",
+        Which::Search => "reports.plan.search",
+    };
+    let ticket = a.send_ticket("ui.profiles.settings", args, tag);
+    let plan = a.reports.plan.plan(which);
+    plan.pending = Some(ticket);
+    plan.asked = clock;
+    plan.submitted = sell;
+    plan.error = None;
 }
 
 pub fn on_reply(a: &mut App, tag: &str, r: &Reply) {
-    let mine = a.reports.plan.pending.as_ref();
-    if tag != TAG || !mine.is_some_and(|ticket| ticket.answers(a)) {
-        return;
+    let which = match tag.strip_prefix(TAG) {
+        Some("row") => Which::Row,
+        Some("search") => Which::Search,
+        _ => return,
+    };
+    let ticket = a.reports.plan.plan(which).pending.take();
+    if ticket.as_ref().is_some_and(|ticket| ticket.answers(a)) {
+        answered(a, which, r);
+        a.shell.search_answered();
+    } else {
+        a.reports.plan.plan(which).pending = ticket;
     }
-    answered(a, r);
 }
 
-fn answered(a: &mut App, r: &Reply) {
+fn answered(a: &mut App, which: Which, r: &Reply) {
     let book = a.expected_scope()["profile_id"].clone();
     let clock = a.clock;
-    let ui = &mut a.reports.plan;
-    ui.pending = None;
+    let plan = a.reports.plan.plan(which);
+    plan.pending = None;
     if r.error.is_some() {
-        let code = r.error_detail["code"].as_str();
-        ui.result = Value::Null;
-        ui.correct = code == Some("validation");
-        ui.error = Some(match code {
+        plan.result = Value::Null;
+        plan.error = Some(match r.error_detail["code"].as_str() {
             Some("nothing_to_sell") => label("nothing"),
-            Some("validation") if ui.submitted.get("price").is_none() => label("noPrice"),
+            Some("validation") if plan.submitted.get("price").is_none() => label("noPrice"),
+            Some("validation") => label("invalid"),
             _ => super::books::settings::refused(r),
         });
         return;
     }
-    if r.data["profile_id"] != book || !r.data["planned_sale"].is_object() {
-        ui.error = Some(t("reports:sale.stale"));
+    let answer = &r.data["planned_sale"];
+    if r.data["profile_id"] != book || !answer.is_object() {
+        plan.error = Some(t("reports:sale.stale"));
         return;
     }
-    let plan = &r.data["planned_sale"];
-    let asked = number(&ui.submitted["amount"]);
-    let total = Stack::of(plan).total();
-    if asked > total && total > 0.0 {
-        if ui
+    let stack = &answer["stack"];
+    let total = msat(&stack["tax_free_msat"]) + msat(&stack["rest_msat"]);
+    if !answer["best"].is_object() && total > 0 {
+        // More than there is: all of it, unless another amount was typed meanwhile.
+        if plan
             .sell()
-            .is_none_or(|draft| draft["amount"] != ui.submitted["amount"])
+            .is_some_and(|draft| draft["amount"] == plan.submitted["amount"])
         {
-            // The amount was changed meanwhile: that one is asked next.
-            ui.due.get_or_insert(clock);
-            return;
+            plan.amount = TextEdit::new(written(total));
         }
-        // More than there is: settle on all of it, as dragging to the end does.
-        if !ui.result.is_object() {
-            ui.result = plan.clone();
-        }
-        slide(a, total, total);
+        plan.due.get_or_insert(clock);
         return;
     }
-    if !plan["best"].is_object() {
-        ui.error = Some(t("reports:sale.stale"));
-        return;
-    }
-    let first = ui.submitted.get("amount").is_none();
-    ui.result = plan.clone();
-    ui.correct = false;
-    if first && ui.amount.text.is_empty() {
-        // The marker starts where tax does, on an amount the line can show in full.
-        ui.amount = TextEdit::new(all_of(btc(&ui.result["amount_msat"]), total));
-        ui.due = Some(clock);
+    let first = plan.submitted.get("amount").is_none();
+    plan.result = answer.clone();
+    if first && plan.amount.text.is_empty() {
+        plan.amount = TextEdit::new(written(msat(&answer["amount_msat"])));
+        plan.due = Some(clock);
     }
 }
 
-fn btc(msat: &Value) -> f64 {
-    msat.as_u64().unwrap_or(0) as f64 / 1e11
+fn msat(v: &Value) -> u64 {
+    v.as_u64().unwrap_or(0)
 }
 fn number(v: &Value) -> f64 {
     v.as_str().and_then(|n| n.parse().ok()).unwrap_or(0.0)
 }
 
-/// Bitcoin as a headline: two decimals, and three digits that count where the stack is small.
-pub(crate) fn short_btc(btc: f64) -> String {
-    if btc.abs() >= 1.0 || btc == 0.0 {
-        return crate::format::btc(btc, 2, false);
-    }
-    let digits = 2 - btc.abs().log10().floor() as i32;
-    let shown = crate::format::btc(btc, digits.clamp(2, 8) as usize, false);
-    shown.trim_end_matches('0').to_owned()
-}
-
-/// The book's Altbestand and Neubestand in BTC, where its rules know a tax-free part and the
-/// journals are current.
-pub(crate) fn split(app: &App) -> Option<(f64, f64)> {
-    let split = app.snapshot()?.extras.tax_free.as_ref()?;
-    let sats = |n: f64| n.max(0.0) / 100_000_000.0;
-    let (free, taxed) = (sats(split.tax_free_sats), sats(split.taxable_sats));
-    (split.status() == "current" && free > 0.0).then_some((free, taxed))
-}
-
-/// One whole, its tax-free part first.
-pub(crate) fn split_bar(tk: &Tk, free: f64, taxed: f64, h: f32) -> El {
-    let total = (free + taxed).max(f64::MIN_POSITIVE);
-    row().w_full().h(h).gap(2.0).a11y_hidden().children(
-        [(free, inks(tk).free), (taxed, inks(tk).gain.alpha(LEFT))]
-            .into_iter()
-            .filter(|(part, _)| *part > 0.0)
-            .map(|(part, ink)| {
-                el().grow((part / total * 100.0) as f32)
-                    .w(0.0)
-                    .min_w(3.0)
-                    .h(h)
-                    .radius((h / 2.0).min(tk.r(0.25)))
-                    .fill(ink)
-            }),
-    )
-}
-
-/// What the book could sell, tax-free first.
-#[derive(Clone, Copy)]
-struct Stack {
-    free: f64,
-    taxed: f64,
-    /// The book's rules know a tax-free part.
-    split: bool,
-}
-
-impl Stack {
-    fn of(plan: &Value) -> Stack {
-        Stack {
-            free: btc(&plan["stack"]["tax_free_msat"]),
-            taxed: btc(&plan["stack"]["rest_msat"]),
-            split: plan["tax_country"].is_string(),
-        }
-    }
-    fn total(self) -> f64 {
-        self.free + self.taxed
-    }
-}
-
-/// The amount one move changes: a thousandth of the stack, as a power of ten.
-fn step(total: f64) -> f64 {
-    10f64.powi((total.max(1e-8).log10().floor() as i32 - 3).clamp(-8, 0))
-}
-
-/// `amount` with the decimals of `step`, as the line writes it.
-fn written(amount: f64, step: f64) -> String {
-    let decimals = (-step.log10()).round().max(0.0) as usize;
-    let shown = format!("{amount:.decimals$}");
-    crate::format::decimal_input(if shown.contains('.') {
-        shown.trim_end_matches('0').trim_end_matches('.')
+/// `msat` in BTC as the field writes it: whole satoshis, rounded down, and finer only for less
+/// than one. With a point in every language, as the amounts beside it.
+fn written(msat: u64) -> String {
+    const BTC: u64 = 100_000_000_000;
+    let msat = if msat < 1000 {
+        msat
     } else {
-        &shown
+        msat / 1000 * 1000
+    };
+    let text = format!("{}.{:011}", msat / BTC, msat % BTC);
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// What a planned sale adds to the current year's figures.
+pub(super) struct Added {
+    pub proceeds: f64,
+    pub basis: f64,
+    pub gain: f64,
+    pub tax: f64,
+}
+
+/// The planned sale in the figures of `year`, while its row is open and answered.
+pub(super) fn added(app: &App, year: i32) -> Option<Added> {
+    let ui = &app.reports.plan;
+    if !ui.open || app.prefs.hide_sensitive() || ui.row.result["year"] != year {
+        return None;
+    }
+    let best = ui.row.best()?;
+    Some(Added {
+        proceeds: number(&best["proceeds"]),
+        basis: number(&best["basis"]),
+        gain: number(&best["gain"]),
+        tax: best["tax_eur_cents"].as_i64().unwrap_or(0) as f64 / 100.0,
     })
 }
 
-/// `part` of a stack of `total`, rounded down to an amount the line shows in full.
-fn all_of(part: f64, total: f64) -> String {
-    let mut step = step(total);
-    if part > 0.0 && part < step {
-        // A sliver of a large stack keeps digits of its own instead of becoming nothing.
-        step = 10f64.powi((part.log10().floor() as i32 - 2).clamp(-11, 0));
+/// "+ € 15.294 tax", or the gain where Kassiber has no estimate.
+fn cost(best: &Value, currency: &str) -> String {
+    let whole = |value: f64| crate::format::fiat_whole(value, currency);
+    match best["tax_eur_cents"].as_i64() {
+        Some(cents) => match (cents as f64 / 100.0).round() {
+            tax if tax > 0.0 => say("tax", &[("amount", &whole(tax))]),
+            tax if tax < 0.0 => say("saves", &[("amount", &whole(-tax))]),
+            _ => label("free"),
+        },
+        None => say("gain", &[("amount", &whole(number(&best["gain"])))]),
     }
-    written((part / step + 1e-9).floor() * step, step)
 }
 
-fn slide(a: &mut App, amount: f64, total: f64) {
-    let step = step(total);
-    // Never past the stack: its last step rounds down.
-    let most = (total / step + 1e-9).floor() * step;
-    let amount = ((amount / step).round() * step).clamp(step.min(total), most.max(step));
+fn keeps(best: &Value, currency: &str) -> String {
+    let (key, value) = if best["net"].is_string() {
+        ("keeps", &best["net"])
+    } else {
+        ("proceeds", &best["proceeds"])
+    };
+    let amount = crate::format::fiat_whole(number(value), currency);
+    say(key, &[("amount", &amount)])
+}
+
+/// A search result about a sale: its title, its detail, and whether it can be opened.
+pub(crate) fn found(app: &App) -> Option<(String, String)> {
+    let query = app.shell.search.text.trim();
+    let (amount, _) = asked_for(query)?;
+    if app.locked || app.prefs.hide_sensitive() || app.snapshot().is_none() {
+        return None;
+    }
+    let ui = &app.reports.plan;
+    let currency = crate::format::book_currency(app);
+    let Some(amount) = amount else {
+        return Some((label("title"), label("hint")));
+    };
+    let plan = &ui.search;
+    let sale = |amount: &str, price: &str| {
+        let price = format!("{}\u{a0}{price}", crate::format::symbol(&currency));
+        say(
+            "terms",
+            &[("amount", &format!("₿\u{a0}{amount}")), ("price", &price)],
+        )
+    };
+    if ui.query != query {
+        return Some((say("sell", &[("amount", &amount)]), label("working")));
+    }
+    if let Some(error) = &plan.error {
+        return Some((say("sell", &[("amount", &amount)]), error.clone()));
+    }
+    let current = plan.pending.is_none() && plan.due.is_none();
+    Some(match plan.best().filter(|_| current) {
+        Some(best) => (
+            keeps(best, &currency),
+            format!(
+                "{} · {}",
+                cost(best, &currency),
+                sale(&plan.amount.text, &plan.price.text)
+            ),
+        ),
+        None => (say("sell", &[("amount", &amount)]), label("working")),
+    })
+}
+
+/// Opens the search's sale as the planned row on Reports.
+pub(crate) fn open_found(a: &mut App) {
+    let ui = &mut a.reports.plan;
+    let plan = std::mem::take(&mut ui.search);
+    ui.query.clear();
+    ui.open = true;
+    ui.listed = false;
+    // An answer under way belongs to the search; the row asks for itself.
+    ui.row = Plan {
+        due: Some(a.clock),
+        pending: None,
+        ..plan
+    };
+    a.reports.report.year = None;
+    crate::shell::go(a, "/reports");
+}
+
+fn toggle(a: &mut App) {
     let clock = a.clock;
     let ui = &mut a.reports.plan;
-    ui.amount = TextEdit::new(written(amount, step));
-    ui.error = None;
-    ui.due = Some(clock);
-}
-
-/// The stack with what is sold at full strength: drag, click, or arrow keys.
-fn stack_bar(tk: &Tk, ui: &Ui, stack: Stack, w: f32, h: f32) -> El {
-    let total = stack.total();
-    let amount = parse_amount(&ui.amount.text)
-        .and_then(|n| n.parse::<f64>().ok())
-        .unwrap_or(stack.free);
-    let over = tk.r(0.375);
-    let ink = inks(tk);
-    let x = (amount / total).clamp(0.0, 1.0) as f32 * w;
-    let gap = if stack.split && stack.free > 0.0 && stack.taxed > 0.0 {
-        2.0
-    } else {
-        0.0
-    };
-    let edge = (stack.free / total) as f32 * (w - gap);
-    let parts = if stack.split {
-        vec![
-            (0.0, edge, ink.free),
-            (edge + gap, w - gap - edge, ink.gain),
-        ]
-    } else {
-        vec![(0.0, w, tk.chart_btc)]
-    };
-    let mut bar = el().absolute(0.0, over).size(w, h).a11y_hidden();
-    for (left, width, ink) in parts.into_iter().filter(|part| part.1 > 0.0) {
-        let sold = (x - left).clamp(0.0, width);
-        let radius = (h / 2.0).min(width / 2.0);
-        bar = bar.child(
-            el().absolute(left, 0.0)
-                .size(width, h)
-                .radius(radius)
-                .clip_rounded(radius)
-                .fill(ink.alpha(LEFT))
-                .child(el().absolute(0.0, 0.0).size(sold, h).fill(ink)),
-        );
+    ui.open = !ui.open;
+    if ui.open && !ui.row.result.is_object() {
+        ui.row.due = Some(clock);
     }
-    let (grip, ring) = (tk.r(0.25), tk.r(0.125));
-    let handle_w = grip + 2.0 * ring;
-    let handle = el()
-        .absolute(
-            (x - handle_w / 2.0).clamp(0.0, (w - handle_w).max(0.0)),
-            0.0,
-        )
-        .size(handle_w, h + 2.0 * over)
-        .radius(handle_w / 2.0)
-        .fill(tk.card)
-        .child(
-            el().absolute(ring, 0.0)
-                .size(grip, h + 2.0 * over)
-                .radius(grip / 2.0)
-                .fill(tk.fg),
-        )
-        .inert();
-    let grab = el()
-        .key("plan-bar")
-        .absolute(0.0, 0.0)
-        .size(w, h + 2.0 * over)
-        .radius(h / 2.0 + over)
-        .focus_ring(2.0, 3.0, tk.ring)
-        .cursor(rune::Cursor::ResizeColumn)
-        .role("slider")
-        .label(label("amount"))
-        .a11y_value(short_btc(amount))
-        .range_value(amount, 0.0, total)
-        .range_step(step(total))
-        .focusable(true)
-        .on_step(move |a: &mut App, delta: i32, _: &mut Tx| {
-            slide(a, amount + f64::from(delta) * total / 100.0, total);
-        })
-        .on_step_limit(move |a: &mut App, max: bool, _: &mut Tx| {
-            slide(a, if max { total } else { 0.0 }, total);
-        })
-        .on_drag(move |a: &mut App, d: &mut Drag, tx: &mut Tx| {
-            slide(a, f64::from(d.x / d.w.max(1.0)) * total, total);
-            if d.phase != Phase::Up {
-                tx.instant();
-            }
-        });
-    el().w(w)
-        .h(h + 2.0 * over)
-        .child(bar)
-        .child(handle)
-        .child(grab)
 }
 
-/// A number in the line that can be typed over.
+/// Whether `year` is the book's current tax year, the only one a sale can still join.
+fn current(r: &Report, year: i32) -> bool {
+    use super::books::settings_model::{today, year_containing};
+    let start = r.tax_year.as_ref().map_or((1, 1), |(start, _)| *start);
+    year_containing(start, today()).0.y == year
+}
+
+/// A number in the sentence that is typed over.
 fn word(
     tk: &Tk,
     style: TextStyle,
@@ -493,7 +514,7 @@ fn word(
         .text_style(style)
         .on_edit(edit)
         .on_change(|a: &mut App, _: &mut Tx| edited(a))
-        .on_submit(|a: &mut App, _: &mut Tx| ask(a))
+        .on_submit(|a: &mut App, _: &mut Tx| ask(a, Which::Row))
         .build(&kit)
         .key(key)
         .w(text_width(shown, style) + 2.0 * pad + 2.0)
@@ -503,31 +524,28 @@ fn word(
         .center_y()
         .child(text(format!("{sign}\u{a0}")).font(style).color(tk.fg))
         .child(input)
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.fg.alpha(0.25))
+        .border_sides([0.0, 0.0, 1.0, 0.0], tk.fg.alpha(0.35))
 }
 
-/// "for ₿ 9 at € 90.000, after about € 3.884 tax", its two numbers in place. The words about
-/// tax wear their part of the bar's colour, so the bar needs no legend.
-fn line(app: &App, tk: &Tk, key: &str, tax: (&str, Color)) -> El {
-    let ui = &app.reports.plan;
-    let currency = crate::format::book_currency(app);
+/// "Sale of ₿ 0.5 at € 78.122" with both numbers typed in place.
+fn sentence(app: &App, tk: &Tk, currency: &str) -> El {
+    const SLOTS: [char; 2] = ['\u{1}', '\u{2}'];
+    let plan = &app.reports.plan.row;
     let style = tk.tsm(400.0).features("'tnum' 1");
     let strong = TextStyle {
         weight: 500.0,
         ..style
     };
-    const SLOTS: [char; 3] = ['\u{1}', '\u{2}', '\u{3}'];
-    let sentence = tr(
-        &format!("reports:plan.{key}"),
-        &[("amount", "\u{1}"), ("price", "\u{2}"), ("tax", "\u{3}")],
-    );
+    let whole = say("line", &[("amount", "\u{1}"), ("price", "\u{2}")]);
     let mut line = row().center_y().flex_wrap().min_w(0.0);
-    for piece in sentence.split_inclusive(SLOTS) {
+    for piece in whole.split_inclusive(SLOTS) {
         let words = piece.trim_end_matches(SLOTS);
         if !words.is_empty() {
-            // The gaps around a number are part of the sentence.
-            let words = words.replace(' ', "\u{a0}");
-            line = line.child(text(words).font(style).color(tk.muted_fg));
+            line = line.child(
+                text(words.replace(' ', "\u{a0}"))
+                    .font(style)
+                    .color(tk.muted_fg),
+            );
         }
         line = line.children(match piece.chars().last() {
             Some('\u{1}') => Some(word(
@@ -536,267 +554,228 @@ fn line(app: &App, tk: &Tk, key: &str, tax: (&str, Color)) -> El {
                 "plan-amount",
                 label("amount"),
                 "₿",
-                &ui.amount,
-                |a| &mut a.reports.plan.amount,
+                &plan.amount,
+                |a| &mut a.reports.plan.row.amount,
             )),
             Some('\u{2}') => Some(word(
                 tk,
                 strong,
                 "plan-price",
                 label("price"),
-                &crate::format::symbol(&currency),
-                &ui.price,
-                |a| &mut a.reports.plan.price,
+                &crate::format::symbol(currency),
+                &plan.price,
+                |a| &mut a.reports.plan.row.price,
             )),
-            Some('\u{3}') => Some(text(tax.0.replace(' ', "\u{a0}")).font(strong).color(tax.1)),
             _ => None,
         });
     }
     line
 }
 
-/// The sales behind the figure, largest first, as rows that open their wallet.
-fn sales(app: &App, tk: &Tk, best: &Value, currency: &str) -> El {
-    let mut legs: Vec<&Value> = best["legs"].as_array().into_iter().flatten().collect();
-    legs.sort_by_key(|leg| std::cmp::Reverse(leg["msat"].as_u64()));
-    let price = number(&app.reports.plan.result["price"]);
-    let more = legs.len().saturating_sub(LISTED);
-    let shown = legs.len() - more;
-    let mut list = col().w_full();
-    for (i, leg) in legs.into_iter().take(LISTED).enumerate() {
-        let amount = btc(&leg["msat"]);
-        let name = leg["wallet"].as_str().unwrap_or("—").to_owned();
-        let bitcoin = crate::format::btc(amount, 8, false);
-        let rail = if leg["asset"] == "BTC" {
-            crate::logos::RailLogo::Onchain
-        } else {
-            crate::logos::RailLogo::Liquid
-        };
-        let kind = leg["regime"]
-            .as_str()
-            .map(|regime| label(if regime == "alt" { "alt" } else { "neu" }));
-        let href = format!(
-            "/connections/{}",
-            leg["wallet_id"].as_str().unwrap_or_default()
-        );
-        let tnum = |style: TextStyle| style.features("'tnum' 1");
-        list = list.child(
-            tb::interactive(tb::tr(tk, i + 1 == shown && more == 0), tk, false)
-                .key(format!("plan-leg-{i}"))
-                .role("button")
-                .label(format!(
-                    "{name}, {}{bitcoin}",
-                    kind.as_ref()
-                        .map_or(String::new(), |kind| format!("{kind}, "))
-                ))
-                .focusable(true)
-                .on_press(move |a: &mut App| a.navigate(&href))
-                .gap(tk.r(0.85))
-                .py(tk.r(0.7))
-                .px(tk.r(0.65))
-                .child(tb::rail_logo(app, tk, rail, "").a11y_hidden())
-                .child(
-                    col()
-                        .w(0.0)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(tk.r(0.19))
-                        .child(tb::cell_text(name, tk.tsm(540.0), tk.fg))
-                        .children(kind.map(|kind| tb::cell_text(kind, tk.txs(400.0), tk.muted_fg))),
-                )
-                .child(
-                    col()
-                        .items_end()
-                        .gap(tk.r(0.18))
-                        .child(text(bitcoin).font(tnum(tk.tsm(560.0))).color(tk.fg))
-                        .child(
-                            text(crate::format::fiat(amount * price, currency))
-                                .font(tnum(tk.txs(400.0)))
-                                .color(tk.muted_fg),
-                        ),
-                ),
+/// The row under the current year's figures: closed it is one quiet line.
+pub(super) fn section(app: &App, tk: &Tk, r: &Report, year: i32) -> Option<El> {
+    if app.prefs.hide_sensitive() || r.needs_journals || !current(r, year) {
+        return None;
+    }
+    let ui = &app.reports.plan;
+    let plan = &ui.row;
+    let currency = &r.fiat;
+    // A slow question fades the last answer, and so does text that asks nothing yet.
+    let old = plan.pending.is_some() && app.clock >= plan.asked + SLOW || plan.sell().is_none();
+    let fade = if old { 0.45 } else { 1.0 };
+    let best = plan.best().filter(|_| ui.open);
+    let title = label("title");
+    let mut head = country::disclosure(tk, "rep-plan", ui.open, title.clone()).on_press(toggle);
+    if let Some(best) = best {
+        let cost = cost(best, currency);
+        head = head.label(format!("{title} · {cost}")).child(
+            row().grow(1.0).min_w(0.0).w(0.0).justify_end().child(
+                text(cost)
+                    .font(tk.tsm(500.0).features("'tnum' 1"))
+                    .color(
+                        if best["tax_eur_cents"]
+                            .as_i64()
+                            .is_some_and(|cents| cents <= 0)
+                        {
+                            inks(tk).free_text
+                        } else {
+                            inks(tk).gain_text
+                        },
+                    )
+                    .opacity(fade)
+                    .role("status"),
+            ),
         );
     }
-    if more > 0 {
-        let count = more.to_string();
-        list = list.child(
-            text(tr("reports:plan.smaller", &[("count", &count)]))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .px(tk.r(0.65))
-                .py(tk.r(0.7)),
-        );
+    let out = col().key("rep-plan-section").w_full().child(head);
+    if !ui.open {
+        return Some(out);
     }
-    col()
-        .key("plan-sales")
+    let muted = |s: String| text(s).font(tk.txs(400.0)).color(tk.muted_fg);
+    let mut body = col()
         .w_full()
-        .gap(tk.r(0.45))
-        .child(
-            text(label("how"))
-                .font(tk.tsm(600.0))
+        .px(tk.r(EDGE))
+        .pt(tk.r(0.125))
+        .pb(tk.r(0.75))
+        .gap(tk.r(0.5));
+    let mut line = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .gap(tk.r(0.75))
+        .child(sentence(app, tk, currency));
+    if let Some(best) = best {
+        line = line.child(
+            text(keeps(best, currency))
+                .font(tk.tsm(400.0).features("'tnum' 1"))
                 .color(tk.fg)
-                .role("heading"),
-        )
-        .child(list)
+                .opacity(fade),
+        );
+    } else if plan.error.is_none() {
+        line = line.child(muted(label("working")));
+    }
+    body = body.child(line);
+    if let Some(error) = &plan.error {
+        body = body.child(muted(error.clone()).wrap().w_full().role("status"));
+    }
+    if let Some(best) = best {
+        body = body.children(sales(app, tk, best, currency, plan));
+    }
+    Some(out.child(body))
 }
 
-/// What the estimate assumes, in one muted paragraph.
-fn notes(plan: &Value, currency: &str) -> String {
-    let best = &plan["best"];
+/// From which wallets: the largest one and how many more, and all of them on a press.
+fn sales(app: &App, tk: &Tk, best: &Value, currency: &str, plan: &Plan) -> Option<El> {
+    let mut legs: Vec<&Value> = best["legs"].as_array()?.iter().collect();
+    legs.sort_by_key(|leg| std::cmp::Reverse(leg["msat"].as_u64()));
+    let name = |leg: &Value| leg["wallet"].as_str().unwrap_or("—").to_owned();
+    let first = name(legs.first()?);
+    let more = (legs.len() - 1).to_string();
+    let from = if legs.len() == 1 {
+        say("from", &[("wallet", &first)])
+    } else {
+        say("fromMore", &[("wallet", &first), ("count", &more)])
+    };
+    let open = app.reports.plan.listed;
+    let style = tk.txs(400.0);
+    let mut out = col().w_full().gap(tk.r(0.375)).child(
+        row()
+            .key("plan-from")
+            .center_y()
+            .gap(tk.r(0.25))
+            .role("button")
+            .expanded(open)
+            .focusable(true)
+            .label(from.clone())
+            .hover_group()
+            .on_press(|a: &mut App| a.reports.plan.listed = !a.reports.plan.listed)
+            .child(text(from).font(style).color(tk.muted_fg).group_color(tk.fg))
+            .child(
+                crate::ui::ic(
+                    if open {
+                        &I::CHEVRON_DOWN
+                    } else {
+                        &I::CHEVRON_RIGHT
+                    },
+                    tk.r(0.75),
+                    tk.muted_fg,
+                )
+                .a11y_hidden(),
+            ),
+    );
+    if !open {
+        return Some(out);
+    }
+    let ink = inks(tk);
+    let smaller = legs.len().saturating_sub(LISTED);
+    let split = legs.iter().any(|leg| leg["regime"].is_string());
+    for (i, leg) in legs.into_iter().take(LISTED).enumerate() {
+        let amount = crate::format::btc(msat(&leg["msat"]) as f64 / 1e11, 8, false);
+        let mut line = row()
+            .key(format!("plan-leg-{i}"))
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.75))
+            .child(
+                text(name(leg))
+                    .font(style)
+                    .color(tk.fg)
+                    .truncate_middle()
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .w(0.0),
+            );
+        if let Some(regime) = leg["regime"].as_str() {
+            let (key, ink) = if regime == "neu" {
+                ("overview:exitTax.lots.neuTaxable", ink.gain_text)
+            } else {
+                ("overview:exitTax.lots.altTaxFree", ink.free_text)
+            };
+            line = line.child(crate::ui::tag(tk, ink, None, t(key)));
+        }
+        out = out.child(
+            line.child(
+                row()
+                    .min_w(tk.r(7.0))
+                    .justify_end()
+                    .child(text(amount).font(style.features("'tnum' 1")).color(tk.fg)),
+            ),
+        );
+    }
     let mut notes = Vec::new();
+    if smaller > 0 {
+        notes.push(say("smaller", &[("count", &smaller.to_string())]));
+    }
     let cents = |key: &str| best[key].as_i64();
     if let (Some(now), Some(later)) = (cents("tax_eur_cents"), cents("tax_next_year_eur_cents"))
         && later - now >= 100
     {
-        let more = crate::format::fiat_whole((later - now) as f64 / 100.0, currency);
-        let year = (plan["year"].as_i64().unwrap_or(0) + 1).to_string();
-        notes.push(tr(
-            "reports:plan.waiting",
-            &[("year", &year), ("amount", &more)],
-        ));
+        let amount = crate::format::fiat_whole((later - now) as f64 / 100.0, currency);
+        let year = (plan.result["year"].as_i64().unwrap_or(0) + 1).to_string();
+        notes.push(say("waiting", &[("year", &year), ("amount", &amount)]));
     }
-    if plan["tax_country"].is_string() {
+    if split {
         notes.push(label("choose"));
     }
-    notes.push(if best["tax_eur_cents"].is_i64() {
-        let rate = super::report::model::tax_rate(plan["tax_before"]["rate"].as_str());
-        tr("reports:plan.estimate", &[("rate", &rate)])
-    } else {
-        label("noEstimate")
-    });
-    notes.join(" ")
-}
-
-pub fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
-    let ui = &app.reports.plan;
-    let pad = tk.card_pad();
-    let currency = crate::format::book_currency(app);
-    let plan = &ui.result;
-    let best = &plan["best"];
-    let hidden = app.prefs.hide_sensitive();
-    let known = plan
-        .is_object()
-        .then(|| Stack::of(plan))
-        .filter(|stack| stack.total() > 0.0)
-        .or_else(|| {
-            split(app).map(|(free, taxed)| Stack {
-                free,
-                taxed,
-                split: true,
-            })
-        });
-    let plain = |s: String| (None, text(s).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
-    let whole = |value: f64| crate::format::fiat_whole(value, &currency);
-    let ink = inks(tk);
-    let (figure, words) = if hidden {
-        plain(label("hidden"))
-    } else if ui.correct {
-        (None, line(app, tk, "correct", ("", tk.fg)))
-    } else if let Some(error) = &ui.error {
-        plain(error.clone())
-    } else if best.is_object() {
-        match best["tax_eur_cents"].as_i64() {
-            Some(cents) => (
-                Some(whole(number(&best["net"]))),
-                match (cents as f64 / 100.0).round() {
-                    tax if tax > 0.0 => line(app, tk, "after", (&whole(tax), ink.gain_text)),
-                    tax if tax < 0.0 => line(app, tk, "saves", (&whole(-tax), ink.free_text)),
-                    _ => line(app, tk, "free", (&label("untaxed"), ink.free_text)),
-                },
-            ),
-            None => (
-                Some(whole(number(&best["gain"]))),
-                line(app, tk, "gain", ("", ink.gain_text)),
-            ),
-        }
-    } else {
-        plain(t("common:state.loading"))
-    };
-    // A new question keeps the last answer. A slow one fades it, and so does text that asks
-    // nothing yet: the figure is not its answer.
-    let old = ui.pending.is_some() && app.clock >= ui.asked + SLOW || ui.sell().is_none();
-    let mut card = crate::ui::surface(tk)
-        .key("plan-card")
-        .w_full()
-        .min_w(0.0)
-        .padding(pad)
-        .gap(tk.r(0.75))
-        .child(
-            row()
-                .w_full()
-                .min_h(tk.r(2.25))
-                .center_y()
-                .flex_wrap()
-                .gap(tk.r(0.75))
-                .children(figure.map(|figure| {
-                    text(figure)
-                        .key("plan-number")
-                        .font(
-                            TextStyle::new(tk.r(1.875), 600.0)
-                                .lh(tk.r(2.25))
-                                .tracking(-0.025 * tk.r(1.875))
-                                .features("'tnum' 1"),
-                        )
-                        .color(tk.fg)
-                        .single_line()
-                        .role("status")
-                        .opacity(if old { 0.45 } else { 1.0 })
-                }))
-                .child(words),
-        );
-    if let Some(error) = ui.error.as_ref().filter(|_| ui.correct && !hidden) {
-        card = card.child(
-            text(error.clone())
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .role("status"),
-        );
-    }
-    if let Some(stack) = known.filter(|_| !hidden) {
-        let w = lc::page_w(app, cx, tk) - 2.0 * pad - 2.0;
-        card = card.child(stack_bar(tk, ui, stack, w, tk.r(0.75)));
-    }
-    let mut page = lc::shell(tk).key("plan-sale-page").child(card);
-    if best.is_object() && !hidden && ui.error.is_none() {
-        page = page.child(sales(app, tk, best, &currency)).child(
-            text(notes(plan, &currency))
-                .font(tk.txs(400.0))
+    notes.push(label("estimate"));
+    Some(
+        out.child(
+            text(notes.join(" "))
+                .font(style)
                 .color(tk.muted_fg)
                 .wrap()
                 .w_full(),
-        );
-    }
-    page
+        ),
+    )
 }
 
 fn scene(a: &mut App, amount: &str) {
-    a.navigate(ROUTE);
+    a.navigate("/reports");
+    super::report::prime(a);
     crate::i18n::set_lang(a.prefs.lang);
-    super::pump_until(a, |a| {
-        a.read("ui.profiles.snapshot").is_some() && a.snapshot().is_some()
-    });
-    start(a);
-    super::pump_until(a, |a| a.pending.is_empty());
-    if !amount.is_empty() {
-        a.reports.plan.amount = TextEdit::new(amount);
-    }
-    a.reports.plan.due = None;
-    ask(a);
-    super::pump_until(a, |a| a.pending.is_empty());
-    if a.reports.plan.due.is_some() {
-        ask(a);
+    a.reports.plan.open = true;
+    a.reports.plan.row.amount = TextEdit::new(amount);
+    for _ in 0..2 {
+        ask(a, Which::Row);
         super::pump_until(a, |a| a.pending.is_empty());
     }
 }
 
 pub const SCENES: &[super::Scene] = &[
-    ("plan-sale", |a| scene(a, "")),
-    ("plan-sale-taxed", |a| scene(a, "11.2")),
-    ("plan-sale-all", |a| scene(a, "5000")),
-    ("plan-sale-hidden", |a| {
-        scene(a, "");
-        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    ("reports-plan", |a| scene(a, "")),
+    ("reports-plan-taxed", |a| {
+        scene(a, "11.5");
+        a.reports.plan.listed = true;
+    }),
+    ("search-sale", |a| {
+        scene(a, "11.5");
+        a.reports.plan.search = std::mem::take(&mut a.reports.plan.row);
+        a.reports.plan.open = false;
+        a.navigate("/overview");
+        a.shell.toggle(crate::shell::Popup::Search);
+        a.shell.search = TextEdit::new("sell 11.5");
+        a.reports.plan.query = "sell 11.5".into();
     }),
 ];
 
@@ -805,197 +784,122 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_search_about_selling_names_an_amount_and_maybe_a_price() {
+        let some = |s: &str| Some(s.to_owned());
+        for (query, expected) in [
+            ("sell 0.5", Some((some("0.5"), None))),
+            ("verkaufe 0,5 BTC", Some((some("0,5"), None))),
+            (
+                "Verkauf ₿11.5 zu €90.000",
+                Some((some("11.5"), some("90.000"))),
+            ),
+            ("2 btc verkaufen", Some((some("2"), None))),
+            ("verkaufen", Some((None, None))),
+            // Somebody's name, or no sale at all.
+            ("sell to Alice 0.5", None),
+            ("0.5", None),
+            ("verkauf 0", None),
+        ] {
+            assert_eq!(asked_for(query), expected, "{query}");
+        }
+    }
+
+    #[test]
     fn typed_amounts_stay_exact_and_ambiguous_ones_are_refused() {
         for (raw, expected) in [
             ("0,1", Some("0.1")),
             (" .5 ", Some("0.5")),
-            ("2", Some("2")),
             ("1.00000000001", Some("1.00000000001")),
             ("1.000000000001", None),
             ("1.000,5", None),
             ("0,0", None),
             ("-1", None),
-            ("1 BTC", None),
         ] {
             assert_eq!(parse_amount(raw).as_deref(), expected, "{raw}");
         }
-    }
-
-    #[test]
-    fn headline_amounts_fit_stacks_of_any_size() {
-        for (btc, shown) in [
-            (12_345.678, "12345.68"),
-            (9.5242, "9.52"),
-            (0.5, "0.5"),
-            (0.00889, "0.00889"),
-            (0.000_012_34, "0.0000123"),
-            (0.000_000_01, "0.00000001"),
-            (0.0, "0.00"),
+        for (msat, text) in [
+            (1_322_965_378_999, "13.22965378"),
+            (200_000_000_000, "2"),
+            // Less than a satoshi is not rounded to nothing.
+            (120, "0.0000000012"),
         ] {
-            let digits: String = short_btc(btc)
-                .replace(',', ".")
-                .chars()
-                .filter(|c| c.is_ascii_digit() || *c == '.')
-                .collect();
-            assert_eq!(digits, shown);
+            assert_eq!(written(msat), text);
         }
     }
 
-    #[test]
-    fn the_bar_writes_round_amounts_within_any_stack() {
-        let mut a = crate::app::tests::quiet_app();
-        for (amount, total, text) in [
-            (2.00049, 13.2, "2"),
-            (7.123, 13.2, "7.12"),
-            (0.0123456, 0.05, "0.01235"),
-            (-1.0, 13.2, "0.01"),
-            // Rounding up would ask for more than there is.
-            (99.0, 13.2296, "13.22"),
-        ] {
-            slide(&mut a, amount, total);
-            assert_eq!(a.reports.plan.amount.text.replace(',', "."), text);
-        }
-        assert!(a.pending.is_empty() && a.reports.plan.due.is_some());
-    }
-
-    fn open(a: &mut App) {
-        a.route = crate::app::Route(ROUTE.into());
-        a.clock = 10.0;
-        a.reports.plan.started = true;
-    }
-
-    #[test]
-    fn the_first_answer_sets_the_marker_and_typing_asks_once_it_settles() {
-        let mut a = crate::app::tests::quiet_app();
-        open(&mut a);
-        ask(&mut a);
-        assert_eq!(a.reports.plan.submitted, json!({}));
-        assert!(a.reports.plan.pending.take().is_some());
-        a.reports.plan.amount = TextEdit::new("0,");
-        edited(&mut a);
-        a.clock += SETTLE;
-        poll(&mut a, &mut Tx::default());
-        assert!(a.reports.plan.pending.is_none(), "asked for half a number");
-        a.reports.plan.amount = TextEdit::new("0,1");
-        a.reports.plan.price = TextEdit::new("90.000");
-        edited(&mut a);
-        poll(&mut a, &mut Tx::default());
-        assert!(a.reports.plan.pending.is_none(), "asked while typing");
-        a.clock += SETTLE;
-        poll(&mut a, &mut Tx::default());
-        assert!(a.reports.plan.pending.is_some());
-        assert_eq!(
-            a.reports.plan.submitted,
-            json!({"amount":"0.1","price":"90000"})
-        );
-        assert!(a.foreground_busy(), "the first figure is waited for");
-        a.reports.plan.result = json!({"best":{}});
-        assert!(!a.foreground_busy(), "a drag blinks the loading strip");
-        // A drag meanwhile waits for the answer instead of piling up questions.
-        slide(&mut a, 2.0, 13.2);
-        poll(&mut a, &mut Tx::default());
-        assert_eq!(a.reports.plan.submitted["amount"], "0.1");
-        assert!(a.reports.plan.due.is_some());
-    }
-
-    fn answer(a: &mut App, plan: Value) {
+    fn reply(a: &App, plan: Value) -> Reply {
         let scope = a.expected_scope();
-        let reply = Reply {
+        Reply {
             kind: "ui.profiles.settings".into(),
             data: json!({"profile_id": scope["profile_id"], "planned_sale": plan}),
             error: None,
             error_detail: Value::Null,
             elapsed: std::time::Duration::ZERO,
-        };
-        answered(a, &reply);
-    }
-
-    #[test]
-    fn the_marker_starts_where_tax_does_and_more_than_there_is_becomes_all_of_it() {
-        let mut a = crate::app::tests::quiet_app();
-        open(&mut a);
-        ask(&mut a);
-        let stack = json!({"tax_free_msat": 952_419_000_000_u64, "rest_msat": 370_541_000_000_u64});
-        let plan = json!({"amount_msat": 952_419_000_000_u64, "tax_country": "at",
-            "stack": stack, "best": {"legs": [], "net": "1.00", "tax_eur_cents": 0}});
-        answer(&mut a, plan);
-        assert_eq!(a.reports.plan.amount.text.replace(',', "."), "9.52");
-        a.reports.plan.amount = TextEdit::new("50");
-        ask(&mut a);
-        answer(
-            &mut a,
-            json!({"amount_msat": 5_000_000_000_000_u64, "tax_country": "at",
-            "stack": stack, "best": null}),
-        );
-        let ui = &a.reports.plan;
-        assert_eq!(ui.amount.text.replace(',', "."), "13.22");
-        assert!(ui.result["best"].is_object() && ui.error.is_none() && ui.due.is_some());
-        // A smaller amount typed while the too large one was asked about stays.
-        a.reports.plan.amount = TextEdit::new("50");
-        ask(&mut a);
-        a.reports.plan.amount = TextEdit::new("3");
-        answer(
-            &mut a,
-            json!({"amount_msat": 5_000_000_000_000_u64, "tax_country": "at",
-            "stack": stack, "best": null}),
-        );
-        assert_eq!(a.reports.plan.amount.text, "3");
-        assert!(a.reports.plan.due.is_some());
-        // A cleared field waits for the next number instead of filling itself.
-        a.reports.plan.amount = TextEdit::default();
-        ask(&mut a);
-        assert!(a.reports.plan.pending.is_none() && a.reports.plan.amount.text.is_empty());
-    }
-
-    #[test]
-    fn a_missing_price_keeps_the_fields_to_type_it() {
-        let mut a = crate::app::tests::quiet_app();
-        open(&mut a);
-        ask(&mut a);
-        let refusal = Reply {
-            kind: "ui.profiles.settings".into(),
-            data: Value::Null,
-            error: Some("Give a price for one BTC.".into()),
-            error_detail: json!({"code": "validation"}),
-            elapsed: std::time::Duration::ZERO,
-        };
-        answered(&mut a, &refusal);
-        assert!(a.reports.plan.correct && a.reports.plan.error.is_some());
-        a.reports.plan.price = TextEdit::new("90000");
-        edited(&mut a);
-        // The fields stay while the next answer is on its way.
-        assert!(a.reports.plan.correct && a.reports.plan.error.is_none());
-        a.clock += SETTLE;
-        ask(&mut a);
-        assert_eq!(a.reports.plan.submitted, json!({"price": "90000"}));
-    }
-
-    #[test]
-    fn a_sliver_of_altbestand_is_not_rounded_away() {
-        for (part, total, text) in [
-            (0.0001, 1.0, "0.0001"),
-            (0.000_123_45, 13.2, "0.000123"),
-            (9.524_19, 13.2296, "9.52"),
-        ] {
-            assert_eq!(all_of(part, total).replace(',', "."), text);
         }
     }
 
+    fn plan(amount: u64) -> Value {
+        json!({"year": 2026, "amount_msat": amount,
+            "stack": {"tax_free_msat": 952_419_000_000_u64, "rest_msat": 370_541_000_000_u64},
+            "best": {"legs": [], "net": "90.00", "proceeds": "100.00", "basis": "60.00",
+                "gain": "40.00", "tax_eur_cents": 1000}})
+    }
+
     #[test]
-    fn a_changed_book_drops_the_answer_keeps_the_draft_and_asks_again() {
+    fn only_an_open_row_of_the_same_year_joins_the_figures() {
         let mut a = crate::app::tests::quiet_app();
-        open(&mut a);
-        a.book_generation = 7;
-        a.reports.plan.amount = TextEdit::new("0,1");
-        ask(&mut a);
-        // The first poll after asking keeps the question.
-        assert!(!poll(&mut a, &mut Tx::default()));
-        assert!(a.reports.plan.pending.take().is_some());
-        a.reports.plan.result = json!({"best":{}});
-        a.book_generation += 1;
-        assert!(poll(&mut a, &mut Tx::default()));
-        let ui = &a.reports.plan;
-        assert!(ui.result.is_null() && ui.pending.is_some());
-        assert_eq!(ui.amount.text, "0,1");
+        ask(&mut a, Which::Row);
+        let answer = reply(&a, plan(952_419_000_000));
+        answered(&mut a, Which::Row, &answer);
+        assert_eq!(a.reports.plan.row.amount.text, "9.52419");
+        assert!(added(&a, 2026).is_none(), "a closed row changes nothing");
+        toggle(&mut a);
+        let sum = added(&a, 2026).unwrap();
+        assert_eq!(
+            (sum.proceeds, sum.basis, sum.gain, sum.tax),
+            (100.0, 60.0, 40.0, 10.0)
+        );
+        assert!(added(&a, 2025).is_none());
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        assert!(added(&a, 2026).is_none());
+    }
+
+    #[test]
+    fn more_than_there_is_becomes_all_of_it_but_a_newer_amount_stays() {
+        let mut a = crate::app::tests::quiet_app();
+        let mut too_much = plan(5_000_000_000_000);
+        too_much["best"] = Value::Null;
+        a.reports.plan.row.amount = TextEdit::new("50");
+        ask(&mut a, Which::Row);
+        let answer = reply(&a, too_much);
+        answered(&mut a, Which::Row, &answer);
+        assert_eq!(a.reports.plan.row.amount.text, "13.2296");
+        a.reports.plan.row.amount = TextEdit::new("50");
+        ask(&mut a, Which::Row);
+        a.reports.plan.row.amount = TextEdit::new("3");
+        answered(&mut a, Which::Row, &answer);
+        assert_eq!(a.reports.plan.row.amount.text, "3");
+        assert!(a.reports.plan.row.due.is_some());
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_draft_and_a_found_sale_opens_as_the_row() {
+        let mut a = crate::app::tests::quiet_app();
+        a.reports.plan.search.amount = TextEdit::new("2");
+        ask(&mut a, Which::Search);
+        let answer = reply(&a, plan(200_000_000_000));
+        answered(&mut a, Which::Search, &answer);
+        open_found(&mut a);
+        assert!(added(&a, 2026).is_some());
+        assert!(a.reports.plan.search.result.is_null());
+        let refusal = Reply {
+            data: Value::Null,
+            error: Some("Give a price for one BTC.".into()),
+            error_detail: json!({"code": "validation"}),
+            ..answer
+        };
+        answered(&mut a, Which::Row, &refusal);
+        assert_eq!(a.reports.plan.row.amount.text, "2");
+        assert!(a.reports.plan.row.error.is_some() && added(&a, 2026).is_none());
     }
 }

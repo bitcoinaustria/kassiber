@@ -130,7 +130,7 @@ const EGRESS_WITHOUT_FLAG: [&str; 6] = [
 /// `MUTATING_TOOL_HINTS`: `(destructiveHint, idempotentHint)` for every
 /// mutating tool MCP exposes. A mutating tool missing here is not exposed
 /// until a reviewer classifies it.
-pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 67] = [
+pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 68] = [
     // Rust only: a coverage statement, set or cleared, replaces the last one.
     ("ui.sources.attest_coverage", false, true),
     // Each group edit consumes the reviewed membership revision.
@@ -146,6 +146,8 @@ pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 67] = [
     ("ui.maintenance.configure", false, true),
     ("ui.maintenance.run", false, true),
     ("ui.rates.rebuild", false, true),
+    // Loading a named pair again marks the journals for another run.
+    ("ui.rates.history.fetch", false, false),
     ("ui.rates.latest", false, false),
     ("ui.journals.quarantine.resolve", false, true),
     // A batch has no single undo; the idempotency key replays an earlier

@@ -144,7 +144,6 @@ pub fn description(id: super::model::WidgetId) -> String {
         W::Attention => crate::overview::attention::description(),
         W::Age => crate::overview::age::description(),
         W::Goal => crate::overview::goal::description(),
-        W::Sale => crate::overview::sale::description(),
     }
 }
 pub fn clear_goal() -> String {

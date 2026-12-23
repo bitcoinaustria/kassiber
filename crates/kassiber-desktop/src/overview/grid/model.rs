@@ -25,8 +25,6 @@ pub enum WidgetId {
     Age,
     /// Progress to a stack size the owner sets.
     Goal,
-    /// What sells tax-free, and the way into the sale planner.
-    Sale,
 }
 
 /// A widget's size in tiles.
@@ -70,7 +68,7 @@ impl Size {
 }
 
 impl WidgetId {
-    pub const ALL: [WidgetId; 11] = [
+    pub const ALL: [WidgetId; 10] = [
         WidgetId::Stats,
         WidgetId::Chart,
         WidgetId::Recent,
@@ -81,7 +79,6 @@ impl WidgetId {
         WidgetId::Attention,
         WidgetId::Age,
         WidgetId::Goal,
-        WidgetId::Sale,
     ];
 
     pub fn id(self) -> &'static str {
@@ -96,7 +93,6 @@ impl WidgetId {
             WidgetId::Attention => "attention",
             WidgetId::Age => "holdingAge",
             WidgetId::Goal => "stackGoal",
-            WidgetId::Sale => "planSale",
         }
     }
 
@@ -115,9 +111,7 @@ impl WidgetId {
             WidgetId::TaxYear => &[Small, Medium],
             WidgetId::Flows => &[Medium, Large],
             WidgetId::Assets => &[Small, Medium],
-            WidgetId::Attention | WidgetId::Age | WidgetId::Goal | WidgetId::Sale => {
-                &[Small, Medium]
-            }
+            WidgetId::Attention | WidgetId::Age | WidgetId::Goal => &[Small, Medium],
         }
     }
 
@@ -130,8 +124,7 @@ impl WidgetId {
             | WidgetId::Assets
             | WidgetId::Attention
             | WidgetId::Age
-            | WidgetId::Goal
-            | WidgetId::Sale => Size::Medium,
+            | WidgetId::Goal => Size::Medium,
             WidgetId::Chart => Size::XLarge,
             WidgetId::Recent | WidgetId::Holdings => Size::Large,
         }

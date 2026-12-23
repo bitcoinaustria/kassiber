@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use kassiber_ai::chat::store::Op;
 use kassiber_ai::chat::{self, ActiveChats, ProviderSnapshot, Turn, TurnHost, Worker};
-use kassiber_ai::executor::{Book as AiBook, Maintenance, ReadHost};
+use kassiber_ai::executor::{Book as AiBook, Maintenance, PriceReply, PriceStep, ReadHost};
 use kassiber_ai::ToolError;
 use kassiber_envelope::{dict, get, py_str, s, success, AppError};
 use kassiber_pyjson::{BigInt, PyStr, Value};
@@ -128,6 +128,7 @@ enum BookReply {
     Maybe(Result<Maintenance, ToolError>),
     Value(Result<Value, ToolError>),
     Text(Result<String, ToolError>),
+    Prices(Result<PriceReply, ToolError>),
     Run(Result<(Value, Option<Value>), ToolError>),
     /// The book is locked: no call runs.
     Locked,
@@ -360,6 +361,19 @@ impl AiBook for ProxyBook<'_> {
             authored_source
         ))
     }
+    fn price_history(&mut self, step: PriceStep<'_>) -> Result<PriceReply, ToolError> {
+        match step {
+            PriceStep::Start(args) => {
+                let args = args.clone();
+                answer!(self, Prices, |book: &mut HostBook<'_>| book
+                    .price_history(PriceStep::Start(&args)))
+            }
+            PriceStep::Ask(id) => answer!(self, Prices, |book: &mut HostBook<'_>| book
+                .price_history(PriceStep::Ask(id))),
+            PriceStep::Stop(id) => answer!(self, Prices, |book: &mut HostBook<'_>| book
+                .price_history(PriceStep::Stop(id))),
+        }
+    }
     fn maintenance_run(
         &mut self,
         arguments: &Value,
@@ -439,9 +453,13 @@ struct ProxyReads {
     tasks: Sender<Task>,
     // Outlives each individual tool callback, including consent waits.
     point: Option<kassiber_backup::checkpoint::Pin>,
+    chat: Arc<chat::ActiveChat>,
 }
 
 impl ReadHost for ProxyReads {
+    fn stopped(&self) -> bool {
+        self.chat.is_cancelled()
+    }
     fn read_document(
         &mut self,
         provider: &Value,
@@ -949,6 +967,7 @@ fn start_chat(
         reads: ProxyReads {
             tasks: daemon.chats.tasks.clone(),
             point: None,
+            chat: Arc::clone(&turn.chat),
         },
     };
     let workers = Arc::clone(&daemon.chats.workers);

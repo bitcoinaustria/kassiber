@@ -10346,6 +10346,34 @@
    "reversible": false
   },
   {
+   "name": "ui.rates.history.fetch",
+   "wire_name": "ui_rates_history_fetch",
+   "description": "After explicit consent, load hourly prices for the coins whose transactions have none, from Kraken's public price archive (a few MB per coin), then reprocess journals. Works for any coin Kraken lists, not only Bitcoin, in EUR or USD. Kraken learns the coins asked for and the IP address, never a date, amount or transaction. Prices the user entered and exchange execution prices stay. The answer says per pair whether prices were loaded or Kraken does not list it. For coins still without a price, offer provider defillama: approximate prices, two a day, from DefiLlama, which then learns the same. Only if that has none either, ask the user for the price. Use ui_rates_coverage first to see which coins lack one.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "pair": {
+      "type": "string",
+      "description": "Optional pair such as ETH-EUR. Omit to cover every coin with an unpriced transaction."
+     },
+     "provider": {
+      "type": "string",
+      "enum": [
+       "kraken",
+       "defillama"
+      ],
+      "description": "Omit for Kraken. defillama loads approximate prices for the coins Kraken has none of."
+     }
+    }
+   },
+   "kind_class": "mutating",
+   "daemon_kind": "ui.rates.history.fetch",
+   "summary_template": "Load missing prices from Kraken",
+   "egresses": true,
+   "reversible": false
+  },
+  {
    "name": "ui.reports.plan_sale",
    "wire_name": "ui_reports_plan_sale",
    "description": "Estimate what one future sale of Bitcoin would cost in tax, before it happens. `best` raises the amount from all wallets together, in Austria with the least tax: one sale per entry in `legs`, the tax they add to the year and what the user keeps; it is null when the book holds less. `options` lists what each wallet that holds enough would cost on its own, cheapest first. `stack` says how much of the book sells tax-free. Use it for questions such as how much can be sold tax-free, which wallet to sell from, this year or next (`tax_next_year_eur_cents`), or what a sale at some price would cost. Each option is the book's own tax rules run over the processed journals plus that one sale. In Austria a `regime` or `election` of alt or neu means those holdings are designated for the sale; the user must set that choice on the transaction once it is booked. `sales` 2 means two separate sales: all of the Altbestand, then the rest. A large book lists its 12 best options; `options_omitted` counts the others. `tax_eur_cents` is null where Kassiber has no estimate (every country but Austria): give the gain and never work out a tax yourself. Fees are not included. Say it is an estimate and not tax advice. Local: it books nothing, stores nothing and contacts nothing. Kassiber cannot sell.",
@@ -10462,7 +10490,6 @@
    "/key-exposure",
    "/logs",
    "/overview",
-   "/plan-sale",
    "/privacy-mirror",
    "/profiles",
    "/quarantine",
@@ -10569,6 +10596,7 @@
    "ui.overview.snapshot",
    "ui.profiles.snapshot",
    "ui.rates.coverage",
+   "ui.rates.history.fetch",
    "ui.rates.rebuild",
    "ui.rates.summary",
    "ui.report.blockers",

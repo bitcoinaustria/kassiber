@@ -858,6 +858,33 @@ pub fn open_add(app: &mut App, initial_type: Option<&'static str>) {
     );
 }
 
+/// The add form for a server the user runs, not one from the list of public ones.
+pub fn open_add_own(app: &mut App, initial_type: &'static str) {
+    open_add(app, Some(initial_type));
+    set_source(app, "custom");
+    app.settings.backend.owner = Some(Owner::Mine);
+    super::subpage::rebase(app);
+}
+
+/// Switches a new backend between the public servers and one of the user's own.
+fn set_source(app: &mut App, source: &str) {
+    let f = &mut app.settings.backend;
+    f.source = if source == "custom" {
+        "custom"
+    } else {
+        "preset"
+    };
+    // The custom endpoint-type choice lists one preset per protocol.
+    if let Some(p) = preset(f).filter(|_| f.source == "custom")
+        && let Some(first) = endpoint_types(ty(f.type_id))
+            .into_iter()
+            .find(|t| t.protocol == p.protocol)
+    {
+        f.preset = first.id.into();
+    }
+    apply_preset(app);
+}
+
 /// `onPickType` plus the preset effect for a new backend.
 fn pick_type(app: &mut App, id: &'static str) {
     let f = &mut app.settings.backend;
@@ -1812,19 +1839,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 ],
                 true,
                 None,
-                |a, v| {
-                    let f = &mut a.settings.backend;
-                    f.source = if v == "custom" { "custom" } else { "preset" };
-                    // The custom endpoint-type choice lists one preset per protocol.
-                    if let Some(p) = preset(f).filter(|_| f.source == "custom")
-                        && let Some(first) = endpoint_types(ty(f.type_id))
-                            .into_iter()
-                            .find(|t| t.protocol == p.protocol)
-                    {
-                        f.preset = first.id.into();
-                    }
-                    apply_preset(a);
-                },
+                set_source,
             );
             g = g.row(srow(
                 app,
