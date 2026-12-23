@@ -1603,7 +1603,11 @@ impl RealBook {
         );
         self.sale_plan = kept;
         let report = report.map_err(|error| match error.code.as_str() {
-            "comparison_blocked" | "journals_stale" | "nothing_to_sell" | "validation" => error,
+            "comparison_blocked"
+            | "journals_stale"
+            | "nothing_to_sell"
+            | "booked_result_changes"
+            | "validation" => error,
             // An engine refusal can quote a whole transaction.
             _ => AppError::new(
                 error.code,
