@@ -3,10 +3,13 @@
 # Adding any dependency or alias requires a networking/feature review.
 apple-native-keyring-store keychain
 base64
+bellman groth16 multicore
 bip39
 block2
+bls12_381
 chacha20poly1305 alloc
 core-foundation
+csv
 dirs
 fancy-regex
 flate2 rust_backend
@@ -33,6 +36,13 @@ kassiber-store test-hooks test-version
 kassiber-tax-core
 kassiber-tax-countries
 kassiber-test-support xlsx
+kassiber-verify guest ledger prove qr scan
+# Local-only calculation receipts. No default RISC Zero client or Bonsai.
+kassiber-ledger-prover
+risc0-zkvm disable-dev-mode prove std
+risc0-binfmt
+risc0-zkos-v1compat
+bincode
 keyring-core
 libc
 mail-parser
@@ -43,7 +53,9 @@ num-traits
 objc2
 objc2-app-kit std NSWindow
 objc2-foundation
+png
 pyo3 macros abi3-py310
+rand_core getrandom
 rpassword
 roxmltree
 rusqlite bundled-sqlcipher bundled-sqlcipher-vendored-openssl backup functions hooks
@@ -75,6 +87,7 @@ typst
 typst-layout
 typst-pdf
 typst-svg
+wasm-bindgen
 windows-native-keyring-store
 windows-sys Win32_Foundation Win32_Storage_FileSystem Win32_UI_Shell Win32_Security Win32_Security_Authorization Win32_System_Threading Win32_System_Memory Win32_System_Pipes Win32_System_IO Win32_System_Console Win32_System_Registry Win32_Security_Isolation Win32_System_JobObjects
 zbus-secret-service-keyring-store rt-tokio-crypto-rust
@@ -105,7 +118,7 @@ kassiber-wallets test-harness
 kassiber-workspace
 # Stored-journal reports: SQLite/Decimal/JSON only; no transport or process API.
 # Historical export replay. Forwards only the wallet harness and store version override.
-kassiber-reports test-harness
+kassiber-reports ledger-proof test-harness
 # Journal composition and review probes reuse existing local services only.
 kassiber-journals test-harness timing
 

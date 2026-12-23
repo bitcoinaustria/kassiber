@@ -52,7 +52,7 @@ pub(super) fn prepare(
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Prepared> {
     let (model, design) = pdf_document(conn, args, sources)?;
-    let (bytes, pages) = report_design::pdf(&design)?;
+    let (bytes, pages) = report_design::export_pdf(&design, args)?;
     let report = value(&model, "report");
     let title = format!(
         "Exit-tax estimate — {} ({})",

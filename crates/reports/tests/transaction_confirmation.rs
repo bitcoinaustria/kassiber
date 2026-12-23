@@ -71,10 +71,20 @@ fn managed_confirmation_saves_the_preview_pdf_and_returns_only_metadata() {
     let stem = "kassiber-transaction-confirmation-20261217-150405";
     let existing = reports.join(format!("{stem}.pdf"));
     fs::write(&existing, b"preserve").unwrap();
-    let result = export(&opts).unwrap();
+    let mut result = export(&opts).unwrap();
     assert_eq!(fs::read(existing).unwrap(), b"preserve");
     let pdf = fs::read(reports.join(format!("{stem}-2.pdf"))).unwrap();
     assert!(pdf.starts_with(b"%PDF-"));
+    // The code sits beside the PDF. The answer names neither path.
+    let code = kassiber_custody::codec::to_json(get(&result, "verify_qr").unwrap());
+    assert_eq!(code["status"], "created");
+    assert_eq!(code["report_type"], "transaction-confirmation");
+    assert_eq!(code["country"], "");
+    assert!(code.get("file").is_none());
+    assert!(reports.join(format!("{stem}-2.pdf.verify-qr.png")).exists());
+    if let Value::Dict(fields) = &mut result {
+        fields.retain(|(key, _)| *key != "verify_qr".into());
+    }
     assert_eq!(
         kassiber_custody::codec::to_json(&result),
         serde_json::json!({
@@ -85,7 +95,21 @@ fn managed_confirmation_saves_the_preview_pdf_and_returns_only_metadata() {
     for byte in pdf {
         write!(hex, "{byte:02x}").unwrap();
     }
-    assert!(get(&sheet(c, &preview).unwrap(), "pdf_hex") == Some(&s(hex)));
+    let shown = sheet(c, &preview).unwrap();
+    assert!(get(&shown, "pdf_hex") == Some(&s(hex)));
+    // The preview states the labels alone. The desktop makes the code when it
+    // saves these bytes.
+    let labels = kassiber_envelope::py_str(get(&shown, "verify_labels").unwrap());
+    assert!(labels.starts_with("|transaction-confirmation|"), "{labels}");
+    let text = kassiber_custody::codec::to_json(&shown).to_string();
+    for made in [
+        "verify_qr",
+        "KFILE1",
+        "89504e470d0a1a0a",
+        "kassiber.app/verify",
+    ] {
+        assert!(!text.contains(made), "{made} in a preview");
+    }
     assert_eq!(c.total_changes(), before);
 
     // A dangling link looks free to the allocator. Publication must still

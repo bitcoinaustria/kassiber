@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 
 mod austrian;
 mod ch;
+mod check_page;
+pub(crate) use check_page::export_pdf;
 pub(super) mod confirmation;
 pub mod countries;
 mod cross_check;
@@ -22,6 +24,8 @@ mod gb;
 mod ie;
 mod jp;
 mod locale;
+#[cfg(feature = "proof-reader")]
+pub mod replay;
 mod source_funds;
 mod strings;
 mod strings_es;
@@ -45,19 +49,29 @@ pub use year_handoff::year_handoff;
 /// The CSV bundle's schema identifier, versioned with the layout.
 pub const CSV_SCHEMA: &str = "kassiber.report/1";
 
-/// The same short source revision the desktop shows beside its version.
-pub fn build_commit() -> Option<&'static str> {
+/// The exporting backend's product version, independent of the desktop
+/// and the journal input version. Neither build label is a signature.
+pub fn build_version() -> Option<&'static str> {
     // Frozen export recordings pin file sizes and digests from an unstamped build.
     #[cfg(feature = "test-harness")]
     if std::env::var("KASSIBER_RUST_TEST_UNSTAMPED_REPORTS").as_deref() == Ok("1") {
         return None;
     }
+    Some(kassiber_store::version::current())
+}
+
+/// The same short source revision the desktop shows beside its version.
+pub fn build_commit() -> Option<&'static str> {
+    build_version()?;
     let short = env!("KASSIBER_SHORT_COMMIT");
     (short != "unknown").then_some(short)
 }
 
 /// Identify the generating build without changing book data or evidence hashes.
 pub fn stamp_build(metadata: &mut Value) {
+    if let Some(version) = build_version() {
+        kassiber_envelope::set(metadata, "kassiber_version", s(version));
+    }
     if let Some(commit) = build_commit() {
         kassiber_envelope::set(metadata, "kassiber_commit", s(commit));
     }
@@ -1427,13 +1441,13 @@ pub(super) fn preview(doc: &Document, page: usize, model: &Value) -> Result<Valu
         _ => false,
     };
     let incomplete = doc.coverage_notice().is_some();
-    let (count, sheets) =
-        kassiber_pdf::engine::preview(print_document(doc)?, page).map_err(|_| {
-            AppError::new(
-                "report_preview_failed",
-                "Could not render the selected report",
-            )
-        })?;
+    let input = check_page::preview_document(doc)?;
+    let (count, sheets) = kassiber_pdf::engine::preview(input, page).map_err(|_| {
+        AppError::new(
+            "report_preview_failed",
+            "Could not render the selected report",
+        )
+    })?;
     Ok(dict([
         ("pages", Value::Int(count.into())),
         ("language", s(doc.lang.code())),
@@ -1460,7 +1474,7 @@ use kassiber_pdf::palette;
 use kassiber_xlsx::{Cell as XCell, Operation, Sheet, Style};
 
 pub(crate) fn render_workbook(doc: &kassiber_xlsx::Document) -> Result<Vec<u8>> {
-    kassiber_xlsx::render_report(doc, palette::ORANGE, build_commit())
+    kassiber_xlsx::render_report(doc, palette::ORANGE, build_version(), build_commit())
         .map_err(|e| AppError::new("internal_error", e.to_string()))
 }
 

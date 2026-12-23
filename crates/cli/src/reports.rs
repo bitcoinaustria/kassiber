@@ -101,7 +101,7 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
         command,
         "reports.lightning-profitability" | "reports.export-lightning-profitability-csv"
     ) {
-        return book.reports(command, &lightning_request(args));
+        return book.reports(command, &with_code(lightning_request(args), args));
     }
     if command == "reports.source-funds" {
         let mut payload = source_funds_report_request(args);
@@ -201,7 +201,7 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
         return book.reports(command, &source_funds_request(args));
     }
     if command == "reports.cross-check" {
-        return book.reports(command, &cross_check_request(args));
+        return book.reports(command, &with_code(cross_check_request(args), args));
     }
     if command == "reports.wealth" {
         return book.reports(command, &wealth_request(args));
@@ -210,7 +210,7 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
         command,
         "reports.export-wealth-pdf" | "reports.export-wealth-xlsx" | "reports.export-wealth-csv"
     ) {
-        return book.reports(command, &wealth_export_request(args));
+        return book.reports(command, &with_code(wealth_export_request(args), args));
     }
     if matches!(
         command,
@@ -230,7 +230,7 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
             | "transactions.export"
             | "reports.export-year-handoff"
     ) {
-        return book.reports(command, &export_request(args));
+        return book.reports(command, &with_code(export_request(args), args));
     }
     if command == "reports.filed-snapshots.create" {
         return book.reports(command, &snapshot_request(args));
@@ -368,6 +368,17 @@ fn source_funds_request(args: &Namespace) -> Value {
             args.get("from_amount").cloned().unwrap_or(Value::Null),
         )]),
     )
+}
+
+/// `--no-verify-qr` travels only when given; the store acts on it.
+fn with_code(mut request: Value, args: &Namespace) -> Value {
+    if args.flag("calculation_proof") {
+        kassiber_envelope::set(&mut request, "calculation_proof", Value::Bool(true));
+    }
+    if args.flag("no_verify_qr") {
+        kassiber_envelope::set(&mut request, "no_verify_qr", Value::Bool(true));
+    }
+    request
 }
 
 fn lightning_request(args: &Namespace) -> Value {

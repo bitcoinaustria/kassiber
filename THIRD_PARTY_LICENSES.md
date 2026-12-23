@@ -33,6 +33,27 @@ The development and CI proof tool [Verus](https://github.com/verus-lang/verus)
 properties that Rust's type system alone cannot express. The
 [pinned archives](dev/verus/releases.sha256) are installed separately for
 development. Neither tool ships in Kassiber.
+
+The separate [report proof experiment](dev/report-proof/README.md) locks
+its dependencies in `dev/report-proof/Cargo.lock` and
+`crates/kassiber-verify/Cargo.lock`. Normal report codes use the file comparison and QR encoder.
+The export and ledger proofs use RISC Zero zkVM, binfmt and zkos-v1compat
+(Apache-2.0) for execution and verification, bincode (MIT) for bounded
+receipt encoding and ssh-key (Apache-2.0 or MIT) for offline SSH signatures.
+The standard library provides no zkVM or SSH verifier. The guest and prover
+lockfiles live under dev/report-proof/guest and dev/report-proof/prover.
+WebAssembly and standard desktop builds omit the CPU prover. Optional
+desktop builds reuse it when saving a single transaction confirmation.
+The older Bellman experiment stays outside product builds.
+Bellman and bls12_381 (MIT or Apache-2.0) provide Groth16, constraint
+gadgets and curve operations. rand_core (MIT or Apache-2.0) supplies OS
+randomness. quircs (MIT) reads QR codes offline, qr_code (MIT or Apache-2.0)
+encodes them in both the native and WebAssembly tools and wasm-bindgen
+(MIT or Apache-2.0) exposes Rust to the web.
+Rust's standard library lacks these facilities. The experiment also uses
+sha2, base64, image, serde, serde_json, csv, tar and flate2 for hashing and
+file formats already used by Kassiber.
+
 The private custody fusion probe reuses this existing tax-engine crate through
 a development dependency; this adds no external package or runtime dependency.
 The native journal pre-build reuses Kassiber's transfer crate for component
@@ -104,7 +125,9 @@ third-party package or runtime requirement is added.
 
 | Package | Version policy | Role | License |
 | --- | --- | --- | --- |
-| `getrandom` | `0.4.3` (exact) | OS randomness for Rust credential enrollment, invalidation generations and backup preview capabilities, the provider broker's tool-call ids, bridge pipe names and private temporary-directory names, managed Core data folder identifiers, and single-use Bitstamp API request nonces | MIT OR Apache-2.0 |
+| `qr_code` and `miniz_oxide` | `=2.0.0` and `0.8.9` (both already locked) | Encode the check code beside each report export as an offline QR image, in the backend and, for saved transaction confirmations, the desktop. Rust's standard library has neither a QR encoder nor DEFLATE. The salt reuses `getrandom` and the checksum `sha2` and `base64`. Tests read codes back with the already locked `quircs` | MIT OR Apache-2.0 / MIT OR Zlib OR Apache-2.0 (`miniz_oxide`) / MIT (`quircs`) |
+| `png` | `0.18.1` (test-only; already locked) | Independent decoder that checks the check codes' own PNG writer; the standard library reads no images | MIT OR Apache-2.0 |
+| `getrandom` | `0.4.3` (exact) | OS randomness for check-code salts, Rust credential enrollment, invalidation generations and backup preview capabilities, the provider broker's tool-call ids, bridge pipe names and private temporary-directory names, managed Core data folder identifiers, and single-use Bitstamp API request nonces | MIT OR Apache-2.0 |
 | `bdk_wallet` | `=3.2.1` | Native in-memory watch-only wallet state and indexing, behavior pinned by the bdkpython-era goldens; standard library and descriptor parsing alone cannot reproduce BDK's update model. No BDK storage or connector features | MIT OR Apache-2.0 |
 | `bdk_chain` | `=0.23.4` | Native graph, chain checkpoints and changeset merging; fetched data comes through Kassiber's consent-bound clients | MIT OR Apache-2.0 |
 | `bdk_core` | `=0.6.4` | Exact BDK script requests, transaction updates and confirmation anchors; keeps the native observer's update contract pinned by the recorded goldens | MIT OR Apache-2.0 |
@@ -124,7 +147,8 @@ third-party package or runtime requirement is added.
 | `secp256k1` / `secp256k1-zkp` | locked transitive | Bitcoin and Liquid public-key operations used by the descriptor libraries; no signing or broadcast API is exposed by Kassiber | CC0-1.0 |
 | `regex` | `1` | Bounded non-backtracking descriptor token and wallet-export syntax normalization; already used transitively by backend redaction | MIT OR Apache-2.0 |
 | `rust_xlsxwriter` | `0.102.0` (exact, optional features off) | In-memory native XLSX reports, styles and cached formulas; OOXML rendering is unavailable in the standard library | MIT OR Apache-2.0 |
-| `zip` | `9.1.3` (exact, default features off, `deflate`) | Writer's ZIP container and in-memory repair of point heights/numeric XML; no archive extraction or new transport | MIT |
+| `csv` | `1.4` (already locked through Typst) | Parse quoted records and multiline fields in a verified summary. The export writer only encodes CSV and Rust's standard library has no CSV reader. | Unlicense OR MIT |
+| `zip` | `9.1.3` (exact, default features off, `deflate`) | Workbook container, in-memory repair of row heights and bounded reading of verified CSV and XLSX archives. The proof reader reuses roxmltree for numeric cells and base64 and miniz_oxide for PDF replay. | MIT |
 | `zlib-rs` / `zopfli` | locked transitive `0.6.8` / `0.8.4` | Writer's pure Rust DEFLATE backends; no system zlib dependency | Zlib / Apache-2.0 |
 | `typed-path` / `nix` | locked transitive `0.13.0` / `0.31.3` | ZIP path types and platform support; renderer uses only RAM buffers | MIT OR Apache-2.0 / MIT |
 | `crc32fast` / `simd-adler32` | locked transitive `1.5.3` / `0.3.10` | ZIP/compression checksums; updates required by the cached Zopfli dependency | MIT OR Apache-2.0 / MIT |

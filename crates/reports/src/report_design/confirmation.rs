@@ -361,7 +361,7 @@ impl Rendered {
         for b in self.pdf {
             write!(hex, "{b:02x}").expect("write to string");
         }
-        dict([
+        let mut preview = dict([
             ("pages", Value::Int(1.into())),
             ("language", s(self.lang.code())),
             ("eur_available", Value::Bool(self.eur_available)),
@@ -373,7 +373,12 @@ impl Rendered {
                 ])]),
             ),
             ("pdf_hex", s(hex)),
-        ])
+        ]);
+        // Text only. The desktop makes the check code when it saves these bytes.
+        if let Some(labels) = crate::verify_qr::confirmation_labels() {
+            kassiber_envelope::set(&mut preview, "verify_labels", s(labels));
+        }
+        preview
     }
 }
 
@@ -448,6 +453,10 @@ mod tests {
             )
             .unwrap();
             let print = print_document(&doc).unwrap();
+            assert_eq!(
+                get(value(&print.data, "meta"), "kassiber_version").cloned(),
+                build_version().map(s)
+            );
             assert_eq!(
                 get(value(&print.data, "meta"), "kassiber_commit").cloned(),
                 build_commit().map(s)

@@ -880,7 +880,7 @@ pub(crate) fn prepare(
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<crate::artifact_csv::Prepared> {
     let (model, doc) = pdf_document(conn, args, sources)?;
-    let (bytes, pages) = super::pdf(&doc)?;
+    let (bytes, pages) = super::export_pdf(&doc, args)?;
     let report = value(&model, "summary");
     let timeframe = value(report, "timeframe");
     let snapshot = value(report, "snapshot");

@@ -371,9 +371,18 @@ fn transaction_confirmation_export_requires_consent_and_the_active_book() {
     for key in ["path", "file", "filename", "pdf_hex", "sheets", "svg"] {
         assert!(data.get(key).is_none(), "{key} in {saved}");
     }
-    let mut files = reports.read_dir().unwrap();
-    let file = files.next().unwrap().unwrap().path();
-    assert!(files.next().is_none());
+    // The check code sits beside the PDF; the assistant learns of no path.
+    assert_eq!(data["verify_qr"]["status"], "created");
+    assert!(data["verify_qr"].get("file").is_none());
+    let mut files: Vec<_> = reports
+        .read_dir()
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .collect();
+    files.sort();
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(files[1].to_string_lossy().ends_with(".pdf.verify-qr.png"));
+    let file = files.remove(0);
     assert_eq!(file.extension().unwrap(), "pdf");
     let pdf = std::fs::read(file).unwrap();
     assert!(pdf.starts_with(b"%PDF-"));

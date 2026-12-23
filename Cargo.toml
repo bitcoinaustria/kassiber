@@ -2,8 +2,9 @@
 # and the backend crates. The desktop app (crates/kassiber-desktop) is its own
 # workspace with its own lockfile, on the same toolchain (rust-toolchain.toml).
 [workspace]
-# Cargo would otherwise claim it as an undeclared member.
-exclude = ["crates/kassiber-desktop"]
+# Cargo would otherwise claim them as undeclared members. The verifier is a
+# copyable crate with its own lockfile; the reports crate uses part of it.
+exclude = ["crates/kassiber-desktop", "crates/kassiber-verify", "dev/report-proof/prover"]
 resolver = "2"
 members = [
   "crates/ai",

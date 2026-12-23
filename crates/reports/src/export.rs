@@ -353,6 +353,72 @@ pub fn export_with(
     })
 }
 
+/// Bind the final, already rendered report including the QR page. The only
+/// addition is a canonical comment block before the last startxref pointer.
+#[cfg(feature = "ledger-proof")]
+pub(crate) fn prove_pdf(mut prepared: Prepared, calculation: &[u8]) -> Result<Prepared> {
+    use kassiber_verify::{carried, pdf};
+    let failed = |message: &str| {
+        AppError::new(
+            "proof_failed",
+            format!("Could not prove this export locally. {message}"),
+        )
+    };
+    let [file] = prepared.files.as_mut_slice() else {
+        return Err(failed("Expected one PDF."));
+    };
+    let code = pdf::embedded_code(&file.bytes).map_err(failed)?;
+    let labels = pdf::pdf_labels(&code).map_err(failed)?;
+    let mut issuer = check_image::Issuer::new(false, &labels, true).map_err(failed)?;
+    issuer.update(&file.bytes).map_err(failed)?;
+    issuer.end_file("").map_err(failed)?;
+    let (_, Some(receipt)) = issuer.finish(calculation).map_err(failed)? else {
+        return Err(failed("No receipt."));
+    };
+    file.bytes = carried::insert_pdf(&file.bytes, &receipt).map_err(failed)?;
+    report_design::replay::verify_pdf(&file.bytes).map_err(failed)?;
+    replace(&mut prepared.metadata, "proof_embedded", Value::Bool(true));
+    if !calculation.is_empty() {
+        replace(
+            &mut prepared.metadata,
+            "calculation_proof",
+            Value::Bool(true),
+        );
+    }
+    Ok(prepared)
+}
+
+/// The caller retains the publication lock after revalidating the inputs.
+#[cfg(feature = "ledger-proof")]
+pub(crate) fn publish_proved(
+    conn: &Connection,
+    profile: &Value,
+    prepared: Prepared,
+    target: &Path,
+    sources: &dyn Sources,
+    shared_csv: bool,
+) -> Result<Value> {
+    if conn.is_autocommit()
+        || !(truthy(value(&prepared.metadata, "calculation_proof"))
+            || truthy(value(&prepared.metadata, "proof_embedded")))
+    {
+        return Err(AppError::new(
+            "proof_failed",
+            "Expected admitted report with proof",
+        ));
+    }
+    complete(
+        conn,
+        profile,
+        prepared,
+        target,
+        false,
+        shared_csv,
+        sources,
+        &mut || Ok(()),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

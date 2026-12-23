@@ -195,7 +195,7 @@ pub fn export(
         }
     }
 
-    let (pdf, _) = report_design::pdf(&report_design::source_funds(&model))?;
+    let (pdf, _) = report_design::export_pdf(&report_design::source_funds(&model), args)?;
     let pdf_sha = format!("{:x}", Sha256::digest(&pdf));
     let mut evidence = Vec::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();

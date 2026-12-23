@@ -186,7 +186,7 @@ fn invalid(message: &str) -> XlsxError {
 
 /// Produce complete XLSX bytes, or an error without publishing anything.
 pub fn render(document: &Document) -> Result<Vec<u8>, XlsxError> {
-    render_inner(document, None, None)
+    render_inner(document, None, None, None)
 }
 
 /// Report print furniture and sheet tabs. Do not apply these to the
@@ -194,14 +194,16 @@ pub fn render(document: &Document) -> Result<Vec<u8>, XlsxError> {
 pub fn render_report(
     document: &Document,
     tab_color: &str,
+    version: Option<&str>,
     commit: Option<&str>,
 ) -> Result<Vec<u8>, XlsxError> {
-    render_inner(document, Some(tab_color), commit)
+    render_inner(document, Some(tab_color), version, commit)
 }
 
 fn render_inner(
     document: &Document,
     tab_color: Option<&str>,
+    version: Option<&str>,
     commit: Option<&str>,
 ) -> Result<Vec<u8>, XlsxError> {
     if document.sheets.is_empty() {
@@ -224,9 +226,14 @@ fn render_inner(
         .set_author(&document.author)
         .set_comment(&document.comments)
         .set_creation_datetime(&created);
-    let footer = if let Some(commit) = commit {
-        properties = properties.set_custom_property("kassiber_commit", commit);
-        format!("&LKassiber · {commit}&R&P / &N")
+    let footer = if let Some(version) = version {
+        properties = properties.set_custom_property("kassiber_version", version);
+        let mut label = format!("&LKassiber v{version}");
+        if let Some(commit) = commit {
+            properties = properties.set_custom_property("kassiber_commit", commit);
+            label.push_str(&format!(" · {commit}"));
+        }
+        format!("{label}&R&P / &N")
     } else {
         "&R&P / &N".to_owned()
     };

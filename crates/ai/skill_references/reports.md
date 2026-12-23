@@ -431,10 +431,28 @@ verification appendix. The CSV export is a ZIP of machine-format tables
 (`summary.csv`, one file per table, `manifest.json`; exact decimals, ISO dates,
 `snake_case` headers): `--file report.csv` writes `report.zip`.
 
-When known, the seven-character Kassiber build commit appears in the final
-PDF footer and workbook print footers. Look for `kassiber_commit` in workbook
-properties and bundle manifests. It identifies the generating software and
-cannot authenticate a report. Standalone CSV files omit it.
+The exporting backend's version and, when known, seven-character commit
+appear in the final PDF footer and workbook print footers. Look for
+`kassiber_version` and `kassiber_commit` in workbook properties and bundle
+manifests. Standalone CSV files omit both. These labels cannot authenticate
+a report or prove an official installation.
+
+A local proof can accompany the normal export in its PDF or original QR
+image. It shows that the program processed the matching files. The full
+PDF, XLSX or CSV ZIP can also include calculated ledger totals for all years
+and wallets. Only disclose these on explicit request. The offline
+`kassiber-proof` reader compares proceeds, cost basis and gain against
+the summary to two decimal places. An approved program does not prove
+which app wrote the file. Never project private proof inputs or treat a file
+match as a calculation verdict.
+
+Every report and transaction export also saves a check code beside it,
+`<file or folder>.verify-qr.png`. Scanned, it opens
+https://kassiber.app/verify/ and compares the original file locally in the
+browser. The result's `verify_qr` reports `created`, `skipped` or `failed`; the
+export itself is complete either way. The code is unsigned. Never call it proof
+of origin, of a final report, or of correct tax figures. For a folder, pass on
+all its files unchanged. `--no-verify-qr` leaves the code out on the CLI.
 
 ```bash
 kassiber reports export-pdf --file report.pdf

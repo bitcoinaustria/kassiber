@@ -568,6 +568,10 @@ fn mutate(
                         set(&mut metadata, field, number.clone());
                     }
                 }
+                if let Some(code) = get(&saved, "verify_qr") {
+                    let code = crate::projections::only(code, &["status", "reason"]);
+                    set(&mut metadata, "verify_qr", code);
+                }
                 metadata
             } else {
                 redact_evidence_for_ai(&book.mutate(export_kind, &export_args, "gui")?)

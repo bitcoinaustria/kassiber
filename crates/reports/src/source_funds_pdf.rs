@@ -126,7 +126,7 @@ pub(super) fn prepare(
 ) -> Result<Prepared> {
     let model = model(conn, args, sources)?;
     let document = report_design::source_funds(&model);
-    let (bytes, pages) = report_design::pdf(&document)?;
+    let (bytes, pages) = report_design::export_pdf(&document, args)?;
     let report = value(&model, "report");
     let purpose = match get(value(report, "purpose"), "type") {
         Some(v) => v.clone(),

@@ -142,7 +142,7 @@ pub(super) fn prepare(
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Prepared> {
     let (model, doc) = pdf_document(conn, workspace, profile, args, sources)?;
-    let (bytes, pages) = report_design::pdf(&doc)?;
+    let (bytes, pages) = report_design::export_pdf(&doc, args)?;
     let report = value(&model, "report");
     let year = value(report, "tax_year").clone();
     Ok(Prepared {

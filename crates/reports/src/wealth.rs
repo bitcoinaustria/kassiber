@@ -1401,7 +1401,7 @@ pub(super) fn prepare_pdf(
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Prepared> {
     let (model, doc) = pdf_document(conn, args, sources)?;
-    let (bytes, pages) = report_design::pdf(&doc)?;
+    let (bytes, pages) = report_design::export_pdf(&doc, args)?;
     let report = value(&model, "report");
     let title = format!(
         "Wealth statement — {} ({})",

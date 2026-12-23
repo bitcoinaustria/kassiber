@@ -664,3 +664,31 @@ fn warnings(snapshot: &Snapshot, wallets: &[Value]) -> Vec<Value> {
     );
     warnings
 }
+
+/// Exact finalized private operands for a local calculation proof. The
+/// caller holds a read snapshot. Never include these bytes in a reply.
+pub fn proof_request(
+    conn: &Connection,
+    profile: kassiber_pyjson::Value,
+    as_of: &str,
+) -> Result<Vec<u8>, Refusal> {
+    let snapshot = loader::load_read_snapshot(conn, profile, as_of)
+        .map_err(load_error)?
+        .into_custody()
+        .map_err(load_error)?;
+    let profile = serde_json::to_value(&snapshot.profile)
+        .map_err(|_| Refusal::new("AppError", "invalid profile"))?;
+    with_ledger(&profile, &snapshot, |state, request, response, _| {
+        if !state.quarantines.is_empty()
+            || !response.quarantines.is_empty()
+            || response.tax_summary.is_empty()
+        {
+            return Err(Refusal::new(
+                "AppError",
+                "calculation requires a nonempty summary without quarantine",
+            ));
+        }
+        let request = request.ok_or_else(|| Refusal::new("AppError", "no ledger"))?;
+        Ok(ledger_request::request_json(request).into_bytes())
+    })
+}

@@ -103,6 +103,28 @@ fn python_catalog() -> Value {
             .expect("preceding leaf");
         commands.insert(at + 1, kassiber_pytext::loads(entry).unwrap());
     }
+    // Every export leaf can leave out its check code
+    // (docs/reference/report-design.md#check-codes).
+    for command in commands.iter_mut() {
+        let proof = matches!(get(command,"kind"),Some(Value::Str(k)) if k.is("reports.export-pdf") || k.is("reports.export-csv") || k.is("reports.export-xlsx"));
+        let export = matches!(get(command, "kind"), Some(Value::Str(kind)) if kind.is("transactions.export")
+            || kind.is("reports.cross-check")
+            || kind.as_str().is_some_and(|k| k.starts_with("reports.export-")));
+        if export {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(
+                kassiber_pytext::loads(
+                    r#"{"name":"no_verify_qr","flags":["--no-verify-qr"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Do not save the QR check code beside the exported file or folder"}"#,
+                )
+                .unwrap(),
+            );
+            if proof {
+                arguments.push(kassiber_pytext::loads(r#"{"name":"calculation_proof","flags":["--calculation-proof"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Include proven ledger totals for all years and wallets in the export or its QR image (requires prover build, may take minutes)"}"#).unwrap());
+            }
+        }
+    }
     for command in commands.iter_mut() {
         let flags: &[(&str, &str)] = match get(command, "kind") {
             Some(Value::Str(kind)) if kind.is("wallets.identify") => &[

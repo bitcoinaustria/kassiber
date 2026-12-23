@@ -260,6 +260,18 @@ pub fn execute(
     exports_root: &Path,
     sources: &dyn Sources,
 ) -> Result<Value> {
+    execute_with_page(false, conn, command, args, exports_root, sources)
+}
+
+/// Enable the additional PDF page only for an explicitly requested save.
+pub fn execute_with_page(
+    comparison_page: bool,
+    conn: &Connection,
+    command: &str,
+    args: &Value,
+    exports_root: &Path,
+    sources: &dyn Sources,
+) -> Result<Value> {
     if matches!(
         command,
         "reports.cross-check" | "ui.reports.export_cross_check"
@@ -283,15 +295,39 @@ pub fn execute(
     if command == "ui.reports.export_transaction_confirmation_pdf" {
         // A failed COMMIT cannot roll back a file already on disk.
         let mut saved = false;
-        return export::admitted(conn, || {
+        let (mut result, target, pdf) = export::admitted(conn, || {
             let result = save_confirmation(conn, args, exports_root, sources)?;
             saved = true;
             Ok(result)
         })
-        .map_err(|error| if saved { published_error() } else { error });
+        .map_err(|error| if saved { published_error() } else { error })?;
+        // The companion may take minutes. Release the SQLite writer first.
+        if let Some(code) = verify_qr::beside_confirmation(&target, &pdf) {
+            replace(&mut result, "verify_qr", code);
+        }
+        return Ok(result);
+    }
+    // The guest may take minutes. Keep rendering and publishing in short
+    // transactions and refuse a different database version at publication.
+    #[cfg(feature = "ledger-proof")]
+    if comparison_page
+        && check_image::proving()
+        && (command.ends_with("-pdf")
+            || command.ends_with("_pdf")
+            || command == "reports.export-austrian")
+    {
+        let pending = export::admitted(conn, || {
+            prepare_proof(conn, command, args, exports_root, sources)
+        })?;
+        let proved = pending.prove(&[])?;
+        return export::admitted(conn, || proved.publish(conn, sources));
     }
     export::admitted(conn, || {
-        execute_admitted(conn, command, args, exports_root, sources)
+        let mut target = resolve_target(conn, command, args, exports_root, sources)?;
+        target.comparison(comparison_page);
+        let mut result = export::export(conn, target.native, &target.args, &target.path, sources)?;
+        target.decorate(&mut result);
+        Ok(result)
     })
 }
 
@@ -308,7 +344,7 @@ fn save_confirmation(
     raw: &Value,
     exports_root: &Path,
     sources: &dyn Sources,
-) -> Result<Value> {
+) -> Result<(Value, PathBuf, Vec<u8>)> {
     // Like a transaction list, this is an observation, with no filing marker.
     // The active book and the selected leg are rechecked under the write lock.
     use kassiber_store::new_export::{write_new, SaveError};
@@ -329,21 +365,56 @@ fn save_confirmation(
         ),
         SaveError::NotSaved(_) => failed(),
     })?;
-    Ok(dict([
+    let result = dict([
         ("format", s("pdf")),
         ("scope", s("transaction_confirmation")),
         ("pages", Value::Int(1.into())),
         ("bytes", Value::Int(sheet.pdf.len().into())),
-    ]))
+    ]);
+    Ok((result, target, sheet.pdf))
 }
 
-fn execute_admitted(
+struct Target<'a> {
+    native: &'a str,
+    args: Value,
+    path: PathBuf,
+    desktop: Option<(&'static str, &'static str)>,
+}
+impl Target<'_> {
+    fn comparison(&mut self, enabled: bool) {
+        if self.native.ends_with("-pdf") {
+            replace(&mut self.args, "_comparison_page", Value::Bool(enabled));
+        }
+    }
+
+    fn decorate(&self, result: &mut Value) {
+        if let Some((format, scope)) = self.desktop {
+            replace(result, "format", s(format));
+            replace(result, "scope", s(scope));
+            if scope == "capital_gains" {
+                replace(result, "tax_year", value(&self.args, "year").clone());
+            }
+            replace(
+                result,
+                "filename",
+                s(self
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()),
+            );
+        }
+    }
+}
+
+fn resolve_target<'a>(
     conn: &Connection,
-    command: &str,
+    command: &'a str,
     raw: &Value,
     exports_root: &Path,
     sources: &dyn Sources,
-) -> Result<Value> {
+) -> Result<Target<'a>> {
     // `reports export-austrian` is Python's alias of the Austrian PDF.
     let command = if command == "reports.export-austrian" {
         "reports.export-austrian-e1kv-pdf"
@@ -386,7 +457,12 @@ fn execute_admitted(
                 },
             )),
         );
-        return export::export(conn, command, raw, &target, sources);
+        return Ok(Target {
+            native: command,
+            args: raw.clone(),
+            path: target,
+            desktop: None,
+        });
     }
     let Resolved {
         native,
@@ -420,28 +496,161 @@ fn execute_admitted(
             },
         ))
     };
-    let mut result = export::export(conn, native, &args, &target, sources)?;
-    if desktop {
-        let format = if xlsx {
-            "xlsx"
-        } else if native.ends_with("-pdf") {
-            "pdf"
-        } else {
-            "csv"
-        };
-        replace(&mut result, "format", s(format));
-        replace(&mut result, "scope", s(scope));
-        if scope == "capital_gains" {
-            replace(&mut result, "tax_year", value(raw, "year").clone());
-        }
-        replace(
-            &mut result,
-            "filename",
-            s(target.file_name().unwrap().to_string_lossy().into_owned()),
-        );
-    }
-    Ok(result)
+    let format = if xlsx {
+        "xlsx"
+    } else if native.ends_with("-pdf") {
+        "pdf"
+    } else {
+        "csv"
+    };
+    Ok(Target {
+        native,
+        args,
+        path: target,
+        desktop: desktop.then_some((format, scope)),
+    })
 }
+
+#[cfg(feature = "ledger-proof")]
+mod proof {
+    use super::*;
+
+    pub struct Pending<'a> {
+        target: Target<'a>,
+        profile: Value,
+        prepared: artifact_csv::Prepared,
+        version: i64,
+        fresh_target: bool,
+    }
+
+    pub struct Proved<'a> {
+        pending: Pending<'a>,
+        image: Option<verify_qr::CalculationImage>,
+    }
+
+    fn version(conn: &Connection) -> Result<i64> {
+        if conn.is_autocommit() {
+            return Err(validation("Expected an admitted export"));
+        }
+        conn.query_row("PRAGMA data_version", [], |row| row.get(0))
+            .map_err(sql_error)
+    }
+
+    fn unused(path: &Path) -> Result<()> {
+        if !path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err(validation("Choose an unused report filename"));
+        }
+        Ok(())
+    }
+
+    pub fn prepare_proof<'a>(
+        conn: &Connection,
+        command: &'a str,
+        args: &Value,
+        root: &Path,
+        sources: &dyn Sources,
+    ) -> Result<Pending<'a>> {
+        let version = version(conn)?;
+        let mut options = args.clone();
+        let totals = truthy(value(args, "calculation_proof"));
+        if let Value::Dict(fields) = &mut options {
+            fields.retain(|(key, _)| *key != "calculation_proof".into());
+        }
+        let mut target = resolve_target(conn, command, &options, root, sources)?;
+        target.comparison(true);
+        let fresh_target =
+            totals || target.desktop.is_some() || !target.path.try_exists().unwrap_or(true);
+        if fresh_target {
+            unused(&target.path)?;
+        }
+        let prepared = if target.native == "reports.export-xlsx" {
+            artifact_xlsx::prepare(conn, target.native, &target.args, sources)?
+        } else {
+            artifact_csv::prepare(conn, target.native, &target.args, sources)?
+        };
+        let (_, profile) = kassiber_setup::references::scope(conn, &target.args)?;
+        Ok(Pending {
+            target,
+            profile,
+            prepared,
+            version,
+            fresh_target,
+        })
+    }
+
+    impl<'a> Pending<'a> {
+        pub fn prove(mut self, calculation: &[u8]) -> Result<Proved<'a>> {
+            let image = if self.target.native.ends_with("-pdf") {
+                self.prepared = export::prove_pdf(self.prepared, calculation)?;
+                None
+            } else {
+                let [file] = self.prepared.files.as_slice() else {
+                    return Err(validation("Expected a single export file"));
+                };
+                if calculation.is_empty()
+                    || !matches!(
+                        self.target.native,
+                        "reports.export-csv" | "reports.export-xlsx"
+                    )
+                {
+                    return Err(validation("Expected a full report with calculated totals"));
+                }
+                let image = verify_qr::CalculationImage::prepare(
+                    &file.bytes,
+                    &text(&self.profile, "tax_country"),
+                    calculation,
+                )?;
+                replace(
+                    &mut self.prepared.metadata,
+                    "calculation_proof",
+                    Value::Bool(true),
+                );
+                Some(image)
+            };
+            Ok(Proved {
+                pending: self,
+                image,
+            })
+        }
+    }
+
+    impl Proved<'_> {
+        pub fn publish(self, conn: &Connection, sources: &dyn Sources) -> Result<Value> {
+            let p = self.pending;
+            if version(conn)? != p.version {
+                return Err(AppError::new(
+                    "proof_stale",
+                    "The book changed during proof generation. Export again.",
+                ));
+            }
+            if p.fresh_target {
+                unused(&p.target.path)?;
+            }
+            let mut result = export::publish_proved(
+                conn,
+                &p.profile,
+                p.prepared,
+                &p.target.path,
+                sources,
+                p.target.native == "reports.export-csv",
+            )?;
+            if let Some(image) = self.image {
+                let code = image.publish(&p.target.path);
+                if text(&code, "status") != "created" {
+                    replace(&mut result, "calculation_proof", Value::Bool(false));
+                }
+                replace(&mut result, "verify_qr", code);
+            }
+            p.target.decorate(&mut result);
+            Ok(result)
+        }
+    }
+}
+#[cfg(feature = "ledger-proof")]
+pub use proof::prepare_proof;
 
 struct Resolved {
     native: &'static str,
@@ -954,6 +1163,26 @@ pub(super) fn preview_layout(
     report_design::preview(&document, page, &model)
 }
 
+/// A proof report always covers the active profile in full. Read private
+/// operands in a short transaction, then recheck them at publication so
+/// proving never holds the database write lock for minutes.
+pub fn proof_snapshot<T>(
+    conn: &Connection,
+    operation: impl FnOnce(Value) -> Result<T>,
+) -> Result<T> {
+    export::admitted(conn, || {
+        let (_, profile) = kassiber_setup::references::scope(conn, &dict::<&str>([]))?;
+        freshness(conn, &profile)?;
+        require_context(conn, &profile, false)?;
+        if !crate::layer_reads::quarantines(conn, &text(&profile, "id"), None)?.is_empty() {
+            return Err(validation(
+                "Resolve all quarantines before exporting a calculation proof",
+            ));
+        }
+        operation(profile)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1069,6 +1298,8 @@ mod tests {
                     &Fixed,
                 )
                 .unwrap();
+                let mut args = args;
+                replace(&mut args, "_comparison_page", Value::Bool(true));
                 let direct = report_design::prepare_summary(conn, &args, &Fixed).unwrap();
                 assert_eq!(int(&layout, "pages"), int(&direct.metadata, "pages"));
                 assert!(int(&layout, "pages") > 0);
