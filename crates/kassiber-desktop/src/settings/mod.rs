@@ -19,6 +19,7 @@ pub mod model;
 pub mod network;
 pub mod nodecard;
 pub mod prefpath;
+pub mod prices;
 pub mod privacy;
 pub mod search;
 pub mod security;
@@ -247,6 +248,7 @@ pub struct Ui {
     pub offline_failed: bool,
     pub bn: network::BookNet,
     pub market: market::Market,
+    pub prices: prices::Prices,
     pub backup: data::Backup,
     pub ai: ai::AiUi,
     pub agents: ai::Agents,
@@ -494,6 +496,7 @@ fn load_section(app: &mut App, sec: usize) {
             data::load_points(app);
         }
         TERMINAL => desktop::load_terminal(app),
+        MARKET => prices::load(app),
         BOOK => {
             let profiles = crate::reports::books::model::parse(
                 app.read("ui.profiles.snapshot").unwrap_or(&Value::Null),
@@ -576,6 +579,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         _ => {
             network::on_reply(app, tag, r);
             market::on_reply(app, tag, r);
+            prices::on_reply(app, tag, r);
             backend::on_reply(app, tag, r);
             nodecard::on_reply(app, tag, r);
             ai::on_reply(app, tag, r);
@@ -731,6 +735,29 @@ pub fn open_section(app: &mut App, slug: &str) {
             app.settings.pending_anchor = Some((a, app.clock));
         }
     }
+}
+
+/// Opens a server's own page in the section `slug`. Unsaved edits there keep the page they are on.
+pub fn open_server(app: &mut App, slug: &str, b: &model::Backend) {
+    if at_section(app, slug) {
+        backend::open_edit(app, b);
+    }
+}
+
+/// Opens the form for adding a server the user runs, on the Bitcoin or Liquid page.
+pub fn add_own_server(app: &mut App, slug: &'static str) {
+    if at_section(app, slug) {
+        backend::open_add_own(app, slug);
+    }
+}
+
+/// Goes to the section `slug`, and says whether it is there with no draft in the way.
+fn at_section(app: &mut App, slug: &str) -> bool {
+    open_section(app, slug);
+    showing(app)
+        && section_for_slug(slug) == Some(current(app))
+        && !app.settings.backend.open
+        && app.settings.discard.is_none()
 }
 
 /// Headless runs: load what the open section needs before the first frame.
@@ -1300,6 +1327,16 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.settings.query = rune::TextEdit::new(t("settings:privacy.clipboardLabel"));
     }),
     ("settings-market", |a| open_scene(a, MARKET)),
+    ("settings-market-prices", |a| {
+        open_scene(a, MARKET);
+        a.settle(std::time::Duration::from_secs(10));
+        prices::scene(a, 5);
+    }),
+    ("settings-market-prices-many", |a| {
+        open_scene(a, MARKET);
+        a.settle(std::time::Duration::from_secs(10));
+        prices::scene(a, 30);
+    }),
     ("settings-book", |a| {
         open_scene(a, BOOK);
         crate::wallets::common::pump_until(a, |a| a.reports.books.form.base.is_some());

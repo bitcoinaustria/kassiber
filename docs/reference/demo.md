@@ -144,7 +144,7 @@ none of them is added on open. It also removed the generator's wallet
 names have no server configuration, credentials or live connection.
 
 - live wallet sync in the business example cannot reach a server;
-- the desktop's title-bar **Outbound connections** dropdown lists three
+- the desktop's title-bar **Connections** dropdown lists three
   sample rows (an Electrum/Fulcrum server and Explorer API/Esplora for Bitcoin
   and Liquid, on made-up regtest hosts), each tagged **Sample**, with no
   **Check connections** button. They exist only in the desktop view, are never

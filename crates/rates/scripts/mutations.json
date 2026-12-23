@@ -32,8 +32,8 @@
   {
     "id": "csv-finest-interval",
     "file": "crates/rates/src/csv.rs",
-    "find": "if interval >= *current {",
-    "replace": "if interval <= *current {",
+    "find": "if order(&pair, interval) >= order(&pair, *current) {",
+    "replace": "if order(&pair, interval) <= order(&pair, *current) {",
     "expect_failing": [
       "csv_selection_chooses_finest_and_first_duplicate"
     ],
