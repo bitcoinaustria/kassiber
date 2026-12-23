@@ -11,6 +11,7 @@ mod exchange_read;
 mod journals;
 mod lightning;
 mod onboarding;
+mod rates_history;
 mod rates_rebuild;
 mod replay;
 mod reproduce;
@@ -1927,13 +1928,30 @@ impl Book for RealBook {
         if command == "ui.rates.rebuild" {
             return self.rates_rebuild(args);
         }
+        if command == rates_history::STATUS {
+            return self.history_status();
+        }
+        let source = kassiber_envelope::get(args, "source").map(py_str);
+        if command == "sync"
+            && source.is_some_and(|v| {
+                v == kassiber_rates::history::PROVIDER
+                    || v == kassiber_rates::history::approximate::PROVIDER
+            })
+        {
+            // `rates sync` never recalculates; its caller does.
+            return self.history_request(args, None, false)?.run(self);
+        }
         if command == "ui.rates.coverage" {
             return kassiber_journals::report_blockers::rates_coverage(self.conn()?, args);
         }
         if command.starts_with("ui.") {
             return kassiber_rates::desktop_command(self.conn()?, command, args, &self.rates);
         }
-        let consent = if ["sync", "rebuild"].contains(&command) {
+        // A local archive needs no network grant, and knows more pairs than one covers.
+        let local = kassiber_envelope::get(args, "source")
+            .map(py_str)
+            .is_some_and(|source| source.trim().eq_ignore_ascii_case("kraken-csv"));
+        let consent = if !local && ["sync", "rebuild"].contains(&command) {
             let source = kassiber_envelope::get(args, "source")
                 .map(py_str)
                 .unwrap_or_else(|| "coinbase-exchange".into())
@@ -1971,6 +1989,8 @@ impl Book for RealBook {
             self.exchange_request(kind, args, expected)?
         } else if coinos::COMMANDS.contains(&kind) {
             self.coinos_request(kind, args, expected)?
+        } else if kind == rates_history::FETCH {
+            self.history_request(args, expected, true)?
         } else {
             return self.service(kind, args).map(ConnectionReply::Ready);
         };

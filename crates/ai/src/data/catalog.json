@@ -10344,6 +10344,34 @@
    "summary_template": null,
    "egresses": false,
    "reversible": false
+  },
+  {
+   "name": "ui.rates.history.fetch",
+   "wire_name": "ui_rates_history_fetch",
+   "description": "After explicit consent, load hourly prices for the coins whose transactions have none, from Kraken's public price archive (a few MB per coin), then reprocess journals. Works for any coin Kraken lists, not only Bitcoin, in EUR or USD. Kraken learns the coins asked for and the IP address, never a date, amount or transaction. Prices the user entered and exchange execution prices stay. The answer says per pair whether prices were loaded or Kraken does not list it. For coins still without a price, offer provider defillama: approximate prices, two a day, from DefiLlama, which then learns the same. Only if that has none either, ask the user for the price. Use ui_rates_coverage first to see which coins lack one.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "pair": {
+      "type": "string",
+      "description": "Optional pair such as ETH-EUR. Omit to cover every coin with an unpriced transaction."
+     },
+     "provider": {
+      "type": "string",
+      "enum": [
+       "kraken",
+       "defillama"
+      ],
+      "description": "Omit for Kraken. defillama loads approximate prices for the coins Kraken has none of."
+     }
+    }
+   },
+   "kind_class": "mutating",
+   "daemon_kind": "ui.rates.history.fetch",
+   "summary_template": "Load missing prices from Kraken",
+   "egresses": true,
+   "reversible": false
   }
  ],
  "aliases": {
@@ -10532,6 +10560,7 @@
    "ui.overview.snapshot",
    "ui.profiles.snapshot",
    "ui.rates.coverage",
+   "ui.rates.history.fetch",
    "ui.rates.rebuild",
    "ui.rates.summary",
    "ui.report.blockers",

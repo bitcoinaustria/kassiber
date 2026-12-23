@@ -1120,6 +1120,21 @@ mod tests {
             conn.execute_batch("SAVEPOINT exit_vector").unwrap();
             conn.execute_batch(case["sql"].as_str().unwrap()).unwrap();
             let args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
+            if case["name"] == "wallet-transfer-priced" {
+                // The vectors predate prices of other coins
+                // (docs/reference/price-history.md): recorded without one,
+                // where the book's own rate now values the holding.
+                let report = execute_with_sources(conn, "reports.exit-tax", &args, &Fixed).unwrap();
+                assert!(
+                    encoded(&report).contains(
+                        r#""asset": "OTHER", "pair": "OTHER-EUR", "rate": 12.0, "source": "cache""#
+                    ),
+                    "{}",
+                    encoded(&report)
+                );
+                conn.execute("DELETE FROM rates_cache WHERE pair='OTHER-EUR'", [])
+                    .unwrap();
+            }
             let result = execute_with_sources(conn, "reports.exit-tax", &args, &Fixed);
             if case["expected"].get("error").is_some() {
                 let expected =

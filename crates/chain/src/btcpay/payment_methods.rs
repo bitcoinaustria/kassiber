@@ -9,6 +9,11 @@ pub const WALLET_HISTORY_IDS: [&str; 3] = ["BTC-CHAIN", "LBTC-CHAIN", "BTC-ARK"]
 pub const BARK_PAYMENT_METHOD_ID: &str = "BTC-ARK";
 /// Plugins before 0.10 named it `BARK`, which canonicalizes to this.
 const LEGACY_BARK_ID: &str = "BARK-CHAIN";
+/// The Cashu plugin (BTCNutServer) names its method plain `CASHU`; its
+/// payments are always recorded in BTC, so Kassiber's id says so. Earlier
+/// builds canonicalized the bare id to `CASHU-CHAIN`, an unknown altcoin.
+pub const CASHU_PAYMENT_METHOD_ID: &str = "BTC-CASHU";
+const LEGACY_CASHU_IDS: [&str; 2] = ["CASHU", "CASHU-CHAIN"];
 pub const RAIL_ONCHAIN: &str = "onchain";
 pub const RAIL_LIGHTNING: &str = "lightning";
 pub const RAIL_LNURL: &str = "lnurl";
@@ -38,6 +43,7 @@ pub fn settlement_hint(key: &str) -> &'static str {
         "lightning" => "Lightning payments settle in the node or wallet configured for this store: your own LND or Core Lightning node, or a plugin such as Boltz (Liquid), Breez, Blink, Strike, or Nostr Wallet Connect. Add that node or wallet as its own connection; Kassiber links BTCPay payments to it by payment hash.",
         "lnurl" => "LNURL and Lightning Address payments settle through the same Lightning connection as BOLT11 invoices. Kassiber keeps them as invoice records and links them to your Lightning node or wallet by payment hash.",
         "bark" => "Payments settle into the store's Bark (Ark) wallet. With Bark plugin 0.10 or later and a key that can view the wallet, Kassiber imports the whole wallet, fees included; older plugins book BTCPay's settled payments and payouts instead.",
+        "cashu" => "Customers pay with Cashu ecash. The store keeps it in BTCPay's Cashu wallet or converts it to Lightning at once, depending on the plugin's payment mode. Kassiber books it from BTCPay's settled payments unless a Lightning wallet you track already receives it.",
         "plugin" => "This payment method comes from a BTCPay plugin Kassiber cannot import directly. Invoices stay available as provenance; add the account that receives the funds separately.",
         _ => "Kassiber tracks Bitcoin and Liquid Bitcoin only. Payments in this currency are skipped; invoices can still be kept as provenance.",
     }
@@ -65,6 +71,8 @@ pub fn canonical(value: &str) -> String {
     let canonical = canonical_id(value);
     if canonical == LEGACY_BARK_ID {
         BARK_PAYMENT_METHOD_ID.into()
+    } else if LEGACY_CASHU_IDS.contains(&canonical.as_str()) {
+        CASHU_PAYMENT_METHOD_ID.into()
     } else {
         canonical
     }
@@ -169,6 +177,8 @@ pub fn classify(value: &str) -> Classified {
         "lnurl"
     } else if id == BARK_PAYMENT_METHOD_ID {
         "bark"
+    } else if id == CASHU_PAYMENT_METHOD_ID {
+        "cashu"
     } else {
         "plugin"
     };
@@ -203,6 +213,9 @@ pub fn ledger_group(value: &str) -> Option<String> {
 fn label_for(id: &str, rail: &str, currency: &str) -> String {
     if id == BARK_PAYMENT_METHOD_ID {
         return "Bark (Ark)".into();
+    }
+    if id == CASHU_PAYMENT_METHOD_ID {
+        return "Cashu ecash".into();
     }
     match (currency, rail) {
         ("BTC", RAIL_ONCHAIN) => "Bitcoin on-chain".into(),

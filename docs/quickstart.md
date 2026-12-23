@@ -252,8 +252,10 @@ round out the standard set. The desktop Reports screen exposes the Summary
 PDF with wallet scope controls and an optional live snapshot cover.
 
 For transaction pricing, the `rates` command tree maintains a local
-BTC-USD / BTC-EUR cache: Coinbase Exchange and CoinGecko live providers,
-Kraken OHLCVT local archive (`rates sync --source kraken-csv --path ...`), and
+cache in EUR and USD: Coinbase Exchange and CoinGecko as live Bitcoin
+providers, Kraken's hourly history for every coin in the book
+(`rates sync --source kraken`, see [price history](reference/price-history.md)),
+a downloaded Kraken archive (`rates sync --source kraken-csv --path ...`), and
 manual overrides (`rates set BTC-USD <ts> <rate>`). Desktop maintenance can use
 the configured live market-rate provider for automatic latest-price refresh and
 default pricing-cache rebuilds; Coinbase Exchange remains the default when no

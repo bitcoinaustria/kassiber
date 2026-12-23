@@ -1516,6 +1516,9 @@ impl App {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
             }
+            if kind == "ui.backends.settings.list" {
+                crate::shell::servers_read(self, &reply.data);
+            }
             self.reads.insert_rc(kind, Rc::clone(&reply));
         }
         crate::shell::on_reply(self, tag, &reply);
@@ -1837,6 +1840,7 @@ impl App {
         self.chart.show_last = c.show_last;
         let old_chart = retire_async.then(|| c.install(None, None));
         self.ov.add_open = false;
+        self.ov.skip_first_source = false;
         let sh = &mut self.shell;
         sh.popup = None;
         sh.settings_open = false;

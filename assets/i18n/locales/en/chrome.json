@@ -715,18 +715,47 @@
     "hideHint": "You can show it again in Settings → Desktop → Developer tools."
   },
   "network": {
-    "outboundConnections": "Outbound connections",
+    "outboundConnections": "Connections",
     "checkConnections": "Check connections",
     "loading": "Loading connections…",
     "loadError": "Could not load configured connections.",
     "noneConfigured": "Nothing is connected.",
     "addConnection": "Add a connection",
-    "columnState": "State",
-    "columnConnection": "Connection",
-    "columnEndpoint": "Endpoint",
     "sample": {
       "tag": "Sample",
       "note": "Demo book: sample connections. Nothing is contacted."
+    },
+    "checked": {
+      "unreachable_one": "{{count}} unreachable",
+      "unreachable_other": "{{count}} unreachable"
+    },
+    "kinds": {
+      "bitcoin": "Bitcoin",
+      "liquid": "Liquid",
+      "lightning": "Lightning",
+      "btcpay": "BTCPay",
+      "exchange": "Exchanges",
+      "prices": "Prices"
+    },
+    "card": {
+      "server": "Server",
+      "address": "Address",
+      "protocol": "Protocol",
+      "proxy": "Proxy",
+      "wallets": "Wallets",
+      "error": "Error",
+      "own": "Add your own server",
+      "default": "all without their own server"
+    },
+    "exposure": {
+      "device": "On this computer",
+      "lan": "In your network",
+      "own": "Your own server",
+      "shielded": "Third-party server via Tor or proxy, sees addresses",
+      "foreign": "Third-party server, sees addresses and IP",
+      "unused": "Saved, not in use",
+      "account": "Your account at the exchange",
+      "prices": "Sees your IP, no wallet data"
     },
     "route": {
       "tor": "Tor",
@@ -745,8 +774,8 @@
       "sample": "Sample connections (demo book)"
     },
     "health": {
-      "healthy": "Healthy",
-      "failed": "Failed",
+      "healthy": "Reachable",
+      "failed": "Unreachable",
       "checking": "Checking",
       "notCheckable": "Not checkable",
       "notChecked": "Not checked",
