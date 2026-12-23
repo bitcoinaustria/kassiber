@@ -866,7 +866,10 @@ fn transaction(tx: &crate::model::Tx, terms: &[String]) -> Item {
     row.amount = Some(match tx.asset.as_str() {
         "" | "BTC" | "LBTC" | "L-BTC" => {
             let value = match moved {
-                Some(sat) => crate::format::btc(sat / 1e8, 8, false),
+                Some(sat) => {
+                    let v = crate::format::signed_msat_btc((sat.abs() * 1000.).round() as i128);
+                    v.trim_start_matches("+ ").to_owned()
+                }
                 None => crate::format::signed_msat_btc((tx.amount_sat * 1000.).round() as i128),
             };
             if tx.asset.starts_with('L') {
@@ -2197,6 +2200,16 @@ mod tests {
             assert_eq!(hits[0].label, "Transfer");
             assert!(hits[0].detail.as_ref().unwrap().contains("Vault"));
         }
+        // A fraction of a satoshi shows as one.
+        let Load::Ready(s) = &mut a.overview else {
+            unreachable!()
+        };
+        s.txs[0].pair.as_mut().unwrap().in_amount_sat = 0.1;
+        a.shell.search = rune::TextEdit::new("vault");
+        assert_eq!(
+            found(&a, Group::Transactions)[0].amount.as_deref(),
+            Some("₿ 0.00000000010")
+        );
     }
 
     #[test]
