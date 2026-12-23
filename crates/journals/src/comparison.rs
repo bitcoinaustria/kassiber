@@ -1,6 +1,6 @@
 //! Replay several policies over one immutable finalized projection. This
 //! service cannot publish a report or replace the active book's journals.
-use crate::{array, loader, process, scalar, service, Refusal};
+use crate::{array, boundary::joins, loader, process, scalar, service, Refusal};
 use kassiber_custody::codec;
 use kassiber_envelope::{get, py_str, AppError};
 use kassiber_pydecimal::{Context, Decimal};
@@ -19,7 +19,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod activity;
+mod plan;
 mod sale;
+pub use plan::Prepared;
 
 type Result<T> = std::result::Result<T, Refusal>;
 fn invalid(message: impl Into<String>) -> Refusal {
@@ -34,6 +36,18 @@ pub fn dispatch(
     operation: &str,
     args: &Py,
     sources: &dyn Sources,
+) -> std::result::Result<Py, AppError> {
+    dispatch_with(conn, operation, args, sources, &mut None)
+}
+
+/// [`dispatch`], keeping the book a planned sale loaded in `kept`: the next
+/// question about the unchanged book skips the load.
+pub fn dispatch_with(
+    conn: &Connection,
+    operation: &str,
+    args: &Py,
+    sources: &dyn Sources,
+    kept: &mut Option<Prepared>,
 ) -> std::result::Result<Py, AppError> {
     let save = match operation {
         "profiles.configure" | "ui.profiles.update" => true,
@@ -52,21 +66,13 @@ pub fn dispatch(
         ));
     }
     if !save {
-        let sale = if operation == "ui.profiles.settings" {
-            present(args, "compare")
-                .map(codec::to_json)
-                .filter(Value::is_object)
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|_| AppError::new("validation", "Expected a sale year and index."))?
-        } else {
-            None
-        };
-        return read_comparison(conn, args, sources, sale).map_err(service::application_error);
+        let detail = Detail::of(operation, args)?;
+        return read_comparison(conn, args, sources, detail, kept)
+            .map_err(service::application_error);
     }
     let run = || -> Result<Py> {
         let tx = kassiber_store::write_transaction(conn)?;
-        let result = compare(&tx, args, sources, true, None)?;
+        let result = compare(&tx, args, sources, true, None, &mut None)?;
         let result = codec::from_json(&result)?;
         tx.commit()?;
         Ok(result)
@@ -74,14 +80,42 @@ pub fn dispatch(
     run().map_err(service::application_error)
 }
 
+/// A read about one sale instead of a list of variants.
+enum Detail {
+    /// How a booked sale was calculated.
+    Booked(sale::Selection),
+    /// What a sale would cost that has not happened.
+    Planned(plan::Sell),
+}
+
+impl Detail {
+    fn of(operation: &str, args: &Py) -> std::result::Result<Option<Self>, AppError> {
+        let object = match present(args, "compare") {
+            Some(raw @ Py::Str(_)) => serde_json::from_str(&py_str(raw)).unwrap_or(Value::Null),
+            Some(raw) => codec::to_json(raw),
+            None => Value::Null,
+        };
+        if object.get("sell").is_some() {
+            return plan::Sell::parse(&object).map(|sell| Some(Self::Planned(sell)));
+        }
+        if operation != "ui.profiles.settings" || !object.is_object() {
+            return Ok(None);
+        }
+        serde_json::from_value(object)
+            .map(|selection| Some(Self::Booked(selection)))
+            .map_err(|_| AppError::new("validation", "Expected a sale year and index."))
+    }
+}
+
 fn read_comparison(
     conn: &Connection,
     args: &Py,
     sources: &dyn Sources,
-    sale: Option<sale::Selection>,
+    detail: Option<Detail>,
+    kept: &mut Option<Prepared>,
 ) -> Result<Py> {
     let tx = conn.unchecked_transaction()?;
-    let result = compare(&tx, args, sources, false, sale);
+    let result = compare(&tx, args, sources, false, detail, kept);
     kassiber_store::debug_assert_no_write(&tx, true, "tax comparison");
     tx.rollback()?;
     Ok(codec::from_json(&result?)?)
@@ -96,7 +130,8 @@ fn compare(
     args: &Py,
     sources: &dyn Sources,
     save: bool,
-    sale: Option<sale::Selection>,
+    detail: Option<Detail>,
+    kept: &mut Option<Prepared>,
 ) -> Result<Value> {
     let (_, row) = book_settings::select_book(conn, args)?;
     let settings = book_settings::settings(conn, &row)?;
@@ -148,7 +183,7 @@ fn compare(
     };
     let raw_saved = raw == "saved";
     let mut revision_check = None;
-    let variants: Vec<Variant> = if sale.is_some() {
+    let variants: Vec<Variant> = if detail.is_some() {
         vec![]
     } else if save {
         vec![serde_json::from_str(&raw)
@@ -187,7 +222,7 @@ fn compare(
             .map_err(|_| invalid("Expected an array of named variants with supported tax rules."))?
     };
     let names: BTreeSet<_> = variants.iter().map(|v| v.name.trim()).collect();
-    if (variants.is_empty() && sale.is_none())
+    if (variants.is_empty() && detail.is_none())
         || variants.len() > 12
         || names.len() != variants.len()
     {
@@ -212,24 +247,44 @@ fn compare(
         .ok_or_else(|| invalid("Process journals first."))?;
     let activity = matches!(present(args, "include_activity"), Some(Py::Bool(true)));
     let offsets = activity::offsets(args, activity, variants.len())?;
-    let cut = (sale.is_some() || activity)
+    let cut = (detail.is_some() || activity)
         .then(|| kassiber_reports::tax_years::Cut::of(conn, &row))
         .transpose()?;
+    let key = plan::Key {
+        profile: id.to_owned(),
+        input_version: settings["journal_input_version"].clone(),
+        processed_at: at.clone(),
+    };
+    if let (Some(Detail::Planned(sell)), Some(cut)) = (&detail, cut) {
+        if let Some(book) = kept.as_ref().filter(|book| book.key == key) {
+            return planned(conn, args, sources, sell, &settings, cut, book);
+        }
+        // Another book, or this one before a change.
+        *kept = None;
+    }
     let snapshot = loader::load_read_snapshot(conn, row, &at)
         .and_then(|s| s.into_custody())
         .map_err(|e| invalid(e.to_string()))?;
     let mut save_digest = None;
-    let mut result = process::with_ledger(&profile, &snapshot, |state, raw, baseline| {
+    let mut result = process::with_ledger(&profile, &snapshot, |state, raw, baseline, c| {
         if !state.quarantines.is_empty()
             || !array(&state.custody_quantity["issues"]).is_empty()
-            || !array(&state.quantity_differences).is_empty()
             || !array(state.custody_component_blockers).is_empty()
+            || !joins::explained(c, &state.quantity_differences)?
+            // The marks explain a return that is short, too. The reports
+            // refuse it, because the missing part may be a sale.
+            || kassiber_transactions::loans::needs_review(conn, id)?
         {
             return Err(AppError::new(
                 "comparison_blocked",
                 "Resolve open custody, balance or valuation issues before comparing.",
             )
             .into());
+        }
+        if raw.is_none() && matches!(detail, Some(Detail::Planned(_))) {
+            return Err(
+                AppError::new("nothing_to_sell", "This book holds no Bitcoin to sell.").into(),
+            );
         }
         let raw = raw.ok_or_else(|| invalid("No finalized tax rows."))?;
         let snapshot_hash = crate::evidence_summary::sha256_hex(&raw.to_string());
@@ -242,11 +297,20 @@ fn compare(
         }
         let request: LedgerRequest =
             serde_json::from_value(raw.clone()).map_err(|_| invalid("Invalid ledger input."))?;
-        if let (Some(selection), Some(cut)) = (sale, cut) {
-            let detail = sale::explain(selection, cut, &request, baseline)?;
-            return Ok(
-                json!({"profile_id":id,"input_version":settings["journal_input_version"],"snapshot_sha256":snapshot_hash,"planning_only":true,"report_ready":false,"sale":detail}),
-            );
+        if let (Some(detail), Some(cut)) = (detail, cut) {
+            return match detail {
+                Detail::Booked(selection) => {
+                    let detail = sale::explain(selection, cut, &request, baseline)?;
+                    Ok(
+                        json!({"profile_id":id,"input_version":settings["journal_input_version"],"snapshot_sha256":snapshot_hash,"planning_only":true,"report_ready":false,"sale":detail}),
+                    )
+                }
+                Detail::Planned(sell) => {
+                    let book = Prepared::new(key, snapshot_hash, request, baseline, state)?;
+                    let book = kept.insert(book);
+                    planned(conn, args, sources, &sell, &settings, cut, book)
+                }
+            };
         }
         let original = Figures::new(baseline)?;
         // Local references for group and lot elections. No notes, source
@@ -292,8 +356,8 @@ fn compare(
                     .map_err(|e| invalid(e.inner.message))?;
             if !alternative.ledger.quarantines.is_empty() {
                 return Err(AppError::new(
-                    "comparison_blocked",
-                    "This policy leaves transactions unresolved.",
+                    "scenario_blocked",
+                    "These rules leave transactions unresolved. The book itself is complete.",
                 )
                 .into());
             }
@@ -371,6 +435,29 @@ fn compare(
         }
     }
     Ok(result)
+}
+
+/// The answer to a planned sale on the loaded `book`.
+fn planned(
+    conn: &Connection,
+    args: &Py,
+    sources: &dyn Sources,
+    sell: &plan::Sell,
+    settings: &Value,
+    cut: kassiber_reports::tax_years::Cut<'_>,
+    book: &Prepared,
+) -> Result<Value> {
+    if present(args, "expected_snapshot").is_some_and(|x| py_str(x) != book.snapshot) {
+        return Err(AppError::new(
+            "stale_input",
+            "The journal snapshot changed. Compare again.",
+        )
+        .into());
+    }
+    let options = plan::options(sell, &sources.now(conn)?, settings, cut, book)?;
+    Ok(
+        json!({"profile_id":settings["profile_id"],"input_version":settings["journal_input_version"],"snapshot_sha256":book.snapshot,"planning_only":true,"report_ready":false,"planned_sale":options}),
+    )
 }
 
 struct Figures {

@@ -222,6 +222,17 @@ fn request(a: &mut App, save: bool) {
     state.expanded = None;
 }
 
+/// Why the core gave no answer: the book itself, or only the rules tried.
+pub(crate) fn refused(r: &Reply) -> String {
+    match r.error_detail["code"].as_str() {
+        Some("journals_stale") => label("stale"),
+        Some("comparison_blocked") => label("blocked"),
+        Some("scenario_blocked") => label("scenarioBlocked"),
+        Some("stale_input") => label("changed"),
+        _ => refusal(r),
+    }
+}
+
 pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
     if tag != TAG {
         return false;
@@ -242,12 +253,7 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
     let paging = std::mem::take(&mut f.comparison.paging);
     if r.error.is_some() {
         f.comparison.result = Value::Null;
-        f.comparison.error = Some(match r.error_detail["code"].as_str() {
-            Some("journals_stale") => label("stale"),
-            Some("comparison_blocked") => label("blocked"),
-            Some("stale_input") => label("changed"),
-            _ => refusal(r),
-        });
+        f.comparison.error = Some(refused(r));
     } else if let Some(base) = &mut f.base
         && r.data["profile_id"] == base.profile_id
         && r.data["input_version"] == base.input_version

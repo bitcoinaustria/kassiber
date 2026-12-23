@@ -772,20 +772,7 @@ pub fn wealth(model: &Value) -> Document {
         lead: String::new(),
         page_break: false,
         landscape: false,
-        blocks: vec![
-            Block::Facts(method_facts),
-            Block::Note {
-                text: t(if is_draft {
-                    "wealth.method.disclaimer_draft"
-                } else if !include_valuation {
-                    "wealth.method.quantities"
-                } else {
-                    "wealth.method.disclaimer"
-                })
-                .into(),
-                accent: false,
-            },
-        ],
+        blocks: vec![Block::Facts(method_facts)],
     });
 
     Document {

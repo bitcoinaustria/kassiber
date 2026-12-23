@@ -48,7 +48,8 @@ fn list(value: &Value) -> &[Value] {
 /// Rust-only tools (docs/reference/desktop.md#sources-live-sync-and-file-snapshots):
 /// Python's registry lacks them, so they are compared to their own
 /// classification here and left out of the Python comparison.
-const RUST_ONLY: [(&str, &str); 10] = [
+const RUST_ONLY: [(&str, &str); 11] = [
+    ("ui.reports.plan_sale", "operator"),
     ("ui.profiles.settings", "read"),
     ("ui.sources.coverage", "read"),
     ("ui.sources.attest_coverage", "accounting_decisions"),
