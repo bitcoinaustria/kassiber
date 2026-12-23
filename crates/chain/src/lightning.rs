@@ -479,7 +479,9 @@ impl LndReportClient {
         let peers = open_rows
             .iter()
             .chain(&closed_rows)
-            .filter(|c| lnd_truthy(field(c, "private")) && !truthy(field(c, "peer_alias")))
+            .filter(|c| {
+                lnd_truthy(field(c, "private")) && lnd_alias(field(c, "peer_alias")).is_none()
+            })
             .filter_map(|c| optional_text(field(c, "remote_pubkey")))
             .collect::<BTreeSet<_>>();
         for peer in peers {
@@ -661,9 +663,8 @@ fn lnd_channel(
         .or_else(|| point.map(text))
         .unwrap_or_default();
     let resolved = aliases.get(&optional_text(remote).unwrap_or_default());
-    let raw_alias = field(row, "peer_alias");
-    let peer_alias = if truthy(raw_alias) {
-        text(raw_alias)
+    let peer_alias = if let Some(alias) = lnd_alias(field(row, "peer_alias")) {
+        alias
     } else if let Some(alias) = resolved {
         alias.clone()
     } else if private {
@@ -790,12 +791,9 @@ fn lnd_forward(row: &Value) -> Result<NodeForward> {
         }
     }
     let alias = |key: &str, chan: &Option<PyStr>| {
-        let raw = field(row, key);
-        if truthy(raw) {
-            text(raw)
-        } else {
-            chan.clone().unwrap_or_else(|| "unknown".into())
-        }
+        lnd_alias(field(row, key))
+            .or_else(|| chan.clone())
+            .unwrap_or_else(|| "unknown".into())
     };
     let forward = NodeForward {
         id: PyStr::from_code_points(id).expect("valid points"),
@@ -812,6 +810,16 @@ fn lnd_forward(row: &Value) -> Result<NodeForward> {
     validate_short_id(forward.in_short_channel_id.as_ref())?;
     validate_short_id(forward.out_short_channel_id.as_ref())?;
     Ok(forward)
+}
+
+/// A peer's name. LND fills an alias it could not resolve with its lookup
+/// error ("unable to lookup peer alias: ..."), which is no name.
+fn lnd_alias(raw: &Value) -> Option<PyStr> {
+    optional_text(raw).filter(|alias| {
+        !alias
+            .as_str()
+            .is_some_and(|a| a.starts_with("unable to lookup peer alias"))
+    })
 }
 
 /// `LND_MAX_PAGE_SIZE`.

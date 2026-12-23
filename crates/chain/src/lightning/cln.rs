@@ -559,6 +559,22 @@ fn funding_point(row: &Value) -> Option<PyStr> {
     }
     stripped(field(row, "funding_outpoint"))
 }
+/// `_channel_short_id`. CLN's `alias` names the channel, not the peer: an
+/// object holding the short ids both sides use before (or instead of) the
+/// confirmed one, `{"local": "1x2x3", "remote": ...}`.
+fn short_id(row: &Value) -> Option<PyStr> {
+    let alias = match field(row, "alias") {
+        Value::Dict(_) => field(field(row, "alias"), "local"),
+        alias => alias,
+    };
+    [
+        field(row, "short_channel_id"),
+        alias,
+        field(row, "channel_id"),
+    ]
+    .into_iter()
+    .find_map(stripped)
+}
 /// CLN `_timestamp`: unknown for falsy, unparsable or out-of-range years;
 /// an error where CPython's conversion raises outside its handler.
 fn timestamp(value: &Value) -> Result<String> {
@@ -716,7 +732,8 @@ fn project(
     for row in &rows.channels {
         if let (Some(peer), Some(alias)) = (
             stripped(field(row, "peer_id")),
-            stripped(first(row, &["peer_alias", "alias"])),
+            stripped(first(row, &["peer_alias", "alias"]))
+                .filter(|_| !matches!(field(row, "alias"), Value::Dict(_))),
         ) {
             aliases.insert(peer, alias);
         }
@@ -755,9 +772,7 @@ fn project(
             .or_else(|| stripped(field(row, "short_channel_id")))
             .or_else(|| point.clone())
             .unwrap_or_default();
-        let short = ["short_channel_id", "alias", "channel_id"]
-            .iter()
-            .find_map(|key| stripped(field(row, key)));
+        let short = short_id(row);
         let base_fee = msat(field(row, "fee_base_msat"))?;
         let ppm = strict_int(if truthy(field(row, "fee_proportional_millionths")) {
             field(row, "fee_proportional_millionths")

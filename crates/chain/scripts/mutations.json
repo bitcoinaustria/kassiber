@@ -1411,5 +1411,45 @@
       "a_core_node_below_the_split_passes_and_other_errors_do_not"
     ],
     "rule": "Only a node below the split height passes without a block to compare."
+  },
+  {
+    "id": "cln-alias-object-peer-name",
+    "file": "crates/chain/src/lightning/cln.rs",
+    "find": ".filter(|_| !matches!(field(row, \"alias\"), Value::Dict(_)))",
+    "replace": ".filter(|_| true)",
+    "expect_failing": [
+      "cln_channel_alias_objects_are_short_ids_and_never_peer_names"
+    ],
+    "rule": "CLN's alias object names the channel, never the peer."
+  },
+  {
+    "id": "cln-alias-object-short-id",
+    "file": "crates/chain/src/lightning/cln.rs",
+    "find": "Value::Dict(_) => field(field(row, \"alias\"), \"local\"),",
+    "replace": "Value::Dict(_) => &Value::Null,",
+    "expect_failing": [
+      "cln_channel_alias_objects_are_short_ids_and_never_peer_names"
+    ],
+    "rule": "A channel waiting for its confirmation is known by its local alias instead of failing the snapshot."
+  },
+  {
+    "id": "lnd-alias-lookup-error",
+    "file": "crates/chain/src/lightning.rs",
+    "find": "a.starts_with(\"unable to lookup peer alias\")",
+    "replace": "a.starts_with(\"unable to lookup peer alias\") && false",
+    "expect_failing": [
+      "lnd_alias_lookup_errors_are_no_peer_name"
+    ],
+    "rule": "LND's alias lookup error is never shown as a peer's name."
+  },
+  {
+    "id": "lnd-local-force-close-once",
+    "file": "crates/chain/src/lightning/lnd_wallet.rs",
+    "find": "            settled.max(locked)\n",
+    "replace": "            settled + locked\n",
+    "expect_failing": [
+      "lnd_local_force_close_returns_its_delayed_output_once"
+    ],
+    "rule": "LND lists a local force close's delayed output in both balances; it is counted once."
   }
 ]
