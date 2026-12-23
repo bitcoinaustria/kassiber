@@ -556,8 +556,8 @@ stays with its transaction. Cancelling the link dialog clears the draft.
 
 Address and coin labels imported from a BIP329 file match too, as long as a
 wallet of the book owns the address or coin. A labelled address opens its
-wallet's **Addresses** tab at that index, or **Coins** for a wallet without
-that tab. A labelled coin opens the
+wallet's **Addresses** tab at that index. If the address is not in that list,
+for example because it belongs to a retired key, **Coins** opens instead. A labelled coin opens the
 transaction that created it. `wallet` followed by a word searches labels
 as well. Up to eight appear, newest import first.
 

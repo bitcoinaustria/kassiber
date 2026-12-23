@@ -638,14 +638,14 @@ pub(crate) fn open_exposure(a: &mut App, id: &str) {
     }
 }
 
-/// Open a wallet on the address with this index (a label found in the search). A wallet
-/// without an address list shows the label on its coins.
-pub(crate) fn open_address(a: &mut App, id: &str, index: u32) {
+/// Open a wallet on the address with this index (a label found in the search). Without one,
+/// or in a wallet without an address list, its coins show the label.
+pub(crate) fn open_address(a: &mut App, id: &str, index: Option<u32>) {
     a.navigate(&format!("/connections/{id}"));
     if let Some(c) = current(a).filter(|c| c.id == id) {
         load(a, &c);
-        a.wallets.detail.address_index = Some(index);
-        let listed = addresses::available(a, &c);
+        a.wallets.detail.address_index = index;
+        let listed = index.is_some() && addresses::available(a, &c);
         select_tab(a, if listed { Tab::Addresses } else { Tab::Coins });
     }
 }

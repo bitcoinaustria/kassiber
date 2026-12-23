@@ -26,8 +26,8 @@ use crate::wallets::detail::labels::KIND as LABELS;
 pub enum Action {
     Nav(String),
     Transaction(String),
-    /// A wallet, open on the address with this index.
-    Address(String, u32),
+    /// A wallet, open on the address with this index, or on its coins without one.
+    Address(String, Option<u32>),
     Refresh,
     AddWallet,
     ProcessJournals,
@@ -892,10 +892,9 @@ fn transaction(tx: &crate::model::Tx, terms: &[String]) -> Item {
 fn labelled(row: &Value, c: &crate::model::Connection) -> Item {
     let reference = crate::format::compact_id(row["ref"].as_str().unwrap_or_default());
     let index = row["index"].as_u64().and_then(|i| u32::try_from(i).ok());
-    let action = match (row["transaction"].as_str(), index) {
-        (Some(id), _) => Action::Transaction(id.to_owned()),
-        (None, Some(index)) => Action::Address(c.id.clone(), index),
-        (None, None) => Action::Nav(format!("/connections/{}", c.id)),
+    let action = match row["transaction"].as_str() {
+        Some(id) => Action::Transaction(id.to_owned()),
+        None => Action::Address(c.id.clone(), index),
     };
     item(
         Group::Wallets,
@@ -2004,9 +2003,9 @@ mod tests {
         assert_eq!(
             actions,
             [
-                ("Rent March", &Action::Address("w0".into(), 7)),
+                ("Rent March", &Action::Address("w0".into(), Some(7))),
                 ("Rent deposit", &Action::Transaction("row".into())),
-                ("Rent old", &Action::Nav("/connections/w1".into())),
+                ("Rent old", &Action::Address("w1".into(), None)),
             ]
         );
         assert!(hits[0].detail.as_ref().unwrap().contains("bc1qaddress"));

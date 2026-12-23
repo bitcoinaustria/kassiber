@@ -751,7 +751,7 @@ mod tests {
         ]});
         let book = crate::scene_reply(book, None);
         a.reads.insert("ui.overview.snapshot".into(), book);
-        super::super::open_address(&mut a, "w", 612);
+        super::super::open_address(&mut a, "w", Some(612));
         assert_eq!(a.route.path(), "/connections/w");
         assert_eq!(a.wallets.detail.tab, Tab::Addresses);
         assert_eq!(a.wallets.detail.addresses.input.text, "612");
@@ -762,10 +762,12 @@ mod tests {
                 .iter()
                 .any(|(kind, args)| kind == KIND && args["index"] == 612)
         );
-        // An address list has no such tab: its coins show the label.
-        super::super::open_address(&mut a, "list", 3);
-        assert_eq!(a.wallets.detail.wallet, "list");
-        assert_eq!(a.wallets.detail.tab, Tab::Coins);
+        // An address list has no such tab, a retired key no such index: the coins show the label.
+        for (id, index) in [("list", Some(3)), ("w", None)] {
+            super::super::open_address(&mut a, id, index);
+            assert_eq!(a.wallets.detail.wallet, id);
+            assert_eq!(a.wallets.detail.tab, Tab::Coins);
+        }
     }
 
     #[test]

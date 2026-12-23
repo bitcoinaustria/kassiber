@@ -2,7 +2,7 @@
 //! desktop search. A label is the user's own note: never ownership, custody
 //! or accounting evidence. Local only; nothing is derived for a wallet page
 //! and nothing is written.
-use crate::{database_error, identify};
+use crate::{addresses, database_error, identify};
 use kassiber_envelope::{get, py_str, AppError};
 use kassiber_store::rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -12,8 +12,7 @@ type Result<T> = std::result::Result<T, AppError>;
 pub const KIND: &str = "ui.wallets.labels";
 /// One page of coins asks for an outpoint and an address each.
 const REFS: usize = 1000;
-/// Matching labels whose owner is looked up, and the results a search shows.
-const CANDIDATES: usize = 50;
+/// The results a search shows.
 const MATCHES: usize = 8;
 const LABEL_CHARS: usize = 200;
 
@@ -64,7 +63,9 @@ fn exact(conn: &Connection, profile: &str, refs: &Value) -> Result<Value> {
         .ok_or_else(invalid)?;
     let mut read = conn
         .prepare(
-            "SELECT label FROM bip329_labels WHERE profile_id=?1 AND record_type=?2 AND ref=?3",
+            "SELECT label FROM bip329_labels
+             WHERE profile_id=?1 AND record_type=?2 AND ref IN (?3,?4)
+             ORDER BY ref=?3 DESC LIMIT 1",
         )
         .map_err(database_error)?;
     let mut labels = vec![];
@@ -79,7 +80,10 @@ fn exact(conn: &Connection, profile: &str, refs: &Value) -> Result<Value> {
             "addr"
         };
         let label: Option<Option<String>> = read
-            .query_row(params![profile, kind, reference], |r| r.get(0))
+            .query_row(
+                params![profile, kind, reference, capitals(reference)],
+                |r| r.get(0),
+            )
             .optional()
             .map_err(database_error)?;
         if let Some(label) = label.flatten().as_deref().and_then(clean) {
@@ -87,6 +91,17 @@ fn exact(conn: &Connection, profile: &str, refs: &Value) -> Result<Value> {
         }
     }
     Ok(json!({ "labels": labels }))
+}
+
+/// An import keeps the file's spelling. Bech32 addresses and transaction IDs mean the same
+/// in capitals, as QR codes write them. Base58 addresses do not.
+fn capitals(reference: &str) -> String {
+    let upper = reference.to_uppercase();
+    if reference.contains(':') || identify::address_key(&upper) != upper {
+        upper
+    } else {
+        reference.to_owned()
+    }
 }
 
 fn search(conn: &Connection, profile: &str, query: &Value) -> Result<Value> {
@@ -107,34 +122,34 @@ fn search(conn: &Connection, profile: &str, query: &Value) -> Result<Value> {
         )
         .map_err(database_error)?;
     let mut rows = stored.query([profile]).map_err(database_error)?;
-    let mut found = vec![];
+    let mut matches = vec![];
+    let mut owners = None;
     while let Some(row) = rows.next().map_err(database_error)? {
         let label: String = row.get(2).map_err(database_error)?;
         let Some(label) = clean(&label) else { continue };
         let lower = label.to_lowercase();
-        if terms.iter().all(|term| lower.contains(term)) {
-            let kind: String = row.get(0).map_err(database_error)?;
-            let reference: String = row.get(1).map_err(database_error)?;
-            found.push((kind == "output", reference, label));
-            if found.len() == CANDIDATES {
-                break;
-            }
+        if !terms.iter().all(|term| lower.contains(term)) {
+            continue;
         }
-    }
-    if found.is_empty() {
-        return Ok(json!({"matches": []}));
-    }
-    // Only now: the ownership index derives addresses.
-    let owners = identify::owners(conn, profile)?;
-    let mut matches = vec![];
-    for (coin, reference, label) in found {
+        let kind: String = row.get(0).map_err(database_error)?;
+        let coin = kind == "output";
+        let reference: String = row.get(1).map_err(database_error)?;
+        // Only now: the ownership index derives addresses.
+        let owners = match &owners {
+            Some(owners) => owners,
+            None => &*owners.insert(identify::owners(conn, profile)?),
+        };
         for (wallet, index) in owners(coin, &reference) {
-            let transaction = coin
-                .then(|| transaction(conn, profile, &wallet, &reference))
-                .transpose()?
-                .flatten();
-            matches.push(json!({"ref": reference, "label": label, "wallet": wallet,
-                "index": index, "transaction": transaction}));
+            let mut hit = json!({"ref": reference, "label": label, "wallet": wallet});
+            if coin {
+                hit["transaction"] = json!(transaction(conn, profile, &wallet, &reference)?);
+            } else if let Some(index) = index {
+                // A retired or additional key has other addresses in the wallet's list.
+                if addresses::lists(conn, profile, &wallet, &reference, index)? {
+                    hit["index"] = json!(index);
+                }
+            }
+            matches.push(hit);
             if matches.len() == MATCHES {
                 return Ok(json!({ "matches": matches }));
             }

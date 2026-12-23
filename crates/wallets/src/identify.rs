@@ -2343,7 +2343,7 @@ impl kassiber_transactions::metadata::Ownership for Bip329Ownership {
 }
 
 /// A wallet that owns an address or coin, with the address index when known.
-pub(crate) type Owner = (String, Option<i64>);
+pub(crate) type Owner = (String, Option<u32>);
 
 /// The wallets of the book that own an address or, with `true`, an outpoint,
 /// each once with its address index. Coverage follows each wallet's own

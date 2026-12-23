@@ -1551,8 +1551,8 @@ coin labels stored by `ui.metadata.bip329.import`. It requires
   holds `ref` and `label` for each one that has a label. Nothing is derived.
 - `query`: up to 160 bytes of text. `matches` holds up to eight labels that
   contain every word, newest first, each with `ref`, `label`, the owning
-  `wallet`, its address `index` when known and, for a coin, the local
-  `transaction` row that created it. Labels of addresses no wallet of the book
+  `wallet`, the address `index` if `ui.wallets.addresses` lists the address
+  there today and, for a coin, the local `transaction` row that created it. Labels of addresses no wallet of the book
   owns are left out. Ownership comes from the same local index as
   `ui.wallets.identify`.
 
