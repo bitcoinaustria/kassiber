@@ -27,9 +27,9 @@ const LAGGING: &str = "
     INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('run','in'),('run','out');";
 
 const ENGLISH: [&str; 3] = [
-    "Provisional figures. Sources with incomplete records through",
+    "Provisional figures. Data sources with incomplete records through",
     "Behind",
-    "Newer file import",
+    "Import a newer export",
 ];
 
 fn encode(v: &Value) -> String {
@@ -190,7 +190,7 @@ fn a_lagging_source_marks_every_export_provisional_without_changing_a_figure() {
         &report_design::austrian(&lagging),
         "austrian",
         [
-            "Vorläufige Zahlen. Quellen mit unvollständigen Daten bis 31.12.2025: 1.",
+            "Vorläufige Zahlen. Datenquellen mit unvollständigen Daten bis 31.12.2025: 1.",
             "Im Rückstand",
             "Neueren Export importieren",
         ],
