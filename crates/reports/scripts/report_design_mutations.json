@@ -582,5 +582,29 @@
     "replace": "(g, path.outbound(g).map(|h| h.amount).max().unwrap_or(0) / 2)",
     "expect_failing": ["branched_path_keeps_lanes_apart_and_amounts_exact"],
     "rule": "A branch prints exactly what it passes on."
+  },
+  {
+    "id": "source-path-whole-wallet-name",
+    "file": "crates/reports/src/report_design/source_funds/journey.rs",
+    "find": "            wallet: name(i),",
+    "replace": "            wallet: compact_label(&name(i), 22),",
+    "expect_failing": ["wallets_with_a_common_beginning_stay_apart"],
+    "rule": "Wallets whose names only start alike are never drawn as one."
+  },
+  {
+    "id": "source-path-inner-evidence",
+    "file": "crates/reports/src/report_design/source_funds/line.rs",
+    "find": "                    .chain(middle.iter().map(|g| self.groups[g].station.inner))\n",
+    "replace": "",
+    "expect_failing": ["weak_link_inside_a_wallet_survives_folding"],
+    "rule": "A fold keeps the weakest link inside its wallets."
+  },
+  {
+    "id": "source-path-siblings-evidence",
+    "file": "crates/reports/src/report_design/source_funds/line.rs",
+    "find": "if self.groups[&g].station.inner != \"wallet\" {",
+    "replace": "if self.groups[&g].station.inner == \"gap\" {",
+    "expect_failing": ["weak_link_inside_a_wallet_survives_folding"],
+    "rule": "A wallet with a weaker link inside is not merged with its sibling."
   }
 ]

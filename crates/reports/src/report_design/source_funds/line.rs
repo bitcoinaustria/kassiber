@@ -39,7 +39,8 @@ pub struct Line {
     pub entry: &'static str,
 }
 
-/// One entry of the saved path.
+/// One entry of the saved path, with the wallet's whole name: two names that
+/// only start alike are two wallets.
 pub(super) struct Entry {
     pub wallet: String,
     pub years: Option<(i64, i64)>,
@@ -151,6 +152,10 @@ impl Path {
             if g == self.end || only.style == "gap" {
                 return None;
             }
+            // Side by side there is no line that could show a weaker link inside.
+            if self.groups[&g].station.inner != "wallet" {
+                return None;
+            }
             let key = (&self.groups[&g].station.name, only.to, only.style);
             seen.insert(key, g).map(|first| (first, g))
         });
@@ -196,9 +201,10 @@ impl Path {
                 let mut ways = p.inbound(g).chain(p.outbound(g));
                 match (ways.next(), ways.next(), ways.next()) {
                     (Some(a), Some(b), None) => {
+                        let inner = p.groups[&g].station.inner;
                         a.to == b.from
                             && (plain(a.style) && plain(b.style)
-                                || a.style == "shared" && b.style == "shared")
+                                || a.style == "shared" && b.style == "shared" && inner == "wallet")
                     }
                     _ => false,
                 }
@@ -225,6 +231,7 @@ impl Path {
                     .iter()
                     .flat_map(|&g| self.inbound(g).chain(self.outbound(g)))
                     .map(|h| h.style)
+                    .chain(middle.iter().map(|g| self.groups[g].station.inner))
                     .reduce(weaker)?;
                 let count = middle
                     .iter()
@@ -375,6 +382,7 @@ pub(super) fn draw(
     for g in &order {
         let group = path.groups.remove(g)?;
         let mut station = group.station;
+        station.name = compact_label(&station.name, 22);
         if *g == end.0 {
             station.name = end.1.clone();
             station.amount = amount(

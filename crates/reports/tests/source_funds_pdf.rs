@@ -520,6 +520,105 @@ fn long_path_folds_without_hiding_its_weak_spot() {
     );
 }
 
+/// Names that start alike are two wallets, whatever fits under the station.
+#[test]
+fn wallets_with_a_common_beginning_stay_apart() {
+    let entries = [
+        ("a", "Cold storage account Alpha", "2023"),
+        ("b", "Cold storage account Beta", "2024"),
+    ];
+    let hops = [("a", "b", 1000, "proven"), ("b", "dest", 1000, "proven")];
+    assert_eq!(path_line(&entries, &hops).0.unwrap().stations.len(), 3);
+    let hops = [("a", "dest", 1000, "proven"), ("b", "dest", 1000, "proven")];
+    assert_eq!(path_line(&entries, &hops).0.unwrap().stations.len(), 3);
+}
+
+/// What only the owner confirmed inside one wallet survives every merge.
+#[test]
+fn weak_link_inside_a_wallet_survives_folding() {
+    let ids: Vec<_> = (0..60)
+        .map(|i| (format!("h{i}"), format!("Wallet {}", i / 2)))
+        .collect();
+    let entries: Vec<_> = ids
+        .iter()
+        .map(|(id, wallet)| (id.as_str(), wallet.as_str(), "2024"))
+        .collect();
+    let mut hops: Vec<_> = ids
+        .windows(2)
+        .map(|w| (w[0].0.as_str(), w[1].0.as_str(), 1000, "proven"))
+        .collect();
+    hops.push(("h59", "dest", 1000, "proven"));
+    hops[30].3 = "owner_confirmed";
+    let line = path_line(&entries, &hops).0.unwrap();
+    let folded = line.stations.iter().position(|s| s.folded).unwrap();
+    let beside = line
+        .tracks
+        .iter()
+        .filter(|t| t.from == folded || t.to == folded);
+    assert!(beside.clone().count() == 2 && beside.clone().all(|t| t.style == "confirmed"));
+    // The same wallet twice side by side: the one with the weak link stays.
+    let entries = [
+        ("a1", "Kraken", "2021"),
+        ("a2", "Kraken", "2021"),
+        ("b1", "Kraken", "2022"),
+        ("b2", "Kraken", "2022"),
+        ("c", "Vault", "2024"),
+    ];
+    let hops = [
+        ("a1", "a2", 1000, "owner_confirmed"),
+        ("a2", "c", 1000, "proven"),
+        ("b1", "b2", 1000, "proven"),
+        ("b2", "c", 1000, "proven"),
+        ("c", "dest", 2000, "proven"),
+    ];
+    let line = path_line(&entries, &hops).0.unwrap();
+    let kraken: Vec<_> = line
+        .stations
+        .iter()
+        .filter(|s| s.name == "Kraken")
+        .map(|s| s.inner)
+        .collect();
+    assert!(
+        kraken.len() == 2 && kraken.contains(&"confirmed"),
+        "{kraken:?}"
+    );
+}
+
+/// Four long branches with wide names take more than a page. The line runs on
+/// there instead of losing stations.
+#[test]
+fn wide_branches_run_on_to_the_next_page() {
+    let mut ids = Vec::new();
+    for lane in 0..4 {
+        for i in 0..13 {
+            ids.push((
+                format!("p{lane}x{i}"),
+                format!("{i}{lane} Wallet mit Namen"),
+            ));
+        }
+    }
+    let entries: Vec<_> = ids
+        .iter()
+        .map(|(id, wallet)| (id.as_str(), wallet.as_str(), "2024"))
+        .collect();
+    let hops: Vec<_> = ids
+        .chunks(13)
+        .flat_map(|lane| {
+            let ends = lane
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .chain(["dest"])
+                .collect::<Vec<_>>();
+            ends.windows(2)
+                .map(|w| (w[0], w[1], 1000, "proven"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    // `path_line` checks that nothing leaves the page.
+    let line = path_line(&entries, &hops).0.unwrap();
+    assert_eq!((line.columns, line.lanes), (14, 4));
+}
+
 /// Branches keep their own lane and amount. Entries of one wallet that go the
 /// same way share a station, and a wallet that splits stays one stop.
 #[test]

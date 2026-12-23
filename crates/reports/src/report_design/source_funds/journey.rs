@@ -292,7 +292,7 @@ pub(super) fn overview(
     let year = |i: usize| text(nodes[i], "occurred_at").get(..4)?.parse::<i64>().ok();
     let entries: Vec<_> = (0..nodes.len())
         .map(|i| line::Entry {
-            wallet: compact_label(&name(i), 22),
+            wallet: name(i),
             years: year(i).map(|y| (y, y)),
         })
         .collect();

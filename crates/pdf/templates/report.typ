@@ -428,7 +428,9 @@
 // The way as a line with stations: a wallet each, a dot for every entry in it.
 // It runs on in the next row where the page ends.
 #let money-line(b) = layout(size => {
-  let step = 7.6pt
+  // A link inside a station that is more than a plain transfer needs room to show.
+  let weak(p) = p.inner != "wallet" and not p.beside
+  let step(p) = if weak(p) { 16pt } else { 7.6pt }
   let pad = 7.5pt
   let cap = 15pt
   let between = if b.lanes > 1 { 32pt } else { 20pt }
@@ -438,9 +440,9 @@
   let name(p) = text(size: 8.8pt, weight: 600, fill: if p.folded { muted } else { ink }, p.name)
   let sub(value) = text(size: 7.6pt, fill: muted, value)
   let number(p) = text(size: 7.6pt, weight: 600, fill: rgb("#b86200"), str(int(p.entries)))
-  let many(p) = p.entries > 14
-  let body(p) = if p.folded { 34pt } else if many(p) { 2 * pad + 4 * step + measure(number(p)).width + 8pt }
-    else { calc.max(2 * pad + (p.entries - 1) * step, 24pt) }
+  let many(p) = p.entries > (if weak(p) { 6 } else { 14 })
+  let body(p) = if p.folded { 34pt } else if many(p) { 2 * pad + 2 * 7.6pt + measure(number(p)).width + 38pt }
+    else { calc.max(2 * pad + (p.entries - 1) * step(p), 24pt) }
   let label(p) = calc.max(measure(name(p)).width, measure(sub(p.years)).width, measure(sub(p.amount)).width)
   let columns = range(int(b.columns)).map(c => calc.max(0pt, ..b.stations.enumerate()
     .filter(((i, p)) => p.column == c)
@@ -461,9 +463,9 @@
     ..b.stations.filter(p => spot.at(int(p.column)).row == r).map(p => int(p.lane)),
     ..b.tracks.map(t => t.via.enumerate().filter(((k, _)) =>
       spot.at(int(b.stations.at(int(t.from)).column) + 1 + k).row == r).map(((_, l)) => int(l))).flatten()))
-  let start = range(row + 1).map(r => lanes.slice(0, r).sum(default: 0) * pitch)
-  let level(r, lane) = start.at(r) + 20pt + lane * pitch
-  box(width: 100%, height: lanes.sum() * pitch, {
+  let level(lane) = 20pt + lane * pitch
+  // Every row is a block of its own, so a long way runs on to the next page.
+  for r in range(row + 1) { std.block(width: 100%, height: lanes.at(r) * pitch, above: 0pt, below: 0pt, breakable: false, {
     for t in b.tracks {
       let from = b.stations.at(int(t.from))
       let to = b.stations.at(int(t.to))
@@ -474,13 +476,14 @@
       points.push((..spot.at(int(to.column)), lane: to.lane))
       for (p, q) in points.zip(points.slice(1)) {
         let begin = p.x
-        let y = level(p.row, p.lane)
+        let y = level(p.lane)
         if p.row != q.row {
-          draw-track(t.style, curve.move((begin, y)), curve.line((size.width, y)))
+          if p.row == r { draw-track(t.style, curve.move((begin, y)), curve.line((size.width, y))) }
           begin = 0pt
-          y = level(q.row, if p.lane < lanes.at(q.row) { p.lane } else { q.lane })
+          y = level(if p.lane < lanes.at(q.row) { p.lane } else { q.lane })
         }
-        let z = level(q.row, q.lane)
+        if q.row != r { continue }
+        let z = level(q.lane)
         if y == z {
           draw-track(t.style, curve.move((begin, y)), curve.line((q.x, z)))
         } else {
@@ -492,7 +495,8 @@
     }
     for (i, p) in b.stations.enumerate() {
       let at = spot.at(int(p.column))
-      let y = level(at.row, p.lane)
+      if at.row != r { continue }
+      let y = level(p.lane)
       let x = at.x
       if i == last {
         place(top + left, dx: x, dy: y - 6.5pt, circle(radius: 6.5pt, fill: ink))
@@ -507,20 +511,25 @@
       if p.folded {
         for k in range(3) { place(top + left, dx: x + w / 2 + (k - 1) * 6pt - 1.1pt, dy: y - 1.1pt, circle(radius: 1.1pt, fill: muted)) }
       } else if many(p) {
-        for k in range(3) { dot(pad + k * step); dot(w - pad - k * step) }
         let n = number(p)
+        if not p.beside {
+          let rest = (w - measure(n).width) / 2 - 2.5pt
+          draw-track(p.inner, curve.move((x + pad, y)), curve.line((x + rest, y)))
+          draw-track(p.inner, curve.move((x + w - rest, y)), curve.line((x + w - pad, y)))
+        }
+        for k in range(2) { dot(pad + k * 7.6pt); dot(w - pad - k * 7.6pt) }
         place(top + left, dx: x + (w - measure(n).width) / 2, dy: y - measure(n).height / 2, n)
       } else {
-        let inset = (w - (p.entries - 1) * step) / 2
+        let inset = (w - (p.entries - 1) * step(p)) / 2
         if p.entries > 1 and not p.beside {
           draw-track(p.inner, curve.move((x + inset, y)), curve.line((x + w - inset, y)))
         }
-        for k in range(int(p.entries)) { dot(inset + k * step) }
+        for k in range(int(p.entries)) { dot(inset + k * step(p)) }
       }
       place(top + left, dx: x, dy: y - cap / 2 - 11.5pt, name(p))
       place(top + left, dx: x, dy: y + cap / 2 + 4pt, { set par(leading: 3pt); sub(p.years); if p.amount != "" { if p.years != "" { linebreak() }; sub(p.amount) } })
     }
-  })
+  }) }
   v(2pt)
   box({ box(baseline: 0.5pt, entry-dot); h(4pt); text(size: 7.6pt, fill: muted, b.entry) })
   for key in b.legend {
@@ -736,7 +745,7 @@
     let checklist = statement and b.t=="table" and b.id=="evidence_checklist" and b.rows.len()<=6 and b.rows.all(row=>row.last().len()<=300)
     // A titled table starts something new; a note belongs to what it follows.
     let titled = b.t in ("table", "chart") and b.title != "" and b != s.blocks.first()
-    block(above: if titled { 15pt } else { 7pt }, below: 7pt, breakable: b.t == "table" and not checklist,
+    block(above: if titled { 15pt } else { 7pt }, below: 7pt, breakable: b.t == "line" or b.t == "table" and not checklist,
       width:if statement {100%} else {auto}, inset:(left:if cover {26pt} else {0pt}),
       sticky: statement and (s.id == "coverage" or (b.t=="note" and b != s.blocks.last())), {
       if cover and (b.t=="facts" or (b.t=="table" and b.id=="reconciliation")) {
