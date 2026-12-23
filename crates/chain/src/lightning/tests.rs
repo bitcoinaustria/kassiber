@@ -628,8 +628,20 @@ fn lnd_local_force_close_returns_its_delayed_output_once() {
         integer(field(closed, "amount_msat")).unwrap()
     };
     let sat = |n: u64| BigInt::from(n * 1000);
-    assert_eq!(returned("LOCAL_FORCE_CLOSE", "1496530", "1496530"), sat(1_496_530));
-    assert_eq!(returned("LOCAL_FORCE_CLOSE", "1496530", "1546530"), sat(1_546_530));
-    assert_eq!(returned("REMOTE_FORCE_CLOSE", "1496530", "50000"), sat(1_546_530));
-    assert_eq!(returned("COOPERATIVE_CLOSE", "1999301", "0"), sat(1_999_301));
+    assert_eq!(
+        returned("LOCAL_FORCE_CLOSE", "1496530", "1496530"),
+        sat(1_496_530)
+    );
+    assert_eq!(
+        returned("LOCAL_FORCE_CLOSE", "1496530", "1546530"),
+        sat(1_546_530)
+    );
+    assert_eq!(
+        returned("REMOTE_FORCE_CLOSE", "1496530", "50000"),
+        sat(1_546_530)
+    );
+    assert_eq!(
+        returned("COOPERATIVE_CLOSE", "1999301", "0"),
+        sat(1_999_301)
+    );
 }

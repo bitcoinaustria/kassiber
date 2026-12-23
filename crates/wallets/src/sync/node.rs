@@ -791,9 +791,6 @@ mod tests {
             })
             .collect();
         let id = format!("cln:invoice:{}", "a".repeat(64));
-        assert_eq!(
-            shown,
-            [[id.as_str(), "inbound", "0.002", "core_lightning"]]
-        );
+        assert_eq!(shown, [[id.as_str(), "inbound", "0.002", "core_lightning"]]);
     }
 }
