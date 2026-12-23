@@ -2109,6 +2109,19 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 - [x] Compare and version [planning scenarios](docs/reference/tax-variants.md)
   over one projection. Expose policy choices and comparison totals through
   the read-only assistant and MCP tool.
+- [x] [Plan a sale](docs/reference/tax-variants.md#planning-a-sale) across
+  wallets with the Austrian indicative tax, including an Alt/Neu designation.
+- [ ] Planned sales, follow-ups: a tax
+  figure for other countries (a rate the user states, then the registry's
+  allowances and holding periods); expected fees; a faster first plan on books above 20,000 entries, where loading the
+  book and finding each wallet's Altbestand take seconds.
+- [ ] Planned sales: stop designating Neubestand at a loss once the year's base is
+  used up. The tax is the same today, but it can take more sales than needed.
+- [ ] Planned sales: rank every asset's Neubestand by its gain. A book that spells
+  Liquid Bitcoin both `LBTC` and `L-BTC` can get a plan that is not the cheapest.
+- [ ] Planned sales with loans: offer collateral that came back to another own
+  wallet (left out today, so the plan understates what can be sold), and check
+  that a loan beside a paired channel open in one wallet does not block.
 - [ ] Per-wallet comparison for Austrian books with BTC/L-BTC swaps that carry
   their basis (refused today: "Cannot compare wallet pools across Austrian
   swap links").

@@ -934,8 +934,8 @@
   {
     "id": "AT-income-form-priority",
     "file": "crates/reports/src/austrian.rs",
-    "find": "let amount = if text(&row, \"entry_type\") == \"income\" {",
-    "replace": "let amount = if false {",
+    "find": "_ if income => cents(gain),",
+    "replace": "_ if false => cents(gain),",
     "expect_failing": [
       "austrian_vectors"
     ],
@@ -1244,7 +1244,7 @@
   {
     "id": "AT-detail-form_amount",
     "file": "crates/reports/src/austrian.rs",
-    "find": "(\"form_amount_eur_cents\", cents(&amount)?),",
+    "find": "(\"form_amount_eur_cents\", amount),",
     "replace": "(\"form_amount_eur_cents\", zero()),",
     "expect_failing": [
       "austrian_vectors"

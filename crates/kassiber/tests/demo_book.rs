@@ -223,7 +223,7 @@ fn the_demo_book_opens_with_nothing_to_contact() {
         Some(&Value::Bool(true)),
         "{blockers:?}"
     );
-    // A book ready for its reports can compare rules, although its loans
+    // A book ready for its reports is ready for planning, although its loans
     // keep the pledged coins' basis in the wallet they left.
     let profile = path(&blockers, &["data", "health", "profile", "id"])
         .and_then(text)
@@ -241,6 +241,23 @@ fn the_demo_book_opens_with_nothing_to_contact() {
     assert_ne!(
         path(&variants[0], &["changed_count"]),
         Some(&Value::from(0_i64))
+    );
+    let sale = plan(r#"{"sell":{"amount":"5","price":"90000","at":"next_tax_year"}}"#);
+    let options = list(&sale, &["data", "planned_sale", "options"]);
+    let taxes: Vec<_> = options
+        .iter()
+        .map(|option| {
+            (
+                path(option, &["election"]).and_then(text),
+                path(option, &["tax_eur_cents"]) == Some(&Value::from(0_i64)),
+            )
+        })
+        .collect();
+    // Only one wallet holds five coins: tax-free from its Altbestand.
+    assert_eq!(taxes, [(Some("alt"), true), (None, false)], "{sale:?}");
+    assert_eq!(
+        path(&options[0], &["wallet"]).and_then(text),
+        Some("Cold Storage 2024")
     );
     let snapshot = desk.ask("ui.overview.snapshot", "{}");
     assert_eq!(list(&snapshot, &["data", "connections"]).len(), 18);

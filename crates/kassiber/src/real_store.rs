@@ -854,6 +854,7 @@ impl BookStore for RealStore {
             exchange_syncs: Default::default(),
             connection_reads: Default::default(),
             wasabi_read: None,
+            sale_plan: None,
             opened: OPENED_BOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }))
     }
@@ -1122,6 +1123,9 @@ struct RealBook {
     /// The last history read from Wasabi, until it is imported, another one
     /// is read or the book closes. Never stored.
     wasabi_read: Option<WasabiRead>,
+    /// The book a planned sale loaded, for the next question about it. It holds
+    /// transactions, so it goes when the book closes or locks. Never stored.
+    sale_plan: Option<kassiber_journals::comparison::Prepared>,
 }
 
 struct WasabiRead {
@@ -2016,12 +2020,16 @@ impl Book for RealBook {
         if variant.is_some_and(|key| {
             kassiber_envelope::get(args, key).is_some_and(|v| !matches!(v, Value::Null))
         }) {
-            return kassiber_journals::comparison::dispatch(
+            let mut kept = self.sale_plan.take();
+            let answer = kassiber_journals::comparison::dispatch_with(
                 self.conn()?,
                 operation,
                 args,
                 &SetupSources,
+                &mut kept,
             );
+            self.sale_plan = kept;
+            return answer;
         }
         if kassiber_wallets::account_groups::KINDS.contains(&operation) {
             return kassiber_wallets::account_groups::execute(
@@ -4144,6 +4152,7 @@ impl Book for RealBook {
         Ok(())
     }
     fn close(&mut self) -> Result<(), AppError> {
+        self.sale_plan = None;
         if let Some(book) = self.book.take() {
             if let Err(failure) = book.close() {
                 self.book = Some(*failure.resource);
