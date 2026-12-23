@@ -362,6 +362,35 @@ List and timeline rows keep the original `occurredAt`. When present,
   jump directly. `nextGap` and `nextReview` locate subsequent affected
   events in that lane and period.
 
+Pass the top-level `questions: true` on a list or timeline request to have the
+core mark unexplained payments: an included, unquarantined deposit or
+withdrawal with no name, note, tag, tax or kind classification, loan mark,
+commercial link or reviewed movement. Rows then carry `question: true`,
+the overview the labels of all matching `wallets`, buckets a `questions` count, cells a `firstQuestion` position and events a
+`nextQuestion`. Two such payments that fit only each other as a move between
+own wallets (same asset, received between two hours before and 72 hours after
+the send, at most 1% or 2,500 sats missing beside the recorded fee, not
+declined) also carry a `match` with the whole move: `sent`, the `received`
+list, `missingSat` (what was sent but neither arrived nor recorded as the
+fee) and `late`. Each side has `id`, `account`, `occurredAt`, `amountSat` and
+`feeSat`, inside the filter or not. Payments
+without such a match can still have a late one: received up to 30 days after
+the send with at most 1% and at most 2,500 sats missing, `late: true`. A send that no
+single payment fits can have arrived in two or three parts: `received` lists
+them when they add up to exactly what was sent (without its fee) within 72
+hours, in one way only, and no other send could use one of them. A match counts once, where the payment left,
+as `matches`, `firstMatch` and `nextMatch` instead of as questions. An exchange withdrawal
+without any arrival, note, tag or classification carries `missing: true` as
+well and is counted as `missing`, `firstMissing` and `nextMissing` instead,
+whatever text the importer gave it. `timeline.detours` can name up to 500
+payments that `timeline_paths` found to have come back; those of them that ask
+and match the filters count as `missing` too, and still as questions. Repeat it
+with the snapshot. A period's preview shows a history gap
+first, then such a payment. A match
+is a display hint and never changes the books. With this flag, links from the last journal run stay visible
+while only transaction edits or declined matches wait for the next run. After an import, link
+change or upgrade the response behaves as without them and marks no questions.
+
 All modes honor the top-level `limit` (maximum 500). For further records
 pass `nextCursor` as `cursor` on the same request, omitting `timeline.offset`.
 Restart from the overview on `stale_timeline` after a change of journal
@@ -626,9 +655,42 @@ may return no paths even when other economic activity is available.
 For the desktop timeline, `ui.transfers.list` accepts `economics: true`
 with `timeline_paths: true` and no paging, grouping or annual filter.
 This read returns `input_version`, `limited` and a bounded `paths` array
-with only `out_id`, `in_id`, `hops` and `competing`. It reuses the same
+with `out_id`, `in_id`, `hops`, `competing`, `gap_id`, `difference_msat` and
+the times `out_at` and `in_at`. `asks` is `question` or `missing` while the
+outgoing payment is unexplained (see `questions` below), otherwise null. It reuses the same
 local search and skips price comparisons and journal projections. The
 assistant continues to use the ordinary economics read.
+
+`ui.chain_analysis.follow.plan` (`transaction`, optional `max_hops` 1 to 6,
+default 3; Rust only, desktop allowlisted, capability `read`) prepares
+following a sent Bitcoin payment forward. It is local and returns `plan_id`,
+the `server` it would ask (`name`, `kind`, `host` without credentials, and
+`wallet_syncs_here`) and the bounds as `effects`. `last` is what the latest
+lookup that went at least as far found, with `looked_up_at`, or null. It is
+worked out again from the stored observations and today's book, so a wallet
+added since counts. The wallet's own sync server
+is the only choice for a wallet that has one. `follow_unavailable` carries a
+`reason`: `no_transaction_id`, `unclear_amount`, `no_server` or `network`.
+`ui.chain_analysis.follow.start` (the same arguments and `plan_id`; capability
+`operator`) checks that the plan is unchanged and returns the receipt of a
+background job, which alone contacts that server. Read it with
+`ui.chain_analysis.jobs.get` and stop it before its next request with
+`ui.chain_analysis.jobs.cancel`. A stopped lookup stores nothing. Its receipt has
+`local_only: false`. A `result` with `status: "refused"` has a `code` and
+`reason` instead of findings: `follow_unavailable` with `unclear_output` when the transaction does not say
+which output is the payment, and with `spender_index` for a Bitcoin Core
+without `txospenderindex`; `follow_unreachable` when the server is silent.
+Otherwise the result has a `status` of `returned`, `resting`, `moved_on` or `unknown`,
+the lists `returned` (`id`, `account`, `occurredAt`, `amountSat`, `hops`,
+`mixed`) and `resting` (`address`, `amountSat`, `hops`, `mixed`), the sums
+`returned_sat`, `resting_sat` and `moved_on_sat`, and why a branch ended in
+`stopped` (`hops`, `many_people`, `busy_address`, `unclear`, `budget`,
+`unavailable`).
+`addresses` lists every stop on a way that led back or to coins that still sit
+there, for adding the missing wallet. `mixed` marks amounts that other coins joined, which are upper limits.
+`fee_sat` is null in that case. `whole` is true only when one receipt is the
+entire payment less the fees on the way. The transactions read are kept as
+reference observations. Nothing is linked or booked.
 
 `ui.transfers.pair_options` (`tx_out`, `tx_in`; Rust only,
 desktop allowlisted, capability `read`) says which ways the book lets two
@@ -753,6 +815,9 @@ order. A superseded exclusion returns `conflict` without a write. Edits to
 other fields do not invalidate the action. Older daemons reject the extra
 argument. Never retry a failed notification action as an unguarded revert.
 Explicit history restores, including CLI and assistant restores, omit this flag.
+To undo any other announced edit as a whole, pass `require_current=true`
+without `field`, again with `expected_scope`. It returns `conflict` once any
+field of that edit has been written again. The assistant cannot send it.
 
 `ai.providers.set_api_key` accepts
 `{"name":"provider","api_key":"..."}` or `{"name":"provider","api_key":null}`.

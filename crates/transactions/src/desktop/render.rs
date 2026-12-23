@@ -224,6 +224,19 @@ pub(super) fn row(conn: &Connection, row: &Value, pair: Option<&Value>) -> Resul
     }
     Ok(result)
 }
+/// A row for a caller that asked for open questions. A linked movement is
+/// explained by its other leg, whatever its own columns still lack.
+pub(super) fn questioned(conn: &Connection, raw: &Value, pair: Option<&Value>) -> Result<Value> {
+    let mut result = row(conn, raw, pair)?;
+    let missing = num(raw, "missing") == 1;
+    if pair.is_none() && (missing || num(raw, "question") == 1) {
+        set(&mut result, "question", Value::Bool(true));
+        if missing {
+            set(&mut result, "missing", Value::Bool(true));
+        }
+    }
+    Ok(result)
+}
 /// `_transaction_row_to_ui`; overview activity rows pass no metadata tags and
 /// carry their running balance and cost basis.
 pub(super) fn row_with(

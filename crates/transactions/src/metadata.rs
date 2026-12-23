@@ -68,6 +68,13 @@ pub enum Command {
         source: String,
         reason: Option<String>,
     },
+    /// Undo of one announced edit. Refused once any of its fields changed again.
+    UndoEdit {
+        transaction: String,
+        event: String,
+        source: String,
+        reason: Option<String>,
+    },
     Revert {
         transaction: String,
         event: String,
@@ -254,7 +261,7 @@ fn ensure_tag(conn: &Connection, scope: &Scope<'_>, label: &str) -> Result<Strin
 
 /// Python's bare `json.dumps`: a value it cannot encode escapes as an
 /// exception, which callers answer as `internal_error`.
-fn json(value: &Value) -> Result<String> {
+pub(crate) fn json(value: &Value) -> Result<String> {
     dumps(
         value,
         &Options {
@@ -486,6 +493,18 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
                 source,
                 reason.as_deref(),
             )?;
+            lock.commit().map_err(error)?;
+            Ok(result)
+        }
+        Command::UndoEdit {
+            transaction,
+            event,
+            source,
+            reason,
+        } => {
+            let lock = kassiber_store::WriteLock::begin(conn, "undo_edit").map_err(error)?;
+            let result =
+                history::undo_edit(&lock, scope, transaction, event, source, reason.as_deref())?;
             lock.commit().map_err(error)?;
             Ok(result)
         }

@@ -12,9 +12,11 @@ pub(super) struct Paths {
     list: u64,
     ticket: Option<Ticket>,
     rows: Vec<Value>,
+    /// The payments of the detours that no other rule counts as a gap.
+    pub(super) open: Vec<String>,
 }
 
-fn eligible(a: &App) -> bool {
+pub(super) fn eligible(a: &App) -> bool {
     a.route.path() == "/transactions"
         && a.txs.timeline.open
         && !a.txs.expanded
@@ -57,12 +59,22 @@ pub(in crate::transactions) fn poll(a: &mut App) -> bool {
         }),
         "txs.timeline.paths",
     );
+    // Keep what is drawn until the new answer, unless another book opened.
+    let (rows, open) = a
+        .txs
+        .timeline
+        .paths
+        .take()
+        .filter(|p| p.scope == scope)
+        .map(|p| (p.rows, p.open))
+        .unwrap_or_default();
     a.txs.timeline.paths = Some(Paths {
         scope,
         book: a.book_generation,
         list: a.txs.generation,
         ticket: Some(ticket),
-        rows: vec![],
+        rows,
+        open,
     });
     true
 }
@@ -80,6 +92,7 @@ pub(in crate::transactions) fn reply(a: &mut App, r: &Reply) {
     }
     let p = a.txs.timeline.paths.as_mut().unwrap();
     p.ticket = None;
+    p.rows.clear();
     // Keep an empty result on errors, older daemons and incomplete searches.
     if r.error.is_none()
         && r.data["limited"] == false
@@ -87,10 +100,67 @@ pub(in crate::transactions) fn reply(a: &mut App, r: &Reply) {
     {
         p.rows.clone_from(rows);
     }
+    let open = detours(&a.txs).into_iter().filter(|d| !d.counted);
+    let open = open.map(|d| d.out).take(500).collect();
+    a.txs.timeline.paths.as_mut().unwrap().open = open;
+}
+
+/// Coins that left for an unknown script and came back over observed spends.
+/// The way itself is proven. Whose wallet held them in between is not.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Detour {
+    pub out: String,
+    pub input: String,
+    pub hops: usize,
+    pub gap: String,
+    pub left: String,
+    pub back: String,
+    /// Lost on the way, in sats.
+    pub cost: f64,
+    /// Whether the exchange rule already counts the payment.
+    pub counted: bool,
+}
+
+/// The detours that still need an explanation. Two ways sharing an end would
+/// need a decision between them, so neither is offered.
+pub(super) fn detours(ui: &TxUi) -> Vec<Detour> {
+    let Some(paths) = ui.timeline.paths.as_ref() else {
+        return vec![];
+    };
+    let used = |key: &str, id: &str| {
+        paths
+            .rows
+            .iter()
+            .filter(|p| p[key].as_str() == Some(id))
+            .count()
+    };
+    paths
+        .rows
+        .iter()
+        .filter_map(|p| {
+            let (out, input) = (p["out_id"].as_str()?, p["in_id"].as_str()?);
+            let asks = p["asks"].as_str()?;
+            if used("out_id", out) != 1 || used("in_id", input) != 1 {
+                return None;
+            }
+            Some(Detour {
+                out: out.into(),
+                input: input.into(),
+                hops: p["hops"].as_u64()? as usize,
+                gap: p["gap_id"].as_str()?.into(),
+                left: p["out_at"].as_str()?.into(),
+                back: p["in_at"].as_str()?.into(),
+                cost: p["difference_msat"].as_str()?.parse::<f64>().ok()? / 1000.,
+                counted: asks == "missing",
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Hint {
+    /// Two unexplained payments that fit only each other.
+    Match,
     Suggested,
     Possible(usize),
 }
@@ -108,6 +178,7 @@ pub(super) fn hints(ui: &TxUi) -> Vec<(&str, &str, Hint)> {
     }
     if let Some(paths) = &ui.timeline.paths
         && paths.list == ui.generation
+        && paths.ticket.is_none()
     {
         for p in &paths.rows {
             let (Some(out), Some(input)) = (p["out_id"].as_str(), p["in_id"].as_str()) else {
@@ -165,6 +236,7 @@ pub(in crate::transactions) fn scene(a: &mut App) {
         book,
         list: ui.generation,
         ticket: None,
+        open: vec![],
         rows: vec![json!({"out_id":"trace-send","in_id":"trace-recv","competing":false,"hops":2})],
     });
     ui.invalidate_wallet_labels();

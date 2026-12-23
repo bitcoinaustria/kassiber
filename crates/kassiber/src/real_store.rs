@@ -3193,6 +3193,17 @@ impl Book for RealBook {
             .map(|book| Box::new(book) as Box<dyn jobs::WorkerBook>)
             .map_err(error)
         });
+        if operation == "follow.start" {
+            return jobs::follow(
+                conn,
+                &scope,
+                runtime,
+                args,
+                open,
+                Box::new(AnalysisSources::default()),
+                Box::new(AnalysisRuntime),
+            );
+        }
         jobs::start(
             conn,
             &scope,

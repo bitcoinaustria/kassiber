@@ -2978,6 +2978,32 @@ Remaining:
 
 ## Desktop and handoffs
 
+- [x] Confirm likely own transfers on the timeline with reasons and tax effect,
+  and answer other unexplained payments one at a time, with undo.
+- [x] Show likely missing wallets, proven detours and the end of imported data
+  on the timeline.
+- [x] Follow the coins of a sent payment through unknown wallets on request, and
+  say whether they came back, still sit there or moved on.
+- [ ] Follow a received payment backwards the same way, and let the assistant ask
+  for either behind its usual consent.
+- [ ] Pick the other side of an own transfer directly on the timeline instead of
+  in the Link manually dialog.
+- [ ] Answer several alike payments at once from the timeline.
+- [ ] Color timeline payments by reviewed origin (KYC, no KYC, mixed).
+- [ ] Bind a timeline Undo to exactly what it saved. A joined detour, a declined
+  match and "nothing happened after this date" are taken back by their current
+  record, so an Undo pressed after somebody else changed it takes that back too.
+- [ ] Decline or undo a transfer in parts as one request. The desktop sends one
+  request per part, so closing it in between leaves only some of them changed.
+- [ ] Match timeline payments by Bitcoin network as well. In a book without a
+  network binding, a mainnet send can be suggested with a regtest receipt.
+  Confirming it is already refused.
+- [ ] Keep a followed payment's answer when another chain lookup reads the same
+  transaction again. That replaces the status it is stored in, and the owner
+  has to look it up once more.
+- [ ] Keep the timeline's questions while the undo of a declined match waits for
+  the next journal run, and count a match confirmed from its receiving side in
+  the month it was sent before the list is read again.
 - [ ] Reports from the command line show names by default; only the wealth
   exports have `--privacy-mode`. Hide names in every report export unless
   `--include-names` is given, as the desktop does. Done when the CLI, desktop

@@ -727,7 +727,9 @@ fn local_wallet_search_uses_real_outpoints_over_months_and_stops_at_three_spends
         assert_eq!(
             compact,
             json!({"input_version":all["input_version"],"limited":false,
-            "paths":[{"out_id":"send","in_id":"recv","hops":hops,"competing":false}]})
+            "paths":[{"out_id":"send","in_id":"recv","hops":hops,"competing":false,
+                "gap_id":all["events"][0]["gap_id"],"difference_msat":"10000000","asks":"question",
+                "out_at":all["events"][0]["occurred_at"],"in_at":"2025-08-01T10:00:00Z"}]})
         );
         assert_eq!(all["wallet_search"]["found"], 1, "{all}");
         let e = &all["events"][0];

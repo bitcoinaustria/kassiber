@@ -21,6 +21,16 @@ pub(super) fn gap(row: &Row) -> Option<&'static str> {
     }
 }
 
+/// What a jump along the time axis looks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Goal {
+    Gap,
+    Review,
+    Question,
+    Match,
+    Missing,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Scale {
     Year,
@@ -90,6 +100,9 @@ pub(super) struct Activity {
     pub total: usize,
     pub review: bool,
     pub first_gap: Option<usize>,
+    pub first_question: Option<usize>,
+    pub first_match: Option<usize>,
+    pub first_missing: Option<usize>,
     pub flows: [bool; 5],
 }
 
@@ -100,6 +113,11 @@ impl Activity {
         self.review |= row.status == Status::Review;
         // A suggested pairing must not turn an observed receipt into an internal move.
         self.flows[row.flow as usize] = true;
+    }
+
+    /// The event that stands for the period: what is missing comes first.
+    pub fn shown(&self) -> usize {
+        self.first_gap.or(self.first_missing).unwrap_or(0)
     }
 
     pub fn kinds(&self) -> impl Iterator<Item = Flow> + '_ {
@@ -122,8 +140,14 @@ pub(super) struct Index {
     // Sorted destinations, one per unresolved transaction.
     pub review: Vec<(Slot, usize, usize)>,
     pub gap_targets: Vec<(Slot, usize, usize)>,
+    pub question_targets: Vec<(Slot, usize, usize)>,
+    pub match_targets: Vec<(Slot, usize, usize)>,
+    pub missing_targets: Vec<(Slot, usize, usize)>,
     pub gaps: usize,
     pub reviews: usize,
+    pub questions: usize,
+    pub matches: usize,
+    pub missing: usize,
 }
 
 impl Index {
@@ -146,17 +170,23 @@ impl Index {
         self.reviews > self.gaps
     }
 
+    pub fn targets(&self, goal: Goal) -> &[(Slot, usize, usize)] {
+        match goal {
+            Goal::Gap => &self.gap_targets,
+            Goal::Review => &self.review,
+            Goal::Question => &self.question_targets,
+            Goal::Match => &self.match_targets,
+            Goal::Missing => &self.missing_targets,
+        }
+    }
+
     pub fn next_review(
         &self,
         selected: Option<&(Slot, String)>,
         event_pos: usize,
-        gaps_only: bool,
+        goal: Goal,
     ) -> Option<(Slot, String, usize)> {
-        let targets = if gaps_only {
-            &self.gap_targets
-        } else {
-            &self.review
-        };
+        let targets = self.targets(goal);
         let start = selected.map_or(0, |(date, w)| {
             targets.partition_point(|&(d, lane, p)| {
                 (d, self.wallets.get(lane), p) <= (*date, Some(w), event_pos)
@@ -192,6 +222,9 @@ impl Index {
         }
         let mut review = Vec::new();
         let mut gap_targets = Vec::new();
+        let mut question_targets = Vec::new();
+        let mut match_targets = Vec::new();
+        let mut missing_targets = Vec::new();
         let mut gaps = 0;
         let mut events = 0;
         let columns = columns
@@ -206,6 +239,21 @@ impl Index {
                         if is_gap {
                             cell.first_gap.get_or_insert(pos);
                         }
+                        // A match is one question, asked where the payment left.
+                        let (asks, matched) = (
+                            row.question && row.matched.is_none() && !row.missing,
+                            row.question && row.matched.is_some() && row.amount_sat < 0.,
+                        );
+                        let missing = row.question && row.missing && row.matched.is_none();
+                        if missing {
+                            cell.first_missing.get_or_insert(pos);
+                        }
+                        if asks {
+                            cell.first_question.get_or_insert(pos);
+                        }
+                        if matched {
+                            cell.first_match.get_or_insert(pos);
+                        }
                         let [a, b] = row.wallet_legs();
                         if a.or(b).is_none_or(|w| by_name[w] != lane) {
                             continue;
@@ -218,6 +266,15 @@ impl Index {
                         if is_gap {
                             gaps += 1;
                             gap_targets.push(destination);
+                        }
+                        if asks {
+                            question_targets.push(destination);
+                        }
+                        if matched {
+                            match_targets.push(destination);
+                        }
+                        if missing {
+                            missing_targets.push(destination);
                         }
                     }
                 }
@@ -234,6 +291,12 @@ impl Index {
             review,
             gaps,
             gap_targets,
+            questions: question_targets.len(),
+            question_targets,
+            matches: match_targets.len(),
+            match_targets,
+            missing: missing_targets.len(),
+            missing_targets,
             columns,
             wallets: by_name.keys().map(|s| (*s).to_owned()).collect(),
         }
