@@ -2,7 +2,7 @@
 
 use rune::{Cx, El, col, row, text};
 
-use super::{Geo, Lens, View, card};
+use super::{Geo, Lens, View, card, change_label, change_tone, percent};
 use crate::app::App;
 use crate::format;
 use crate::i18n::{t, tr};
@@ -83,7 +83,7 @@ pub fn head(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>) -> El {
                 .gap(tk.r(0.75))
                 .center_y()
                 .children(
-                    g.filter(|g| g.has_fiat)
+                    g.filter(|g| g.has_price)
                         .map(|_| super::lens_switch(app, tk, View::Expanded)),
                 )
                 .child(close),
@@ -115,33 +115,27 @@ pub fn head(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>) -> El {
     head
 }
 
-fn percent(p: f64) -> String {
-    let p = format!("{}{:.2}", if p >= 0.0 { "+" } else { "\u{2212}" }, p.abs());
-    tr("overview:treasury.rangeChangePercent", &[("percent", &p)])
-}
-
 fn hero(tk: &Tk, s: &Snapshot, g: &Geo, hide: bool) -> El {
     let cur = s.fiat_currency();
-    // (the figure, its change, the change's direction); a price is no secret of the book's.
+    // (the figure, its change with its tone); a price is no secret of the book's.
     let (figure, change, private) = match g.lens {
         Lens::Price => (
-            g.price_change.map(|p| p.to).or(g.last_price),
+            g.price_change
+                .map(|p| p.to)
+                .or_else(|| super::data::close_at(&g.display, g.range.end)),
             g.price_change.map(|p| {
                 let d = p.to - p.from;
                 let v = format::signed_fiat(d, &cur);
-                (format!("{v} ({})", percent(d / p.from * 100.0)), d)
+                (
+                    format!("{v} ({})", percent(d / p.from * 100.0)),
+                    change_tone(tk, d),
+                )
             }),
             false,
         ),
         Lens::Balance => (
             g.display.get(g.range.end).map(|p| p.balance),
-            g.range_change.map(|(d, pct)| {
-                let v = format::signed_msat_btc(d);
-                (
-                    pct.map_or(v.clone(), |p| format!("{v} ({})", percent(p))),
-                    d as f64,
-                )
-            }),
+            change_label(tk, g),
             hide,
         ),
     };
@@ -159,14 +153,7 @@ fn hero(tk: &Tk, s: &Snapshot, g: &Geo, hide: bool) -> El {
         .flex_wrap()
         .instant_changes()
         .child(sensitive(figure, big, tk.fg, private));
-    if let Some((label, d)) = change {
-        let tone = if d > 0.0 {
-            tk.good.solid
-        } else if d < 0.0 {
-            tk.kb_accent
-        } else {
-            tk.muted_fg
-        };
+    if let Some((label, tone)) = change {
         let mut change = row().gap(tk.r(0.375)).pb(tk.r(0.375)).child(sensitive(
             label,
             tk.tsm(500.0).features("'tnum' 1"),

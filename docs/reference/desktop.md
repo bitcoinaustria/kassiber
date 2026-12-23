@@ -138,7 +138,11 @@ chat's permission mode in one popover (see
 [AI](ai.md#in-app-surface)).
 
 The Overview's **BTC activity** chart has two views, and the app reopens the last one.
-**Balance** shows the holdings with every activity dot on them. **Price** shows
+**Balance** shows the holdings with every activity dot on them; a dot's size
+stands for what came in or went out, so moves between own wallets and swaps
+stay small. The average cost is drawn under it on the price's scale, and the
+legend adds the price and the portfolio value. The app remembers the legend's
+switches for each view. **Price** shows
 the BTC price over the range with its high and low, and puts receipts and
 payments on the line where they happened. Moves between own wallets and swaps
 stay out of it. Its header shows how the price moved over the range and splits
@@ -148,11 +152,16 @@ the prices the book already stores. A book without any price keeps the
 balance.
 
 The full window leads with one figure, the price or the balance, and its change
-over the range. The range's other figures are a line under the plot, and a
-day's holdings, average cost and unrealized gain are in the hover card. In the
-Price view, columns at the foot of the plot show what was received and sent per
-day, week or month, depending on the range; hovering names the period and its
-two amounts.
+over the range. The range's other figures are a line under the plot. Columns at
+the foot of the plot show what was received and sent per day, week or month,
+depending on the range; hovering names the period and its two amounts.
+
+The hover card starts with what the view is about: a day's holdings and their
+value, or its price and how far that is from the average cost. A transaction's
+card has its amount and value, the price, wallet, counterparty and fee, and the
+holdings after it. It names the status only while the transaction is pending,
+failed or in review; pressing the dot opens the transaction with everything
+else.
 
 The app talks only to its daemon. It resolves the binary from `--kassiber-bin`
 or `KASSIBER_BIN` when set, then the bundled sidecar, then, only in builds with
@@ -1159,8 +1168,8 @@ A wallet sync after confirmation can clear the hold. Report checks still apply.
 For other incomplete histories the fiat portfolio card turns amber
 and shows an Incomplete or Outdated badge instead of the "vs cost basis"
 percentage. It names the BTC without cost basis and links to Review, or to
-Journals when stale. The holdings header and chart summary drop their unrealized
-percentage. Chart points from the first gap on show cost basis, average cost, and
+Journals when stale. The holdings header drops its unrealized percentage.
+Chart points from the first gap on show cost basis, average cost, and
 unrealized as "—" with an explanation, the average-cost line stops there, and
 earlier points keep their values. When average cost is visible, a hatched
 region marks the plot from the first incomplete day onward (the whole plot if

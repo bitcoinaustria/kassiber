@@ -110,6 +110,8 @@ pub struct UiPrefs {
     pub chat_modes: BTreeMap<String, &'static str>,
     /// Rune only (`chartLens`): what the Overview chart is about, the balance or the price.
     pub chart_lens: crate::chart::Lens,
+    /// Rune only (`chartSeries`): the lines and dots switched on in the chart, per lens.
+    pub chart_series: [crate::chart::Visible; 2],
     /// `bookChartPeriods`: book key → period key (`auto`, `30days` … `all`, a year).
     pub book_periods: BTreeMap<String, String>,
     /// Local display order only. Each entry hashes the data root and profile ID together.
@@ -184,6 +186,7 @@ impl Default for UiPrefs {
             tool_profiles: BTreeMap::new(),
             chat_modes: BTreeMap::new(),
             chart_lens: Default::default(),
+            chart_series: crate::chart::Lens::ALL.map(crate::chart::Visible::of),
             book_periods: BTreeMap::new(),
             pinned_books: Default::default(),
             table_sorts: BTreeMap::new(),
@@ -416,6 +419,14 @@ impl UiPrefs {
                 .as_str()
                 .and_then(crate::chart::Lens::from_id)
                 .unwrap_or_default(),
+            chart_series: crate::chart::Lens::ALL.map(|lens| {
+                match ui["chartSeries"][lens.id()].as_array() {
+                    Some(on) => crate::chart::Visible::from_ids(
+                        &on.iter().filter_map(Value::as_str).collect::<Vec<_>>(),
+                    ),
+                    None => crate::chart::Visible::of(lens),
+                }
+            }),
             book_periods,
             pinned_books: Arc::new(
                 ui["pinnedBooks"]
@@ -557,6 +568,12 @@ impl UiPrefs {
             json!(self.chat_modes),
         );
         ui.insert("chartLens".into(), json!(self.chart_lens.id()));
+        let series: Map<String, Value> = crate::chart::Lens::ALL
+            .into_iter()
+            .zip(&self.chart_series)
+            .map(|(lens, on)| (lens.id().into(), json!(on.ids())))
+            .collect();
+        ui.insert("chartSeries".into(), Value::Object(series));
         ui.insert("bookChartPeriods".into(), json!(self.book_periods));
         ui.insert("pinnedBooks".into(), json!(&*self.pinned_books));
         let mut sorts = Map::new();
@@ -848,6 +865,17 @@ mod tests {
             tool_profiles: [("ollama".to_owned(), "core".to_owned())].into(),
             chat_modes: [("chat-1".to_owned(), "full_access")].into(),
             chart_lens: crate::chart::Lens::Price,
+            chart_series: [
+                crate::chart::Visible {
+                    price: true,
+                    events: false,
+                    ..crate::chart::Visible::of(crate::chart::Lens::Balance)
+                },
+                crate::chart::Visible {
+                    basis: false,
+                    ..crate::chart::Visible::of(crate::chart::Lens::Price)
+                },
+            ],
             book_periods: [(
                 book_key(Some(std::path::Path::new("/b"))),
                 "2024".to_owned(),
@@ -971,6 +999,7 @@ mod tests {
             "bookChartPeriods": {"db#0123456789abcdef": "1y", "db#0123456789abcde0": "forever", "/home/me": "all"},
             "tableSorts": {"wallets": {"key": "bogus", "direction": "asc"}, "transactions": {"key": "amount", "direction": "desc"}, "other": null},
             "developerToolsEnabled": true,
+            "chartSeries": {"balance": "price", "price": ["price", "bogus", 4]},
             "holdingsView": {"layout": "grouped", "sort": "activity", "rails": [], "limit": 3, "empty": "hide"},
             "overviewLayout": {"version": 2, "tiles": [{"id": "flows", "size": "large"}, {"id": "chart", "size": "small"}, {"id": "ticker", "size": "medium"}, {"id": "flows", "size": "medium"}, 7]},
             "unknownField": {"deep": [1, 2, 3]},
@@ -1014,6 +1043,9 @@ mod tests {
             p.book_periods,
             [("db#0123456789abcdef".to_owned(), "1year".to_owned())].into()
         );
+        // A chart view's unreadable switches are its default ones; unknown names switch nothing.
+        assert_eq!(p.chart_series[0], d.chart_series[0]);
+        assert_eq!(p.chart_series[1].ids(), ["price"]);
         assert_eq!(p.table_sorts.len(), 1);
         assert_eq!(
             p.table_sorts["transactions"],
