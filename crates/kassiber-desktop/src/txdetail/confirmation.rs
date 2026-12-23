@@ -35,6 +35,7 @@ pub(super) struct Preview {
     pdf: Option<Rc<[u8]>>,
     /// The public labels of its check code, which only a save makes.
     labels: String,
+    proof: bool,
     error: Option<&'static str>,
 }
 
@@ -108,6 +109,7 @@ fn request(a: &mut App, id: String, amounts: Amounts, zoom: Zoom) {
         viewer: Viewer::new(1, ticket, zoom, None),
         pdf: None,
         labels: String::new(),
+        proof: false,
         error: None,
     });
 }
@@ -186,6 +188,7 @@ fn save(a: &mut App, tx: &mut Tx) {
     };
     // A native picker can outlive a closed or replaced preview.
     let requested = Rc::downgrade(bytes);
+    let proof = p.proof;
     let dialog = rune::FileDialogOptions {
         title: t("transactions:confirmation.title"),
         file_name: Some(format!("{}.pdf", t("transactions:confirmation.title"))),
@@ -211,7 +214,7 @@ fn save(a: &mut App, tx: &mut Tx) {
                     .is_some_and(|e| e.eq_ignore_ascii_case("pdf")) =>
             {
                 let (bytes, labels) = (bytes.clone(), p.labels.clone());
-                match write(a, &path, &bytes, &labels) {
+                match write(a, &path, &bytes, &labels, proof) {
                     Ok(()) => return,
                     Err(key) => key,
                 }
@@ -230,6 +233,7 @@ fn write(
     path: &std::path::Path,
     bytes: &[u8],
     labels: &str,
+    proof: bool,
 ) -> Result<(), &'static str> {
     write_new(path, bytes).map_err(|error| match error {
         SaveError::NotSaved(std::io::ErrorKind::AlreadyExists) => {
@@ -239,7 +243,7 @@ fn write(
         SaveError::NotSaved(_) => "transactions:confirmation.writeFailed",
     })?;
     close(a);
-    crate::verify_qr::issue(a, path, bytes, labels);
+    crate::verify_qr::issue(a, path, bytes, labels, proof);
     Ok(())
 }
 
@@ -315,6 +319,16 @@ pub(super) fn mount(a: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     if let Some(key) = p.error {
         content = content.child(crate::ui::error_box(tk, t(key)));
     }
+    content = content.children(crate::verify_qr::choice(
+        tk,
+        "txd-confirmation-proof",
+        p.proof,
+        |a| {
+            if let Some(p) = preview_mut(a) {
+                p.proof = !p.proof;
+            }
+        },
+    ));
     let ready = p.pdf.is_some() && p.viewer.ready();
     let export = button(
         tk,
@@ -611,7 +625,14 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("confirmation.pdf");
-        write(&mut a, &path, &bytes, &labels).unwrap();
+        write(
+            &mut a,
+            &path,
+            &bytes,
+            &labels,
+            crate::check_image::proving(),
+        )
+        .unwrap();
         assert_eq!(a.detail.confirmation_codes.len(), 1);
         assert!(
             a.toasts
@@ -625,14 +646,24 @@ mod tests {
         assert!(saved.actions.iter().any(|action| action.id == "code"));
         assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7\n\x00\xff");
         let code = dir.path().join("confirmation.pdf.verify-qr.png");
-        assert!(std::fs::read(&code).unwrap().starts_with(b"\x89PNG"));
+        let png = std::fs::read(&code).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+        let receipt = kassiber_verify::carried::export_png_receipt(&png).unwrap();
+        if crate::check_image::proving() {
+            let verified = kassiber_verify::ledger::verify_export(&receipt).unwrap();
+            let data: serde_json::Value = serde_json::from_str(&verified).unwrap();
+            kassiber_verify::local::compare_code(data["report"]["code"].as_str().unwrap(), &path)
+                .unwrap();
+        } else {
+            assert!(receipt.is_empty());
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(code.metadata().unwrap().permissions().mode() & 0o077, 0);
         }
         // A refused name leaves the file, and starts no code.
-        assert!(write(&mut a, &path, b"%PDF-other", &labels).is_err());
+        assert!(write(&mut a, &path, b"%PDF-other", &labels, false).is_err());
         assert!(a.detail.confirmation_codes.is_empty());
         assert_eq!(dir.path().read_dir().unwrap().count(), 2);
     }

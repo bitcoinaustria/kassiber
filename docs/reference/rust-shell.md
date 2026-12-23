@@ -18313,6 +18313,7 @@ name them.
 
 | Difference | Why | Pinned by |
 | --- | --- | --- |
+| `--export-proof` on report and transaction exports, including `reports cross-check --xlsx` | Adds a [local file proof](calculation-proofs.md) to one save. The default QR comparison skips proving. | `crates/cli/tests/describe_drift.rs`, `crates/kassiber/tests/black_box/verify_qr.rs` |
 | `--calculation-proof` on `reports export-pdf`, `reports export-xlsx` and `reports export-csv` | Adds [calculated ledger totals](calculation-proofs.md) for all years and wallets to a full export in a prover build | `crates/cli/tests/describe_drift.rs`, `crates/kassiber/tests/black_box/verify_qr.rs` |
 | `--no-verify-qr` on every `reports export-*` leaf, `transactions export` and `reports cross-check` | [Check codes](report-design.md#check-codes) are saved beside each export unless this is given | `crates/cli/tests/describe_drift.rs`, `crates/kassiber/tests/black_box/verify_qr.rs` |
 | `wallets inbox-preview`, `wallets inbox-plan`, `wallets inbox-apply` | [Smart Import](smart-import.md) inspects local files without a book, then plans and confirms a selection in the active book | `crates/kassiber/tests/smart_import.rs`, `crates/runtime/tests/capabilities.rs` |

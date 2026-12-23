@@ -20,6 +20,43 @@ use std::{
 
 /// The CLI's `--no-verify-qr`. The store removes it before the export runs.
 pub const OPT_OUT: &str = "no_verify_qr";
+pub const OPT_IN: &str = "export_proof";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Verification {
+    Omit,
+    Compare,
+    Prove,
+}
+
+pub fn verification(command: &str, args: &Value) -> Result<Verification> {
+    let omit = truthy(value(args, OPT_OUT));
+    let totals = matches!(get(args, "calculation_proof"), Some(Value::Bool(true)));
+    let proof = totals || matches!(get(args, OPT_IN), Some(Value::Bool(true)));
+    if get(args, OPT_IN).is_some_and(|v| !matches!(v, Value::Bool(_)))
+        || totals && report_type(command) != Some(("full-report", true))
+        || proof && (omit || !covers(command) || (command == "reports.cross-check" && !xlsx(args)))
+    {
+        return Err(AppError::new(
+            "validation",
+            "An export proof requires an exported file and its QR code",
+        ));
+    }
+    // The full-report path validates filters before it checks prover availability.
+    if proof && !totals && !check_image::proving() {
+        return Err(AppError::new(
+            "proof_unavailable",
+            "This build does not include the local export prover",
+        ));
+    }
+    Ok(if proof {
+        Verification::Prove
+    } else if omit {
+        Verification::Omit
+    } else {
+        Verification::Compare
+    })
+}
 const NOTE: &str =
     "Unsigned comparison of the exact files. It does not prove origin, readiness or tax accuracy.";
 const MAX_DEPTH: usize = 64;
@@ -273,7 +310,20 @@ pub fn attach(conn: &Connection, command: &str, args: &Value, result: &mut Value
     if target.is_empty() || !enabled() || command == "reports.cross-check" && !xlsx(args) {
         return;
     }
-    let outcome = if truthy(value(args, OPT_OUT)) {
+    let Ok(mode) = verification(command, args) else {
+        replace(
+            result,
+            "verify_qr",
+            outcome(
+                "failed",
+                "proof_unavailable",
+                "Could not create the requested proof.",
+            ),
+        );
+        return;
+    };
+    let prove = mode == Verification::Prove;
+    let outcome = if mode == Verification::Omit {
         outcome("skipped", "disabled", "Turned off with --no-verify-qr.")
     } else if special(args) || special_path(&target) || !regular(Path::new(&target), folder) {
         outcome(
@@ -289,13 +339,13 @@ pub fn attach(conn: &Connection, command: &str, args: &Value, result: &mut Value
         };
         let draft = if is_draft(args, result) { "-draft" } else { "" };
         let labels = labels(&country, &format!("{kind}{draft}"));
-        match cover(Path::new(&target), folder, result, &labels) {
+        match cover(Path::new(&target), folder, result, &labels, prove) {
             Ok((saved, extra)) => created(&labels, folder, &saved, extra, true),
             Err(failure) => outcome("failed", failure.reason, failure.message),
         }
     };
     let mut outcome = outcome;
-    if check_image::proving() && text(&outcome, "status") == "created" {
+    if prove && text(&outcome, "status") == "created" {
         let embedded = truthy(value(result, "proof_embedded"));
         replace(
             &mut outcome,
@@ -335,11 +385,17 @@ fn country(conn: &Connection, command: &str, args: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn cover(target: &Path, folder: bool, result: &Value, labels: &str) -> Checked<(Saved, bool)> {
+fn cover(
+    target: &Path,
+    folder: bool,
+    result: &Value,
+    labels: &str,
+    prove: bool,
+) -> Checked<(Saved, bool)> {
     let mut check = Issuer::new(
         folder,
         labels,
-        check_image::proving() && !truthy(value(result, "proof_embedded")),
+        prove && !truthy(value(result, "proof_embedded")),
     )
     .map_err(Failure::code)?;
     let mut extra = false;
@@ -409,15 +465,15 @@ pub(crate) fn confirmation_labels() -> Option<String> {
 }
 
 /// The managed confirmation's code. Its answer names no path, nor does this.
-pub(crate) fn beside_confirmation(target: &Path, pdf: &[u8]) -> Option<Value> {
+pub(crate) fn beside_confirmation(target: &Path, pdf: &[u8], prove: bool) -> Option<Value> {
     let labels = confirmation_labels()?;
-    let saved = check_image::for_bytes(pdf, &labels)
+    let saved = check_image::for_bytes(pdf, &labels, prove)
         .map_err(Failure::code)
         .and_then(|image| save(target, &image));
     Some(match saved {
         Ok(saved) => {
             let mut out = created(&labels, false, &saved, false, false);
-            if check_image::proving() {
+            if prove {
                 replace(&mut out, "proof", s("png"));
                 replace(&mut out, "note", s("Local proof of the exported bytes. The issuing application and accuracy of the contents are unverified."));
             }
@@ -430,6 +486,37 @@ pub(crate) fn beside_confirmation(target: &Path, pdf: &[u8]) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_by_default_and_no_downgrade_on_proof_requests() {
+        let kind = "ui.reports.export_pdf";
+        assert!(verification(kind, &dict::<&str>([])).unwrap() == Verification::Compare);
+        assert!(
+            verification(kind, &dict([(OPT_OUT, Value::Bool(true))])).unwrap()
+                == Verification::Omit
+        );
+        let proof = dict([(OPT_IN, Value::Bool(true))]);
+        assert!(verification("ui.reports.preview_layout", &proof).is_err());
+        assert!(verification("reports.cross-check", &proof).is_err());
+        assert!(verification(kind, &dict([(OPT_IN, s("true"))])).is_err());
+        assert!(verification(
+            kind,
+            &dict([(OPT_IN, Value::Bool(true)), (OPT_OUT, Value::Bool(true))])
+        )
+        .is_err());
+        for command in [
+            kind,
+            "reports.export-xlsx",
+            "ui.source_funds.export_bundle",
+            "transactions.export",
+        ] {
+            if check_image::proving() {
+                assert!(verification(command, &proof).unwrap() == Verification::Prove);
+            } else {
+                assert!(verification(command, &proof).is_err());
+            }
+        }
+    }
 
     struct Fixed;
     impl kassiber_setup::Sources for Fixed {

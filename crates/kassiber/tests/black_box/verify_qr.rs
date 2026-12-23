@@ -102,6 +102,7 @@ fn cli_exports_carry_a_code_and_refused_ones_leave_nothing() {
             kassiber_verify::pdf::compare_pdf(&code, &saved).unwrap();
         }
         let answer = output.json()["data"]["verify_qr"].clone();
+        assert!(answer.get("proof").is_none(), "{answer}");
         kinds.push(
             matches(&file, &answer)
                 .split('|')
@@ -253,6 +254,27 @@ fn disabling_qr_also_omits_the_embedded_page() {
     assert_eq!(output.code, 0, "{}", output.text());
     assert!(kassiber_verify::pdf::embedded_code(&std::fs::read(file).unwrap()).is_err());
     assert!(!book.path("plain.pdf.verify-qr.png").exists());
+}
+
+#[test]
+fn file_proof_requires_a_prover_and_a_code() {
+    let book = sandbox("reports");
+    let file = book.path("proof.pdf");
+    let args = [
+        "reports",
+        "export-pdf",
+        "--file",
+        file.to_str().unwrap(),
+        "--export-proof",
+    ];
+    let conflict = book.machine(&[&args[..], &["--no-verify-qr"]].concat());
+    assert_eq!(conflict.json()["error"]["code"], "validation");
+    #[cfg(not(feature = "ledger-proof"))]
+    assert_eq!(
+        book.machine(&args).json()["error"]["code"],
+        "proof_unavailable"
+    );
+    assert!(!file.exists());
 }
 
 #[test]

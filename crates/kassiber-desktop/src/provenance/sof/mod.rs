@@ -357,6 +357,7 @@ pub struct Case {
     pub export_failure: Option<String>,
     /// The export running: (bundle?, recipe key it started from, saved case once saved).
     pub exporting: Option<(bool, String, Option<Value>)>,
+    proof: bool,
     pub graph: HashMap<&'static str, GraphView>,
     /// Transaction pages of the current filter key: rows and the next cursor.
     pub pages: Vec<Value>,
@@ -436,6 +437,7 @@ impl Case {
             completed: None,
             export_failure: None,
             exporting: None,
+            proof: false,
             graph: HashMap::new(),
             pages: vec![],
             next_cursor: None,
@@ -562,9 +564,9 @@ pub struct Sof {
     pub reviews: std::collections::VecDeque<(String, String, String)>,
     /// For each evidence attach in flight: the reviewed link's type (for the toast).
     pub attaching: std::collections::VecDeque<String>,
-    /// For each case save of an export in flight: (bundle, recipe) as asked. The mounted case
+    /// For each case save of an export in flight: (bundle, recipe, proof) as asked. The mounted case
     /// may be another one when the answer comes.
-    pub saves: std::collections::VecDeque<(bool, String)>,
+    pub saves: std::collections::VecDeque<(bool, String, bool)>,
     /// For each export render in flight: (bundle, recipe, the saved case) as asked.
     pub exports: std::collections::VecDeque<(bool, String, Value)>,
     /// The bank statements panel's reads.
@@ -2283,18 +2285,20 @@ pub fn export(app: &mut App, bundle: bool) {
     };
     let mut args = preview_args(c);
     args["expected_review_fingerprint"] = json!(fingerprint(app));
-    if let Some(c) = app.provenance.sof.case.as_mut() {
-        c.export_failure = None;
-        c.completed = None;
-        c.exporting = Some((bundle, recipe.clone(), None));
-    }
+    let Some(c) = app.provenance.sof.case.as_mut() else {
+        return;
+    };
+    let proof = std::mem::take(&mut c.proof);
+    c.export_failure = None;
+    c.completed = None;
+    c.exporting = Some((bundle, recipe.clone(), None));
     if send(
         app,
         "ui.source_funds.cases.save",
         args,
         "provenance.sof.save",
     ) {
-        app.provenance.sof.saves.push_back((bundle, recipe));
+        app.provenance.sof.saves.push_back((bundle, recipe, proof));
     } else if let Some(c) = app.provenance.sof.case.as_mut() {
         c.exporting = None;
     }
@@ -2340,7 +2344,7 @@ fn still_current(app: &App, recipe: &str) -> bool {
 
 fn on_saved(app: &mut App, r: &Reply) {
     // The export this save was for, whatever case is mounted now.
-    let Some((bundle, recipe)) = app.provenance.sof.saves.pop_front() else {
+    let Some((bundle, recipe, proof)) = app.provenance.sof.saves.pop_front() else {
         return;
     };
     if r.error.is_some() {
@@ -2366,7 +2370,11 @@ fn on_saved(app: &mut App, r: &Reply) {
     if let Some(c) = app.provenance.sof.case.as_mut() {
         c.exporting = Some((bundle, recipe.clone(), Some(case.clone())));
     }
-    if send(app, kind, json!({"case": id}), "provenance.sof.export") {
+    let mut args = json!({"case": id});
+    if proof {
+        args["export_proof"] = json!(true);
+    }
+    if send(app, kind, args, "provenance.sof.export") {
         app.provenance.sof.exports.push_back((bundle, recipe, case));
     } else {
         end_export(app, &recipe);
@@ -2860,6 +2868,7 @@ mod source_link_tests {
         sof.diagram.current = key.clone();
         sof.diagram.cache.insert(key.clone(), json!({}));
         let shown = recipe_key(&app);
+        app.provenance.sof.case.as_mut().unwrap().proof = true;
         confirm_pdf(&mut app, "older preview");
         assert!(!can_export(&app));
         app.provenance.sof.diagram.stale.insert(key);
@@ -2879,7 +2888,11 @@ mod source_link_tests {
         confirm_pdf(&mut app, &shown);
         assert!(completed(&app).is_none());
         assert!(can_export(&app));
-        assert_eq!(app.provenance.sof.saves.front(), Some(&(false, shown)));
+        assert_eq!(
+            app.provenance.sof.saves.front(),
+            Some(&(false, shown, true))
+        );
+        assert!(!app.provenance.sof.case.as_ref().unwrap().proof);
         app.provenance.sof.case.as_mut().unwrap().amount = TextEdit::new("0.1");
         assert!(!can_export(&app));
     }
@@ -2926,7 +2939,7 @@ mod source_link_tests {
         app.provenance
             .sof
             .saves
-            .push_back((false, "recipe-a".into()));
+            .push_back((false, "recipe-a".into(), false));
         let mut b = Case::new(&Draft::default(), "tx-b");
         b.exporting = Some((false, "recipe-b".into(), None));
         app.provenance.sof.case = Some(b);

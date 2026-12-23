@@ -120,8 +120,11 @@ pub fn render(code: &str, proof: Option<Vec<u8>>) -> Result<Vec<u8>, &'static st
 }
 
 /// One document already in memory, for the file it was just saved as.
-pub fn for_bytes(bytes: &[u8], labels: &str) -> Result<Vec<u8>, &'static str> {
-    let mut check = Issuer::new(false, labels, proving())?;
+pub fn for_bytes(bytes: &[u8], labels: &str, prove: bool) -> Result<Vec<u8>, &'static str> {
+    if prove && !proving() {
+        return Err("local proof unavailable");
+    }
+    let mut check = Issuer::new(false, labels, prove)?;
     check.update(bytes)?;
     check.end_file("")?;
     image(check)

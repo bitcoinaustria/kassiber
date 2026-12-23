@@ -123,6 +123,7 @@ fn python_catalog() -> Value {
             if proof {
                 arguments.push(kassiber_pytext::loads(r#"{"name":"calculation_proof","flags":["--calculation-proof"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Include proven ledger totals for all years and wallets in the export or its QR image (requires prover build, may take minutes)"}"#).unwrap());
             }
+            arguments.push(kassiber_pytext::loads(r#"{"name":"export_proof","flags":["--export-proof"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Add a local zero-knowledge proof of the exported files (may take minutes)"}"#).unwrap());
         }
     }
     for command in commands.iter_mut() {

@@ -605,6 +605,8 @@
       "reportExportFailed": "Berichtsexport fehlgeschlagen",
       "reportOpenFailed": "Bericht konnte nicht geöffnet werden",
       "preparingExport": "Export und Prüf-QR werden erstellt…",
+      "includeProof": "ZK-Dateinachweis hinzufügen (kann Minuten dauern)",
+      "withoutProof": "Der QR-Code für den schnellen Dateiabgleich ist immer dabei. Den zusätzlichen Nachweis erstellt Kassiber lokal.",
       "comparePdf": "Prüfen",
       "comparePdfHelp": "PDF, Original-QR-Bild oder Nachweis auf diesem Gerät prüfen.",
       "choosePdf": "PDF, Nachweis oder ursprüngliches QR-Bild auswählen",

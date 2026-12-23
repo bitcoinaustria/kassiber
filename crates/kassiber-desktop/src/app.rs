@@ -432,6 +432,7 @@ pub struct App {
 /// Bookkeeping beside `pending`.
 #[derive(Clone, Debug, Default)]
 struct Meta {
+    proving: bool,
     pgen: u64,
     session: u64,
     streaming: bool,
@@ -1088,6 +1089,11 @@ impl App {
         }
     }
 
+    pub(crate) fn proving_export(&self) -> bool {
+        self.meta.values().any(|m| m.proving)
+            || self.detail.confirmation_codes.iter().any(|job| job.proving)
+    }
+
     fn register(&mut self, id: &str, kind: &str, tag: &'static str, args: &Value) {
         let held = self.cycle.phase == Phase::Refetch
             && self.cycle.holding
@@ -1105,6 +1111,7 @@ impl App {
         self.meta.insert(
             id.to_owned(),
             Meta {
+                proving: args["export_proof"] == true || args["calculation_proof"] == true,
                 pgen: 0,
                 session: self.session,
                 streaming: kinds::is_streaming(kind),

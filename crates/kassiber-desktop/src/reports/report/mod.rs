@@ -223,6 +223,7 @@ pub struct Ui {
     pub active: Option<Fmt>,
     pub export_is_draft: bool,
     pub proving: bool,
+    include_proof: bool,
     pub include_calculation: bool,
     export_privacy: bool,
     export_contents: print::Contents,
@@ -308,6 +309,7 @@ impl Ui {
         self.no_cover = false;
         self.include_identifiers = false;
         self.include_calculation = false;
+        self.include_proof = false;
         self.hidden_by_preview = false;
         self.audit = Audit::default();
         // `summaryWalletIds` starts empty and its effect selects every wallet.
@@ -838,7 +840,8 @@ fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
 }
 
 // Both the inline preview and the file dialog reach this point only on save.
-fn add_requested_totals(ui: &mut Ui, kind: &str, draft: bool, args: &mut Value) {
+fn apply_proof_options(ui: &mut Ui, kind: &str, draft: bool, args: &mut Value) {
+    crate::verify_qr::request(args, &mut ui.include_proof);
     if std::mem::take(&mut ui.include_calculation)
         && !draft
         && args["privacy_mode"] != true
@@ -880,7 +883,7 @@ fn send_export(
     mut args: Value,
 ) {
     let ui = &mut app.reports.report;
-    add_requested_totals(ui, kind, draft, &mut args);
+    apply_proof_options(ui, kind, draft, &mut args);
     ui.status = None;
     ui.funds_pdf = None;
     ui.dialog_press = None;
@@ -2028,6 +2031,26 @@ mod transient_tests {
     }
 
     #[test]
+    fn file_proof_is_opt_in_for_one_save_and_does_not_disclose_totals() {
+        let mut ui = Ui {
+            blockers: Load::Ready(json!({"ready":true, "calculation_proof":true})),
+            include_identifiers: true,
+            ..Default::default()
+        };
+        for proof in [false, true, false] {
+            if proof {
+                ui.include_proof = true;
+            }
+            let (kind, mut args) = request(&ui, Fmt::Pdf, 2025, false, false);
+            assert!(args.get("export_proof").is_none());
+            apply_proof_options(&mut ui, kind, false, &mut args);
+            assert_eq!(args["export_proof"] == true, proof);
+            assert!(args.get("no_verify_qr").is_none());
+            assert!(args.get("calculation_proof").is_none());
+        }
+    }
+
+    #[test]
     fn totals_are_added_once_on_full_saves_only() {
         let mut ui = Ui {
             blockers: Load::Ready(json!({"ready":true, "calculation_proof":true})),
@@ -2045,7 +2068,7 @@ mod transient_tests {
                 ui.include_calculation = true;
                 let (kind, mut args) = request(&ui, fmt, 2025, false, draft);
                 assert!(args.get("calculation_proof").is_none());
-                add_requested_totals(&mut ui, kind, draft, &mut args);
+                apply_proof_options(&mut ui, kind, draft, &mut args);
                 assert_eq!(
                     args["calculation_proof"] == true,
                     !draft && matches!(fmt, Fmt::Pdf | Fmt::Xlsx | Fmt::Csv)
@@ -2053,7 +2076,7 @@ mod transient_tests {
                 assert!(!ui.include_calculation);
                 ui.include_calculation = true;
                 let mut minimal = json!({"privacy_mode":true});
-                add_requested_totals(&mut ui, kind, draft, &mut minimal);
+                apply_proof_options(&mut ui, kind, draft, &mut minimal);
                 assert!(minimal.get("calculation_proof").is_none());
                 assert!(!ui.include_calculation);
             }

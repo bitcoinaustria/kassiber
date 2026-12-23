@@ -1921,6 +1921,14 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .on_press(|_: &mut App| {})
             .child(header)
             .child(body)
+            .children(if e.format == Format::Labels || e.busy {
+                None
+            } else {
+                crate::verify_qr::choice(tk, "txs-export-proof", e.proof, |a| {
+                    a.txs.export.proof = !a.txs.export.proof;
+                })
+                .map(|row| row.px(tk.r(1.25)))
+            })
             .child(footer)
             .child(close_btn),
     );

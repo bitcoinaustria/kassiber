@@ -47,11 +47,45 @@ pub fn carry(app: &mut App, source: &Path, dest: &Path) {
     }
 }
 
+/// Only the save action consumes a selection. Previews never receive it.
+pub fn choice(
+    tk: &crate::theme::Tk,
+    key: &'static str,
+    enabled: bool,
+    toggle: impl Fn(&mut App) + 'static,
+) -> Option<rune::El> {
+    crate::check_image::proving().then(|| {
+        let label = t("chrome:notifications.feedback.includeProof");
+        rune::row()
+            .key(key)
+            .center_y()
+            .gap(tk.r(0.5))
+            .role("checkbox")
+            .checked(enabled)
+            .label(label.clone())
+            .focusable(true)
+            .on_press(toggle)
+            .child(
+                crate::ui::switch(tk, &format!("{key}-switch"), enabled, &label)
+                    .focusable(false)
+                    .a11y_hidden(),
+            )
+            .child(rune::text(label).font(tk.txs(400.)).color(tk.fg).wrap())
+    })
+}
+
+pub fn request(args: &mut Value, selected: &mut bool) {
+    if std::mem::take(selected) {
+        args["export_proof"] = Value::Bool(true);
+    }
+}
+
 type SavedCode = (PathBuf, bool, Result<(), SaveError>);
 
 /// A saved transaction confirmation outlives the preview panel. A book reset
 /// drops the handle, so completion cannot show a path in a different book.
 pub struct Pending {
+    pub proving: bool,
     dest: PathBuf,
     job: std::thread::JoinHandle<Option<SavedCode>>,
 }
@@ -64,18 +98,19 @@ impl Pending {
 
 /// Only after publishing the PDF. Keep QR encoding and disk sync off the UI
 /// thread, and withhold the saved-file actions until both have finished.
-pub fn issue(app: &mut App, dest: &Path, bytes: &[u8], labels: &str) {
+pub fn issue(app: &mut App, dest: &Path, bytes: &[u8], labels: &str, proving: bool) {
     let path = dest.to_owned();
     let bytes = bytes.to_vec();
     let labels = labels.to_owned();
     let job = std::thread::Builder::new()
         .name("kassiber-confirmation-qr".into())
         .spawn(move || {
-            let png = crate::check_image::for_bytes(&bytes, &labels).ok()?;
+            let png = crate::check_image::for_bytes(&bytes, &labels, proving).ok()?;
             Some(write_companion(&path, &png))
         });
     match job {
         Ok(job) => app.detail.confirmation_codes.push(Pending {
+            proving,
             dest: dest.to_owned(),
             job,
         }),

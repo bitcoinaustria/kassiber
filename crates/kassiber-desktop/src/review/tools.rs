@@ -48,6 +48,7 @@ pub struct State {
     generation: u64,
     pub years: Vec<i64>,
     pub exporting: bool,
+    proof: bool,
     /// An exported workbook waiting for the save dialog.
     save: Option<String>,
 }
@@ -306,9 +307,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 }
 
 fn run_export(app: &mut App) {
-    let Some(a) = args(&app.review.tools) else {
+    let Some(mut a) = args(&app.review.tools) else {
         return;
     };
+    crate::verify_qr::request(&mut a, &mut st(app).proof);
     if app
         .send("ui.reports.export_cross_check", a, "review.tools.export")
         .is_some()
@@ -487,6 +489,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(file_btn)
         .child(el().grow(1.0))
         .child(year_picker(app, tk, layer))
+        .children(if export_enabled {
+            crate::verify_qr::choice(tk, "rc-tools-proof", s.proof, |a| {
+                a.review.tools.proof = !a.review.tools.proof;
+            })
+        } else {
+            None
+        })
         .child(export);
     sec = sec.child(bar);
     let Some(tool) = s.tool else {

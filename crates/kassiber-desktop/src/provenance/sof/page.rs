@@ -462,6 +462,17 @@ fn language_label(tk: &Tk, key: &str) -> El {
     text(t(key)).font(tk.txs(400.)).color(tk.muted_fg)
 }
 
+pub(super) fn proof_choice(tk: &Tk, c: &super::Case) -> Option<El> {
+    if c.exporting.is_some() {
+        return None;
+    }
+    crate::verify_qr::choice(tk, "sof-proof", c.proof, |a| {
+        if let Some(c) = a.provenance.sof.case.as_mut() {
+            c.proof = !c.proof;
+        }
+    })
+}
+
 pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let c = app.provenance.sof.case.as_ref().expect("case");
     let mut page = col().w_full().gap(tk.r(0.75));
@@ -516,6 +527,7 @@ pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .flex_wrap()
                             .center_y()
                             .justify_end()
+                            .children(proof_choice(tk, c))
                             .child(crate::reports::report::print::sof_action(app, tk))
                             .child(save),
                     )

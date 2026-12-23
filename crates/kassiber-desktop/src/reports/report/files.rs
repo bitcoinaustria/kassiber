@@ -123,6 +123,7 @@ pub(super) fn dismiss(a: &mut App) {
     a.reports.report.popup = None;
     a.reports.report.dialog = None;
     a.reports.report.include_calculation = false;
+    a.reports.report.include_proof = false;
     a.reports.report.dialog_press = None;
 }
 
@@ -1883,7 +1884,19 @@ fn mount_export(
         let (kind, args) = super::form_request(app, fmt, year, false);
         let totals =
             super::supports_totals(kind) && args["privacy_mode"] != true && state["ready"] == true;
-        if totals {
+        content = content.child(check_row(
+            tk,
+            "rep-include-proof".into(),
+            &t("chrome:notifications.feedback.includeProof"),
+            None,
+            ui.include_proof,
+            |a| {
+                let ui = &mut a.reports.report;
+                ui.include_proof = !ui.include_proof;
+                ui.include_calculation = false;
+            },
+        ));
+        if totals && ui.include_proof {
             content = content.child(check_row(
                 tk,
                 "rep-include-calculation".into(),
@@ -1895,7 +1908,9 @@ fn mount_export(
                 },
             ));
         }
-        let hint = if totals && ui.include_calculation {
+        let hint = if !ui.include_proof {
+            "chrome:notifications.feedback.withoutProof"
+        } else if totals && ui.include_calculation {
             "chrome:notifications.feedback.proofScope"
         } else if fmt.pdf_preview().is_some() {
             "chrome:notifications.feedback.embedProof"

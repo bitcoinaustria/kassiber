@@ -520,9 +520,10 @@ column names except the unit suffixes and the added `status` above, and every
 
 ## Export proofs
 
-With the [optional local prover](calculation-proofs.md), the ordinary
-report PDF carries a receipt after its last trailer dictionary. Other
-exports carry it in the original QR image. A receipt proves processing of
+The default save creates only a comparison code. When the sender selects
+a [local proof](calculation-proofs.md) or passes `--export-proof`, report
+PDFs carry a receipt after the last trailer dictionary. Other exports
+carry it in the original QR image. A receipt proves processing of
 the matching bytes. The full PDF, XLSX and CSV ZIP can additionally disclose
 calculated ledger totals. The exporter and the offline `kassiber-proof`
 reader compare three summary figures with the proven calculation. See

@@ -118,6 +118,7 @@ pub struct Written {
 #[derive(Default)]
 pub struct ExportUi {
     pub open: bool,
+    pub proof: bool,
     pub busy: bool,
     /// The running export's format and previewed file name, fixed when it was sent: the
     /// dialog's choice may change before it finishes.
@@ -149,6 +150,7 @@ pub struct ExportUi {
 pub fn open(app: &mut App) {
     let e = &mut app.txs.export;
     e.open = true;
+    e.proof = false;
     e.busy = false;
     e.editing_wallets = false;
     e.tz_open = false;
@@ -566,7 +568,11 @@ fn submit(app: &mut App) {
     if app.txs.export.preview_error.as_ref().is_some_and(blocked) {
         app.txs.export.preview_error = None;
     }
-    app.send(kind, Value::Object(args), "txs.export.write");
+    let mut args = Value::Object(args);
+    if app.txs.export.format != Format::Labels {
+        crate::verify_qr::request(&mut args, &mut app.txs.export.proof);
+    }
+    app.send(kind, args, "txs.export.write");
 }
 
 /// Headless scenes: open the dialog and wait for the wallets and the first preview.

@@ -260,12 +260,19 @@ pub fn execute(
     exports_root: &Path,
     sources: &dyn Sources,
 ) -> Result<Value> {
-    execute_with_page(false, conn, command, args, exports_root, sources)
+    execute_with_page(
+        verify_qr::Verification::Omit,
+        conn,
+        command,
+        args,
+        exports_root,
+        sources,
+    )
 }
 
 /// Enable the additional PDF page only for an explicitly requested save.
 pub fn execute_with_page(
-    comparison_page: bool,
+    verification: verify_qr::Verification,
     conn: &Connection,
     command: &str,
     args: &Value,
@@ -302,7 +309,11 @@ pub fn execute_with_page(
         })
         .map_err(|error| if saved { published_error() } else { error })?;
         // The companion may take minutes. Release the SQLite writer first.
-        if let Some(code) = verify_qr::beside_confirmation(&target, &pdf) {
+        if let Some(code) = verify_qr::beside_confirmation(
+            &target,
+            &pdf,
+            verification == verify_qr::Verification::Prove,
+        ) {
             replace(&mut result, "verify_qr", code);
         }
         return Ok(result);
@@ -310,8 +321,7 @@ pub fn execute_with_page(
     // The guest may take minutes. Keep rendering and publishing in short
     // transactions and refuse a different database version at publication.
     #[cfg(feature = "ledger-proof")]
-    if comparison_page
-        && check_image::proving()
+    if verification == verify_qr::Verification::Prove
         && (command.ends_with("-pdf")
             || command.ends_with("_pdf")
             || command == "reports.export-austrian")
@@ -324,7 +334,7 @@ pub fn execute_with_page(
     }
     export::admitted(conn, || {
         let mut target = resolve_target(conn, command, args, exports_root, sources)?;
-        target.comparison(comparison_page);
+        target.comparison(verification != verify_qr::Verification::Omit);
         let mut result = export::export(conn, target.native, &target.args, &target.path, sources)?;
         target.decorate(&mut result);
         Ok(result)
@@ -561,6 +571,9 @@ mod proof {
         }
         let mut target = resolve_target(conn, command, &options, root, sources)?;
         target.comparison(true);
+        if target.native.ends_with("-pdf") {
+            replace(&mut target.args, "_proof_replay", Value::Bool(true));
+        }
         let fresh_target =
             totals || target.desktop.is_some() || !target.path.try_exists().unwrap_or(true);
         if fresh_target {

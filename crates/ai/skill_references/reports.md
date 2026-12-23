@@ -437,10 +437,11 @@ appear in the final PDF footer and workbook print footers. Look for
 manifests. Standalone CSV files omit both. These labels cannot authenticate
 a report or prove an official installation.
 
-A local proof can accompany the normal export in its PDF or original QR
-image. It shows that the program processed the matching files. The full
-PDF, XLSX or CSV ZIP can also include calculated ledger totals for all years
-and wallets. Only disclose these on explicit request. The offline
+Ordinary exports use QR comparison only. On the CLI, `--export-proof` adds
+a local proof to the PDF or original QR image. It shows that the program
+processed the matching files. On full PDF, XLSX or CSV ZIP exports,
+`--calculation-proof` includes the proof and calculated ledger totals for
+all years and wallets. Only disclose these on explicit request. The offline
 `kassiber-proof` reader compares proceeds, cost basis and gain against
 the summary to two decimal places. An approved program does not prove
 which app wrote the file. Never project private proof inputs or treat a file

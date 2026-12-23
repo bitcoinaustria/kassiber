@@ -1275,8 +1275,9 @@ impl RealBook {
         &mut self,
         command: &str,
         args: &Value,
-        comparison_page: bool,
+        verification: kassiber_reports::verify_qr::Verification,
     ) -> Result<Value, AppError> {
+        let comparison_page = verification != kassiber_reports::verify_qr::Verification::Omit;
         let cli_inspect = command == "source-funds.review-context"
             && kassiber_envelope::get(args, "attachment_id").is_some_and(kassiber_envelope::truthy);
         if cli_inspect || command == kassiber_reports::source_funds_inspect::KIND {
@@ -1390,7 +1391,7 @@ impl RealBook {
                 );
             }
             return kassiber_reports::export_request::execute_with_page(
-                comparison_page,
+                verification,
                 self.conn()?,
                 command,
                 &args,
@@ -3485,13 +3486,14 @@ impl Book for RealBook {
     /// finished export gets its check code here, whichever writer made it.
     fn reports(&mut self, command: &str, args: &Value) -> Result<Value, AppError> {
         use kassiber_reports::verify_qr;
+        let verification = verify_qr::verification(command, args)?;
         let mut request = args.clone();
         if let Value::Dict(fields) = &mut request {
-            fields.retain(|(key, _)| *key != verify_qr::OPT_OUT.into());
+            fields.retain(|(key, _)| {
+                *key != verify_qr::OPT_OUT.into() && *key != verify_qr::OPT_IN.into()
+            });
         }
-        let comparison_page = !kassiber_envelope::get(args, verify_qr::OPT_OUT)
-            .is_some_and(kassiber_envelope::truthy);
-        let mut result = self.report(command, &request, comparison_page)?;
+        let mut result = self.report(command, &request, verification)?;
         verify_qr::attach(self.conn()?, command, args, &mut result);
         Ok(result)
     }

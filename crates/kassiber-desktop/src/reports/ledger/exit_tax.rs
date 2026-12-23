@@ -84,6 +84,7 @@ pub struct ExitUi {
     include_pdf_identifiers: bool,
     hidden_by_preview: bool,
     export_privacy: bool,
+    proof: bool,
     pub active_export: Option<&'static str>,
     pub status: Option<ExportStatus>,
     /// A written export waiting for its Save As dialog: (format, managed path).
@@ -107,6 +108,7 @@ impl Default for ExitUi {
             include_pdf_identifiers: false,
             hidden_by_preview: false,
             export_privacy: true,
+            proof: false,
             active_export: None,
             status: None,
             pending_save: None,
@@ -350,13 +352,14 @@ fn export(app: &mut App, fmt: &'static str) {
     send_export(app, fmt, options(app, fmt));
 }
 
-pub(crate) fn send_export(app: &mut App, fmt: &'static str, args: Value) {
+pub(crate) fn send_export(app: &mut App, fmt: &'static str, mut args: Value) {
     if app.reports.ledger.exit.active_export.is_some() {
         return;
     }
     let ui = &mut app.reports.ledger.exit;
     ui.status = None;
     ui.active_export = Some(fmt);
+    crate::verify_qr::request(&mut args, &mut ui.proof);
     ui.export_privacy = args["privacy_mode"] == true;
     let kind = if fmt == "pdf" {
         "ui.reports.export_exit_tax_pdf"
@@ -2121,7 +2124,15 @@ fn handoff(app: &App, tk: &Tk, facts: &Facts, layer: &mut Vec<El>) -> El {
         }
         entry
     };
-    card.child(
+    card.children(if busy.is_none() {
+        crate::verify_qr::choice(tk, "et-proof", app.reports.ledger.exit.proof, |a| {
+            a.reports.ledger.exit.proof = !a.reports.ledger.exit.proof;
+        })
+        .map(|row| row.px(tk.r(EDGE)).py(tk.r(0.5)))
+    } else {
+        None
+    })
+    .child(
         col()
             .w_full()
             .role("list")

@@ -191,9 +191,10 @@ the QR locally. An unsigned code can only produce a comparison result.
 If the PNG carries a receipt, it must verify and agree with the visible QR
 before the app asks for the export.
 The picker also accepts legacy calculation PDFs and .kproof files. The
-prover-enabled build creates [export proofs](calculation-proofs.md) during
-normal saves. An unchecked option on full reports adds calculated totals
-for all years and wallets. The progress notification remains until proof
+packaged app saves a comparison code by default. Choose **Add a ZK file
+proof** to create a [local proof](calculation-proofs.md) for one save.
+For eligible full reports, **Include calculated ledger totals** also shares
+summaries and settings for all years and wallets. The progress notification remains until proof
 creation finishes. Verify checks the receipt and file. To compare the three
 realized summary figures automatically, use the separate
 [offline reader](calculation-proofs.md#checking-the-numbers-in-the-file).

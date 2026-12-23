@@ -1862,6 +1862,7 @@ pub fn export(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .min_w(0.0)
         .gap(tk.r(1.25))
         .children(completed_pdf.map(|d| super::page::saved_file(app, tk, d, layer)))
+        .children(super::page::proof_choice(tk, c))
         .child(
             col()
                 .w_full()

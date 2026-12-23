@@ -605,6 +605,8 @@
       "reportExportFailed": "Report export failed",
       "reportOpenFailed": "Could not open the report",
       "preparingExport": "Preparing export and QR code…",
+      "includeProof": "Add a ZK file proof (may take minutes)",
+      "withoutProof": "A QR code for quick file comparison is included by default. Kassiber creates the optional proof on this device.",
       "comparePdf": "Verify",
       "comparePdfHelp": "Check a PDF, original QR image or proof on this device.",
       "choosePdf": "Choose a PDF, proof or original QR image",

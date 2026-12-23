@@ -370,8 +370,11 @@ fn source_funds_request(args: &Namespace) -> Value {
     )
 }
 
-/// `--no-verify-qr` travels only when given; the store acts on it.
+/// The store handles verification options only on an explicit request.
 fn with_code(mut request: Value, args: &Namespace) -> Value {
+    if args.flag("export_proof") {
+        kassiber_envelope::set(&mut request, "export_proof", Value::Bool(true));
+    }
     if args.flag("calculation_proof") {
         kassiber_envelope::set(&mut request, "calculation_proof", Value::Bool(true));
     }

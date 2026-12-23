@@ -1148,15 +1148,11 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .role("status")
             .child(crate::ui::loading(tk.r(1.0), tk.muted_fg))
             .child(
-                text(t(
-                    if crate::check_image::proving()
-                        || (app.reports.report.active.is_some() && app.reports.report.proving)
-                    {
-                        "chrome:notifications.feedback.proofProgress"
-                    } else {
-                        "chrome:notifications.feedback.preparingExport"
-                    },
-                ))
+                text(t(if app.proving_export() {
+                    "chrome:notifications.feedback.proofProgress"
+                } else {
+                    "chrome:notifications.feedback.preparingExport"
+                }))
                 .grow(1.)
                 .min_w(0.)
                 .font(tk.tsm(500.))

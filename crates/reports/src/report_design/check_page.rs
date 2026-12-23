@@ -38,7 +38,9 @@ pub(crate) fn export_pdf(doc: &Document, args: &Value) -> Result<(Vec<u8>, usize
     }
     let input = check_document(doc, false)?;
     #[cfg(feature = "ledger-proof")]
-    let replay = if crate::check_image::proving() && !doc.privacy_mode && doc.kind != "source_funds"
+    let replay = if truthy(value(args, "_proof_replay"))
+        && !doc.privacy_mode
+        && doc.kind != "source_funds"
     {
         super::replay::encode(&input.data).map_err(|e| AppError::new("proof_failed", e))?
     } else {
