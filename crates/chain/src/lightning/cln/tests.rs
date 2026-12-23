@@ -388,3 +388,64 @@ fn cln_report_process_errors_are_typed_and_never_expose_raw_output() {
         "dependency_missing"
     );
 }
+
+/// `listpeerchannels` as CLN 25.05 answers it: `alias` is an object of short
+/// channel ids, and a channel waiting for its confirmation has no
+/// `short_channel_id` yet. The peer is not named after that object, and the
+/// waiting channel does not fail the whole snapshot.
+#[test]
+fn cln_channel_alias_objects_are_short_ids_and_never_peer_names() {
+    let id = |fill: &str| fill.repeat(32);
+    let channel = |fill: &str, state: &str| {
+        json!({
+            "peer_id": format!("02{}", id(fill)), "peer_connected": true, "private": false,
+            "state": state, "channel_id": id(fill), "funding_txid": id(fill), "funding_outnum": 0,
+            "alias": {"local": "12827095x6081831x46501", "remote": "465025x5897896x33555"},
+            "total_msat": 5_000_000_000i64, "to_us_msat": 2_500_000_000i64, "opener": "local",
+        })
+    };
+    let mut open = channel("aa", "CHANNELD_NORMAL");
+    open["short_channel_id"] = json!("133x2x0");
+    let mut waiting = channel("bb", "CHANNELD_AWAITING_LOCKIN");
+    waiting["peer_alias"] = json!("ACINQ");
+    let channels = json!({"channels": [open, waiting]});
+    let snapshot = acquire(
+        |method| {
+            Ok(match method {
+                ClnMethod::ListPeerChannels => {
+                    kassiber_pytext::loads(&channels.to_string()).unwrap()
+                }
+                _ => dict([] as [(&str, Value); 0]),
+            })
+        },
+        30,
+        1_800_000_000,
+    )
+    .unwrap();
+    let shown: Vec<_> = snapshot
+        .channels
+        .iter()
+        .map(|c| {
+            (
+                c.short_channel_id.clone().unwrap(),
+                c.peer_alias.clone(),
+                c.state,
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                "133x2x0".into(),
+                format!("02{}", id("aa")).as_str().into(),
+                "active"
+            ),
+            (
+                "12827095x6081831x46501".into(),
+                "ACINQ".into(),
+                "pending_open"
+            ),
+        ]
+    );
+}

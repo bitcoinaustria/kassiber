@@ -5,6 +5,14 @@ Two separate tools read the processed journals and change nothing.
 
 ## Planning a sale
 
+In the app a planned sale has no page of its own. **Plan a sale** is a
+row of the current tax year on **Reports**. Open, it adds the sale to the figures at the
+top, which then say so, and names the wallets to sell from. Closing it restores the
+booked figures. It opens on what sells tax-free where the rules know such a part. The
+amount and the price are typed in the row, and more than there is becomes everything.
+The search answers the same question: type `sell 0.5` or `verkaufe 0,5 zu 90000`, and
+Enter opens the sale as that row. A planned sale is never booked, stored or exported.
+
 Kassiber raises the amount from all wallets together (`best`). In Austria it
 compares the orders in which Altbestand and the Neubestand of each asset can go,
 since Neubestand that sells at a loss can save tax, and keeps the way with the
@@ -51,6 +59,9 @@ kassiber profiles settings --compare '{"sell":{"amount":"0.1","price":"90000","a
 | `at` | A day (noon UTC), an instant, or `next_tax_year` for the first day of the book's next tax year. Now when absent. |
 | `wallet` | One wallet ID. Every wallet that holds Bitcoin or Liquid Bitcoin when absent. |
 
+The assistant and MCP plan sales with `ui_reports_plan_sale`, which takes the
+same fields and names wallets by label ([details](ai.md#planning-a-sale)).
+
 `planned_sale.stack` splits what could be sold into `tax_free_msat` and
 `rest_msat`. `best` has the same figures as an option plus its `legs`, one sale
 each with wallet, `regime` and `msat`; it is null when the book holds less than
@@ -79,7 +90,7 @@ Measured on synthetic Austrian books (optimised build, 48-thread workstation):
 | 500 | 50,000 | 29 s | 1.3 s |
 
 The first plan loads and checks the whole book, as journal processing does (13 s
-for the largest).
+for the largest). The assistant receives the twelve best options and a count of the rest.
 
 ## Comparing rules
 

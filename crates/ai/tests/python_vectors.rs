@@ -105,6 +105,7 @@ const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.rates.history.fetch",
     "ui.wallets.spend_cost",
+    "ui.reports.plan_sale",
     "ui.chat_files.inspect",
     "ui.chat_files.artifacts",
     "ui.chat_files.keys",

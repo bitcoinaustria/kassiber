@@ -537,6 +537,22 @@ fn local_funding_sat(row: &Value, initiator: Option<bool>, infer: bool) -> Resul
     integer(field(row, "capacity"))
 }
 
+/// What a closed channel returned to this node. After its own force close LND
+/// counts the delayed main output in both `settled_balance` and
+/// `time_locked_balance` (chain_watcher.go, `dispatchLocalForceClose`); after
+/// any other close the two are separate amounts.
+fn closed_balance(row: &Value) -> Result<BigInt> {
+    let settled = integer(field(row, "settled_balance"))?;
+    let locked = integer(field(row, "time_locked_balance"))?;
+    Ok(
+        if kassiber_pytext::upper(&text_of(row, "close_type")) == "LOCAL_FORCE_CLOSE" {
+            settled.max(locked)
+        } else {
+            settled + locked
+        },
+    )
+}
+
 /// `_lnd_local_close_sweeps`: claimed resolutions of the closing outputs.
 fn close_sweeps(row: &Value, closing: &str) -> Vec<(String, String)> {
     let mut evidence = BTreeSet::new();
@@ -675,8 +691,7 @@ pub fn lnd_channel_records(
         let Some(closing) = canonical_txid(field(row, "closing_tx_hash")) else {
             continue;
         };
-        let balance =
-            integer(field(row, "settled_balance"))? + integer(field(row, "time_locked_balance"))?;
+        let balance = closed_balance(row)?;
         let amount = if balance > BigInt::from(0) {
             balance * 1000u32
         } else {

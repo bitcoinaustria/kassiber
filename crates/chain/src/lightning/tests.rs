@@ -566,3 +566,82 @@ fn lnd_report_policy_change_after_final_resource_refuses_optional_aliases_and_pr
         assert_eq!(node.requests().len(), 9);
     }
 }
+
+/// LND 0.18 puts its lookup error where a peer's name belongs when the peer
+/// is not in its graph; the channel then shows the resolved alias or key.
+#[test]
+fn lnd_alias_lookup_errors_are_no_peer_name() {
+    let error = "unable to lookup peer alias: alias for node not found";
+    let row = |private: bool| {
+        kassiber_pytext::loads(
+            &json!({"chan_id": "7", "peer_alias": error, "remote_pubkey": "02ab", "private": private,
+                    "capacity": "5"})
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let none = BTreeMap::new();
+    let known = BTreeMap::from([(PyStr::from("02ab"), PyStr::from("ACINQ"))]);
+    let name = |private, aliases: &BTreeMap<PyStr, PyStr>| {
+        lnd_channel(
+            &row(private),
+            false,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            aliases,
+        )
+        .unwrap()
+        .peer_alias
+    };
+    assert_eq!(name(false, &none), "02ab".into());
+    assert_eq!(name(true, &none), "private peer".into());
+    assert_eq!(name(true, &known), "ACINQ".into());
+    let forward = kassiber_pytext::loads(
+        &json!({"timestamp": "1800000000", "chan_id_in": "7", "chan_id_out": "8",
+                "peer_alias_in": error, "peer_alias_out": "ACINQ"})
+        .to_string(),
+    )
+    .unwrap();
+    let forward = lnd_forward(&forward).unwrap();
+    assert_eq!(forward.in_peer_alias, "7".into());
+    assert_eq!(forward.out_peer_alias, "ACINQ".into());
+}
+
+/// LND 0.18's answer after a force close it started: the delayed output is
+/// in both balances but came back once. HTLCs are locked on top of it.
+#[test]
+fn lnd_local_force_close_returns_its_delayed_output_once() {
+    let returned = |close_type: &str, settled: &str, locked: &str| {
+        let point = "0889027fa33e0877cca18cda59bf3c512345e2307cb78808f3774ab073a6a8cc:0";
+        let row = json!({
+            "channel_point": point, "chan_id": "168225279115264", "capacity": "1500000",
+            "closing_tx_hash": "0bc453116936fbbcb26592101d3988b93c42d1c3afb042899cbddc4ecc96d228",
+            "open_initiator": "INITIATOR_LOCAL", "close_type": close_type,
+            "settled_balance": settled, "time_locked_balance": locked,
+        });
+        let row = kassiber_pytext::loads(&row.to_string()).unwrap();
+        let records = lnd_channel_records(&[], &[row], &"regtest".into()).unwrap();
+        let closed = records
+            .iter()
+            .find(|r| *field(r, "tag") == Value::from("channel_close"))
+            .unwrap();
+        integer(field(closed, "amount_msat")).unwrap()
+    };
+    let sat = |n: u64| BigInt::from(n * 1000);
+    assert_eq!(
+        returned("LOCAL_FORCE_CLOSE", "1496530", "1496530"),
+        sat(1_496_530)
+    );
+    assert_eq!(
+        returned("LOCAL_FORCE_CLOSE", "1496530", "1546530"),
+        sat(1_546_530)
+    );
+    assert_eq!(
+        returned("REMOTE_FORCE_CLOSE", "1496530", "50000"),
+        sat(1_546_530)
+    );
+    assert_eq!(
+        returned("COOPERATIVE_CLOSE", "1999301", "0"),
+        sat(1_999_301)
+    );
+}
