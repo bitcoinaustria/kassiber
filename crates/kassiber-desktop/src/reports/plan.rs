@@ -40,6 +40,8 @@ struct Plan {
     asked: f64,
     pending: Option<crate::app::Ticket>,
     submitted: Value,
+    /// The question `result` answers; a later one may be on its way.
+    answered: Value,
     result: Value,
     error: Option<String>,
 }
@@ -74,6 +76,7 @@ impl Plan {
     fn invalidate(&mut self) {
         self.pending = None;
         self.submitted = Value::Null;
+        self.answered = Value::Null;
         self.result = Value::Null;
         self.error = None;
     }
@@ -205,13 +208,18 @@ fn asked_for(query: &str) -> Option<(Option<String>, Option<String>)> {
     let mut numbers = Vec::new();
     for word in query.split_whitespace() {
         let lower = word.to_lowercase();
-        let number = lower.trim_matches(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | ','));
+        // Only a currency goes: a sign or anything else must not change the amount asked about.
+        let number = lower
+            .trim_start_matches(['₿', '€', '$', '£'])
+            .trim_end_matches("btc")
+            .trim_end_matches("eur")
+            .trim_end_matches(['₿', '€', '$', '£']);
         if ["sell", "verkauf"]
             .iter()
             .any(|verb| lower.starts_with(verb))
         {
             sells = true;
-        } else if number.bytes().any(|b| b.is_ascii_digit()) {
+        } else if number.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | ',')) {
             numbers.push(number.to_owned());
         } else if ![
             "btc", "bitcoin", "at", "for", "zu", "um", "bei", "€", "₿", "eur", "euro",
@@ -223,11 +231,15 @@ fn asked_for(query: &str) -> Option<(Option<String>, Option<String>)> {
         }
     }
     let mut numbers = numbers.into_iter();
-    let amount = numbers.next();
-    if !sells || amount.as_deref().is_some_and(|n| parse_amount(n).is_none()) {
+    let (amount, price) = (numbers.next(), numbers.next());
+    let unreadable = amount.as_deref().is_some_and(|n| parse_amount(n).is_none())
+        || price
+            .as_deref()
+            .is_some_and(|n| super::ledger::exit_tax::parse_price(n).is_none());
+    if !sells || unreadable || numbers.next().is_some() {
         return None;
     }
-    Some((amount, numbers.next()))
+    Some((amount, price))
 }
 
 /// A typed amount as plain decimal text: one `,` or `.` is the decimal mark,
@@ -282,7 +294,7 @@ fn ask(a: &mut App, which: Which) {
     let plan = a.reports.plan.plan(which);
     plan.due = None;
     let Some(sell) = plan.sell() else { return };
-    if plan.submitted == sell && plan.result.is_object() {
+    if plan.answered == sell && plan.result.is_object() {
         // Known already: the search shows it instead of "Calculating…".
         a.shell.search_answered();
         return;
@@ -353,6 +365,7 @@ fn answered(a: &mut App, which: Which, r: &Reply) {
     }
     let first = plan.submitted.get("amount").is_none();
     plan.result = answer.clone();
+    plan.answered = plan.submitted.clone();
     if first && plan.amount.text.is_empty() {
         plan.amount = TextEdit::new(written(msat(&answer["amount_msat"])));
         plan.due = Some(clock);
@@ -468,7 +481,11 @@ pub(crate) fn found(app: &App) -> Option<(String, String)> {
 /// Opens the search's sale as the planned row on Reports.
 pub(crate) fn open_found(a: &mut App) {
     let ui = &mut a.reports.plan;
-    let plan = std::mem::take(&mut ui.search);
+    let mut plan = std::mem::take(&mut ui.search);
+    if plan.sell().is_none_or(|sell| sell != plan.answered) {
+        // The figures are still those of an earlier text.
+        plan.invalidate();
+    }
     ui.query.clear();
     ui.open = true;
     ui.listed = false;
@@ -805,6 +822,11 @@ mod tests {
             ("sell to Alice 0.5", None),
             ("0.5", None),
             ("verkauf 0", None),
+            // Never another amount or price than the one typed.
+            ("sell -0.5", None),
+            ("sell 0.5 at -90000", None),
+            ("sell 1 2 3", None),
+            ("sell 0.5btc", Some((some("0.5"), None))),
         ] {
             assert_eq!(asked_for(query), expected, "{query}");
         }
@@ -886,6 +908,24 @@ mod tests {
         answered(&mut a, Which::Row, &answer);
         assert_eq!(a.reports.plan.row.amount.text, "3");
         assert!(a.reports.plan.row.due.is_some());
+    }
+
+    #[test]
+    fn a_sale_opened_before_its_answer_is_asked_about_again() {
+        let mut a = crate::app::tests::quiet_app();
+        a.reports.plan.search.amount = TextEdit::new("0.5");
+        ask(&mut a, Which::Search);
+        let answer = reply(&a, plan(50_000_000_000));
+        answered(&mut a, Which::Search, &answer);
+        // Another amount, opened while its answer is on the way.
+        a.reports.plan.search.amount = TextEdit::new("1");
+        ask(&mut a, Which::Search);
+        assert!(a.reports.plan.search.pending.is_some());
+        open_found(&mut a);
+        assert!(added(&a, 2026).is_none(), "the figures of the other amount");
+        ask(&mut a, Which::Row);
+        assert!(a.reports.plan.row.pending.is_some());
+        assert_eq!(a.reports.plan.row.submitted["amount"], "1");
     }
 
     #[test]
