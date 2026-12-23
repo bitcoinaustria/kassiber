@@ -207,7 +207,8 @@ fn detailed_statement_shares_the_headline_and_groups_short_appendices() {
     let partial = report_design::source_funds(&kassiber_pytext::loads(&model.to_string()).unwrap());
     assert!(headline(&partial).iter().all(|i| i.key != "fiat_value"));
     let shown = format!("{partial:?}");
-    for term in ["Börsentransfer", "Erwerbsbuchung"] {
+    for key in ["sof.kind.exchange_transfer", "sof.kind.journal_acquisition"] {
+        let term = report_design::Lang::De.t(key);
         assert!(shown.contains(term), "{term}");
     }
     // Reminders for the holder stay in the app; the recipient never sees them.
@@ -717,7 +718,9 @@ fn compact_balance_only_combines_exact_same_asset_categories() {
         "0.00000009"
     );
     let deducted = format!("{deducted:?}");
-    assert!(deducted.contains("0.00000001 BTC recorded as disposals"));
+    assert!(
+        deducted.contains("The 0.00000001 BTC under") && deducted.contains("recorded as disposals")
+    );
     for different in [
         json!({"asset":"BTC","amount_msat":9999}),
         json!({"asset":"ETH","amount_msat":10000}),
@@ -747,7 +750,7 @@ fn compact_statement_only_describes_recorded_transfers_from_a_frozen_breakdown()
         "evidence_grades":{"breakdown":[{"grade":"owner_confirmed","amount_msat":9000,"percent_of_target":100.0}]}
     });
     let old = format!("{:?}", statement(report.clone()));
-    assert!(old.contains("allocation relies on information supplied by the holder"));
+    assert!(old.contains(report_design::Lang::En.t("sof.compact_owner")));
     assert!(!old.contains("Recorded transfers") && !old.contains("No gap is recorded"));
     report["disclosure_preview"] = json!({"evidence_summary":{
         "breakdown":[{"grade":"owner_at_source","amount_msat":9000,"percent_of_target":100.0}],
@@ -755,7 +758,7 @@ fn compact_statement_only_describes_recorded_transfers_from_a_frozen_breakdown()
     }});
     let doc = statement(report.clone());
     let shown = format!("{doc:?}");
-    assert!(shown.contains("The holder identified the source of funds"));
+    assert!(shown.contains(report_design::Lang::En.t("sof.compact_owner_source")));
     assert!(!shown.contains("2 of 2") && !shown.contains('%'));
     assert!(!shown.contains("private-") && !shown.contains("allocation relies"));
     let rendered = report_design::rendered_pdf(&doc).unwrap();
@@ -763,7 +766,10 @@ fn compact_statement_only_describes_recorded_transfers_from_a_frozen_breakdown()
     assert_eq!(rendered.pages.len(), 1);
     report["explain_gates"]["warnings"] = json!([{"code":"private-warning"}]);
     let flagged = format!("{:?}", statement(report));
-    assert!(flagged.contains("review contains warnings") && !flagged.contains("private-warning"));
+    assert!(
+        flagged.contains(report_design::Lang::En.t("sof.summary_warning"))
+            && !flagged.contains("private-warning")
+    );
 }
 
 #[test]
@@ -778,23 +784,29 @@ fn compact_gap_notice_covers_only_declared_missing_history() {
     });
     let output = |v| format!("{:?}", statement(v));
     let shown = output(report.clone());
-    assert_eq!(shown.matches("holder reported a gap").count(), 1);
-    assert!(!shown.contains("review contains warnings"));
+    assert_eq!(shown.matches("owner declared a gap").count(), 1);
+    assert!(!shown.contains(report_design::Lang::En.t("sof.summary_warning")));
     let other = json!([{"code":"private-warning","severity":"warning"}]);
     for field in ["gaps", "findings"] {
         let mut mixed = report.clone();
         mixed[field] = other.clone();
         let shown = output(mixed);
-        assert!(shown.contains("review contains warnings") && !shown.contains("private-warning"));
+        assert!(
+            shown.contains(report_design::Lang::En.t("sof.summary_warning"))
+                && !shown.contains("private-warning")
+        );
     }
     for field in ["warnings", "blockers"] {
         let mut mixed = report.clone();
         mixed["explain_gates"][field] = other.clone();
-        assert!(output(mixed).contains("review contains warnings"));
+        assert!(output(mixed).contains(report_design::Lang::En.t("sof.summary_warning")));
     }
     report["evidence_grades"]["breakdown"][0]["grade"] = json!("untraced");
     let shown = output(report);
-    assert!(shown.contains("review contains warnings") && !shown.contains("holder reported a gap"));
+    assert!(
+        shown.contains(report_design::Lang::En.t("sof.summary_warning"))
+            && !shown.contains("owner declared a gap")
+    );
 }
 
 #[test]
@@ -846,7 +858,7 @@ fn minimal_purchase_numbers_reveal_only_shared_purchases() {
     });
     let single = format!("{:?}", statement(report.clone()));
     assert!(single.contains("Amount paid for a single purchase") && !single.contains("Purchase 1"));
-    let scope = "No total acquisition cost is stated";
+    let scope = report_design::Lang::En.t("sof.claim.purchase_scope");
     assert_eq!(single.matches(scope).count(), 1);
     report["holder_review"]["purchases"] = json!([{"reference":37,"eur":"300"}]);
     assert_eq!(single, format!("{:?}", statement(report.clone())));
@@ -854,10 +866,7 @@ fn minimal_purchase_numbers_reveal_only_shared_purchases() {
     with_quantity["disclosure_preview"]["statement"]["purchases"][0]["btc_msat"] =
         json!(1500000000);
     let priced = format!("{:?}", statement(with_quantity.clone()));
-    assert!(
-        priced.contains("only the quantity shown here")
-            && !priced.contains("quantity bought at this price is not shown")
-    );
+    assert!(priced.contains("only the quantity shown here") && !priced.contains(scope));
     with_quantity["holder_review"] = json!({});
     assert_eq!(priced, format!("{:?}", statement(with_quantity)));
     report["disclosure_preview"]["statement"]["purchases"]
@@ -900,13 +909,13 @@ fn private_statement_only_contains_aggregates_and_the_explicit_target_id() {
     for hidden in ["private_", "999999", "20:30", &id] {
         assert!(!shown.contains(hidden), "{hidden}");
     }
-    assert!(shown.contains("holder reported a gap") && !shown.contains('%'));
+    assert!(shown.contains("owner declared a gap") && !shown.contains('%'));
     assert!(shown.contains("Deposit at a trading platform"));
     assert!(doc.book.is_empty());
     assert_eq!(doc.title, "Source of funds self-declaration");
     assert!(!shown.contains("Minimal disclosure"));
     assert_eq!(doc.sections.last().unwrap().title, "Basis and scope");
-    assert!(shown.contains("Intermediate steps and wallet names are left out"));
+    assert!(shown.contains(report_design::Lang::En.t("sof.compact_summary_scope")));
     assert!(!shown.contains("bank entry"));
     let rendered = report_design::rendered_pdf(&doc).unwrap();
     assert!(rendered.off_page.is_empty());
@@ -982,7 +991,7 @@ fn shared_round_dimensions_are_distinct_from_repeated_wallet_entries() {
     let register = rows("disclosed_txids");
     assert_eq!(register[0][0], id);
     assert_eq!(register[0][2], "T-001, T-002");
-    assert_eq!(register[1][2], "Round 2");
+    assert_eq!(register[1][2], "Shared transaction 2");
     let rounds = rows("shared_txids");
     assert_eq!(
         rounds[0],
@@ -1099,7 +1108,7 @@ fn payment_path_prints_only_selected_references_and_groups_rounds() {
     let doc = statement(report.clone());
     let shown = format!("{doc:?}");
     assert!(shown.contains("Payment path") && shown.contains("Shared transactions"));
-    assert!(shown.contains("Intermediate steps are grouped and wallet names left out"));
+    assert!(shown.contains(report_design::Lang::En.t("sof.compact_route_scope")));
     // The basis closes the opening page, before a path on its own page.
     let at = |id: &str| doc.sections.iter().position(|s| s.id == id).unwrap();
     assert!(at("scope") < at("payment_path"));

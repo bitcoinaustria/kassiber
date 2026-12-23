@@ -372,11 +372,11 @@
         curve.move((x0 + 4pt, from)),
         curve.cubic((m, from), (m, to), (ribbon-end, to)),
         curve.line((ribbon-end, to + thick)),
-        curve.cubic((m, to + thick), (m, from + h), (x0 + 4pt, from + h)),
+        curve.cubic((m, to + thick), (m, from + thick), (x0 + 4pt, from + thick)),
         curve.close(mode: "straight")))
-      place(top + left, dx: x0, dy: from, rect(width: 4pt, height: h, radius: 1pt, fill: if o.known { ink } else { amber }))
-      place(top + left, dy: y + sources.at(i) / 2 - 11pt, box(width: x0 - 9pt, align(right, {
-        set par(leading: 3.5pt)
+      place(top + left, dx: x0, dy: from, rect(width: 4pt, height: thick, radius: 1pt, fill: if o.known { ink } else { amber }))
+      place(top + left, dy: y + sources.at(i) / 2 - 12pt, box(width: x0 - 9pt, align(right, {
+        set par(leading: 5.5pt)
         text(size: 10pt, weight: 600, fill: ink, o.name)
         linebreak()
         text(size: 8pt, fill: muted, o.detail)
@@ -387,7 +387,7 @@
     if b.wallets != none {
       place(top + left, dx: x1, dy: lift, rect(width: x2 - x1, height: full - 1pt, fill: tint))
       place(top + left, dx: x1, dy: lift, box(width: x2 - x1, height: full - 1pt, align(center + horizon, {
-        set par(leading: 4pt)
+        set par(leading: 5.5pt)
         text(size: 10pt, weight: 600, fill: ink, b.wallets.at(0))
         if b.wallets.at(1) != "" { linebreak(); text(size: 8pt, fill: muted, b.wallets.at(1)) }
       })))

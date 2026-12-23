@@ -335,7 +335,7 @@ other book English. Every label, note and heading is a key in one string
 table per language (`crates/reports/src/report_design/strings.rs`); builders
 and templates never translate ad hoc, and a test requires both tables to hold
 the same keys. German uses the Austrian tax terms (Veräußerungen,
-Anschaffungskosten, Einkünfte, Altvermögen/Neuvermögen, Spekulationsfrist,
+Anschaffungskosten, Einkünfte, Altbestand/Neubestand, Spekulationsfrist,
 Wegzugsbesteuerung) and Austrian month names (Jänner); the Kennzahl wording is
 verbatim from today's Austrian PDF.
 
