@@ -918,8 +918,15 @@ supplies the fiat side. A manual price or market quote leaves it marked as
 unreported. A Lightning receipt shows the wallet and amount in payment order,
 including fractional sats and any recorded fee. A standalone fee appears once.
 Other amounts stay as recorded, even when they already include fees. The bolt
-identifies Lightning without implying a routing path. Payment hashes never
-trigger a chain lookup or open an explorer. Privacy mode masks both sides and
+identifies Lightning without implying a routing path. An Ark payment gets the
+same receipt with the Ark logo, or the mark of the store plugin that holds the
+wallet. Payment hashes and VTXO IDs never trigger a chain lookup or open an
+explorer. An Ark wallet's payment to one of your on-chain wallets joins both
+sides with the coloured link of a swap. So does an exchange deposit or
+withdrawal linked to a wallet. One without a link or a transaction ID gets a
+receipt with the exchange's logo, like a purchase or sale. The transaction
+graph always stays: the link sits above it, and a receipt only appears when
+there is no graph to draw. Privacy mode masks both sides and
 hides the fee. The link between the two sides lights up once on opening.
 Both receipt and swap animations finish in under half a second and respect
 reduced motion.
@@ -1249,7 +1256,10 @@ quote sources and available journal figures.
 
 Complete possible sequences appear once, with the original outgoing amount
 and final receipt. Splits and merges keep each endpoint separate. Expand
-the row to follow the intermediate amounts. Solid lines show individual
+the row to follow the intermediate amounts. A strip of pixels in the colours
+of both networks, the same as in the transaction panel, joins the two sides
+and lights up once when a row opens. Reduced motion keeps it still.
+Unbroken strips show individual
 movements. Dashes mark a possible connection between bookings or an
 estimated amount. Hover or tab to a row to preview up to three intermediate
 asset symbols when the full linear path fits. Hover or focus a transaction
