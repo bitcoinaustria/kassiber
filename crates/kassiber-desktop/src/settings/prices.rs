@@ -8,8 +8,8 @@ use rune::{El, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{desc, group, srow_a};
-use super::{is_open, send, toggle_open};
-use crate::app::{App, Reply, ToastTone};
+use super::{is_open, toggle_open};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button, button_busy};
@@ -28,6 +28,10 @@ pub struct Prices {
     /// Pairs Kraken has no market for, so they are not offered again.
     unlisted: BTreeSet<String>,
     error: Option<String>,
+    /// The claims on the newest status and on the running download. A new book drops both, and
+    /// with them the answers of the old one.
+    status: Option<Ticket>,
+    running: Option<Ticket>,
 }
 
 fn coin(pair: &str) -> String {
@@ -74,19 +78,28 @@ pub fn load(app: &mut App) {
             ..Default::default()
         };
     }
-    send(app, "ui.rates.history.status", Value::Null, STATUS);
+    let ticket = app.send_ticket("ui.rates.history.status", Value::Null, STATUS);
+    app.settings.prices.status = Some(ticket);
 }
 
 fn start(app: &mut App) {
-    if app.settings.is_busy(LOAD) {
+    if app.settings.prices.running.is_some() {
         return;
     }
     app.settings.prices.error = None;
     let args = json!({"expected_scope": app.expected_scope()});
-    send(app, "ui.rates.history.fetch", args, LOAD);
+    let ticket = app.send_ticket("ui.rates.history.fetch", args, LOAD);
+    app.settings.prices.running = Some(ticket);
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    let held = |ticket: &Option<Ticket>| ticket.as_ref().is_some_and(|t| t.answers(app));
+    let state = &app.settings.prices;
+    match tag {
+        STATUS if held(&state.status) => app.settings.prices.status = None,
+        LOAD if held(&state.running) => app.settings.prices.running = None,
+        _ => return,
+    }
     match (tag, &r.error) {
         (STATUS, None) => app.settings.prices.needs = pairs(&r.data),
         (LOAD, None) => {
@@ -128,7 +141,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 }
 
 fn load_button(app: &App, tk: &Tk, key: String, variant: Variant, label: &str) -> El {
-    let busy = app.settings.is_busy(LOAD);
+    let busy = app.settings.prices.running.is_some();
     let label = if busy {
         t("settings:marketData.historyPending")
     } else {
@@ -293,19 +306,47 @@ pub(super) fn scene(app: &mut App, n: usize) {
 mod tests {
     use super::*;
 
-    fn reply(data: Value) -> Reply {
-        Reply {
-            kind: "ui.rates.history.fetch".into(),
-            data,
-            error: None,
-            error_detail: Value::Null,
-            elapsed: std::time::Duration::ZERO,
-        }
+    use crate::app::tests::{answer, inject_ticket, quiet_app};
+
+    /// Answers a download the way the daemon does.
+    fn loaded(app: &mut App, data: Value) {
+        let (id, ticket) = inject_ticket(app, "ui.rates.history.fetch", LOAD);
+        app.settings.prices.running = Some(ticket);
+        answer(app, &id, "ui.rates.history.fetch", data);
+        app.pump();
+        assert!(app.settings.prices.running.is_none());
+    }
+
+    /// Only the newest status counts, and a download of the book before this one changes nothing.
+    #[test]
+    fn a_superseded_answer_reaches_nobody() {
+        let mut app = quiet_app();
+        load(&mut app);
+        let kind = "ui.rates.history.status";
+        let status = |coin: &str| json!({"pairs": [{"pair": format!("{coin}-EUR"), "transactions": 1, "available": true}]});
+        let (old, first) = inject_ticket(&mut app, kind, STATUS);
+        app.settings.prices.status = Some(first);
+        let (new, second) = inject_ticket(&mut app, kind, STATUS);
+        app.settings.prices.status = Some(second);
+        answer(&mut app, &new, kind, status("ETH"));
+        answer(&mut app, &old, kind, status("SOL"));
+        app.pump();
+        assert_eq!(app.settings.prices.split().0, [("ETH".to_owned(), 1)]);
+
+        let (fetch, ticket) = inject_ticket(&mut app, "ui.rates.history.fetch", LOAD);
+        app.settings.prices.running = Some(ticket);
+        app.settings.prices.scope = json!("another book");
+        load(&mut app);
+        assert!(app.settings.prices.running.is_none());
+        let late = json!({"pairs": [{"pair": "ETH-EUR", "status": "not_listed"}]});
+        answer(&mut app, &fetch, "ui.rates.history.fetch", late);
+        app.pump();
+        assert!(app.settings.prices.unlisted.is_empty());
     }
 
     #[test]
     fn a_coin_kraken_lacks_is_named_and_not_offered_again() {
-        let mut app = crate::app::tests::quiet_app();
+        let mut app = quiet_app();
         load(&mut app);
         app.settings.prices.needs = vec![
             json!({"pair": "SOL-EUR", "transactions": 3, "available": true}),
@@ -317,15 +358,14 @@ mod tests {
             app.settings.prices.split(),
             (vec![coin("ETH", 14), coin("SOL", 3)], vec![coin("LUNA", 1)])
         );
-        on_reply(
+        loaded(
             &mut app,
-            LOAD,
-            &reply(json!({"pairs": [
+            json!({"pairs": [
                 {"pair": "ETH-EUR", "status": "loaded"},
                 {"pair": "SOL-EUR", "status": "not_listed"},
                 {"pair": "ETH-USD", "status": "no_prices"},
             ], "error": {"message": "offline"},
-            "journals": {"ok": false, "error": {"message": "held"}}})),
+            "journals": {"ok": false, "error": {"message": "held"}}}),
         );
         let state = &app.settings.prices;
         assert_eq!(state.split().1, [coin("SOL", 3), coin("LUNA", 1)]);
