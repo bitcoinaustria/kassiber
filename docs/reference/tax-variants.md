@@ -93,8 +93,12 @@ kassiber profiles settings --compare revision:1
 
 All calculations are local and use one finalized projection. Process the
 book again after changing its inputs. Resolve outstanding valuation,
-quantity and custody issues before comparing. The service refuses a
-scenario that leaves quarantines. Every result carries `planning_only=true`
+quantity and custody issues before comparing (`comparison_blocked`). A loan
+or channel movement is no tax event, so its coins stay in the wallet they left
+for tax. That difference from the observed balance does not block when it
+equals those movements to the msat. A collateral return that differs from its
+pledge blocks, as in the reports. The service refuses a
+scenario that leaves quarantines (`scenario_blocked`). Every result carries `planning_only=true`
 and `report_ready=false`. Filing rules, readiness, custody, valuations and
 stored journals remain unchanged.
 
@@ -151,8 +155,10 @@ Check the relevant address or wallet boundaries under
 [§§ 2 and 6 KryptowährungsVO](https://www.ris.bka.gv.at/GeltendeFassung.wxe?Abfrage=Bundesnormen&Gesetzesnummer=20012106)
 before filing. A technical wallet name alone cannot establish that
 boundary. The wallet simulation keeps Alt and Neu separate, averages
-Neu per pool and carries the source basis with transfers. Transfers
-spanning both regimes are refused. Confirm Alt/Neu ordering separately
+Neu per pool and carries the source basis with transfers. A transfer
+spanning both regimes carries each part in its own regime, split as the
+filing path already tracks it per wallet. It is refused only when its
+network fee spans both. Confirm Alt/Neu ordering separately
 under § 3, including any binding withholding selection. The application's
 Neu-first default is a product choice.
 

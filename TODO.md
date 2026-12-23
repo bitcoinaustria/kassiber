@@ -2109,6 +2109,9 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 - [x] Compare and version [planning scenarios](docs/reference/tax-variants.md)
   over one projection. Expose policy choices and comparison totals through
   the read-only assistant and MCP tool.
+- [ ] Per-wallet comparison for Austrian books with BTC/L-BTC swaps that carry
+  their basis (refused today: "Cannot compare wallet pools across Austrian
+  swap links").
 - [ ] Check year menus, export presets and Overview labels against each
   book's tax year and `YYYY-YY` labels.
 - [ ] Give the assistant and MCP `ui.profiles.update` as a mutating, non-reversible

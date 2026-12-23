@@ -880,6 +880,8 @@ Each side includes up to 100 lot portions with a truncation flag.
 Remaining basis covers the entire projection. Subsequent reads pass
 `expected_snapshot` from the first read. This local projection is
 separate from the assistant's aggregate comparison.
+Two refusals differ: `comparison_blocked` means the book has open issues,
+`scenario_blocked` that only the tried rules leave rows unresolved.
 
 For scenario comparisons and saves, `include_activity: true` returns the
 first 100 changed rows per variant in chronological order with row ID

@@ -62,12 +62,12 @@ pub(super) fn build() -> String {
     unique(
         &wallets,
         "if from != to && gt13(crypto_received, &zero())? {
-                    let unit = holdings.average(from)?;
-                    let taken = holdings.take(from, crypto_received, entry)?;
-                    for (lot, amount) in &taken {
-                        holdings.put(to, *lot, amount.clone())?;
-                    }
-                    holdings.move_cost(from, Some(to), &unit, &taken)?;",
+                        let unit = holdings.average(from)?;
+                        let taken = holdings.take(from, crypto_received, entry)?;
+                        for (lot, amount) in &taken {
+                            holdings.put(to, *lot, amount.clone())?;
+                        }
+                        holdings.move_cost(from, Some(to), &unit, &taken)?;",
     );
     let avg = section(
         &pool,
