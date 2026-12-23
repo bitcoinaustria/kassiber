@@ -45,6 +45,12 @@ impl Trail {
         }
     }
 
+    /// The same if the dialog for a new wallet can start with it.
+    fn fillable(&self) -> Option<&str> {
+        self.address()
+            .filter(|at| crate::wallets::add::takes_address(at))
+    }
+
     /// The link that settles it: one receipt that is the whole payment.
     pub(super) fn operation(&self, sent: &str) -> Option<Value> {
         let found = self.found.as_ref().filter(|f| f["whole"] == true)?;
@@ -369,7 +375,7 @@ fn answered(a: &App, tk: &Tk, body: El, q: &Question) -> El {
             false,
         );
     }
-    let hint = if trail.address().is_some() {
+    let hint = if trail.fillable().is_some() {
         text_of("filled")
     } else {
         t("transactions:timeline.answer.addWalletHint")
@@ -422,10 +428,12 @@ fn more(a: &mut App) {
 /// The missing wallet, with the address its coins sit on already filled in.
 fn add(a: &mut App) {
     let open = a.txs.answers.open.as_ref();
-    let address = open.and_then(|q| q.trail.address()).map(str::to_owned);
-    connect(a);
-    if let Some(address) = address.filter(|_| a.ov.add_open) {
-        crate::wallets::add::on_material_scanned(a, address);
+    let Some(address) = open.and_then(|q| q.trail.fillable()).map(str::to_owned) else {
+        return connect(a);
+    };
+    if !blocked(a) {
+        a.txs.answers.close();
+        crate::wallets::add::open_address(a, &address);
     }
 }
 
@@ -511,7 +519,7 @@ pub(in crate::transactions) fn scene(a: &mut App, status: &str) {
     let wallet = payment.wallet.clone();
     a.txs.timeline.jump(slot);
     a.txs.timeline.selected = Some((slot, wallet.clone()));
-    a.txs.answers.open = Some(Question {
+    a.txs.answers.open = Some(Box::new(Question {
         slot,
         wallet,
         row: payment,
@@ -520,7 +528,7 @@ pub(in crate::transactions) fn scene(a: &mut App, status: &str) {
         step: Step::Follow,
         error: None,
         since: a.clock,
-    });
+    }));
 }
 
 #[cfg(test)]

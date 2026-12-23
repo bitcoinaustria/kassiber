@@ -4,10 +4,10 @@ use super::super::super::fixture::FixedSources;
 use super::*;
 use bitcoin::{absolute, consensus::encode, hashes::Hash, transaction, Amount, OutPoint, Sequence};
 use bitcoin::{ScriptBuf, Transaction, TxIn, TxOut, Txid, Witness};
-use kassiber_net::{test_support::FakeJsonRpc, Gate, Ledger, Offline};
+use kassiber_net::test_support::{FakeJsonRpc, Reply, ScriptedProvider};
+use kassiber_net::{Gate, Ledger, Offline};
 use serde_json::{json, Value as Json};
-use std::io::{BufRead, BufReader, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const GENESIS: &str = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f";
 /// Scripts from here on belong to the book.
@@ -55,7 +55,6 @@ fn fund(seed: u8, outputs: &[(u8, u64)]) -> Transaction {
 #[derive(Default)]
 struct Chain {
     txs: Vec<Transaction>,
-    asked: Mutex<Vec<String>>,
     /// The server names a spender that does not spend it.
     lies: bool,
 }
@@ -79,7 +78,6 @@ impl Chain {
     }
 
     fn esplora(&self, path: &str) -> Option<String> {
-        self.asked.lock().unwrap().push(path.to_owned());
         if path == "/block-height/0" {
             return Some(GENESIS.into());
         }
@@ -109,7 +107,6 @@ impl Chain {
         let call: Json = serde_json::from_str(line).unwrap();
         let method = call["method"].as_str().unwrap();
         let first = call["params"][0].as_str().unwrap_or_default();
-        self.asked.lock().unwrap().push(format!("{method} {first}"));
         let touches = |tx: &Transaction| {
             let hash = |s: &ScriptBuf| script_hash(&s.to_hex_string()).unwrap() == first;
             let spends = tx.input.iter().any(|i| {
@@ -134,35 +131,21 @@ impl Chain {
     }
 }
 
-/// Answers each path by itself, in whatever order it is asked.
-fn http(chain: Arc<Chain>) -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut first = String::new();
-            if reader.read_line(&mut first).unwrap_or(0) == 0 {
-                continue;
-            }
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 2 {
-                line.clear();
-            }
-            let path = first.split(' ').nth(1).unwrap_or_default();
-            let (status, body) = match chain.esplora(path) {
-                Some(body) => ("200 OK", body),
-                None => ("404 Not Found", "{}".into()),
-            };
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-        }
-    });
-    base
+/// The same chain over HTTP, each path with its answer.
+fn http(chain: &Chain) -> ScriptedProvider {
+    let server = ScriptedProvider::new().unwrap();
+    let mut paths = vec!["block-height/0".to_owned()];
+    for tx in &chain.txs {
+        let txid = tx.compute_txid();
+        paths.push(format!("tx/{txid}"));
+        paths.extend((0..tx.output.len()).map(|n| format!("tx/{txid}/outspend/{n}")));
+    }
+    for path in paths {
+        let body = chain.esplora(&format!("/{path}")).unwrap();
+        // The same server answers a second look as well.
+        server.queue("GET", &path, vec![Reply::json(200, &body); 2]);
+    }
+    server
 }
 
 struct Online(bool);
@@ -282,8 +265,9 @@ fn follow(
         let chain = chain.clone();
         FakeJsonRpc::start(0, move |line| chain.electrum(line)).unwrap()
     };
+    let esplora = http(&chain);
     let mut answers = [
-        ("esplora", http(chain.clone())),
+        ("esplora", esplora.base_url()),
         ("electrum", electrum.url().to_owned()),
     ]
     .map(|(kind, url)| {
@@ -411,8 +395,8 @@ fn coins_of_others_limit_what_can_be_said() {
     let b = spend(&[(&a, 0)], &crowd);
     let next = spend(&[(&b, 0)], &[(MINE, 8_000)]);
     // A receipt that fits no output says nothing about the rest.
-    let net = spend(&[(&a, 0)], &[(MINE, 60_000), (2, 39_000)]);
-    let found = follow(vec![a.clone(), net], 100_000, &[(1, 55_000)], true, 3);
+    let short = spend(&[(&a, 0)], &[(MINE, 60_000), (2, 39_000)]);
+    let found = follow(vec![a.clone(), short], 100_000, &[(1, 55_000)], true, 3);
     assert_eq!(
         (&found["whole"], &found["stopped"]),
         (&json!(false), &json!(["unclear"]))
@@ -449,9 +433,10 @@ fn a_batch_names_the_payment_by_its_amount_or_not_at_all() {
         txs: vec![batch(&[(1, 100_000), (2, 100_000)])],
         ..Chain::default()
     });
+    let server = http(&chain);
     let conn = book(
         "esplora",
-        &http(chain.clone()),
+        &server.base_url(),
         &chain.txs[0],
         100_000,
         &[],
@@ -460,7 +445,7 @@ fn a_batch_names_the_payment_by_its_amount_or_not_at_all() {
     let error = ask(&conn, "sent", 3).unwrap_err();
     assert_eq!(error.code, "follow_unavailable");
     // Nobody else in it was looked at.
-    assert_eq!(chain.asked.lock().unwrap().len(), 2);
+    assert_eq!(server.requests().len(), 2);
 }
 
 #[test]
@@ -470,9 +455,10 @@ fn nothing_is_sent_before_the_reviewed_plan_or_while_offline() {
         txs: vec![a],
         ..Chain::default()
     });
+    let server = http(&chain);
     let conn = book(
         "esplora",
-        &http(chain.clone()),
+        &server.base_url(),
         &chain.txs[0],
         100_000,
         &[],
@@ -499,7 +485,7 @@ fn nothing_is_sent_before_the_reviewed_plan_or_while_offline() {
         .unwrap();
     let error = call(&conn, "follow.apply", args(&id), true).unwrap_err();
     assert_eq!(error.code, "chain_analysis_stale");
-    assert!(chain.asked.lock().unwrap().is_empty());
+    assert!(server.requests().is_empty());
     let count = |conn: &Connection| -> i64 {
         conn.query_row(
             "SELECT COUNT(*) FROM chain_analysis_observations",
@@ -575,9 +561,10 @@ fn a_server_that_does_not_answer_or_lies_leaves_the_question_open() {
         lies: true,
         ..Chain::default()
     });
+    let server = http(&chain);
     let conn = book(
         "esplora",
-        &http(chain.clone()),
+        &server.base_url(),
         &chain.txs[0],
         100_000,
         &[],

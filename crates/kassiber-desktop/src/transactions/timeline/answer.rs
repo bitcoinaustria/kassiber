@@ -36,7 +36,7 @@ const SETTLE: f64 = 2.5;
 
 #[derive(Default)]
 pub(in crate::transactions) struct Answers {
-    open: Option<Question>,
+    open: Option<Box<Question>>,
     /// A jump is on its way to a payment that has not been read yet.
     arriving: bool,
     /// Started from the toolbar: an answer leads to the next of these.
@@ -341,7 +341,7 @@ fn arrive(a: &mut App) -> bool {
             .into_iter()
             .find(|d| d.out == row.id && !matched);
         let missing = !matched && (row.missing || detour.is_some());
-        a.txs.answers.open = Some(Question {
+        a.txs.answers.open = Some(Box::new(Question {
             slot,
             wallet,
             row,
@@ -350,7 +350,7 @@ fn arrive(a: &mut App) -> bool {
             step: if missing { Step::Missing } else { Step::Ask },
             error: None,
             since: clock,
-        });
+        }));
         if matched {
             calculate(a, Step::Match);
         }
@@ -683,7 +683,7 @@ fn planned(a: &mut App, r: &Reply) {
         if let Some(Question {
             step: Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan) | Step::Found(plan),
             ..
-        }) = &mut a.txs.answers.open
+        }) = a.txs.answers.open.as_deref_mut()
         {
             plan.ticket = Some(ticket);
             plan.book = Some(book);
@@ -704,7 +704,7 @@ fn planned(a: &mut App, r: &Reply) {
     if let Some(Question {
         step: Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan) | Step::Found(plan),
         ..
-    }) = &mut a.txs.answers.open
+    }) = a.txs.answers.open.as_deref_mut()
     {
         plan.ticket = None;
         plan.artifact = Some(artifact);

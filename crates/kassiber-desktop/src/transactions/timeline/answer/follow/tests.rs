@@ -117,6 +117,7 @@ fn a_part_that_came_back_is_never_joined_as_the_whole() {
     // The missing wallet starts with the address the rest sits on.
     press(&mut rt, "history-follow-add-sent");
     assert!(rt.state.ov.add_open && !rt.state.txs.answers.showing());
+    assert_eq!(rt.state.ov.add_selected, Some("address-list"));
     assert!(rt.elements().into_iter().any(|e| {
         [e.text, e.label]
             .into_iter()
