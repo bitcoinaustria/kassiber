@@ -145,6 +145,12 @@ impl Period {
         let day = at.div_euclid(DAY);
         self.first.is_none_or(|first| day >= first) && self.last.is_none_or(|last| day <= last)
     }
+    /// Whether something paid or earned at `at` counts. A sync that could not
+    /// read everything still adds its routing days and payments, but no costs:
+    /// nothing past the last complete one does.
+    fn counts(&self, at: i64, synced_at: i64) -> bool {
+        self.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY)
+    }
 }
 
 /// A cell's text, empty where the row says nothing.
@@ -165,6 +171,54 @@ fn iso(at: i64) -> Value {
 }
 fn msat(n: i64) -> Value {
     Value::Int(n.into())
+}
+
+/// The calendar step of the series: about 10 to 45 steps over any range.
+#[derive(Clone, Copy)]
+enum Step {
+    Day,
+    Week,
+    Month,
+    Quarter,
+}
+
+impl Step {
+    /// The step for a range of `days` days.
+    fn over(days: i64) -> Self {
+        match days {
+            ..=45 => Self::Day,
+            46..=190 => Self::Week,
+            191..=1100 => Self::Month,
+            _ => Self::Quarter,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Day => "day",
+            Self::Week => "week",
+            Self::Month => "month",
+            Self::Quarter => "quarter",
+        }
+    }
+    /// The first day of the step that `day` (days since 1970) falls into;
+    /// weeks start on Monday, all in UTC.
+    fn first(self, day: i64) -> i64 {
+        let months = match self {
+            Self::Day => return day,
+            // 1970-01-01 was a Thursday.
+            Self::Week => return day - (day + 3).rem_euclid(7),
+            Self::Month => 1,
+            Self::Quarter => 3,
+        };
+        let text = kassiber_rates::time::epoch(day * DAY).unwrap_or_default();
+        let month: i64 = text.get(5..7).and_then(|m| m.parse().ok()).unwrap_or(1);
+        let first = format!(
+            "{}-{:02}-01",
+            text.get(..4).unwrap_or_default(),
+            (month - 1) / months * months + 1
+        );
+        seconds(&first).map_or(day, |at| at / DAY)
+    }
 }
 
 /// Fees of one channel, or of what no single channel explains.
@@ -207,9 +261,15 @@ struct Record {
     fee: i64,
     tag: String,
     known: bool,
-    closed: bool,
+    status: String,
     txid: String,
+    /// The syncs that first and last wrote the row.
+    seen: Option<i64>,
+    synced: String,
     peer: Value,
+    /// What the sync saw: an open channel's `send`, `receive` and `active`,
+    /// the node's `onchain` balance.
+    now: Value,
 }
 
 /// The rows of the wallet's latest sync. A wallet moved to another backend
@@ -218,7 +278,7 @@ fn records(conn: &Connection, connection: &ConnectionRef) -> Result<Vec<Record>>
     let (profile, wallet) = (py_str(&connection.profile_id), py_str(&connection.id));
     let found = rows(
         conn,
-        "SELECT record_type,channel_id,account,occurred_at,amount_msat,fee_msat,tag,status,txid,raw_json
+        "SELECT record_type,channel_id,account,occurred_at,amount_msat,fee_msat,tag,status,txid,raw_json,first_seen_at,updated_at
          FROM lightning_node_records
          WHERE profile_id=?1 AND wallet_id=?2 AND record_type IN
              ('forward_day','rebalance_day','channel_cost','channel_funds','channel_state','node_funds')
@@ -241,9 +301,12 @@ fn records(conn: &Connection, connection: &ConnectionRef) -> Result<Vec<Record>>
                 fee: int(row, "fee_msat"),
                 tag: word(row, "tag"),
                 known: word(row, "status") != "unknown",
-                closed: word(row, "status") == "closed",
+                status: word(row, "status"),
                 txid: word(row, "txid"),
+                seen: seconds(&word(row, "first_seen_at")),
+                synced: word(row, "updated_at"),
                 peer: get(&raw, "peer").cloned().unwrap_or(Value::Null),
+                now: raw,
             }
         })
         .collect())
@@ -263,7 +326,8 @@ fn funded_elsewhere(
              (SELECT COUNT(DISTINCT wallet_id||' '||channel_id) FROM lightning_node_records
               WHERE profile_id=?1 AND record_type='channel_cost' AND tag='open' AND txid=?2) AS channels
          FROM transactions
-         WHERE profile_id=?1 AND external_id=?2 AND direction='outbound' AND fee>0",
+         WHERE profile_id=?1 AND external_id=?2 AND direction='outbound' AND fee>0
+           AND COALESCE(excluded,0)=0",
         params![py_str(&connection.profile_id), txid],
     )?;
     // Several wallets of the book may have recorded the one transaction, each
@@ -350,6 +414,7 @@ fn payment_fees(
     connection: &ConnectionRef,
     period: &Period,
     total: &Fees,
+    synced_at: i64,
 ) -> Result<i64> {
     let paid: i64 = rows(
         conn,
@@ -359,7 +424,7 @@ fn payment_fees(
     )?
     .iter()
     .filter(|row| match seconds(&word(row, "occurred_at")) {
-        Some(at) => period.contains(at),
+        Some(at) => period.counts(at, synced_at),
         None => period.first.is_none() && period.last.is_none(),
     })
     .map(|row| int(row, "fee"))
@@ -378,11 +443,97 @@ fn percent(value: i128, scale: i128) -> String {
     format!("{sign}{}.{:02}", hundredths / 100, hundredths % 100)
 }
 
+/// The fees over calendar steps, every step of the range included.
+fn series(from: i64, end: i64, days: &BTreeMap<i64, Fees>) -> Value {
+    // `end` is the range's last moment.
+    let first = from.div_euclid(DAY);
+    let last = end.div_euclid(DAY).max(first);
+    let step = Step::over(last - first + 1);
+    let mut steps: BTreeMap<i64, Fees> = BTreeMap::new();
+    for day in first..=last {
+        let fees = steps.entry(step.first(day)).or_default();
+        if let Some(on) = days.get(&day) {
+            fees.add(on);
+        }
+    }
+    let rows = steps
+        .iter()
+        .map(|(day, fees)| {
+            let mut fields = vec![("start", iso(day * DAY))];
+            fields.extend(fees.fields());
+            dict(fields)
+        })
+        .collect();
+    dict([("step", s(step.name())), ("rows", Value::List(rows))])
+}
+
+/// A channel at the node's last sync. A node stops listing a channel as open
+/// when its close begins, and as closed only once that is settled on chain:
+/// a state the last sync did not write again belongs to a closing channel. Core
+/// Lightning lists it and says so itself.
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Open,
+    Closing,
+    Closed,
+}
+
+impl State {
+    fn of(row: &Record, last: &Record) -> Self {
+        match row.status.as_str() {
+            "closed" => Self::Closed,
+            "closing" => Self::Closing,
+            _ if row.synced != last.synced => Self::Closing,
+            _ => Self::Open,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Closing => "closing",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+/// The node at its last sync, whatever range the report covers. What can be
+/// sent and received counts the channels whose peer was connected, and is
+/// null where the node does not say it for every open channel.
+fn now(last: &Record, states: &[&Record]) -> Value {
+    let open: Vec<&Record> = (states.iter().copied())
+        .filter(|state| State::of(state, last) == State::Open)
+        .collect();
+    let connected = |state: &Record| truthy(value(&state.now, "active"));
+    let total = |key: &str| {
+        let known = |state: &&Record| matches!(value(&state.now, key), Value::Int(_));
+        if !open.iter().all(known) {
+            return Value::Null;
+        }
+        msat(
+            open.iter()
+                .filter(|state| connected(state))
+                .map(|state| int(&state.now, key))
+                .sum(),
+        )
+    };
+    dict([
+        ("inChannelsMsat", msat(last.amount)),
+        ("onchainMsat", value(&last.now, "onchain").clone()),
+        ("sendMsat", total("send")),
+        ("receiveMsat", total("receive")),
+        ("openChannels", Value::from(open.len())),
+        (
+            "connectedChannels",
+            Value::from(open.iter().filter(|state| connected(state)).count()),
+        ),
+    ])
+}
+
 pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
     let connection = resolve_connection(conn, args)?;
     let period = Period::new(args)?;
     let records = records(conn, &connection)?;
-    let synced = records.iter().find(|r| r.kind == "node_funds");
+    let last = records.iter().find(|r| r.kind == "node_funds");
     let mut payload = dict([
         (
             "connection",
@@ -392,14 +543,11 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
                 ("kind", s(connection.kind.as_str())),
             ]),
         ),
-        (
-            "syncedAt",
-            synced.and_then(|r| r.at).map_or(Value::Null, iso),
-        ),
+        ("syncedAt", last.and_then(|r| r.at).map_or(Value::Null, iso)),
     ]);
-    let Some(synced_at) = synced.and_then(|r| r.at) else {
+    let Some((last, synced_at)) = last.and_then(|r| Some((r, r.at?))) else {
         // Never synced, or last synced by a build that stored none of this.
-        for key in ["period", "summary"] {
+        for key in ["period", "summary", "now", "series"] {
             kassiber_envelope::set(&mut payload, key, Value::Null);
         }
         kassiber_envelope::set(&mut payload, "channels", Value::List(Vec::new()));
@@ -417,6 +565,7 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         }
     }
     let mut fees: BTreeMap<&str, Fees> = BTreeMap::new();
+    let mut days: BTreeMap<i64, Fees> = BTreeMap::new();
     let mut first = synced_at;
     for record in &records {
         let id = if record.channel.is_empty() {
@@ -435,16 +584,25 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         if let Some(at) = at.filter(|_| record.kind != "node_funds") {
             first = first.min(at);
         }
-        if at.is_some_and(|at| !period.contains(at)) {
+        let inside = match at {
+            Some(at) => period.counts(at, synced_at),
+            // An undated fee was paid before a sync first saw it.
+            None => (period.first).is_none_or(|day| record.seen.is_none_or(|at| at >= day * DAY)),
+        };
+        if !inside {
             continue;
         }
-        let fees = fees.entry(slot).or_default();
+        let mut own = Fees::default();
         match record.kind.as_str() {
-            "forward_day" => fees.routing += cost,
-            "rebalance_day" => fees.rebalance += cost,
-            "channel_cost" if is_known => fees.onchain += cost,
-            "channel_cost" => fees.unknown += 1,
-            _ => {}
+            "forward_day" => own.routing = cost,
+            "rebalance_day" => own.rebalance = cost,
+            "channel_cost" if is_known => own.onchain = cost,
+            "channel_cost" => own.unknown = 1,
+            _ => continue,
+        }
+        fees.entry(slot).or_default().add(&own);
+        if let Some(at) = at {
+            days.entry(at.div_euclid(DAY)).or_default().add(&own);
         }
     }
     let mut total = Fees::default();
@@ -452,14 +610,19 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         total.add(fees);
     }
     // The first day is the day of the node's first record, not its start.
-    let from = period.first.map_or(first, |day| (day * DAY).max(first));
     let to = period
         .last
         .map_or(synced_at, |day| ((day + 1) * DAY).min(synced_at));
+    // A range before the node's first record is all zeros, and still a range.
+    let from = match period.first {
+        Some(day) if first < to => (day * DAY).max(first),
+        Some(day) => day * DAY,
+        None => first.min(to - 1),
+    };
     let mut summary = total.fields();
     summary.push((
         "paymentFeesMsat",
-        msat(payment_fees(conn, &connection, &period, &total)?),
+        msat(payment_fees(conn, &connection, &period, &total, synced_at)?),
     ));
     let exposure =
         Funds::new(conn, &connection, &records)?.and_then(|funds| funds.exposure(from, to));
@@ -473,6 +636,10 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         .filter(|(_, time)| total.unknown == 0 && *time >= SHORTEST_RATE)
         .map(|(e, _)| percent(i128::from(total.result()) * YEAR * 100, e));
     summary.push(("yearlyRatePercent", rate.map_or(Value::Null, s)));
+    let moves = |state: &Record, key: &str| match State::of(state, last) {
+        State::Open => value(&state.now, key).clone(),
+        _ => Value::Null,
+    };
     let channel = |state: &Record, fees: Fees| {
         let mut fields = vec![
             ("id", s(state.channel.as_str())),
@@ -488,10 +655,27 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
                 },
             ),
             ("openedAt", state.at.map_or(Value::Null, iso)),
-            ("closed", Value::Bool(state.closed)),
+            ("state", s(State::of(state, last).name())),
+            // What it could move at the last sync; null unless it is open.
+            ("sendMsat", moves(state, "send")),
+            ("receiveMsat", moves(state, "receive")),
+            ("connected", moves(state, "active")),
         ];
         fields.extend(fees.fields());
         dict(fields)
+    };
+    // Nothing is known of days after the last sync: that is no zero.
+    let known = period.first.is_none_or(|day| day * DAY <= synced_at);
+    let (covered, summary, series) = if known {
+        // `to` is the first moment after the range.
+        let end = if to == synced_at { to } else { to - 1 };
+        (
+            dict([("start", iso(from)), ("end", iso(end))]),
+            dict(summary),
+            series(from, end, &days),
+        )
+    } else {
+        (Value::Null, Value::Null, Value::Null)
     };
     let channels: Vec<Value> = states
         .iter()
@@ -505,8 +689,10 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         .collect();
     let other = fees.get("").copied().unwrap_or_default();
     for (key, value) in [
-        ("period", dict([("start", iso(from)), ("end", iso(to))])),
-        ("summary", dict(summary)),
+        ("period", covered),
+        ("summary", summary),
+        ("now", now(last, &states)),
+        ("series", series),
         ("channels", Value::List(channels)),
         ("unattributed", dict(other.fields())),
     ] {
@@ -533,11 +719,10 @@ pub fn export_csv(conn: &Connection, args: &Value, path: &Path) -> Result<Value>
     let report = report(conn, args)?;
     let summary = value(&report, "summary");
     if matches!(summary, Value::Null) {
-        return Err(AppError::new(
-            "lightning_result_unavailable",
-            "This node has not been synced yet.",
-        )
-        .with_hint("Sync the wallet once, then export again."));
+        return Err(
+            AppError::new("lightning_result_unavailable", unavailable(&report))
+                .with_hint("Sync the wallet, then export again."),
+        );
     }
     const FEES: [&str; 4] = [
         "routingIncomeMsat",
@@ -569,7 +754,7 @@ pub fn export_csv(conn: &Connection, args: &Value, path: &Path) -> Result<Value>
         let about = [
             word(row, "openedBy"),
             word(row, "openedAt"),
-            if truthy(value(row, "closed")) {
+            if word(row, "state") == "closed" {
                 "yes"
             } else {
                 "no"
@@ -595,6 +780,21 @@ pub fn export_csv(conn: &Connection, args: &Value, path: &Path) -> Result<Value>
     ]))
 }
 
+/// Why the report states no result.
+fn unavailable(report: &Value) -> String {
+    let synced = word(report, "syncedAt");
+    match synced.get(..10) {
+        Some(day) => format!("Last synced on {day}, before this range: nothing is known of it yet."),
+        // Core Lightning keeps the fees in its bookkeeper; without it, or
+        // while another read fails, no sync is complete.
+        None if word(value(report, "connection"), "kind") == "coreln" => {
+            "No complete sync of this node yet. Its result needs Core Lightning's bookkeeper plugin."
+                .into()
+        }
+        None => "This node has not been synced yet.".into(),
+    }
+}
+
 /// The command line's reading of the report.
 pub fn render(report: &Value) -> String {
     let title = format!(
@@ -608,7 +808,7 @@ pub fn render(report: &Value) -> String {
     ];
     let summary = value(report, "summary");
     if matches!(summary, Value::Null) {
-        lines.push("Not synced yet. Sync this wallet once to see its result.".into());
+        lines.push(unavailable(report));
         return lines.join("\n");
     }
     let period = value(report, "period");
@@ -643,6 +843,17 @@ pub fn render(report: &Value) -> String {
         "Own payments, not counted",
         sat(value(summary, "paymentFeesMsat")),
     );
+    let now = value(report, "now");
+    for (label, key) in [
+        ("In channels now", "inChannelsMsat"),
+        ("On chain now", "onchainMsat"),
+        ("Can send now", "sendMsat"),
+        ("Can receive now", "receiveMsat"),
+    ] {
+        if !matches!(value(now, key), Value::Null) {
+            row(label, sat(value(now, key)));
+        }
+    }
     let unknown = int(summary, "unknownOnchainFees");
     if unknown > 0 {
         lines.push(String::new());
@@ -667,14 +878,9 @@ pub fn render(report: &Value) -> String {
     };
     if let Value::List(rows) = value(report, "channels") {
         for row in rows {
-            let state = if truthy(value(row, "closed")) {
-                "closed"
-            } else {
-                "open"
-            };
             channel(
                 word(row, "shortChannelId"),
-                state,
+                &word(row, "state"),
                 word(row, "openedBy"),
                 row,
             );

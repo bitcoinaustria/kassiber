@@ -263,6 +263,13 @@ fn a_node_result_is_fees_earned_less_what_the_channels_cost() {
         500_000,
     );
     stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    // An import of the same transaction the owner excluded adds nothing.
+    ledger(conn, "node", "again", "withdrawal", 50, -1, 700_000);
+    conn.execute(
+        "UPDATE transactions SET external_id='tx-c', excluded=1 WHERE id='again'",
+        [],
+    )
+    .unwrap();
     // The backend the node was on before keeps its rows; they are not added.
     stored(
         conn,
@@ -309,11 +316,31 @@ fn a_node_result_is_fees_earned_less_what_the_channels_cost() {
     // A forward over a channel the node no longer lists is said so.
     assert_eq!(msat(v(&report, "unattributed"), "resultMsat"), 7_000);
 
+    // 101 days in weeks from Monday, the first one before the first record.
+    let series = v(&report, "series");
+    assert_eq!(text(series, "step"), "week");
+    let weeks: Vec<_> = list(v(series, "rows"))
+        .iter()
+        .map(|row| (&text(row, "start")[..10], msat(row, "resultMsat")))
+        .collect();
+    assert_eq!((weeks.len(), weeks[0]), (15, ("2025-12-29", -2_000_000)));
+    assert_eq!(
+        weeks.iter().filter(|(_, n)| *n != 0).collect::<Vec<_>>(),
+        [
+            &("2025-12-29", -2_000_000),
+            &("2026-01-05", 1_500),
+            &("2026-02-16", -500_000),
+            &("2026-03-02", 39_007_500),
+        ]
+    );
+
     // Both days count, whole: only the opening of `c` falls into this range.
     let report = run(conn, &[("start", "2026-02-20"), ("end", "2026-03-01")]);
     let summary = v(&report, "summary");
     assert_eq!(msat(summary, "resultMsat"), -500_000);
     assert_eq!(msat(summary, "averageFundsMsat"), 15_000_000_000);
+    assert_eq!(text(v(&report, "series"), "step"), "day");
+    assert_eq!(list(v(v(&report, "series"), "rows")).len(), 10);
     // Ten days say nothing about a year.
     assert_eq!(*v(summary, "yearlyRatePercent"), Value::Null);
 }
@@ -398,6 +425,193 @@ fn a_missing_fee_or_balance_is_missing_and_never_assumed() {
     .unwrap();
     let report = run(conn, &[]);
     assert_eq!(*v(v(&report, "summary"), "averageFundsMsat"), Value::Null);
+}
+
+/// What the node could move at its last sync: a channel whose peer was away
+/// counts as open but moves nothing, and one the node says nothing about
+/// leaves the totals unknown.
+#[test]
+fn the_current_balances_are_the_latest_syncs_own() {
+    let (_root, book) = node_book();
+    let conn = book.connection();
+    sample(conn);
+    stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    let say = |id: &str, raw: &str| {
+        let changed = conn
+            .execute(
+                "UPDATE lightning_node_records SET raw_json=?2
+                 WHERE record_type=?1 OR (record_type='channel_state' AND channel_id=?1)",
+                params![id, raw],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    };
+    say("a", r#"{"active": true, "receive": 3000, "send": 7000}"#);
+    let now = |key: &str| v(v(&run(conn, &[]), "now"), key).clone();
+    assert_eq!(now("sendMsat"), Value::Null);
+    say("c", r#"{"active": false, "receive": 50, "send": 60}"#);
+    say("node_funds", r#"{"onchain": 9000}"#);
+    let figures = [
+        "sendMsat",
+        "receiveMsat",
+        "onchainMsat",
+        "inChannelsMsat",
+        "openChannels",
+        "connectedChannels",
+    ]
+    .map(now);
+    assert_eq!(figures, [7000, 3000, 9000, HELD, 2, 1].map(Value::from));
+}
+
+/// LND lists a closing channel neither as open nor as closed until its close is
+/// settled, Core Lightning says that it is closing: it is no longer usable, and
+/// not gone either.
+#[test]
+fn a_channel_is_closing_when_the_last_sync_says_so_or_no_longer_lists_it() {
+    let (_root, book) = node_book();
+    let conn = book.connection();
+    sample(conn);
+    stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    let raw = r#"{"active": true, "peer": "ACINQ", "receive": 3000, "send": 7000}"#;
+    conn.execute(
+        "UPDATE lightning_node_records SET raw_json=?1, updated_at=CASE WHEN channel_id='a' THEN 'before' ELSE updated_at END
+         WHERE record_type='channel_state'",
+        [raw],
+    )
+    .unwrap();
+    let report = run(conn, &[]);
+    let shown: Vec<_> = list(v(&report, "channels"))
+        .iter()
+        .map(|c| (text(c, "id"), text(c, "state"), v(c, "sendMsat").clone()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("a", "closing", Value::Null),
+            ("c", "open", Value::from(7000)),
+            ("b", "closed", Value::Null),
+        ]
+    );
+    let now = v(&report, "now");
+    assert_eq!(
+        (msat(now, "openChannels"), msat(now, "sendMsat")),
+        (1, 7000)
+    );
+
+    conn.execute(
+        "UPDATE lightning_node_records SET status='closing' WHERE record_type='channel_state' AND channel_id='c'",
+        [],
+    )
+    .unwrap();
+    let report = run(conn, &[]);
+    assert_eq!(text(&list(v(&report, "channels"))[1], "state"), "closing");
+    assert_eq!(msat(v(&report, "now"), "openChannels"), 0);
+}
+
+/// The book knows nothing of days after the last sync, and says so instead
+/// of a zero; the node's balances are still told.
+#[test]
+fn a_range_after_the_last_sync_has_no_result() {
+    let (root, book) = node_book();
+    let conn = book.connection();
+    sample(conn);
+    stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    // Day 100 is 2026-04-11.
+    let report = run(conn, &[("start", "2026-04-12")]);
+    for key in ["summary", "series", "period"] {
+        assert_eq!(*v(&report, key), Value::Null, "{key}");
+    }
+    assert_eq!(msat(v(&report, "now"), "inChannelsMsat"), HELD);
+    let file = root.path().join("later.csv");
+    let args = dict([
+        ("connection", s("Node")),
+        ("start", s("2026-04-12")),
+        ("file", s(file.to_str().unwrap())),
+    ]);
+    let refused =
+        kassiber_reports::execute(conn, "reports.export-lightning-profitability-csv", &args)
+            .unwrap_err();
+    assert_eq!(refused.code, "lightning_result_unavailable");
+    assert!(refused.message.contains("2026-04-11"), "{refused:?}");
+    // The last day of a range is the last one included.
+    let report = run(conn, &[("start", "2026-01-05"), ("end", "2026-02-01")]);
+    let period = v(&report, "period");
+    assert_eq!(text(period, "end"), "2026-02-01T23:59:59Z");
+    // Routing days a later, incomplete sync added wait for the next complete one.
+    // So do the fees of the payments it added.
+    stored(conn, "lnd", "forward_day", "", "short-a", Some(101), 1, 900);
+    ledger(conn, "node", "late", "lnd_pay", 101, -1, 70_000);
+    let summary = v(&run(conn, &[]), "summary").clone();
+    let figures = ["routingIncomeMsat", "paymentFeesMsat"].map(|key| msat(&summary, key));
+    assert_eq!(figures, [40_009_000, 300_000]);
+
+    // The day of a sync on the stroke of midnight is in the chart, as it is in the sum.
+    stored(conn, "lnd", "forward_day", "", "short-a", Some(100), 1, 800);
+    let report = run(conn, &[("start", "2026-04-09")]);
+    let days: Vec<_> = list(v(v(&report, "series"), "rows"))
+        .iter()
+        .map(|row| msat(row, "routingIncomeMsat"))
+        .collect();
+    assert_eq!(days, [0, 0, 800]);
+    assert_eq!(msat(v(&report, "summary"), "routingIncomeMsat"), 800);
+}
+
+/// A fee without a date was paid before a sync first saw it: later ranges
+/// cannot contain it.
+#[test]
+fn an_undated_fee_counts_until_the_sync_that_found_it() {
+    let (_root, book) = node_book();
+    let conn = book.connection();
+    sample(conn);
+    stored(conn, "lnd", "channel_cost", "close", "a", None, 0, -1);
+    stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    conn.execute(
+        "UPDATE lightning_node_records SET first_seen_at=?1 WHERE status='unknown'",
+        [at(40)],
+    )
+    .unwrap();
+    let missing = |start: &str| {
+        let report = run(conn, &[("start", start)]);
+        msat(v(&report, "summary"), "unknownOnchainFees")
+    };
+    // Day 40 is 2026-02-10.
+    assert_eq!((missing("2026-02-10"), missing("2026-02-11")), (1, 0));
+    assert_eq!(msat(v(&run(conn, &[]), "summary"), "unknownOnchainFees"), 1);
+}
+
+/// Steps follow the calendar and cover the whole range, empty ones included.
+#[test]
+fn long_ranges_are_told_in_months_and_quarters() {
+    let (_root, book) = node_book();
+    let conn = book.connection();
+    let row = |kind: &str, id: &str, day, fee| stored(conn, "lnd", kind, "", id, Some(day), 1, fee);
+    row("forward_day", "x", 31, 5_000);
+    row("node_funds", "", 400, 0);
+    let steps = |report: &Value| -> (String, Vec<(String, i64)>) {
+        let series = v(report, "series");
+        let rows = list(v(series, "rows"))
+            .iter()
+            .map(|r| {
+                (
+                    text(r, "start")[..10].to_owned(),
+                    msat(r, "routingIncomeMsat"),
+                )
+            })
+            .collect();
+        (text(series, "step").to_owned(), rows)
+    };
+    let (step, rows) = steps(&run(conn, &[]));
+    assert_eq!((step.as_str(), rows.len()), ("month", 13));
+    assert_eq!(rows[0], ("2026-02-01".into(), 5_000));
+    assert_eq!(rows[12], ("2027-02-01".into(), 0));
+    conn.execute(
+        "UPDATE lightning_node_records SET occurred_at='2030-01-02T00:00:00Z' WHERE record_type='node_funds'",
+        [],
+    )
+    .unwrap();
+    let (step, rows) = steps(&run(conn, &[]));
+    assert_eq!((step.as_str(), rows.len()), ("quarter", 17));
+    assert_eq!(rows[0], ("2026-01-01".into(), 5_000));
 }
 
 #[test]

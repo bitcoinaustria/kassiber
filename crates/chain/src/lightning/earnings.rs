@@ -9,9 +9,11 @@
 //!   channel, `unknown` where the node has no record of it, never estimated;
 //! - `channel_funds`: what an open brought into the node's channels and a
 //!   close took out of them, signed;
-//! - `channel_state`: one row per channel; `node_funds`: the node's own
-//!   balance over all channels at the sync, which the report's own arithmetic
-//!   must reproduce before it states average funds.
+//! - `channel_state`: one row per channel, an open one with what it can send
+//!   and receive; `node_funds`: the node's own balance over all channels,
+//!   which the report's own arithmetic must reproduce before it states average
+//!   funds, and its on-chain balance. Both hold the latest sync only: a sync
+//!   overwrites them, so no history of balances builds up.
 //!
 //! No route, peer key, invoice or payment reaches these rows. A payment's
 //! first hop is kept only as the node's own channel id.
@@ -126,6 +128,8 @@ pub struct LndChannels<'a> {
     /// `/v1/transactions`, or `None` when the macaroon may not read it: the
     /// mining fees are then unknown instead of zero.
     pub transactions: Option<&'a [Value]>,
+    /// `/v1/balance/blockchain`, or `None` like the transactions.
+    pub onchain: Option<&'a Value>,
 }
 
 /// LND's `chan_id` as the short channel id every other tool shows: the block,
@@ -161,6 +165,31 @@ fn out_total(tx: &Value) -> Result<BigInt> {
         total += sat(field(output, "amount"))?;
     }
     Ok(total)
+}
+
+/// `local_balance` and `remote_balance` less the reserve of each side.
+fn liquidity(row: &Value) -> Result<Liquidity> {
+    let side = |balance: &str, constraints: &str, older: &str| -> Result<BigInt> {
+        let reserve = match field(field(row, constraints), "chan_reserve_sat") {
+            Value::Null => field(row, older),
+            reserve => reserve,
+        };
+        let free = integer(field(row, balance))? - integer(reserve)?;
+        Ok(free.max(BigInt::from(0)) * 1000u32)
+    };
+    Ok(Liquidity {
+        send: side(
+            "local_balance",
+            "local_constraints",
+            "local_chan_reserve_sat",
+        )?,
+        receive: side(
+            "remote_balance",
+            "remote_constraints",
+            "remote_chan_reserve_sat",
+        )?,
+        active: lnd_truthy(field(row, "active")),
+    })
 }
 
 /// Mining fees and channel balances from LND's own wallet transactions,
@@ -245,6 +274,8 @@ impl<'a> LndChain<'a> {
     }
 }
 
+/// A transaction pays a channel's fee once, whatever the sync took it for:
+/// the tag is no part of the row's identity.
 pub(super) fn cost(
     tag: &'static str,
     channel: &PyStr,
@@ -254,7 +285,7 @@ pub(super) fn cost(
 ) -> Result<Value> {
     Row {
         kind: "channel_cost",
-        external_id: format!("{tag}:{txid}:{}", py_str(&Value::Str(channel.clone()))),
+        external_id: format!("{txid}:{}", py_str(&Value::Str(channel.clone()))),
         occurred_at: at,
         channel_id: Some(channel.clone()),
         status: if fee.is_some() { "known" } else { UNKNOWN },
@@ -284,17 +315,36 @@ pub(super) fn funds(
     .value()
 }
 
-/// `opened_by_us` and the peer's name, `None` for a private channel.
+/// What an open channel can move at the sync, beyond the reserve each side
+/// must keep in it; `active` while its peer is connected.
+pub(super) struct Liquidity {
+    pub send: BigInt,
+    pub receive: BigInt,
+    pub active: bool,
+}
+
+/// `opened_by_us`, whether it is `open`, `closing` or `closed`, and the peer's name, `None` for
+/// a private channel.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn state(
     channel: &PyStr,
     short: Option<PyStr>,
     capacity: BigInt,
     opened_by_us: Option<bool>,
-    closed: bool,
+    status: &'static str,
     at: Option<String>,
     peer: Option<PyStr>,
+    liquidity: Option<Liquidity>,
 ) -> Result<Value> {
+    let mut raw: Vec<(&str, Value)> = Vec::new();
+    if let Some(peer) = peer {
+        raw.push(("peer", Value::Str(peer)));
+    }
+    if let Some(now) = liquidity {
+        raw.push(("send", Value::Int(now.send)));
+        raw.push(("receive", Value::Int(now.receive)));
+        raw.push(("active", Value::Bool(now.active)));
+    }
     Row {
         kind: "channel_state",
         external_id: py_str(&Value::Str(channel.clone())),
@@ -307,20 +357,22 @@ pub(super) fn state(
             Some(false) => "remote",
             None => UNKNOWN,
         },
-        status: if closed { "closed" } else { "open" },
-        raw: peer.map(|peer| dict([("peer", Value::Str(peer))])),
+        status,
+        raw: Some(dict(raw)),
         ..Row::default()
     }
     .value()
 }
 
-/// The node's own balance over its open channels at the sync.
-pub(super) fn node_funds(at: &str, amount: BigInt) -> Result<Value> {
+/// The node's own balance over its open channels at the sync, and in its
+/// on-chain wallet where the node says it.
+pub(super) fn node_funds(at: &str, amount: BigInt, onchain: Option<BigInt>) -> Result<Value> {
     Row {
         kind: "node_funds",
         external_id: "latest".into(),
         occurred_at: Some(at.to_owned()),
         amount,
+        raw: onchain.map(|onchain| dict([("onchain", Value::Int(onchain))])),
         ..Row::default()
     }
     .value()
@@ -352,13 +404,15 @@ pub fn lnd_earning_records(
     records.extend(lnd_wallet::rebalance_days(history)?.rows("rebalance_day")?);
 
     let chain = LndChain::new(channels.transactions);
+    // A canceled funding never became a channel.
+    let canceled = |row: &&Value| upper_text(field(row, "close_type")) == "FUNDING_CANCELED";
     // A channel that closed between the two reads is in both answers: it is closed.
     let gone: std::collections::BTreeSet<PyStr> =
         channels.closed.iter().filter_map(point).collect();
     let still_open = |row: &&Value| point(row).is_none_or(|point| !gone.contains(&point));
     let rows: Vec<(&Value, bool)> = (channels.open.iter().filter(still_open))
         .map(|row| (row, false))
-        .chain(channels.closed.iter().map(|row| (row, true)))
+        .chain((channels.closed.iter().filter(|row| !canceled(row))).map(|row| (row, true)))
         .collect();
     // One funding transaction may open several of the node's channels.
     let mut funded: BTreeMap<String, Vec<PyStr>> = BTreeMap::new();
@@ -384,9 +438,10 @@ pub fn lnd_earning_records(
             short_channel(field(row, "chan_id")),
             capacity.clone(),
             opener,
-            *closed,
+            if *closed { "closed" } else { "open" },
             opened_at.clone(),
             lnd_alias(field(row, "peer_alias")).filter(|_| !private),
+            if *closed { None } else { Some(liquidity(row)?) },
         )?);
         if opener == Some(true) {
             let siblings = &funded[&txid];
@@ -426,7 +481,9 @@ pub fn lnd_earning_records(
             left += fee.clone().unwrap_or_default();
             records.push(cost("close", &point, &closing, closed_at.clone(), fee)?);
         }
-        records.push(funds("close", &point, closed_at, -left)?);
+        if left != BigInt::from(0) {
+            records.push(funds("close", &point, closed_at, -left)?);
+        }
         for resolution in list(row, "resolutions") {
             let outpoint = field(resolution, "outpoint");
             let key = format!(
@@ -439,7 +496,11 @@ pub fn lnd_earning_records(
         }
     }
     records.extend(sweeps(&chain, channels.closed, &resolved, &resolved_by)?);
-    records.push(node_funds(synced_at, own)?);
+    let onchain = match channels.onchain.map(|b| field(b, "total_balance")) {
+        None | Some(Value::Null) => None,
+        Some(total) => Some(sat(total)?),
+    };
+    records.push(node_funds(synced_at, own, onchain)?);
     Ok(records)
 }
 

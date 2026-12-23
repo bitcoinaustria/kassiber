@@ -203,8 +203,17 @@ node syncs store what they need in `lightning_node_records`
 | `rebalance_day` | UTC day and outgoing channel | fees of payments that settled the node's own invoice |
 | `channel_cost` | channel and transaction | the mining fee this node paid to open, close or sweep the channel, or `unknown` |
 | `channel_funds` | channel and open or close | what it brought into or took out of the node's channels |
-| `channel_state` | channel | short id, size, who opened it, open or closed, a public peer's alias |
-| `node_funds` | node | its own balance over open channels at the last sync |
+| `channel_state` | channel | short id, size, who opened it, open or closed, a public peer's alias; for an open one what it can send and receive, and whether its peer was connected |
+| `node_funds` | node | its own balance over open channels and in its on-chain wallet |
+
+The last two hold the latest sync only. Each sync overwrites them, so the book
+never collects a history of channel balances, which would tell payments apart
+(Tier 2).
+
+A peer's alias is public gossip. LND adds it to its channel list when asked
+(`peer_alias_lookup`); for Core Lightning the sync looks up each public
+channel's peer in the gossip the node already holds (`listnodes <id>`). A
+private channel's peer is neither looked up nor named.
 
 No route, peer key, invoice or payment is among them. Of a payment's route
 only the first hop is read, which is the node's own channel. A day's sums
@@ -214,12 +223,19 @@ day (`autoclean`), not that it earned less.
 **Where the costs come from.** Core Lightning's bookkeeper states every mining
 and rebalance fee with its channel (`bkpr-listincome`); fees of its own
 on-chain wallet are no channel's cost. LND states none, so they are its own
-arithmetic over one more read, `/v1/transactions`: the funding transaction's
+arithmetic over its wallet's transactions (`/v1/transactions`): the funding transaction's
 fee, split evenly over the channels it opened; for the opener, what a closing
 transaction leaves out of the channel's capacity, and an anchor nobody swept;
 a sweep's inputs less its output. A fee that cannot be computed that way, or a
 macaroon that may not read on-chain transactions, leaves the cost `unknown`.
-It is never estimated and never counted as zero.
+So does a Core Lightning channel the node opened without a fee in its
+bookkeeper, because other coins funded it. It is never estimated and never
+counted as zero. A fee once known stays known when a later sync cannot read it.
+
+**When a read fails.** Core Lightning's result rows are written only by a sync
+that read channels, forwards, payments and the bookkeeper's income and events.
+Otherwise the rows of the last complete sync stand, and the report ends with
+that sync's day.
 
 ### The Lightning result
 
@@ -234,6 +250,18 @@ Average funds are the node's own balance over time, rebuilt from
 arithmetic reproduces `node_funds` to the satoshi LND rounds each channel to;
 otherwise history is missing and the figure is null. The yearly rate also
 needs every mining fee to be known and 30 days of history.
+
+The report also states the node as the last sync left it (`now`): funds in
+channels and on-chain, and what it can send and receive. That is each side's
+balance less the reserve it must keep, over channels whose peer was connected.
+A channel the last sync no longer listed is `closing`: LND lists a channel
+neither as open nor as closed until its close is settled on chain. A range
+that begins after the last sync has no result, which is not a result of zero.
+A fee without a date counts in ranges that begin before the sync that first
+saw it.
+`series` splits the same fees into calendar steps in UTC: days up to 45 days,
+weeks up to 190, months up to three years, then quarters. The desktop's node
+page is drawn from this report alone and contacts no node.
 
 The CSV has one line per channel and leaves peer names out. It is written
 through the shared CSV writer; storage failures use `export_write_failed`, and

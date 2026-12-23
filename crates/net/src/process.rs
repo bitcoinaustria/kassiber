@@ -35,6 +35,9 @@ pub enum ClnMethod {
     ListBalances,
     ListAccountEvents,
     ListClosedChannels,
+    /// One node of the gossip the user's node already holds, by its public
+    /// key; the only method with a parameter.
+    ListNode([u8; 33]),
 }
 
 impl ClnMethod {
@@ -50,6 +53,28 @@ impl ClnMethod {
             Self::ListBalances => "bkpr-listbalances",
             Self::ListAccountEvents => "bkpr-listaccountevents",
             Self::ListClosedChannels => "listclosedchannels",
+            Self::ListNode(_) => "listnodes",
+        }
+    }
+
+    /// `listnodes` for a node's compressed public key in hex, and for
+    /// nothing else: no other text reaches a command line.
+    pub fn list_node(id: &str) -> Option<Self> {
+        let mut key = [0; 33];
+        if id.len() != 66 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        for (byte, at) in key.iter_mut().zip((0..66).step_by(2)) {
+            *byte = u8::from_str_radix(&id[at..at + 2], 16).ok()?;
+        }
+        matches!(key[0], 2 | 3).then_some(Self::ListNode(key))
+    }
+
+    /// The method's one parameter.
+    pub fn parameter(self) -> Option<String> {
+        match self {
+            Self::ListNode(key) => Some(key.iter().map(|b| format!("{b:02x}")).collect()),
+            _ => None,
         }
     }
 }
@@ -160,6 +185,7 @@ impl Route {
         }
         command
             .arg(method.name())
+            .args(method.parameter())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -331,6 +357,24 @@ mod tests {
                 "bkpr-listaccountevents"
             ]
         );
+    }
+
+    #[test]
+    fn only_a_public_key_becomes_the_parameter_of_a_node_lookup() {
+        let key = format!("02{}", "Ab".repeat(32));
+        let method = ClnMethod::list_node(&key).unwrap();
+        assert_eq!(method.name(), "listnodes");
+        assert_eq!(method.parameter(), Some(key.to_lowercase()));
+        assert_eq!(ClnMethod::ListPays.parameter(), None);
+        for other in [
+            "",
+            "--commando=x",
+            &key[2..],
+            &format!("05{}", "ab".repeat(32)),
+            &format!("02{}", "é".repeat(32)),
+        ] {
+            assert_eq!(ClnMethod::list_node(other), None, "{other}");
+        }
     }
 
     #[test]

@@ -2166,7 +2166,8 @@ request-local grant on completion or failure. It reads fixed
 1000-event/payment/invoice pages, including private-peer alias
 lookups, and never follows redirects or retries directly around a proxy.
 Errors omit raw node bodies. A wallet sync also reads the node wallet's
-transactions (`/v1/transactions`) for the mining fees of its channels.
+transactions (`/v1/transactions`) for the mining fees of its channels, and its
+balance (`/v1/balance/blockchain`).
 
 The native CLN client gates `lightning-cli` launch
 through `kassiber-net` for local IPC; commando configurations are refused

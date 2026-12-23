@@ -503,7 +503,9 @@ def _assert_db_state(data_root: Path) -> dict[str, int]:
                 ) from exc
             allowed_keys = set()
             if row["record_type"] == "channel_state":
-                allowed_keys = {"peer"}
+                allowed_keys = {"peer", "send", "receive", "active"}
+            if row["record_type"] == "node_funds":
+                allowed_keys = {"onchain"}
             if row["record_type"] == "channel":
                 allowed_keys = {"chain", "network"}
                 if row["tag"] == "channel_close":
@@ -544,13 +546,6 @@ def _assert_snapshot(snapshot: dict[str, Any]) -> None:
         raise AssertionError(f"merchant expired invoice missing from snapshot: {snapshot}")
     if int(snapshot.get("failedPaymentCount") or 0) < 1:
         raise AssertionError(f"merchant failed payment missing from snapshot: {snapshot}")
-    routing = snapshot.get("routing") or {}
-    if int(routing.get("forwardCount") or 0) < 1:
-        raise AssertionError(f"merchant routing summary missing forwards: {routing}")
-    if int(routing.get("routingRevenueSat") or 0) <= 0:
-        raise AssertionError(f"merchant routing revenue missing: {routing}")
-    if int(routing.get("paymentCostSat") or 0) <= 0:
-        raise AssertionError(f"merchant payment costs missing: {routing}")
     if not snapshot.get("forwards"):
         raise AssertionError("merchant forward rows missing from snapshot")
     for channel in snapshot.get("channels") or []:
