@@ -10749,5 +10749,15 @@
       "a_later_sync_never_forgets_a_fee_and_never_keeps_a_balance"
     ],
     "rule": "What an open brought in is not rewritten by the closing summary."
+  },
+  {
+    "id": "cln-circular-unread-income",
+    "file": "crates/wallets/src/sync/node.rs",
+    "find": "method == \"bkpr-listincome\"",
+    "replace": "method == \"none\"",
+    "expect_failing": [
+      "a_circular_payment_books_its_receive_side_once"
+    ],
+    "rule": "Without the bookkeeper's income no invoice is taken for a missing receipt."
   }
 ]
