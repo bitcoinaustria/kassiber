@@ -422,9 +422,24 @@ impl Report {
 
     /// The book's current tax year, the only one a planned sale can still join.
     pub fn current_year(&self) -> i32 {
-        use crate::reports::books::settings_model::{today, year_containing};
-        let start = self.tax_year.as_ref().map_or((1, 1), |(start, _)| *start);
-        year_containing(start, today()).0.y
+        self.year_at(crate::format::now_secs())
+    }
+
+    /// The tax year of an instant (seconds since 1970) in the zone the core cuts years in: on
+    /// New Year's Eve an Austrian book is a year ahead of UTC for an hour.
+    fn year_at(&self, secs: f64) -> i32 {
+        use crate::format::Day;
+        let (zone, start) = self.year_cut();
+        let (days, rest) = ((secs / 86_400.0).floor(), secs.rem_euclid(86_400.0) as u32);
+        let utc = Day::from_epoch_days(days as i64);
+        let (hours, minutes, seconds) = (rest / 3600, rest / 60 % 60, rest % 60);
+        let instant = format!("{}T{hours:02}:{minutes:02}:{seconds:02}Z", utc.iso());
+        let day = crate::tax_calendar::local_day(&zone, &instant)
+            .and_then(|day| Day::parse(&day))
+            .unwrap_or(utc);
+        crate::reports::books::settings_model::year_containing(start, day)
+            .0
+            .y
     }
 
     /// The years the picker lists: the report's, the shown and the current one, newest first.
@@ -1184,6 +1199,16 @@ pub fn encode(s: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_current_year_follows_the_books_zone() {
+        // 31 December 2026, 23:30 UTC.
+        let secs = 1_798_759_800.0;
+        let at = Report::parse(&serde_json::json!({"jurisdictionCode": "AT"}));
+        let generic = Report::parse(&serde_json::json!({"jurisdictionCode": "GENERIC"}));
+        assert_eq!((at.year_at(secs), generic.year_at(secs)), (2027, 2026));
+        assert_eq!(at.year_at(secs - 7200.0), 2026);
+    }
 
     #[test]
     fn rule_summary_uses_the_books_actual_method_and_localizes_country_methods() {

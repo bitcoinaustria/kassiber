@@ -112,6 +112,7 @@
     "hint": "Type an amount, for example sell 0.5",
     "nothing": "There is no bitcoin to sell in this book.",
     "noPrice": "Enter a price for one bitcoin. This book has none yet.",
+    "changesBooked": "A sale now would change an earlier booked result, because a purchase from today is matched to it.",
     "invalid": "This amount or price cannot be used."
   },
   "sale": {

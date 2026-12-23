@@ -112,6 +112,7 @@
     "hint": "Tippe eine Menge, zum Beispiel verkaufe 0,5",
     "nothing": "In diesem Buch gibt es keine Bitcoin zum Verkaufen.",
     "noPrice": "Gib einen Preis für einen Bitcoin ein. In diesem Buch gibt es noch keinen.",
+    "changesBooked": "Ein Verkauf würde jetzt ein früheres gebuchtes Ergebnis ändern, weil ein Kauf von heute dazu gehört.",
     "invalid": "Mit dieser Menge oder diesem Preis lässt sich nicht rechnen."
   },
   "sale": {
