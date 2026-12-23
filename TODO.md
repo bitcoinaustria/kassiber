@@ -65,6 +65,9 @@ nightly session replay. Left over:
 - [ ] The desktop scene check (`scenes_are_accessible_and_translated`) never
   runs in CI. Each Transactions scene waits out a 30 s load deadline on an
   empty book.
+- [ ] The desktop scene check waits for the book only in `chart-` scenes. Until
+  it did, they passed without drawing a chart. Check the other Overview scenes
+  the same way: assert their widget is drawn, and settle first.
 - [ ] Remove the now-unused `KASSIBER_TEST_SQLITE_SEED` hook
   (`kassiber_store::seed_test_prng`).
 - [ ] `interpretation::partial` in `crates/custody` and the tax engine's

@@ -137,6 +137,23 @@ The picker carries the model, its reasoning level, the speed toggle and the
 chat's permission mode in one popover (see
 [AI](ai.md#in-app-surface)).
 
+The Overview's **BTC activity** chart has two views, and the app reopens the last one.
+**Balance** shows the holdings with every activity dot on them. **Price** shows
+the BTC price over the range with its high and low, and puts receipts and
+payments on the line where they happened. Moves between own wallets and swaps
+stay out of it. Its header shows how the price moved over the range and splits
+the change in the holdings' value into what the price did and what coins
+coming in and going out did, each day valued at its close. The view reads only
+the prices the book already stores. A book without any price keeps the
+balance.
+
+The full window leads with one figure, the price or the balance, and its change
+over the range. The range's other figures are a line under the plot, and a
+day's holdings, average cost and unrealized gain are in the hover card. In the
+Price view, columns at the foot of the plot show what was received and sent per
+day, week or month, depending on the range; hovering names the period and its
+two amounts.
+
 The app talks only to its daemon. It resolves the binary from `--kassiber-bin`
 or `KASSIBER_BIN` when set, then the bundled sidecar, then, only in builds with
 the `tooling` feature (every debug build and `scripts/run.sh`), the checkout's

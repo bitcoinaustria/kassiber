@@ -314,7 +314,8 @@
       "portfolioValue": "Portfolio Value",
       "btcPrice": "BTC Price",
       "avgBasis": "Avg cost / BTC",
-      "activity": "Activity"
+      "activity": "Activity",
+      "trades": "Received and sent"
     },
     "chartLabel": "BTC activity chart",
     "marker": {
@@ -325,21 +326,31 @@
     "title": "BTC activity",
     "asOf": "As of {{date}}",
     "currentSnapshot": "Current snapshot",
-    "priced": "priced {{time}}",
+    "lens": {
+      "label": "Chart shows",
+      "balance": "Balance",
+      "price": "Price"
+    },
+    "priceHigh": "High {{price}}",
+    "priceLow": "Low {{price}}",
+    "flowsPer": {
+      "day": "Received and sent per day",
+      "week": "Received and sent per week",
+      "month": "Received and sent per month"
+    },
+    "priceOverCost": "Price vs. your average cost",
+    "valueFromPrice": "Value change from price",
+    "valueFromCoins": "Value change from coins in and out",
     "events_one": "{{count}} event",
     "events_other": "{{count}} events",
     "net": "net",
     "rangeChange": "change in range",
     "rangeChangePercent": "{{percent}}%",
-    "in": "in",
-    "out": "out",
-    "swap": "swap",
     "unrealized": "{{percent}}% unrealized ({{currency}})",
     "expandChart": "Expand BTC activity chart",
     "closeChart": "Close BTC activity chart",
     "expandedTitle": "Expanded BTC activity chart",
     "seriesToggle": "{{action}} {{label}}",
-    "btcPriceAxis": "BTC Price ({{currency}})",
     "dragHint": "Drag the timeline window or handles to adjust the timeframe; double-click to reset",
     "empty": {
       "title": "Nothing to chart yet",
@@ -399,16 +410,6 @@
     "mergedMarkersHint": "Dots that would overlap merge into one, labelled with the count. Off: only events in the same column share a dot. Zoom in to split them, or hover a merged dot to list them.",
     "customMinTitle": "Click to enter a custom BTC minimum",
     "customMinAria": "Custom marker minimum in BTC"
-  },
-  "inspector": {
-    "position": "Position",
-    "noDateSelected": "No date selected",
-    "value": "Value",
-    "btc": "BTC",
-    "costBasis": "Total basis",
-    "unrealized": "Unrealized",
-    "collapseAria": "Collapse panel",
-    "expandAria": "Expand panel"
   },
   "balanceChart": {
     "noHistory": "No balance history yet — sync or import a wallet to build this chart.",
