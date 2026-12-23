@@ -297,7 +297,7 @@ self-custody Kennzahl assumption, FinanzOnline summary rows, row-level
 details, Steuerbericht-style sections 1.1-4.5, and quarantine/data-quality
 notes. `reports austrian-tax-summary` and `reports export-austrian` are aliases
 for the same annual Austrian handoff. The CSV output contains the row-level
-detail table. The PDF repeats the review gate and assumptions. The XLSX workbook
+detail table. The PDF lists the assumptions. The XLSX workbook
 uses an accountant-facing `Übersicht` sheet, separate numbered section tabs
 including `3.3.`, and `Erläuterungen zum Steuerreport`. The CSV bundle mirrors
 that layout as separate files so each section keeps its own table shape.

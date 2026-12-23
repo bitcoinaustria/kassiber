@@ -128,6 +128,12 @@
   let header-size = if opening {9pt} else if statement {8pt} else {7pt}
   let aligns = cols.map(c => if c.align == "right" { right } else { left })
   let header = cols.map(c => text(size: header-size, weight: 500, fill: muted, hyphenate: false, c.label))
+  // On paper a full transaction ID costs four lines. Its ends identify it;
+  // the workbook and CSV of the same report carry it whole.
+  let block = if statement { block } else {
+    block + (rows: block.rows.map(row => row.enumerate().map(((i, v)) =>
+      if cols.at(i).mono and is-hash(v) { v.slice(0, 8) + "…" + v.slice(-6) } else { v })))
+  }
   let body = block.rows.enumerate().map(((r, row)) => row.enumerate().map(((i, value)) => {
     let plain = cell-text(value, size:font-size, mono-face: cols.at(i).mono, tabular: cols.at(i).align == "right")
     let key = value.split(" ").first()
@@ -174,8 +180,8 @@
   set table.cell(breakable: false)
   // Headers and text wrap only at spaces and figures never wrap, so every
   // column is at least as wide as its longest word and its widest figure.
-  // The weights share out the page; a column wider than its content gives
-  // its spare room first, and only then do text columns wrap.
+  // The weights share out the page. A column wider than its content gives its
+  // spare room to one that would wrap; only then does long prose wrap.
   let inset = 4pt
   layout(size => {
   let pad = 2 * inset + 0.5pt
@@ -198,12 +204,17 @@
   let header = if crowded {
     cols.map(c => text(size: header-size, weight: 500, fill: muted, hyphenate: true, c.label))
   } else { header }
-  let need = if crowded { fits.map(f => f.cell-need) } else { fits.map(f => f.need) }
+  // Leave a hyphenated header room for a syllable or two where that fits.
+  let syllables = fits.map(f => calc.max(f.cell-need, calc.min(f.need, 42pt)))
+  let need = if not crowded { fits.map(f => f.need) }
+    else if syllables.sum() <= size.width { syllables }
+    else { fits.map(f => f.cell-need) }
   let natural = if crowded {
-    fits.map(f => calc.max(f.cell-need, f.cell-natural))
+    fits.zip(need).map(((f, n)) => calc.max(n, f.cell-natural))
   } else { fits.map(f => calc.max(f.need, f.natural)) }
   let weight-sum = cols.map(c => c.width).sum()
-  let widths = cols.zip(need).map(((c, n)) => calc.max(size.width * c.width / weight-sum, n))
+  let want = natural.zip(need).map(((w, n)) => calc.max(calc.min(w, size.width * 0.34), n))
+  let widths = cols.zip(want).map(((c, n)) => calc.max(size.width * c.width / weight-sum, n))
   let give(widths, floor) = {
     let extra = widths.sum() - size.width
     let spare = widths.zip(floor).map(((w, f)) => calc.max(0pt, w - f))
@@ -213,7 +224,18 @@
       widths.zip(spare).map(((w, sp)) => w - take * (sp / total))
     }
   }
-  let widths = give(give(widths, natural), need)
+  let widths = give(widths, want)
+  // Too wide even so: the longest text wraps first, so names, dates and
+  // short references keep to one line.
+  let widths = if widths.sum() <= size.width { widths } else {
+    let capped(level) = widths.zip(need).map(((w, n)) => calc.max(n, calc.min(w, level)))
+    let (low, high) = (0pt, size.width)
+    for _ in range(24) {
+      let middle = (low + high) / 2
+      if capped(middle).sum() > size.width { high = middle } else { low = middle }
+    }
+    capped(low)
+  }
   table(
     columns: widths,
     fill: (x,y) => if y == 0 { if not opening {tint} } else if block.total != none and y == block.rows.len()+1 { rgb(palette.total) },
@@ -222,13 +244,13 @@
       bottom: if y == 0 { 0.5pt + muted } else if not opening { 0.25pt + hairline },
       top: if block.total != none and y == block.rows.len() + 1 { 0.4pt + hairline } else { none },
     ),
-    inset: (x: if opening {0pt} else {4pt}, y: if opening {6pt} else if statement and block.id=="journey_legs" {5pt} else if long-appendix {3.8pt} else {4.2pt}),
+    inset: (x, _) => (left: if not opening {4pt} else if x > 0 {8pt} else {0pt}, right: if opening {0pt} else {4pt}, rest: if opening {6pt} else if statement and block.id=="journey_legs" {5pt} else if long-appendix {3.8pt} else {4.2pt}),
     table.header(..header),
     ..body,
     ..total,
   )
   })
-  if block.note != "" { v(3pt); text(size: if statement {8.5pt} else {7pt}, fill: muted, block.note) }
+  if block.note != "" { std.block(above: 4pt, below: 0pt, text(size: if statement {8.5pt} else {7pt}, fill: muted, block.note)) }
 }
 
 #let note(block) = {
@@ -328,7 +350,8 @@
   let pitch = if compact {94pt} else if b.columns==2 and b.rows==1 {76pt} else {106pt}
   let py(y) = (if b.columns==2 and b.rows==1 {12pt} else {33pt}) + y * pitch
   let band = if b.columns==2 and b.rows==1 {12pt} else {0.42 * pitch}
-  box(width: 100%, height: b.rows * pitch + (if compact {10pt} else {-5pt}), {
+  let single = b.columns==2 and b.rows==1
+  box(width: 100%, height: if compact and single {52pt} else {b.rows * pitch + (if compact {10pt} else {-5pt})}, {
     for l in b.bands {
       let a = px(l.x)
       let z = a + step
@@ -520,7 +543,7 @@
       text(size:9pt,number-width:"tabular",fill:muted,
         context str(counter(page).at(label(item.anchor)).first())))))
 
-#let section-index(nav) = block(width:100%,above:14pt,
+#let section-index(nav) = block(width:100%,above:14pt,breakable:false,
   grid(columns:(1fr,1fr),column-gutter:24pt,align:horizon,
     ..nav.map(item => grid.cell(stroke:(bottom:0.4pt+hairline),index-entry(item)))))
 
@@ -554,7 +577,9 @@
   report-heading(heading-data,anchor,index,not cover,8pt,statement:statement)
   for b in s.blocks {
     let checklist = statement and b.t=="table" and b.id=="evidence_checklist" and b.rows.len()<=6 and b.rows.all(row=>row.last().len()<=300)
-    block(above: 7pt, below: 7pt, breakable: b.t == "table" and not checklist,
+    // A titled table starts something new; a note belongs to what it follows.
+    let titled = b.t in ("table", "chart") and b.title != "" and b != s.blocks.first()
+    block(above: if titled { 15pt } else { 7pt }, below: 7pt, breakable: b.t == "table" and not checklist,
       width:if statement {100%} else {auto}, inset:(left:if cover {26pt} else {0pt}),
       sticky: statement and (s.id == "coverage" or (b.t=="note" and b != s.blocks.last())), {
       if cover and (b.t=="facts" or (b.t=="table" and b.id=="reconciliation")) {
@@ -715,7 +740,7 @@
       text(size:10pt,fill:muted,breakable(m.book) + "  ·  " + breakable(m.period)),
       text(size:10pt,fill:muted,m.kicker.replace(regex("^Kassiber( · )?"),"")))
   }
-  if not statement and nav.len()>1 { section-index(nav) }
+  if m.at("index", default: false) and nav.len()>1 { section-index(nav) }
   let unit = if statement { data.sections.first().blocks.first().items.first().detail } else {""}
   let rich = compact and data.sections.any(s =>
     (s.id=="statement" and s.blocks.len()>4) or

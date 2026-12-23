@@ -99,10 +99,18 @@ fn source_funds_model_matches_python_and_renders_deterministically() {
 fn check_flow(document: &report_design::Document, report: &serde_json::Value, name: &str) {
     use report_design::Block;
     let blocks: Vec<_> = document.sections.iter().flat_map(|s| &s.blocks).collect();
-    assert!(
-        !blocks.iter().any(|b| matches!(b, Block::Sankey(_))),
-        "{name}"
-    );
+    // The sources may show how they make up the amount, never as a path.
+    for section in document
+        .sections
+        .iter()
+        .filter(|s| s.id != "origin_summary")
+    {
+        assert!(
+            !section.blocks.iter().any(|b| matches!(b, Block::Sankey(_))),
+            "{name}: {}",
+            section.id
+        );
+    }
     let rows = blocks.iter().find_map(|b| match b {
         Block::Table(t) if t.id == "route_records" => Some(&t.rows),
         _ => None,
@@ -204,15 +212,12 @@ fn detailed_statement_shares_the_headline_and_groups_short_appendices() {
     let partial = report_design::source_funds(&kassiber_pytext::loads(&model.to_string()).unwrap());
     assert!(headline(&partial).iter().all(|i| i.key != "fiat_value"));
     let shown = format!("{partial:?}");
-    for term in [
-        "Börsentransfer",
-        "Erwerbsbuchung",
-        "Wallet-Dateien",
-        "custom exclusion",
-        "Custom note",
-        "Original purchase",
-    ] {
+    for term in ["Börsentransfer", "Erwerbsbuchung"] {
         assert!(shown.contains(term), "{term}");
+    }
+    // Reminders for the holder stay in the app; the recipient never sees them.
+    for reminder in ["custom exclusion", "Custom note"] {
+        assert!(!shown.contains(reminder), "{reminder}");
     }
 }
 
@@ -422,6 +427,82 @@ fn wallet_overview_uses_the_disclosed_amounts_and_preserves_a_declared_gap() {
     assert!(!has_map(report));
 }
 
+/// Twelve purchases, thirty transfers and one step only the holder confirmed.
+/// The picture folds what does not fit and stays exact; the table keeps every
+/// connection in order.
+#[test]
+fn long_path_from_many_purchases_keeps_its_picture() {
+    use report_design::Block;
+    use serde_json::json;
+    let edge = |from: &str, to: &str, amount: i64, grade: &str| {
+        json!({"from":from,"to":to,"asset":"BTC","amount_msat":amount,
+            "link_type":"self_transfer","evidence_grade":grade})
+    };
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    for i in 0..12 {
+        let id = format!("buy{i}");
+        nodes.push(json!({"id":id,"kind":"fiat_purchase","asset":"BTC","label":format!("Purchase {i}"),"node_type":"source"}));
+        edges.push(edge(&id, "hop0", 1000 * (i + 1), "declared_source"));
+    }
+    for i in 0..30 {
+        let id = format!("hop{i}");
+        nodes.push(json!({"id":id,"kind":"inbound","asset":"BTC","wallet":format!("Wallet {i}"),"node_type":"transaction"}));
+        let to = if i == 29 {
+            "dest".to_owned()
+        } else {
+            format!("hop{}", i + 1)
+        };
+        edges.push(edge(
+            &id,
+            &to,
+            78_000,
+            if i == 15 { "owner_confirmed" } else { "proven" },
+        ));
+    }
+    let target = json!({"id":"dest","kind":"inbound","asset":"BTC","wallet":"Bank","node_type":"transaction"});
+    let mut report = json!({
+        "target":target,
+        "simplified_flow":{"levels":[{"role":"upstream","nodes":nodes},{"role":"target","nodes":[target]}],"edges":edges}
+    });
+    let find = |report: &serde_json::Value| {
+        let doc = statement(report.clone());
+        let blocks = || doc.sections.iter().flat_map(|s| &s.blocks);
+        let map = blocks().find_map(|b| match b {
+            Block::Sankey(map) => Some(map.clone()),
+            _ => None,
+        });
+        let table = blocks().find_map(|b| match b {
+            Block::Table(t) if t.id == "journey_legs" => Some(t.rows.clone()),
+            _ => None,
+        });
+        assert!(report_design::rendered_pdf(&doc)
+            .unwrap()
+            .off_page
+            .is_empty());
+        (map, table)
+    };
+    let (map, table) = find(&report);
+    let (map, table) = (map.unwrap(), table.unwrap());
+    assert!(map.columns <= 8 && map.rows <= 4, "{map:?}");
+    let named = |name: &str| map.nodes.iter().find(|n| n.name == name).unwrap();
+    // 12 + 11 + 10 stay; the other nine purchases are 45 of the 78.
+    assert!((named("9 more sources").height - 45. / 78.).abs() < 1e-9);
+    assert_eq!(named("27 more stops").height, 1.);
+    let into_folded = map.bands.iter().filter(|b| b.x == named("27 more stops").x);
+    assert!(
+        into_folded.clone().count() == 1 && into_folded.clone().all(|b| b.style == "confirmed")
+    );
+    assert_eq!(table.len(), 42);
+    let last = table.last().unwrap()[1].display(report_design::Lang::En);
+    assert!(last.ends_with("Bank"), "{last}");
+    // A gap the holder declared is never folded away.
+    report["simplified_flow"]["edges"][27]["evidence_grade"] = json!("owner_declared_gap");
+    let (map, _) = find(&report);
+    let map = map.unwrap();
+    assert_eq!(map.bands.iter().filter(|b| b.style == "gap").count(), 1);
+}
+
 #[test]
 fn compact_balance_only_combines_exact_same_asset_categories() {
     use report_design::Block;
@@ -445,13 +526,47 @@ fn compact_balance_only_combines_exact_same_asset_categories() {
     });
     let doc = statement(report.clone());
     let ids = doc.sections.iter().map(|s| s.id).collect::<Vec<_>>();
-    assert_eq!(ids, ["overview", "scope", "reconciliation"]);
+    assert_eq!(ids, ["overview", "source_mix", "scope"]);
+    // The opening picture: both sources enter in proportion, and the fee
+    // leaves beside the declared amount. Every label is an exact figure.
+    let Block::Sankey(flow) = &doc.sections[1].blocks[0] else {
+        panic!()
+    };
+    let stops = flow.nodes.iter().map(|n| (n.x, n.reference.as_str()));
+    assert_eq!(
+        stops.collect::<Vec<_>>(),
+        [
+            (0, "0.00000008001 BTC"),
+            (0, "0.00000001999 BTC"),
+            (1, ""),
+            (2, "0.00000009 BTC"),
+            (2, "0.00000001 BTC"),
+        ]
+    );
+    let widths = flow.bands.iter().map(|b| (b.x, (b.width * 1e4).round()));
+    assert_eq!(
+        widths.collect::<Vec<_>>(),
+        [(0, 8001.), (0, 1999.), (1, 9000.), (1, 1000.)]
+    );
     let Block::Kpis(items) = &doc.sections[0].blocks[0] else {
         panic!()
     };
     assert_eq!(items[0].label, "Selected portion");
     assert!(items.iter().all(|i| i.key != "fiat_value"));
-    let Block::Table(balance) = &doc.sections[2].blocks[0] else {
+    let shown = format!("{doc:?}");
+    assert!(!shown.contains("1 of 2") && !shown.contains('%'));
+    let rendered = report_design::rendered_pdf(&doc).unwrap();
+    assert!(rendered.off_page.is_empty());
+    assert_eq!(rendered.pages.len(), 1);
+    let mut with_disposal = report.clone();
+    with_disposal["allocations"]["route_difference_explanation"] = json!({
+        "kind":"booked_custody", "disposal":0.00000001,"disposal_msat":1000
+    });
+    assert!(!shown.contains("recorded as disposals"));
+    // Anything beyond a fee also gets its sum and an explanation.
+    let deducted = statement(with_disposal);
+    assert_eq!(deducted.sections[2].id, "reconciliation");
+    let Block::Table(balance) = &deducted.sections[2].blocks[0] else {
         panic!()
     };
     assert_eq!(balance.rows.len(), 3);
@@ -467,17 +582,7 @@ fn compact_balance_only_combines_exact_same_asset_categories() {
         balance.total.as_ref().unwrap()[1].display(doc.lang),
         "0.00000009"
     );
-    let shown = format!("{doc:?}");
-    assert!(!shown.contains("1 of 2") && !shown.contains('%'));
-    let rendered = report_design::rendered_pdf(&doc).unwrap();
-    assert!(rendered.off_page.is_empty());
-    assert_eq!(rendered.pages.len(), 1);
-    let mut with_disposal = report.clone();
-    with_disposal["allocations"]["route_difference_explanation"] = json!({
-        "kind":"booked_custody", "disposal":0.00000001,"disposal_msat":1000
-    });
-    assert!(!shown.contains("recorded as disposals"));
-    let deducted = format!("{:?}", statement(with_disposal));
+    let deducted = format!("{deducted:?}");
     assert!(deducted.contains("0.00000001 BTC recorded as disposals"));
     for different in [
         json!({"asset":"BTC","amount_msat":9999}),
@@ -486,7 +591,8 @@ fn compact_balance_only_combines_exact_same_asset_categories() {
     ] {
         report["allocations"]["gross_source_requirement"][0] = different;
         let doc = statement(report.clone());
-        assert!(doc.sections.iter().any(|s| s.id == "source_mix"));
+        let sources = doc.sections.iter().find(|s| s.id == "source_mix").unwrap();
+        assert!(matches!(sources.blocks[..], [Block::Table(_)]));
         assert!(doc.sections.iter().any(|s| s.id == "reconciliation"));
     }
 }
@@ -664,12 +770,10 @@ fn private_statement_only_contains_aggregates_and_the_explicit_target_id() {
     assert!(shown.contains("Deposit at a trading platform"));
     assert!(doc.book.is_empty());
     assert_eq!(doc.title, "Source of funds self-declaration");
-    assert!(shown.contains("Kassiber has not verified the information"));
     assert!(!shown.contains("Minimal disclosure"));
-    assert_eq!(doc.sections[1].title, "Basis and scope");
-    assert!(shown.contains("omits intermediate steps and wallet names"));
+    assert_eq!(doc.sections.last().unwrap().title, "Basis and scope");
+    assert!(shown.contains("Intermediate steps and wallet names are left out"));
     assert!(!shown.contains("bank entry"));
-    assert!(shown.contains("does not certify ownership"));
     let rendered = report_design::rendered_pdf(&doc).unwrap();
     assert!(rendered.off_page.is_empty());
     assert_eq!(rendered.pages.len(), 1);
@@ -861,10 +965,11 @@ fn payment_path_prints_only_selected_references_and_groups_rounds() {
     let doc = statement(report.clone());
     let shown = format!("{doc:?}");
     assert!(shown.contains("Payment path") && shown.contains("Shared transactions"));
-    assert!(shown.contains("groups intermediate steps and omits wallet names"));
-    assert_eq!(doc.sections[1].id, "scope");
-    assert!(!doc.sections[1].page_break);
-    assert!(format!("{:?}", doc.sections[1]).contains("does not certify ownership"));
+    assert!(shown.contains("Intermediate steps are grouped and wallet names left out"));
+    // The basis closes the opening page, before a path on its own page.
+    let at = |id: &str| doc.sections.iter().position(|s| s.id == id).unwrap();
+    assert!(at("scope") < at("payment_path"));
+    assert!(!doc.sections[at("scope")].page_break);
     assert!(doc
         .sections
         .iter()

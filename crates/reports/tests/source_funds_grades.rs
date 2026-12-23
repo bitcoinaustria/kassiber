@@ -750,7 +750,7 @@ fn managed_mail_funding_split_review_and_selective_export() {
     assert_eq!(doc.title, "Selbstauskunft zur Mittelherkunft");
     let shown = format!("{doc:?}");
     assert!(shown.contains("0,01500000 BTC") && !shown.contains("Gesamtpreis"));
-    assert!(shown.contains("Kassiber hat die Angaben nicht geprüft"));
+    assert!(shown.contains("Zwischenstationen und Wallet-Namen sind nicht enthalten"));
     assert!(
         shown.contains("Ersparnisse") && shown.contains("Schenkung") && shown.contains("E-Mail")
     );

@@ -164,12 +164,16 @@ recorded are not re-exported; re-run the report and save the case again.
 ### PDF layouts
 
 Every source-of-funds PDF identifies the holder’s declaration in the title.
-The compact scope note and the detailed limitations explain that Kassiber
-has not verified the information or certified the source of funds or ownership.
-The summary places the note below the headline figures and any warnings
-on the first page, with or without the payment path. It explains which intermediate
-steps are omitted or grouped and how wallet names and transaction IDs are
-handled.
+The summary opens with the amount and a picture: each source category flows
+into it in proportion, with recorded deductions beside it. The picture uses
+only figures the summary discloses, and appears only when the sources add up
+to the recorded gross amount in one asset. Otherwise a table lists them. An
+unknown origin is a dashed line. With a single source, the payment path
+replaces this picture. The basis closes the first page in two sentences: whose
+records the statement rests on, and that intermediate steps and wallet names
+are left out or grouped. The PDF makes no claim about verification. Reminders
+for the holder, such as what sharing the report reveals, appear in the app
+before the export and stay out of the document.
 Preparation and confirmation say when the PDF shows multi-party transactions,
 even with all transaction IDs and individual path amounts omitted. The
 confirmation also shows whether the recipient sees amounts per path.

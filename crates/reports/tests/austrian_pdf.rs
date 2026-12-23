@@ -304,16 +304,34 @@ fn check_values(document: &report_design::Document, report: &serde_json::Value, 
         .unwrap()
         .iter()
         .map(|row| row["code"].as_str().unwrap().to_owned())
+        // Advice to the reader and to the book's owner, not assumptions.
+        .filter(|code| {
+            !matches!(
+                code.as_str(),
+                "AT-REVIEW-GATE" | "AT-E1KV-KENNZAHL-REPROCESS"
+            )
+        })
         .collect();
     assert_eq!(assumptions, expected, "{name}: assumptions");
-    let gate = report_design::Lang::De.t("method.review_gate");
-    let method = document.sections.iter().find(|s| s.id == "method").unwrap();
-    assert!(
-        method
+    // A section Kassiber does not calculate has no figure, never a zero.
+    for row in &table("e1kv_sections").unwrap().rows {
+        let data = &report["sections"][row[0].csv()];
+        let unknown = data["status"] == "not_modelled" && data["totals"]["row_count"] == 0;
+        assert_eq!(matches!(row[4], Cell::Empty), unknown, "{name}: {row:?}");
+        assert_eq!(matches!(row[5], Cell::Empty), unknown, "{name}: {row:?}");
+    }
+    // The year is still running exactly while the report's clock is in it.
+    let year = report["tax_year"].as_i64().unwrap();
+    let made: i64 = document.generated_at[..4].parse().unwrap();
+    let scope = document.sections.iter().find(|s| s.id == "scope").unwrap();
+    let notice = report_design::Lang::De.tf("at.open_year", &[("year", &year.to_string())]);
+    assert_eq!(
+        scope
             .blocks
             .iter()
-            .any(|b| matches!(b, Block::Note { text, .. } if text == gate)),
-        "{name}: review gate"
+            .any(|b| matches!(b, Block::Note { text, .. } if *text == notice)),
+        made <= year,
+        "{name}: open year"
     );
 }
 

@@ -518,5 +518,53 @@
     "replace": "        replace(row, \"status\", s(\"\"));",
     "expect_failing": ["the_status_column_says_whether_the_file_is_a_draft", "standalone_transactions_csv_artifact_vectors"],
     "rule": "Every transactions CSV row carries the file's status."
+  },
+  {
+    "id": "austrian-note-own-column",
+    "file": "crates/reports/src/report_design/austrian.rs",
+    "find": "                    txt(row, \"kind\"),\n                    if note.is_empty() {",
+    "replace": "                    Cell::Text(format!(\"{} {note}\", text(row, \"kind\"))),\n                    if note.is_empty() {",
+    "expect_failing": ["privacy_mode_redacts_wallets_and_txids_across_wealth_e1kv_and_handoff"],
+    "rule": "Notes, descriptions and tags stay out of a tax report without names."
+  },
+  {
+    "id": "austrian-uncovered-section-has-no-zero",
+    "file": "crates/reports/src/report_design/austrian.rs",
+    "find": "let covered = status != \"not_modelled\" || rows > 0;",
+    "replace": "let covered = true;",
+    "expect_failing": ["austrian_model_matches_python_and_renders_deterministically"],
+    "rule": "A section Kassiber does not calculate prints no figure."
+  },
+  {
+    "id": "austrian-open-year",
+    "file": "crates/reports/src/report_design/austrian.rs",
+    "find": ".is_ok_and(|(now, _)| now <= int(",
+    "replace": ".is_ok_and(|(now, _)| now < int(",
+    "expect_failing": ["austrian_model_matches_python_and_renders_deterministically"],
+    "rule": "A tax report made during its own year says so on the first page."
+  },
+  {
+    "id": "source-flow-deduction",
+    "file": "crates/reports/src/report_design/source_funds/journey.rs",
+    "find": "    let rest = gross.checked_sub(target)?;\n    if sources",
+    "replace": "    let rest = gross.checked_sub(target)? / 2;\n    if sources",
+    "expect_failing": ["compact_balance_only_combines_exact_same_asset_categories"],
+    "rule": "The source picture shows the exact difference between sources and amount."
+  },
+  {
+    "id": "source-path-fold-evidence",
+    "file": "crates/reports/src/report_design/source_funds/journey.rs",
+    "find": ".find(|s| *s == \"confirmed\")",
+    "replace": ".find(|s| *s == \"wallet\")",
+    "expect_failing": ["long_path_from_many_purchases_keeps_its_picture"],
+    "rule": "A folded run shows its weakest evidence."
+  },
+  {
+    "id": "source-path-fold-gap",
+    "file": "crates/reports/src/report_design/source_funds/journey.rs",
+    "find": "let plain = |h: &Hop| matches!(h.style, \"wallet\" | \"confirmed\");",
+    "replace": "let plain = |h: &Hop| matches!(h.style, \"wallet\" | \"confirmed\" | \"gap\");",
+    "expect_failing": ["long_path_from_many_purchases_keeps_its_picture"],
+    "rule": "A declared gap is never folded away."
   }
 ]

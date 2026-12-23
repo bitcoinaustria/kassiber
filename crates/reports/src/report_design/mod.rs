@@ -525,20 +525,28 @@ impl Document {
         self.lang.preview_notice(&self.country)
     }
     /// The note that the figures are provisional because a source does not
-    /// reach the period end (`source_coverage`): the note right before the
-    /// sources table. The PDF and XLSX show it in place; the CSV summary and
-    /// manifest carry it.
+    /// reach the period end (`source_coverage`). The PDF and XLSX show it with
+    /// the scope, before any figure; the CSV summary and manifest carry it.
     pub fn coverage_notice(&self) -> Option<&str> {
-        self.sections.iter().find_map(|section| {
-            section.blocks.windows(2).find_map(|pair| match pair {
-                [Block::Note { text, .. }, Block::Table(table)]
-                    if table.id == "source_coverage" =>
-                {
+        let opening = self.lang.t("coverage.provisional").split('{').next()?;
+        self.sections
+            .iter()
+            .flat_map(|s| &s.blocks)
+            .find_map(|b| match b {
+                Block::Note { text, accent: true } if text.starts_with(opening) => {
                     Some(text.as_str())
                 }
                 _ => None,
             })
-        })
+    }
+    fn rows(&self) -> usize {
+        let blocks = self.sections.iter().flat_map(|s| &s.blocks);
+        blocks
+            .map(|b| match b {
+                Block::Table(t) => t.rows.len(),
+                _ => 0,
+            })
+            .sum()
     }
     /// The input version as the footer prints it; unknown is `—`.
     fn version_text(&self) -> String {
@@ -814,6 +822,25 @@ fn count(v: &Value, key: &str) -> Cell {
 fn col(key: &'static str, label: impl Into<String>, kind: Kind, width: f64) -> Column {
     Column::new(key, label, kind, width)
 }
+/// Say that figures are provisional where the reader meets them first. The
+/// sources table stays with the open issues.
+fn open_with_coverage(sections: &mut [Section]) {
+    let Some(at) = sections.iter().position(|s| s.id == "issues") else {
+        return;
+    };
+    let blocks = &mut sections[at].blocks;
+    let Some(table) = blocks
+        .iter()
+        .position(|b| matches!(b, Block::Table(t) if t.id == "source_coverage"))
+    else {
+        return;
+    };
+    let note = blocks.remove(table - 1);
+    if let Some(scope) = sections.iter_mut().find(|s| s.id == "scope") {
+        scope.blocks.push(note);
+    }
+}
+
 /// Sources that do not reach the report period's end (Rust only;
 /// docs/reference/desktop.md#sources-live-sync-and-file-snapshots): a note
 /// that the figures are provisional and a table of the sources and what
@@ -1218,6 +1245,9 @@ fn pdf_block(block: &Block, doc: &Document) -> Value {
     }
 }
 
+/// Reports above this many table rows run past a handful of pages.
+const INDEX_FROM_ROWS: usize = 120;
+
 fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
     let lang = doc.lang;
     // The tax profile selects the language, but is not part of a holder's disclosure.
@@ -1257,6 +1287,11 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
             }),
         ),
         ("page_format", s(lang.t("doc.page"))),
+        // A few pages need no table of contents.
+        (
+            "index",
+            Value::Bool(!statement && doc.rows() > INDEX_FROM_ROWS),
+        ),
         ("lang", s(lang.code())),
         ("keywords", Value::List(keywords)),
         (
@@ -1361,7 +1396,11 @@ pub(super) fn missing_rates(report: &Value) -> bool {
 pub(super) fn preview(doc: &Document, page: usize, model: &Value) -> Result<Value> {
     let missing_rates = missing_rates(value(model, "report"));
     // A provisional report can still be exported without a draft watermark.
-    let period_open = doc.kind == "summary" && summary::period_still_open(value(model, "summary"));
+    let period_open = match doc.kind {
+        "summary" => summary::period_still_open(value(model, "summary")),
+        "austrian_e1kv" => austrian::year_still_open(model),
+        _ => false,
+    };
     let incomplete = doc.coverage_notice().is_some();
     let (count, sheets) =
         kassiber_pdf::engine::preview(print_document(doc)?, page).map_err(|_| {
