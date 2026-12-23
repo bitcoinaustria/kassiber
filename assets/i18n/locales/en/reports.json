@@ -97,6 +97,8 @@
     "gain": "gain on {{amount}} at {{price}}",
     "hidden": "Show amounts to plan a sale",
     "nothing": "There is no bitcoin to sell in this book.",
+    "correct": "Sell {{amount}} at {{price}}",
+    "noPrice": "Enter a price for one bitcoin. This book has none yet.",
     "how": "What to sell",
     "alt": "Altbestand, tax-free",
     "neu": "Neubestand, taxed",
