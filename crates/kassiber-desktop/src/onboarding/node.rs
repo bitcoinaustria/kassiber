@@ -557,6 +557,8 @@ fn status_text(stage: &str, pct: u64) -> String {
         "storage" => t("onboarding:node.storageError"),
         "drive" => t("onboarding:node.driveMissing"),
         "missing" => t("onboarding:node.missing"),
+        "in_use" => t("onboarding:node.inUse"),
+        "wrong_chain" => t("onboarding:node.wrongChain"),
         "verification" => t("onboarding:node.invalid"),
         "unsupported" => t("onboarding:node.unsupported"),
         "download" => t("onboarding:node.downloadFailed"),
@@ -826,9 +828,7 @@ pub(super) fn other_connections(tk: &Tk, enabled: bool) -> El {
 
 fn select_folder(a: &mut App, folder: Option<&str>) {
     let node = &mut a.onboarding.node;
-    if node.request.is_some()
-        || !node.status["pruned"].is_null()
-        || active(node.status["stage"].as_str().unwrap_or(""))
+    if node.request.is_some() || saved(node) || active(node.status["stage"].as_str().unwrap_or(""))
     {
         return;
     }
@@ -927,10 +927,16 @@ fn storage_row(n: &State, tk: &Tk, editable: bool) -> El {
     area.key("node-storage")
 }
 
+/// Whether a first start fixed the folder and how many blocks it keeps. A picked
+/// folder that already holds a node reports its mode before that.
+fn saved(n: &State) -> bool {
+    !n.status["pruned"].is_null() && n.status["configured"] != false
+}
+
 fn login_ready(n: &State) -> bool {
     n.status["installed"] == true
         && n.status["tor_installed"] == true
-        && !n.status["pruned"].is_null()
+        && saved(n)
         && !matches!(
             n.status["stage"].as_str(),
             Some(
@@ -1092,7 +1098,9 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
     if stage == "unsupported" {
         return content.child(card.child(note(tk, &status(n)).key("node-unavailable")));
     }
-    let editable = !running && n.status["pruned"].is_null();
+    let editable = !running && !saved(n);
+    // The folder already holds a node, which keeps its own block history setting.
+    let existing = n.status["existing"] == true;
     if stage == "drive" {
         card = card
             .child(
@@ -1114,6 +1122,8 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
                 tk,
                 &t(if installed {
                     "onboarding:node.restartHelp"
+                } else if existing {
+                    "onboarding:node.existingHelp"
                 } else {
                     "onboarding:node.installHelp"
                 }),
@@ -1166,7 +1176,7 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
     } else {
         // Disk space: how much Core keeps, then where.
         let mut disk = col().w_full().gap(tk.r(0.75));
-        if editable {
+        if editable && !existing {
             disk = disk.child(
                 col()
                     .key("node-pruning")
@@ -1223,10 +1233,11 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
             disk = disk.child(
                 note(
                     tk,
-                    &t(if n.pruned {
-                        "onboarding:node.prunedHint"
-                    } else {
-                        "onboarding:node.archiveHint"
+                    &t(match (existing, n.pruned) {
+                        (true, true) => "onboarding:node.existingPruned",
+                        (true, false) => "onboarding:node.existingArchive",
+                        (false, true) => "onboarding:node.prunedHint",
+                        (false, false) => "onboarding:node.archiveHint",
                     }),
                 )
                 .key("node-saved-mode"),

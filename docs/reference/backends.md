@@ -1115,8 +1115,36 @@ Choose storage before the first start. The choice sticks for this data directory
 an external SSD. Kassiber shows free space for that disk where available.
 On the first verified start it creates a new **Kassiber Bitcoin Core**
 subfolder for blocks, chainstate, indexes and watch-only wallets. Use an
-encrypted drive that supports private directories and file locking. An
-existing node directory cannot be adopted or moved through this control.
+encrypted drive that supports private directories and file locking.
+
+If the selected folder already holds a mainnet node (its `blocks` and
+`chainstate` folders), Kassiber uses that data where it is instead of
+downloading the chain again. It never costs you blocks: Kassiber does not
+interpret how you prune, and its Core deletes no block in this folder by itself.
+
+- If the oldest block file is still there, the node runs as an archive.
+- Otherwise it runs with `-prune=1`, Core's manual mode, and nothing asks it to
+  prune. The folder therefore grows with the chain until your own Core prunes it
+  again.
+- The block filter index is built for an archive. Core cannot build it once
+  blocks are gone, so it stays off for a pruned node. Wallet scans still work,
+  more slowly. Your own indexes catch up when your Core runs again.
+- Kassiber's Core ignores your `bitcoin.conf`. A node that keeps its blocks
+  elsewhere (`blocksdir`) is refused: start it yourself and
+  [connect to it](#bitcoin-core-rpc).
+
+Quit the other Bitcoin Core before you start. Two programs cannot share a data
+folder, and Kassiber refuses one that is in use without changing it. It adds
+three things to the folder: a marker file, `kassiber-settings.json` and
+`kassiber-wallets` with its watch-only wallets. Core uses that as its wallet
+folder, so it does not load the wallets already there, not even an unnamed one,
+which it would otherwise open by itself. If the data turns
+out to follow the [other side of the 2026 split](#the-2026-chain-split), Core
+is stopped. After Kassiber's Core 32.1 has used the folder, a much older Core
+may not open it. If Core cannot open the folder or refuses its chain on the
+first start, you can choose another one. After that the folder is fixed, and
+existing data is no longer offered.
+
 The executable, Tor files, RPC cookie and folder selection stay on the
 computer. The book stays in its original location.
 
