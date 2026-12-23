@@ -44,9 +44,10 @@ The release workflow builds the portable [calculation program](calculation-proof
 twice on Linux, compares the results and checks the program identity. Both
 packaging scripts consume that job's ELF through `KASSIBER_LEDGER_ELF`. Use the
 same absolute path for both scripts in a local packaging run. Developer builds
-can omit the variable for comparison-only exports. The prover uses C++17.
-Apple Silicon builders also need the Xcode Metal toolchain. Windows uses Git
-Bash and MSVC with static runtime linking. RISC Zero 3.2 compiles an unused client that imports Unix
+can omit the variable for comparison-only exports. Apple Silicon builders
+also need the Xcode Metal toolchain. Windows uses Git Bash and MSVC with
+static runtime linking and C++20 for designated initializers in the generated
+prover kernels. RISC Zero 3.2 compiles an unused client that imports Unix
 sockets even when selecting the in-process prover. The Windows build extracts
 the checksum-pinned crate into a temporary directory, removes just that client
 from the build and passes a Cargo source path override. Neither Cargo's cache

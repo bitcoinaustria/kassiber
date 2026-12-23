@@ -28,6 +28,7 @@ if command -v cygpath >/dev/null 2>&1; then
   # Include the MSVC runtime, including the C++ standard library. Only pass
   # this to target crates, never to the host's procedural macros.
   rustflags+="$sep-Ctarget-feature=+crt-static"
-  # C++ kernels use exceptions and large generated translation units.
-  export CXXFLAGS_x86_64_pc_windows_msvc="-EHsc -bigobj -DNOMINMAX ${CXXFLAGS_x86_64_pc_windows_msvc:-}"
+  # MSVC requires C++20 for the generated kernels' designated initializers.
+  # cc appends CXXFLAGS after risc0-build-kernel's /std:c++17. Last flag wins.
+  export CXXFLAGS_x86_64_pc_windows_msvc="${CXXFLAGS_x86_64_pc_windows_msvc:-} -EHsc -bigobj -DNOMINMAX -std:c++20"
 fi
