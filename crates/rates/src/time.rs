@@ -209,6 +209,10 @@ pub fn now() -> i64 {
 pub fn iso_now() -> String {
     format(now()).expect("current date")
 }
+/// Unix seconds of a [`parse`]d instant; the inverse of [`epoch`].
+pub fn unix(us: i64) -> i64 {
+    (us - UNIX).div_euclid(1_000_000)
+}
 pub fn epoch(seconds: i64) -> Option<String> {
     format(UNIX.checked_add(seconds.checked_mul(1_000_000)?)?)
 }

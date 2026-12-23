@@ -127,6 +127,10 @@ impl Providers {
     pub(crate) fn gate_for_test(&mut self, offline: Offline) {
         self.gate = Gate::new(move || offline, Ledger::process());
     }
+    /// Reads price history on its own thread, under the same offline gate.
+    pub fn history(&self) -> history::Client {
+        history::Client::new(self.gate.clone(), &self.version)
+    }
     pub fn system(version: &str) -> Self {
         Self::new(Gate::new(offline_preference, Ledger::process()), version)
     }

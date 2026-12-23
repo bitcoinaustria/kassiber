@@ -214,6 +214,29 @@ in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
 override applies to installed-app CLI forwarding.
 
+The title bar's network button opens **Connections**: a short list of the saved
+servers and the price source. Up to five are listed one by one. More show as one
+line per kind (Bitcoin, Liquid, Lightning, BTCPay, exchanges, prices) with the
+number of further servers ("+9"). A line has one dot, for the last check: red for
+a server that did not answer, green for one that did, none before a check. A kind
+with an unreachable server comes first.
+
+Resting the pointer on a line opens a card to its left with everything else:
+whose each server is, its state, address, protocol, proxy, wallets (hidden by the
+privacy modes as elsewhere) and last error. The list itself does not move.
+A press opens a server's own settings page, on the line or in the card; on a
+kind's line it opens the card. From the keyboard, focusing a line opens its card, Left or
+Right moves between the two, and Up and Down move within the card. Where the
+window has no room for the card, a press shows the same content under the line.
+
+Whose a server is stands in the card as a fact, without a warning in the list or
+the title bar: many do not mind, and a server of the user's own does not mean
+that nobody watches the line to it. Where a wallet asks a Bitcoin or Liquid server
+run by someone else, without Tor or a proxy, the card offers **Add your own
+server**. The server's own page takes a proxy and whose it is. Settings → Privacy
+lists all third-party services. All of it comes from saved settings; only **Check
+connections** contacts the servers, and it does not contact the price source.
+
 The 40 pt title bar aligns the page title with the content beside the expanded
 sidebar. Navigation and history stay on the left. Refresh, notifications,
 privacy, network, lock and the optional side panel stay directly available.

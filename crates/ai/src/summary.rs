@@ -2,7 +2,7 @@
 //! short consent text. Model-supplied strings are shown unredacted, as in
 //! Python; this is local display only (design doc §7 item 12).
 
-use kassiber_envelope::{get, truthy, AppError};
+use kassiber_envelope::{get, py_str, truthy, AppError};
 use kassiber_pyjson::{Key, PyStr, Value};
 
 use crate::catalog::ToolEntry;
@@ -273,6 +273,21 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                     .done()
             }
         }
+        // The card names who is asked.
+        "ui.rates.history.fetch"
+            if get(arguments, "provider").is_some_and(|name| py_str(name) == "defillama") =>
+        {
+            with_target(
+                "Load approximate prices from DefiLlama for ",
+                stripped(arguments, "pair"),
+                "Load missing approximate prices from DefiLlama and reprocess journals",
+            )
+        }
+        "ui.rates.history.fetch" => with_target(
+            "Load prices from Kraken for ",
+            stripped(arguments, "pair"),
+            "Load missing prices from Kraken and reprocess journals",
+        ),
         "ui.rates.rebuild" => with_target(
             "Fetch spot prices for ",
             stripped(arguments, "pair"),

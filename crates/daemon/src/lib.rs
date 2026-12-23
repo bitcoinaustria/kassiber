@@ -203,6 +203,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.add_key",
     "ui.wallets.remove_key",
     "ui.wallets.merge",
+    "ui.rates.history.status",
+    rates::HISTORY_FETCH,
 ];
 
 /// Every kind `daemon.ready` advertises.
@@ -629,6 +631,9 @@ pub(crate) struct Daemon {
     select_project_on_open: bool,
     freshness_requests: freshness::Requests,
     connection_reads: Vec<connections::Reading>,
+    /// The price downloads assistants and agents wait for.
+    assistant_prices: Vec<connections::Awaited>,
+    assistant_prices_started: u64,
     book: Option<Box<dyn Book>>,
     owner: Option<Box<dyn ProjectOwner>>,
     retired: Vec<Retired>,
@@ -693,6 +698,8 @@ impl Daemon {
             chats: Default::default(),
             previews: Default::default(),
             connection_reads: Vec::new(),
+            assistant_prices: Vec::new(),
+            assistant_prices_started: 0,
         }
     }
 
@@ -1524,6 +1531,15 @@ impl Daemon {
         if rates::KINDS.contains(&kind_text.as_str()) {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
+            }
+            if kind_text == rates::HISTORY_FETCH {
+                let response = self.connection_request(
+                    &kind_text,
+                    args.as_ref(),
+                    request,
+                    checked_scope.as_ref(),
+                )?;
+                return Ok((response, false));
             }
             let payload = rates::run(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
             return Ok((

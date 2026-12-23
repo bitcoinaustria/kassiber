@@ -86,6 +86,7 @@ fn rust_only(entry: &str) -> bool {
         || entry == BACKEND_QUERY
         || entry.starts_with("ui.wallets.groups.")
         || entry == "ui.wallets.checkpoints.check"
+        || entry == "ui.rates.history.fetch"
         || entry == "ui.wallets.spend_cost"
         || kassiber_ai::consent::private_wallet_read(entry)
         || RUST_ONLY.iter().any(|(name, _)| *name == entry)
@@ -162,6 +163,17 @@ const CHECKPOINT_TOOLS: [(&str, &str, bool, bool); 3] = [
     ("ui.wallets.checkpoints.add", "operator", false, false),
     ("ui.wallets.checkpoints.remove", "operator", true, true),
 ];
+
+/// Prices come from Kraken, so an agent needs the operator grant for them.
+#[test]
+fn the_price_download_egresses_from_the_operator_grant() {
+    let tool = mcp_tools()
+        .iter()
+        .find(|tool| tool.entry.name == "ui.rates.history.fetch")
+        .expect("rates_history_fetch exposed");
+    assert_eq!(tool.required.as_str(), "operator");
+    assert!(tool.egress && !tool.destructive && !tool.idempotent);
+}
 
 /// The holdings check asks a backend, so it is an egressing operator tool.
 #[test]

@@ -5,6 +5,7 @@ use crate::{
     output::{with_request_id, RequestId},
     Daemon,
 };
+use kassiber_ai::executor::{PriceReply, PriceStep};
 use kassiber_envelope::{dict, get, s, success, AppError};
 use kassiber_pyjson::Value;
 use kassiber_runtime::store::{Book, BookContext, ConnectionReply, FinishRead};
@@ -65,6 +66,7 @@ pub(crate) fn can_read(kind: &str) -> bool {
             "ui.connections.exchange.create"
                 | "ui.connections.exchange.sync"
                 | "ui.connections.coinos.create"
+                | crate::rates::HISTORY_FETCH
         )
 }
 
@@ -108,7 +110,49 @@ impl Reading {
     }
 }
 
+/// A price download an assistant call started and asks for every moment.
+pub(crate) struct Awaited {
+    id: u64,
+    worker: std::thread::ThreadId,
+    pub(crate) asked: std::time::Instant,
+    stopped: bool,
+}
+impl Awaited {
+    /// Its call ended without an answer, as when the book changed under it.
+    /// Long enough that a busy request loop never looks like that.
+    fn abandoned(&self) -> bool {
+        self.stopped || self.asked.elapsed() > std::time::Duration::from_secs(300)
+    }
+}
+
 impl Daemon {
+    /// Ends every assistant download when the book it is for closes or changes.
+    fn end_assistant_prices(&mut self) {
+        for read in std::mem::take(&mut self.assistant_prices) {
+            if let Some(book) = self.book.as_mut() {
+                let _ = book.finish_connection(read.worker, FinishRead::Cancel);
+            }
+        }
+    }
+
+    /// Stops downloads nobody waits for any more, and forgets them once their
+    /// worker is done. What they read is never stored.
+    fn drop_abandoned_prices(&mut self) {
+        let Some(book) = self.book.as_mut() else {
+            self.assistant_prices.clear();
+            return;
+        };
+        self.assistant_prices.retain(|read| {
+            if !read.abandoned() {
+                return true;
+            }
+            let reason = AppError::new("cancelled", "The price download was cancelled");
+            book.interrupt_connection(read.worker, reason);
+            book.finish_connection(read.worker, FinishRead::Poll)
+                .is_none()
+        });
+    }
+
     /// A closed setup can withdraw only its own still-running request.
     /// No cancellation is retained for a future request reusing this id.
     pub(crate) fn cancel_setup_read(&mut self, args: Option<&Value>) -> Result<Value, AppError> {
@@ -142,10 +186,71 @@ impl Daemon {
         Ok(dict([("cancelled", Value::Bool(running))]))
     }
 
+    /// Starts the price download of an assistant call, or asks for the answer
+    /// of the one it started. The worker is the desktop's own; only the
+    /// waiting differs.
+    pub(crate) fn assistant_prices(&mut self, step: PriceStep<'_>) -> Result<PriceReply, AppError> {
+        let cancelled = || AppError::new("cancelled", "The price download was cancelled");
+        let args = match step {
+            PriceStep::Start(args) => args,
+            PriceStep::Stop(id) => {
+                let known = self.assistant_prices.iter_mut();
+                if let Some(read) = known.into_iter().find(|read| read.id == id) {
+                    read.stopped = true;
+                    self.drop_abandoned_prices();
+                }
+                return Err(cancelled());
+            }
+            PriceStep::Ask(id) => {
+                let known = self.assistant_prices.iter().position(|read| read.id == id);
+                let Some(at) = known else {
+                    return Err(cancelled());
+                };
+                self.assistant_prices[at].asked = std::time::Instant::now();
+                let worker = self.assistant_prices[at].worker;
+                let answer = self.book_mut()?.finish_connection(worker, FinishRead::Poll);
+                return match answer {
+                    None => Ok(PriceReply::Running(id)),
+                    Some(answer) => {
+                        self.assistant_prices.remove(at);
+                        answer.map(PriceReply::Ready)
+                    }
+                };
+            }
+        };
+        self.drop_abandoned_prices();
+        let awaited = self.assistant_prices.iter();
+        if awaited.filter(|read| !read.abandoned()).count() >= 4 {
+            return Err(AppError::new(
+                "project_operation_in_progress",
+                "Several price downloads are already running",
+            )
+            .retryable(true));
+        }
+        let reply = self
+            .book_mut()?
+            .connection_request(crate::rates::HISTORY_FETCH, args, None)?;
+        Ok(match reply {
+            ConnectionReply::Ready(data) => PriceReply::Ready(data),
+            ConnectionReply::Reading(worker, _) => {
+                self.assistant_prices_started += 1;
+                let id = self.assistant_prices_started;
+                self.assistant_prices.push(Awaited {
+                    id,
+                    worker,
+                    asked: std::time::Instant::now(),
+                    stopped: false,
+                });
+                PriceReply::Running(id)
+            }
+        })
+    }
+
     pub(crate) fn interrupt_offline_reads(&mut self) {
         if let Some(book) = self.book.as_mut() {
-            for job in &self.connection_reads {
-                book.interrupt_connection(job.id, kassiber_net::Error::Offline.app_error());
+            let reads = self.connection_reads.iter().map(|job| job.id);
+            for id in reads.chain(self.assistant_prices.iter().map(|read| read.worker)) {
+                book.interrupt_connection(id, kassiber_net::Error::Offline.app_error());
             }
         }
     }
@@ -171,7 +276,7 @@ impl Daemon {
         if needs_slot && self.connection_reads.len() >= 8 {
             return Err(AppError::new(
                 "project_operation_in_progress",
-                "Several exchange reads are already running",
+                "Several downloads are already running",
             )
             .retryable(true));
         }
@@ -203,6 +308,11 @@ impl Daemon {
     /// The main thread is the sole publisher and the sole owner of the
     /// book. Finish each accepted request exactly once, also on a lock.
     pub(crate) fn finish_connections(&mut self, mode: FinishRead) -> Result<(), AppError> {
+        if mode == FinishRead::Cancel {
+            self.end_assistant_prices();
+        } else {
+            self.drop_abandoned_prices();
+        }
         let mut closed = false;
         let mut i = 0;
         while i < self.connection_reads.len() {

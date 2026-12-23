@@ -1511,6 +1511,9 @@ impl App {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
             }
+            if kind == "ui.backends.settings.list" {
+                crate::shell::servers_read(self, &reply.data);
+            }
             self.reads.insert_rc(kind, Rc::clone(&reply));
         }
         crate::shell::on_reply(self, tag, &reply);
