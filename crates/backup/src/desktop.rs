@@ -79,7 +79,12 @@ fn descendants(root: &Path) -> Result<Vec<PathBuf>> {
 pub fn fingerprint(conn: &Connection, data: &Path, project: Option<&str>) -> Result<Fingerprint> {
     let targets = kassiber_store::restore::targets(data).map_err(service::restore_error)?;
     let mut files = vec![];
-    for (_, target) in targets.iter().skip(1) {
+    for (name, target) in targets.iter().skip(1) {
+        // SQLite's shared index holds no data, and a read alone can move its
+        // timestamp. The database, its WAL and the two counters below show commits.
+        if name.ends_with("-shm") {
+            continue;
+        }
         let mut paths = vec![target.clone()];
         if target.is_dir() {
             paths.extend(descendants(target)?);
