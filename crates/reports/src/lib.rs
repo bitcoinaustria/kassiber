@@ -218,9 +218,6 @@ pub fn execute_with_sources(
         let (workspace, profile) = kassiber_setup::references::scope(conn, args)?;
         return snapshot_write::create_cli(conn, &workspace, &profile, args, sources);
     }
-    if command == "reports.export-lightning-profitability-csv" {
-        return lightning::export_csv(conn, args, std::path::Path::new(&text(args, "file")));
-    }
     let outermost = conn.is_autocommit();
     conn.execute_batch("SAVEPOINT report_read")
         .map_err(sql_error)?;
@@ -233,6 +230,9 @@ pub fn execute_with_sources(
             "source-funds.coverage" | "ui.source_funds.coverage"
         ) {
             return source_funds_coverage::execute(conn, command, args);
+        }
+        if command == "reports.export-lightning-profitability-csv" {
+            return lightning::export_csv(conn, args, std::path::Path::new(&text(args, "file")));
         }
         if matches!(
             command,

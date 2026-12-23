@@ -12599,5 +12599,15 @@
       "the_csv_has_one_line_per_channel_and_names_no_peer"
     ],
     "rule": "The CSV names no peer."
+  },
+  {
+    "id": "lightning-result-shared-funding",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "int(row, \"fee\") / int(row, \"channels\").max(1)",
+    "replace": "int(row, \"fee\")",
+    "expect_failing": [
+      "nodes_funded_together_share_the_fee"
+    ],
+    "rule": "A funding transaction's fee is counted once, however many nodes it funded."
   }
 ]
