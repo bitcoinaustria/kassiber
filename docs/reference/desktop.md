@@ -782,7 +782,9 @@ counts as network fees and shows the effect before you confirm.
 
 **Follow the coins** looks up what happened to a sent Bitcoin payment
 afterwards, without a time limit. The card first names the server it would
-ask and says what that server learns. Only **Look it up** sends anything.
+ask and says what that server learns. Only **Look it up** sends anything. The
+lookup runs in the background and can be cancelled. Its answer is kept, also
+when the card is closed, and shown with its date until you **Look again**.
 Kassiber follows just the outputs that make up the payment, three spends
 deep, and six with **Look further**:
 

@@ -662,15 +662,22 @@ assistant continues to use the ordinary economics read.
 default 3; Rust only, desktop allowlisted, capability `read`) prepares
 following a sent Bitcoin payment forward. It is local and returns `plan_id`,
 the `server` it would ask (`name`, `kind`, `host` without credentials, and
-`wallet_syncs_here`) and the bounds as `effects`. The wallet's own sync server
+`wallet_syncs_here`) and the bounds as `effects`. `last` is what the latest
+lookup that went at least as far found, with `looked_up_at`, or null. It is
+worked out again from the stored observations and today's book, so a wallet
+added since counts. The wallet's own sync server
 is the only choice for a wallet that has one. `follow_unavailable` carries a
 `reason`: `no_transaction_id`, `unclear_amount`, `no_server` or `network`.
-`ui.chain_analysis.follow.apply` (the same arguments and `plan_id`; capability
-`operator`) contacts that server only if the plan is unchanged. It answers
-`follow_unavailable` with `unclear_output` when the transaction does not say
+`ui.chain_analysis.follow.start` (the same arguments and `plan_id`; capability
+`operator`) checks that the plan is unchanged and returns the receipt of a
+background job, which alone contacts that server. Read it with
+`ui.chain_analysis.jobs.get` and stop it before its next request with
+`ui.chain_analysis.jobs.cancel`. A stopped lookup stores nothing. Its receipt has
+`local_only: false`. A `result` with `status: "refused"` has a `code` and
+`reason` instead of findings: `follow_unavailable` with `unclear_output` when the transaction does not say
 which output is the payment, and with `spender_index` for a Bitcoin Core
 without `txospenderindex`; `follow_unreachable` when the server is silent.
-The result has a `status` of `returned`, `resting`, `moved_on` or `unknown`,
+Otherwise the result has a `status` of `returned`, `resting`, `moved_on` or `unknown`,
 the lists `returned` (`id`, `account`, `occurredAt`, `amountSat`, `hops`,
 `mixed`) and `resting` (`address`, `amountSat`, `hops`, `mixed`), the sums
 `returned_sat`, `resting_sat` and `moved_on_sat`, and why a branch ended in

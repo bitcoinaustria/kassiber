@@ -49,7 +49,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.chain_analysis.labels.delete",
     "ui.chain_analysis.labels.import",
     "ui.chain_analysis.acquire.apply",
-    "ui.chain_analysis.follow.apply",
+    "ui.chain_analysis.follow.start",
     "ui.chain_analysis.sources.plan",
     "ui.chain_analysis.sources.authorize",
     "ui.chain_analysis.sources.list",

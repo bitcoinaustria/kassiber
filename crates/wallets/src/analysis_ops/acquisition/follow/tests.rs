@@ -192,13 +192,22 @@ fn http(chain: &Chain) -> ScriptedProvider {
     server
 }
 
-struct Online(bool);
-impl Runtime for Online {
+/// `stop_after`: cancelled once that many transactions were read.
+#[derive(Default)]
+struct Network {
+    online: bool,
+    stop_after: Option<usize>,
+    read: std::cell::Cell<usize>,
+}
+impl Runtime for Network {
     fn epoch(&self) -> i64 {
         super::super::super::fixture::EPOCH
     }
     fn offline(&self) -> bool {
-        !self.0
+        !self.online
+    }
+    fn cancelled(&self) -> bool {
+        self.stop_after.is_some_and(|n| self.read.get() >= n)
     }
     fn no_egress(&self) -> bool {
         false
@@ -208,18 +217,40 @@ impl Runtime for Online {
     }
 }
 
-fn call(conn: &Connection, operation: &str, args: Value, online: bool) -> Result<Json> {
-    let result = execute_with_sources(
+fn online() -> Network {
+    Network {
+        online: true,
+        ..Network::default()
+    }
+}
+
+fn plan_of(conn: &Connection, id: &str, hops: Option<i64>) -> Result<Json> {
+    let mut args = dict([("transaction", s(id))]);
+    if let Some(hops) = hops {
+        set(&mut args, "max_hops", int(hops));
+    }
+    let scope = Scope {
+        workspace_id: "ws",
+        profile_id: "p",
+    };
+    // Preparing is local, so it works offline as well.
+    let mut offline = Network::default();
+    let mut sources = FixedSources::default();
+    execute_with_sources(
         conn,
-        &Scope {
-            workspace_id: "ws",
-            profile_id: "p",
-        },
-        operation,
+        &scope,
+        "follow.plan",
         &args,
-        &mut FixedSources::default(),
-        &mut Online(online),
-    );
+        &mut sources,
+        &mut offline,
+    )
+    .map(|v| to_serde(&v))
+}
+
+fn look(conn: &Connection, args: Value, network: &Network) -> Result<Json> {
+    let mut sources = FixedSources::default();
+    let read = |count| network.read.set(count);
+    let result = apply(conn, "p", &args, &mut sources, network, &read);
     if !conn.is_autocommit() {
         conn.execute_batch("COMMIT").unwrap();
     }
@@ -280,16 +311,17 @@ fn book(
     conn
 }
 
+fn reviewed(plan: &Json) -> Value {
+    dict([
+        ("transaction", from_serde(&plan["transaction_id"])),
+        ("max_hops", from_serde(&plan["max_hops"])),
+        ("plan_id", from_serde(&plan["plan_id"])),
+    ])
+}
+
 fn ask(conn: &Connection, id: &str, hops: i64) -> Result<Json> {
-    let args = |plan: Option<&Json>| {
-        let mut args = dict([("transaction", s(id)), ("max_hops", int(hops))]);
-        if let Some(plan) = plan {
-            set(&mut args, "plan_id", s(plan["plan_id"].as_str().unwrap()));
-        }
-        args
-    };
-    let plan = call(conn, "follow.plan", args(None), true)?;
-    call(conn, "follow.apply", args(Some(&plan)), true)
+    let plan = plan_of(conn, id, Some(hops))?;
+    look(conn, reviewed(&plan), &online())
 }
 
 /// Asks all servers, checks that they agree and returns what they found.
@@ -540,25 +572,19 @@ fn nothing_is_sent_before_the_reviewed_plan_or_while_offline() {
         true,
     );
     let args = |plan: &str| dict([("transaction", s("sent")), ("plan_id", s(plan))]);
-    let plan = call(
-        &conn,
-        "follow.plan",
-        dict([("transaction", s("sent"))]),
-        false,
-    )
-    .unwrap();
+    let plan = plan_of(&conn, "sent", None).unwrap();
     assert!(plan["server"]["host"]
         .as_str()
         .unwrap()
         .starts_with("127.0.0.1:"));
     let id = plan["plan_id"].as_str().unwrap().to_owned();
-    let error = call(&conn, "follow.apply", args("other"), true).unwrap_err();
+    let error = look(&conn, args("other"), &online()).unwrap_err();
     assert_eq!(error.code, "chain_analysis_stale");
-    let error = call(&conn, "follow.apply", args(&id), false).unwrap_err();
+    let error = look(&conn, args(&id), &Network::default()).unwrap_err();
     assert_eq!(error.code, "network_egress_disabled");
     conn.execute_batch("UPDATE backends SET updated_at='later' WHERE name='mine'")
         .unwrap();
-    let error = call(&conn, "follow.apply", args(&id), true).unwrap_err();
+    let error = look(&conn, args(&id), &online()).unwrap_err();
     assert_eq!(error.code, "chain_analysis_stale");
     assert!(server.requests().is_empty());
     let count = |conn: &Connection| -> i64 {
@@ -577,12 +603,7 @@ fn a_wallet_asks_only_its_own_server_and_others_name_theirs() {
     let a = fund(1, &[(1, 100_000)]);
     let conn = book("esplora", "http://127.0.0.1:9", &a, 100_000, &[], true);
     let host = |conn: &Connection| {
-        let plan = call(
-            conn,
-            "follow.plan",
-            dict([("transaction", s("sent"))]),
-            false,
-        )?;
+        let plan = plan_of(conn, "sent", None)?;
         Ok::<_, AppError>((
             plan["server"]["name"].clone(),
             plan["server"]["wallet_syncs_here"].clone(),
@@ -597,13 +618,7 @@ fn a_wallet_asks_only_its_own_server_and_others_name_theirs() {
         .unwrap();
     assert_eq!(host(&conn).unwrap(), (json!("elsewhere"), json!(false)));
     // Credentials in an address are never shown.
-    let plan = call(
-        &conn,
-        "follow.plan",
-        dict([("transaction", s("sent"))]),
-        false,
-    )
-    .unwrap();
+    let plan = plan_of(&conn, "sent", None).unwrap();
     assert_eq!(plan["server"]["host"], "127.0.0.1:9");
     // The own server cannot help, and no other one stands in for it.
     conn.execute_batch(
@@ -649,6 +664,8 @@ fn a_server_that_does_not_answer_or_lies_leaves_the_question_open() {
         (&found["status"], &found["stopped"]),
         (&json!("unknown"), &json!(["unavailable"]))
     );
+    // The server may know better next time.
+    assert!(plan_of(&conn, "sent", None).unwrap()["last"].is_null());
     let conn = book("esplora", "http://127.0.0.1:9", &a, 100_000, &[], true);
     assert_eq!(
         ask(&conn, "sent", 3).unwrap_err().code,
@@ -669,4 +686,83 @@ fn a_core_without_a_spender_index_says_so_and_reads_nothing() {
     assert_eq!(error.code, "follow_unavailable");
     // Which network it is on, and which indexes it has.
     assert_eq!(node.requests().len(), 2);
+}
+
+#[test]
+fn an_answer_is_kept_and_judged_by_what_the_book_knows_today() {
+    let a = fund(1, &[(1, 100_000)]);
+    let b = spend(&[(&a, 0)], &[(MINE, 60_000), (2, 39_000)]);
+    let chain = Arc::new(Chain {
+        txs: vec![a.clone(), b.clone()],
+        ..Chain::default()
+    });
+    let server = http(&chain);
+    let conn = book("esplora", &server.base_url(), &a, 100_000, &[], false);
+    let last = |hops| plan_of(&conn, "sent", hops).unwrap()["last"].clone();
+    assert!(last(None).is_null());
+    let mut found = ask(&conn, "sent", 3).unwrap();
+    assert_eq!(found["status"], "resting");
+    let asked = server.requests().len();
+    // The same again without the server, and with its date.
+    let mut kept = last(None);
+    assert!(kept["looked_up_at"].is_string());
+    for (answer, extra) in [(&mut found, "server"), (&mut kept, "looked_up_at")] {
+        answer.as_object_mut().unwrap().remove(extra);
+        answer.as_object_mut().unwrap().remove("request_count");
+    }
+    assert_eq!(kept, found);
+    // It does not stand in for a look that goes further.
+    assert!(last(Some(6)).is_null());
+    // The wallet that received a part was imported since.
+    conn.execute(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,external_id_kind,asset,direction,amount,fee,occurred_at,created_at,raw_json)
+         VALUES('new','ws','p','sparrow','new',?1,'txid','BTC','inbound',60000000,0,'2026-02-01T00:00:00Z','fixed','{}')",
+        [b.compute_txid().to_string()],
+    )
+    .unwrap();
+    let kept = last(None);
+    assert_eq!(
+        (&kept["status"], &kept["returned"][0]["id"]),
+        (&json!("returned"), &json!("new"))
+    );
+    assert_eq!(server.requests().len(), asked);
+    // Without all of its observations there is nothing to judge.
+    conn.execute(
+        "DELETE FROM chain_analysis_observations WHERE txid=?",
+        [b.compute_txid().to_string()],
+    )
+    .unwrap();
+    assert!(last(None).is_null());
+}
+
+#[test]
+fn a_stopped_lookup_asks_nothing_more_and_keeps_nothing() {
+    let a = fund(1, &[(1, 100_000)]);
+    let b = spend(&[(&a, 0)], &[(2, 99_000)]);
+    let c = spend(&[(&b, 0)], &[(3, 98_000)]);
+    let chain = Arc::new(Chain {
+        txs: vec![a, b, c],
+        ..Chain::default()
+    });
+    let server = http(&chain);
+    let conn = book(
+        "esplora",
+        &server.base_url(),
+        &chain.txs[0],
+        100_000,
+        &[],
+        true,
+    );
+    let plan = plan_of(&conn, "sent", None).unwrap();
+    let network = Network {
+        stop_after: Some(2),
+        ..online()
+    };
+    let error = look(&conn, reviewed(&plan), &network).unwrap_err();
+    assert_eq!(error.code, "follow_cancelled");
+    // The network check, the payment, its spend and the transaction behind it.
+    assert_eq!(server.requests().len(), 4);
+    let sql = "SELECT COUNT(*) FROM chain_analysis_observations";
+    let count: i64 = conn.query_row(sql, [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 0);
 }

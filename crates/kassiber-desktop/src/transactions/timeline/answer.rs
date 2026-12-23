@@ -418,6 +418,7 @@ pub(in crate::transactions) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         tx.wake_after(std::time::Duration::from_millis(20));
         changed = true;
     }
+    follow::poll(a, tx);
     changed
 }
 

@@ -56,7 +56,7 @@
       "ask": "Kassiber fragt {{server}}, was danach mit diesen Coins geschah. Der Server erfährt dabei, für welche Adressen du dich interessierst.",
       "other": "{{wallet}} hat keinen eigenen Server. Dieser hier ist sonst für dein Buch eingestellt.",
       "look": "Nachsehen",
-      "looking": "Sucht … Das kann einige Sekunden dauern.",
+      "looking": "Sucht … Du kannst inzwischen weitermachen. Die Antwort bleibt gespeichert.",
       "foundTitle": "Alles kam zu dir zurück",
       "between": "Dazwischen lag vermutlich eine Wallet, die hier fehlt. Verbunden bleiben Kaufpreis und Kaufdatum erhalten.",
       "partTitle": "Ein Teil kam zu dir zurück",
@@ -87,6 +87,9 @@
       "noServer": "Dafür ist kein passender Bitcoin-Server eingestellt.",
       "noIndex": "Dein Bitcoin Core kann nicht sagen, wohin Coins gingen. Dafür braucht es Version 31 mit txospenderindex=1.",
       "unclear": "In dieser Transaktion ist nicht eindeutig, welcher Teil deine Zahlung ist.",
+      "refresh": "Neu nachsehen",
+      "refreshHint": "Zuletzt nachgesehen am {{date}}",
+      "busy": "Es laufen noch andere Abfragen. Versuch es gleich noch einmal.",
       "noTransaction": "Zu dieser Zahlung ist keine Transaktion in der Blockchain bekannt."
     },
     "answer": {

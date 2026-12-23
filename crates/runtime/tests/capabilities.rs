@@ -245,7 +245,7 @@ fn tables_match_python() {
             "ui.chain_analysis.acquire.plan",
         ),
         (
-            "ui.chain_analysis.follow.apply",
+            "ui.chain_analysis.follow.start",
             "ui.chain_analysis.acquire.apply",
         ),
         // Any book's settings and choices: a read beside the books snapshot.

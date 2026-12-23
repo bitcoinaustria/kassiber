@@ -165,7 +165,13 @@ impl Jobs {
                 Value::Int((end.duration_since(job.created).as_millis() as u64).into()),
             ),
             ("receipt_scope", s("submitted_snapshot")),
-            ("local_only", Value::Bool(true)),
+            // Only following coins asks a server, and its request says so.
+            (
+                "local_only",
+                Value::Bool(
+                    kassiber_envelope::get(&job.request, "egresses") != Some(&Value::Bool(true)),
+                ),
+            ),
         ])
     }
 }

@@ -6,7 +6,11 @@ use crate::provenance::key_exposure::middle;
 
 pub(super) const TAG: &str = "txs.timeline.answer.follow";
 const PLAN: &str = "ui.chain_analysis.follow.plan";
-const APPLY: &str = "ui.chain_analysis.follow.apply";
+const START: &str = "ui.chain_analysis.follow.start";
+const JOB: &str = "ui.chain_analysis.jobs.get";
+const CANCEL: &str = "ui.chain_analysis.jobs.cancel";
+/// Seconds between two looks at a running lookup.
+const PACE: f64 = 0.4;
 
 /// One lookup, from its plan to what it found.
 #[derive(Default)]
@@ -14,7 +18,12 @@ pub(super) struct Trail {
     ticket: Option<Ticket>,
     /// None: as far as the core looks by default.
     hops: Option<i64>,
+    /// Asked for a new look, so the kept answer is not wanted.
+    anew: bool,
     plan: Option<Value>,
+    /// The lookup under way in the core, and when to ask about it next. It
+    /// goes on without the card, and the core keeps what it finds.
+    job: Option<(String, f64)>,
     found: Option<Value>,
 }
 
@@ -72,10 +81,10 @@ pub(super) fn can(q: &Question) -> bool {
 }
 
 pub(super) fn open(a: &mut App) {
-    plan(a, None);
+    plan(a, None, false);
 }
 
-fn plan(a: &mut App, hops: Option<i64>) {
+fn plan(a: &mut App, hops: Option<i64>, anew: bool) {
     if blocked(a) || a.txs.answers.saving.is_some() {
         return;
     }
@@ -91,6 +100,7 @@ fn plan(a: &mut App, hops: Option<i64>) {
         q.trail = Trail {
             ticket: Some(ticket),
             hops,
+            anew,
             ..Trail::default()
         };
     }
@@ -99,16 +109,49 @@ fn plan(a: &mut App, hops: Option<i64>) {
 /// The only place that sends anything to the server.
 fn look(a: &mut App) {
     let Some(q) = &a.txs.answers.open else { return };
-    let Some(plan) = q.trail.plan.as_ref().filter(|_| q.trail.ticket.is_none()) else {
+    let idle = q.trail.ticket.is_none() && q.trail.job.is_none();
+    let Some(plan) = q.trail.plan.as_ref().filter(|_| idle) else {
         return;
     };
     let args = json!({"transaction":q.row.id, "max_hops":plan["max_hops"],
         "plan_id":plan["plan_id"], "expected_scope":a.expected_scope()});
-    let ticket = a.send_ticket(APPLY, args, TAG);
+    let ticket = a.send_ticket(START, args, TAG);
     if let Some(q) = &mut a.txs.answers.open {
         q.error = None;
         q.trail.ticket = Some(ticket);
     }
+}
+
+/// Asks how a running lookup is getting on.
+pub(super) fn poll(a: &mut App, tx: &mut Tx) {
+    let Some(q) = &a.txs.answers.open else { return };
+    let Some((job, next)) = &q.trail.job else {
+        return;
+    };
+    if !matches!(q.step, Step::Follow) || q.trail.ticket.is_some() {
+        return;
+    }
+    if a.clock < *next {
+        return tx.wake_at(*next);
+    }
+    let args = json!({"job_id":job, "expected_scope":a.expected_scope()});
+    let ticket = a.send_ticket(JOB, args, TAG);
+    if let Some(q) = &mut a.txs.answers.open {
+        q.trail.ticket = Some(ticket);
+    }
+}
+
+/// The core stops before its next request. The card does not wait for that.
+fn cancel(a: &mut App) {
+    let Some(q) = &mut a.txs.answers.open else {
+        return;
+    };
+    let Some((job, _)) = q.trail.job.take() else {
+        return;
+    };
+    q.trail.ticket = None;
+    let args = json!({"job_id":job, "expected_scope":a.expected_scope()});
+    a.send_ticket(CANCEL, args, "txs.timeline.answer.stopped");
 }
 
 pub(super) fn reply(a: &mut App, r: &Reply) {
@@ -116,11 +159,24 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     if !q.trail.ticket.as_ref().is_some_and(|t| t.answers(a)) {
         return;
     }
-    let refused = r.error.is_some().then(|| refusal(r));
+    let clock = a.clock;
+    let receipt = &r.data["result"];
+    let refused = if r.error.is_some() {
+        Some(refusal(r))
+    } else if r.data["status"] == "failed" {
+        Some(text_of("open"))
+    } else if receipt["status"] == "refused" {
+        // The job itself went through. Its server or its book did not.
+        let code = receipt["code"].as_str();
+        Some(reason(code, receipt["reason"].as_str()).unwrap_or_else(|| text_of("open")))
+    } else {
+        None
+    };
     let Some(q) = &mut a.txs.answers.open else {
         return;
     };
     q.trail.ticket = None;
+    let job = q.trail.job.take();
     if let Some(message) = refused {
         // Without a plan there is nothing to press here.
         if q.trail.plan.is_none() {
@@ -131,9 +187,27 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     }
     if r.kind == PLAN {
         q.trail.plan = Some(r.data.clone());
+        // What the last look found needs no server.
+        if r.data["last"].is_object() && !q.trail.anew {
+            settle(a, r.data["last"].clone());
+        }
         return;
     }
-    q.trail.found = Some(r.data.clone());
+    match r.data["status"].as_str() {
+        Some("running") => {
+            let id = r.data["job_id"].as_str().map(str::to_owned);
+            q.trail.job = id.or(job.map(|(id, _)| id)).map(|id| (id, clock + PACE));
+        }
+        Some("completed") => settle(a, receipt.clone()),
+        _ => {}
+    }
+}
+
+fn settle(a: &mut App, found: Value) {
+    let Some(q) = &mut a.txs.answers.open else {
+        return;
+    };
+    q.trail.found = Some(found);
     let whole = q.trail.operation(&q.row.id).is_some();
     // What was read can complete a way on the board as well.
     a.txs.timeline.paths = None;
@@ -143,19 +217,33 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
 }
 
 fn refusal(r: &Reply) -> String {
-    let key = match r.error_detail["code"].as_str() {
-        Some("network_egress_disabled") => "offline",
-        Some("follow_unreachable" | "backend_network_mismatch") => "unreachable",
-        Some("follow_unavailable") => match r.error_detail["details"]["reason"].as_str() {
+    let detail = &r.error_detail;
+    if is_stale(r) {
+        return message(r);
+    }
+    reason(
+        detail["code"].as_str(),
+        detail["details"]["reason"].as_str(),
+    )
+    .unwrap_or_else(|| r.error.clone().unwrap_or_default())
+}
+
+/// Why a lookup could not be made, in the owner's terms.
+fn reason(code: Option<&str>, reason: Option<&str>) -> Option<String> {
+    let key = match code? {
+        "network_egress_disabled" => "offline",
+        "follow_unreachable" | "backend_network_mismatch" => "unreachable",
+        "chain_analysis_busy" => "busy",
+        "chain_analysis_stale" => return Some(t("transactions:timeline.answer.stale")),
+        "follow_unavailable" => match reason {
             Some("no_server" | "network") => "noServer",
             Some("spender_index") => "noIndex",
             Some("unclear_output" | "unclear_amount") => "unclear",
             _ => "noTransaction",
         },
-        _ if is_stale(r) => return message(r),
-        _ => return r.error.clone().unwrap_or_default(),
+        _ => return None,
     };
-    text_of(key)
+    Some(text_of(key))
 }
 
 fn text_of(key: &str) -> String {
@@ -284,7 +372,7 @@ pub(super) fn card(a: &App, tk: &Tk, body: El, q: &Question) -> El {
     let Some(plan) = &q.trail.plan else {
         return body.child(note(tk, text_of("planning")).role("status"));
     };
-    let busy = q.trail.ticket.is_some();
+    let busy = q.trail.ticket.is_some() || q.trail.job.is_some();
     let host = plan["server"]["host"].as_str().unwrap_or_default();
     let mut body = body.child(note(tk, with("ask", &[("server", host)])));
     if plan["server"]["wallet_syncs_here"] == false {
@@ -308,7 +396,20 @@ pub(super) fn card(a: &App, tk: &Tk, body: El, q: &Question) -> El {
             .center_y()
             .gap(tk.r(0.5))
             .child(if busy { go } else { go.on_press(look) })
-            .child(undecided(tk, true)),
+            .child(if q.trail.job.is_some() {
+                button(
+                    tk,
+                    "history-follow-cancel",
+                    Variant::Link,
+                    Size::Sm,
+                    None,
+                    &t("common:actions.cancel"),
+                    true,
+                )
+                .on_press(cancel)
+            } else {
+                undecided(tk, true)
+            }),
     )
 }
 
@@ -400,6 +501,15 @@ fn answered(a: &App, tk: &Tk, body: El, q: &Question) -> El {
         |a| choose(a, "spend"),
         working == Some("spend"),
     );
+    let kept = trail
+        .found
+        .as_ref()
+        .and_then(|f| f["looked_up_at"].as_str());
+    if let Some(at) = kept.filter(|_| !further && status != "unknown") {
+        let hint = with("refreshHint", &[("date", &day(at))]);
+        let label = "transactions:timeline.follow.refresh";
+        choice("anew", label, hint, look_anew, false);
+    }
     let mut body = body;
     let found = findings(q);
     if !found.is_empty() {
@@ -422,7 +532,14 @@ fn more(a: &mut App) {
             .as_ref()
             .and_then(|f| f["furthest_hops"].as_i64()),
     };
-    plan(a, hops);
+    plan(a, hops, false);
+}
+
+/// Asks the server again about a kept answer, and as far as that one went.
+fn look_anew(a: &mut App) {
+    let Some(q) = &a.txs.answers.open else { return };
+    let went = q.trail.found.as_ref().and_then(|f| f["max_hops"].as_i64());
+    plan(a, went, true);
 }
 
 /// The missing wallet, with the addresses the coins went through filled in.

@@ -56,7 +56,7 @@
       "ask": "Kassiber asks {{server}} what happened to these coins afterwards. The server learns which addresses you are interested in.",
       "other": "{{wallet}} has no server of its own. This is the one your book uses otherwise.",
       "look": "Look it up",
-      "looking": "Looking… This can take a few seconds.",
+      "looking": "Looking… You can carry on in the meantime. The answer is kept.",
       "foundTitle": "All of it came back to you",
       "between": "There was probably a wallet in between that is missing here. Joined, your purchase price and date are kept.",
       "partTitle": "Part of it came back to you",
@@ -87,6 +87,9 @@
       "noServer": "No suitable Bitcoin server is set up for this.",
       "noIndex": "Your Bitcoin Core cannot say where coins went. That needs version 31 with txospenderindex=1.",
       "unclear": "This transaction does not say clearly which part of it is your payment.",
+      "refresh": "Look again",
+      "refreshHint": "Last looked up on {{date}}",
+      "busy": "Other lookups are still running. Try again in a moment.",
       "noTransaction": "No blockchain transaction is known for this payment."
     },
     "answer": {

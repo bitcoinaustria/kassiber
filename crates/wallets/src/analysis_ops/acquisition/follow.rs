@@ -214,26 +214,45 @@ fn prepare(conn: &Connection, profile: &str, args: &Value) -> Result<(Value, Val
     Ok((plan, backend, payment))
 }
 
+/// What a lookup would ask, and what the last one that looked as far found.
 pub(in super::super) fn plan(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
     arguments(args, &["transaction", "max_hops"], &["transaction"])?;
-    Ok(prepare(conn, profile, args)?.0)
+    let (mut plan, _, payment) = prepare(conn, profile, args)?;
+    let last = remembered(conn, profile, &payment, field(&plan, "max_hops"))?;
+    set(&mut plan, "last", last.unwrap_or(Value::Null));
+    Ok(plan)
 }
 
+/// The plan if it is still the reviewed one. Local.
+pub(in super::super) fn check(conn: &Connection, profile: &str, args: &Value) -> Result<()> {
+    let allowed = ["transaction", "max_hops", "plan_id"];
+    arguments(args, &allowed, &["transaction", "plan_id"])?;
+    reviewed(conn, profile, args).map(|_| ())
+}
+
+fn reviewed(conn: &Connection, profile: &str, args: &Value) -> Result<(Value, Value, Payment)> {
+    let found = prepare(conn, profile, args)?;
+    if field(&found.0, "plan_id") != field(args, "plan_id") {
+        return Err(stale(
+            "The payment or the server changed. Review it again before looking it up",
+        ));
+    }
+    Ok(found)
+}
+
+/// Asks the server of the reviewed plan. `progress` hears how many
+/// transactions were read. The runtime can stop it between two requests.
 pub(in super::super) fn apply(
     conn: &Connection,
     profile: &str,
     args: &Value,
     sources: &mut dyn Sources,
-    runtime: &mut dyn Runtime,
+    runtime: &dyn Runtime,
+    progress: &dyn Fn(usize),
 ) -> Result<Value> {
-    let allowed = ["transaction", "max_hops", "plan_id"];
-    arguments(args, &allowed, &["transaction", "plan_id"])?;
-    let changed =
-        || stale("The payment or the server changed. Review it again before looking it up");
-    let (plan, mut backend, payment) = prepare(conn, profile, args)?;
-    if field(&plan, "plan_id") != field(args, "plan_id") {
-        return Err(changed());
-    }
+    check(conn, profile, args)?;
+    let (plan, mut backend, payment) = reviewed(conn, profile, args)?;
+
     let Value::Int(hops) = field(&plan, "max_hops") else {
         unreachable!("validated hops")
     };
@@ -241,7 +260,7 @@ pub(in super::super) fn apply(
     let book = Book::read(conn, profile)?;
     let timeout = backend_timeout(&backend)?.min(8);
     set(&mut backend, "timeout", int(timeout));
-    let mut reader = Reader::new(backend.clone(), &*runtime)?;
+    let mut reader = Reader::new(backend.clone(), runtime)?;
     reader.budget = Budget::new(MAX_REQUESTS);
     reader.budget.deadline = Instant::now() + DEADLINE;
     let mut trail = Trail {
@@ -249,6 +268,7 @@ pub(in super::super) fn apply(
         book: &book,
         payment: &payment,
         hops,
+        progress,
         seen: BTreeMap::new(),
         spent: BTreeMap::new(),
     };
@@ -258,23 +278,27 @@ pub(in super::super) fn apply(
     // Revoke the request-local grant before any local write.
     reader.revoke();
     let start = walked?;
+    let mut found = evaluate(&payment, &book, &start, &seen, &spent);
+    // An answer the server owed is no answer to keep.
+    let settled = field(&found, "status") != &s("unknown");
     atomic(conn, || {
-        if field(&prepare(conn, profile, args)?.0, "plan_id") != field(args, "plan_id") {
-            return Err(changed());
-        }
+        reviewed(conn, profile, args)?;
         let observed = sources.now();
         let source = py_text(field(&backend, "name"));
         for (txid, seen) in &seen {
+            let mut status = seen.status.clone();
+            if settled && *txid == payment.txid {
+                set(&mut status, TRAIL, trail_note(hops, &spent));
+            }
             save(
                 conn,
                 (profile, "bitcoin", &payment.network, txid),
-                (&seen.raw, &seen.status),
+                (&seen.raw, &status),
                 (&source, &observed),
             )?;
         }
         Ok(())
     })?;
-    let mut found = evaluate(&payment, &book, &start, &seen, &spent);
     set(&mut found, "transaction_id", s(payment.id.as_str()));
     set(&mut found, "sent_sat", int(payment.sats));
     set(&mut found, "max_hops", field(&plan, "max_hops").clone());
@@ -282,6 +306,110 @@ pub(in super::super) fn apply(
     set(&mut found, "server", field(&plan, "server").clone());
     set(&mut found, "request_count", int(requests));
     Ok(found)
+}
+
+/// Kept with the observation of the payment: how far a lookup went and where
+/// each output it followed ended. The rest is read from the observations.
+const TRAIL: &str = "follow";
+
+fn trail_note(hops: usize, spent: &BTreeMap<Point, Spend>) -> Value {
+    let list = spent.iter().map(|((txid, n), spend)| {
+        let (key, value) = match spend {
+            Spend::Unspent => ("unspent", Value::Bool(true)),
+            Spend::By(by) => ("by", s(by.as_str())),
+            Spend::Stopped(reason) => ("stopped", s(*reason)),
+        };
+        dict([
+            ("txid", s(txid.as_str())),
+            ("vout", int((*n).into())),
+            (key, value),
+        ])
+    });
+    dict([
+        ("max_hops", int(hops as i64)),
+        ("ends", Value::List(list.collect())),
+    ])
+}
+
+/// The last lookup of this payment that went at least as far, judged by what
+/// the book knows today. None if any of its observations is gone.
+fn remembered(
+    conn: &Connection,
+    profile: &str,
+    payment: &Payment,
+    hops: &Value,
+) -> Result<Option<Value>> {
+    let read = |txid: &str| -> Result<Option<(Value, Value, Value)>> {
+        let row = first(
+            conn,
+            "SELECT payload_json,status_json,observed_at FROM chain_analysis_observations
+             WHERE profile_id=? AND chain='bitcoin' AND network=? AND txid=?",
+            [profile, &payment.network, txid],
+        )?;
+        let Some(row) = row else { return Ok(None) };
+        let load =
+            |key: &str| kassiber_pytext::loads(&py_text(field(&row, key))).unwrap_or(Value::Null);
+        let (raw, status) = (load("payload_json"), load("status_json"));
+        Ok(Some((raw, status, field(&row, "observed_at").clone())))
+    };
+    let Some((_, status, at)) = read(&payment.txid)? else {
+        return Ok(None);
+    };
+    let trail = field(&status, TRAIL);
+    let (Value::Int(went), Value::Int(wanted), Value::List(ends)) =
+        (field(trail, "max_hops"), hops, field(trail, "ends"))
+    else {
+        return Ok(None);
+    };
+    if went < wanted {
+        return Ok(None);
+    }
+    let mut spent = BTreeMap::new();
+    for end in ends {
+        let n = int_or_none(field(end, "vout")).and_then(|n| u32::try_from(n).ok());
+        let (Some(txid), Some(n)) = (string_or_none(field(end, "txid")), n) else {
+            return Ok(None);
+        };
+        let reason = string_or_none(field(end, "stopped"));
+        let spend = if field(end, "unspent") == &Value::Bool(true) {
+            Spend::Unspent
+        } else if let Some(by) = string_or_none(field(end, "by")) {
+            Spend::By(by)
+        } else if let Some(reason) = REASONS.iter().find(|r| reason.as_deref() == Some(**r)) {
+            Spend::Stopped(reason)
+        } else {
+            return Ok(None);
+        };
+        spent.insert((txid, n), spend);
+    }
+    let book = Book::read(conn, profile)?;
+    let mut seen = BTreeMap::new();
+    let mut wanted = vec![payment.txid.clone()];
+    wanted.extend(spent.values().filter_map(|spend| match spend {
+        Spend::By(txid) => Some(txid.clone()),
+        _ => None,
+    }));
+    for txid in wanted {
+        let Some((raw, status, _)) = read(&txid)? else {
+            return Ok(None);
+        };
+        seen.insert(txid.clone(), Seen::new(&book, &txid, raw, status));
+    }
+    let known = |(txid, n): &Point| {
+        let tx: Option<&Seen> = seen.get(txid);
+        tx.is_some_and(|tx| (*n as usize) < tx.outputs.len())
+    };
+    let Some(Ok(start)) = Some(start(payment, &book, &seen)).filter(|_| spent.keys().all(known))
+    else {
+        return Ok(None);
+    };
+    let mut found = evaluate(payment, &book, &start, &seen, &spent);
+    set(&mut found, "transaction_id", s(payment.id.as_str()));
+    set(&mut found, "sent_sat", int(payment.sats));
+    set(&mut found, "max_hops", Value::Int(went.clone()));
+    set(&mut found, "furthest_hops", int(MAX_HOPS));
+    set(&mut found, "looked_up_at", at);
+    Ok(Some(found))
 }
 
 struct Receipt {
@@ -356,6 +484,16 @@ struct Seen {
     /// Outputs worth following, or why nobody can tell which those are.
     onward: std::result::Result<Vec<u32>, &'static str>,
 }
+
+/// Why a way was not followed any further.
+const REASONS: [&str; 6] = [
+    "hops",
+    "many_people",
+    "busy_address",
+    "unclear",
+    "budget",
+    "unavailable",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Spend {
@@ -449,8 +587,43 @@ struct Trail<'a, 'r> {
     book: &'a Book,
     payment: &'a Payment,
     hops: usize,
+    progress: &'a dyn Fn(usize),
     seen: BTreeMap<String, Seen>,
     spent: BTreeMap<Point, Spend>,
+}
+
+/// These end the lookup instead of one way.
+fn fatal(error: &AppError) -> bool {
+    ["network_egress_disabled", "follow_cancelled"].contains(&error.code.as_str())
+}
+
+impl Seen {
+    fn new(book: &Book, txid: &str, raw: Value, status: Value) -> Self {
+        let (inputs, outputs) = legs(&raw);
+        let onward = match book.owned(txid, &outputs) {
+            None => Err("unclear"),
+            Some(_) if mixes(inputs.len(), &outputs) => Err("many_people"),
+            Some(owned) => {
+                let list: Vec<u32> = (0u32..)
+                    .zip(&outputs)
+                    .filter(|(n, o)| o.sats > 0 && !owned.contains(n))
+                    .map(|(n, _)| n)
+                    .collect();
+                if list.len() <= MAX_BRANCHES {
+                    Ok(list)
+                } else {
+                    Err("many_people")
+                }
+            }
+        };
+        Self {
+            raw,
+            status,
+            inputs,
+            outputs,
+            onward,
+        }
+    }
 }
 
 impl Trail<'_, '_> {
@@ -460,12 +633,12 @@ impl Trail<'_, '_> {
         self.connect()?;
         let source = self.payment.txid.clone();
         self.read(&source).map_err(|error| {
-            if error.code == "network_egress_disabled" {
+            if fatal(&error) {
                 return error;
             }
             unreachable_server()
         })?;
-        let start = self.start()?;
+        let start = start(self.payment, self.book, &self.seen)?;
         let mut open: Vec<Point> = start.iter().map(|&n| (source.clone(), n)).collect();
         for hop in 1..=self.hops + 1 {
             let mut next = BTreeSet::new();
@@ -494,7 +667,7 @@ impl Trail<'_, '_> {
 
     fn connect(&mut self) -> Result<()> {
         let offline = |error: AppError| {
-            if error.code == "network_egress_disabled" {
+            if fatal(&error) {
                 error
             } else {
                 unreachable_server()
@@ -529,6 +702,14 @@ impl Trail<'_, '_> {
         Ok(())
     }
 
+    /// Whether nobody asked to stop.
+    fn going(&self) -> Result<()> {
+        if self.reader.runtime().cancelled() {
+            return Err(AppError::new("follow_cancelled", "The lookup was stopped"));
+        }
+        Ok(())
+    }
+
     fn read(&mut self, txid: &str) -> Result<()> {
         if self.seen.contains_key(txid) {
             return Ok(());
@@ -536,63 +717,20 @@ impl Trail<'_, '_> {
         if self.seen.len() >= MAX_TRANSACTIONS {
             return Err(AppError::new("acquisition_budget", "Too many transactions"));
         }
+        self.going()?;
         let (raw, status) = transaction(self.reader, txid, "bitcoin")?;
-        let (inputs, outputs) = legs(&raw);
-        let onward = match self.book.owned(txid, &outputs) {
-            None => Err("unclear"),
-            Some(_) if mixes(inputs.len(), &outputs) => Err("many_people"),
-            Some(owned) => {
-                let list: Vec<u32> = (0u32..)
-                    .zip(&outputs)
-                    .filter(|(n, o)| o.sats > 0 && !owned.contains(n))
-                    .map(|(n, _)| n)
-                    .collect();
-                if list.len() <= MAX_BRANCHES {
-                    Ok(list)
-                } else {
-                    Err("many_people")
-                }
-            }
-        };
-        let seen = Seen {
-            raw,
-            status,
-            inputs,
-            outputs,
-            onward,
-        };
+        let seen = Seen::new(self.book, txid, raw, status);
         self.seen.insert(txid.to_owned(), seen);
+        (self.progress)(self.seen.len());
         Ok(())
-    }
-
-    /// Which outputs of its transaction are the payment. An exchange pays many
-    /// people in one, so without a clear answer nobody else is followed.
-    fn start(&self) -> Result<Vec<u32>> {
-        let seen = &self.seen[&self.payment.txid];
-        let exact: Vec<u32> = (0u32..)
-            .zip(&seen.outputs)
-            .filter(|(_, o)| o.sats == self.payment.sats && !self.book.scripts.contains(&o.script))
-            .map(|(n, _)| n)
-            .collect();
-        if let [only] = exact[..] {
-            return Ok(vec![only]);
-        }
-        let others = seen.onward.clone().unwrap_or_default();
-        let sum: i64 = others.iter().map(|&n| seen.outputs[n as usize].sats).sum();
-        if sum == self.payment.sats {
-            return Ok(others);
-        }
-        Err(unavailable(
-            "unclear_output",
-            "The transaction does not say which of its outputs this payment is",
-        ))
     }
 
     /// Where one output went. `last`: only whether it moved, unless it came back.
     fn spend(&mut self, point: &Point, last: bool) -> Result<Spend> {
+        self.going()?;
         let found = match self.spender(point, last) {
             Ok(found) => found,
-            Err(error) if error.code == "network_egress_disabled" => return Err(error),
+            Err(error) if fatal(&error) => return Err(error),
             Err(_) => return Ok(Spend::Stopped("unavailable")),
         };
         let Spend::By(txid) = &found else {
@@ -603,7 +741,7 @@ impl Trail<'_, '_> {
         }
         if let Err(error) = self.read(txid) {
             return match error.code.as_str() {
-                "network_egress_disabled" => Err(error),
+                _ if fatal(&error) => Err(error),
                 "acquisition_budget" => Ok(Spend::Stopped("budget")),
                 _ => Ok(Spend::Stopped("unavailable")),
             };
@@ -701,6 +839,29 @@ impl Trail<'_, '_> {
         }
         Ok(unread.unwrap_or(Spend::Unspent))
     }
+}
+
+/// Which outputs of its transaction are the payment. An exchange pays many
+/// people in one, so without a clear answer nobody else is followed.
+fn start(payment: &Payment, book: &Book, seen: &BTreeMap<String, Seen>) -> Result<Vec<u32>> {
+    let seen = &seen[&payment.txid];
+    let exact: Vec<u32> = (0u32..)
+        .zip(&seen.outputs)
+        .filter(|(_, o)| o.sats == payment.sats && !book.scripts.contains(&o.script))
+        .map(|(n, _)| n)
+        .collect();
+    if let [only] = exact[..] {
+        return Ok(vec![only]);
+    }
+    let others = seen.onward.clone().unwrap_or_default();
+    let sum: i64 = others.iter().map(|&n| seen.outputs[n as usize].sats).sum();
+    if sum == payment.sats {
+        return Ok(others);
+    }
+    Err(unavailable(
+        "unclear_output",
+        "The transaction does not say which of its outputs this payment is",
+    ))
 }
 
 fn unreachable_server() -> AppError {

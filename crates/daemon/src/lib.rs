@@ -138,7 +138,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.loans.apply",
     "ui.transfers.pair_options",
     "ui.chain_analysis.follow.plan",
-    "ui.chain_analysis.follow.apply",
+    "ui.chain_analysis.follow.start",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",
     "ui.profiles.settings",

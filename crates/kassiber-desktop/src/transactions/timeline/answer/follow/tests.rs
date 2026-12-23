@@ -44,13 +44,33 @@ fn says_label(rt: &Runtime<App>, text: &str) -> bool {
     all.any(|said| said.contains(text))
 }
 
+fn receipt(status: &str, result: Value) -> Value {
+    json!({"job_id":"j1","status":status,"progress":{},"result":result,"error_code":null})
+}
+
+/// The lookup runs in the core. The card asks for its answer after a while.
+fn finish(rt: &mut Runtime<App>, result: Value) -> Value {
+    let args = respond(rt, START, Ok(receipt("running", Value::Null)));
+    later(rt);
+    respond(rt, JOB, Ok(receipt("completed", result)));
+    args
+}
+
+fn later(rt: &mut Runtime<App>) {
+    rt.update(|a, tx| {
+        a.clock += 1.;
+        super::super::poll(a, tx);
+    });
+    settle(rt);
+}
+
 /// Goes as far as the server's answer.
 fn followed(answer: Value) -> Runtime<App> {
     let mut rt = payment();
     press(&mut rt, "history-answer-follow-sent");
     respond(&mut rt, PLAN, Ok(server(3)));
     press(&mut rt, "history-follow-look-sent");
-    respond(&mut rt, APPLY, Ok(answer));
+    finish(&mut rt, answer);
     rt
 }
 
@@ -62,18 +82,18 @@ fn the_server_is_named_and_asked_only_after_the_press() {
     assert_eq!(args["transaction"], "sent");
     assert!(args["expected_scope"].is_object() && args.get("max_hops").is_none());
     assert!(says(&rt, "node.example") && says(&rt, "keinen eigenen Server"));
-    assert_eq!(sent(&rt, APPLY), 0);
+    assert_eq!(sent(&rt, START), 0);
     // Going back leaves it at that.
     press(&mut rt, "history-answer-back");
     assert!(rt.find("history-answer-spend-sent").is_some());
-    assert_eq!(sent(&rt, APPLY), 0);
+    assert_eq!(sent(&rt, START), 0);
     press(&mut rt, "history-answer-follow-sent");
     respond(&mut rt, PLAN, Ok(server(3)));
     press(&mut rt, "history-follow-look-sent");
     // One press asks once.
     rt.update(|a, _| look(a));
-    assert_eq!(sent(&rt, APPLY), 1);
-    let args = respond(&mut rt, APPLY, Ok(found("resting", json!({}))));
+    assert_eq!(sent(&rt, START), 1);
+    let args = finish(&mut rt, found("resting", json!({})));
     assert_eq!(
         (&args["plan_id"], &args["max_hops"]),
         (&json!("p1"), &json!(3))
@@ -147,11 +167,11 @@ fn nothing_found_offers_a_further_look_that_names_the_server_again() {
     press(&mut rt, "history-follow-more-sent");
     let args = respond(&mut rt, PLAN, Ok(server(6)));
     assert_eq!(args["max_hops"], 6);
-    assert_eq!(sent(&rt, APPLY), 1);
+    assert_eq!(sent(&rt, START), 1);
     press(&mut rt, "history-follow-look-sent");
     let mut last = found("moved_on", json!({"stopped":["hops"]}));
     last["max_hops"] = json!(6);
-    respond(&mut rt, APPLY, Ok(last));
+    finish(&mut rt, last);
     assert!(rt.find("history-follow-more-sent").is_none());
     // It was a payment after all.
     press(&mut rt, "history-follow-spend-sent");
@@ -174,8 +194,8 @@ fn a_refusal_says_what_is_missing_and_keeps_the_question() {
     press(&mut rt, "history-answer-follow-sent");
     respond(&mut rt, PLAN, Ok(server(3)));
     press(&mut rt, "history-follow-look-sent");
-    let error = json!({"code":"network_egress_disabled","message":"x"});
-    respond(&mut rt, APPLY, Err(error));
+    let refused = json!({"status":"refused","code":"network_egress_disabled","reason":null});
+    finish(&mut rt, refused);
     // Offline can be turned off, so the same button works afterwards.
     assert!(says(&rt, "Kassiber ist offline"));
     assert!(rt.find("history-follow-look-sent").is_some());
@@ -197,4 +217,48 @@ fn only_sent_bitcoin_with_a_transaction_can_be_followed() {
         assert!(rt.state.txs.answers.showing());
         assert!(rt.find(&format!("history-answer-follow-{id}")).is_none());
     }
+}
+
+#[test]
+fn a_running_lookup_can_be_stopped_and_asks_again_only_after_a_press() {
+    let mut rt = payment();
+    press(&mut rt, "history-answer-follow-sent");
+    respond(&mut rt, PLAN, Ok(server(3)));
+    press(&mut rt, "history-follow-look-sent");
+    respond(&mut rt, START, Ok(receipt("running", Value::Null)));
+    assert!(says(&rt, "Sucht"));
+    // It is asked about now and then, not with every frame.
+    rt.update(|a, tx| {
+        super::super::poll(a, tx);
+    });
+    assert_eq!(sent(&rt, JOB), 0);
+    later(&mut rt);
+    respond(&mut rt, JOB, Ok(receipt("running", Value::Null)));
+    press(&mut rt, "history-follow-cancel");
+    assert_eq!(sent(&rt, CANCEL), 1);
+    assert!(!says(&rt, "Sucht"));
+    later(&mut rt);
+    assert_eq!((sent(&rt, JOB), sent(&rt, START)), (1, 1));
+    press(&mut rt, "history-follow-look-sent");
+    assert_eq!(sent(&rt, START), 2);
+}
+
+#[test]
+fn a_kept_answer_is_shown_without_the_server_until_a_new_look_is_asked_for() {
+    let address = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+    let rest = json!({"resting_sat":3400000,"looked_up_at":"2026-12-23T08:00:00Z","addresses":[address],
+        "resting":[{"address":address,"amountSat":3400000,"hops":0,"mixed":false}]});
+    let mut plan = server(3);
+    plan["last"] = found("resting", rest);
+    let mut rt = payment();
+    press(&mut rt, "history-answer-follow-sent");
+    respond(&mut rt, PLAN, Ok(plan.clone()));
+    assert!(says(&rt, "Die Coins liegen noch dort"));
+    assert!(says_label(&rt, "Zuletzt nachgesehen am 23. Dez. 2026"));
+    press(&mut rt, "history-follow-anew-sent");
+    let args = respond(&mut rt, PLAN, Ok(plan));
+    // As far as the kept one went, and it names the server first.
+    assert_eq!(args["max_hops"], 3);
+    assert!(says(&rt, "node.example"));
+    assert_eq!(sent(&rt, START), 0);
 }
