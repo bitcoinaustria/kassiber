@@ -75,7 +75,7 @@ fn dump(c: &Connection) -> Value {
                 let mut stmt = c
                     .prepare(&format!("SELECT * FROM \"{}\"", table.replace('"', "\"\"")))
                     .unwrap();
-                let names: Vec<_> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+                let names: Vec<_> = stmt.column_names().map(|n| n.to_string()).collect();
                 let mut cur = stmt.query([]).unwrap();
                 let mut rows = Vec::new();
                 while let Some(r) = cur.next().unwrap() {

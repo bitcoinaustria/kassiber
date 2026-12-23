@@ -12,7 +12,6 @@ fn rows(c: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<Vec<
     let mut statement = c.prepare(sql)?;
     let names = statement
         .column_names()
-        .iter()
         .map(|s| (*s).to_owned())
         .collect::<Vec<_>>();
     let result = statement
