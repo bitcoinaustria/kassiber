@@ -441,7 +441,7 @@ fn start_sync(app: &mut App, c: &Conn, mode: Sync) {
 
 /// The wallet's own result (`describeWalletSyncResult`): its sentence, then the journal step's
 /// ("Journals updated; 2 transactions in quarantine."), and whether it did not fail.
-fn sync_result_message(r: &Value, label: &str) -> (bool, String) {
+pub fn sync_result_message(r: &Value, label: &str) -> (bool, String) {
     let results = r
         .get("results")
         .and_then(Value::as_array)

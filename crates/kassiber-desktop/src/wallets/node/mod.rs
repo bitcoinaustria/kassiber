@@ -2,14 +2,17 @@
 //! detail page of a Lightning node connection (`isNodeConnection`: the connection declares the
 //! `nodeSnapshot` capability).
 //!
-//! The node snapshot (`ui.connections.node.snapshot {connection}`) is fetched from the node
-//! itself, so, as on the web (`useDaemon(..., { enabled: false })`), it is requested only when
-//! the user presses Refresh. Nothing on mount: the page shows the connection's own `node`
-//! (when the overview snapshot carries one) or the "No node snapshot yet" card.
-//!
-//! `model` parses the snapshot; `view` draws the page, its tabs and the channel sheet.
+//! The overview and the channels are drawn from the synced book (`result`), so the page is
+//! complete when it opens. The node itself is contacted only when the user presses Refresh: the
+//! wallet sync first, then the live snapshot (`ui.connections.node.snapshot {connection}`),
+//! which adds the node's identity, its recent forwards and a channel's fee policy.
 
+mod channels;
+mod chart;
 mod model;
+mod overview;
+mod result;
+mod sheet;
 mod view;
 
 use rune::{Cx, El, Key, KeyEvent, Tx};
@@ -25,26 +28,16 @@ pub enum Tab {
     #[default]
     Overview,
     Channels,
-    Activity,
-    Profitability,
-    Accounting,
+    Details,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
-        Tab::Overview,
-        Tab::Channels,
-        Tab::Activity,
-        Tab::Profitability,
-        Tab::Accounting,
-    ];
+    pub const ALL: [Tab; 3] = [Tab::Overview, Tab::Channels, Tab::Details];
     pub fn key(self) -> &'static str {
         match self {
             Tab::Overview => "overview",
             Tab::Channels => "channels",
-            Tab::Activity => "activity",
-            Tab::Profitability => "profitability",
-            Tab::Accounting => "accounting",
+            Tab::Details => "details",
         }
     }
 }
@@ -60,8 +53,9 @@ pub struct State {
     /// The last Refresh's error (`nodeSnapshotQuery.error.message`).
     pub error: Option<String>,
     pub tab: Tab,
-    /// "Show closed" (None: the default, on when only closed channels are left).
-    pub show_closed: Option<bool>,
+    pub result: result::Card,
+    /// The bar of the earnings chart under the pointer.
+    pub chart_hover: Option<usize>,
     /// The channel whose detail sheet is open.
     pub open_channel: Option<String>,
     /// The copy button showing "Copied" (key, until app clock).
@@ -69,6 +63,8 @@ pub struct State {
     /// The connection of each Refresh in flight, in send order (replies come in order). Kept
     /// across connections, so a reply for one never lands on another's page.
     pub asked: std::collections::VecDeque<String>,
+    /// The same for the wallet syncs that come first.
+    pub syncing: std::collections::VecDeque<String>,
 }
 
 /// The connection with its live snapshot merged in (`resolvedConnection.node`).
@@ -98,9 +94,17 @@ impl State {
             fetching: k.fetching,
             error: k.error,
             asked: k.asked,
+            syncing: k.syncing,
+            result: k.result,
             ..State::default()
         };
     }
+}
+
+/// Shows another tab, from its top.
+fn open_tab(app: &mut App, tab: Tab) {
+    let st = &mut app.wallets.node;
+    (st.tab, st.open_channel, st.chart_hover) = (tab, None, None);
 }
 
 /// The node connection the current route shows.
@@ -111,11 +115,13 @@ fn current(app: &App) -> Option<Conn> {
 
 pub(super) fn switch(app: &mut App, id: &str, tab: Tab) {
     let asked = std::mem::take(&mut app.wallets.node.asked);
+    let syncing = std::mem::take(&mut app.wallets.node.syncing);
     app.wallets.node = State {
         conn_id: Some(id.to_owned()),
         tab,
-        fetching: asked.iter().any(|pending| pending == id),
+        fetching: asked.iter().chain(&syncing).any(|pending| pending == id),
         asked,
+        syncing,
         ..State::default()
     };
 }
@@ -134,6 +140,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         switch(app, &id, Tab::default());
         changed = true;
     }
+    if let Some(c) = current(app) {
+        changed |= result::poll(app, &c);
+    }
     if let Some((_, until)) = app.wallets.node.copied {
         if app.clock >= until {
             app.wallets.node.copied = None;
@@ -147,11 +156,38 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed
 }
 
-/// `onSync`: the page's Refresh buttons. Contacts the Lightning node (egress): only ever called
-/// from a press. A running refresh already shows on the page, so a second press is ignored.
+/// The page's Refresh: syncs the node into the book, then reads its live snapshot. Contacts the
+/// Lightning node (egress): only ever called from a press. A running refresh already shows on
+/// the page, so a second press is ignored.
 pub fn sync(app: &mut App, id: &str) {
-    if app.wallets.node.fetching {
+    if app.wallets.node.fetching || app.busy.syncing {
         return;
+    }
+    let Some(c) = super::conn::find(app, id) else {
+        return;
+    };
+    let mut args = json!({
+        "wallet": c.label,
+        "expected_wallet_id": c.id,
+        "force_full": false,
+        "process_journals": true,
+    });
+    args["expected_scope"] = app.expected_scope();
+    if app
+        .send("ui.wallets.sync_checked", args, "wallets.node.sync")
+        .is_some()
+    {
+        app.wallets.node.fetching = true;
+        app.wallets.node.error = None;
+        app.wallets.node.syncing.push_back(id.to_owned());
+    }
+}
+
+/// The node is in the book again: read the result from it, and the live snapshot from the
+/// node, under the same press.
+fn synced(app: &mut App, id: String) {
+    if app.wallets.node.conn_id.as_deref() == Some(id.as_str()) {
+        result::stale(app);
     }
     if app
         .send(
@@ -161,66 +197,87 @@ pub fn sync(app: &mut App, id: &str) {
         )
         .is_some()
     {
-        app.wallets.node.fetching = true;
-        app.wallets.node.asked.push_back(id.to_owned());
+        app.wallets.node.asked.push_back(id);
     }
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
-    if tag != "wallets.node.snapshot" {
-        return;
+    match tag {
+        result::TAG | result::ACTIVITY_TAG => result::on_reply(app, tag, r),
+        "wallets.node.sync" => {
+            let Some(id) = app.wallets.node.syncing.pop_front() else {
+                return;
+            };
+            let label = super::conn::find(app, &id).map(|c| c.label);
+            let refused = match &r.error {
+                Some(e) => Some(e.clone()),
+                None => {
+                    let label = label.unwrap_or_default();
+                    let (ok, message) =
+                        super::detail::actions::sync_result_message(&r.data, &label);
+                    if ok {
+                        crate::shell::maint::record_journal_step(app, &r.data["journals"]);
+                    }
+                    (!ok).then_some(message)
+                }
+            };
+            match refused {
+                Some(e) => finish(app, &id, Err(e)),
+                None => synced(app, id),
+            }
+        }
+        "wallets.node.snapshot" => {
+            let Some(id) = app.wallets.node.asked.pop_front() else {
+                return;
+            };
+            let outcome = match &r.error {
+                Some(e) => Err(e.clone()),
+                None => Ok(r.data.clone()),
+            };
+            finish(app, &id, outcome);
+        }
+        _ => {}
     }
-    let asked = app.wallets.node.asked.pop_front();
-    // Only the page of the node that was asked takes the result; the notice names that node.
-    let ours = asked.is_some() && asked == app.wallets.node.conn_id;
-    if ours {
-        app.wallets.node.fetching = false;
-    }
-    let label = asked
-        .and_then(|id| super::conn::find(app, &id))
+}
+
+/// Only the page of the node that was asked takes the outcome; the notice names that node.
+fn finish(app: &mut App, id: &str, outcome: Result<Value, String>) {
+    let ours = app.wallets.node.conn_id.as_deref() == Some(id);
+    let label = super::conn::find(app, id)
         .map(|c| c.label)
         .unwrap_or_default();
-    match &r.error {
-        Some(e) => {
-            if ours {
-                app.wallets.node.error = Some(e.clone());
-            }
-            // `recordConnectionSyncFailed`: a condition in the centre and an error toast.
-            let title = tc(
+    let (tone, title) = match &outcome {
+        // `recordConnectionSyncFailed`: a condition in the centre and an error toast.
+        Err(_) => (
+            ToastTone::Error,
+            tc(
                 "chrome:notifications.condition.connectionSyncFailed.title",
                 1,
                 &[],
-            );
-            let at = app.clock;
-            app.shell
-                .note(&title, Some(label.clone()), ToastTone::Error, at);
-            app.toast(
-                ToastTone::Error,
-                &title,
-                Some(label),
-                Some("wallets-node-sync"),
-            );
-        }
-        None => {
-            if ours {
-                app.wallets.node.error = None;
-                if r.data.is_object() {
-                    app.wallets.node.live = Some(r.data.clone());
+            ),
+        ),
+        // `recordConnectionSynced`.
+        Ok(_) => (
+            ToastTone::Success,
+            crate::i18n::t("chrome:notifications.result.connectionSynced.title"),
+        ),
+    };
+    if ours {
+        let st = &mut app.wallets.node;
+        st.fetching = false;
+        match outcome {
+            Err(e) => st.error = Some(e),
+            Ok(snapshot) => {
+                st.error = None;
+                if snapshot.is_object() {
+                    st.live = Some(snapshot);
                 }
             }
-            // `recordConnectionSynced`.
-            let title = crate::i18n::t("chrome:notifications.result.connectionSynced.title");
-            let at = app.clock;
-            app.shell
-                .note(&title, Some(label.clone()), ToastTone::Success, at);
-            app.toast(
-                ToastTone::Success,
-                &title,
-                Some(label),
-                Some("wallets-node-sync"),
-            );
         }
     }
+    let at = app.clock;
+    app.shell.note(&title, Some(label.clone()), tone, at);
+    app.toast(tone, &title, Some(label), Some("wallets-node-sync"));
 }
 
 /// Escape closes the channel sheet (the innermost overlay), or the balance checks' Add balance
@@ -236,11 +293,12 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     false
 }
 
-/// Headless: nothing to load (the snapshot waits for a press); bind the state.
+/// Headless: bind the state and read the result (the snapshot waits for a press).
 pub fn prime(app: &mut App, c: &Conn) {
     if app.wallets.node.conn_id.as_deref() != Some(c.id.as_str()) {
         switch(app, &c.id, Tab::default());
     }
+    result::poll(app, c);
 }
 
 // ---- Scenes ----------------------------------------------------------------------------------
@@ -255,6 +313,16 @@ fn open_node(a: &mut App) {
 /// SYNTHETIC: a populated snapshot (model::synthetic) as if a Refresh had returned it.
 fn open_populated(a: &mut App, tab: Tab) {
     open_node(a);
+    if let Some(id) = a
+        .wallets
+        .node
+        .conn_id
+        .clone()
+        .or_else(|| super::route_id(a))
+    {
+        switch(a, &id, tab);
+        result::show(a, &id, &result::synthetic());
+    }
     a.wallets.node.live = Some(model::synthetic());
     a.wallets.node.tab = tab;
 }
@@ -286,26 +354,25 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-node-channels", |a| {
         open_populated(a, Tab::Channels)
     }),
-    ("wallets-node-channels-closed", |a| {
-        open_populated(a, Tab::Channels);
-        a.wallets.node.show_closed = Some(true);
-    }),
     ("wallets-node-sheet", |a| {
         open_populated(a, Tab::Channels);
-        a.wallets.node.open_channel = Some("ch-alpha".into());
+        a.wallets.node.open_channel = Some("101x1x0".into());
     }),
     ("wallets-node-sheet-private", |a| {
         open_populated(a, Tab::Channels);
-        a.wallets.node.open_channel = Some("ch-gamma".into());
+        a.wallets.node.open_channel = Some("188x1x0".into());
     }),
-    ("wallets-node-activity", |a| {
-        open_populated(a, Tab::Activity)
+    ("wallets-node-details", |a| open_populated(a, Tab::Details)),
+    // The pointer on one month of the chart.
+    ("wallets-node-hover", |a| {
+        open_populated(a, Tab::Overview);
+        a.wallets.node.chart_hover = Some(2);
     }),
-    ("wallets-node-profitability", |a| {
-        open_populated(a, Tab::Profitability)
-    }),
-    ("wallets-node-accounting", |a| {
-        open_populated(a, Tab::Accounting)
+    // A node no sync has stored a result for.
+    ("wallets-node-never-synced", |a| {
+        open_populated(a, Tab::Overview);
+        let id = a.wallets.node.conn_id.clone().unwrap_or_default();
+        result::show(a, &id, &json!({ "now": null }));
     }),
     ("wallets-node-populated-light", |a| {
         a.prefs.theme = crate::app::ThemeMode::Light;
@@ -325,14 +392,43 @@ pub const SCENES: &[crate::app::Scene] = &[
 mod tests {
     use super::*;
     use crate::app::tests::{answer, drop_answers, quiet_app};
+    use crate::app::{Privacy, Route};
 
-    #[test]
-    fn returning_to_a_refreshing_node_keeps_its_request_until_the_reply() {
+    /// The book with two nodes, unlocked, nothing asked yet.
+    fn nodes() -> App {
         let mut a = quiet_app();
         a.locked = false;
+        let node = |id: &str| json!({"id": id, "label": format!("Node {id}"), "kind": "lnd", "capabilities": ["nodeSnapshot"]});
+        a.reads.insert(
+            "ui.overview.snapshot".into(),
+            Reply {
+                kind: "ui.overview.snapshot".into(),
+                data: json!({"connections": [node("first"), node("other")]}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        a
+    }
+    fn asked(a: &App, kind: &str) -> Vec<String> {
+        a.pending
+            .iter()
+            .filter(|(_, p)| p.1 == kind)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Refresh syncs the book, then reads the live snapshot, each asked once however often
+    /// it is pressed; the answers find the node they were asked for after a look at another.
+    #[test]
+    fn returning_to_a_refreshing_node_keeps_its_request_until_the_reply() {
+        const SYNC: &str = "ui.wallets.sync_checked";
+        const SNAPSHOT: &str = "ui.connections.node.snapshot";
+        let mut a = nodes();
         switch(&mut a, "first", Tab::Overview);
         sync(&mut a, "first");
-        let id = a.pending.keys().next().unwrap().clone();
+        let id = asked(&a, SYNC).pop().unwrap();
         drop_answers(&mut a);
 
         switch(&mut a, "other", Tab::Channels);
@@ -340,19 +436,113 @@ mod tests {
         switch(&mut a, "first", Tab::Channels);
         assert!(a.wallets.node.fetching);
         sync(&mut a, "first");
-        assert_eq!(a.pending.len(), 1);
+        assert_eq!(asked(&a, SYNC).len(), 1);
+        assert!(asked(&a, SNAPSHOT).is_empty());
 
+        let done = json!({"results": [{"wallet": "Node first", "status": "synced"}]});
+        answer(&mut a, &id, SYNC, done);
+        a.pump();
+        assert!(a.wallets.node.fetching);
+        let id = asked(&a, SNAPSHOT).pop().unwrap();
+        drop_answers(&mut a);
         let snapshot = json!({"alias": "first"});
-        answer(
-            &mut a,
-            &id,
-            "ui.connections.node.snapshot",
-            snapshot.clone(),
-        );
+        answer(&mut a, &id, SNAPSHOT, snapshot.clone());
         a.pump();
         assert!(!a.wallets.node.fetching);
         assert_eq!(a.wallets.node.live, Some(snapshot));
+
+        // A node that refuses the sync is not asked for its snapshot.
         sync(&mut a, "first");
-        assert!(a.wallets.node.fetching);
+        let id = asked(&a, SYNC).pop().unwrap();
+        drop_answers(&mut a);
+        let refused = json!({"results": [{"wallet": "Node first", "status": "error"}]});
+        answer(&mut a, &id, SYNC, refused);
+        a.pump();
+        assert!(!a.wallets.node.fetching && a.wallets.node.error.is_some());
+        assert!(asked(&a, SNAPSHOT).is_empty());
+    }
+
+    fn page(a: &App, cx: &mut Cx<App>) -> El {
+        let c = super::super::conn::find(a, "first").unwrap();
+        let mut layer = vec![];
+        let page = view(a, cx, &a.tk(), &mut layer, &c);
+        rune_kit::root(page, layer)
+    }
+
+    /// The overview from the book alone: it asks no node, stays inside a narrow and a wide
+    /// column, and shows no amount, bar height or share once everything is hidden.
+    #[test]
+    fn the_overview_fits_its_column_and_hides_every_amount() {
+        let start = || {
+            let mut a = nodes();
+            a.route = Route("/connections/first".into());
+            a.prefs.privacy = Privacy::Normal;
+            switch(&mut a, "first", Tab::Overview);
+            result::show(&mut a, "first", &result::synthetic());
+            a.wallets.node.chart_hover = Some(2);
+            a.sent.clear();
+            a
+        };
+        for size in [(440.0, 3000.0), (1600.0, 1400.0)] {
+            let mut rt = rune::App::new(rune::AppSpec::new("node", size, start, page))
+                .headless_runtime(size, rune::Env::new(true, 1.0));
+            for _ in 0..3 {
+                rt.frame(1.0 / 60.0);
+            }
+            // The balance, the result, what can be sent, the best channel's result, and the
+            // hovered month's fees.
+            let amounts = [
+                "0.19652811",
+                "0.00275340",
+                "0.12350000",
+                "0.00280365",
+                "0.00071500",
+            ];
+            let shown = |rt: &rune::Runtime<App>| -> String {
+                rt.elements()
+                    .iter()
+                    .filter(|e| !e.exiting)
+                    .flat_map(|e| [&e.text, &e.label, &e.help, &e.accessible_name])
+                    .flatten()
+                    .fold(String::new(), |all, s| all + s + "\n")
+            };
+            let all = shown(&rt);
+            for amount in amounts {
+                assert!(all.contains(amount), "{amount} at {size:?}");
+            }
+            for key in [
+                "node-balance",
+                "node-now",
+                "node-result",
+                "node-chart-plot",
+                "node-chart-tip",
+                "node-range-all",
+                "node-channels",
+                "node-channel-101x1x0",
+                "node-activity",
+            ] {
+                let els = rt.elements();
+                let e = els.iter().find(|e| e.key.as_deref() == Some(key));
+                let [x, _, w, _] = e.unwrap_or_else(|| panic!("{key} at {size:?}")).rect;
+                assert!(
+                    x >= 0.0 && x + w <= size.0 + 1.0,
+                    "{key} {x} {w} at {size:?}"
+                );
+            }
+            rt.update(|a, _| a.prefs.privacy = Privacy::HideAll);
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+            let all = shown(&rt);
+            for amount in amounts {
+                assert!(!all.contains(amount), "{amount} still at {size:?}");
+            }
+            assert!(rt.find("node-chart-plot").is_none());
+            assert!(
+                rt.state
+                    .sent
+                    .iter()
+                    .all(|(kind, _)| kind != "ui.wallets.sync_checked")
+            );
+        }
     }
 }
