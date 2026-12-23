@@ -4,7 +4,7 @@ Journal processing prices a transaction from the local rates cache: the newest
 sample at or before it, no older than the book's limit
 (`max_rate_age_minutes`). The cache holds any coin in euro or US dollar. Live
 providers (Coinbase Exchange, CoinGecko, mempool) fetch Bitcoin only; the other
-coins come from Kraken's hourly history.
+coins come from Kraken's hourly history, or as approximate prices from DefiLlama.
 
 ## Loading missing prices
 
@@ -42,7 +42,32 @@ amount or identifier is part of a request, since a coin's whole file is read.
 
 **Codes that name different coins** (LUNA, REP, BTT and their variants) are
 never asked for. A price of the wrong coin is worse than none, so the owner
-enters it. The same goes for coins Kraken does not list.
+enters it.
+
+## Coins Kraken has no price for
+
+Some coins never traded at Kraken (BEST, CRO), others left it, and some
+transactions are older than Kraken's first price. Once Kraken has nothing more,
+the same places offer **Load approximate prices** (`ui.rates.history.fetch` with
+`provider: "defillama"`, CLI `rates sync --source defillama`). It is a second
+press that names its source: Kassiber never asks DefiLlama on its own.
+
+- **Two prices a day** for each coin, in US dollars, from
+  `coins.llama.fi`, without an account.
+- **Euro:** the dollar price is divided by the euro rate of that time. It comes
+  from the bundled Bitcoin prices in both currencies, after their end from a euro
+  token at DefiLlama. Without a euro rate from the same days the price stays out.
+- **Marked approximate:** they are stored as `coarse`, so a book that reviews
+  approximate prices asks before it books them.
+- **Never instead of a better price:** one is stored only where no other source
+  has a price within half a day, and goes when Kraken's arrive.
+- **Which coin a code means** stands in a table in the program
+  (`crates/rates/data/coin_ids.csv`, about 700 codes). It holds a code only when no
+  other coin of that code comes near it in size. Its prices were compared with a
+  second source on 2026-12-23. Other codes stay with the owner.
+
+DefiLlama learns the IP address and which coins are asked for. Every request
+covers a fixed span since 2017, so none tells when the book first held a coin.
 
 ## A downloaded archive
 

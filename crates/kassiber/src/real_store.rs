@@ -1925,7 +1925,12 @@ impl Book for RealBook {
             return self.history_status();
         }
         let source = kassiber_envelope::get(args, "source").map(py_str);
-        if command == "sync" && source.is_some_and(|v| v == kassiber_rates::history::PROVIDER) {
+        if command == "sync"
+            && source.is_some_and(|v| {
+                v == kassiber_rates::history::PROVIDER
+                    || v == kassiber_rates::history::approximate::PROVIDER
+            })
+        {
             // `rates sync` never recalculates; its caller does.
             return self.history_request(args, None, false)?.run(self);
         }

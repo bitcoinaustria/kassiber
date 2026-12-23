@@ -260,6 +260,16 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                     .done()
             }
         }
+        // The card names who is asked.
+        "ui.rates.history.fetch"
+            if get(arguments, "provider").is_some_and(|name| *name == "defillama") =>
+        {
+            with_target(
+                "Load approximate prices from DefiLlama for ",
+                stripped(arguments, "pair"),
+                "Load missing approximate prices from DefiLlama and reprocess journals",
+            )
+        }
         "ui.rates.history.fetch" => with_target(
             "Load prices from Kraken for ",
             stripped(arguments, "pair"),
