@@ -269,7 +269,7 @@ impl Path {
 pub(super) fn draw(
     entries: &[Entry],
     hops: Vec<Hop>,
-    end: (usize, String),
+    end: (usize, String, i128),
     amount: impl Fn(i128) -> String,
     more: impl Fn(usize) -> String,
 ) -> Option<Line> {
@@ -385,13 +385,7 @@ pub(super) fn draw(
         station.name = compact_label(&station.name, 22);
         if *g == end.0 {
             station.name = end.1.clone();
-            station.amount = amount(
-                path.hops
-                    .iter()
-                    .filter(|h| h.to == *g)
-                    .map(|h| h.amount)
-                    .sum(),
-            );
+            station.amount = amount(end.2);
         } else if lanes > 1 {
             station.amount = amount(passed[g]);
         }

@@ -606,5 +606,13 @@
     "replace": "if self.groups[&g].station.inner == \"gap\" {",
     "expect_failing": ["weak_link_inside_a_wallet_survives_folding"],
     "rule": "A wallet with a weaker link inside is not merged with its sibling."
+  },
+  {
+    "id": "source-path-direct-source",
+    "file": "crates/reports/src/report_design/source_funds/journey.rs",
+    "find": "        if b == dest {\n            received",
+    "replace": "        if b == dest && !source(a) {\n            received",
+    "expect_failing": ["branched_path_keeps_lanes_apart_and_amounts_exact"],
+    "rule": "The end of the path shows everything the target received."
   }
 ]

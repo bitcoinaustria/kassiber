@@ -659,6 +659,11 @@ fn branched_path_keeps_lanes_apart_and_amounts_exact() {
         ]
     );
     assert!(line.stations[0].beside);
+    // Money that reaches the target straight from a source counts there too.
+    let mut direct = hops.to_vec();
+    direct.push(("buy", "dest", 4000, "declared_source"));
+    let direct = path_line(&entries, &direct).0.unwrap();
+    assert_eq!(direct.stations[3].amount, "0.00000013 BTC");
     let styles: Vec<_> = line
         .tracks
         .iter()

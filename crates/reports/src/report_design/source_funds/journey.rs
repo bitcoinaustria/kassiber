@@ -175,6 +175,8 @@ pub(super) fn overview(
     let mut legs = Vec::new();
     // Every connection between two entries, for the line.
     let mut hops = Vec::new();
+    // All that reaches the target, also straight from a source.
+    let mut received = 0i128;
     for e in edges {
         let pair = (text(e, "from"), text(e, "to"));
         let a = *ids.get(&pair.0)?;
@@ -203,6 +205,9 @@ pub(super) fn overview(
             "proven" => "wallet",
             _ => return None,
         };
+        if b == dest {
+            received = received.checked_add(amount)?;
+        }
         if !source(a) {
             hops.push(line::Hop {
                 from: a,
@@ -305,7 +310,7 @@ pub(super) fn overview(
     let mut way = line::draw(
         &entries,
         hops,
-        (dest, end),
+        (dest, end, received),
         |msat| {
             let amount = i64::try_from(msat).map_or(Value::Null, |v| Value::Int(v.into()));
             format!("{} {unit}", exact_quantity(&amount, sats).display(lang))
