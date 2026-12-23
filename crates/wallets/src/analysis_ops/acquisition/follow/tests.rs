@@ -1,5 +1,5 @@
-//! A small made-up chain behind an Esplora and an Electrum server. Both have
-//! to lead to the same answer.
+//! A small made-up chain behind an Esplora server, an Electrum server and a
+//! Bitcoin Core. All of them have to lead to the same answer.
 use super::super::super::fixture::FixedSources;
 use super::*;
 use bitcoin::{absolute, consensus::encode, hashes::Hash, transaction, Amount, OutPoint, Sequence};
@@ -131,6 +131,50 @@ impl Chain {
     }
 }
 
+/// The same chain as a Bitcoin Core with a spender index would tell it.
+fn core(chain: &Arc<Chain>, indexed: bool) -> ScriptedProvider {
+    let server = ScriptedProvider::new().unwrap();
+    let chain = chain.clone();
+    let reply = Reply::computed(move |body| {
+        let call: Json = serde_json::from_slice(body).unwrap();
+        let first = &call["params"][0];
+        let result = match call["method"].as_str().unwrap() {
+            "getblockhash" => json!(GENESIS),
+            "getindexinfo" if indexed => json!({"txospenderindex":{"synced":true}}),
+            "getindexinfo" => json!({}),
+            "gettxspendingprevout" => {
+                let (txid, n) = (first[0]["txid"].as_str().unwrap(), &first[0]["vout"]);
+                let by = chain.spender(txid, n.as_u64().unwrap() as u32);
+                let mut row = json!({"txid":txid,"vout":n});
+                if let Some(tx) = by {
+                    row["spendingtxid"] = json!(tx.compute_txid().to_string());
+                }
+                json!([row])
+            }
+            "getrawtransaction" => {
+                let tx = chain.find(first.as_str().unwrap()).unwrap();
+                let vin: Vec<Json> = tx
+                    .input
+                    .iter()
+                    .map(|i| json!({"txid":i.previous_output.txid.to_string(),"vout":i.previous_output.vout,"sequence":i.sequence.0}))
+                    .collect();
+                let vout: Vec<Json> = tx
+                    .output
+                    .iter()
+                    .enumerate()
+                    .map(|(n, o)| json!({"n":n,"value":o.value.to_btc(),"scriptPubKey":{"hex":o.script_pubkey.to_hex_string()}}))
+                    .collect();
+                json!({"txid":first,"version":2,"locktime":0,"confirmations":9,"vin":vin,"vout":vout})
+            }
+            other => panic!("unexpected {other}"),
+        };
+        let answer = json!({"id":call["id"],"error":null,"result":result});
+        Reply::json(200, &answer.to_string())
+    });
+    server.queue("POST", "core", vec![reply; 100]);
+    server
+}
+
 /// The same chain over HTTP, each path with its answer.
 fn http(chain: &Chain) -> ScriptedProvider {
     let server = ScriptedProvider::new().unwrap();
@@ -202,7 +246,7 @@ fn book(
     }
     conn.execute_batch(&format!(
         r#"INSERT INTO book_network_bindings(profile_id,environment_id,environment,chain_instance_id,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env','main',NULL,'[{{"chain":"bitcoin","network":"main","domain_id":"bound-main","chain_instance_id":null}}]','[]','d','fixed');
-        INSERT INTO backends(name,kind,chain,network,url,config_json,created_at,updated_at) VALUES('mine','{kind}','bitcoin','main','{url}','{{}}','fixed','fixed'),
+        INSERT INTO backends(name,kind,chain,network,url,config_json,created_at,updated_at) VALUES('mine','{kind}','bitcoin','main','{url}','{{"username":"u","password":"p"}}','fixed','fixed'),
             ('elsewhere','esplora','bitcoin','main','http://user:secret@127.0.0.1:9/api','{{}}','fixed','fixed');
         INSERT OR REPLACE INTO settings(key,value) VALUES('default_backend','elsewhere');
         INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
@@ -248,7 +292,7 @@ fn ask(conn: &Connection, id: &str, hops: i64) -> Result<Json> {
     call(conn, "follow.apply", args(Some(&plan)), true)
 }
 
-/// Asks both servers, checks that they agree and returns what they found.
+/// Asks all servers, checks that they agree and returns what they found.
 fn follow(
     txs: Vec<Transaction>,
     sent: u64,
@@ -266,8 +310,10 @@ fn follow(
         FakeJsonRpc::start(0, move |line| chain.electrum(line)).unwrap()
     };
     let esplora = http(&chain);
+    let node = core(&chain, true);
     let mut answers = [
         ("esplora", esplora.base_url()),
+        ("bitcoinrpc", format!("{}/core", node.base_url())),
         ("electrum", electrum.url().to_owned()),
     ]
     .map(|(kind, url)| {
@@ -287,8 +333,9 @@ fn follow(
         }
         found
     });
-    let [first, second] = &mut answers;
+    let [first, second, third] = &mut answers;
     assert_eq!(first, second);
+    assert_eq!(first, third);
     first.take()
 }
 
@@ -559,7 +606,6 @@ fn a_server_that_does_not_answer_or_lies_leaves_the_question_open() {
     let chain = Arc::new(Chain {
         txs: vec![a.clone(), stranger],
         lies: true,
-        ..Chain::default()
     });
     let server = http(&chain);
     let conn = book(
@@ -580,4 +626,19 @@ fn a_server_that_does_not_answer_or_lies_leaves_the_question_open() {
         ask(&conn, "sent", 3).unwrap_err().code,
         "follow_unreachable"
     );
+}
+
+#[test]
+fn a_core_without_a_spender_index_says_so_and_reads_nothing() {
+    let chain = Arc::new(Chain {
+        txs: vec![fund(1, &[(1, 100_000)])],
+        ..Chain::default()
+    });
+    let node = core(&chain, false);
+    let url = format!("{}/core", node.base_url());
+    let conn = book("bitcoinrpc", &url, &chain.txs[0], 100_000, &[], true);
+    let error = ask(&conn, "sent", 3).unwrap_err();
+    assert_eq!(error.code, "follow_unavailable");
+    // Which network it is on, and which indexes it has.
+    assert_eq!(node.requests().len(), 2);
 }
