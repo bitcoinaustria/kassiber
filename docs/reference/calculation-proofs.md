@@ -32,8 +32,9 @@ answers.
   select the original companion PNG and then the original file or folder.
   Keep the image outside the folder. The proof resides in a private PNG
   chunk. A screenshot, camera scan or re-encoded image can lose the proof.
-  The web page also compares the decoded QR to the receipt. The native
-  receipt checker uses the code inside the verified receipt.
+  The web page and desktop compare the decoded QR to the receipt. Both
+  also accept original PNGs without a receipt for file comparison alone.
+  The command-line receipt checker uses the code inside the verified receipt.
 * For a source-of-funds bundle the proof covers the archive. Its inner PDF
   has its own comparison page. Neither check authenticates attached evidence.
 * Use a separately received trusted code when checking a file against an

@@ -49,9 +49,10 @@ bitcoin = "0.32"
 tokio = { version = "1", features = ["rt", "time"] }
 # Offline output descriptor QR encoding. Rune and the scanner only display or read images.
 qr_code = { version = "=2.0.0", default-features = false }
-# The check code of a transaction confirmation the desktop saves itself (src/check_image.rs is the
-# reports crate's). Only the byte comparison and QR encoder, never the experimental sum proofs.
-kassiber-verify = { path = "../kassiber-verify", default-features = false, features = ["qr", "ledger"] }
+# Decode the original grayscale companion locally, then read the QR with
+# the same scanner as the web verifier. No camera or URL handler is involved.
+png = "0.18"
+kassiber-verify = { path = "../kassiber-verify", default-features = false, features = ["qr", "ledger", "scan"] }
 getrandom = "=0.4.3"
 # Publish receipt PDFs and descriptor text without overwriting an existing file.
 tempfile = "3"

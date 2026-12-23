@@ -19,12 +19,23 @@ impl ExportProof {
     pub fn folder(&self) -> bool {
         self.check.folder()
     }
-    pub fn compare(mut self, path: &Path) -> Result<String> {
-        let mut left = 16 * 1024 * 1024;
+    pub fn compare(self, path: &Path) -> Result<String> {
+        self.check.compare_path(path, 16 * 1024 * 1024)?;
+        Ok(self.json)
+    }
+}
+
+/// Compare an independently scanned code. This never grants a proof claim.
+pub fn compare_code(code: &str, path: &Path) -> Result<()> {
+    ExportCheck::parse(code)?.compare_path(path, 128 * 1024 * 1024)
+}
+
+impl ExportCheck {
+    fn compare_path(mut self, path: &Path, mut left: u64) -> Result<()> {
         let mut entries = 100_000;
         self.add(path, "", 0, &mut left, &mut entries)?;
-        self.check.finish()?;
-        Ok(self.json)
+        self.finish()?;
+        Ok(())
     }
     fn add(
         &mut self,
@@ -54,7 +65,10 @@ impl ExportProof {
                 };
                 self.add(&item.path(), &child, depth + 1, left, entries)?;
             }
-        } else if meta.is_file() && meta.len() <= *left {
+        } else if meta.is_file() {
+            if meta.len() > *left {
+                return Err("export too large");
+            }
             let mut reader = std::fs::File::open(path).map_err(failed)?.take(*left + 1);
             let mut buffer = vec![0; 65536];
             loop {
@@ -63,9 +77,9 @@ impl ExportProof {
                     break;
                 }
                 *left = left.checked_sub(n as u64).ok_or("export too large")?;
-                self.check.update(&buffer[..n]);
+                self.update(&buffer[..n]);
             }
-            self.check.end_file(name)?;
+            self.end_file(name)?;
         } else {
             return Err("unsupported export entry");
         }

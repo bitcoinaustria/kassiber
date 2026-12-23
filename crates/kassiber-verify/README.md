@@ -9,7 +9,10 @@ Build with `default-features = false, features = ["ledger", "qr"]`.
 Use `carried::verify_export_pdf(bytes)` for a normal report PDF. For an original
 companion PNG, extract `carried::export_png_receipt(bytes)`. An empty result
 means no proof. Pass a nonempty receipt to `local::ExportProof::from_receipt`
-and call `compare` with the recipient-selected file or directory. Web callers
+and call `compare` with the recipient-selected file or directory. For an
+unsigned code, `local::compare_code` streams the selected file or directory
+up to 128 MiB. Check the visible QR against the verified receipt's
+`report.code` whenever both are present. Web callers
 use `ledger::verify_export`, compare the decoded QR to `report.code`, then
 stream the selected export through ExportCheck before reporting a match.
 KEXPORT1 proves processing of the matching bytes. An optional

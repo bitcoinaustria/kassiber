@@ -39,7 +39,9 @@ the file. Report PDFs also carry a comparison page, including PDFs within
 source-of-funds bundles. A one-page transaction confirmation has only the
 separate PNG. Keeping the PNG private does not remove a code inside the
 PDF. Use `--no-verify-qr` at export to omit both. Creation and desktop
-PDF comparison are offline and never contact a verifier. The separate
+PDF and QR comparison are offline and never contact a verifier. The desktop
+decodes the selected PNG in memory and reads only the file or folder the
+recipient selects next. It never follows the decoded URL. The separate
 [experimental tool](../../dev/report-proof/README.md) can also create codes.
 The preview draws static artwork. The links to the verification guide and
 the GitHub repository are ordinary PDF links. Rendering the report makes

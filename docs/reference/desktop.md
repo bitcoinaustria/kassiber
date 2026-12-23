@@ -185,8 +185,11 @@ the selected PDF (up to 128 MiB) against its own embedded comparison code,
 even for a different book. It never renders the file, follows a link, sends a
 daemon request or places its name in the result. A match establishes internal
 consistency only. A missing code, unreadable file and mismatch have distinct
-results. For a proof-bearing PNG, select the image and then the original
-file or folder. For a separate comparison-only QR use the offline verifier.
+results. For any original companion PNG, select the image and then the
+original file or folder (up to 128 MiB in total). The standard build reads
+the QR locally. An unsigned code can only produce a comparison result.
+If the PNG carries a receipt, it must verify and agree with the visible QR
+before the app asks for the export.
 The picker also accepts legacy calculation PDFs and .kproof files. The
 prover-enabled build creates [export proofs](calculation-proofs.md) during
 normal saves. An unchecked option on full reports adds calculated totals
