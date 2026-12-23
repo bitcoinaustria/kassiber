@@ -92,7 +92,13 @@ fn payment(conn: &Connection, profile: &str, id: &str) -> Result<(Payment, Value
 /// The server this wallet syncs from, and no other. A payment from a wallet
 /// without one, such as an exchange account, uses a server the book's other
 /// wallets sync from, or else its default. The plan names it either way.
-fn server(conn: &Connection, profile: &str, row: &Value, network: &str) -> Result<(Value, bool)> {
+fn server(
+    conn: &Connection,
+    profile: &str,
+    row: &Value,
+    network: &str,
+    instance: &Value,
+) -> Result<(Value, bool)> {
     let selection = |row: &Value| {
         crate::freshness::sources::onchain_backend_selection(
             &py_text(field(row, "wallet_kind")),
@@ -127,6 +133,11 @@ fn server(conn: &Connection, profile: &str, row: &Value, network: &str) -> Resul
         let Ok(backend) = super::get_db_backend(conn, &name) else {
             continue;
         };
+        // Two private chains look alike, so an assigned server has to match.
+        let assigned = field(&backend, "chain_instance_id");
+        if truthy(assigned) && !py_eq(assigned, instance) {
+            continue;
+        }
         let kind = py_text(field(&backend, "kind"));
         let place = string_or_none(field(&backend, "network")).unwrap_or_default();
         if ["esplora", "electrum", "bitcoinrpc"].contains(&kind.as_str())
@@ -175,10 +186,14 @@ fn prepare(conn: &Connection, profile: &str, args: &Value) -> Result<(Value, Val
     // That is enough for a public network, also in a book that never confirmed
     // its own. Private ones all look alike.
     let bound = field(&networks::resolve(conn, profile)?, "state") == &s("bound");
-    if bound || payment.network == "regtest" {
-        networks::require_chain_domain(conn, profile, "bitcoin", &network, None, "follow")?;
-    }
-    let (backend, own) = server(conn, profile, &row, &payment.network)?;
+    let instance = if bound || payment.network == "regtest" {
+        let domain =
+            networks::require_chain_domain(conn, profile, "bitcoin", &network, None, "follow")?;
+        field(&domain, "chain_instance_id").clone()
+    } else {
+        Value::Null
+    };
+    let (backend, own) = server(conn, profile, &row, &payment.network, &instance)?;
     let mut plan = dict([
         ("transaction_id", s(payment.id.as_str())),
         ("txid", s(payment.txid.as_str())),
@@ -283,6 +298,7 @@ pub(in super::super) fn apply(
     let settled = field(&found, "status") != &s("unknown");
     atomic(conn, || {
         reviewed(conn, profile, args)?;
+        going(runtime)?;
         let observed = sources.now();
         let source = py_text(field(&backend, "name"));
         for (txid, seen) in &seen {
@@ -405,6 +421,11 @@ fn remembered(
     let Ok(start) = start(payment, &book, &seen) else {
         return Ok(None);
     };
+    // Another payment of the same transaction can have left this answer.
+    let covered = |n: &u32| spent.contains_key(&(payment.txid.clone(), *n));
+    if !start.iter().all(covered) {
+        return Ok(None);
+    }
     let mut found = evaluate(payment, &book, &start, &seen, &spent);
     set(&mut found, "transaction_id", s(payment.id.as_str()));
     set(&mut found, "sent_sat", int(payment.sats));
@@ -594,6 +615,14 @@ struct Trail<'a, 'r> {
     spent: BTreeMap<Point, Spend>,
 }
 
+/// Whether nobody asked to stop.
+fn going(runtime: &dyn Runtime) -> Result<()> {
+    if runtime.cancelled() {
+        return Err(AppError::new("follow_cancelled", "The lookup was stopped"));
+    }
+    Ok(())
+}
+
 /// These end the lookup instead of one way.
 fn fatal(error: &AppError) -> bool {
     ["network_egress_disabled", "follow_cancelled"].contains(&error.code.as_str())
@@ -632,6 +661,7 @@ impl Trail<'_, '_> {
     /// Reads the payment and what became of its outputs. Returns the outputs
     /// that make up the payment.
     fn walk(&mut self) -> Result<Vec<u32>> {
+        going(self.reader.runtime())?;
         self.connect()?;
         let source = self.payment.txid.clone();
         self.read(&source).map_err(|error| {
@@ -704,14 +734,6 @@ impl Trail<'_, '_> {
         Ok(())
     }
 
-    /// Whether nobody asked to stop.
-    fn going(&self) -> Result<()> {
-        if self.reader.runtime().cancelled() {
-            return Err(AppError::new("follow_cancelled", "The lookup was stopped"));
-        }
-        Ok(())
-    }
-
     fn read(&mut self, txid: &str) -> Result<()> {
         if self.seen.contains_key(txid) {
             return Ok(());
@@ -719,7 +741,7 @@ impl Trail<'_, '_> {
         if self.seen.len() >= MAX_TRANSACTIONS {
             return Err(AppError::new("acquisition_budget", "Too many transactions"));
         }
-        self.going()?;
+        going(self.reader.runtime())?;
         let (raw, status) = transaction(self.reader, txid, "bitcoin")?;
         let seen = Seen::new(self.book, txid, raw, status);
         self.seen.insert(txid.to_owned(), seen);
@@ -729,7 +751,7 @@ impl Trail<'_, '_> {
 
     /// Where one output went. `last`: only whether it moved, unless it came back.
     fn spend(&mut self, point: &Point, last: bool) -> Result<Spend> {
-        self.going()?;
+        going(self.reader.runtime())?;
         let found = match self.spender(point, last) {
             Ok(found) => found,
             Err(error) if fatal(&error) => return Err(error),

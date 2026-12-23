@@ -2995,6 +2995,15 @@ Remaining:
   record, so an Undo pressed after somebody else changed it takes that back too.
 - [ ] Decline or undo a transfer in parts as one request. The desktop sends one
   request per part, so closing it in between leaves only some of them changed.
+- [ ] Match timeline payments by Bitcoin network as well. In a book without a
+  network binding, a mainnet send can be suggested with a regtest receipt.
+  Confirming it is already refused.
+- [ ] Keep a followed payment's answer when another chain lookup reads the same
+  transaction again. That replaces the status it is stored in, and the owner
+  has to look it up once more.
+- [ ] Keep the timeline's questions while the undo of a declined match waits for
+  the next journal run, and count a match confirmed from its receiving side in
+  the month it was sent before the list is read again.
 - [ ] Reports from the command line show names by default; only the wealth
   exports have `--privacy-mode`. Hide names in every report export unless
   `--include-names` is given, as the desktop does. Done when the CLI, desktop

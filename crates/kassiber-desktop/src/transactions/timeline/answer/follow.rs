@@ -359,6 +359,10 @@ fn undecided(tk: &Tk, enabled: bool) -> El {
         if let Some(q) = &a.txs.answers.open {
             let back = unmatched(q);
             step(a, back);
+            // A lookup that was just started ends on its own, and is kept.
+            if let Some(q) = &mut a.txs.answers.open {
+                q.trail.ticket = None;
+            }
         }
     })
 }

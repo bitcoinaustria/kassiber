@@ -377,7 +377,7 @@ pub(in crate::transactions) fn poll(a: &mut App, tx: &mut Tx) -> bool {
             {
                 // Rows read since can shift the position inside the period.
                 let found = h.activity().and_then(|activity| {
-                    (0..activity.rows.len())
+                    (0..activity.total.max(activity.rows.len()))
                         .find(|&pos| selected_row(ui, pos).is_some_and(|r| r.id == q.row.id))
                 });
                 keep = found.is_some_and(|pos| selected_row(ui, pos).is_some_and(|r| r.question));
@@ -926,8 +926,12 @@ fn notify(a: &mut App, s: &Save, edits: Vec<Edit>, scope: Value) {
             name: t("transactions:timeline.answer.undoLong"),
             look: Default::default(),
             run: std::rc::Rc::new(move |a| {
+                // One Undo at a time. This one can be pressed again.
+                if a.txs.answers.undoing.is_some() {
+                    return;
+                }
                 a.toasts.retain(|toast| toast.key != Some("tx-answer"));
-                if !a.locked && a.expected_scope() == scope && a.txs.answers.undoing.is_none() {
+                if !a.locked && a.expected_scope() == scope {
                     revert(a, edits.clone());
                 }
             }),

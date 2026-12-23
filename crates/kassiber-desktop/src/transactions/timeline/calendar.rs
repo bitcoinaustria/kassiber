@@ -135,7 +135,13 @@ impl Calendar {
         scale: Scale,
         goal: Goal,
     ) {
-        let next = self.next_event(selection, pos, goal);
+        // One that came back is both a question and a gap.
+        let back = goal != Goal::Match && self.detours.iter().any(|d| d == id);
+        let goals = if back {
+            vec![Goal::Question, Goal::Missing]
+        } else {
+            vec![goal]
+        };
         for row in self.previews.iter_mut().chain(&mut self.events) {
             if row.id == id {
                 row.question = false;
@@ -146,25 +152,27 @@ impl Calendar {
             .binary_search_by_key(&selection.0, |bucket| bucket.slot)
         {
             let b = &mut self.buckets[i];
-            // One that came back is both a question and a gap.
-            let back = goal != Goal::Match && self.detours.iter().any(|d| d == id);
-            for (open, hit) in [
-                (&mut b.matches, goal == Goal::Match),
-                (&mut b.missing, goal == Goal::Missing || back),
-                (&mut b.questions, goal == Goal::Question || back),
-            ] {
-                *open = open.saturating_sub(usize::from(hit));
+            for goal in &goals {
+                let open = match goal {
+                    Goal::Match => &mut b.matches,
+                    Goal::Missing => &mut b.missing,
+                    _ => &mut b.questions,
+                };
+                *open = open.saturating_sub(1);
             }
         }
         let slot = selection.0.key(scale);
-        let first = match goal {
-            Goal::Match => "firstMatch",
-            Goal::Missing => "firstMissing",
-            _ => "firstQuestion",
-        };
-        for cell in &mut self.cells {
-            if cell["slot"] == slot && cell["lane"] == selection.1 && cell[first] == pos {
-                cell[first] = json!(next);
+        for goal in goals {
+            let next = self.next_event(selection, pos, goal);
+            let first = match goal {
+                Goal::Match => "firstMatch",
+                Goal::Missing => "firstMissing",
+                _ => "firstQuestion",
+            };
+            for cell in &mut self.cells {
+                if cell["slot"] == slot && cell["lane"] == selection.1 && cell[first] == pos {
+                    cell[first] = json!(next);
+                }
             }
         }
     }

@@ -704,6 +704,7 @@ fn a_detour_outside_the_loaded_dates_is_read_before_it_is_asked() {
         c.answered("away", &at.0, 0, at.1, Goal::Missing);
         let index = c.index(at.1);
         assert_eq!((index.questions, index.missing), (0, 0));
+        assert!(index.question_targets.is_empty() && index.missing_targets.is_empty());
     });
 }
 

@@ -756,6 +756,67 @@ fn an_answer_is_kept_and_judged_by_what_the_book_knows_today() {
 }
 
 #[test]
+fn an_answer_never_stands_in_for_another_payment_of_the_same_transaction() {
+    let batch = fund(1, &[(1, 100_000), (2, 50_000)]);
+    let chain = Arc::new(Chain {
+        txs: vec![batch.clone()],
+        ..Chain::default()
+    });
+    let server = http(&chain);
+    let conn = book("esplora", &server.base_url(), &batch, 100_000, &[], true);
+    conn.execute(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,external_id_kind,asset,direction,amount,fee,occurred_at,created_at,raw_json)
+         VALUES('other','ws','p','vault','other',?1,'txid','BTC','outbound',50000000,0,'2026-01-01T00:00:00Z','fixed','{}')",
+        [batch.compute_txid().to_string()],
+    )
+    .unwrap();
+    assert_eq!(ask(&conn, "sent", 3).unwrap()["resting_sat"], 100_000);
+    assert!(plan_of(&conn, "sent", None).unwrap()["last"].is_object());
+    assert!(plan_of(&conn, "other", None).unwrap()["last"].is_null());
+}
+
+#[test]
+fn a_server_of_another_private_chain_is_never_asked() {
+    let a = fund(1, &[(1, 100_000)]);
+    let conn = book("esplora", "http://127.0.0.1:9", &a, 100_000, &[], true);
+    assert_eq!(
+        plan_of(&conn, "sent", None).unwrap()["server"]["name"],
+        "mine"
+    );
+    conn.execute_batch("UPDATE backends SET config_json='{\"chain_instance_id\":\"another\"}'")
+        .unwrap();
+    let error = plan_of(&conn, "sent", None).unwrap_err();
+    assert_eq!(error.code, "follow_unavailable");
+}
+
+#[test]
+fn a_stop_counts_before_the_first_request_and_before_the_answer_is_kept() {
+    let a = fund(1, &[(1, 100_000)]);
+    let b = spend(&[(&a, 0)], &[(MINE, 99_000)]);
+    for (read, requests) in [(0, 0), (2, 4)] {
+        let chain = Arc::new(Chain {
+            txs: vec![a.clone(), b.clone()],
+            ..Chain::default()
+        });
+        let server = http(&chain);
+        let url = server.base_url();
+        let received = [(&b, 99_000)];
+        let conn = book("esplora", &url, &a, 100_000, &received, true);
+        let plan = plan_of(&conn, "sent", None).unwrap();
+        let network = Network {
+            stop_after: Some(read),
+            ..online()
+        };
+        let error = look(&conn, reviewed(&plan), &network).unwrap_err();
+        assert_eq!(error.code, "follow_cancelled");
+        assert_eq!(server.requests().len(), requests);
+        let sql = "SELECT COUNT(*) FROM chain_analysis_observations";
+        let count: i64 = conn.query_row(sql, [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0);
+    }
+}
+
+#[test]
 fn a_stopped_lookup_asks_nothing_more_and_keeps_nothing() {
     let a = fund(1, &[(1, 100_000)]);
     let b = spend(&[(&a, 0)], &[(2, 99_000)]);

@@ -121,6 +121,14 @@ fn a_payment_that_came_back_whole_is_joined_and_undone() {
     press(&mut rt, "history-follow-join-sent");
     let done = json!({"operations":[{"result":{"pair_id":"pair-1"}}]});
     respond(&mut rt, "ui.review.apply", Ok(done));
+    // While another Undo is under way, this one waits for a second press.
+    rt.update(|a, _| {
+        let ticket = a.send_ticket("ui.transfers.unpair", json!({}), "other");
+        a.txs.answers.undoing = Some((ticket, vec![]));
+    });
+    undo(&mut rt);
+    assert_eq!(sent(&rt, "ui.transfers.unpair"), 1);
+    rt.update(|a, _| a.txs.answers.undoing = None);
     undo(&mut rt);
     let args = respond(&mut rt, "ui.transfers.unpair", Ok(json!({})));
     assert_eq!(args["pair_id"], "pair-1");
@@ -241,6 +249,22 @@ fn a_running_lookup_can_be_stopped_and_asks_again_only_after_a_press() {
     assert_eq!((sent(&rt, JOB), sent(&rt, START)), (1, 1));
     press(&mut rt, "history-follow-look-sent");
     assert_eq!(sent(&rt, START), 2);
+}
+
+#[test]
+fn going_back_before_the_lookup_starts_is_not_undone_by_its_answer() {
+    let mut rt = payment();
+    press(&mut rt, "history-answer-follow-sent");
+    respond(&mut rt, PLAN, Ok(server(3)));
+    press(&mut rt, "history-follow-look-sent");
+    press(&mut rt, "history-answer-back");
+    let back = json!({"whole":true,"returned_sat":3390000,"fee_sat":10000,
+        "returned":[{"id":"got","account":"Sparrow","occurredAt":"2025-01-12T10:00:00Z","amountSat":3390000,"hops":2,"mixed":false}]});
+    let answer = receipt("completed", found("returned", back));
+    respond(&mut rt, START, Ok(answer));
+    let q = rt.state.txs.answers.open.as_ref().unwrap();
+    assert!(matches!(q.step, Step::Ask));
+    assert_eq!(sent(&rt, "ui.review.plan"), 0);
 }
 
 #[test]
