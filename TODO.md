@@ -869,7 +869,8 @@ projections stay Python. Progress and remaining work for this slice:
 - [ ] Kraken fee on a credit in BTC: a reward or deposit that charges its fee in
   BTC stores the gross amount as received (0.001 for 0.001 less 0.0002),
   where other assets store the net. Fix the shared BTC reading for every
-  exchange that charges fees on credits, with a test and a re-sync path.
+  exchange that charges fees on credits, and for Blockpit's incoming amounts,
+  with a test and a re-sync path.
 - [ ] Kraken reversed funding: confirm with a real ledger that Kraken books
   a failed BTC withdrawal back as rotki reads it (its regression uses EUR);
   Kassiber already stores such a pair excluded.
@@ -925,16 +926,13 @@ projections stay Python. Progress and remaining work for this slice:
   mix coins; the CSV names other-coin statements and rows it skips); a cross-process
   nonce lock if concurrent CLI and desktop syncs of one key turn out common
   (a refused nonce asks to sync again meanwhile).
-- [ ] CoinTracking and Blockpit fee readings: CoinTracking's developer and
-  support say its CSV amounts already include the fee (a sell's amount is
-  the gross spent, a buy's the net received), but the importer stores a
-  same-asset send fee on top and nets a buy's fee from its amount again.
-  Verify against CoinTracking's current CSV help and a real export, find
-  Blockpit's documented reading, then declare both in their importers
-  (stored fee-inclusive with `FEE_INCLUSIVE_REPAIR`) with a golden departure.
-  Generic imports must state the reading since 2026-12-05
-  (imports.md#fees-on-sends); these two were left out because their formats
-  define it.
+- [x] Read CoinTracking's and Blockpit's fees as each tool's help defines them
+  ([fees in these exports](docs/reference/imports.md#fees-in-these-exports)), in
+  the importers, the comparison and the exports.
+- [ ] Confirm both fee readings with a real CoinTracking and a real Blockpit
+  export, and decide whether opening a book should repair or hold earlier
+  CoinTracking imports, as it does for Ledger Live and Phoenix sends. Today
+  importing the export again repairs them.
 - [ ] Dedicated importers on the implicit fee-on-top default: River,
   21bitcoin, Coinfinity, the Bull wallet CSV and the exchange contract's
   `push` store a send's fee with `amount_includes_fee` absent. Confirm each
