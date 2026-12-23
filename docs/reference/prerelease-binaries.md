@@ -24,11 +24,12 @@ release-manifest signing; older unsigned downloads are not retroactively signed.
 The read-only calculation job also runs on a requested `ci-full` packaging
 check. It rebuilds the [calculation guest](calculation-proofs.md), checks
 the program ID and a synthetic receipt, and stages the ELF and commitment
-record for the signed manifest. It also packages the optional Linux x86-64
-prover CLI and offline reader in `kassiber-proof-linux-x64.tar.gz` for
-systems with glibc 2.35 or later and libstdc++. Download the signed manifest
-and signature separately for release attribution. The ordinary CLI and desktop packages omit
-CPU proof generation. Desktop verification works without that feature.
+record for the signed manifest. All CLI and desktop jobs embed the checked
+program and build the local prover. Each CLI job verifies a fresh proof and
+checks that changing the export invalidates it. The Linux x86-64 job also
+packages that CLI with the offline reader in `kassiber-proof-linux-x64.tar.gz`
+for systems with glibc 2.35 or later and libstdc++. Download the signed manifest
+and signature separately for release attribution.
 
 Keep the packaging workflow's pull-request path filter narrow. For one-off
 branch artifacts outside those paths, use a manual workflow run instead.
@@ -202,7 +203,7 @@ assets.
 
 The desktop legs build the Rune app (`crates/kassiber-desktop`) with
 `scripts/build-desktop-release.sh`: `cargo build --release --locked
---no-default-features`, so the shipped app refuses Rune's agent tooling, with
+--no-default-features --features ledger-proof`, so the shipped app refuses Rune's agent tooling, with
 remapped build paths, no debug info and, outside macOS, no symbols. Linux
 builds it, like the CLI, in the pinned container
 (`scripts/release-container.sh`), so `scripts/reproduce.sh` can rebuild both

@@ -111,7 +111,7 @@ fi
 case "$probe" in *"no agent tooling"*) ;; *) die "unexpected answer to --tree: $probe" ;; esac
 # The glibc floor: the shell's and the sidecar's version needs (as the Tauri job checks).
 "$repo/scripts/check-linux-glibc-floor.sh" --any-libraries "$deb_root/usr/bin/kassiber-ui" "$glibc_floor"
-"$repo/scripts/check-linux-glibc-floor.sh" "$deb_root/usr/lib/Kassiber/binaries/kassiber-cli-$triple" "$glibc_floor"
+"$repo/scripts/check-linux-glibc-floor.sh" --with-libstdcxx "$deb_root/usr/lib/Kassiber/binaries/kassiber-cli-$triple" "$glibc_floor"
 # What the shell links: every NEEDED library must be covered by the Depends line above.
 readelf -d "$deb_root/usr/bin/kassiber-ui" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort > "$work/needed.txt"
 echo "kassiber-ui NEEDED:"; sed 's/^/  /' "$work/needed.txt"

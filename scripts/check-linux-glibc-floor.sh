@@ -26,7 +26,7 @@ if [ "${1:-}" = --any-libraries ]; then
   any_libraries=1
   shift
 elif [ "${1:-}" = --with-libstdcxx ]; then
-  # The optional proof tools link the C++ runtime for RISC Zero.
+  # Native proof builds link the C++ runtime for RISC Zero.
   with_libstdcxx=1
   shift
 fi
@@ -64,7 +64,7 @@ fi
 needed="$(readelf -d "$binary" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
 foreign="$(printf '%s\n' "$needed" | grep -vE "$allowed_libraries" | grep . || true)"
 if [ -n "$foreign" ] && [ "$any_libraries" -eq 0 ]; then
-  echo "$binary links shared libraries outside glibc and libgcc_s:" >&2
+  echo "$binary links shared libraries outside the package allowlist:" >&2
   printf '  %s\n' $foreign >&2
   exit 1
 fi

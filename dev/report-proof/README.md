@@ -4,8 +4,9 @@ For the country-independent RISC Zero guest, local prover, signed program identi
 
 This is a research tool outside the product workspace. Normal exports save
 the same [file check](../../docs/reference/report-design.md#check-codes)
-beside each report, made without this tool. The optional prover build can
-also create a local RISC Zero receipt. It never uses the experiment below.
+beside each report, made without this tool. Native release builds can
+also create a local RISC Zero receipt on request with `--export-proof`.
+The product never uses the experiment below.
 The [copyable verifier](../../crates/kassiber-verify/README.md) defines
 the exact statement, formats and disclosure limits. No hardware, accounts,
 remote proving, government service or report registry are involved.

@@ -74,9 +74,9 @@ if [ "$1" = --rebuild ]; then
   shift 2
 fi
 if [ "$1" = --verify ]; then
-  # Bound extraction even for highly compressed files. The three release
-  # members currently total about 381 MiB.
-  run+=(--network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777
+  # Bound extraction even for highly compressed files. All three native
+  # executables now carry the prover and the portable calculation program.
+  run+=(--network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=1g,mode=1777
         -v "$ROOT:/kassiber:ro")
   args=("$2")
   if [ -n "$3" ]; then

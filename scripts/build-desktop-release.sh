@@ -48,10 +48,7 @@ done
 
 # The crate's release profile keeps line tables for local runs; the shipped
 # binary carries no debug info at all.
-build_env=(
-  CARGO_ENCODED_RUSTFLAGS="$rustflags"
-  CARGO_PROFILE_RELEASE_DEBUG=false
-)
+build_env=(CARGO_PROFILE_RELEASE_DEBUG=false)
 # A source tree without Git metadata builds without the commit-time default.
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
   SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD 2>/dev/null || true)"
@@ -64,5 +61,19 @@ case "$(uname -s)" in
   *) build_env+=(CARGO_PROFILE_RELEASE_STRIP=symbols) ;;
 esac
 
+source dev/report-proof/release-flags.sh
+build_env+=(CARGO_ENCODED_RUSTFLAGS="$rustflags")
+windows_target=""
+if [ "${#proof_args[@]}" -ne 0 ] && command -v cygpath >/dev/null 2>&1; then
+  windows_target=x86_64-pc-windows-msvc
+  proof_args+=(--target "$windows_target")
+fi
 cd crates/kassiber-desktop
-env "${build_env[@]}" cargo build --release --locked --no-default-features
+env "${build_env[@]}" cargo build --release --locked --no-default-features \
+  ${proof_args[@]+"${proof_args[@]}"}
+if [ -n "$windows_target" ]; then
+  # Keep the existing installer input path after an explicit target build.
+  out=$(cygpath -u "${CARGO_TARGET_DIR:-$PWD/target}")
+  mkdir -p "$out/release"
+  cp "$out/$windows_target/release/kassiber-desktop.exe" "$out/release/"
+fi

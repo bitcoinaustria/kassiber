@@ -14,7 +14,7 @@ lives in [prerelease binaries](prerelease-binaries.md),
 
 Every leg of `.github/workflows/prerelease-binaries.yml` runs
 `scripts/build-rust-cli.sh --target <triple>`: `cargo build --release --locked
--p kassiber --bin kassiber` without the `test-harness` feature (no fake store,
+-p kassiber --bin kassiber --features ledger-proof` without the `test-harness` feature (no fake store,
 test kinds, probe mode or egress observer). The script then
 
 - takes the product version from `crates/kassiber/Cargo.toml` and refuses a
@@ -24,7 +24,7 @@ test kinds, probe mode or egress observer). The script then
 - remaps the checkout and Cargo home out of panic paths and pins
   `SOURCE_DATE_EPOCH` (vendored OpenSSL otherwise embeds its build time);
 - refuses a Linux binary that needs a glibc newer than the 2.35 floor or links
-  anything besides glibc and `libgcc_s` (`scripts/check-linux-glibc-floor.sh`),
+  anything besides glibc, `libgcc_s` and `libstdc++` (`scripts/check-linux-glibc-floor.sh`),
   and a macOS binary that links any non-system dylib.
 
 The workflow smokes that exact file (`scripts/smoke-packaged-cli.sh`), proves
@@ -34,9 +34,24 @@ sidecar. There is no separate sidecar build and no one-dir payload.
 
 The production binary serves the assistant's chat (`ai.chat`, its controls
 and history), the `chat`/`chats` leaves and the tool-running `mcp serve`/`mcp
-call` leaves; the `native-chat` and `native-mcp` gates are gone
+call` leaves. The `native-chat` and `native-mcp` gates are gone
 ([native chat](rust-native-chat.md)). Desktop kinds the backend does not
 serve answer `not_implemented`.
+
+### Native proof builds
+
+The release workflow builds the portable [calculation program](calculation-proofs.md)
+twice on Linux, compares the results and checks the program identity. Both
+packaging scripts consume that job's ELF through `KASSIBER_LEDGER_ELF`. Use the
+same absolute path for both scripts in a local packaging run. Developer builds
+can omit the variable for comparison-only exports. The prover uses C++17.
+Apple Silicon builders also need the Xcode Metal toolchain. Windows uses Git
+Bash and MSVC with static runtime linking. RISC Zero 3.2 compiles an unused client that imports Unix
+sockets even when selecting the in-process prover. The Windows build extracts
+the checksum-pinned crate into a temporary directory, removes just that client
+from the build and passes a Cargo source path override. Neither Cargo's cache
+nor the locked dependency graph changes. No build tools run on the user's
+machine during an export.
 
 ## Files beside the executable
 
@@ -120,7 +135,7 @@ newer host fails it; on this machine (glibc 2.44) the binary needs
 SQLCipher links vendored OpenSSL statically on Linux and Windows
 (`bundled-sqlcipher-vendored-openssl`) and CommonCrypto on macOS
 (`bundled-sqlcipher`). The Linux binary therefore links only `libc.so.6`,
-`libm.so.6`, `libgcc_s.so.1` and the loader. On macOS, a set `OPENSSL_DIR`
+`libm.so.6`, `libgcc_s.so.1`, the prover's `libstdc++.so.6` and the loader. On macOS, a set `OPENSSL_DIR`
 (or `OPENSSL_LIB_DIR`/`OPENSSL_INCLUDE_DIR`/`OPENSSL_STATIC`) would make
 `libsqlite3-sys` link that OpenSSL, typically Homebrew's `libcrypto`, which
 loads on the build Mac only. `build-rust-cli.sh` unsets those variables for the
@@ -152,13 +167,14 @@ timestamp. Each run prints and retains its own directory under
 `target/reproduce/` so concurrent runs compare their own binaries. You can
 remove that directory after checking the hashes. The registry cache is shared.
 
-The script rebuilds two executables, prints SHA-256 hashes and compares three
+The script first rebuilds the embedded guest with the pinned RISC Zero
+toolchain in the container. It rebuilds two native executables, prints SHA-256 hashes and compares three
 files byte for byte. The CLI must match both the standalone copy in the tarball
 and the backend bundled in the desktop deb. The UI must match
 `/usr/bin/kassiber-ui` in the same deb. All three comparisons must report
 `identical` and the script must exit successfully. Package metadata, scripts and
 other files are outside this check. The comparison runs offline in a read-only
-container with a 512 MiB temporary filesystem for the three extracted files.
+container with a 1 GiB temporary filesystem for the three extracted files.
 If they exceed this limit, extraction fails and the comparison stops.
 
 Pass `--channel` if the release was not built as `prerelease`

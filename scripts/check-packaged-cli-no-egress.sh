@@ -24,9 +24,10 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: scripts/check-packaged-cli-no-egress.sh --cli PATH --scratch DIR
+Usage: scripts/check-packaged-cli-no-egress.sh --cli PATH --scratch DIR [--proof-reader PATH]
 
   --cli PATH      The packaged kassiber executable to check.
+  --proof-reader PATH  Also exercise local proof generation and verification.
   --scratch DIR   An empty or missing directory for disposable books and the
                   compiled watchers.
 
@@ -35,10 +36,12 @@ EOF
 }
 
 cli=""
+proof_reader=""
 scratch=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --cli) cli="${2:-}"; shift 2 ;;
+    --proof-reader) proof_reader="${2:?expected the local proof reader}"; shift 2 ;;
     --scratch) scratch="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
@@ -411,6 +414,23 @@ if seed_book_with_backends && kassiber status; then
   kassiber wallets list --workspace Smoke --profile Main || true
 fi
 assert_no_resolver_calls "status with saved backends"
+
+if [ -n "$proof_reader" ]; then
+  proof_reader="$(cd "$(dirname "$proof_reader")" && pwd -P)/$(basename "$proof_reader")"
+  new_case offline-export-proof
+  csv="$case_dir/transactions.csv"
+  if seed_book_with_backends &&
+     kassiber transactions export --workspace Smoke --profile Main --export-format csv --export-proof --file "$csv" &&
+     json_is '.data.verify_qr.proof' png; then
+    status=0
+    watched "$proof_reader" "$csv.verify-qr.png" "$csv" \
+      > "$case_dir/out.json" 2> "$case_dir/err.txt" || status=$?
+    check_status "$status" "verify export proof" "$case_dir/err.txt" || true
+    [ "$status" -eq 0 ] || fail "offline proof verification exited $status"
+    json_is '.checked.file' true || true
+  fi
+  assert_no_resolver_calls "local export proof generation and verification"
+fi
 
 new_case encrypted-book-status
 if seed_book_with_backends &&

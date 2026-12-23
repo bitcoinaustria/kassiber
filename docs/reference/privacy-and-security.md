@@ -16,14 +16,17 @@ current behavior, not a long-term contract.
 
 ## Calculation proof privacy
 
-A local [export proof](calculation-proofs.md) exposes the salted comparison
+The default QR comparison skips proving. On request, a local
+[export proof](calculation-proofs.md) exposes the salted comparison
 code, file count and total bytes before embedding. File contents and paths
 are private inputs. The optional calculation discloses summary rows and
 settings for all years and wallets. Treat the original PNG as financial
 data too. Proof generation uses local memory. No remote prover, upload,
 per-report signature or online registry participates. Only an explicit save
 reads release metadata beside the executable. Verification uses the pinned
-public key offline.
+public key offline. On Linux, `scripts/check-packaged-cli-no-egress.sh`
+blocks network sockets and monitors DNS calls during a packaged transaction
+export and verification of its proof.
 
 Proof-bearing report PDFs can include a compressed copy of the formatted
 print data for [local reproduction](calculation-proofs.md#checking-the-numbers-in-the-file).

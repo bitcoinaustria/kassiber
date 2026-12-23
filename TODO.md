@@ -1167,7 +1167,9 @@ projections stay Python. Progress and remaining work for this slice:
   locally from Reports, the browser or a downloaded offline copy.
 - [x] Add local [proofs on regular report and transaction exports](docs/reference/calculation-proofs.md) with offline verification and signed program records.
 - [x] Package the optional Linux x86-64 prover and offline reader and compare the three realized full-report totals across countries in PDF, XLSX and CSV ZIP.
-- [ ] Review the proof format, measure large ledgers, package other platforms, and specify further report claims and in-app figure checks.
+- [x] Keep QR comparison as the default. Offer a local file proof per save and a separate choice for calculated totals on eligible full reports.
+- [x] Include the local prover in the standard Linux x86-64, macOS arm64 and Windows x64 CLI and desktop release builds.
+- [ ] Review the proof format, measure large ledgers, and specify further report claims and in-app figure checks.
 - [ ] Before offering the experimental KZ 174
   [sum proofs](dev/report-proof/README.md) in exports, review the statement, bind report figures to approved calculations,
   authenticate the circuit and verification key through the release process,

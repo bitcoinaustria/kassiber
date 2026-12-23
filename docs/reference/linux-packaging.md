@@ -9,6 +9,10 @@ corresponding repository is live and its candidate can be verified.
 This document records the packaging boundary and rollout order. `TODO.md`
 remains the execution backlog.
 
+The packaged CLI and desktop use the system C++ runtime for local export
+proofs. Debian packages require `libstdc++6` and RPM builds derive the
+corresponding dependency from the binaries. The glibc floor remains 2.35.
+
 ## Frozen TLS trust
 
 The Linux CLI and AppImage sidecar (the Rust binary, previously a

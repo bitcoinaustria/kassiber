@@ -10,8 +10,7 @@ Source0:        kassiber
 Source1:        LICENSE
 BuildArch:      %{kassiber_arch}
 
-# The Rust binary links only glibc and libgcc_s; rpmbuild's automatic ELF
-# requirements name both.
+# rpmbuild infers libgcc_s and the prover's libstdc++ from the ELF.
 Requires:       glibc >= 2.35
 Provides:       kassiber-command
 Conflicts:      kassiber

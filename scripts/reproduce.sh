@@ -68,13 +68,22 @@ work="$(mktemp -d "$ROOT/target/rebuild.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/cli" "$work/desktop"
 
+echo "== Rebuild the portable calculation program from this checkout"
+scripts/release-container.sh --rebuild "$work" bash -eu -c '
+  export RISC0_RUST=/kassiber/target/risc0-rust
+  export CARGO_TARGET_DIR=/kassiber/target/guest
+  dev/report-proof/install-toolchain.sh
+  dev/report-proof/guest/build.sh
+'
+guest=target/guest/riscv32im-risc0-zkvm-elf/release/kassiber-ledger-guest
+
 echo "== CLI (commit $commit, channel $channel)"
-scripts/release-container.sh --rebuild "$work" scripts/build-rust-cli.sh \
+scripts/release-container.sh --rebuild "$work" env KASSIBER_LEDGER_ELF="$guest" scripts/build-rust-cli.sh \
   --target x86_64-unknown-linux-gnu --channel "$channel" --commit "$commit" \
   --output target/dist
 
 echo "== Desktop"
-scripts/release-container.sh --rebuild "$work" scripts/build-desktop-release.sh
+scripts/release-container.sh --rebuild "$work" env KASSIBER_LEDGER_ELF="$guest" scripts/build-desktop-release.sh
 # Keep the pair together even if another run finishes before verification.
 out="$(mktemp -d "target/reproduce/$channel.XXXXXXXX")"
 mv "$work/cli/dist/kassiber" "$out/kassiber"

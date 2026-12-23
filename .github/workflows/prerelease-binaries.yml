@@ -29,6 +29,9 @@ on:
       - "dev/report-proof/prover/**"
       - "dev/report-proof/release-program.sh"
       - "dev/report-proof/package-linux.sh"
+      - "dev/report-proof/install-toolchain.sh"
+      - "dev/report-proof/release-flags.sh"
+      - "dev/report-proof/windows-source.sh"
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -90,11 +93,7 @@ jobs:
       contents: read
     runs-on: ubuntu-22.04
     timeout-minutes: 120
-    if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.label.name == 'ci-full') ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish_release == true &&
-      inputs.tag_name != '')
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -110,11 +109,7 @@ jobs:
           set -euo pipefail
           export RISC0_RUST="$RUNNER_TEMP/risc0-rust"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/ledger-target"
-          mkdir -p "$RISC0_RUST"
-          archive="$RUNNER_TEMP/risc0-rust.tar.gz"
-          curl -fsSL --retry 3 https://github.com/risc0/rust/releases/download/r0.1.97.0/rust-toolchain-x86_64-unknown-linux-gnu.tar.gz -o "$archive"
-          echo "100b597d605b706bec94e1d32bfaaf5851df8d75173f986d4b56a3e90916be53  $archive" | sha256sum --check
-          tar -xzf "$archive" -C "$RISC0_RUST"
+          dev/report-proof/install-toolchain.sh
           dev/report-proof/release-program.sh calculation
           # A second target directory alone cannot detect checkout paths
           # leaking into the crate identifiers of local path dependencies.
@@ -123,26 +118,6 @@ jobs:
           CARGO_TARGET_DIR="$relocated/target" "$relocated/dev/report-proof/guest/build.sh"
           cmp calculation/kassiber-calculation.elf \
             "$relocated/target/riscv32im-risc0-zkvm-elf/release/kassiber-ledger-guest"
-      - name: Package the optional local prover and offline report reader
-        shell: bash
-        env:
-          CC: clang
-          CXX: clang++
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
-          CARGO_PROFILE_RELEASE_DEBUG: "0"
-        run: |
-          set -euo pipefail
-          export KASSIBER_BUILD_COMMIT="$(git rev-parse HEAD)"
-          export KASSIBER_BUILD_CHANNEL="$BUILD_CHANNEL"
-          export KASSIBER_LEDGER_ELF="$PWD/calculation/kassiber-calculation.elf"
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/ledger-target"
-          cargo build --locked --release -p kassiber -p kassiber-reports \
-            --features ledger-proof --bin kassiber --bin kassiber-proof
-          scripts/check-linux-glibc-floor.sh --with-libstdcxx "$CARGO_TARGET_DIR/release/kassiber"
-          scripts/check-linux-glibc-floor.sh --with-libstdcxx "$CARGO_TARGET_DIR/release/kassiber-proof"
-          dev/report-proof/package-linux.sh calculation
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: kassiber-calculation-program
@@ -150,12 +125,13 @@ jobs:
           if-no-files-found: error
 
   build-cli:
+    needs: calculation-program
     name: Build ${{ matrix.label }} CLI
     # Stacked pull requests (based on another pull request's branch) skip the
     # package builds; they run once the layer targets main (ci.yml lane note).
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 100
     # The CLI and the desktop sidecar are the Rust `kassiber` binary (plan 21,
     # stage 7); the job needs no Python. See docs/reference/rust-packaging.md.
     strategy:
@@ -255,6 +231,16 @@ jobs:
           echo "PACKAGE_COMMIT=$package_commit" >> "$GITHUB_ENV"
           echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> "$GITHUB_ENV"
 
+      - name: Prepare the Metal compiler for the macOS prover
+        if: runner.os == 'macOS'
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Download the checked calculation program
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: kassiber-calculation-program
+          path: build/calculation
+
       # One executable serves the downloadable CLI and the desktop sidecar, on
       # every platform: no one-file extraction, no one-dir payload. Linux builds
       # in the pinned container, so anyone can rebuild the same bytes with
@@ -265,7 +251,8 @@ jobs:
           set -euo pipefail
           in_container=()
           if [ "$RUNNER_OS" = "Linux" ]; then in_container=(scripts/release-container.sh); fi
-          ${in_container[@]+"${in_container[@]}"} scripts/build-rust-cli.sh \
+          ${in_container[@]+"${in_container[@]}"} env KASSIBER_LEDGER_ELF=build/calculation/kassiber-calculation.elf \
+            scripts/build-rust-cli.sh \
             --target "${{ matrix.triple }}" \
             --channel "$BUILD_CHANNEL" \
             --commit "$PACKAGE_COMMIT" \
@@ -278,6 +265,7 @@ jobs:
           smoke_args=(
             --cli "./dist/kassiber${{ matrix.exe_ext }}"
             --scratch "$RUNNER_TEMP/kassiber-packaged-smoke"
+            --proof-reader "target/${{ matrix.triple }}/release/kassiber-proof${{ matrix.exe_ext }}"
             --expect-commit "$(git rev-parse --short=12 HEAD)"
           )
           # Hosted Linux runners have no live logind user session, so Linux
@@ -294,6 +282,7 @@ jobs:
           set -euo pipefail
           scripts/check-packaged-cli-no-egress.sh \
             --cli dist/kassiber \
+            --proof-reader "target/${{ matrix.triple }}/release/kassiber-proof" \
             --scratch "$RUNNER_TEMP/kassiber-packaged-no-egress"
 
       - name: Package CLI-only release
@@ -308,6 +297,7 @@ jobs:
             --format "${{ matrix.archive }}" \
             --output-dir release
           if [ "$RUNNER_OS" = "Linux" ]; then
+            dev/report-proof/package-linux.sh release "target/${{ matrix.triple }}/release"
             scripts/package-cli-deb.sh \
               --binary "dist/kassiber${{ matrix.exe_ext }}" \
               --version "$PACKAGE_VERSION" \
@@ -377,7 +367,7 @@ jobs:
     needs:
       - build-cli
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -493,6 +483,16 @@ jobs:
             echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)"
           } >> "$GITHUB_ENV"
 
+      - name: Prepare the Metal compiler for the macOS prover
+        if: runner.os == 'macOS'
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Download the checked calculation program
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: kassiber-calculation-program
+          path: build/calculation
+
       # Without Rune's agent tooling: the shipped app refuses every headless
       # argument (each packaging script checks). The script keeps build paths
       # and debug info out of the binary, as build-rust-cli.sh does for the CLI;
@@ -503,7 +503,8 @@ jobs:
           set -euo pipefail
           in_container=()
           if [ "$RUNNER_OS" = "Linux" ]; then in_container=(scripts/release-container.sh); fi
-          ${in_container[@]+"${in_container[@]}"} scripts/build-desktop-release.sh
+          ${in_container[@]+"${in_container[@]}"} env KASSIBER_LEDGER_ELF=build/calculation/kassiber-calculation.elf \
+            scripts/build-desktop-release.sh
           echo "RUNE_BIN=$PWD/crates/kassiber-desktop/target/release/kassiber-desktop${{ matrix.exe_ext }}" >> "$GITHUB_ENV"
 
       - name: Package the macOS app and DMG

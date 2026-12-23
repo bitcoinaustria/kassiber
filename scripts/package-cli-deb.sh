@@ -65,7 +65,7 @@ printf '%s\n' \
   'Maintainer: Bitcoin Austria' \
   'Section: utils' \
   'Priority: optional' \
-  'Depends: libc6 (>= 2.35), libgcc-s1' \
+  'Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6' \
   'Conflicts: kassiber' \
   'Replaces: kassiber' \
   'Provides: kassiber-command' \

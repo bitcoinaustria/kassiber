@@ -42,8 +42,9 @@ The export and ledger proofs use RISC Zero zkVM, binfmt and zkos-v1compat
 receipt encoding and ssh-key (Apache-2.0 or MIT) for offline SSH signatures.
 The standard library provides no zkVM or SSH verifier. The guest and prover
 lockfiles live under dev/report-proof/guest and dev/report-proof/prover.
-WebAssembly and standard desktop builds omit the CPU prover. Optional
-desktop builds reuse it when saving a single transaction confirmation.
+Native release builds include the CPU prover. Windows builds exclude RISC
+Zero 3.2.0's Unix-only actor client using `dev/report-proof/windows-source.sh`.
+WebAssembly only includes verification.
 The older Bellman experiment stays outside product builds.
 Bellman and bls12_381 (MIT or Apache-2.0) provide Groth16, constraint
 gadgets and curve operations. rand_core (MIT or Apache-2.0) supplies OS

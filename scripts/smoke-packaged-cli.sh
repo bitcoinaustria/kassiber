@@ -13,11 +13,12 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 Usage: scripts/smoke-packaged-cli.sh --cli PATH --scratch DIR
-                                     [--expect-commit HEX] [--operator-unlock]
+                                     [--expect-commit HEX] [--operator-unlock] [--proof-reader PATH]
 
   --cli PATH          The packaged executable (or a launcher forwarding to it).
   --scratch DIR       An empty or missing directory for disposable books.
   --expect-commit HEX `--version` must name this abbreviated commit.
+  --proof-reader PATH Require a real receipt and verify it against the XLSX.
   --operator-unlock   Unlock through the operator broker (macOS and Windows).
                       Linux needs a live logind session for that, so Linux
                       smokes the descriptor-passphrase path instead.
@@ -27,12 +28,14 @@ EOF
 cli=""
 scratch=""
 expected_commit=""
+proof_reader=""
 operator_unlock=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --cli) cli="${2:-}"; shift 2 ;;
     --scratch) scratch="${2:-}"; shift 2 ;;
     --expect-commit) expected_commit="${2:-}"; shift 2 ;;
+    --proof-reader) proof_reader="${2:?expected the local proof reader}"; shift 2 ;;
     --operator-unlock) operator_unlock=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
@@ -193,10 +196,44 @@ kassiber --data-root "$at_root" --machine wallets import-csv --workspace Smoke \
   --amount-includes-fee false >/dev/null
 kassiber --data-root "$at_root" --machine journals process --workspace Smoke \
   --profile Austrian >/dev/null
+proof_args=()
+if [ -n "$proof_reader" ]; then proof_args=(--export-proof); fi
 xlsx_file="$scratch/at.xlsx"
 kassiber --data-root "$at_root" --machine reports export-austrian-e1kv-xlsx \
-  --workspace Smoke --profile Austrian --year 2026 --file "$xlsx_file" >/dev/null
+  --workspace Smoke --profile Austrian --year 2026 --file "$xlsx_file" ${proof_args[@]+"${proof_args[@]}"} > "$scratch/export.json"
 test -s "$xlsx_file"
+if [ -n "$proof_reader" ]; then
+  step "verify the packaged CLI's local export proof"
+  assert_json_value "$scratch/export.json" data.verify_qr.proof png
+  "$proof_reader" "$xlsx_file.verify-qr.png" "$xlsx_file" | jq -e '.checked.file == true' >/dev/null
+  printf 'changed' >> "$xlsx_file"
+  if "$proof_reader" "$xlsx_file.verify-qr.png" "$xlsx_file" >/dev/null 2>&1; then
+    echo "The proof reader accepted an altered export" >&2
+    exit 1
+  fi
+  step "check the default PDF has a comparison code and no receipt"
+  quick="$scratch/quick.pdf"
+  kassiber --data-root "$at_root" --machine reports export-pdf \
+    --workspace Smoke --profile Austrian --file "$quick" > "$scratch/quick.json"
+  test -s "$quick.verify-qr.png"
+  assert_json_value "$scratch/quick.json" data.verify_qr.status created
+  jq -e '.data.verify_qr.proof == null' "$scratch/quick.json" >/dev/null
+  if LC_ALL=C grep -aqE '%Kassiber(Export|Print)1' "$quick"; then
+    echo "The default comparison unexpectedly contains a proof or replay data" >&2
+    exit 1
+  fi
+  step "save a report with proof generation explicitly disabled"
+  plain="$scratch/plain.pdf"
+  kassiber --data-root "$at_root" --machine reports export-pdf \
+    --workspace Smoke --profile Austrian --no-verify-qr --file "$plain" > "$scratch/plain.json"
+  test -s "$plain"
+  test ! -e "$plain.verify-qr.png"
+  assert_json_value "$scratch/plain.json" data.verify_qr.status skipped
+  if LC_ALL=C grep -aq '%KassiberExport1' "$plain"; then
+    echo "The PDF still carries a receipt after opting out" >&2
+    exit 1
+  fi
+fi
 
 step "descriptor wallet derivation"
 descriptor_root="$scratch/descriptor"

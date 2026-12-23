@@ -3,14 +3,14 @@
 # whose digest it signs would create a circular dependency.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-: "${CARGO_TARGET_DIR:?set an absolute CARGO_TARGET_DIR}"
 out=${1:?expected staging directory}
-[[ "$CARGO_TARGET_DIR" = /* && "$(uname -sm)" = "Linux x86_64" ]]
+bin=${2:?expected the target release directory}
+[[ "$(uname -sm)" = "Linux x86_64" ]]
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 for binary in kassiber kassiber-proof; do
-    install -m755 "$CARGO_TARGET_DIR/release/$binary" "$stage/$binary"
-    strip "$stage/$binary"
+    install -m755 "$bin/$binary" "$stage/$binary"
+    scripts/check-linux-glibc-floor.sh --with-libstdcxx "$stage/$binary"
     scripts/check-no-test-tape.sh "$stage/$binary"
 done
 cp LICENSE THIRD_PARTY_LICENSES.md docs/reference/calculation-proofs.md "$stage/"

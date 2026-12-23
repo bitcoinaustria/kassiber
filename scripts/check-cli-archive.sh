@@ -23,6 +23,8 @@ SH
 for build in build-rust-cli.sh build-desktop-release.sh; do
   cat > "$work/scripts/$build" <<'SH'
 #!/bin/bash
+set -eu
+test "$KASSIBER_LEDGER_ELF" = build/calculation/kassiber-calculation.elf
 echo "$BUILD_HOST ${0##*/}" >> "$TRACE"
 SH
   chmod +x "$work/scripts/"*.sh

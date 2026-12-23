@@ -99,10 +99,16 @@ from the receipt.
 
 ## Build and export
 
-The optional Linux x86-64 archive `kassiber-proof-linux-x64.tar.gz`
-includes the prover-enabled CLI and the offline reader. It requires
-glibc 2.35 or later and libstdc++. Recipients can also build just the reader
-using the repository's Rust toolchain.
+The release workflow packages the local prover in the CLI and desktop app
+for Linux x86-64, Apple Silicon macOS and Windows x64. Each runs the same
+embedded calculation program. The browser only verifies. No compiler,
+remote service or separate prover download is needed at export time.
+Release attribution still needs the signed files described below.
+
+The additional Linux x86-64 archive `kassiber-proof-linux-x64.tar.gz`
+contains the same CLI and the offline reader. It requires glibc 2.35 or
+later and libstdc++. Recipients can also build just the reader using the
+repository's Rust toolchain.
 
 ```bash
 cargo build --locked --release -p kassiber-reports --bin kassiber-proof --features proof-reader
@@ -126,7 +132,8 @@ cargo run --locked --release --no-default-features \
 ```
 
 Use Rust from the repository pin and the RISC Zero Rust fork r0.1.97.0
-for the guest. The release workflow pins the Linux x86-64 archive and SHA-256.
+for the guest. The release workflow pins the Linux x86-64 archive and SHA-256
+in `dev/report-proof/install-toolchain.sh`.
 Extract it into a fresh directory, set `RISC0_RUST` to that absolute path,
 and use an absolute target directory. The host prover also needs a C++
 compiler. Only the guest uses the fork's older compiler. The guest script
@@ -148,7 +155,7 @@ cargo build --locked --release --no-default-features --features ledger-proof \
   --manifest-path crates/kassiber-desktop/Cargo.toml
 export KASSIBER_BIN="$CARGO_TARGET_DIR/release/kassiber"
 "$KASSIBER_BIN" reports export-pdf --calculation-proof --file Report.pdf
-"$KASSIBER_BIN" reports export-xlsx --file Report.xlsx
+"$KASSIBER_BIN" reports export-xlsx --export-proof --file Report.xlsx
 "$KASSIBER_BIN" reports export-csv --calculation-proof --file Report.zip
 checker="$CARGO_TARGET_DIR/release/kassiber-ledger-prover"
 "$checker" verify Report.pdf
@@ -156,15 +163,24 @@ checker="$CARGO_TARGET_DIR/release/kassiber-ledger-prover"
 "$checker" verify Report.zip.verify-qr.png Report.zip
 ```
 
-The standard build omits the CPU prover. With the optional feature and
-embedded guest, normal report and transaction saves create an export proof.
-Build both desktop and backend with the feature for locally saved one-page
-confirmations too. Previews never prove. The CLI's `--no-verify-qr` skips
-both comparisons and proofs. Check the returned `verify_qr` status. A failed
-companion can leave a completed file without its proof.
+For native packaging, point `KASSIBER_LEDGER_ELF` at the checked
+`kassiber-calculation.elf` before running both [release build scripts](rust-packaging.md).
+This also enables proofs for one-page confirmations saved directly by the app.
+Plain Cargo builds without the feature and embedded guest retain file comparison.
+The Windows packaging scripts apply the compatibility change described in
+[Rust packaging](rust-packaging.md) before invoking Cargo.
 
-Only an explicit request for calculated totals discloses all years and
-wallets of the active book. The full PDF, XLSX and CSV ZIP support this option.
+Report and transaction exports default to a quick QR comparison. No prover
+runs during previews or ordinary saves. To include a local zero-knowledge
+proof of the file, select **Add a ZK file proof** for that save or pass
+`--export-proof` on the CLI. This can take minutes. For `reports cross-check`,
+a proof requires `--xlsx`. The CLI's `--no-verify-qr` omits both comparison
+codes and conflicts with either proof flag. Check the returned `verify_qr`
+status. A failed companion can leave a completed file without its proof.
+
+Select **Include calculated ledger totals** as well or use
+`--calculation-proof` on its own to include the file proof and disclose
+summary rows and settings for all years and wallets of the active book. The full PDF, XLSX and CSV ZIP support this option.
 Choose a new filename. Filtered requests, drafts, blockers, stale journals,
 quarantines and empty summaries are refused. For this option the host takes
 a short snapshot before proving and checks the private request and input
@@ -179,14 +195,22 @@ and accept an optional manifest and detached signature after GUEST. Only
 the pinned program can execute. A standalone calculation has no book
 admission checks. The request stays in memory. Keep it out of logs and
 shell history. The program uses a local CPU prover with development receipts
-disabled. There is no cloud fallback.
+disabled. There is no cloud fallback. The packages use the CPU on all three
+platforms. They do not enable CUDA. The pinned RISC Zero circuits use the
+CPU for segment and recursion proofs even on Apple Silicon, where compiling
+the library requires the Metal toolchain.
 
 On a shared test machine a synthetic five-page full PDF with two
 transactions took 219 seconds to prove. The XLSX took 177 seconds and
 the CSV ZIP 174 seconds, all with calculated totals. The summary PDF
 without totals took 55 seconds. Native checking including startup took
-40 to 177 ms across these four files. These are individual runs.
-Larger books can take much longer. Limits are 16 MiB for all private input
+40 to 177 ms across these four files.
+
+In a second run with other builds sharing the CPU, the same five-page
+report took 0.31 seconds with the default QR comparison, 84 seconds with
+`--export-proof` and 303 seconds with `--calculation-proof`. The independent
+reader reproduced and checked each proof-bearing PDF in about 0.11 seconds.
+These are individual measurements. Larger books can take much longer. Limits are 16 MiB for all private input
 including framing, 128 Mi cycles per session, a 256 KiB journal and a 1 MiB
 proof bundle. The experimental protocol needs independent review before
 institutional use.
@@ -202,11 +226,13 @@ SHA-256 hashes and release version. No report or user key enters signing.
 The verifier pins the existing SSH Ed25519 key and `kassiber-release` namespace.
 Old manifests with no program entry cannot authorize a calculation.
 
-For a signed result, distribute the signed manifest and its .sig beside the
-prover-enabled backend, named `kassiber-<version>-manifest.txt` and
+For a signed result, distribute the signed manifest and its .sig beside a
+portable backend executable, named `kassiber-<version>-manifest.txt` and
 `kassiber-<version>-manifest.txt.sig`. Both files travel in the proof.
 Absence of both yields the explicit development status. Partial or invalid
-metadata fails verification. Verification never checks for updates. Revocation,
+metadata fails verification. Do not modify a sealed macOS bundle or a read-only
+AppImage. Such installations can generate proofs without a signed release claim.
+Verification never checks for updates. Revocation,
 new key pins and new proof formats require an updated verifier.
 
 When code, compiler, dependencies or a source location changes the image,
