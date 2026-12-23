@@ -300,3 +300,19 @@ fn a_rename_reads_the_wallets_open_and_parked_payments_again() {
     let key = &slot.signatures.data["checks"][0]["keys"][0];
     assert_eq!(key["name"], "Alice");
 }
+
+#[test]
+fn the_check_date_follows_the_language() {
+    use crate::i18n::{Lang, lang, set_lang};
+    let previous = lang();
+    for (locale, date) in [
+        (Lang::De, "03.11.2026, 16:32 UTC"),
+        (Lang::En, "4:32\u{202f}PM UTC"),
+    ] {
+        set_lang(locale);
+        let shown = checked_at(&check(1, "Alice"));
+        assert!(shown.contains(date), "{shown}");
+        assert!(!shown.contains("2026-11-03"), "{shown}");
+    }
+    set_lang(previous);
+}

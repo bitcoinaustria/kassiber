@@ -110,6 +110,8 @@ pub(super) const PAYMENT: &str = r#"CASE
                 THEN 'Lightning'
               WHEN upper(COALESCE(json_extract(t.raw_json, '$.payment_method_id'), '')) LIKE '%ARK%'
                 THEN 'Ark'
+              WHEN upper(COALESCE(json_extract(t.raw_json, '$.payment_method_id'), '')) LIKE '%CASHU%'
+                THEN 'Ecash'
               ELSE 'On-chain'
             END
           WHEN lower(w.kind) = 'custom' AND json_valid(w.config_json)

@@ -495,10 +495,13 @@ pub const SHEET_BELOW: f32 = 1023.0;
 
 // ---- Opening ----------------------------------------------------------------------------------
 
-/// A payment that never appears on the chain by itself. Its ID is a payment hash or a VTXO, which
-/// can look like a transaction ID.
+/// A payment that never appears on the chain by itself. Its ID is a payment hash, a VTXO or a
+/// store's own payment ID, which can look like a transaction ID.
 pub(crate) fn off_chain(record: &Value) -> bool {
-    matches!(record["paymentMethod"].as_str(), Some("Lightning" | "Ark"))
+    matches!(
+        record["paymentMethod"].as_str(),
+        Some("Lightning" | "Ark" | "Ecash")
+    )
 }
 
 /// Opens the panel for a transaction id / txid / explorer id, on `tab` (`details`, `classify`,

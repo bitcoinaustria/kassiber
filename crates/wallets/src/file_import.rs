@@ -14,6 +14,7 @@ mod coinosv3;
 pub(crate) mod csv;
 pub mod document;
 pub mod document_chat;
+mod ecash;
 mod exchange;
 pub use exchange::WALLET_KIND_MISMATCH;
 mod fee_convention;
@@ -765,6 +766,23 @@ fn normalize(input: &csv::Row) -> Result<Record, AppError> {
 /// `normalize_import_record(record, source_label)`: an unpriced kind is
 /// inferred from the source label when the row names none.
 fn normalize_labeled(input: &csv::Row, label: &str, generic: bool) -> Result<Record, AppError> {
+    let mut record = normalize_row(input, label, generic)?;
+    // Every imported row passes here before it is matched or stored.
+    for (key, value) in record.fields.iter_mut() {
+        if let Sql::Text(text) = value {
+            let safe = if key.as_str() == "raw_json" {
+                ecash::json_without_tokens(text)
+            } else {
+                ecash::without_tokens(text)
+            };
+            if let Some(safe) = safe {
+                *text = safe;
+            }
+        }
+    }
+    Ok(record)
+}
+fn normalize_row(input: &csv::Row, label: &str, generic: bool) -> Result<Record, AppError> {
     if let Some(original) = &input.original {
         let mut prepared = generic_json::prepare(original)?;
         if let (Some(stated), Some(object)) = (
@@ -773,7 +791,7 @@ fn normalize_labeled(input: &csv::Row, label: &str, generic: bool) -> Result<Rec
         ) {
             object.insert(fee_convention::FILE_STATEMENT.into(), stated.clone());
         }
-        let mut record = normalize_labeled(&prepared, label, generic)?;
+        let mut record = normalize_row(&prepared, label, generic)?;
         for key in ["kind", "description", "counterparty"] {
             match generic_json::metadata(original, key) {
                 Ok(value) => {
