@@ -262,7 +262,7 @@ pub fn offer(app: &App, tk: &Tk, key: &str, assets: &[&str]) -> Option<(El, El)>
         "settings:marketData.historyCardButton",
     );
     let mut note = col().w_full().mt(tk.r(0.5)).gap(tk.r(0.25)).child(
-        text(t("settings:marketData.historyCardHint"))
+        text(t("settings:marketData.historyDescription"))
             .font(tk.txs(400.0))
             .color(tk.muted_fg)
             .wrap()
