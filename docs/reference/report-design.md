@@ -415,13 +415,15 @@ reads either book the same way.
   generation time and journal version where applicable on the left,
   page count on the right. Only the last page links to the public
   [Kassiber repository](https://github.com/bitcoinaustria/kassiber).
-  PDFs and previews show the generating CLI or daemon's seven-character
-  build commit beside that link. It matches the desktop sidebar when both
-  binaries come from the same revision. A separate daemon selected with
+  PDFs and previews show the generating CLI or daemon's version and
+  seven-character commit beside that link. The commit matches the desktop
+  sidebar when both binaries come from the same revision. A separate daemon selected with
   `KASSIBER_BIN` can have a different revision.
-  The commit identifies the software that generated the document. It cannot
-  authenticate a file or prove the accuracy of the figures. Builds without
-  a known commit omit the identifier from all formats.
+  Both labels are self-reported. A modified build can print the same labels.
+  Builds without a known commit still include the version.
+  Every export also gets a separate [check code](#check-codes). The
+  [experimental Austrian sum proof](../../dev/report-proof/README.md) stays
+  a research tool outside the product.
 - **Charts:** few and quiet: a balance line (market value solid, cost basis
   dashed, quantity thin on a second axis) and monthly bars (gain/loss,
   inflow/outflow). Axes step on round values (1, 2, 2.5 or 5 times a power of
@@ -449,7 +451,8 @@ Quarantined) keeps its formulas. Headers and totals use the PDF palette.
 Verification inputs remain neutral, passes are teal, coarse checks amber
 and failures red. Report sheets have orange tabs, a printed Kassiber header
 with the sheet name and a page counter. The printed footer and the workbook's
-`kassiber_commit` property identify the build. They print one A4 page wide with
+`kassiber_version` and optional `kassiber_commit` properties give the build
+labels. Sheets print one A4 page wide with
 frozen rows repeated at the top. Wide tables use landscape orientation.
 Import templates stay separate.
 
@@ -489,8 +492,8 @@ directory. Single-table exports (transactions, capital gains) stay one file.
   (workspace and profile labels), period, fiat, country, generated at, journal
   input version and every file with columns, row count and SHA-256.
   CSV bundles, source-of-funds bundles and audit packages include the build
-  in the top-level `kassiber_commit` field of their manifests. Individual
-  CSV files keep their existing columns and rows.
+  in the top-level `kassiber_version` and optional `kassiber_commit` fields
+  of their manifests. Individual CSV files keep their existing columns and rows.
 
 The new layout replaces today's CSVs outright; there is no legacy option.
 
@@ -514,6 +517,86 @@ manifest's `schema` lets a consumer detect the new layout.
 Unchanged: platform CSVs (another program's format), the transaction export's
 column names except the unit suffixes and the added `status` above, and every
 `_msat` column.
+
+## Export proofs
+
+With the [optional local prover](calculation-proofs.md), the ordinary
+report PDF carries a receipt after its last trailer dictionary. Other
+exports carry it in the original QR image. A receipt proves processing of
+the matching bytes. The full PDF, XLSX and CSV ZIP can additionally disclose
+calculated ledger totals. The exporter and the offline `kassiber-proof`
+reader compare three summary figures with the proven calculation. See
+[which fields are checked](calculation-proofs.md#checking-the-numbers-in-the-file).
+Previewing a report never starts the prover.
+
+## Check codes
+
+Every report or transaction export, for every tax country and format, leaves
+a PNG beside it, named `<file or folder>.verify-qr.png`. Its QR opens
+<https://kassiber.app/verify/> with a salted checksum in the link's fragment,
+and the page compares the original file in the browser. The offline tool in
+[dev/report-proof](../../dev/report-proof/README.md) reads the same code.
+The CLI, the desktop daemon and the AI tools share one path
+(`crates/reports/src/verify_qr.rs`, called by the store after any writer).
+
+**What it says.** The bytes are the ones this code was made for. It is
+unsigned: it does not prove who made the file, that a report is final, or that
+its figures are right. Anyone can replace a file together with its code.
+
+- Saving a full, summary, wealth, exit tax, country form or source-of-funds
+  PDF adds a final comparison page in the report language. Its **Kassiber Proof**
+  wordmark uses the same pixel grid as the cover. The name applies to the
+  page whether or not the PDF carries an execution receipt. This includes
+  the PDF inside a source-of-funds bundle. Its code covers that PDF alone.
+  The desktop preview includes this page with a static, blurred pattern
+  and a localized **Preview only** label. It has no encoded data. The
+  final export fills that space with the code. The page explains the local
+  fingerprint comparison and links to the verification guide and GitHub.
+  Final page counts and saved hashes include it.
+  The one-sheet transaction confirmation keeps the exact preview bytes.
+- The [embedded comparison](../../crates/kassiber-verify/README.md#embedded-pdf-comparison)
+  lets a recipient drop the PDF by itself. That checks consistency with
+  the code in the same file. For an independent check, get a code through
+  a trusted channel and supply it first. An externally selected code always
+  takes precedence. The website and its downloadable offline copy share
+  the Rust comparison with **Verify** in the desktop Reports panel.
+- The separate PNG covers the final published bytes. An XLSX,
+  ZIP or CSV stays exactly as written. A folder (Austrian CSV, audit package)
+  is covered with all its files and relative paths, and its code sits outside.
+  If a folder named on the CLI holds other files too, those are neither read
+  nor covered, and the answer says so.
+- Public labels: tax country, report type, backend version and the short
+  commit when known. Transaction lists, transaction confirmations, source of
+  funds, Lightning, commercial and audit exports name no country. A draft or a
+  report with missing rates carries `-draft` in its type. No name, file name,
+  period, amount, identifier or book data goes in. The format is
+  [KFILE1](../../crates/kassiber-verify/README.md#universal-file-comparison).
+- Only a saved export gets a code. Previews, print layouts, report reads and
+  the export preview make none. A transaction confirmation is previewed and
+  then saved by the desktop from the same bytes, so its code is made at that
+  save; the preview only states the labels (`verify_labels`).
+- Readiness, freshness and draft checks run first. A refused export leaves
+  neither file nor code.
+- An existing code is never overwritten. Exporting to the same path again
+  numbers the new one (`.verify-qr-2.png`) and warns that the earlier code
+  belongs to the previous contents. The image gets no wider permissions than
+  the export.
+- If embedding fails, the PDF is refused before publication. A later failure
+  to save the separate PNG leaves the export in place. The answer's `verify_qr` has
+  `status` `created`, `skipped` (`disabled`, or `non_regular_target` for a pipe
+  or device) or `failed` with a `reason` and `message`. `created` adds `file`,
+  `covers`, the labels and optional `warnings`.
+- `--no-verify-qr` omits both the comparison page and the separate PNG.
+- Making a code opens no connection. Only a person opening the link does; see
+  [privacy](privacy-and-security.md#check-codes-on-exports).
+
+The desktop copies the code beside a file saved elsewhere and offers it as
+**Check QR** on the save confirmation. An assistant learns the outcome, never
+a path.
+
+Not covered: command output redirected with `--output`, wallet labels
+(BIP329), balance checkpoints, chain-analysis graphs, logs, and encrypted
+backups or replay bundles. They are not report exports.
 
 ## What must not change
 

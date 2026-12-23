@@ -14,6 +14,52 @@ install updates. Outbound traffic is limited to the requests listed below.
 Kassiber is pre-release (`0.1.x`) — treat this as a description of
 current behavior, not a long-term contract.
 
+## Calculation proof privacy
+
+A local [export proof](calculation-proofs.md) exposes the salted comparison
+code, file count and total bytes before embedding. File contents and paths
+are private inputs. The optional calculation discloses summary rows and
+settings for all years and wallets. Treat the original PNG as financial
+data too. Proof generation uses local memory. No remote prover, upload,
+per-report signature or online registry participates. Only an explicit save
+reads release metadata beside the executable. Verification uses the pinned
+public key offline.
+
+Proof-bearing report PDFs can include a compressed copy of the formatted
+print data for [local reproduction](calculation-proofs.md#checking-the-numbers-in-the-file).
+This data is readable by anyone holding the file. The 8 MiB limit applies
+before compression. Minimal-disclosure and source-of-funds reports and
+one-page confirmations omit the copy. The native reader uses its own
+template and fonts and does not request remote assets.
+
+## Check codes on exports
+
+Each report export saves a [check code](report-design.md#check-codes) beside
+the file. Report PDFs also carry a comparison page, including PDFs within
+source-of-funds bundles. A one-page transaction confirmation has only the
+separate PNG. Keeping the PNG private does not remove a code inside the
+PDF. Use `--no-verify-qr` at export to omit both. Creation and desktop
+PDF comparison are offline and never contact a verifier. The separate
+[experimental tool](../../dev/report-proof/README.md) can also create codes.
+The preview draws static artwork. The links to the verification guide and
+the GitHub repository are ordinary PDF links. Rendering the report makes
+no network requests.
+Opening a QR link visits the static site at `https://kassiber.app/verify/`.
+The host can see the visit. The fragment after `#` stays out of the HTTP
+request. The page reads it locally and attempts to remove it from the
+address bar. QR readers, browser history, extensions and site scripts
+can access the link. Treat it as sensitive. The file check reveals a
+randomized checksum and its labels: tax country, report type, Kassiber
+version and commit. Anyone with the code can test candidate files. The
+separate research proof discloses a year and amount and is excluded from
+the public verifier.
+
+The Astro verifier in kassiber-marketing compares selected files in the tab.
+Camera access begins only on an explicit scan. No report, camera frame,
+proof or result is uploaded. A website operator controls the delivered
+code. For sensitive material use an independently reviewed offline copy
+and a bare QR generated with `--offline`.
+
 ## The big gotcha: not running your own node
 
 Compatibility wallet sync reads Esplora's `blocks/tip/hash` or Electrum's

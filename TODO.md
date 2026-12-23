@@ -1159,6 +1159,23 @@ projections stay Python. Progress and remaining work for this slice:
 
 ## Rust backend R5 reports
 
+- [x] Include the exporting backend version alongside the optional short
+  commit in report footers, workbook properties and bundle manifests.
+- [x] Support detached file and folder comparison codes for every country
+  and export type in the experimental native and web verifiers.
+- [x] Save a [check code](docs/reference/report-design.md#check-codes) beside
+  every report export automatically, from the CLI, the desktop and AI tools.
+- [x] Add an export-only comparison page to report PDFs and compare it
+  locally from Reports, the browser or a downloaded offline copy.
+- [x] Add local [proofs on regular report and transaction exports](docs/reference/calculation-proofs.md) with offline verification and signed program records.
+- [x] Package the optional Linux x86-64 prover and offline reader and compare the three realized full-report totals across countries in PDF, XLSX and CSV ZIP.
+- [ ] Review the proof format, measure large ledgers, package other platforms, and specify further report claims and in-app figure checks.
+- [ ] Before offering the experimental KZ 174
+  [sum proofs](dev/report-proof/README.md) in exports, review the statement, bind report figures to approved calculations,
+  authenticate the circuit and verification key through the release process,
+  and independently review setup and privacy. A matching build label alone
+  cannot certify the exporter.
+
 The [report-read boundaries](docs/plan/21-rust-backend.md#r5-reports-first-read-boundary-partial)
 read Python-produced journals through shared native CLI and desktop services.
 The export continuations retain explicit saved/filed markers where Python

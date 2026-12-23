@@ -51,6 +51,9 @@ fi
 run cargo test -p kassiber-net --features test-observer --locked --lib --test startup
 run cargo clippy -p kassiber -p kassiber-daemon -p kassiber-runtime --all-targets --features kassiber/test-harness --locked -- -D warnings
 run cargo test -p kassiber --features test-harness --locked
+# The part of the verifier crate the product builds; it is its own workspace.
+run cargo test --manifest-path crates/kassiber-verify/Cargo.toml --locked --no-default-features --features qr,scan,ledger
+run cargo test -p kassiber-reports --locked --features proof-reader --lib report_design::replay
 run cargo test -p kassiber-wallets --features test-harness --locked --test freshness
 run cargo build -p kassiber --features test-harness --locked
 run scripts/check-no-test-tape.sh --expect-tape target/debug/kassiber

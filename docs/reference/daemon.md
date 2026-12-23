@@ -1566,7 +1566,9 @@ Other report replies contain document language, draft and provisional flags, the
 for provisional figures (`period_open` and `incomplete_coverage`), missing
 rate status, page count and generated
 page drawings (up to five pages within a 4 MiB drawing budget, otherwise
-only the requested page). No preview request can supply a document, template
+only the requested page). The count includes the comparison page with
+static preview artwork. Rendering it issues no code and starts no prover.
+No preview request can supply a document, template
 or file path. It creates no managed export and grants no disclosure. The assistant
 has no preview tool.
 
@@ -1759,8 +1761,21 @@ daemon broken.
 
 `status`, the `ui.*` snapshots, report export kinds, `ui.wallets.sync`,
 `ui.freshness.*`, and `ui.journals.process` are backed by real data today.
+A backend with an embedded local prover advertises `calculation_proof: true`
+in `ui.report.blockers`. Regular saves then create [export proofs](calculation-proofs.md).
+The response identifies the carrier in `verify_qr.proof` as `pdf` or `png`.
+For an unfiltered full report, `ui.reports.export_pdf`, `ui.reports.export_xlsx`
+and `ui.reports.export_csv` also accept `{"calculation_proof":true}` to disclose
+calculated totals for all years and wallets. The exporter checks the three
+realized summary figures before publication. Keep that option out of previews.
+The private request never appears in the response.
+
 Report export kinds write files under the active project's managed
-`exports/reports/` directory and return the written path plus metadata. UI
+`exports/reports/` directory and return the written path plus metadata,
+including `verify_qr`, the outcome of the
+[check code](report-design.md#check-codes) saved beside it. The transaction
+confirmation preview makes no code. It returns `verify_labels`, the code's
+plain labels, and the desktop makes the code when it saves those PDF bytes. UI
 kinds not yet wired return `daemon_unavailable` instead.
 
 `ui.overview.snapshot` remains scoped to the active book/profile.

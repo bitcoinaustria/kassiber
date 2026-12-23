@@ -156,6 +156,13 @@ jobs:
           cargo clippy -p kassiber -p kassiber-daemon -p kassiber-runtime --all-targets --features kassiber/test-harness --locked -- -D warnings
           cargo test -p kassiber --features test-harness --locked
 
+      # The part of the verifier crate the product builds. It is its own
+      # workspace, so the passes above do not run its tests.
+      - name: Test the file comparison of exports
+        run: cargo test --manifest-path crates/kassiber-verify/Cargo.toml --locked --no-default-features --features qr,scan,ledger
+      - name: Check report replay against calculated figures
+        run: cargo test -p kassiber-reports --locked --features proof-reader --lib report_design::replay
+
       - name: Build and validate an empty SDK project
         run: |
           rustup target add wasm32-unknown-unknown

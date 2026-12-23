@@ -25,6 +25,10 @@ on:
       - "scripts/package-cli-rpm.sh"
       - "scripts/package-desktop-rpm.sh"
       - "tax-engine/**"
+      - "dev/report-proof/guest/**"
+      - "dev/report-proof/prover/**"
+      - "dev/report-proof/release-program.sh"
+      - "dev/report-proof/package-linux.sh"
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -80,6 +84,64 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  calculation-program:
+    name: Bind the calculation program to the release
+    permissions:
+      contents: read
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.label.name == 'ci-full') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release == true &&
+      inputs.tag_name != '')
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+      - uses: ./.github/actions/setup-rust
+      - name: Rebuild and compare the pinned RISC Zero image
+        shell: bash
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          set -euo pipefail
+          export RISC0_RUST="$RUNNER_TEMP/risc0-rust"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/ledger-target"
+          mkdir -p "$RISC0_RUST"
+          archive="$RUNNER_TEMP/risc0-rust.tar.gz"
+          curl -fsSL --retry 3 https://github.com/risc0/rust/releases/download/r0.1.97.0/rust-toolchain-x86_64-unknown-linux-gnu.tar.gz -o "$archive"
+          echo "100b597d605b706bec94e1d32bfaaf5851df8d75173f986d4b56a3e90916be53  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RISC0_RUST"
+          dev/report-proof/release-program.sh calculation
+      - name: Package the optional local prover and offline report reader
+        shell: bash
+        env:
+          CC: clang
+          CXX: clang++
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          export KASSIBER_BUILD_COMMIT="$(git rev-parse HEAD)"
+          export KASSIBER_BUILD_CHANNEL="$BUILD_CHANNEL"
+          export KASSIBER_LEDGER_ELF="$PWD/calculation/kassiber-calculation.elf"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/ledger-target"
+          cargo build --locked --release -p kassiber -p kassiber-reports \
+            --features ledger-proof --bin kassiber --bin kassiber-proof
+          scripts/check-linux-glibc-floor.sh --with-libstdcxx "$CARGO_TARGET_DIR/release/kassiber"
+          scripts/check-linux-glibc-floor.sh --with-libstdcxx "$CARGO_TARGET_DIR/release/kassiber-proof"
+          dev/report-proof/package-linux.sh calculation
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kassiber-calculation-program
+          path: calculation/*
+          if-no-files-found: error
+
   build-cli:
     name: Build ${{ matrix.label }} CLI
     # Stacked pull requests (based on another pull request's branch) skip the
@@ -535,6 +597,7 @@ jobs:
     needs:
       - build-cli
       - build-desktop
+      - calculation-program
     runs-on: ubuntu-latest
     timeout-minutes: 25
     if: >-
@@ -590,6 +653,19 @@ jobs:
           pattern: kassiber-desktop-*-preview
           path: release
           merge-multiple: true
+
+      - name: Download the checked calculation program
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: kassiber-calculation-program
+          path: release
+
+      - name: Require the reviewed image and exact release checkout
+        run: |
+          set -euo pipefail
+          test -s release/kassiber-calculation.elf
+          test -s release/kassiber-proof-linux-x64.tar.gz
+          printf "KLEDGER1\n%s\n" "$(cat crates/kassiber-verify/src/ledger-image.txt)" | cmp - "release/kassiber-ledger-v1-$(git rev-parse HEAD).txt"
 
       - name: Verify release artifact set
         shell: bash

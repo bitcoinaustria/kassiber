@@ -139,6 +139,7 @@ FIFO, KESt, ESt, Kz./KZ, **Formular E 1**, **Beilage E 1kv**, § 27 / § 27a /
 | English | Austrian German | Notes |
 | --- | --- | --- |
 | Cryptocurrency | Kryptowährung | die Kryptowährung; § 27b Abs 4 EStG. Tax umbrella term is German even though Bitcoin jargon stays English. |
+| Check QR | Prüf-QR | der Prüf-QR; the unsigned file check beside an export. Never „Nachweis" or „Zertifikat". |
 | Capital gains | Einkünfte aus realisierten Wertsteigerungen | Statutory BMF term (Substanzgewinne). UI short form: „Realisierter Gewinn/Verlust". |
 | Realized gain / loss | Realisierter Gewinn / Verlust | Per-transaction column. |
 | Income from capital assets | Einkünfte aus Kapitalvermögen | The § 27 EStG income type crypto falls under since 1.3.2022. |

@@ -171,6 +171,32 @@ can name another checkout). It only looks for those files; it never runs a
 probe. Without an explicit data root it runs the CLI's default-root migration
 first and starts no daemon if that fails (`src/daemon.rs`).
 
+The bottom-right notification shows a loading indicator while Kassiber
+prepares an export and its QR code. Preview requests skip this work. A
+transaction confirmation uses the exact previewed PDF bytes and creates
+the QR in a background task only after the user saves the PDF. Once
+the export finishes and any Save As dialog closes, the notification offers
+Open for the saved report, including PDFs with an in-page receipt. A separate
+action opens the check QR when available. It supports unsigned file comparison.
+An export failure has no Open action.
+
+**Reports → Verify** opens the native picker. A background task compares
+the selected PDF (up to 128 MiB) against its own embedded comparison code,
+even for a different book. It never renders the file, follows a link, sends a
+daemon request or places its name in the result. A match establishes internal
+consistency only. A missing code, unreadable file and mismatch have distinct
+results. For a proof-bearing PNG, select the image and then the original
+file or folder. For a separate comparison-only QR use the offline verifier.
+The picker also accepts legacy calculation PDFs and .kproof files. The
+prover-enabled build creates [export proofs](calculation-proofs.md) during
+normal saves. An unchecked option on full reports adds calculated totals
+for all years and wallets. The progress notification remains until proof
+creation finishes. Verify checks the receipt and file. To compare the three
+realized summary figures automatically, use the separate
+[offline reader](calculation-proofs.md#checking-the-numbers-in-the-file).
+
+The disclosure control takes priority while an identifier grant is active.
+
 Report exports open with the system's default app only when the exporting flow
 itself just wrote the file, and only for document types Kassiber exports; the
 same confirmation can reveal the file in the file manager (`src/toastopen/`).
@@ -1664,6 +1690,9 @@ source-of-funds reports. The toolbar keeps the report title, any warnings,
 active disclosures and the main action in view. The sliders open options
 for the current report. For source of funds, **Edit selection** returns to
 the disclosure form. The book's tax country determines the PDF language.
+The last page shows **Kassiber Proof** with a blurred **Preview only**
+placeholder. Exporting the PDF creates the scannable code and, when enabled,
+the proof. The one-page transaction confirmation keeps its separate code.
 The preview opens at 100% when the page fits horizontally
 and at **Fit width** in narrower windows. Use **Fit page** to see a whole
 sheet, the zoom percentage to return to 100%, and the

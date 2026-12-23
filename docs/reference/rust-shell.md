@@ -18313,6 +18313,8 @@ name them.
 
 | Difference | Why | Pinned by |
 | --- | --- | --- |
+| `--calculation-proof` on `reports export-pdf`, `reports export-xlsx` and `reports export-csv` | Adds [calculated ledger totals](calculation-proofs.md) for all years and wallets to a full export in a prover build | `crates/cli/tests/describe_drift.rs`, `crates/kassiber/tests/black_box/verify_qr.rs` |
+| `--no-verify-qr` on every `reports export-*` leaf, `transactions export` and `reports cross-check` | [Check codes](report-design.md#check-codes) are saved beside each export unless this is given | `crates/cli/tests/describe_drift.rs`, `crates/kassiber/tests/black_box/verify_qr.rs` |
 | `wallets inbox-preview`, `wallets inbox-plan`, `wallets inbox-apply` | [Smart Import](smart-import.md) inspects local files without a book, then plans and confirms a selection in the active book | `crates/kassiber/tests/smart_import.rs`, `crates/runtime/tests/capabilities.rs` |
 | `ext` commands | [WebAssembly SDK](extensions.md) with file actions, encrypted extension histories and explicit wallet reports | `crates/kassiber/tests/extensions.rs`, `crates/extensions/src/tests.rs`, `crates/runtime/tests/capabilities.rs` |
 | `node status`, `node start`, `node stop`, `node sign-in on\|off` control the [managed Bitcoin Core](backends.md#managed-bitcoin-core); `status` has capability `read`, the others `operator`, and none is routed through the broker | the desktop's node needs a terminal counterpart | `crates/kassiber/tests/managed_node.rs`, `crates/runtime/tests/capabilities.rs` |

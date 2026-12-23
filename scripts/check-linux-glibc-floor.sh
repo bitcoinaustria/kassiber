@@ -15,14 +15,19 @@ set -euo pipefail
 export LC_ALL=C
 
 usage() {
-  echo "Usage: $0 [--any-libraries] BINARY [FLOOR]   (FLOOR defaults to 2.35)" >&2
+  echo "Usage: $0 [--any-libraries|--with-libstdcxx] BINARY [FLOOR]   (FLOOR defaults to 2.35)" >&2
 }
 
 # --any-libraries: only the glibc floor; for the desktop shell, which links
 # GTK and WebKitGTK as declared package dependencies.
 any_libraries=0
+with_libstdcxx=0
 if [ "${1:-}" = --any-libraries ]; then
   any_libraries=1
+  shift
+elif [ "${1:-}" = --with-libstdcxx ]; then
+  # The optional proof tools link the C++ runtime for RISC Zero.
+  with_libstdcxx=1
   shift
 fi
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
@@ -53,6 +58,9 @@ esac
 # present on every glibc distribution; anything else would have to be
 # packaged as a dependency (the PyInstaller CLI needed zlib).
 allowed_libraries='^(libc\.so\.6|libm\.so\.6|libgcc_s\.so\.1|libdl\.so\.2|libpthread\.so\.0|librt\.so\.1|ld-linux-x86-64\.so\.2|ld-linux-aarch64\.so\.1)$'
+if [ "$with_libstdcxx" -eq 1 ]; then
+  allowed_libraries+='|^libstdc\+\+\.so\.6$'
+fi
 needed="$(readelf -d "$binary" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
 foreign="$(printf '%s\n' "$needed" | grep -vE "$allowed_libraries" | grep . || true)"
 if [ -n "$foreign" ] && [ "$any_libraries" -eq 0 ]; then
