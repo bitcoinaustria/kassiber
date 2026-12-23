@@ -1,6 +1,6 @@
 //! One short pulse for a swap selection or a newly displayed local receipt.
 use super::{App, Ctx, Entry, receipt};
-use crate::logos::RailLogo;
+use crate::logos::Logo;
 use crate::ui::pixels;
 use rune::{Color, El, Tx};
 
@@ -99,9 +99,8 @@ pub(super) enum Strip {
         stacked: bool,
         reverse: bool,
     },
-    Trade,
-    /// Payments off the chain, with their network's logo in the middle.
-    Payment(RailLogo),
+    /// A record without a chain graph, with its network's or exchange's logo in the middle.
+    Receipt(Option<Logo>),
 }
 
 /// A receipt has more room for the outer pixels to fade, with a clear centre for its logo.
@@ -136,14 +135,14 @@ pub(super) fn pixels(
             }
             .view(tk);
         }
-        Strip::Trade => return base.view(tk),
-        Strip::Payment(logo) => logo,
+        Strip::Receipt(None) => return base.view(tk),
+        Strip::Receipt(Some(logo)) => logo,
     };
     let strip = pixels::Strip {
         clear: Some(4),
         ..base
     };
-    let mark = crate::logos::fitted_at(c.app, 2., logo.logo(tk.dark), tk.r(1.75), tk.r(2.));
+    let mark = crate::logos::fitted_at(c.app, 2., logo, tk.r(1.75), tk.r(2.));
     rune::row()
         .center()
         .size(strip.size().0, tk.r(2.))

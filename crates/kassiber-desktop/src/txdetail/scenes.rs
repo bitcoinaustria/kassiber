@@ -554,6 +554,28 @@ pub const SCENES: &[Scene] = &[
         xfer_trade(a, fx("strike_sell"), false);
         a.prefs.privacy = crate::app::Privacy::HideAmounts;
     }),
+    // SYNTHETIC: an exchange withdrawal nothing is linked to, and one linked to the wallet that
+    // received it, whose chain graph stays below the link.
+    ("xfer-exchange", |a| {
+        let id = fx("strike_sell");
+        xfer_trade(a, id, false);
+        if let Some(r) = a.detail.open.as_mut().and_then(|o| o.record.as_mut()) {
+            r["kind"] = json!("withdrawal");
+            r["type"] = json!("Withdrawal");
+        }
+    }),
+    ("xfer-exchange-linked", |a| {
+        xfer_linked(a, false);
+        let id = fx("linked_in");
+        if let Some(p) = local(a, id) {
+            let mut q = (*p).clone();
+            if let Some(route) = &mut q.swap_route {
+                route.out_leg.wallet.label = Some("Kraken".into());
+                route.out_leg.wallet.kind = Some("kraken".into());
+            }
+            super::graph::scene_local(a, id, Entry::Ready(Rc::new(q)));
+        }
+    }),
     // The route card's ⋯ menu (Unlink) on the owner's swap link.
     ("xfer-swap-menu", |a| {
         xfer_open(a, fx("swap"), false);

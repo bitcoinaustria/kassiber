@@ -47,6 +47,7 @@ use crate::ui::surface;
 
 pub use data::{LegKey, Payload, Warning};
 pub use dev::{dev_page, scene_open};
+pub(crate) use model::is_exchange;
 
 #[derive(Clone, Debug)]
 pub enum Entry {

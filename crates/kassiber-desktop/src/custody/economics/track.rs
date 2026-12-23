@@ -167,10 +167,7 @@ pub(super) fn down(tk: &Tk, marks: [AssetMark; 2], inferred: bool, frame: Option
         columns: 7,
         ..strip(tk, marks, inferred, 0., tk.r(0.1875), frame)
     };
-    let link = col()
-        .center()
-        .child(strip.view(tk).a11y_hidden())
-        .child(ic(&I::CHEVRON_DOWN, tk.r(0.625), tk.muted_fg).a11y_hidden());
+    let link = pixels::linked(tk, strip);
     if inferred {
         link.help(l("inferred"))
     } else {

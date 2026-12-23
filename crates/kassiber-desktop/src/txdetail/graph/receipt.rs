@@ -20,10 +20,12 @@ enum Kind {
     Sell,
     Lightning,
     Ark,
+    /// A deposit, withdrawal or other movement an exchange reported.
+    Exchange,
 }
 
 impl Kind {
-    /// A payment off the chain: a wallet on one side, the amount on the other.
+    /// A payment off the chain, whose amounts are in sats.
     fn payment(self) -> bool {
         matches!(self, Kind::Lightning | Kind::Ark)
     }
@@ -73,6 +75,7 @@ pub fn for_row<'a>(record: &Value, p: &'a Payload) -> Option<Receipt<'a>> {
     {
         "buy" => Kind::Buy,
         "sell" | "sale" => Kind::Sell,
+        _ if super::model::is_exchange(tx.wallet.kind.as_deref()) => Kind::Exchange,
         _ => return None,
     };
     Some(Receipt { kind, tx })
@@ -137,7 +140,7 @@ impl Receipt<'_> {
         };
         // Phoenix debits can already include the fee. Preserve the observed amount,
         // never add or subtract the fee. A standalone fee is the only amount.
-        let only_fee = self.kind.payment()
+        let only_fee = !matches!(self.kind, Kind::Buy | Kind::Sell)
             && fee.is_some_and(|v| v > 0)
             && (amount == Some(0)
                 || (amount == fee
@@ -151,7 +154,7 @@ impl Receipt<'_> {
                 .unwrap_or_else(|| t("transactions:details.unknown")),
         );
         let sides = match self.kind {
-            Kind::Lightning | Kind::Ark => {
+            Kind::Lightning | Kind::Ark | Kind::Exchange => {
                 let wallet = tx
                     .wallet
                     .label
@@ -213,10 +216,20 @@ impl Receipt<'_> {
 
 fn connector(c: &Ctx, receipt: &Receipt, width: f32, record: &Value) -> El {
     let tk = c.tk;
-    let payment = |logo| ([pixels::rail(tk, logo); 2], bridge::Strip::Payment(logo));
-    let (colors, strip) = match receipt.kind {
-        Kind::Buy => ([tk.sky.solid, tk.chart_btc], bridge::Strip::Trade),
-        Kind::Sell => ([tk.chart_btc, tk.sky.solid], bridge::Strip::Trade),
+    let payment = |rail: RailLogo| ([pixels::rail(tk, rail); 2], Some(rail.logo(tk.dark)));
+    // The exchange's own logo. A trade on another platform keeps the plain strip.
+    let venue = || {
+        let kind = receipt.tx.wallet.kind.as_deref()?;
+        crate::wallets::common::exchange_logo(tk, kind)
+    };
+    let (money, coins) = (tk.sky.solid, tk.chart_btc);
+    let inbound = receipt.tx.direction.as_deref() == Some("inbound");
+    let (colors, logo) = match receipt.kind {
+        Kind::Buy => ([money, coins], venue()),
+        Kind::Sell => ([coins, money], venue()),
+        // The amount on one side, the exchange account on the other.
+        Kind::Exchange if inbound => ([coins, money], venue()),
+        Kind::Exchange => ([money, coins], venue()),
         Kind::Lightning => payment(RailLogo::Lightning),
         // The wallet's own implementation when it is known, else the protocol.
         Kind::Ark => payment(
@@ -229,6 +242,7 @@ fn connector(c: &Ctx, receipt: &Receipt, width: f32, record: &Value) -> El {
                 .unwrap_or(RailLogo::Ark),
         ),
     };
+    let strip = bridge::Strip::Receipt(logo);
     let frame = record["id"]
         .as_str()
         .and_then(|id| bridge::frame(c.app, id, bridge::Kind::Receipt));
@@ -406,5 +420,42 @@ mod tests {
         assert_eq!(d.sides[1].label, t("transactions:recordFlow.reportedFee"));
         assert_eq!(d.sides[1].value, msat_sats(150));
         assert!(d.fee.is_none());
+    }
+
+    #[test]
+    fn an_exchange_movement_gets_a_receipt_only_when_no_chain_graph_could_exist() {
+        let mut r = json!({"paymentMethod":"Exchange","kind":"withdrawal","externalId":"wd-1"});
+        let mut p = Payload::parse(&json!({"supportLevel":"graphless","transaction":{
+            "direction":"outbound","amountMsat":100_000_000,"feeMsat":1_000_000,"asset":"BTC",
+            "wallet":{"label":"Strike","kind":"strike"}
+        }}))
+        .unwrap();
+        let receipt = for_row(&r, &p).unwrap();
+        assert_eq!(receipt.kind, Kind::Exchange);
+        let d = receipt.details(&r, false);
+        assert_eq!(d.sides[0].value, "Strike");
+        assert_eq!(d.sides[1].value, msat_asset(100_000_000, "BTC", false));
+        assert_eq!(d.fee, Some(msat_asset(1_000_000, "BTC", false)));
+        // Its transaction can be looked up and drawn, so the panel offers that instead.
+        r["explorerId"] = json!("ef".repeat(32));
+        assert!(for_row(&r, &p).is_none());
+        r["explorerId"] = Value::Null;
+        p.transaction.as_mut().unwrap().wallet.kind = Some("descriptor".into());
+        assert!(for_row(&r, &p).is_none());
+    }
+
+    #[test]
+    fn a_record_with_a_chain_graph_never_gets_a_receipt() {
+        let p = Payload::parse(&json!({"supportLevel":"full","outputs":[{"id":"o"}],
+            "transaction":{"direction":"inbound","amountMsat":1_000,"asset":"BTC",
+            "wallet":{"kind":"strike"}}}))
+        .unwrap();
+        assert!(p.drawable());
+        for method in ["Lightning", "Ark", "Exchange", "On-chain"] {
+            for kind in ["buy", "sell", "deposit"] {
+                let r = json!({"paymentMethod":method,"kind":kind});
+                assert!(for_row(&r, &p).is_none(), "{method} {kind}");
+            }
+        }
     }
 }
