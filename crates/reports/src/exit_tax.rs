@@ -325,7 +325,7 @@ pub(super) fn preview(
 /// `assumed_btc_price`: absent, null or empty for market prices, else a positive amount in
 /// the book's currency (a decimal string or an integer), at most cent precision and below
 /// a trillion.
-pub(crate) fn assumed_price(args: &Value) -> Result<Option<Decimal>> {
+pub fn assumed_price(args: &Value) -> Result<Option<Decimal>> {
     let raw = value(args, "assumed_btc_price");
     let invalid = || {
         AppError::new("validation", "Invalid assumed BTC price")

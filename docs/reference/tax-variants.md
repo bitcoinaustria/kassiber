@@ -1,8 +1,86 @@
-# Comparing tax policies
+# Planning sales and comparing tax policies
 
-After processing the journals, open **Reports → Tax Optimisation**.
-The page automatically compares the saved profile with the other wallet
-scope across all tax years. It shows changes in gains and cost basis.
+Two separate tools read the processed journals and change nothing.
+**Plan a sale** estimates what a future sale would cost in tax. **Reports → Tax Optimisation** compares accounting rules over the past.
+
+## Planning a sale
+
+Kassiber raises the amount from all wallets together (`best`). In Austria it
+compares the orders in which Altbestand and the Neubestand of each asset can go,
+since Neubestand that sells at a loss can save tax, and keeps the way with the
+least tax and the fewest sales.
+Elsewhere it empties the largest wallets first. `options` lists each single wallet that holds enough,
+cheapest first.
+
+Each answer is a separate run of the filing engine over the finalized rows plus
+the hypothetical sales, under the book's saved policy. The sale must follow the
+last booked transaction, so no booked result changes. Nothing is stored, and
+network or exchange fees are not included.
+
+- **Tax** is available for Austrian books in EUR. It is the difference between
+  the year's indicative tax with and without the sale: the reported E 1kv
+  base at 27.5 %, never below zero. Earlier losses in the same year reduce it,
+  as in **Reports**. Where part of the year falls under the progressive rate
+  (KZ 801), no figure is given. Other countries show the gain and holding
+  period without a tax figure.
+- **Altbestand or Neubestand, if you choose it** repeats the sale with the
+  other holdings of the same wallet designated for it, when they cover the
+  whole amount. This is the reviewed `alt`/`neu` regime on a transaction. After
+  the real sale is booked, set the same choice there, or the book's disposal
+  order applies. Confirm the designation under § 3 KryptowährungsVO first.
+- **Two sales.** When a wallet's Altbestand covers only part of the amount, the
+  plan offers all of it as one sale and the rest as another (`sales: 2`),
+  because a transaction has one designation.
+- Coins pledged for a loan keep their basis in the wallet but cannot be sold,
+  so a wallet offers the smaller of its tax holdings and its actual balance. A
+  pledge designates neither Altbestand nor Neubestand, so the coins left can be
+  sold as either, up to what the wallet holds of it.
+
+```sh
+kassiber profiles settings --compare '{"sell":{"amount":"0.1","price":"90000","at":"2027-01-15"}}'
+```
+
+| Field | Meaning |
+| --- | --- |
+| `amount` | BTC as plain decimal text with at most eleven decimals. When absent, all Altbestand, or everything where the rules know no tax-free part. |
+| `price` | Price of one BTC in the book's currency, at most two decimals. |
+| `at` | A day (noon UTC), an instant, or `next_tax_year` for the first day of the book's next tax year. Now when absent. |
+| `wallet` | One wallet ID. Every wallet that holds Bitcoin or Liquid Bitcoin when absent. |
+
+`planned_sale.stack` splits what could be sold into `tax_free_msat` and
+`rest_msat`. `best` has the same figures as an option plus its `legs`, one sale
+each with wallet, `regime` and `msat`; it is null when the book holds less than
+the amount. `tax_next_year_eur_cents` is the tax of the same sale one tax year
+later. `planned_sale.options` gives each wallet's label, `proceeds`, `basis`, `gain`,
+`tax_eur_cents`, `net`, `election` (`alt`, `neu` or null for the book's rules)
+and `parts` by category and holding period. `tax_before` is the year's estimate
+without the sale, and `holdings` states what each wallet could sell.
+
+### Large books
+
+The engine runs once per different outcome, not once per wallet. Wallets under
+one shared pool that sell the same mix of holdings realize the same amounts, and
+separate pools do not affect each other, so one run covers all of them. A test
+compares the answer for forty wallets with each wallet's own run. The open book
+keeps what the first plan loaded in memory until it changes, closes or locks.
+
+Measured on synthetic Austrian books (optimised build, 48-thread workstation):
+
+| Wallets | Entries | First plan | Each further plan |
+| --- | --- | --- | --- |
+| 1 | 3 | under 0.01 s | under 0.01 s |
+| 15 | 1,500 | 0.2 s | 0.02 s |
+| 200 | 5,000 | 0.9 s | 0.1 s |
+| 200 | 20,000 | 6.4 s | 0.4 s |
+| 500 | 50,000 | 29 s | 1.3 s |
+
+The first plan loads and checks the whole book, as journal processing does (13 s
+for the largest).
+
+## Comparing rules
+
+**Tax Optimisation** automatically compares the saved profile with the other
+wallet scope across all tax years. It shows changes in gains and cost basis.
 It does not calculate tax due or determine filing eligibility.
 
 To start with one sale, select a tax year in **Reports** and
