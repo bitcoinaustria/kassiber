@@ -300,6 +300,9 @@ const KEYWORD_GROUPS: [(&str, &[&str]); 10] = [
             "steuer",
             "e1kv",
             "exit tax",
+            // One future sale (`ui.reports.plan_sale`).
+            "sell",
+            "verkauf",
             "lightning",
             "routing",
             "profitable",

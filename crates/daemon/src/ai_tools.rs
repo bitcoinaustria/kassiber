@@ -738,6 +738,7 @@ fn native_read(
         || kind == "ui.wallets.addresses"
         || kind == "ui.wallets.balance_trace"
         || kind == "ui.wallets.spend_cost"
+        || kind == "ui.reports.plan_sale"
     {
         return daemon.book_mut()?.service(kind, raw);
     }

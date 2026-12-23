@@ -2088,8 +2088,8 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   over one projection. Expose policy choices and comparison totals through
   the read-only assistant and MCP tool.
 - [x] [Plan a sale](docs/reference/tax-variants.md#planning-a-sale) across
-  wallets with the Austrian indicative tax, including an Alt/Neu designation, as a
-  desktop page with an optional Overview widget.
+  wallets with the Austrian indicative tax, including an Alt/Neu designation: a
+  desktop page with an optional Overview widget, and an assistant and MCP read.
 - [ ] Planned sales, follow-ups: a tax
   figure for other countries (a rate the user states, then the registry's
   allowances and holding periods); expected fees; a faster first plan on books above 20,000 entries, where loading the

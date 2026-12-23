@@ -2811,6 +2811,21 @@ signs and broadcasts nothing. It is an assistant and MCP tool (a read, like
 `ui.wallets.utxos`) with no desktop kind or CLI command. Questions about
 consolidating, stuck transactions, RBF or CPFP offer the wallets area.
 
+### Planning a sale
+
+`ui_reports_plan_sale` answers which wallet to sell from, this year or next,
+and what a sale at an assumed price would cost
+([planning a sale](tax-variants.md#planning-a-sale)). It runs the desktop's
+calculation over the processed journals plus the planned sale: the cheapest way
+across all wallets, and each single wallet that holds enough. Without an amount
+it answers how much sells tax-free. The answer names wallets by label and gives gain, holdings, the
+Austrian estimate and what remains, never IDs, addresses or transactions. It
+returns the twelve best options and largest holdings and counts the others. Tax
+is null for other countries, and the tool text tells the model not to work one
+out. It is a local read that books, stores and contacts nothing, and an
+estimate, not tax advice. MCP offers it from the operator grant, like the gains
+report. The tax-settings tool still withholds wallet and row IDs.
+
 ### Backend certificate errors
 
 A sync or connection failure `tls_certificate_untrusted` means the user's own

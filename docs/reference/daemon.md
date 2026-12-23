@@ -882,7 +882,8 @@ Remaining basis covers the entire projection. Subsequent reads pass
 separate from the assistant's aggregate comparison.
 `compare: {"sell":{"amount":"0.1"}}` (also as text, from the CLI) plans one
 future sale and returns `planned_sale` instead
-([fields](tax-variants.md#planning-a-sale)). Two refusals differ: `comparison_blocked` means the book has open
+([fields](tax-variants.md#planning-a-sale)). The assistant and MCP use
+`ui_reports_plan_sale` instead. Two refusals differ: `comparison_blocked` means the book has open
 issues, `scenario_blocked` that only the tried rules leave rows unresolved.
 
 For scenario comparisons and saves, `include_activity: true` returns the
