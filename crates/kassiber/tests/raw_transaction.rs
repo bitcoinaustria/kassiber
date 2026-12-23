@@ -144,3 +144,27 @@ fn missing_bytes_only_ask_the_synced_wallets_own_server_on_request() {
     assert!(spare.requests().is_empty(), "never the default server");
     assert_eq!(ask(&desk, &plain)["data"], unavailable, "nothing is stored");
 }
+
+/// serde_json before 1.0.157 followed its private raw-value key without a
+/// depth limit, so one short server reply aborted the whole process
+/// (RUSTSEC-2026-0650).
+#[test]
+fn a_deeply_nested_server_reply_is_an_error_and_not_a_crash() {
+    let mut nested = "1".to_string();
+    for _ in 0..400 {
+        let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+            .replace('\\', "\\u005c")
+            .replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    let server = FakeElectrum::script(vec![(1, nested + "\n")]).unwrap();
+    let mut desk = Desk::new("nested_server_reply");
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    let reply = desk.ask(
+        "ui.backends.electrum.test",
+        &json!({"url": server.url()}).to_string(),
+    );
+    let reply = kassiber_pyjson::dumps(&reply, &Default::default()).unwrap();
+    assert_eq!(server.requests().len(), 1, "{reply}");
+    assert!(reply.contains("did not respond with Electrum-format JSON"), "{reply}");
+}
