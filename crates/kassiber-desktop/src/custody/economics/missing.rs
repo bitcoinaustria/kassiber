@@ -40,6 +40,7 @@ fn points(tk: &Tk, v: &Value) -> Vec<track::Point> {
             let transaction = side.and_then(|k| entity_id(v[k]["transaction_id"].as_str()));
             track::Point {
                 marker: marker(tk, side.is_some()),
+                mark: asset_mark(&v["out"]),
                 provider: None,
                 inferred_after: i + 1 < balances.len(),
                 caption: None,
@@ -86,9 +87,9 @@ fn marker(tk: &Tk, known: bool) -> El {
         .a11y_hidden()
 }
 
-pub(super) fn view(tk: &Tk, v: &Value, width: f32, dev: bool) -> El {
+pub(super) fn view(tk: &Tk, v: &Value, width: f32, dev: bool, frame: Option<u8>) -> El {
     let pad = tk.r(0.85);
-    let path = track::view(tk, points(tk, v), width - 2. * pad, None);
+    let path = track::view(tk, points(tk, v), width - 2. * pad, None, frame);
     let mut footer = line(tk)
         .child(hint(
             tk,

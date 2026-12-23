@@ -1,6 +1,30 @@
 use super::*;
 use kassiber_envelope::get;
 
+fn digest(plan: &Value) -> String {
+    kassiber_envelope::py_str(get(plan, "plan_digest").unwrap())
+}
+
+#[test]
+fn rollback_refuses_new_and_replaced_attachments_and_stale_inputs() {
+    let conn = fixture(2);
+    for edit in [
+        "UPDATE pair_attachments SET filename='changed.pdf'",
+        "INSERT INTO pair_attachments SELECT id,'new.pdf' FROM transaction_pairs",
+        "UPDATE transactions SET raw_json='{}' WHERE id='tx-0'",
+        "UPDATE profiles SET journal_input_version=journal_input_version+1 WHERE id='p'",
+    ] {
+        let reviewed = plan(&conn, "p", "b").unwrap();
+        conn.execute_batch(edit).unwrap();
+        let err = rollback(&conn, "p", "b", &digest(&reviewed)).unwrap_err();
+        assert_eq!(err.code, "rollback_plan_stale", "{edit}");
+        assert_eq!(count(&conn, "transactions"), 4);
+        assert_eq!(count(&conn, "import_batches"), 2);
+        assert!(conn.is_autocommit());
+    }
+    assert_eq!(count(&conn, "pair_attachments"), 2);
+}
+
 // Rust replacements for tests/test_import_batches.py::RollbackScaleTests and
 // core.import_batches.demo. CLI subprocess cases remain hybrid boundary tests.
 fn fixture(rows: usize) -> Connection {
@@ -16,6 +40,7 @@ fn fixture(rows: usize) -> Connection {
         CREATE TABLE import_batch_transactions(batch_id TEXT REFERENCES import_batches(id) ON DELETE CASCADE,transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE,PRIMARY KEY(batch_id,transaction_id));
         CREATE TABLE transaction_tags(transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE,tag TEXT);
         CREATE TABLE loose_notes(transaction_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,note TEXT);
+        CREATE TABLE custody_component_legs(id TEXT PRIMARY KEY,transaction_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,anchor_transaction_id TEXT);
         CREATE INDEX batch_transaction ON import_batch_transactions(transaction_id);
         CREATE INDEX tag_transaction ON transaction_tags(transaction_id);
         CREATE TABLE transaction_pairs(id TEXT PRIMARY KEY,in_transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE,out_transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE);
@@ -26,11 +51,21 @@ fn fixture(rows: usize) -> Connection {
         INSERT INTO transactions VALUES('old','p','w'),('other','p','v');
         INSERT INTO import_batches(id,profile_id,wallet_id,source_format,source_filename,column_map_json,imported_at,rows_inserted,rows_updated,rows_skipped) VALUES('b','p','w','csv','source.csv','{\"date\": \"Datum\"}','2024-01-01',1,1,1),('c','p','v','json','other.json',NULL,'2024-02-01',1,0,0);
         INSERT INTO import_batch_transactions VALUES('c','other');").unwrap();
-    conn.execute_batch("BEGIN").unwrap();
+    conn.execute_batch(
+        "ALTER TABLE transactions ADD COLUMN raw_json TEXT;
+        ALTER TABLE transactions ADD COLUMN occurred_at TEXT;
+        ALTER TABLE transactions ADD COLUMN external_id TEXT;
+        ALTER TABLE transactions ADD COLUMN excluded INTEGER DEFAULT 0;
+        BEGIN",
+    )
+    .unwrap();
     for index in 0..rows {
         let id = format!("tx-{index}");
-        conn.execute("INSERT INTO transactions VALUES(?,'p','w')", [&id])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO transactions(id,profile_id,wallet_id) VALUES(?,'p','w')",
+            [&id],
+        )
+        .unwrap();
         conn.execute("INSERT INTO import_batch_transactions VALUES('b',?)", [&id])
             .unwrap();
         conn.execute("INSERT INTO transaction_tags VALUES(?,'reviewed')", [&id])
@@ -61,6 +96,46 @@ fn count(conn: &Connection, table: &str) -> i64 {
 }
 
 #[test]
+fn suspect_rows_are_counted_once_in_the_run_and_rollback_plan() {
+    let conn = fixture(5);
+    conn.execute_batch(
+        r#"UPDATE transactions SET raw_json=CASE id
+        WHEN 'tx-0' THEN '{"\ufefffee":"private","\ufeffasset":"private"}'
+        WHEN 'tx-1' THEN '{"memo":"\ufefftext"}'
+        WHEN 'tx-2' THEN 'invalid json'
+        WHEN 'tx-3' THEN '{"nested":{"\ufefftxid":"private"}}'
+        ELSE '{"\ufeffdirection":"private"}' END;
+        UPDATE transactions SET excluded=1 WHERE id='tx-4'"#,
+    )
+    .unwrap();
+    let listed = list(&conn, "p", Some("w"), 50).unwrap();
+    let Value::List(batches) = &listed else {
+        panic!()
+    };
+    let warning = dict([("reason", s("csv_bom")), ("rows", Value::from(1))]);
+    assert_eq!(get(&batches[0], "import_review"), Some(&warning));
+    let plan = plan(&conn, "p", "b").unwrap();
+    assert_eq!(
+        get(get(&plan, "batch").unwrap(), "import_review"),
+        Some(&warning)
+    );
+    assert_eq!(get(&plan, "transactions_to_delete"), Some(&Value::from(5)));
+    assert_eq!(input_version(&conn, "p").unwrap(), 7);
+    conn.execute_batch(r#"UPDATE import_batches SET source_format='binance_supplemental_csv';
+        UPDATE transactions SET raw_json='{"divTime":"1576568069"}', occurred_at='1970-01-19T05:56:08Z' WHERE id='tx-1';"#).unwrap();
+    let Value::List(batches) = list(&conn, "p", Some("w"), 50).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        get(&batches[0], "import_review"),
+        Some(&dict([
+            ("reason", s("dividend_time")),
+            ("rows", Value::from(1))
+        ]))
+    );
+}
+
+#[test]
 fn rollback_large_run_uses_staged_ids_and_preserves_enriched_rows() {
     let conn = fixture(33_000);
     let plan = plan(&conn, "p", "b").unwrap();
@@ -73,7 +148,7 @@ fn rollback_large_run_uses_staged_ids_and_preserves_enriched_rows() {
         Some(&Value::from(33_000))
     );
     assert_eq!(count(&conn, "transactions"), 33_002);
-    let result = rollback(&conn, "p", "b").unwrap();
+    let result = rollback(&conn, "p", "b", &digest(&plan)).unwrap();
     assert_eq!(
         get(&result, "transactions_deleted"),
         Some(&Value::from(33_000))
@@ -119,7 +194,7 @@ fn collateral_counts_once_and_follows_transitive_cascades() {
             ("pair_attachments", Value::from(3)),
         ]))
     );
-    let result = rollback(&conn, "p", "b").unwrap();
+    let result = rollback(&conn, "p", "b", &digest(&plan)).unwrap();
     assert_eq!(get(&result, "also_removed"), get(&plan, "also_removed"));
     assert_eq!(count(&conn, "loose_notes"), 1);
     assert!(conn
@@ -130,16 +205,90 @@ fn collateral_counts_once_and_follows_transitive_cascades() {
 }
 
 #[test]
+fn rollback_binds_checkpoint_links_even_when_their_count_does_not_change() {
+    let conn = fixture(1);
+    conn.execute_batch("CREATE TABLE attachments(id TEXT PRIMARY KEY,transaction_id TEXT REFERENCES transactions(id) ON DELETE CASCADE);
+        CREATE TABLE balance_checkpoints(id TEXT PRIMARY KEY,attachment_id TEXT REFERENCES attachments(id) ON DELETE SET NULL);
+        INSERT INTO attachments VALUES('private-file','tx-0'),('retained','other');
+        INSERT INTO balance_checkpoints VALUES('first','private-file'),('second','retained');").unwrap();
+    let first = plan(&conn, "p", "b").unwrap();
+    assert_eq!(
+        get(&first, "checkpoint_attachments_detached"),
+        Some(&Value::from(1))
+    );
+    assert!(!format!("{first:?}").contains("private-file"));
+    conn.execute_batch("UPDATE balance_checkpoints SET attachment_id=CASE id WHEN 'first' THEN 'retained' ELSE 'private-file' END").unwrap();
+    assert_eq!(
+        rollback(&conn, "p", "b", &digest(&first)).unwrap_err().code,
+        "rollback_plan_stale"
+    );
+    let next = plan(&conn, "p", "b").unwrap();
+    let receipt = rollback(&conn, "p", "b", &digest(&next)).unwrap();
+    assert_eq!(
+        get(&receipt, "checkpoint_attachments_detached"),
+        Some(&Value::from(1))
+    );
+    assert_eq!(count(&conn, "balance_checkpoints"), 2);
+    assert!(conn
+        .query_row(
+            "SELECT attachment_id IS NULL FROM balance_checkpoints WHERE id='second'",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
+}
+
+#[test]
+fn rollback_binds_live_custody_links_separately_from_deletions() {
+    let conn = fixture(1);
+    conn.execute_batch(
+        "DELETE FROM transaction_tags;
+         INSERT INTO custody_component_legs VALUES
+            ('private-1','tx-0','tx-0'), ('private-2','tx-0','tx-0'),
+            ('private-3',NULL,'tx-0'), ('private-4','other','other');",
+    )
+    .unwrap();
+    let first = plan(&conn, "p", "b").unwrap();
+    assert_eq!(get(&first, "also_removed"), Some(&Value::Dict(vec![])));
+    assert_eq!(get(&first, "custody_legs_detached"), Some(&Value::from(2)));
+    assert!(!format!("{first:?}").contains("private-"));
+    conn.execute_batch(
+        "UPDATE custody_component_legs SET transaction_id=NULL WHERE id='private-1';
+         UPDATE custody_component_legs SET transaction_id='tx-0' WHERE id='private-3';",
+    )
+    .unwrap();
+    let err = rollback(&conn, "p", "b", &digest(&first)).unwrap_err();
+    assert_eq!(err.code, "rollback_plan_stale");
+    assert_eq!(count(&conn, "transactions"), 3);
+    let reviewed = plan(&conn, "p", "b").unwrap();
+    let receipt = rollback(&conn, "p", "b", &digest(&reviewed)).unwrap();
+    assert_eq!(
+        get(&receipt, "custody_legs_detached"),
+        Some(&Value::from(2))
+    );
+    assert!(!format!("{receipt:?}").contains("private-"));
+    assert_eq!(count(&conn, "custody_component_legs"), 4);
+    assert_eq!(conn.query_row(
+        "SELECT COUNT(*) FROM custody_component_legs WHERE transaction_id IS NULL AND anchor_transaction_id='tx-0'",
+        [], |r| r.get::<_, i64>(0)
+    ).unwrap(), 3);
+}
+
+#[test]
 fn rollback_is_profile_bound_and_failures_are_atomic() {
     let conn = fixture(2);
     assert_eq!(plan(&conn, "q", "b").unwrap_err().code, "not_found");
-    assert_eq!(rollback(&conn, "q", "b").unwrap_err().code, "not_found");
+    let reviewed = digest(&plan(&conn, "p", "b").unwrap());
+    assert_eq!(
+        rollback(&conn, "q", "b", &reviewed).unwrap_err().code,
+        "not_found"
+    );
     assert_eq!(
         plan(&conn, "p", "missing").unwrap_err().message,
         "Import batch not found: missing"
     );
     conn.execute_batch("CREATE TRIGGER refuse_invalidation BEFORE UPDATE ON profiles BEGIN SELECT RAISE(ABORT,'failure');END;").unwrap();
-    assert!(rollback(&conn, "p", "b").is_err());
+    assert!(rollback(&conn, "p", "b", &reviewed).is_err());
     assert!(conn.is_autocommit());
     assert_eq!(count(&conn, "transactions"), 4);
     assert_eq!(count(&conn, "transaction_tags"), 2);
@@ -149,7 +298,7 @@ fn rollback_is_profile_bound_and_failures_are_atomic() {
     assert_eq!(count(&conn, "import_batch_transactions"), 3);
     conn.execute_batch("DROP TRIGGER refuse_invalidation")
         .unwrap();
-    rollback(&conn, "p", "b").unwrap();
+    rollback(&conn, "p", "b", &reviewed).unwrap();
     assert_eq!(count(&conn, "transactions"), 2);
 }
 
@@ -169,7 +318,7 @@ fn empty_run_does_not_invalidate_and_lists_actual_remaining_rows() {
         get(get(&plan, "batch").unwrap(), "rolled_back"),
         Some(&Value::Bool(true))
     );
-    let result = rollback(&conn, "p", "b").unwrap();
+    let result = rollback(&conn, "p", "b", &digest(&plan)).unwrap();
     assert_eq!(
         get(&result, "journals_invalidated"),
         Some(&Value::Bool(false))
@@ -304,7 +453,21 @@ fn rollback_clears_the_ranges_of_re_imports_of_the_same_file() {
                  ('other-wallet','p','v','csv','2025-02-03',0,0,1,'2025-01-01','2025-12-31',1,'aa');",
     )
     .unwrap();
-    rollback(&conn, "p", "b").unwrap();
+    let first = plan(&conn, "p", "b").unwrap();
+    assert_eq!(
+        get(&first, "reimport_ranges_cleared"),
+        Some(&Value::from(1))
+    );
+    conn.execute("UPDATE import_batches SET rows_read=3 WHERE id='again'", [])
+        .unwrap();
+    let err = rollback(&conn, "p", "b", &digest(&first)).unwrap_err();
+    assert_eq!(err.code, "rollback_plan_stale");
+    let reviewed = digest(&plan(&conn, "p", "b").unwrap());
+    let receipt = rollback(&conn, "p", "b", &reviewed).unwrap();
+    assert_eq!(
+        get(&receipt, "reimport_ranges_cleared"),
+        Some(&Value::from(1))
+    );
     let range = |id: &str| -> (Option<String>, Option<i64>) {
         conn.query_row(
             "SELECT last_row_at, rows_read FROM import_batches WHERE id=?",
@@ -316,4 +479,26 @@ fn rollback_clears_the_ranges_of_re_imports_of_the_same_file() {
     assert_eq!(range("again"), (None, None));
     assert_eq!(range("other-file"), (Some("2024-12-31".into()), Some(1)));
     assert_eq!(range("other-wallet"), (Some("2025-12-31".into()), Some(1)));
+}
+
+#[test]
+fn removing_an_empty_run_keeps_other_runs_coverage() {
+    let conn = fixture(0);
+    conn.execute_batch(
+        "DELETE FROM import_batch_transactions;
+         UPDATE import_batches SET wallet_id='w', file_sha256='aa', rows_read=1;",
+    )
+    .unwrap();
+    let preview = plan(&conn, "p", "b").unwrap();
+    assert!(get(&preview, "reimport_ranges_cleared").is_none());
+    rollback(&conn, "p", "b", &digest(&preview)).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT rows_read FROM import_batches WHERE id='c'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
 }

@@ -169,3 +169,121 @@ fn first_source(app: &App, tk: &Tk, narrow: bool) -> El {
     }
     .on_press(super::open_add_connection)
 }
+
+/// An empty book has nothing for the widgets to show. A node being set up keeps its own next step.
+pub(super) fn wants_first_source(app: &App, s: &Snapshot) -> bool {
+    s.needs_first_source()
+        && !app.ov.skip_first_source
+        && !app.ov.edit.on
+        && app.demo.active.is_none()
+        && !crate::onboarding::node::has_next_action(app)
+}
+
+/// The first-source page. Every row opens the picker that books with sources use.
+pub(super) fn choose_source(tk: &Tk, height: f32) -> El {
+    use crate::ui::button::{Size, Variant, button};
+    use crate::wallets::add;
+    let search = t("overview:firstSource.search");
+    let field = row()
+        .key("first-search")
+        .role("button")
+        .label(search.clone())
+        .focusable(true)
+        .w_full()
+        .min_h(tk.r(2.5))
+        .px(tk.r(0.75))
+        .center_y()
+        .gap(tk.r(0.75))
+        .radius(tk.r(0.625))
+        .border(1., tk.input)
+        .hover(tk.row_hover)
+        .child(ic(&I::SEARCH, tk.r(1.), tk.muted_fg))
+        .child(
+            text(search)
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .grow(1.)
+                .min_w(0.)
+                .wrap(),
+        )
+        .on_press(super::open_add_connection);
+    let mut list = rune::col().w_full().gap(tk.r(0.125));
+    for (id, icon, action) in [
+        (
+            "wallets",
+            &I::WALLET,
+            super::open_add_connection as fn(&mut App),
+        ),
+        ("exchanges", &I::DATABASE, open_exchanges),
+        ("files", &I::FILE_UP, add::open_files),
+    ] {
+        let title = t(&format!("overview:firstSource.{id}"));
+        list = list.child(
+            row()
+                .key(format!("first-{id}"))
+                .w_full()
+                .px(tk.r(0.75))
+                .min_h(tk.r(2.75))
+                .gap(tk.r(0.75))
+                .center_y()
+                .radius(tk.r(0.625))
+                .hover(tk.row_hover)
+                .role("button")
+                .focusable(true)
+                .label(title.clone())
+                .on_press(action)
+                .child(ic(icon, tk.r(1.), tk.muted_fg))
+                .child(
+                    text(title)
+                        .font(tk.tsm(500.))
+                        .color(tk.fg)
+                        .grow(1.)
+                        .min_w(0.)
+                        .wrap(),
+                )
+                .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg)),
+        );
+    }
+    let body = rune::col()
+        .key("first-source")
+        .w_full()
+        .max_w(tk.r(28.))
+        .gap(tk.r(1.))
+        .child(
+            text(t("overview:firstSource.title"))
+                .font(tk.txl(600.))
+                .color(tk.fg)
+                .role("heading")
+                .level(2)
+                .wrap(),
+        )
+        .child(field)
+        .child(list)
+        .child(
+            row().child(
+                button(
+                    tk,
+                    "first-later",
+                    Variant::Ghost,
+                    Size::Sm,
+                    None,
+                    &t("overview:firstSource.later"),
+                    true,
+                )
+                .on_press(|a: &mut App| a.ov.skip_first_source = true),
+            ),
+        );
+    // The page already scrolls, so the column only has to fill it.
+    rune::col()
+        .w_full()
+        .min_h(height.max(0.))
+        .center()
+        .child(body)
+}
+
+fn open_exchanges(app: &mut App) {
+    crate::wallets::add::open(app, None);
+    app.ov.add_category = Some("exchanges");
+    app.ov.add_selected =
+        crate::wallets::add::source_for_category("exchanges", false).map(|s| s.id);
+}

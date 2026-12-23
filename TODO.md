@@ -32,6 +32,17 @@ December 2026. Items that only fixed or compared Python were removed.
   tax-country end-to-end modules, the Bitpanda importer tests and the AI tool
   schema budget test.
 
+## Hardware wallets over USB
+
+- [ ] Read a Ledger and a BitBox02 on physical devices on macOS, Linux and
+  Windows: locked, Bitcoin app closed, declined, pairing refused, in use by the
+  vendor app, unplugged during a read, and plugged in between two searches.
+  A COLDCARD was read on macOS with the same driver code.
+- [ ] Decide on Trezor (needs libusb, LGPL-2.1, linked statically on macOS and
+  Windows), Specter DIY (serial ports through an MPL-2.0 crate) and Jade (its
+  driver adds an HTTP client, and unlocking needs a PIN server with explicit
+  consent). They work with exports until then.
+
 ## Test purge follow-ups
 
 The December 2026 purge deleted about 2,500 low-signal tests and retired the
@@ -54,6 +65,9 @@ nightly session replay. Left over:
 - [ ] The desktop scene check (`scenes_are_accessible_and_translated`) never
   runs in CI. Each Transactions scene waits out a 30 s load deadline on an
   empty book.
+- [ ] The desktop scene check waits for the book only in `chart-` scenes. Until
+  it did, they passed without drawing a chart. Check the other Overview scenes
+  the same way: assert their widget is drawn, and settle first.
 - [ ] Remove the now-unused `KASSIBER_TEST_SQLITE_SEED` hook
   (`kassiber_store::seed_test_prng`).
 - [ ] `interpretation::partial` in `crates/custody` and the tax engine's
@@ -476,6 +490,14 @@ compared the Rust backend's hand-written code with plan 21's named crates.
 - [x] Native Bitcoin Core RPC wallet sync (descriptor and address imports,
   `listsinceblock`/`listtransactions`, watch-only node wallets)
   ([round 2](docs/reference/rust-native-wallet-gaps.md#c6-bitcoin-core-rpc-wallets)).
+- [x] Refuse mainnet backends on the other side of the 2026 BIP110 chain
+  split before a sync, holdings check or connection test uses them
+  ([chain split](docs/reference/backends.md#the-2026-chain-split)).
+- [x] Find Bitcoin Core in its default folders on macOS and Windows, run the
+  managed node on an existing data folder, and control it with `kassiber node`
+  ([managed Bitcoin Core](docs/reference/backends.md#managed-bitcoin-core)).
+- [ ] Extend the split check to chain-analysis acquisition, graph lookups, the
+  Explorer API connection test and, if their APIs allow it, BTCPay servers.
 - [ ] Core receipt input values (#957 CodeRabbit follow-ups; each fails
   closed, the receipt stays unvalued and unlinked): capture receipt names
   for Core address-list wallets too (`fetch.rs` passes an empty `Named`);
@@ -728,6 +750,11 @@ projections stay Python. Progress and remaining work for this slice:
 
 ## Rust backend R5 wallets and imports
 
+- [x] Handle signed UTF-8 across transaction file readers, refuse colliding
+  headings, read marked UTF-16 ledger tables strictly, accept Wasabi 2.8
+  integer history seconds (#1110), and flag earlier BOM or Binance unit
+  errors for [local review](docs/reference/imports.md#checking-older-files).
+
 - [x] Port birthdays, watch-only Silent Payments config and desktop wallet listing;
   add successful-create wire/storage comparison, broader malformed-config vectors,
   native lifecycle disposition replacements and computation mutations. See
@@ -835,6 +862,10 @@ projections stay Python. Progress and remaining work for this slice:
   transaction's withdrawal `amount` is the user transaction's amount plus
   its fee (rotki's pairing; otherwise no row learns its txid) and that the
   `User transactions` permission reads it.
+- [ ] Kraken fee on a credit in BTC: a reward or deposit that charges its fee in
+  BTC stores the gross amount as received (0.001 for 0.001 less 0.0002),
+  where other assets store the net. Fix the shared BTC reading for every
+  exchange that charges fees on credits, with a test and a re-sync path.
 - [ ] Kraken reversed funding: confirm with a real ledger that Kraken books
   a failed BTC withdrawal back as rotki reads it (its regression uses EUR);
   Kassiber already stores such a pair excluded.
@@ -2493,6 +2524,26 @@ See [tax countries](docs/reference/tax-countries.md) and
   manually on Transfers), and drops the sync it cannot answer with.
 
 ## Imports, source evidence, and wallet workflows
+
+- [ ] Check **Connect to Wasabi** against a real Wasabi 2.8 on Linux, macOS and
+  Windows. The tests use a stand-in built from Wasabi's public source.
+- [ ] Reading a history from Wasabi holds the daemon's request loop for up to
+  100 seconds when Wasabi hangs. Move it to a worker.
+- [ ] Two entries of one wallet, both in use, that each hold transactions the
+  other lacks: a spend only one of them has can miss the lots of a receipt that
+  counts in the other. It stays in review (`insufficient_lots`) and reports
+  wait. Giving a group one lot pool in the journals would solve it.
+- [ ] Merging a wallet into a book with 100,000 journal postings takes about
+  10 ms per dropped transaction, because `journal_quantity_postings` has no
+  index on `transaction_id`. Undoing an import and deleting a wallet pay the
+  same.
+- [ ] Repair synced wallets into which an older version imported a Wasabi
+  bundle: `source_format="wasabi_bundle"` hides their synced coins.
+- [ ] Recognise BTCPay wallets that are also in the book by file or key; the
+  [recognition](docs/reference/chain-observers.md#one-wallet-that-arrived-twice)
+  leaves them to the BTCPay rules.
+- [ ] Suggest wallets found in the default folders of Sparrow, Electrum and
+  other wallet apps, on a press and with the same up-front notice as Wasabi.
 
 - [ ] Testnet4 follow-ups ([book networks](docs/reference/book-networks.md#testnet3-and-testnet4)):
   chain analysis (`chain-analysis … --network`, graph queries, labels, watches,

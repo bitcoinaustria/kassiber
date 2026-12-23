@@ -44,6 +44,10 @@ fn tables_match_python() {
     // Rust-only commands (docs/reference/rust-shell.md#rust-only-commands)
     // carry their siblings' capability; Python has no entry for them.
     let rust_only = [
+        ("node.status", "offline.status"),
+        ("node.start", "offline.on"),
+        ("node.stop", "offline.on"),
+        ("node.sign-in", "offline.on"),
         ("ext.new", "wallets.ledger-template"),
         ("ext.install", "wallets.ledger-template"),
         ("ext.uninstall", "imports.rollback"),
@@ -80,6 +84,10 @@ fn tables_match_python() {
         // Source coverage (docs/reference/desktop.md#sources-live-sync-and-file-snapshots).
         ("wallets.coverage", "wallets.list"),
         ("wallets.attest-coverage", "loans.mark"),
+        ("wallets.keys", "wallets.list"),
+        ("wallets.add-key", "wallets.update"),
+        ("wallets.remove-key", "wallets.update"),
+        ("wallets.merge", "wallets.update"),
         ("journals.verify", "journals.list"),
         // One quarantined row's explanation, a read like `quarantine show`.
         ("journals.quarantine.explain", "journals.quarantine.show"),
@@ -220,6 +228,14 @@ fn tables_match_python() {
         ("ui.journals.verify", "ui.journals.snapshot"),
         // Backend certificate trust (docs/reference/backends.md#self-signed-certificates):
         // fetching is an explicit connection test, trusting is admin.
+        // Reading the Wasabi on this computer, like finding its Bitcoin Core.
+        ("ui.backends.wasabi.find", "ui.backends.detect_core"),
+        ("ui.backends.wasabi.keys", "ui.wallets.update"),
+        ("ui.wallets.keys", "ui.wallets.list"),
+        ("ui.wallets.add_key", "ui.wallets.update"),
+        ("ui.wallets.remove_key", "ui.wallets.update"),
+        ("ui.wallets.merge", "ui.wallets.update"),
+        ("ui.backends.wasabi.history", "ui.backends.detect_core"),
         ("ui.backends.certificate.fetch", "ui.backends.electrum.test"),
         ("ui.backends.certificate.trust", "ui.backends.delete"),
         // Which ways two transactions may be linked: a read beside the pair list.

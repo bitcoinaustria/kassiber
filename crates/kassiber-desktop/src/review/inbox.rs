@@ -605,6 +605,7 @@ fn candidate_row(
                 crate::custody::model::rail_for_leg(Some(&oa), Some(&out_kind)),
                 crate::custody::model::rail_for_leg(Some(&ia), Some(&in_kind)),
                 false,
+                true,
                 route_w,
             ));
     use crate::ui::table as tb;

@@ -666,7 +666,7 @@ pub fn load_file(path: &str, network: &str, gap: Option<&Py>) -> Result<Vec<Py>,
         path.into()
     };
     let text = csv::read_text_direct(&expanded).map_err(|e| {
-        if e.message.starts_with("'utf-8' codec") {
+        if e.code == "validation" || e.message.starts_with("'utf-8' codec") {
             e
         } else {
             AppError::new("not_found", "Could not read Samourai descriptor/xpub set")

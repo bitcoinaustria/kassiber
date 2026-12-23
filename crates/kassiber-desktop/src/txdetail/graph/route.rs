@@ -100,9 +100,23 @@ fn rail(leg: &Leg) -> Rail {
     rail_for_leg(leg.asset.as_deref(), leg.wallet.kind.as_deref())
 }
 
-fn rail_logo_of(c: &Ctx, rail: Rail) -> crate::logos::RailLogo {
-    let _ = c;
-    match rail {
+/// The kind of an exchange account's wallet.
+fn exchange(leg: &Leg) -> Option<&str> {
+    let kind = leg.wallet.kind.as_deref();
+    kind.filter(|_| model::is_exchange(kind))
+}
+
+/// The network a leg's wallet is on, which for an Ark wallet differs from its asset's chain.
+fn logo_of(c: &Ctx, leg: &Leg) -> crate::logos::RailLogo {
+    if let Some(plugin) = leg
+        .wallet
+        .id
+        .as_deref()
+        .and_then(|id| crate::wallets::common::wallet_plugin(c.app, id))
+    {
+        return plugin;
+    }
+    match rail(leg) {
         Rail::Onchain => crate::logos::RailLogo::Onchain,
         Rail::Lightning => crate::logos::RailLogo::Lightning,
         Rail::Liquid => crate::logos::RailLogo::Liquid,
@@ -127,21 +141,6 @@ pub(super) fn wallet(leg: &Leg) -> String {
 
 fn btc(v: f64) -> String {
     format::btc(v, 8, false)
-}
-
-/// Whether an asset is bitcoin (on any network), so its amount takes the ₿ sign.
-fn is_bitcoin(asset: Option<&str>) -> bool {
-    matches!(norm(asset).as_str(), "" | "btc" | "lbtc" | "l-btc")
-}
-
-/// A leg pill's amount: `₿ 0.042` for bitcoin, the bare number for another asset (its code
-/// follows).
-fn amount_text(v: f64, asset: Option<&str>) -> String {
-    if is_bitcoin(asset) {
-        btc(v)
-    } else {
-        btc(v).trim_start_matches("₿ ").to_owned()
-    }
 }
 
 /// A txid (64 hex) shortened as the Transactions table does, else None.
@@ -208,19 +207,17 @@ pub fn pair_names(
         )
 }
 
-/// The 1.5 rem leading slot with the rail's logo; an exchange account's building instead.
+/// The 1.5 rem leading slot with the rail's logo, or an exchange account's own.
 fn lead(c: &Ctx, leg: &Leg) -> El {
     let tk = c.tk;
     let slot = row().size(tk.r(LEAD), tk.r(LEAD)).center();
-    if model::is_exchange(leg.wallet.kind.as_deref()) {
-        return slot.child(ic(&I::BUILDING_2, tk.r(1.0), tk.muted_fg).a11y_hidden());
+    if let Some(kind) = exchange(leg) {
+        return slot.child(match crate::wallets::common::exchange_logo(tk, kind) {
+            Some(logo) => crate::logos::fitted_at(c.app, 2., logo, tk.r(1.25), tk.r(LEAD)),
+            None => ic(&I::BUILDING_2, tk.r(1.0), tk.muted_fg).a11y_hidden(),
+        });
     }
-    slot.child(rail_logo(
-        c.app,
-        tk,
-        rail_logo_of(c, rail(leg)),
-        &network(leg),
-    ))
+    slot.child(rail_logo(c.app, tk, logo_of(c, leg), &network(leg)))
 }
 
 fn fee_percent(fee: f64, base: Option<f64>) -> Option<String> {
@@ -344,62 +341,6 @@ fn shown_name(c: &Ctx, name: &str) -> String {
     }
 }
 
-/// An exchange summary has one chain graph and no selectable side.
-fn leg_pill(
-    c: &Ctx,
-    key: String,
-    label: &str,
-    leg: &Leg,
-    amount: Option<f64>,
-    max_name: f32,
-) -> El {
-    let tk = c.tk;
-    let help = leg_help(c, label, leg, false);
-    let h = tk.r(2.0);
-    let mut p = row()
-        .key(key)
-        .min_w(0.0)
-        .shrink()
-        .h(h)
-        .pl(tk.r(0.25))
-        .pr(tk.r(0.75))
-        .gap(tk.r(0.375))
-        .center_y()
-        .radius(h / 2.0)
-        .label(format!("{label}: {}", shown_name(c, &wallet(leg))))
-        .help(help)
-        .child(lead(c, leg))
-        .child(crate::custody::kit::wallet_name_fit(
-            &wallet(leg),
-            tk.tsm(500.0),
-            tk.fg,
-            c.hide,
-            max_name,
-        ));
-    if let Some(a) = amount {
-        p = p.child(
-            sensitive(
-                amount_text(a, leg.asset.as_deref()),
-                tk.tsm(600.0).features("'tnum' 1"),
-                tk.fg,
-                c.hide,
-            )
-            .single_line(),
-        );
-    }
-    if !is_bitcoin(leg.asset.as_deref())
-        && let Some(asset) = &leg.asset
-    {
-        p = p.child(
-            text(asset.clone())
-                .font(tk.txs(400.))
-                .color(tk.muted_fg)
-                .single_line(),
-        );
-    }
-    p.border(1.0, tk.border)
-}
-
 fn route_amount(value: f64, asset: Option<&str>) -> String {
     match asset.map(str::trim).filter(|s| !s.is_empty()) {
         Some(code) => format!("{:.8} {code}", value.abs()),
@@ -487,27 +428,6 @@ fn gap_marker(c: &Ctx) -> El {
         .child(ic(&I::CIRCLE_DASHED, tk.r(0.875), tk.muted_fg))
 }
 
-/// What a leg pill takes besides its name: padding, border, logo, gaps, amount and asset.
-fn pill_fixed(c: &Ctx, amount: Option<f64>, asset: Option<&str>) -> f32 {
-    let tk = c.tk;
-    let m = |s: &str, style: rune::TextStyle| rune::text::measure(s, &[], style, None).0.ceil();
-    let mut w = tk.r(0.25) + tk.r(0.75) + 2.0 + tk.r(LEAD);
-    if let Some(a) = amount {
-        w += tk.r(0.375) + m(&amount_text(a, asset), tk.tsm(600.0).features("'tnum' 1"));
-    }
-    if let Some(x) = asset {
-        w += tk.r(0.375) + m(x, tk.txs(400.0));
-    }
-    w + tk.r(0.375)
-}
-
-/// How two names `wo`, `wi` share `names` px on one line: each its whole width when both fit.
-/// None otherwise: the legs stack, so each name gets a line's width and is cut only when it
-/// is longer than that.
-fn split_names(names: f32, wo: f32, wi: f32) -> Option<(f32, f32)> {
-    (wo + wi <= names).then_some((wo, wi))
-}
-
 /// The second line: the kind of link with its icon, and its details behind an info mark (an
 /// amber warning mark when one of them needs a look).
 fn title_line(
@@ -556,10 +476,10 @@ fn title_line(
 /// pixels lights up towards the selected wallet, independent of payment direction.
 fn swap_bridge(c: &Ctx, route: &SwapRoute, stacked: bool, pulse: Option<(LegKey, u8)>) -> El {
     let tk = c.tk;
-    let color = |leg: &Leg| match rail(leg) {
-        Rail::Onchain => tk.chart_btc,
-        Rail::Liquid => rune::color::hex(if tk.dark { "#32ded6" } else { "#008783" }).unwrap(),
-        Rail::Lightning => bridge::lightning(tk),
+    // An exchange account is on no network. It has the colour of the money side of a trade.
+    let color = |leg: &Leg| match exchange(leg) {
+        Some(_) => tk.sky.solid,
+        None => crate::ui::pixels::rail(tk, logo_of(c, leg)),
     };
     let colors = [color(&route.out_leg), color(&route.in_leg)];
     let reverse = matches!(pulse, Some((LegKey::Out, _)));
@@ -723,6 +643,10 @@ pub fn card(
         .min_w(0.)
         .gap(tk.r(0.5));
     let mut middle = row().center().gap(tk.r(0.25));
+    // One transaction from one network to another, as when an Ark wallet pays on the chain, gets
+    // the coloured link too. Bark's own row names that transaction under another ID.
+    let crosses = (shape == Case::SameTransaction || r.kind.as_deref() == Some("bark_txid_exact"))
+        && logo_of(c, &r.out_leg) != logo_of(c, &r.in_leg);
     if shape == Case::Swap {
         let bridge = swap_bridge(
             c,
@@ -739,6 +663,9 @@ pub fn card(
                 .help(format!("{title}\n{}", notes.join("\n")))
                 .child(bridge.a11y_hidden()),
         );
+    } else if crosses {
+        route = route.child(title_line(c, glyph, title, &notes, warn));
+        middle = middle.child(swap_bridge(c, r, stacked, None).a11y_hidden());
     } else {
         if shape == Case::Linked {
             middle = middle.child(gap_marker(c));
@@ -790,9 +717,9 @@ pub fn card(
     route.child(line)
 }
 
-/// An exchange deposit or withdrawal (ExchangeTransferSummary.tsx), in the route's two lines:
-/// the exchange account and the on-chain wallet as pills, then the direction, the exchange's
-/// fee, the blockchain transaction (drawn below) and the exchange's reference.
+/// An exchange deposit or withdrawal (ExchangeTransferSummary.tsx), laid out as the route card:
+/// the exchange account and the on-chain wallet joined by the coloured link. The exchange's fee,
+/// the blockchain transaction (drawn below) and the exchange's reference are behind the info mark.
 pub fn exchange_card(
     c: &Ctx,
     r: &SwapRoute,
@@ -805,67 +732,36 @@ pub fn exchange_card(
     let width = if width > 0.0 { width } else { tk.r(28.0) };
     let hidden = t("transactions:graph.hidden");
     let (chain, exchange) = (r.leg(chain_leg), r.leg(exchange_leg));
-    let role = |k: LegKey| {
-        t(if k == exchange_leg {
+    let stacked = width < tk.r(25.);
+    let side = |k: LegKey| {
+        let role = t(if k == exchange_leg {
             "transactions:exchangeTransfer.account"
         } else {
             "transactions:exchangeTransfer.wallet"
-        })
+        });
+        let name = shown_name(c, &wallet(r.leg(k)));
+        route_leg(c, k, r.leg(k), r.leg(k).amount_btc, None).label(format!("{role}: {name}"))
     };
-    let asset_of = |l: &Leg| {
-        l.asset
-            .clone()
-            .filter(|a| !a.is_empty() && !is_bitcoin(Some(a)))
-    };
-    let pill = |k: LegKey, max_name: f32| {
-        let l = r.leg(k);
-        let side = if k == LegKey::Out { "out" } else { "in" };
-        leg_pill(
-            c,
-            format!("graph-exchange-{side}{}", c.sfx),
-            &role(k),
-            l,
-            l.amount_btc,
-            max_name,
-        )
-    };
-    let name_w = |l: &Leg| {
-        rune::text::measure(&wallet(l), &[], tk.tsm(500.0), None)
-            .0
-            .ceil()
-    };
-    let fixed = |l: &Leg| pill_fixed(c, l.amount_btc, asset_of(l).as_deref());
-    let names = width - fixed(&r.out_leg) - fixed(&r.in_leg) - tk.r(1.125) - 2.0 * tk.r(0.375);
-    let legs = match split_names(names, name_w(&r.out_leg), name_w(&r.in_leg)) {
-        Some((max_out, max_in)) => row()
+    let link = row()
+        .center()
+        .child(swap_bridge(c, r, stacked, None).a11y_hidden());
+    let legs = if stacked {
+        col()
+            .child(side(LegKey::Out).w_full())
+            .child(link.w_full())
+            .child(side(LegKey::In).w_full())
+    } else {
+        row()
             .center_y()
-            .gap(tk.r(0.375))
-            .child(pill(LegKey::Out, max_out))
-            .child(ic(&I::ARROW_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden())
-            .child(pill(LegKey::In, max_in)),
-        None => {
-            let corner = tk.r(0.875) + tk.r(0.375);
-            let room = |l: &Leg, lead_w: f32| (width - lead_w - fixed(l)).max(tk.r(4.0));
-            col()
-                .gap(tk.r(0.375))
-                .child(
-                    row()
-                        .min_w(0.0)
-                        .child(pill(LegKey::Out, room(&r.out_leg, 0.0))),
-                )
-                .child(
-                    row()
-                        .min_w(0.0)
-                        .gap(tk.r(0.375))
-                        .center_y()
-                        .child(ic(&I::CORNER_DOWN_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden())
-                        .child(pill(LegKey::In, room(&r.in_leg, corner))),
-                )
-        }
+            .gap(tk.r(0.25))
+            .child(side(LegKey::Out).w(0.).grow(1.))
+            .child(link)
+            .child(side(LegKey::In).w(0.).grow(1.))
     }
     .key(format!("graph-exchange-legs{}", c.sfx))
+    .w_full()
+    .max_w(tk.r(41.))
     .min_w(0.0)
-    .shrink()
     .role("group")
     .label(format!(
         "{} → {}",
@@ -921,6 +817,6 @@ pub fn exchange_card(
         .w_full()
         .min_w(0.0)
         .gap(tk.r(0.5))
-        .child(legs)
         .child(title_line(c, &I::BUILDING_2, title, &notes, false))
+        .child(legs)
 }

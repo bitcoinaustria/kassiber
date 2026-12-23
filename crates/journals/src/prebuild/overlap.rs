@@ -266,7 +266,11 @@ fn unresolved(idx: &Index) -> Vec<Value> {
     wallets.into_values().collect()
 }
 
-fn conflict(conn: &Connection, profile: &str, tx: &str) -> Result<Option<Value>, Refusal> {
+pub(super) fn conflict(
+    conn: &Connection,
+    profile: &str,
+    tx: &str,
+) -> Result<Option<Value>, Refusal> {
     let reviews = rows(conn, "SELECT component.id AS component_id,term.legacy_source_id AS review_id,term.term_kind FROM custody_component_legs leg JOIN custody_components component ON component.id=leg.component_id LEFT JOIN custody_component_economic_terms term ON term.component_id=component.id AND (term.source_leg_id=leg.id OR term.target_leg_id=leg.id) WHERE component.profile_id=? AND component.state='active' AND COALESCE(leg.anchor_transaction_id,leg.transaction_id)=? ORDER BY component.created_at,component.id,term.ordinal LIMIT 1", [profile,tx])?;
     Ok(reviews.first().map(|r| {
         let id = if truth(&r["review_id"]) { &r["review_id"] } else { &r["component_id"] };
@@ -281,22 +285,71 @@ fn exclude(
     clock: &mut impl FnMut() -> Result<String, Refusal>,
     identity: &mut impl FnMut() -> Result<String, Refusal>,
 ) -> Result<Value, Refusal> {
+    let why = Why {
+        reason: REASON,
+        of: &[],
+    };
+    set_excluded(conn, profile, tx, true, why, clock, identity)
+}
+
+/// A rule's reason, and the rows of another entry the edit follows.
+#[derive(Clone, Copy)]
+pub(super) struct Why<'a> {
+    pub reason: &'a str,
+    pub of: &'a [String],
+}
+
+/// Records an edit of `tx` made by a rule, and marks the journals stale.
+/// `fields` are name, value before and value after.
+pub(super) fn record_edit(
+    conn: &Connection,
+    profile: &str,
+    tx: &Value,
+    why: Why<'_>,
+    fields: &[(&str, String, String)],
+    clock: &mut impl FnMut() -> Result<String, Refusal>,
+    identity: &mut impl FnMut() -> Result<String, Refusal>,
+) -> Result<String, Refusal> {
+    let Why { reason, of } = why;
+    let p = rows(conn, "SELECT workspace_id,journal_input_version,last_processed_input_version,last_processed_at,last_processed_tx_count FROM profiles WHERE id=?", [profile])?.remove(0);
+    let at = clock()?;
+    let id = identity()?;
+    conn.execute("INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,wallet_id,transaction_external_id,transaction_occurred_at,source,reason,changed_at,journal_input_version,journal_input_version_after,last_processed_input_version,last_processed_at,last_processed_tx_count) VALUES(?,?,?,?,?,?,?,'cli',?,?,?,?,?,?,?)",params![id,text(&p["workspace_id"]),profile,text(&tx["id"]),tx["wallet_id"].as_str(),tx["external_id"].as_str(),tx["occurred_at"].as_str(),reason,at,p["journal_input_version"].as_i64().unwrap_or(0),p["journal_input_version"].as_i64().unwrap_or(0)+1,p["last_processed_input_version"].as_i64().unwrap_or(0),p["last_processed_at"].as_str(),p["last_processed_tx_count"].as_i64().unwrap_or(0)])?;
+    let diff = if of.is_empty() {
+        "{}".to_owned()
+    } else {
+        json!({ "copy_of": of }).to_string()
+    };
+    for (name, before, after) in fields {
+        conn.execute("INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json) VALUES(?,?,?,?,?,?)",params![identity()?,id,name,before,after,diff])?;
+    }
+    conn.execute("UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1,ownership_review_counts_json=NULL WHERE id=?",[profile])?;
+    Ok(id)
+}
+
+/// The audited edit of `transactions.excluded`; `updated` is false when the
+/// row already has the wanted value.
+pub(super) fn set_excluded(
+    conn: &Connection,
+    profile: &str,
+    tx: &str,
+    excluded: bool,
+    why: Why<'_>,
+    clock: &mut impl FnMut() -> Result<String, Refusal>,
+    identity: &mut impl FnMut() -> Result<String, Refusal>,
+) -> Result<Value, Refusal> {
     let tx = rows(conn,"SELECT t.id,t.wallet_id,t.external_id,t.occurred_at,t.excluded,w.label AS wallet_label FROM transactions t LEFT JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND t.id=?",[profile,tx])?.remove(0);
-    let updated = !truth(&tx["excluded"]);
+    let updated = truth(&tx["excluded"]) != excluded;
     let mut event = Value::Null;
     if updated {
         conn.execute(
-            "UPDATE transactions SET excluded=1 WHERE id=?",
-            [text(&tx["id"])],
+            "UPDATE transactions SET excluded=? WHERE id=?",
+            params![excluded, text(&tx["id"])],
         )?;
-        let p = rows(conn, "SELECT workspace_id,journal_input_version,last_processed_input_version,last_processed_at,last_processed_tx_count FROM profiles WHERE id=?", [profile])?.remove(0);
-        let at = clock()?;
-        let id = identity()?;
-        let field = identity()?;
-        conn.execute("INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,wallet_id,transaction_external_id,transaction_occurred_at,source,reason,changed_at,journal_input_version,journal_input_version_after,last_processed_input_version,last_processed_at,last_processed_tx_count) VALUES(?,?,?,?,?,?,?,'cli',?,?,?,?,?,?,?)",params![id,text(&p["workspace_id"]),profile,text(&tx["id"]),tx["wallet_id"].as_str(),tx["external_id"].as_str(),tx["occurred_at"].as_str(),REASON,at,p["journal_input_version"].as_i64().unwrap_or(0),p["journal_input_version"].as_i64().unwrap_or(0)+1,p["last_processed_input_version"].as_i64().unwrap_or(0),p["last_processed_at"].as_str(),p["last_processed_tx_count"].as_i64().unwrap_or(0)])?;
-        conn.execute("INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json) VALUES(?,?,'excluded','false','true','{}')",params![field,id])?;
-        conn.execute("UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1,ownership_review_counts_json=NULL WHERE id=?",[profile])?;
-        event = json!(id);
+        let edit = [("excluded", (!excluded).to_string(), excluded.to_string())];
+        event = json!(record_edit(
+            conn, profile, &tx, why, &edit, clock, identity
+        )?);
     }
     // `get_transaction_record` reads the row back after the audited write, and
     // its `int()` of the stored amount, then fee, refuses there.

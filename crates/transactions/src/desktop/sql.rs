@@ -85,6 +85,13 @@ pub(super) const PAYMENT: &str = r#"CASE
               'silent-payment', 'ledgerlive'
             )
             THEN 'On-chain'
+          WHEN lower(w.kind) = 'coinosv3' AND json_valid(t.raw_json)
+            AND json_extract(t.raw_json, '$.source') = 'coinosv3_csv'
+            THEN CASE json_extract(t.raw_json, '$.rail')
+              WHEN 'ark' THEN 'Ark'
+              WHEN 'lightning' THEN 'Lightning'
+              ELSE 'On-chain'
+            END
           WHEN lower(w.kind) = 'custom' AND json_valid(t.raw_json)
             AND json_extract(t.raw_json, '$.source') = 'btcpay_bark_wallet'
             THEN CASE

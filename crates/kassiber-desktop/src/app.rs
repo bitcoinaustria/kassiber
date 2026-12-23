@@ -1499,6 +1499,7 @@ impl App {
             && kind != "ui.wallets.addresses"
             && !kind.starts_with("ui.transactions.signatures")
             && !kind.starts_with("ui.wallets.signers")
+            && kind != "ui.wallets.keys"
             && kind != "ui.transactions.raw"
             // A key check, preview token or sync reply belongs to its own
             // form or wallet. Another request of the same kind can finish first.
@@ -1819,6 +1820,8 @@ impl App {
         self.settings.open = open;
         let mut c = std::mem::take(&mut self.chart);
         self.chart.period = c.period;
+        self.chart.lens = c.lens;
+        self.chart.price_fit = c.price_fit;
         self.chart.vis = c.vis;
         self.chart.inc_min = c.inc_min;
         self.chart.out_min = c.out_min;
@@ -1829,6 +1832,7 @@ impl App {
         self.chart.show_last = c.show_last;
         let old_chart = retire_async.then(|| c.install(None, None));
         self.ov.add_open = false;
+        self.ov.skip_first_source = false;
         let sh = &mut self.shell;
         sh.popup = None;
         sh.settings_open = false;

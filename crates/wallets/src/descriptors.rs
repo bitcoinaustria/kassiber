@@ -650,6 +650,60 @@ pub fn template(kind: &str, key: &str, branch: &str) -> String {
     }
 }
 
+/// The other keys of one wallet (`more_keys`): Wasabi, for one, keeps a SegWit
+/// and a Taproot account. Each is a key as in the wallet's own configuration.
+/// Their branches join the wallet's one plan, so a transaction that touches
+/// several accounts is one movement of one wallet.
+const MAX_MORE_KEYS: usize = 7;
+const KEY_BRANCHES: u32 = 8;
+fn more_keys(config: &Value, chain: &str, network: &str, branches: &mut Vec<Branch>) -> Result<()> {
+    let Some(keys) = config.get("more_keys").filter(|keys| !keys.is_null()) else {
+        return Ok(());
+    };
+    let invalid = |message: &str| Error::from(AppError::new("validation", message));
+    let keys = keys
+        .as_array()
+        .filter(|keys| keys.len() <= MAX_MORE_KEYS)
+        .ok_or_else(|| invalid("more_keys must be a list of up to 7 keys"))?;
+    for (n, key) in keys.iter().enumerate() {
+        let mut key = key
+            .as_object()
+            .filter(|key| {
+                key.keys().all(|name| {
+                    [
+                        "descriptor",
+                        "change_descriptor",
+                        "xpub",
+                        "script_types",
+                        "descriptor_source",
+                        "synthesize_change",
+                    ]
+                    .contains(&name.as_str())
+                })
+            })
+            .cloned()
+            .ok_or_else(|| {
+                invalid("Each of more_keys must be a descriptor or an extended public key")
+            })?;
+        key.insert("chain".into(), json!(chain));
+        key.insert("network".into(), json!(network));
+        let plan = load(&Value::Object(key))?
+            .ok_or_else(|| invalid("A bare extended public key needs its script types"))?;
+        for mut branch in plan.branches {
+            if branches
+                .iter()
+                .any(|known| known.selected_descriptor() == branch.selected_descriptor())
+            {
+                return Err(invalid("This wallet already has that key"));
+            }
+            branch.index += KEY_BRANCHES * (n as u32 + 1);
+            branch.label = format!("key {} {}", n + 2, branch.label);
+            branches.push(branch);
+        }
+    }
+    Ok(())
+}
+
 pub fn load(config: &Value) -> Result<Option<Plan>> {
     let mut descriptor = kassiber_pytext::strip(&field(config, "descriptor")).to_owned();
     let xpub = kassiber_pytext::strip(&field(config, "xpub")).to_owned();
@@ -818,6 +872,7 @@ pub fn load(config: &Value) -> Result<Option<Plan>> {
             }
         }
     }
+    more_keys(config, &chain, &network, &mut branches)?;
     let payload = json!({"chain":chain,"network":network,"gap_limit":gap,"branches":branches.iter().map(|b|json!({"branch_index":b.index,"selector":b.selector,"descriptor":b.descriptor})).collect::<Vec<_>>()});
     let fingerprint = Sha256::digest(python_json(&payload).as_bytes())
         .iter()

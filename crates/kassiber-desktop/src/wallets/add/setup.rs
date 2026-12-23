@@ -177,7 +177,7 @@ pub(super) fn checkbox_box(tk: &Tk, on: bool) -> El {
 }
 
 /// `<label className="flex items-center|start gap-2 text-sm"><Checkbox/>{text}</label>`.
-fn checkbox(
+pub(super) fn checkbox(
     tk: &Tk,
     key: &str,
     on: bool,
@@ -240,7 +240,7 @@ fn label_field(app: &App, tk: &Tk) -> El {
 
 /// A native `<select>`: the trigger here, its option list mounted into `layer` while open.
 #[allow(clippy::too_many_arguments)]
-fn native_select(
+pub(super) fn native_select(
     app: &App,
     tk: &Tk,
     layer: &mut Vec<El>,
@@ -756,7 +756,7 @@ fn toggle2(tk: &Tk, key: &str, a: (&str, bool, fn(&mut App)), b: (&str, bool, fn
 }
 
 /// Text with `<code>…</code>` spans (react-i18next `Trans` with `code: <InlineCode/>`).
-fn code_text(tk: &Tk, template: &str, color: Color) -> El {
+pub(super) fn code_text(tk: &Tk, template: &str, color: Color) -> El {
     let mut plain = String::new();
     let mut spans = Vec::new();
     let mut rest = template;
@@ -799,7 +799,7 @@ fn command(tk: &Tk, s: &str) -> El {
 }
 
 /// A muted info box (`rounded-md border bg-muted/25 p-3 text-xs text-muted-foreground`).
-fn info_box(tk: &Tk, children: Vec<El>) -> El {
+pub(super) fn info_box(tk: &Tk, children: Vec<El>) -> El {
     let mut c = col()
         .w_full()
         .padding(tk.r(0.75))
@@ -1240,7 +1240,15 @@ fn review_card(a: &App, tk: &Tk, account: &public::Account) -> El {
     body
 }
 
-fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
+/// The single-key address types, for a select.
+pub(super) fn script_options() -> Vec<(String, String, bool)> {
+    wallet_material::BARE_XPUB_SCRIPT_TYPES
+        .iter()
+        .map(|v| ((*v).to_owned(), script_label(v), true))
+        .collect()
+}
+
+fn descriptor_fields(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let f = &st(app).form;
     let importing = selected(app).id == "descriptor";
     let mut out = Vec::new();
@@ -1327,6 +1335,13 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
             }
             return out;
         }
+    }
+    if importing && let Some(card) = super::usb::panel(app, cx, tk, layer) {
+        out.push(card);
+        if super::usb::busy(app) {
+            return out;
+        }
+        out.push(xs(tk, t("connections:usb.orExport"), tk.muted_fg));
     }
     let wm_name = t("connections:add.descriptor.walletExport");
     let title = tr(
@@ -2125,11 +2140,33 @@ fn samourai_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
 
 fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
     let f = &st(app).form;
-    let mut out = if super::history_uses_existing(app) {
-        vec![]
-    } else {
-        vec![label_field(app, tk)]
-    };
+    let existing = super::history_uses_existing(app);
+    let connect = f.wasabi_mode == "connect";
+    let mut out = vec![toggle2(
+        tk,
+        "connection-wasabi-way",
+        (&t("connections:add.wasabi.connect.mode"), connect, |a| {
+            stm(a).form.wasabi_mode = "connect";
+            super::inputs_changed(a);
+        }),
+        (&t("connections:add.wasabi.manual"), !connect, |a| {
+            if st(a).form.wasabi_mode == "connect" {
+                stm(a).form.wasabi_mode = "rpc";
+            }
+            super::inputs_changed(a);
+        }),
+    )];
+    // Named once there is a wallet to name; an update keeps its own name.
+    let named = !connect || super::wasabi_connect::names_wallet(app);
+    if connect {
+        out.extend(super::wasabi_connect::fields(app, tk));
+    }
+    if named && !existing {
+        out.push(label_field(app, tk));
+    }
+    if connect {
+        return out;
+    }
     let rpc = f.wasabi_mode == "rpc";
     out.push(setup_field(
         tk,
@@ -2185,7 +2222,7 @@ fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
     ));
     let curl = |m: &str| {
         format!(
-            "curl -s --data-binary '{{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"{m}\",\"params\":[]}}' http://127.0.0.1:37128/WalletName | jq"
+            "curl -s --data-binary '{{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"{m}\",\"params\":[]}}' http://127.0.0.1:37128/WalletName"
         )
     };
     type Field<'a> = (
@@ -2287,7 +2324,6 @@ fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
                     &[
                         ("listkeys", "listkeys"),
                         ("listpayments", "listpaymentsincoinjoin"),
-                        ("walletJson", "wallet_json"),
                     ],
                 ),
                 tk.muted_fg,
@@ -3252,6 +3288,27 @@ fn core_auth_label(c: &Value) -> String {
     t(&format!("connections:add.core.{k}"))
 }
 
+fn pick_core_folder(a: &mut App, tx: &mut rune::Tx) {
+    let generation = st(a).form_gen;
+    tx.open_folder(
+        rune::FileDialogOptions {
+            title: t("connections:add.core.pickDataTitle"),
+            ..Default::default()
+        },
+        move |a: &mut App, result: rune::FileDialogResult, _: &mut rune::Tx| {
+            // The answer may arrive after the form closed or changed.
+            if !a.ov.add_open || st(a).form_gen != generation || st(a).core_detect_pending {
+                return;
+            }
+            if let Ok(Some(path)) = result
+                && let Some(path) = path.to_str()
+            {
+                submit::detect_core_in(a, path.to_owned());
+            }
+        },
+    );
+}
+
 fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let s = st(app);
     let f = &s.form;
@@ -3283,6 +3340,18 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
             text(t("connections:add.core.noneDetected"))
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg),
+        );
+        r = r.child(
+            button(
+                tk,
+                "add-core-folder",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("connections:add.core.pickData"),
+                !detecting,
+            )
+            .on_press(pick_core_folder),
         );
     }
     out.push(r);
@@ -3729,7 +3798,7 @@ fn fields(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> 
     let src = selected(app);
     let m = meta(src.id);
     match m.kind() {
-        SetupKind::Descriptor => descriptor_fields(app, tk, layer),
+        SetupKind::Descriptor => descriptor_fields(app, cx, tk, layer),
         SetupKind::AddressList => address_list_fields(app, tk, layer),
         SetupKind::SilentPayment => silent_payment_fields(app, tk, layer),
         SetupKind::Samourai => samourai_fields(app, tk, layer),

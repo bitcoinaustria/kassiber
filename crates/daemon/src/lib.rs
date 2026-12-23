@@ -195,6 +195,14 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
+    // Reading the Wasabi on this computer (docs/reference/imports.md).
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
+    "ui.backends.wasabi.keys",
+    "ui.wallets.keys",
+    "ui.wallets.add_key",
+    "ui.wallets.remove_key",
+    "ui.wallets.merge",
 ];
 
 /// Every kind `daemon.ready` advertises.
@@ -253,6 +261,9 @@ pub fn supported_kinds() -> Vec<&'static str> {
                 "ui.backends.electrum.test",
                 "ui.backends.http.test",
                 "ui.backends.lightning.test",
+                "ui.backends.wasabi.find",
+                "ui.backends.wasabi.history",
+                "ui.backends.wasabi.keys",
                 "ui.backends.query",
                 "ui.backends.certificate.fetch",
                 "ui.backends.certificate.trust",
@@ -358,12 +369,17 @@ pub fn supported_kinds() -> Vec<&'static str> {
     }));
     kinds.push("ui.exports.preview");
     kinds.push("ui.reports.cross_check");
-    kinds.extend(
-        wallets::KINDS
-            .iter()
-            .copied()
-            .filter(|k| ["ui.wallets.update", "ui.wallets.delete"].contains(k)),
-    );
+    kinds.extend(wallets::KINDS.iter().copied().filter(|k| {
+        [
+            "ui.wallets.update",
+            "ui.wallets.delete",
+            "ui.wallets.keys",
+            "ui.wallets.add_key",
+            "ui.wallets.remove_key",
+            "ui.wallets.merge",
+        ]
+        .contains(k)
+    }));
     kinds.push("ui.wallets.sync");
     kinds.extend_from_slice(&SUPPORTED_KINDS[1..3]);
     kinds.push("wallets.reveal_descriptor");
@@ -1056,6 +1072,10 @@ impl Daemon {
             || matches!(
                 kind_text.as_str(),
                 "ui.wallets.read_public_export"
+                    | "ui.backends.wasabi.keys"
+                    | "ui.wallets.add_key"
+                    | "ui.wallets.remove_key"
+                    | "ui.wallets.merge"
                     | "ui.wallets.output_descriptor"
                     | "ui.profiles.separate_plan"
                     | "ui.profiles.separate"
@@ -1106,6 +1126,9 @@ impl Daemon {
                         | "ui.profiles.separate_plan"
                         | "ui.profiles.separate"
                         | "ui.wallets.delete"
+                        | "ui.wallets.add_key"
+                        | "ui.wallets.remove_key"
+                        | "ui.wallets.merge"
                 ) {
                     args = Some(Value::Dict(
                         pairs

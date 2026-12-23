@@ -3,7 +3,7 @@
 use super::*;
 
 /// Preserve the original headings for evidence. Fold each heading just
-/// once per row, retaining the order of colliding aliases.
+/// once per row after the CSV reader has checked uniqueness.
 pub(super) struct Columns(Vec<(String, Json)>, Vec<String>);
 impl Columns {
     pub fn new(row: &csv::Row) -> Self {
@@ -14,22 +14,15 @@ impl Columns {
     }
     fn collect(row: &csv::Row, strip: bool) -> Self {
         let mut entries: Vec<(String, Json)> = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
+        // The shared CSV reader has already checked normalized uniqueness.
         for key in &row.headers {
-            if !seen.insert(key) {
-                continue;
-            }
             let clean = if strip {
                 kassiber_pytext::strip(key).to_owned()
             } else {
                 key.clone()
             };
             let value = row.data[key].clone();
-            if let Some((_, old)) = entries.iter_mut().find(|(k, _)| *k == clean) {
-                *old = value;
-            } else {
-                entries.push((clean, value));
-            }
+            entries.push((clean, value));
         }
         let folded = entries.iter().map(|(key, _)| river::column(key)).collect();
         Self(entries, folded)
@@ -40,6 +33,7 @@ impl Columns {
             self.0
                 .iter()
                 .zip(&self.1)
+                // Retained source columns keep the legacy last-match order.
                 .rev()
                 .find(|(_, key)| **key == name)
                 .and_then(|((_, v), _)| v.as_str())

@@ -119,8 +119,10 @@ fn delimiter_name(path: &std::path::Path) -> Option<String> {
         .take(8192 * 4 + 3)
         .read_to_end(&mut bytes)
         .ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    // A bounded sample may end within a UTF-8 sequence or UTF-16 pair.
+    let truncated = bytes.len() == 8192 * 4 + 3;
+    let (text, _) = (0..=if truncated { 3 } else { 0 })
+        .find_map(|cut| super::workbook::table_text(&bytes[..bytes.len() - cut]).ok())?;
     let sample: String = text.chars().take(8192).collect();
     if sample.is_empty() {
         return None;

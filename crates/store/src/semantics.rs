@@ -223,6 +223,18 @@ const EXCHANGE_LIGHTNING_HASH: &str = "exchange-lightning-hash-v1";
 /// wallet funding the Bark `onchain-receive`, a Bark send split across own
 /// wallets or paying several outputs of one, and Bark to or from a platform
 /// or a file-imported own wallet. Earlier builds held them all.
+pub(crate) const SAME_WALLET_HISTORY: &str = "same-wallet-history-v1";
+/// An active row of a wallet filled from a file in profile `?1` whose txid,
+/// direction and asset another on-chain wallet of the book holds too. The
+/// journal processing compares the amounts and whole histories
+/// (`kassiber_journals::prebuild::same_wallet`).
+const SAME_WALLET_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id AND w.kind IN ('wasabi','custom','ledgerlive') \
+    JOIN transactions o ON o.profile_id = t.profile_id AND o.external_id = t.external_id \
+      AND o.direction = t.direction AND o.asset = t.asset AND o.wallet_id <> t.wallet_id AND o.excluded = 0 \
+    JOIN wallets v ON v.id = o.wallet_id AND v.kind IN \
+      ('wasabi','custom','ledgerlive','descriptor','xpub','address','silent-payment','samourai') \
+    WHERE t.profile_id = ?1 AND t.excluded = 0 AND length(t.external_id) = 64)";
 const BARK_CUSTODY_PARITY: &str = "bark-custody-parity-v1";
 /// Profile `?1` holds an active BTC row of a custodial platform naming a
 /// 64-character payment hash that an active row of another wallet names
@@ -426,6 +438,7 @@ pub(crate) fn migrate_with_observer(
     bark_custody_parity(conn, observer)?;
     residual_network_fee(conn, observer)?;
     shared_transactions(conn, observer)?;
+    same_wallets(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 
@@ -1033,6 +1046,14 @@ const SHARED_TRANSACTIONS: OneTime = OneTime {
     current_explanation: "Shared Bitcoin transactions were checked across the book.",
 };
 
+const SAME_WALLETS: OneTime = OneTime {
+    name: SAME_WALLET_HISTORY,
+    requires: None,
+    row_sql: SAME_WALLET_ROW_SQL,
+    explanation: "Marks previously processed books in which a wallet filled from a file holds the same movement as another of the owner's on-chain wallets stale so journals rebuild with one wallet that reached the book twice counted once.",
+    current_explanation: "Recorded after rebuilding journals with wallets that are in the book twice counted once.",
+};
+
 const RESIDUAL_NETWORK_FEE_LINKS: OneTime = OneTime {
     name: RESIDUAL_NETWORK_FEE,
     requires: Some("custody_component_legs"),
@@ -1145,6 +1166,24 @@ pub(crate) fn shared_transactions(
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     invalidate_once(conn, observer, &SHARED_TRANSACTIONS)
+}
+
+/// One-time invalidation for previously processed books in which a wallet
+/// filled from a file holds a movement another on-chain wallet holds too
+/// (`SAME_WALLET_ROW_SQL`). Earlier builds counted a history that was
+/// imported and synced, or imported twice, once per wallet. Like
+/// `binance_onchain_scope`.
+pub(crate) fn same_wallets(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &SAME_WALLETS)
+}
+
+/// Record `same-wallet-history-v1` when a current build finishes processing
+/// a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_same_wallets_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &SAME_WALLETS)
 }
 
 /// Avoid invalidating journals first built with the book-wide rule.
@@ -1516,6 +1555,43 @@ pub fn mark_ledger_account_legs(conn: &Connection, batch: &str) -> rusqlite::Res
                  AND other.fee=t.fee AND other.id<>t.id
              WHERE bt.batch_id=?2 AND t.external_id<>'')",
         [LEDGER_ACCOUNT_LEGS, batch],
+    )?;
+    Ok(())
+}
+
+/// Older builds read only the first key of a wallet: a payment between its
+/// accounts would look like money leaving it. Record this compatibility
+/// boundary only when a wallet of the book has several.
+pub(crate) const WALLET_KEYS: &str = "wallet-keys-v1";
+
+pub fn mark_wallet_keys(conn: &Connection, profile: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at)
+         SELECT ?1,?1,1,json_object('migration',?1,'schema_version',1),strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE NOT EXISTS (SELECT 1 FROM schema_migration_audits WHERE id=?1)
+           AND EXISTS (SELECT 1 FROM wallets WHERE profile_id=?2 AND json_valid(config_json)
+             AND json_array_length(config_json,'$.more_keys')>0)",
+        [WALLET_KEYS, profile],
+    )?;
+    Ok(())
+}
+
+/// The stored kind of a balance change its exchange does not explain
+/// (`kassiber_wallets::file_import::unclassified`).
+pub const UNCLASSIFIED_MOVEMENT_KIND: &str = "unclassified_movement";
+
+/// Older builds would book an unclassified exchange movement as a purchase or
+/// a disposal. Record this compatibility boundary only when an import stores one.
+pub(crate) const UNCLASSIFIED_MOVEMENTS: &str = "unclassified-movements-v1";
+
+pub fn mark_unclassified_movements(conn: &Connection, profile: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at)
+         SELECT ?1,?1,1,json_object('migration',?1,'schema_version',1),strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE NOT EXISTS (SELECT 1 FROM schema_migration_audits WHERE id=?1)
+           AND EXISTS (
+             SELECT 1 FROM transactions WHERE profile_id=?2 AND kind=?3)",
+        [UNCLASSIFIED_MOVEMENTS, profile, UNCLASSIFIED_MOVEMENT_KIND],
     )?;
     Ok(())
 }
@@ -2450,6 +2526,57 @@ mod tests {
                 .unwrap();
             assert_eq!(*versions.get_or_insert(version), version);
             assert!(!mark_shared_transactions_current(&book.connection, "affected").unwrap());
+        }
+    }
+
+    /// A file wallet's row another on-chain wallet holds in the same direction
+    /// invalidates once; the other side of a payment, an exchange, an excluded
+    /// copy and two synced wallets do not.
+    #[test]
+    fn same_wallets_invalidate_only_books_with_a_shared_history_once() {
+        let version = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let (root, book) = book();
+        let mut sql = String::from("INSERT INTO workspaces VALUES('ws','synthetic','fixed');");
+        for (profile, kinds, directions, excluded) in [
+            ("affected", ["wasabi", "xpub"], ["inbound", "inbound"], 0),
+            (
+                "files",
+                ["custom", "ledgerlive"],
+                ["outbound", "outbound"],
+                0,
+            ),
+            ("payment", ["wasabi", "xpub"], ["outbound", "inbound"], 0),
+            ("exchange", ["wasabi", "kraken"], ["inbound", "inbound"], 0),
+            ("resolved", ["wasabi", "xpub"], ["inbound", "inbound"], 1),
+            ("synced", ["descriptor", "xpub"], ["inbound", "inbound"], 0),
+        ] {
+            sql.push_str(&format!("INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO','fixed',1,{version},{version},'fixed');"));
+            for n in 0..2 {
+                let (kind, direction) = (kinds[n], directions[n]);
+                let excluded = if n == 0 { excluded } else { 0 };
+                sql.push_str(&format!(
+                    "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('{profile}-{n}','ws','{profile}','{n}','{kind}','fixed');
+                     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,excluded,created_at) VALUES('t-{profile}-{n}','ws','{profile}','{profile}-{n}','{}','f-{profile}-{n}','fixed','{direction}','BTC',1,{excluded},'fixed');",
+                    "ab".repeat(32)
+                ));
+            }
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        drop(book);
+        for _ in 0..2 {
+            let book =
+                crate::Book::open_migrating(root.path(), crate::OpenOptions::default(), true)
+                    .unwrap();
+            let stale: Vec<String> = book
+                .connection
+                .prepare("SELECT id FROM profiles WHERE last_processed_at IS NULL ORDER BY id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap();
+            assert_eq!(stale, ["affected", "files"]);
+            assert!(!mark_same_wallets_current(&book.connection, "affected").unwrap());
         }
     }
 

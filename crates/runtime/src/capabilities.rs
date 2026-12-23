@@ -35,12 +35,12 @@ const CLI_READ_PATHS: &str = "
     chain-analysis.sources.plan chain-analysis.sources.list
     chain-analysis.psbt.analyze chain-analysis.psbt.compare chain-analysis.psbt.entropy chain-analysis.datasets.query chain-analysis.datasets.list chain-analysis.datasets.get chain-analysis.datasets.preview
     chain-analysis.overview chain-analysis.trace chain-analysis.path chain-analysis.entropy chain-analysis.cases.list chain-analysis.cases.get chain-analysis.cases.compare chain-analysis.labels.list chain-analysis.acquire.plan
-    status update verify-download offline.status health next-actions commands.describe projects.list projects.show
+    status update verify-download offline.status node.status health next-actions commands.describe projects.list projects.show
     operator.status operator.operation.status operator.touch-id.status
     chats.list chats.show secrets.status
     networks.inventory networks.plan networks.split-plan
     backends.list backends.kinds backends.get context.show context.current
-    workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list
+    workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list wallets.keys
     wallets.kinds wallets.get wallets.preview-document wallets.identify
     wallets.analyze-file wallets.inbox-preview wallets.inbox-plan wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
     wallets.merchant-evidence
@@ -78,10 +78,10 @@ const CLI_OPERATOR_PATHS: &str = "
     chain-analysis.sources.authorize chain-analysis.sources.revoke chain-analysis.sources.run
     chain-analysis.datasets.import chain-analysis.datasets.revoke chain-analysis.datasets.discard
     chain-analysis.cases.save chain-analysis.cases.delete chain-analysis.labels.upsert chain-analysis.labels.delete chain-analysis.labels.import chain-analysis.acquire.apply
-    networks.bind networks.split offline.on offline.off
+    networks.bind networks.split offline.on offline.off node.start node.stop node.sign-in
     projects.select chat backends.create backends.update backends.set-default backends.query
     backends.clear-default context.set workspaces.create profiles.create
-    accounts.create wallets.create wallets.update
+    accounts.create wallets.create wallets.update wallets.add-key wallets.remove-key wallets.merge
     wallets.import-json wallets.import-csv wallets.import-btcpay
     wallets.import-phoenix wallets.import-coinosv3 wallets.import-wasabi wallets.import-river
     wallets.import-bull wallets.import-bullbitcoin wallets.import-coinfinity
@@ -173,7 +173,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.transactions.graph
     ui.transactions.search ui.transactions.ledger_template
     ui.transactions.history ui.activity.history ui.activity.stale
-    ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.utxos ui.sources.coverage
+    ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.keys ui.wallets.utxos ui.sources.coverage
     ui.sources.groups
     ui.wallets.groups.activity ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
@@ -238,6 +238,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.backends.create ui.backends.update ui.backends.set_default
     ui.backends.bitcoinrpc.test ui.backends.btcpay.test
     ui.backends.detect_core ui.backends.electrum.test ui.backends.http.test
+    ui.backends.wasabi.find ui.backends.wasabi.history
     ui.backends.lightning.test ui.backends.query ui.backends.certificate.fetch ui.reports.export_pdf
     ui.reports.export_summary_pdf ui.reports.export_csv ui.reports.export_xlsx
     ui.reports.export_capital_gains_csv ui.reports.export_austrian_e1kv_pdf
@@ -270,7 +271,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.connections.btcpay.discover ui.connections.btcpay.test
     ui.connections.exchange.test ui.connections.exchange.preview ui.connections.exchange.cancel ui.connections.exchange.create ui.connections.exchange.sync
     ui.connections.coinos.test ui.connections.coinos.discover ui.connections.coinos.create
-    ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update
+    ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update ui.backends.wasabi.keys ui.wallets.add_key ui.wallets.remove_key ui.wallets.merge
     ui.wallets.sync ui.wallets.sync_checked
     ai.chat ai.chat.cancel ai.chat.permission_mode ai.tool_call.consent ui.chat.attachments.upload
 ";
