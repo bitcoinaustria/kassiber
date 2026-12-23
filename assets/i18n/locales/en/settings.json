@@ -443,7 +443,7 @@
     "historyCardButton": "Load prices from Kraken",
     "historyPriced_one": "{{count}} transaction now has a price.",
     "historyPriced_other": "{{count}} transactions now have a price.",
-    "historyDescription": "Loads hourly prices from Kraken. Kraken learns your IP address and which coins you load prices for, but no amounts or transactions.",
+    "historyDescription": "Loads every missing hourly price of this book from Kraken. Kraken learns your IP address and which coins you load prices for, but no amounts or transactions.",
     "historyLoaded_one": "Loaded prices for {{count}} coin",
     "historyLoaded_other": "Loaded prices for {{count}} coins",
     "historyMore": "+{{count}}",

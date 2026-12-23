@@ -443,7 +443,7 @@
     "historyCardButton": "Kurse von Kraken laden",
     "historyPriced_one": "{{count}} Transaktion hat jetzt einen Kurs.",
     "historyPriced_other": "{{count}} Transaktionen haben jetzt einen Kurs.",
-    "historyDescription": "Lädt Stundenkurse von Kraken. Kraken erfährt deine IP-Adresse und für welche Coins du Kurse lädst, aber keine Beträge oder Transaktionen.",
+    "historyDescription": "Lädt alle fehlenden Stundenkurse dieses Buchs von Kraken. Kraken erfährt deine IP-Adresse und für welche Coins du Kurse lädst, aber keine Beträge oder Transaktionen.",
     "historyLoaded_one": "Kurse für {{count}} Coin geladen",
     "historyLoaded_other": "Kurse für {{count}} Coins geladen",
     "historyMore": "+{{count}}",

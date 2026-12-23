@@ -346,6 +346,8 @@ pub struct Maintenance {
 pub enum PriceStep<'a> {
     Start(&'a Value),
     Ask(u64),
+    /// The user stopped the chat: end the download without an answer.
+    Stop(u64),
 }
 pub enum PriceReply {
     Ready(Value),
@@ -568,6 +570,10 @@ pub trait ReadHost {
         _expected_fiat_currency: Option<&str>,
     ) -> Result<(Value, Option<String>), ToolError> {
         Err(not_native("ui.wallets.read_document", "this host").into())
+    }
+    /// Whether the user stopped the turn this call belongs to.
+    fn stopped(&self) -> bool {
+        false
     }
 }
 

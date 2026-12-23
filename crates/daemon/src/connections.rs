@@ -115,16 +115,26 @@ pub(crate) struct Awaited {
     id: u64,
     worker: std::thread::ThreadId,
     pub(crate) asked: std::time::Instant,
+    stopped: bool,
 }
 impl Awaited {
     /// Its call ended without an answer, as when the book changed under it.
     /// Long enough that a busy request loop never looks like that.
     fn abandoned(&self) -> bool {
-        self.asked.elapsed() > std::time::Duration::from_secs(300)
+        self.stopped || self.asked.elapsed() > std::time::Duration::from_secs(300)
     }
 }
 
 impl Daemon {
+    /// Ends every assistant download when the book it is for closes or changes.
+    fn end_assistant_prices(&mut self) {
+        for read in std::mem::take(&mut self.assistant_prices) {
+            if let Some(book) = self.book.as_mut() {
+                let _ = book.finish_connection(read.worker, FinishRead::Cancel);
+            }
+        }
+    }
+
     /// Stops downloads nobody waits for any more, and forgets them once their
     /// worker is done. What they read is never stored.
     fn drop_abandoned_prices(&mut self) {
@@ -180,15 +190,21 @@ impl Daemon {
     /// of the one it started. The worker is the desktop's own; only the
     /// waiting differs.
     pub(crate) fn assistant_prices(&mut self, step: PriceStep<'_>) -> Result<PriceReply, AppError> {
+        let cancelled = || AppError::new("cancelled", "The price download was cancelled");
         let args = match step {
             PriceStep::Start(args) => args,
+            PriceStep::Stop(id) => {
+                let known = self.assistant_prices.iter_mut();
+                if let Some(read) = known.into_iter().find(|read| read.id == id) {
+                    read.stopped = true;
+                    self.drop_abandoned_prices();
+                }
+                return Err(cancelled());
+            }
             PriceStep::Ask(id) => {
                 let known = self.assistant_prices.iter().position(|read| read.id == id);
                 let Some(at) = known else {
-                    return Err(AppError::new(
-                        "cancelled",
-                        "The price download was cancelled",
-                    ));
+                    return Err(cancelled());
                 };
                 self.assistant_prices[at].asked = std::time::Instant::now();
                 let worker = self.assistant_prices[at].worker;
@@ -223,6 +239,7 @@ impl Daemon {
                     id,
                     worker,
                     asked: std::time::Instant::now(),
+                    stopped: false,
                 });
                 PriceReply::Running(id)
             }
@@ -291,7 +308,11 @@ impl Daemon {
     /// The main thread is the sole publisher and the sole owner of the
     /// book. Finish each accepted request exactly once, also on a lock.
     pub(crate) fn finish_connections(&mut self, mode: FinishRead) -> Result<(), AppError> {
-        self.drop_abandoned_prices();
+        if mode == FinishRead::Cancel {
+            self.end_assistant_prices();
+        } else {
+            self.drop_abandoned_prices();
+        }
         let mut closed = false;
         let mut i = 0;
         while i < self.connection_reads.len() {

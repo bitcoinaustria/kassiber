@@ -399,6 +399,8 @@ pub fn mount(app: &mut App) {
     load_suggest(app, None);
     load_first(app);
     load_blockers(app);
+    // Which coins the price card can help with: read from the book alone.
+    crate::settings::prices::load(app);
 }
 
 fn load_blockers(app: &mut App) {

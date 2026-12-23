@@ -370,6 +370,8 @@ impl AiBook for ProxyBook<'_> {
             }
             PriceStep::Ask(id) => answer!(self, Prices, |book: &mut HostBook<'_>| book
                 .price_history(PriceStep::Ask(id))),
+            PriceStep::Stop(id) => answer!(self, Prices, |book: &mut HostBook<'_>| book
+                .price_history(PriceStep::Stop(id))),
         }
     }
     fn maintenance_run(
@@ -451,9 +453,13 @@ struct ProxyReads {
     tasks: Sender<Task>,
     // Outlives each individual tool callback, including consent waits.
     point: Option<kassiber_backup::checkpoint::Pin>,
+    chat: Arc<chat::ActiveChat>,
 }
 
 impl ReadHost for ProxyReads {
+    fn stopped(&self) -> bool {
+        self.chat.is_cancelled()
+    }
     fn read_document(
         &mut self,
         provider: &Value,
@@ -961,6 +967,7 @@ fn start_chat(
         reads: ProxyReads {
             tasks: daemon.chats.tasks.clone(),
             point: None,
+            chat: Arc::clone(&turn.chat),
         },
     };
     let workers = Arc::clone(&daemon.chats.workers);
