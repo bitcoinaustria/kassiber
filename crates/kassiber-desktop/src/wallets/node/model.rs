@@ -1,5 +1,5 @@
 //! The `NodeSnapshot` shape (mocks/seed.ts) as the daemon sends it, and the formatting helpers
-//! of routes/NodeConnectionDetail.tsx (`fmtSat`, `fmtEur`, `fmtPubkey`, `relativeFrom`, tones).
+//! of routes/NodeConnectionDetail.tsx.
 
 use rune::Color;
 use serde_json::Value;
@@ -22,24 +22,15 @@ pub struct Channel {
     pub id: String,
     pub short_channel_id: Option<String>,
     pub funding_outpoint: Option<String>,
-    pub peer_alias: String,
     pub peer_pubkey: Option<String>,
-    pub capacity_sat: f64,
-    pub local_balance_sat: f64,
-    pub remote_balance_sat: f64,
     /// active | inactive | pending_open | pending_close | closed | force_closed
     pub state: String,
     pub is_private: bool,
-    pub is_initiator: bool,
     pub base_fee_msat: Option<f64>,
     pub fee_rate_ppm: Option<f64>,
-    pub opened_at: Option<String>,
     pub closed_at: Option<String>,
     pub close_kind: Option<String>,
-    pub forward_count: Option<f64>,
-    pub earned_routing_sat: Option<f64>,
     pub htlc_count: Option<f64>,
-    pub last_activity_at: Option<String>,
 }
 
 impl Channel {
@@ -48,23 +39,14 @@ impl Channel {
             id: s(v, "id").unwrap_or_default(),
             short_channel_id: s(v, "shortChannelId"),
             funding_outpoint: s(v, "fundingOutpoint"),
-            peer_alias: s(v, "peerAlias").unwrap_or_default(),
             peer_pubkey: s(v, "peerPubkey"),
-            capacity_sat: f(v, "capacitySat").unwrap_or(0.0),
-            local_balance_sat: f(v, "localBalanceSat").unwrap_or(0.0),
-            remote_balance_sat: f(v, "remoteBalanceSat").unwrap_or(0.0),
             state: s(v, "state").unwrap_or_else(|| "inactive".into()),
             is_private: b(v, "isPrivate"),
-            is_initiator: b(v, "isInitiator"),
             base_fee_msat: f(v, "baseFeeMsat"),
             fee_rate_ppm: f(v, "feeRatePpm"),
-            opened_at: s(v, "openedAt"),
             closed_at: s(v, "closedAt"),
             close_kind: s(v, "closeKind"),
-            forward_count: f(v, "forwardCount"),
-            earned_routing_sat: f(v, "earnedRoutingSat"),
             htlc_count: f(v, "htlcCount"),
-            last_activity_at: s(v, "lastActivityAt"),
         }
     }
 }
@@ -84,43 +66,26 @@ pub struct Forward {
 }
 
 #[derive(Clone, Debug)]
-pub struct Routing {
-    pub window_label: String,
-    pub routing_revenue_sat: f64,
-    pub payment_cost_sat: f64,
-    pub rebalance_cost_sat: f64,
-    pub onchain_cost_sat: f64,
-    pub net_profit_sat: f64,
-    pub forward_count: f64,
-    pub payment_count: f64,
-    pub rebalance_count: f64,
-}
-
-#[derive(Clone, Debug)]
 pub struct Node {
     pub alias: String,
     pub pubkey: String,
     pub network: String,
     pub implementation_version: Option<String>,
-    pub peer_count: f64,
     pub block_height: Option<f64>,
-    pub invoice_count: Option<f64>,
-    pub paid_invoice_count: Option<f64>,
-    pub expired_invoice_count: Option<f64>,
-    pub payment_count: Option<f64>,
-    pub completed_payment_count: Option<f64>,
-    pub failed_payment_count: Option<f64>,
-    pub onchain_balance_sat: f64,
-    pub total_local_balance_sat: f64,
-    pub total_remote_balance_sat: f64,
-    pub total_capacity_sat: f64,
     pub channels: Vec<Channel>,
     pub closed_channels: Vec<Channel>,
-    pub routing: Option<Routing>,
     pub forwards: Option<Vec<Forward>>,
 }
 
 impl Node {
+    /// The live entry of a channel the book lists.
+    pub fn channel(&self, of: &super::result::Channel) -> Option<&Channel> {
+        self.channels.iter().chain(&self.closed_channels).find(|c| {
+            c.id == of.id
+                || c.funding_outpoint.as_deref() == Some(&of.id)
+                || c.short_channel_id.as_deref() == Some(&of.short)
+        })
+    }
     pub fn parse(v: &Value) -> Node {
         let chans = |k: &str| {
             v.get(k)
@@ -133,31 +98,9 @@ impl Node {
             pubkey: s(v, "pubkey").unwrap_or_default(),
             network: s(v, "network").unwrap_or_default(),
             implementation_version: s(v, "implementationVersion").filter(|x| !x.is_empty()),
-            peer_count: f(v, "peerCount").unwrap_or(0.0),
             block_height: f(v, "blockHeight"),
-            invoice_count: f(v, "invoiceCount"),
-            paid_invoice_count: f(v, "paidInvoiceCount"),
-            expired_invoice_count: f(v, "expiredInvoiceCount"),
-            payment_count: f(v, "paymentCount"),
-            completed_payment_count: f(v, "completedPaymentCount"),
-            failed_payment_count: f(v, "failedPaymentCount"),
-            onchain_balance_sat: f(v, "onchainBalanceSat").unwrap_or(0.0),
-            total_local_balance_sat: f(v, "totalLocalBalanceSat").unwrap_or(0.0),
-            total_remote_balance_sat: f(v, "totalRemoteBalanceSat").unwrap_or(0.0),
-            total_capacity_sat: f(v, "totalCapacitySat").unwrap_or(0.0),
             channels: chans("channels"),
             closed_channels: chans("closedChannels"),
-            routing: v.get("routing").filter(|r| r.is_object()).map(|r| Routing {
-                window_label: s(r, "windowLabel").unwrap_or_default(),
-                routing_revenue_sat: f(r, "routingRevenueSat").unwrap_or(0.0),
-                payment_cost_sat: f(r, "paymentCostSat").unwrap_or(0.0),
-                rebalance_cost_sat: f(r, "rebalanceCostSat").unwrap_or(0.0),
-                onchain_cost_sat: f(r, "onchainCostSat").unwrap_or(0.0),
-                net_profit_sat: f(r, "netProfitSat").unwrap_or(0.0),
-                forward_count: f(r, "forwardCount").unwrap_or(0.0),
-                payment_count: f(r, "paymentCount").unwrap_or(0.0),
-                rebalance_count: f(r, "rebalanceCount").unwrap_or(0.0),
-            }),
             forwards: v.get("forwards").and_then(Value::as_array).map(|a| {
                 a.iter()
                     .map(|x| Forward {
@@ -175,23 +118,7 @@ impl Node {
             }),
         }
     }
-
-    /// `node.routing?.forwardCount ?? node.forwards?.length ?? 0`.
-    pub fn forward_total(&self) -> f64 {
-        self.routing
-            .as_ref()
-            .map(|r| r.forward_count)
-            .or(self.forwards.as_ref().map(|f| f.len() as f64))
-            .unwrap_or(0.0)
-    }
-
-    pub fn active_count(&self) -> usize {
-        self.channels.iter().filter(|c| c.state == "active").count()
-    }
 }
-
-/// `DEFAULT_OPEN_COST_SAT` (lib/lightning.ts).
-pub const DEFAULT_OPEN_COST_SAT: f64 = 2_500.0;
 
 /// `formatCount`: rounded, grouped in the UI locale, signed when negative.
 pub fn count(v: f64) -> String {
@@ -200,44 +127,22 @@ pub fn count(v: f64) -> String {
     if n < 0.0 { format!("-{body}") } else { body }
 }
 
-/// `fmtSat`: `formatSats(value, { unit: "sat" })`.
-pub fn sat(v: f64) -> String {
-    format!("{} sat", count(v))
+/// An amount as the rest of the app writes bitcoin: whole satoshis, and below one satoshi the
+/// millisatoshis too.
+pub fn btc(msat: i64) -> String {
+    btc_signed(msat.saturating_abs())
+        .trim_start_matches("+ ")
+        .to_owned()
 }
 
-/// `fmtSatSigned`: `+ 1,234 sat` / `- 1,234 sat`.
-pub fn sat_signed(v: f64) -> String {
-    format!("{}{}", if v >= 0.0 { "+ " } else { "- " }, sat(v.abs()))
-}
-
-/// `fmtBtc`: `₿ 0.00000000`.
-pub fn btc(v: f64) -> String {
-    format!("₿ {v:.8}")
-}
-
-/// `fmtEur`, in the book's currency `cur` (the web pinned it to `€`).
-pub fn fiat(v: f64, cur: &str) -> String {
-    crate::format::fiat(v, cur)
-}
-
-/// `fmtPubkey`: first 8 … last 6 when longer than 18.
-pub fn pubkey(v: &str) -> String {
-    crate::format::compact_id(v)
-}
-
-/// `relativeFrom`: `12s ago` / `5m ago` / `3h ago` / `2d ago` (rounded, English as the web).
-pub fn relative(v: Option<&str>) -> Option<String> {
-    let ts = crate::format::parse_ts(v?)?;
-    let d = (crate::format::now_secs() - ts).max(0.0);
-    Some(if d < 60.0 {
-        format!("{}s ago", d.round())
-    } else if d < 3600.0 {
-        format!("{}m ago", (d / 60.0).round())
-    } else if d < 86_400.0 {
-        format!("{}h ago", (d / 3600.0).round())
-    } else {
-        format!("{}d ago", (d / 86_400.0).round())
-    })
+/// [`btc`] with the sign every booked amount has; nothing at all has none.
+pub fn btc_signed(msat: i64) -> String {
+    let msat = i128::from(msat);
+    match msat.abs() {
+        0 => crate::wallets::detail::btc(0.0, 8, false),
+        1..1000 => crate::format::signed_msat_btc(msat),
+        n => crate::format::signed_msat_btc(msat.signum() * ((n + 500) / 1000 * 1000)),
+    }
 }
 
 pub fn short_date(v: Option<&str>) -> String {
@@ -282,83 +187,12 @@ fn h(s: &str) -> Color {
     rune::color::hex(s).expect("hex")
 }
 
-/// A ring-inset pill's (fill, text, ring).
-#[derive(Clone, Copy)]
-pub struct Pill {
-    pub fill: Color,
-    pub ink: Color,
-    pub ring: Color,
-}
-
-pub fn emerald(tk: &Tk) -> Pill {
-    if tk.dark {
-        Pill {
-            fill: h("#064e3b").alpha(0.3),
-            ink: h("#6ee7b7"),
-            ring: h("#34d399").alpha(0.2),
-        }
-    } else {
-        Pill {
-            fill: h("#ecfdf5"),
-            ink: h("#047857"),
-            ring: h("#059669").alpha(0.2),
-        }
-    }
-}
-pub fn amber(tk: &Tk) -> Pill {
-    if tk.dark {
-        Pill {
-            fill: h("#78350f").alpha(0.3),
-            ink: h("#fcd34d"),
-            ring: h("#fbbf24").alpha(0.2),
-        }
-    } else {
-        Pill {
-            fill: h("#fffbeb"),
-            ink: h("#b45309"),
-            ring: h("#d97706").alpha(0.2),
-        }
-    }
-}
-pub fn red(tk: &Tk) -> Pill {
-    if tk.dark {
-        Pill {
-            fill: h("#7f1d1d").alpha(0.3),
-            ink: h("#fca5a5"),
-            ring: h("#f87171").alpha(0.2),
-        }
-    } else {
-        Pill {
-            fill: h("#fef2f2"),
-            ink: h("#b91c1c"),
-            ring: h("#dc2626").alpha(0.2),
-        }
-    }
-}
-pub fn neutral(tk: &Tk) -> Pill {
-    Pill {
-        fill: tk.muted,
-        ink: tk.muted_fg,
-        ring: tk.border,
-    }
-}
-
-/// `channelStateTone`.
-pub fn state_tone(tk: &Tk, state: &str) -> Pill {
-    match state {
-        "active" => emerald(tk),
-        "pending_open" | "pending_close" => amber(tk),
-        "force_closed" => red(tk),
-        _ => neutral(tk),
-    }
-}
-
-/// `forwardStatusTone`.
-pub fn forward_tone(tk: &Tk, status: &str) -> Pill {
+/// A forward's status label.
+pub fn forward_ink(tk: &Tk, status: &str) -> Color {
     match status {
-        "settled" => emerald(tk),
-        "failed" => red(tk),
-        _ => amber(tk),
+        "settled" => ink_emerald(tk),
+        "failed" => ink_red(tk),
+        _ => tk.warn.text,
     }
 }
 
@@ -366,26 +200,8 @@ pub fn forward_tone(tk: &Tk, status: &str) -> Pill {
 pub fn ink_emerald(tk: &Tk) -> Color {
     if tk.dark { h("#6ee7b7") } else { h("#047857") }
 }
-pub fn ink_sky(tk: &Tk) -> Color {
-    if tk.dark { h("#7dd3fc") } else { h("#0369a1") }
-}
 pub fn ink_red(tk: &Tk) -> Color {
     if tk.dark { h("#fca5a5") } else { h("#b91c1c") }
-}
-/// Liquidity bar fills (`bg-emerald-500 dark:bg-emerald-400/80`, `bg-sky-500 dark:bg-sky-400/80`).
-pub fn bar_local(tk: &Tk) -> Color {
-    if tk.dark {
-        h("#34d399").alpha(0.8)
-    } else {
-        h("#10b981")
-    }
-}
-pub fn bar_remote(tk: &Tk) -> Color {
-    if tk.dark {
-        h("#38bdf8").alpha(0.8)
-    } else {
-        h("#0ea5e9")
-    }
 }
 /// Forward route arrows (`text-emerald-600 dark:text-emerald-400`, `text-sky-600 dark:text-sky-400`).
 pub fn arrow_in(tk: &Tk) -> Color {
@@ -450,8 +266,6 @@ pub fn synthetic() -> Value {
              "remoteBalanceSat": 0, "state": "closed", "isPrivate": false, "isInitiator": true, "openedAt": iso(86_400.0 * 300.0),
              "closedAt": iso(86_400.0 * 150.0), "closeKind": "cooperative", "forwardCount": 12, "earnedRoutingSat": 3100}
         ],
-        "routing": {"windowLabel": "Last 30 days", "routingRevenueSat": 5100, "paymentCostSat": 640, "rebalanceCostSat": 300,
-                    "onchainCostSat": 1800, "netProfitSat": 2360, "forwardCount": 79, "paymentCount": 17, "rebalanceCount": 2},
         "forwards": [
             {"id": "fw-1", "occurredAt": iso(3_600.0 * 5.0), "inPeerAlias": "regtest-peer-beta", "inShortChannelId": "140x2x1",
              "outPeerAlias": "regtest-peer-alpha", "outShortChannelId": "101x1x0", "amountInMsat": 250_250_000, "amountOutMsat": 250_000_000,

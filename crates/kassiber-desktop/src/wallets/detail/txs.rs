@@ -503,7 +503,8 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     table(app, tk, c, rows, width)
 }
 
-fn flow_tile(tk: &Tk, flow: &str) -> El {
+/// `flow` is incoming, outgoing, transfer or swap.
+pub fn flow_tile(tk: &Tk, flow: &str) -> El {
     use crate::ui::table as tb;
     let (fb, ff, fr) = flow_chip(tk, flow);
     // The direction tile in the leading slot, then the type.
@@ -523,7 +524,8 @@ fn flow_tile(tk: &Tk, flow: &str) -> El {
         .child(ic(glyph, tk.r(0.875), ff))
 }
 
-fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32) -> El {
+/// The latest rows, straight on the page: a wallet's own and a Lightning node's.
+pub(in crate::wallets) fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32) -> El {
     use crate::ui::table as tb;
     let hide = app.prefs.hide_sensitive();
     let (currency, _) = super::fiat(app);

@@ -851,6 +851,8 @@ mod tests {
             record("invoice", "c"),
             record("income", "c"),
             record("pay", "d"),
+            // Paid by someone else, and in neither list yet.
+            record("invoice", "e"),
         ];
         let failed = |method: &str| [(method.to_owned(), "timed out".to_owned())];
         assert!(circular_receipts(&records, &failed("bkpr-listincome")).is_empty());
