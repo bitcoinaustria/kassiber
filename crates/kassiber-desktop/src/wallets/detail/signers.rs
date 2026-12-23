@@ -50,6 +50,21 @@ pub(super) fn poll(a: &mut App) -> bool {
     if current(a).is_some() {
         return false;
     }
+    read(a);
+    true
+}
+
+/// Reads the shown card again after a payment of its wallet was checked. A
+/// name on its way to the book comes first; its reply lists the payments too.
+pub(crate) fn reload(a: &mut App, wallet: &str) {
+    if current(a)
+        .is_some_and(|s| s.wallet == wallet && !(s.editing.is_some() && s.pending.is_some()))
+    {
+        read(a);
+    }
+}
+
+fn read(a: &mut App) {
     let wallet = a.wallets.detail.wallet.clone();
     let args = json!({"wallet": wallet, "expected_scope": a.expected_scope()});
     let ticket = a.send_ticket(KIND, args, TAG);
@@ -62,7 +77,6 @@ pub(super) fn poll(a: &mut App) -> bool {
     s.generation = generation;
     s.older = false;
     s.pending = Some(ticket);
-    true
 }
 
 fn older(a: &mut App) {
