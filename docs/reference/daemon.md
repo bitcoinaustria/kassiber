@@ -880,8 +880,11 @@ Each side includes up to 100 lot portions with a truncation flag.
 Remaining basis covers the entire projection. Subsequent reads pass
 `expected_snapshot` from the first read. This local projection is
 separate from the assistant's aggregate comparison.
-Two refusals differ: `comparison_blocked` means the book has open issues,
-`scenario_blocked` that only the tried rules leave rows unresolved.
+`compare: {"sell":{"amount":"0.1"}}` (also as text, from the CLI) plans one
+future sale and returns `planned_sale` instead
+([fields](tax-variants.md#planning-a-sale)). The assistant and MCP use
+`ui_reports_plan_sale` instead. Two refusals differ: `comparison_blocked` means the book has open
+issues, `scenario_blocked` that only the tried rules leave rows unresolved.
 
 For scenario comparisons and saves, `include_activity: true` returns the
 first 100 changed rows per variant in chronological order with row ID
@@ -2274,11 +2277,17 @@ certificate's error details carry `reason` (`expired`, `not_yet_valid`,
 
 ## Lightning node kinds
 
-`ui.connections.node.snapshot` and `ui.reports.lightning_profitability`
-route through the book service in
+`ui.reports.lightning_profitability` is a book read: `args.connection` (a
+wallet id or label) and optional `args.start` and `args.end` (whole UTC days,
+`YYYY-MM-DD`). Amounts are integer msat. `summary` is null until the node was
+synced once by a build that stores its earnings
+([Lightning result](lightning-opsec.md#the-lightning-result)).
+
+`ui.connections.node.snapshot` contacts the node. It routes through the book
+service in
 [`crates/kassiber/src/real_store/lightning.rs`](../../crates/kassiber/src/real_store/lightning.rs),
 which calls the LND and Core Lightning clients in
-[`crates/chain/src/lightning`](../../crates/chain/src/lightning.rs). Each
+[`crates/chain/src/lightning`](../../crates/chain/src/lightning.rs). The
 request takes `args.connection` (a wallet id or label that resolves to a
 Lightning-kind wallet) and optional `args.window_days` (default 30, max 365).
 The daemon resolves the wallet and dispatches the read for its kind. `lnd` and
@@ -2293,11 +2302,11 @@ exposed to the desktop use these camelCase booleans; they never include
 peer pubkeys, channel funding outpoints, short channel ids, descriptors,
 backend URLs/tokens, raw wallet config, or other identity graph data.
 
-Only these explicit requests grant node acquisition; book open, status and
+Only this explicit request grants node acquisition; book open, status and
 configuration reads remain inert. Scope/config changes between resources
 refuse before another read or publication. Transport errors retain the
-documented raw-response redactions. The AI tool of the same name returns the
-redacted variant described in [Lightning discard policy](lightning-opsec.md).
+documented raw-response redactions. The AI tools of the same names return the
+redacted variants described in [Lightning discard policy](lightning-opsec.md).
 The port record is the
 [Lightning product checkpoint](rust-shell.md#lightning-profitability-product-wiring-r5).
 

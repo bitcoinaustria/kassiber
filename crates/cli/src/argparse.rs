@@ -702,24 +702,6 @@ impl Run<'_> {
             ValueType::Float => parse_float(text)
                 .map(Value::Float)
                 .map_err(|_| invalid("float")),
-            ValueType::LightningWindowDays => {
-                let Ok(days) = parse_int(text) else {
-                    return Err(Fail::Arg {
-                        action: index,
-                        message: format!(
-                            "--window-days must be an integer (got {})",
-                            repr_str(text)
-                        ),
-                    });
-                };
-                if days < BigInt::from(1) || days > BigInt::from(365) {
-                    return Err(Fail::Arg {
-                        action: index,
-                        message: format!("--window-days must be between 1 and 365 (got {days})"),
-                    });
-                }
-                Ok(Value::Int(days))
-            }
         }
     }
 

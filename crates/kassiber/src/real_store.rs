@@ -855,6 +855,7 @@ impl BookStore for RealStore {
             exchange_syncs: Default::default(),
             connection_reads: Default::default(),
             wasabi_read: None,
+            sale_plan: None,
             opened: OPENED_BOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }))
     }
@@ -1123,6 +1124,9 @@ struct RealBook {
     /// The last history read from Wasabi, until it is imported, another one
     /// is read or the book closes. Never stored.
     wasabi_read: Option<WasabiRead>,
+    /// The book a planned sale loaded, for the next question about it. It holds
+    /// transactions, so it goes when the book closes or locks. Never stored.
+    sale_plan: Option<kassiber_journals::comparison::Prepared>,
 }
 
 struct WasabiRead {
@@ -1315,11 +1319,10 @@ impl RealBook {
                 &mut AnalysisSources::default(),
             );
         }
-        if lightning::COMMANDS.contains(&command) {
+        if command == lightning::SNAPSHOT {
             return lightning::execute(
                 self.conn()?,
                 &self.backends,
-                command,
                 args,
                 self.lightning_gate.clone(),
                 crate::version::current(),
@@ -1715,6 +1718,110 @@ impl RealBook {
         out["wallet"] = serde_json::json!(wallet.label);
         kassiber_pytext::loads(&out.to_string())
             .map_err(|_| AppError::new("internal_error", "Invalid spending estimate"))
+    }
+
+    /// `ui.reports.plan_sale`: one future sale for the assistant and MCP
+    /// (docs/reference/tax-variants.md#planning-a-sale). The desktop's own
+    /// read, with wallets named by label as in the other wallet tools.
+    fn plan_sale(&mut self, args: &Value) -> Result<Value, AppError> {
+        use kassiber_envelope::{get, py_str, set};
+        let mut sell = Vec::new();
+        for key in ["amount", "price", "at", "wallet"] {
+            match get(args, key) {
+                None | Some(Value::Null) => {}
+                Some(value @ Value::Str(_)) => sell.push((key, value.clone())),
+                Some(_) => {
+                    return Err(AppError::new(
+                        "validation",
+                        format!("plan_sale takes {key} as text"),
+                    ))
+                }
+            }
+        }
+        let mut sell = dict(sell);
+        let mut kept = self.sale_plan.take();
+        let conn = self.conn()?;
+        let (_, profile) = kassiber_setup::references::scope(conn, &dict::<&str>([]))?;
+        let profile = py_str(get(&profile, "id").unwrap_or(&Value::Null));
+        if let Some(wallet) = get(&sell, "wallet").map(py_str) {
+            let wallet = kassiber_wallets::resolve(conn, &profile, wallet.trim())?;
+            set(&mut sell, "wallet", Value::from(wallet.id.as_str()));
+        }
+        let report = kassiber_journals::comparison::dispatch_with(
+            conn,
+            "ui.profiles.settings",
+            &dict([
+                ("profile_id", Value::from(profile.as_str())),
+                ("compare", dict([("sell", sell)])),
+            ]),
+            &kassiber_setup::SystemSources,
+            &mut kept,
+        );
+        self.sale_plan = kept;
+        let report = report.map_err(|error| match error.code.as_str() {
+            "comparison_blocked"
+            | "journals_stale"
+            | "nothing_to_sell"
+            | "booked_result_changes"
+            | "validation" => error,
+            // An engine refusal can quote a whole transaction.
+            _ => AppError::new(
+                error.code,
+                "This sale cannot be planned on the current book.",
+            ),
+        })?;
+        let mut plan = get(&report, "planned_sale").cloned().unwrap_or(Value::Null);
+        // Wallets by name only, as in the other wallet tools.
+        let named = |rows: Vec<Value>| -> Vec<Value> {
+            rows.into_iter()
+                .map(|row| match row {
+                    Value::Dict(fields) => Value::Dict(
+                        fields
+                            .into_iter()
+                            .filter(|(field, _)| *field != kassiber_pyjson::Key::from("wallet_id"))
+                            .collect(),
+                    ),
+                    other => other,
+                })
+                .collect()
+        };
+        // A model needs the best few of a book with hundreds of wallets.
+        const SHOWN: usize = 12;
+        for key in ["options", "holdings"] {
+            if let Some(Value::List(mut rows)) = get(&plan, key).cloned() {
+                if key == "holdings" {
+                    let size = |row: &Value| match get(row, "available_msat") {
+                        Some(Value::Int(msat)) => u64::try_from(msat.clone()).unwrap_or(0),
+                        _ => 0,
+                    };
+                    rows.sort_by_key(|row| std::cmp::Reverse(size(row)));
+                }
+                let omitted = rows.len().saturating_sub(SHOWN);
+                rows.truncate(SHOWN);
+                if omitted > 0 {
+                    set(
+                        &mut plan,
+                        &format!("{key}_omitted"),
+                        Value::from(omitted as i64),
+                    );
+                }
+                set(&mut plan, key, Value::List(named(rows)));
+            }
+        }
+        if let Some(mut best) = get(&plan, "best").cloned() {
+            if let Some(Value::List(legs)) = get(&best, "legs").cloned() {
+                let mut legs = legs;
+                let omitted = legs.len().saturating_sub(SHOWN);
+                legs.truncate(SHOWN);
+                if omitted > 0 {
+                    set(&mut best, "legs_omitted", Value::from(omitted as i64));
+                }
+                set(&mut best, "legs", Value::List(named(legs)));
+                set(&mut plan, "best", best);
+            }
+        }
+        set(&mut plan, "planning_only", Value::Bool(true));
+        Ok(plan)
     }
 
     /// Workspace shell reads (`kassiber-workspace`); `None` for other operations.
@@ -2173,12 +2280,16 @@ impl Book for RealBook {
         if variant.is_some_and(|key| {
             kassiber_envelope::get(args, key).is_some_and(|v| !matches!(v, Value::Null))
         }) {
-            return kassiber_journals::comparison::dispatch(
+            let mut kept = self.sale_plan.take();
+            let answer = kassiber_journals::comparison::dispatch_with(
                 self.conn()?,
                 operation,
                 args,
                 &SetupSources,
+                &mut kept,
             );
+            self.sale_plan = kept;
+            return answer;
         }
         if kassiber_wallets::account_groups::KINDS.contains(&operation) {
             return kassiber_wallets::account_groups::execute(
@@ -2408,6 +2519,9 @@ impl Book for RealBook {
         }
         if operation == "ui.wallets.spend_cost" {
             return self.spend_cost(args);
+        }
+        if operation == "ui.reports.plan_sale" {
+            return self.plan_sale(args);
         }
         if matches!(
             operation,
@@ -4180,6 +4294,7 @@ impl Book for RealBook {
         Ok(())
     }
     fn close(&mut self) -> Result<(), AppError> {
+        self.sale_plan = None;
         if let Some(book) = self.book.take() {
             if let Err(failure) = book.close() {
                 self.book = Some(*failure.resource);

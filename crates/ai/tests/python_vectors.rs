@@ -105,6 +105,7 @@ const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.rates.history.fetch",
     "ui.wallets.spend_cost",
+    "ui.reports.plan_sale",
     "ui.chat_files.inspect",
     "ui.chat_files.artifacts",
     "ui.chat_files.keys",
@@ -158,6 +159,11 @@ fn selection_matches_python() {
 fn catalog_validation_matches_python() {
     for case in section("validation") {
         let tool = get_tool(text(field(case, "tool"))).unwrap();
+        // Whole days of the synced book replaced the window this read asked
+        // the node for (docs/reference/lightning-opsec.md#the-lightning-result).
+        if tool.name == "ui.reports.lightning_profitability" {
+            continue;
+        }
         let mut args = field(case, "arguments").clone();
         // The archived validator predates mandatory review binding. Supply
         // that new field here so we still test the old argument errors.

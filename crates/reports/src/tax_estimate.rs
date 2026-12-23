@@ -100,6 +100,33 @@ pub fn austrian_indicative_tax(
     ])
 }
 
+/// One realized row of a planning run, which stores no journal.
+pub struct Realized<'a> {
+    pub category: &'a str,
+    pub occurred_at: &'a str,
+    pub income: bool,
+    pub gain: &'a Decimal,
+}
+
+/// What realized rows that are not stored add to each Kennzahl, by the mapping
+/// and rounding the reports apply to journal rows. The caller passes rows of
+/// one tax year and states the sums through [`austrian_indicative_tax`].
+pub fn planned_amounts<'a>(
+    rows: impl IntoIterator<Item = Realized<'a>>,
+) -> Result<Vec<(i64, BigInt)>> {
+    let mut amounts = std::collections::BTreeMap::<i64, BigInt>::new();
+    // A swap that carries its basis is stated in no field.
+    for row in rows.into_iter().filter(|row| row.category != "neu_swap") {
+        let code = austrian::kennzahl_for_event(row.category, row.occurred_at)?;
+        if let (Some(code), Value::Int(cents)) =
+            (code, austrian::stated_cents(row.income, code, row.gain)?)
+        {
+            *amounts.entry(code).or_default() += cents;
+        }
+    }
+    Ok(amounts.into_iter().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

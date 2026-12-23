@@ -5,7 +5,8 @@
 //! - `report`: the Reports screen;
 //! - `ledger`: Journals and Exit tax;
 //! - `diag`: Activity, Logs and the network monitor;
-//! - `books`: Books and the bird's-eye view.
+//! - `books`: Books and the bird's-eye view;
+//! - `plan`: a planned sale, on Reports and in the search.
 //!
 //! Request tags are `"reports.<part>.…"`.
 
@@ -13,6 +14,7 @@ pub mod books;
 mod compare;
 pub mod diag;
 pub mod ledger;
+pub mod plan;
 pub mod report;
 pub(crate) mod viewer;
 
@@ -34,6 +36,7 @@ pub struct Ui {
     pub ledger: ledger::Ui,
     pub diag: diag::Ui,
     pub books: books::Ui,
+    pub plan: plan::Ui,
 }
 
 /// Whether this area renders `path` (the route without its query).
@@ -67,6 +70,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed |= report::print::poll(app, tx);
     changed |= diag::poll(app, tx);
     changed |= books::poll(app, tx);
+    changed |= plan::poll(app, tx);
     changed
 }
 
@@ -101,6 +105,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             Some("ledger") => ledger::on_reply(app, tag, r),
             Some("diag") => diag::on_reply(app, tag, r),
             Some("books") => books::on_reply(app, tag, r),
+            Some("plan") => plan::on_reply(app, tag, r),
             _ => {}
         }
     }
@@ -152,7 +157,13 @@ pub fn pump_until(app: &mut App, done: impl Fn(&App) -> bool) {
     }
 }
 
-const PARTS: &[&[Scene]] = &[report::SCENES, ledger::SCENES, diag::SCENES, books::SCENES];
+const PARTS: &[&[Scene]] = &[
+    report::SCENES,
+    ledger::SCENES,
+    diag::SCENES,
+    books::SCENES,
+    plan::SCENES,
+];
 
 const N: usize = {
     let mut n = 0;

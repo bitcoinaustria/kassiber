@@ -7,28 +7,23 @@ pub struct ClnReportClient {
     gate: Gate,
     request: Request,
     timeout: Duration,
-    window_days: u16,
-    /// A fixed `now_iso()` in UNIX seconds; only harness builds pin it.
-    clock: Option<u64>,
 }
 
 impl ClnReportClient {
     pub fn new(config: &Json, gate: Gate, action: ReportAction) -> Result<Self> {
-        let window_days = action.window_days;
-        Self::build(config, gate, |config| action.binding(config), window_days)
+        Self::build(config, gate, |config| action.binding(config))
     }
 
     /// A client for one wallet sync (`sync_core_lightning_wallet`), its grant
     /// bound to the book, profile, wallet and backend configuration.
     pub fn for_wallet_sync(config: &Json, gate: Gate, action: &super::SyncAction) -> Result<Self> {
-        Self::build(config, gate, |config| action.binding(config), 1)
+        Self::build(config, gate, |config| action.binding(config))
     }
 
     fn build(
         config: &Json,
         gate: Gate,
         binding: impl FnOnce(&Json) -> Result<[u8; 32]>,
-        window_days: u16,
     ) -> Result<Self> {
         if config.is_null() {
             return Err(AppError::new("validation", "Core Lightning connection requires a backend configuration")
@@ -94,17 +89,7 @@ impl ClnReportClient {
             gate,
             request,
             timeout: Duration::from_secs(timeout),
-            window_days,
-            clock: None,
         })
-    }
-
-    /// Ends the routing window at `now` instead of the system clock, as
-    /// reference vectors frozen at one instant need. Harness builds only.
-    #[cfg(any(test, feature = "test-harness"))]
-    pub fn pin_clock(mut self, now: u64) -> Self {
-        self.clock = Some(now);
-        self
     }
 
     pub fn request(&self) -> &Request {
@@ -155,22 +140,9 @@ impl ClnReportClient {
         })
     }
 
-    pub fn fetch(
-        &self,
-        consent: Option<&Consent>,
-        deadline: Instant,
-    ) -> Result<ProfitabilitySnapshot> {
-        self.fetch_checked(consent, deadline, || Ok(()))
-    }
-
-    pub fn fetch_checked(
-        &self,
-        consent: Option<&Consent>,
-        deadline: Instant,
-        check: impl FnMut() -> Result<()>,
-    ) -> Result<ProfitabilitySnapshot> {
-        self.snapshot_checked(consent, deadline, check)
-            .map(NodeSnapshot::profitability)
+    /// The snapshot without a scope to recheck between its reads.
+    pub fn fetch(&self, consent: Option<&Consent>, deadline: Instant) -> Result<NodeSnapshot> {
+        self.snapshot_checked(consent, deadline, || Ok(()))
     }
 
     /// `CoreLightningAdapter.fetch_node_snapshot` over the curated reads.
@@ -180,20 +152,10 @@ impl ClnReportClient {
         deadline: Instant,
         mut check: impl FnMut() -> Result<()>,
     ) -> Result<NodeSnapshot> {
-        // `now_iso()`: whole UNIX seconds.
-        let now = self.clock.unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_secs())
-        });
-        let result = acquire(
-            |method| {
-                check()?;
-                self.read(method, consent, deadline)
-            },
-            self.window_days,
-            now,
-        )?;
+        let result = acquire(|method| {
+            check()?;
+            self.read(method, consent, deadline)
+        })?;
         check()?;
         self.gate
             .authorize(self.request.clone(), consent.cloned())
@@ -203,11 +165,9 @@ impl ClnReportClient {
     }
 }
 
-/// An optional resource that failed is recorded in `failed`, so its absence
-/// is never mistaken for a complete empty response.
+/// An optional resource that failed reads as empty.
 fn read_rows(
     read: &mut impl FnMut(ClnMethod) -> Result<Value>,
-    failed: &mut Vec<ClnMethod>,
     method: ClnMethod,
     key: &str,
     keep: &[&str],
@@ -227,18 +187,13 @@ fn read_rows(
             curated
         }).collect()),
         Err(error) if !["interaction_required", "network_egress_disabled", "backend_timeout"].contains(&error.code.as_str()) => {
-            failed.push(method);
             Ok(Vec::new())
         }
         Err(error) => Err(error),
     }
 }
 
-fn acquire(
-    mut read: impl FnMut(ClnMethod) -> Result<Value>,
-    window: u16,
-    now: u64,
-) -> Result<NodeSnapshot> {
+fn acquire(mut read: impl FnMut(ClnMethod) -> Result<Value>) -> Result<NodeSnapshot> {
     let info = read(ClnMethod::GetInfo)?;
     let mut numbers = [None, None];
     for (slot, key) in numbers.iter_mut().zip(["blockheight", "num_peers"]) {
@@ -272,17 +227,14 @@ fn acquire(
         peer_count: peers.unwrap_or_else(|| 0.into()),
     };
     drop(info);
-    let mut failed = Vec::new();
     let funds = read_rows(
         &mut read,
-        &mut failed,
         ClnMethod::ListFunds,
         "outputs",
         &["status", "reserved_to_block", "amount_msat"],
     )?;
     let channels = read_rows(
         &mut read,
-        &mut failed,
         ClnMethod::ListPeerChannels,
         "channels",
         &[
@@ -316,7 +268,6 @@ fn acquire(
     )?;
     let forwards = read_rows(
         &mut read,
-        &mut failed,
         ClnMethod::ListForwards,
         "forwards",
         &[
@@ -332,7 +283,6 @@ fn acquire(
     )?;
     let pays = read_rows(
         &mut read,
-        &mut failed,
         ClnMethod::ListPays,
         "pays",
         &[
@@ -344,45 +294,7 @@ fn acquire(
             "created_at",
         ],
     )?;
-    let invoices = read_rows(
-        &mut read,
-        &mut failed,
-        ClnMethod::ListInvoices,
-        "invoices",
-        &["status"],
-    )?;
-    let income = read_rows(
-        &mut read,
-        &mut failed,
-        ClnMethod::ListIncome,
-        "income_events",
-        &["tag", "debit_msat", "credit_msat", "timestamp"],
-    )?;
-    read_rows(
-        &mut read,
-        &mut failed,
-        ClnMethod::ListBalances,
-        "accounts",
-        &[],
-    )?;
-    read_rows(
-        &mut read,
-        &mut failed,
-        ClnMethod::ListAccountEvents,
-        "events",
-        &[],
-    )?;
-    // A failed routing or channel resource leaves the window unknown; a
-    // complete empty response remains a known zero window.
-    let routing_known = !failed.iter().any(|method| {
-        matches!(
-            method,
-            ClnMethod::ListPeerChannels
-                | ClnMethod::ListForwards
-                | ClnMethod::ListPays
-                | ClnMethod::ListIncome
-        )
-    });
+    let invoices = read_rows(&mut read, ClnMethod::ListInvoices, "invoices", &["status"])?;
     project(
         node,
         Rows {
@@ -391,10 +303,7 @@ fn acquire(
             forwards,
             pays,
             invoices,
-            income,
         },
-        Window::new(window, now),
-        routing_known,
     )
 }
 
@@ -415,7 +324,6 @@ struct Rows {
     forwards: Vec<Value>,
     pays: Vec<Value>,
     invoices: Vec<Value>,
-    income: Vec<Value>,
 }
 
 fn stripped(value: &Value) -> Option<PyStr> {
@@ -559,6 +467,22 @@ fn funding_point(row: &Value) -> Option<PyStr> {
     }
     stripped(field(row, "funding_outpoint"))
 }
+/// `_channel_short_id`. CLN's `alias` names the channel, not the peer: an
+/// object holding the short ids both sides use before (or instead of) the
+/// confirmed one, `{"local": "1x2x3", "remote": ...}`.
+fn short_id(row: &Value) -> Option<PyStr> {
+    let alias = match field(row, "alias") {
+        Value::Dict(_) => field(field(row, "alias"), "local"),
+        alias => alias,
+    };
+    [
+        field(row, "short_channel_id"),
+        alias,
+        field(row, "channel_id"),
+    ]
+    .into_iter()
+    .find_map(stripped)
+}
 /// CLN `_timestamp`: unknown for falsy, unparsable or out-of-range years;
 /// an error where CPython's conversion raises outside its handler.
 fn timestamp(value: &Value) -> Result<String> {
@@ -631,9 +555,6 @@ fn channel_state(raw: &Value, connected: &Value) -> &'static str {
         _ => "inactive",
     }
 }
-fn settled(row: &Value) -> bool {
-    forward_status(field(row, "status")) == "settled"
-}
 /// `_forward_status`.
 fn forward_status(value: &Value) -> &'static str {
     match stripped(value).map(|s| lower(&s)).as_deref() {
@@ -660,63 +581,15 @@ fn stable_hash(parts: Vec<Value>) -> Result<PyStr> {
 fn optional_value(value: Option<PyStr>) -> Value {
     value.map(Value::Str).unwrap_or(Value::Null)
 }
-/// The requested routing window, `[now - days, now]` in whole UNIX seconds,
-/// as Python's `_routing_window` bounds it from `now_iso()`.
-struct Window {
-    days: u16,
-    start: Decimal,
-    end: Decimal,
-    undated: bool,
-}
-impl Window {
-    fn new(days: u16, now: u64) -> Self {
-        let end = now.to_string().parse().expect("integer seconds");
-        let start = (i128::from(now) - i128::from(days) * 86_400)
-            .to_string()
-            .parse()
-            .expect("integer seconds");
-        Self {
-            days,
-            start,
-            end,
-            undated: false,
-        }
-    }
-    /// The first present timestamp field must be a finite decimal number of
-    /// seconds; otherwise the row is excluded and the window is unknown.
-    fn inside(&mut self, row: &Value, fields: &[&str]) -> bool {
-        let stamp = fields
-            .iter()
-            .map(|key| field(row, key))
-            .find(|value| !matches!(value, Value::Null))
-            .unwrap_or(&Value::Null);
-        // Decimal(str(stamp)) strips whitespace; the parser, like Python's,
-        // ignores underscores. A surrogate can never be a number.
-        let text = kassiber_pytext::strip_py(&py_str(stamp).into());
-        match text.as_str().unwrap_or("\u{0}").parse::<Decimal>() {
-            Ok(value) => self.start <= value && value <= self.end,
-            Err(_) => {
-                self.undated = true;
-                false
-            }
-        }
-    }
-}
-
-/// `build_node_snapshot`, in the reference's evaluation order. Routing totals
-/// and per-channel earnings read only the facts inside `window`
-/// (`_routing_window`); the forward list keeps every forward.
-fn project(
-    info: Info,
-    rows: Rows,
-    mut window: Window,
-    routing_known: bool,
-) -> Result<NodeSnapshot> {
+/// `build_node_snapshot`, in the reference's evaluation order.
+fn project(info: Info, rows: Rows) -> Result<NodeSnapshot> {
     let mut aliases = BTreeMap::new();
     for row in &rows.channels {
         if let (Some(peer), Some(alias)) = (
             stripped(field(row, "peer_id")),
-            stripped(first(row, &["peer_alias", "alias"])),
+            Some(first(row, &["peer_alias", "alias"]))
+                .filter(|name| !matches!(name, Value::Dict(_)))
+                .and_then(stripped),
         ) {
             aliases.insert(peer, alias);
         }
@@ -755,9 +628,7 @@ fn project(
             .or_else(|| stripped(field(row, "short_channel_id")))
             .or_else(|| point.clone())
             .unwrap_or_default();
-        let short = ["short_channel_id", "alias", "channel_id"]
-            .iter()
-            .find_map(|key| stripped(field(row, key)));
+        let short = short_id(row);
         let base_fee = msat(field(row, "fee_base_msat"))?;
         let ppm = strict_int(if truthy(field(row, "fee_proportional_millionths")) {
             field(row, "fee_proportional_millionths")
@@ -810,51 +681,8 @@ fn project(
             opened_at,
             closed_at,
             close_kind,
-            forward_count: None,
-            earned_routing_sat: None,
             htlc_count: None,
         });
-    }
-    // Routing facts outside the requested window never reach the totals.
-    let windowed: Vec<&Value> = rows
-        .forwards
-        .iter()
-        .filter(|r| settled(r) && window.inside(r, &["resolved_time", "received_time"]))
-        .collect();
-    let windowed_pays: Vec<&Value> = rows
-        .pays
-        .iter()
-        .filter(|r| {
-            stripped(field(r, "status"))
-                .is_some_and(|s| s.is("complete") || s.is("completed") || s.is("paid"))
-                && window.inside(r, &["completed_at", "created_at"])
-        })
-        .collect();
-    let windowed_income: Vec<&Value> = rows
-        .income
-        .iter()
-        .filter(|r| {
-            let tag = stripped(field(r, "tag"))
-                .map(|s| lower(&s))
-                .unwrap_or_default();
-            ["rebalance_fee", "onchain_fee", "onchain_fees"].contains(&tag.as_str())
-                && window.inside(r, &["timestamp"])
-        })
-        .collect();
-    let mut earned = BTreeMap::<PyStr, BigInt>::new();
-    for row in &windowed {
-        if let Some(out) = stripped(field(row, "out_channel")) {
-            *earned.entry(out).or_insert_with(|| 0.into()) += msat(field(row, "fee_msat"))?;
-        }
-    }
-    for channel in &mut channels {
-        if let Some(fees) = channel
-            .short_channel_id
-            .as_ref()
-            .and_then(|id| earned.get(id))
-        {
-            channel.earned_routing_sat = Some(sat(fees.clone()));
-        }
     }
     let (closed, open): (Vec<_>, Vec<_>) = channels
         .into_iter()
@@ -868,50 +696,6 @@ fn project(
         }
         onchain += msat(field(row, "amount_msat"))?;
     }
-    let mut revenue: BigInt = 0.into();
-    let mut payment_cost: BigInt = 0.into();
-    let mut rebalance_cost: BigInt = 0.into();
-    let mut onchain_cost: BigInt = 0.into();
-    let mut forward_count = 0;
-    let mut payment_count = 0;
-    let mut rebalance_count = 0;
-    // `_routing_summary`: no summary over an unavailable resource or an
-    // undated relevant fact.
-    let routing_known = routing_known && !window.undated;
-    for row in windowed.iter().filter(|_| routing_known) {
-        revenue += msat(field(row, "fee_msat"))?;
-        forward_count += 1;
-    }
-    for row in windowed_pays.iter().filter(|_| routing_known) {
-        if truthy(field(row, "rebalance")) {
-            rebalance_count += 1;
-            continue;
-        }
-        payment_cost += (msat(field(row, "amount_sent_msat"))? - msat(field(row, "amount_msat"))?)
-            .max(0.into());
-        payment_count += 1;
-    }
-    for row in windowed_income.iter().filter(|_| routing_known) {
-        let tag = stripped(field(row, "tag"))
-            .map(|s| lower(&s))
-            .unwrap_or_default();
-        if tag == "rebalance_fee" {
-            rebalance_cost += msat(first(row, &["debit_msat", "credit_msat"]))?;
-        } else if ["onchain_fee", "onchain_fees"].contains(&tag.as_str()) {
-            onchain_cost += msat(first(row, &["debit_msat", "credit_msat"]))?;
-        }
-    }
-    let routing = routing_known.then(|| Routing {
-        window_label: format!("Last {} days", window.days),
-        net_profit_sat: sat(&revenue - &payment_cost - &rebalance_cost - &onchain_cost),
-        routing_revenue_sat: sat(revenue),
-        payment_cost_sat: sat(payment_cost),
-        rebalance_cost_sat: sat(rebalance_cost),
-        onchain_cost_sat: sat(onchain_cost),
-        forward_count,
-        payment_count,
-        rebalance_count,
-    });
     let mut forwards = Vec::new();
     for row in &rows.forwards {
         let in_channel = stripped(field(row, "in_channel"));
@@ -980,7 +764,6 @@ fn project(
         total_capacity_sat: open.iter().map(|c| &c.capacity_sat).sum(),
         channels: open,
         closed_channels: closed,
-        routing,
         forwards,
     })
 }

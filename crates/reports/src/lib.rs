@@ -233,6 +233,20 @@ pub fn execute_with_sources(
         ) {
             return source_funds_coverage::execute(conn, command, args);
         }
+        if command == "reports.export-lightning-profitability-csv" {
+            return lightning::export_csv(conn, args, std::path::Path::new(&text(args, "file")));
+        }
+        if matches!(
+            command,
+            "reports.lightning-profitability" | "ui.reports.lightning_profitability"
+        ) {
+            let report = lightning::report(conn, args)?;
+            return Ok(if truthy(value(args, "text")) {
+                s(lightning::render(&report))
+            } else {
+                report
+            });
+        }
         if command == "ui.reports.preview_layout" {
             return export_request::preview_layout(conn, args, sources);
         }

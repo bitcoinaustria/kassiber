@@ -106,7 +106,6 @@ the consent bound to their call id.
 | --- | --- | --- | --- |
 | `ui.wallets.import_attachment.apply` | once-only, reversible, plan card | ui.imports.rollback.plan | plan-bound import (`chat_imports`) |
 | `ui.imports.rollback` | once-only, plan card | — | plan-bound rollback (`import_runs`) |
-| `ui.reports.lightning_profitability` | once or for the chat, egresses | — | read executor, consent bound to the call |
 | `ui.connections.node.snapshot` | once or for the chat, egresses | — | read executor, consent bound to the call |
 | `ui.journals.quarantine.resolve` | once-only, reversible | ui.transactions.history.revert | metadata route, authored `ai_tool` |
 | `ui.rates.rebuild` | once or for the chat, egresses | — | desktop route |

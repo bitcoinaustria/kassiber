@@ -1703,6 +1703,20 @@ fn recorded_node_records_keep_their_own_rule() {
     );
 }
 
+/// A circular rebalance: the node pays its own invoice. Both rows sit in one
+/// wallet, so nothing is sold or bought and only the routing fee leaves it.
+#[test]
+fn a_node_paying_its_own_invoice_books_only_the_routing_fee() {
+    for wallet in ["w-lnd", "w-cln"] {
+        let conn = own_book();
+        node(&conn, "out", wallet, "outbound", BTC / 200, SAT, HASH);
+        node(&conn, "in", wallet, "inbound", BTC / 200, 0, HASH);
+        run_journals(&conn);
+        assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+        assert_eq!(own_entries(&conn), moved("out", "in", SAT), "{wallet}");
+    }
+}
+
 /// The payment-hash links of the upgrade audits a book opened with, by name.
 fn audits(conn: &Connection) -> Vec<String> {
     conn.prepare(

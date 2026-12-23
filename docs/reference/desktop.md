@@ -568,6 +568,8 @@ The command palette (Cmd/Ctrl+K) opens with the main pages and everyday
 actions. Type to search the current book alongside pages and settings.
 Use `wallet` followed by a name, type, network or status to narrow the results
 to wallets, `tx` for transactions, and `>` for pages and settings.
+`sell 0.5` answers what that sale would leave after tax, and Enter opens it as
+a [planned sale](tax-variants.md#planning-a-sale) on Reports.
 
 Transactions match IDs, counterparties, wallet names, tags, notes and dates.
 Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
