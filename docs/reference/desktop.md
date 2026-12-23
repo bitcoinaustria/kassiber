@@ -1019,7 +1019,11 @@ identifies Lightning without implying a routing path. An Ark payment gets the
 same receipt with the Ark logo, or the mark of the store plugin that holds the
 wallet. Payment hashes and VTXO IDs never trigger a chain lookup or open an
 explorer. An Ark wallet's payment to one of your on-chain wallets joins both
-sides with the coloured link of a swap. Privacy mode masks both sides and
+sides with the coloured link of a swap. So does an exchange deposit or
+withdrawal linked to a wallet. One without a link or a transaction ID gets a
+receipt with the exchange's logo, like a purchase or sale. The transaction
+graph always stays: the link sits above it, and a receipt only appears when
+there is no graph to draw. Privacy mode masks both sides and
 hides the fee. The link between the two sides lights up once on opening.
 Both receipt and swap animations finish in under half a second and respect
 reduced motion.

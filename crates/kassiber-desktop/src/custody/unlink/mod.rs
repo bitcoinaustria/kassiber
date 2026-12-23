@@ -21,6 +21,7 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self as btn, Size, Variant};
+use crate::ui::pixels;
 
 /// "details" shows the move with an Unlink button; "unlink" asks to confirm it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -306,7 +307,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, link_re
         tk,
         layer,
         "unlink-dialog",
-        42.0,
+        43.0,
         title,
         desc_el(app, tk, desc),
         request_close,
@@ -513,23 +514,27 @@ fn body(
         None,
         close,
     );
+    let link = pixels::link(
+        tk,
+        [&fb_send, &fb_recv]
+            .map(|side| pixels::rail(tk, super::kit::wallet_logo(app, &side.wallet, side.rail))),
+        false,
+        panel,
+    );
     out.push(if panel {
         col()
             .w_full()
-            .gap(tk.r(0.5))
+            .gap(tk.r(0.25))
             .child(leg_send)
+            .child(link)
             .child(leg_recv)
     } else {
         row()
             .w_full()
-            .gap(tk.r(0.5))
+            .gap(tk.r(0.25))
             .items_stretch()
             .child(leg_send.grow(1.0).w(0.0))
-            .child(
-                row()
-                    .center()
-                    .child(crate::ui::ic(&I::ARROW_RIGHT, tk.r(1.0), tk.muted_fg).a11y_hidden()),
-            )
+            .child(link)
             .child(leg_recv.grow(1.0).w(0.0))
     });
 

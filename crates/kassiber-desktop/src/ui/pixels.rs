@@ -1,6 +1,7 @@
 //! The dithered strip that joins two sides of a movement: the detail panel's route card and
 //! receipts, and the steps on Matches. The colours name the networks at either end. The pixels
 //! stand for neither coins nor a route.
+use crate::icons as I;
 use crate::logos::RailLogo;
 use crate::theme::Tk;
 use rune::{Color, El};
@@ -73,7 +74,13 @@ impl Strip {
     fn skips(&self, x: i32) -> bool {
         self.clear
             .is_some_and(|half| (x - self.columns / 2).abs() <= half)
-            || (self.dashed && x % 5 >= 3)
+            || (self.dashed
+                && if self.columns < 7 {
+                    // Too short for dashes that still show both colours.
+                    x % 2 == 1
+                } else {
+                    x % 5 >= 3
+                })
     }
 
     /// The rest pattern is deterministic.
@@ -141,6 +148,38 @@ impl Strip {
     }
 }
 
+/// The link between two sides of a movement in a list or a dialog, with an arrowhead at the
+/// receiving side. `possible` breaks it into dashes: a suggestion, or a link not made yet.
+pub fn link(tk: &Tk, colors: [Color; 2], possible: bool, vertical: bool) -> El {
+    linked(
+        tk,
+        Strip {
+            colors,
+            pitch: tk.r(0.1875),
+            columns: 7,
+            dense: true,
+            vertical,
+            reverse: false,
+            clear: None,
+            dashed: possible,
+            frame: None,
+        },
+    )
+}
+
+/// `strip` with its arrowhead.
+pub fn linked(tk: &Tk, strip: Strip) -> El {
+    let (glyph, out) = if strip.vertical {
+        (&I::CHEVRON_DOWN, rune::col())
+    } else {
+        (&I::CHEVRON_RIGHT, rune::row())
+    };
+    out.center()
+        .a11y_hidden()
+        .child(strip.view(tk))
+        .child(crate::ui::ic(glyph, tk.r(0.625), tk.muted_fg))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +210,9 @@ mod tests {
         assert!((0..21).all(|x| !strip.skips(x)));
         strip.dashed = true;
         assert!((0..21).any(|x| strip.skips(x)));
+        strip.columns = 5;
+        assert!(strip.skips(1) && !strip.skips(0) && !strip.skips(4));
+        strip.columns = 21;
         strip.dashed = false;
         strip.clear = Some(2);
         assert_eq!((0..21).filter(|x| strip.skips(*x)).count(), 5);
