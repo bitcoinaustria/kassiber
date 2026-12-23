@@ -23,7 +23,7 @@ mod holdings_layouts;
 pub(crate) mod holdings_model;
 pub(crate) mod l10n;
 mod menu;
-mod recent;
+pub(crate) mod recent;
 pub use recent::{counterparty_el, counterparty_label};
 mod stats;
 mod welcome;
@@ -362,12 +362,6 @@ fn localized_notice(msg: &str) -> String {
     } else {
         msg.to_owned()
     }
-}
-
-/// A relative time in the UI language (`just now`, `5m ago`, `vor 5 Min.` …), for the chart's
-/// "priced …" note.
-pub fn relative_time(ts: &str) -> Option<String> {
-    l10n::relative(ts, crate::format::now_secs())
 }
 
 /// The completeness copy and hint in the UI language (`portfolioCompletenessDetail`).

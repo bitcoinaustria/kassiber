@@ -169,6 +169,11 @@ pub fn available() -> bool {
 pub fn enabled(root: &Path) -> bool {
     Entry::current().is_ok_and(|entry| entry.stored(root))
 }
+/// Whether another Kassiber program registered the node: the app and the
+/// terminal command are separate executables, and neither replaces the other's.
+pub fn elsewhere(root: &Path) -> bool {
+    root.join(MARKER).is_file() && !enabled(root)
+}
 pub fn set(root: &Path, enabled: bool) -> Result<()> {
     Entry::current()?.set(root, enabled)
 }

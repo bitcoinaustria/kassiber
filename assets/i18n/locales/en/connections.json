@@ -1256,6 +1256,8 @@
     "core": {
       "detect": "Detect my node",
       "noneDetected": "No local node detected.",
+      "pickData": "Choose Core’s data folder…",
+      "pickDataTitle": "Choose the folder that holds “blocks” and “chainstate”",
       "detectedNodes": "Detected nodes",
       "detectFailed": "Could not detect a local node.",
       "url": "RPC URL",

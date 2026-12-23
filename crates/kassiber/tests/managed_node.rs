@@ -211,12 +211,100 @@ fn onboarding_resolves_an_existing_core_cookie_locally() {
     let dir = home.join(".bitcoin");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join(".cookie"), "__cookie__:synthetic").unwrap();
-    let detected = reference(&candidates(&home).unwrap()[0]);
+    let detected = reference(&candidates(&home, None).unwrap()[0]);
     let args = r#"{"workspace_label":"Main","profile_label":"Book","backend_setup_mode":"custom","backend":{"kind":"bitcoinrpc","name":"home","chain":"bitcoin","network":"main","url":"http://127.0.0.1:8332","credential_ref":"REF"}}"#.replace("REF",&detected);
     let saved = desk.ask("ui.onboarding.complete", &args);
     assert_eq!(kind_of(&saved), "ui.onboarding.complete", "{saved:?}");
     let display = format!("{saved:?}");
     assert!(!display.contains(".cookie") && !display.contains("synthetic"));
+}
+
+/// The folder a user picks is not under `~/.bitcoin`. Its cookie is accepted
+/// only beside node data, so no other file can be sent to a backend.
+#[test]
+fn a_picked_data_folder_connects_only_when_it_holds_a_node() {
+    use kassiber_setup::core_credentials::{candidates, reference};
+    let desk = Desk::with_seed("node", None);
+    let home = desk.base_path().join("home");
+    let drive = kassiber_paths::canonicalize(&desk.base_path())
+        .unwrap()
+        .join("drive");
+    std::fs::create_dir(&drive).unwrap();
+    std::fs::write(drive.join(".cookie"), "__cookie__:synthetic").unwrap();
+    let folder = drive.to_str().unwrap();
+    let login = reference(&candidates(&home, Some(folder)).unwrap()[0]);
+    let create = |name: &str, picked: bool| {
+        let mut args = serde_json::json!({"name":name,"kind":"bitcoinrpc","chain":"bitcoin",
+            "network":"main","url":"http://127.0.0.1:8332","credential_ref":login});
+        if picked {
+            args["core_folder"] = folder.into();
+        }
+        desk.ask("ui.backends.create", &args.to_string())
+    };
+    assert_eq!(kind_of(&create("no-node", true)), "error");
+    std::fs::create_dir(drive.join("blocks")).unwrap();
+    std::fs::create_dir(drive.join("chainstate")).unwrap();
+    assert_eq!(kind_of(&create("no-folder", false)), "error");
+    let saved = create("drive", true);
+    assert_eq!(kind_of(&saved), "ui.backends.create", "{saved:?}");
+    assert!(!format!("{saved:?}").contains("synthetic"));
+}
+
+/// Picking a folder that already holds a node previews that node's own mode, and
+/// nothing is written before a start.
+#[test]
+fn a_folder_with_a_node_is_previewed_with_the_mode_it_has() {
+    let desk = Desk::with_seed("node", None);
+    let drive = kassiber_paths::canonicalize(&desk.base_path())
+        .unwrap()
+        .join("Bitcoin");
+    std::fs::create_dir_all(drive.join("blocks")).unwrap();
+    std::fs::create_dir(drive.join("chainstate")).unwrap();
+    std::fs::write(drive.join("blocks/blk00000.dat"), [0; 8]).unwrap();
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    let mut ask = |kind: &str, args: &str| {
+        daemon.request(kind, "ask", Some(args));
+        kassiber_pytext::loads(&daemon.terminal("ask")).unwrap()
+    };
+    let folder = serde_json::json!({"folder":drive}).to_string();
+    let flag = |reply: &kassiber_pyjson::Value, key: &str| {
+        path(reply, &["data", key]) == Some(&kassiber_pyjson::Value::Bool(true))
+    };
+    let archive = ask("ui.node.location", &folder);
+    assert!(flag(&archive, "existing") && !flag(&archive, "pruned"));
+    assert!(!flag(&archive, "configured"), "{archive:?}");
+    assert_eq!(
+        path(&archive, &["data", "data_dir"]).and_then(text),
+        drive.to_str()
+    );
+    // The blocks decide, whatever the owner's settings say.
+    std::fs::write(drive.join("bitcoin.conf"), "prune=2000\n").unwrap();
+    assert!(!flag(&ask("ui.node.location", &folder), "pruned"));
+    std::fs::rename(
+        drive.join("blocks/blk00000.dat"),
+        drive.join("blocks/blk00007.dat"),
+    )
+    .unwrap();
+    let pruned = ask("ui.node.location", &folder);
+    assert!(flag(&pruned, "existing") && flag(&pruned, "pruned"));
+    assert_ne!(
+        path(&archive, &["data", "location_id"]),
+        path(&pruned, &["data", "location_id"]),
+        "a changed mode needs a new confirmation"
+    );
+    // A node that keeps its blocks elsewhere cannot be used from here.
+    std::fs::rename(
+        drive.join("blocks/blk00007.dat"),
+        desk.base_path().join("blk00007.dat"),
+    )
+    .unwrap();
+    assert_eq!(kind_of(&ask("ui.node.location", &folder)), "error");
+    let mut names: Vec<_> = std::fs::read_dir(&drive)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["bitcoin.conf", "blocks", "chainstate"]);
 }
 
 #[test]
@@ -397,4 +485,110 @@ fn fresh_controllers_can_see_and_stop_a_session_during_handoff() {
         .base_path()
         .join("xdg-data/kassiber/bitcoin-core/main")
         .exists());
+}
+
+/// `kassiber node` asks for every choice the desktop shows before a first start,
+/// downloads nothing unasked and changes nothing when it refuses.
+#[test]
+fn node_commands_refuse_before_anything_is_written_or_fetched() {
+    let desk = Desk::with_seed("node", None);
+    let run = |args: &[&str]| {
+        let all: Vec<&str> = std::iter::once("node")
+            .chain(args.iter().copied())
+            .collect();
+        let output = desk.run(&all, b"");
+        let out = String::from_utf8(output.stdout).unwrap();
+        kassiber_pytext::loads(out.trim()).unwrap_or_else(|_| panic!("{args:?}: {out}"))
+    };
+    let code = |reply: &kassiber_pyjson::Value| {
+        path(reply, &["error", "code"])
+            .and_then(text)
+            .map(str::to_owned)
+    };
+    let message = |reply: &kassiber_pyjson::Value| {
+        path(reply, &["error", "message"])
+            .and_then(text)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let status = run(&["status"]);
+    assert_eq!(kind_of(&status), "node.status", "{status:?}");
+    for key in ["in_app", "configured", "background"] {
+        assert_eq!(
+            path(&status, &["data", key]),
+            Some(&kassiber_pyjson::Value::Bool(false)),
+            "{key}"
+        );
+    }
+    let choose = run(&["start"]);
+    assert_eq!(code(&choose).as_deref(), Some("validation"));
+    assert!(message(&choose).contains("how many blocks"), "{choose:?}");
+    let download = run(&["start", "--pruned", "--allow-low-space"]);
+    assert_eq!(code(&download).as_deref(), Some("interaction_required"));
+    let missing = run(&["start", "--pruned", "--folder", "/missing/folder"]);
+    assert_eq!(code(&missing).as_deref(), Some("validation"));
+    // A folder that holds a node decides its own mode.
+    let drive = desk.base_path().join("Bitcoin");
+    std::fs::create_dir_all(drive.join("blocks")).unwrap();
+    std::fs::create_dir(drive.join("chainstate")).unwrap();
+    std::fs::write(drive.join("blocks/blk00000.dat"), [0; 8]).unwrap();
+    let folder = drive.to_str().unwrap();
+    let prune = run(&["start", "--pruned", "--folder", folder]);
+    assert_eq!(code(&prune).as_deref(), Some("validation"));
+    assert!(message(&prune).contains("never pruned"), "{prune:?}");
+    let existing = run(&["start", "--folder", folder]);
+    assert_eq!(
+        code(&existing).as_deref(),
+        Some("interaction_required"),
+        "an existing node needs no mode, only the download"
+    );
+    let stopped = run(&["stop"]);
+    assert_eq!(kind_of(&stopped), "node.stop", "{stopped:?}");
+    assert_eq!(kind_of(&run(&["sign-in", "on"])), "error");
+    // An entry the app made is reported and left alone, but can be turned off.
+    let elsewhere = |expected: bool| {
+        assert_eq!(
+            path(&run(&["status"]), &["data", "autostart_elsewhere"]),
+            Some(&kassiber_pyjson::Value::Bool(expected))
+        );
+    };
+    elsewhere(false);
+    let marker = {
+        let status = run(&["status"]);
+        let data = path(&status, &["data", "data_dir"]).and_then(text).unwrap();
+        let root = std::path::Path::new(data).parent().unwrap().to_owned();
+        std::fs::create_dir_all(&root).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        root.join("login-enabled")
+    };
+    std::fs::write(&marker, "another program").unwrap();
+    elsewhere(true);
+    assert_eq!(code(&run(&["sign-in", "on"])).as_deref(), Some("conflict"));
+    assert_eq!(kind_of(&run(&["sign-in", "off"])), "node.sign-in");
+    assert!(!marker.exists());
+    elsewhere(false);
+    // The same test build refuses egress, so a permitted download stops there.
+    let refused = run(&[
+        "start",
+        "--pruned",
+        "--allow-low-space",
+        "--download",
+        "--tor",
+        "off",
+    ]);
+    assert_eq!(
+        code(&refused).as_deref(),
+        Some("network_egress_disabled"),
+        "{refused:?}"
+    );
+    let status = run(&["status"]);
+    assert_eq!(
+        path(&status, &["data", "configured"]),
+        Some(&kassiber_pyjson::Value::Bool(false))
+    );
+    assert_eq!(std::fs::read_dir(&drive).unwrap().count(), 2);
 }

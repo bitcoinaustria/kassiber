@@ -4,7 +4,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 type Settings = BTreeMap<String, BTreeMap<String, String>>;
 fn parse(text: &str) -> Settings {
@@ -68,7 +68,11 @@ pub fn reference(candidate: &Value) -> String {
             .map(py_str)
             .unwrap_or_default()
     });
-    let digest = Sha256::digest(parts.join("|").as_bytes());
+    let mut source = parts.join("|");
+    if let Some(folder) = optional(candidate, "credential_folder") {
+        source = format!("{source}|{}", py_str(folder));
+    }
+    let digest = Sha256::digest(source.as_bytes());
     let hex = digest
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -186,8 +190,48 @@ fn rpc_url(network: &str, settings: &BTreeMap<String, String>) -> String {
         .unwrap_or_else(|| default.into());
     format!("http://{display}:{port}")
 }
-pub fn candidates(home: &Path) -> Result<Vec<Value>> {
-    let dir = home.join(".bitcoin");
+/// The folders under `home`, or the one the user picked.
+fn search_dirs(home: &Path, picked: Option<&str>) -> Result<Vec<PathBuf>> {
+    let mut context = kassiber_paths::Context::from_env().map_err(storage_error)?;
+    if context.home != home {
+        // Another home's folders, not this user's, which Windows names apart
+        // from the home folder.
+        context.home = home.to_owned();
+        context.environ.clear();
+    }
+    context
+        .bitcoin_core_search(picked.map(Path::new))
+        .ok_or_else(|| {
+            AppError::new("validation", "The Bitcoin Core data folder is unavailable").with_hint(
+                "Choose the local folder that holds this node's blocks and chainstate folders.",
+            )
+        })
+}
+/// Every candidate in Core's default folders under `home`, or in the folder the
+/// user picked. The same login found through two folders is listed once. Where
+/// they disagree on its password, the later one keeps its folder in its
+/// reference, as the probe's search does (`kassiber-chain`'s `detection`).
+pub fn candidates(home: &Path, picked: Option<&str>) -> Result<Vec<Value>> {
+    let mut found: Vec<Value> = vec![];
+    let mut seen = BTreeSet::new();
+    for dir in search_dirs(home, picked)? {
+        for mut candidate in candidates_in(home, &dir)? {
+            if !seen.insert(reference(&candidate)) {
+                if found.contains(&candidate) {
+                    continue;
+                }
+                replace(
+                    &mut candidate,
+                    "credential_folder",
+                    s(dir.to_string_lossy().as_ref()),
+                );
+            }
+            found.push(candidate);
+        }
+    }
+    Ok(found)
+}
+fn candidates_in(home: &Path, dir: &Path) -> Result<Vec<Value>> {
     let conf = dir.join("bitcoin.conf");
     let settings = if conf.exists() {
         match std::fs::read_to_string(&conf) {
@@ -240,7 +284,18 @@ pub fn candidates(home: &Path) -> Result<Vec<Value>> {
             };
             context.expand_user(&path).map_err(storage_error)?
         } else {
-            parts.iter().fold(dir.clone(), |p, part| p.join(part))
+            // `datadir=` moves everything but bitcoin.conf itself.
+            let base = match get("datadir") {
+                Some(raw) => {
+                    let mut context = kassiber_paths::Context::from_env().map_err(storage_error)?;
+                    context.home = home.to_owned();
+                    Some(context.expand_user(Path::new(raw)).map_err(storage_error)?)
+                }
+                None => None,
+            }
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| dir.to_owned());
+            parts.iter().fold(base, |p, part| p.join(part))
         };
         let mut add = |auth: &str, credentials: Value, source: &str, identity: &str| {
             if !seen.insert((
@@ -317,7 +372,7 @@ pub fn managed_root() -> Result<std::path::PathBuf> {
     }
     Ok(root.join("bitcoin-core"))
 }
-pub fn resolve(home: &Path, requested: &str) -> Result<Value> {
+pub fn resolve(home: &Path, picked: Option<&str>, requested: &str) -> Result<Value> {
     if requested == MANAGED_REF {
         let path = managed_root()?.join("main/.cookie");
         return Ok(dict([
@@ -326,7 +381,7 @@ pub fn resolve(home: &Path, requested: &str) -> Result<Value> {
             ("cookiefile", s(path.to_str().ok_or_else(unavailable)?)),
         ]));
     }
-    candidates(home)?
+    candidates(home, picked)?
         .into_iter()
         .find(|c| reference(c) == requested)
         .ok_or_else(unavailable)

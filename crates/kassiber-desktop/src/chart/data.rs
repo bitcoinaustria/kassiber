@@ -435,6 +435,7 @@ pub struct Ev {
     pub fiat: f64,
     /// Index into the daily balance line. Intraday markers use the event itself.
     pub daily_anchor: Option<usize>,
+    /// The value the dot stands at: the balance, or on the price line in the Price lens.
     pub marker_bal: f64,
     pub event_price: f64,
     pub tx_type: Option<String>,
@@ -1108,6 +1109,214 @@ pub fn range_change(points: &[Pt]) -> Option<(i128, Option<f64>)> {
     let delta = end - start;
     let pct = (start > 0).then(|| delta as f64 / start as f64 * 100.0);
     Some((delta, pct))
+}
+
+/// How the price moved between a range's first and last close, and what changed the value of
+/// the holdings over it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PriceChange {
+    pub from: f64,
+    pub to: f64,
+    /// Fiat change from the price, and from coins coming in and going out. The two add up to
+    /// the change in balance x price.
+    pub value: Option<[f64; 2]>,
+}
+
+pub fn price_change(points: &[Pt]) -> Option<PriceChange> {
+    let daily: Vec<&Pt> = points
+        .iter()
+        .filter(|p| !p.is_event() && p.price.is_finite() && p.price > 0.0)
+        .collect();
+    let (first, last) = (daily.first()?, daily.last()?);
+    if daily.len() < 2 {
+        return None;
+    }
+    let mut value = [0.0; 2];
+    for w in daily.windows(2) {
+        // Coins held through the day gain or lose with it; coins that arrive or leave count at
+        // that day's close.
+        value[0] += w[0].balance * (w[1].price - w[0].price);
+        value[1] += (w[1].balance - w[0].balance) * w[1].price;
+    }
+    Some(PriceChange {
+        from: first.price,
+        to: last.price,
+        value: value.iter().all(|v| v.is_finite()).then_some(value),
+    })
+}
+
+/// A labelled close: its display index and price.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Extreme {
+    pub at: usize,
+    pub price: f64,
+}
+
+/// The highest and lowest close among `points` (display points from index `first` on); none
+/// for a flat price.
+pub fn price_extremes(points: &[Pt], first: usize) -> Option<[Extreme; 2]> {
+    let mut out: Option<[Extreme; 2]> = None;
+    for (i, p) in points.iter().enumerate() {
+        let Some(price) = p.l_price.filter(|v| v.is_finite() && *v > 0.0) else {
+            continue;
+        };
+        let e = Extreme {
+            at: first + i,
+            price,
+        };
+        let [high, low] = out.get_or_insert([e, e]);
+        if price > high.price {
+            *high = e;
+        }
+        if price < low.price {
+            *low = e;
+        }
+    }
+    out.filter(|[high, low]| high.price > low.price)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beyond {
+    Above,
+    Below,
+}
+
+/// Which side of the price the average cost lies on, when a scale that held both would leave
+/// the price less than two fifths of the plot.
+pub fn off_scale(plot: &[Pt]) -> Option<Beyond> {
+    let span = |pick: &dyn Fn(&Pt) -> Option<f64>| {
+        plot.iter()
+            .filter_map(|p| pick(p).filter(|v| v.is_finite()))
+            .fold(None, |s: Option<(f64, f64)>, v| {
+                Some(s.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))))
+            })
+    };
+    let (price, cost) = (span(&|p| p.l_price)?, span(&|p| p.l_avg)?);
+    let both = price.1.max(cost.1) - price.0.min(cost.0);
+    if both * 0.4 <= price.1 - price.0 {
+        None
+    } else if cost.1 < price.0 {
+        Some(Beyond::Below)
+    } else if cost.0 > price.1 {
+        Some(Beyond::Above)
+    } else {
+        None
+    }
+}
+
+/// How long one pair of columns under the price stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlowStep {
+    Day,
+    Week,
+    Month,
+}
+
+impl FlowStep {
+    fn over(w: Win) -> FlowStep {
+        match w.span() / DAY_MS {
+            d if d <= 62.0 => FlowStep::Day,
+            d if d <= 400.0 => FlowStep::Week,
+            _ => FlowStep::Month,
+        }
+    }
+    /// The first day of the step `day` is in: weeks start on Monday, as the axis' do.
+    fn start(self, day: i64) -> i64 {
+        match self {
+            FlowStep::Day => day,
+            // 1970-01-05 was a Monday.
+            FlowStep::Week => day - (day - 4).rem_euclid(7),
+            FlowStep::Month => Day {
+                d: 1,
+                ..Day::from_epoch_days(day)
+            }
+            .epoch_days(),
+        }
+    }
+    fn next(self, start: i64) -> i64 {
+        match self {
+            FlowStep::Day => start + 1,
+            FlowStep::Week => start + 7,
+            FlowStep::Month => self.start(start + 31),
+        }
+    }
+}
+
+/// What came in and went out during one step, in BTC.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flow {
+    /// The step's own days, `first..end`; the window may cut it.
+    pub first: i64,
+    pub end: i64,
+    pub received: f64,
+    pub sent: f64,
+}
+
+/// The receipts and payments (`moves`: moment, flow, BTC) per calendar step of the window, in
+/// order and without gaps; none when nothing moved.
+pub fn flows(moves: &[(f64, AFlow, f64)], w: Win) -> (FlowStep, Vec<Flow>) {
+    let step = FlowStep::over(w);
+    let day = |ms: f64| (ms / DAY_MS).floor() as i64;
+    let (Some(from), Some(to)) = (
+        moves.iter().map(|m| day(m.0)).min(),
+        moves.iter().map(|m| day(m.0)).max(),
+    ) else {
+        return (step, vec![]);
+    };
+    let mut out = Vec::new();
+    let mut first = step.start(day(w.lo).min(from));
+    let last = day(w.hi).max(to);
+    while first <= last {
+        let end = step.next(first);
+        out.push(Flow {
+            first,
+            end,
+            received: 0.0,
+            sent: 0.0,
+        });
+        first = end;
+    }
+    for (ms, flow, btc) in moves {
+        let i = out.partition_point(|f| f.end <= day(*ms));
+        match flow {
+            AFlow::Incoming => out[i].received += btc,
+            AFlow::Outgoing => out[i].sent += btc,
+            AFlow::Fee | AFlow::Movement => {}
+        }
+    }
+    if out.iter().all(|f| f.received <= 0.0 && f.sent <= 0.0) {
+        out.clear();
+    }
+    (step, out)
+}
+
+/// Puts the dots on the drawn price line: each takes the line's value at its own moment, so it
+/// touches the line where the line is thinned or a day has no close.
+pub fn ride_price(markers: &mut [Pt], plot: &[Pt]) {
+    let line: Vec<(f64, f64)> = plot
+        .iter()
+        .filter_map(|p| Some((p.sort_ms, p.l_price.filter(|v| v.is_finite())?)))
+        .collect();
+    for m in markers {
+        let t = marker_ms(m);
+        let i = line.partition_point(|p| p.0 < t);
+        let v = match (i.checked_sub(1).map(|i| line[i]), line.get(i).copied()) {
+            (Some(a), Some(b)) => a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0).max(1.0),
+            (Some(p), None) | (None, Some(p)) => p.1,
+            (None, None) => f64::NAN,
+        };
+        if let Some(e) = m.ev.as_mut() {
+            Arc::make_mut(e).marker_bal = v;
+        }
+    }
+}
+
+/// The moment a dot stands at: the end of its anchor day, or its own in the 30-day view.
+pub fn marker_ms(m: &Pt) -> f64 {
+    match Day::parse(&m.date).filter(|_| m.date.len() == 10) {
+        Some(d) => d.epoch_days() as f64 * DAY_MS + DAY_MS - 1.0,
+        None => m.sort_ms,
+    }
 }
 
 /// The shortest decimal of a JSON number, parsed exactly into msat (as the web's

@@ -189,10 +189,10 @@ pub fn toolbar(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> 
                 tk,
                 &format!("fit-{v}"),
                 &t("overview:controls.autoChip"),
-                ui.fit,
+                ui.fitted(),
             )
             .help(t("overview:controls.autoFitTitle"))
-            .on_press(|a: &mut App| a.chart.fit = !a.chart.fit),
+            .on_press(|a: &mut App| a.chart.toggle_fit()),
         );
     right = right.child(gear(app, tk, g, view, layer));
 

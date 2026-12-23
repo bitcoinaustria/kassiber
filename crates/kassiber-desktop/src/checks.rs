@@ -458,6 +458,10 @@ fn scenes_are_accessible_and_translated() {
             crate::shell::crash::reset();
             let mut rt = headless();
             rt.state.prefs.lang = lang;
+            if name.starts_with("chart-") {
+                // As `--scene` does: a chart scene set on a book still loading draws no chart.
+                rt.state.settle(std::time::Duration::from_secs(20));
+            }
             scene(&mut rt.state);
             for _ in 0..4 {
                 rt.frame(1.0 / 60.0);
@@ -478,6 +482,16 @@ fn scenes_are_accessible_and_translated() {
                 continue 'scenes;
             }
             let (tree, elements) = (rt.accessibility_json(), rt.elements());
+            // The Overview still loading is accessible too: the chart scenes must reach the chart.
+            if !default_book && name.starts_with("chart-") {
+                assert!(
+                    elements.iter().any(|e| e.key.as_deref().is_some_and(|k| k
+                        .starts_with("chart-plot")
+                        || k.starts_with("chart-empty"))),
+                    "{label}: no chart drawn at {}",
+                    rt.state.route.path()
+                );
+            }
             if name == "wallets-detail-spending-exposure" {
                 assert!(
                     elements

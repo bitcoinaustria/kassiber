@@ -182,7 +182,15 @@ impl Nav {
 }
 
 /// The navigator: track, mini line, window and limiters.
-pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing: Color) -> El {
+pub fn brush(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    g: &Geo,
+    frame: super::plot::Frame,
+    view: View,
+    backing: Color,
+) -> El {
     let v = view as usize;
     let key = if view == View::Expanded {
         "chart-brush-x"
@@ -190,10 +198,10 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing:
         "chart-brush"
     };
     let w = cx.layout_size(key).map(|s| s[0]).unwrap_or(900.0);
-    // Edge to edge with the plot's frame (`Frame::left` / `right`).
-    let margin = if view == View::Expanded { 72.0 } else { 68.0 };
     let times = &g.display_times;
-    let (x0, x1) = (margin, (w - margin).max(margin + 2.0));
+    // Edge to edge with the plot's frame.
+    let x0 = frame.left;
+    let x1 = (w - (frame.w - frame.right)).max(x0 + 2.0);
     let track = Track {
         x0,
         x1,

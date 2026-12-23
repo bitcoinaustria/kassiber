@@ -278,6 +278,25 @@ impl HttpClient {
         let text = kassiber_pytext::strip(&text).to_ascii_lowercase();
         (text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())).then_some(text)
     }
+    /// Refuse an Esplora server on the other side of the 2026 chain split
+    /// (see [`split`]). Reads one block hash, and only from a mainnet server
+    /// whose tip has reached the split.
+    pub fn require_bitcoin(
+        &self,
+        chain: &str,
+        network: &str,
+        tip: u64,
+        consent: Option<&Consent>,
+        deadline: Instant,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
+        if !split::applies(chain, network) || !split::reached(tip) {
+            return Ok(());
+        }
+        let path = format!("block-height/{}", split::HEIGHT);
+        let hash = self.get_text_checked(&path, consent, deadline, check)?;
+        split::verify(Some(&hash))
+    }
     pub fn get_json(
         &self,
         path: &str,

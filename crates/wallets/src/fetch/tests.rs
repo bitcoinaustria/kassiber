@@ -1044,6 +1044,56 @@ fn bdk_identities_follow_python_source_keys() {
     assert!(keys(json!({"xpub":"x","script_types":[]})).is_empty());
 }
 
+/// Bitcoin's block at the height of the 2026 split, which every mainnet Core
+/// sync asks for first.
+const SPLIT_BLOCK: &str = "00000000000000000000d1e01392faa65ceeaed307f0a3159144b84146ff24ba";
+
+/// A node on the chain that split off in 2026 calls itself `main`. It is
+/// refused before Core creates a wallet, on every sync: a node can change
+/// sides between two syncs. A node still below the split passes.
+#[test]
+fn core_sync_refuses_a_node_on_the_split_chain_before_touching_its_wallets() {
+    let ok = |hash: &str| json!({"result": hash, "error": null, "id": null});
+    let below = json!({"result": null, "error": {"code": -8, "message": "Block height out of range"}, "id": null});
+    for (reply, refused) in [
+        (ok(&"b".repeat(64)), true),
+        (ok(SPLIT_BLOCK), false),
+        (below, false),
+    ] {
+        let conn = book();
+        conn.execute(
+            "UPDATE wallets SET config_json=? WHERE id='a'",
+            [json!({"addresses":["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"],"network":"main","backend":"fixture"}).to_string()],
+        )
+        .unwrap();
+        let server =
+            kassiber_net::test_support::FakeProvider::replies(vec![(200, reply.to_string())])
+                .unwrap();
+        let config = json!({"name":"fixture","kind":"bitcoinrpc","url":server.base(),
+            "username":"u","password":"p","wallet":"w"});
+        let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+        let grant = FetchConsent::explicit_trigger(&action);
+        let gate = Gate::new(|| Offline::Online, Ledger::default());
+        // The provider answers one request, so an accepted node fails later.
+        let error = action
+            .run(
+                &gate,
+                action.scope(),
+                Some(&grant),
+                Instant::now() + Duration::from_secs(3),
+                &Cancellation::default(),
+                100,
+            )
+            .unwrap_err();
+        assert_eq!(error.code == "backend_chain_split", refused, "{error}");
+        let requests = server.requests();
+        assert!(requests[0].contains("getblockhash") && requests[0].contains("961632"));
+        if refused {
+            assert_eq!(requests.len(), 1);
+        }
+    }
+}
+
 /// A Core backend saved for one testnet that reaches a node on the other is
 /// refused before Core watches anything or a record is published, in both
 /// directions. The check reads the `getblockchaininfo` the import already
@@ -1675,6 +1725,7 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
                         json!({"height": 101, "time": 1_700_000_600})
                     }
                 }
+                "getblockhash" => json!(SPLIT_BLOCK),
                 other => panic!("unexpected Core RPC method: {other}"),
             };
             json!({"id": item["id"], "result": result, "error": null})
@@ -1800,7 +1851,7 @@ fn core_rpc_optional_batch_propagates_http_auth_failures() {
                     "getblockchaininfo" => {
                         json!({"chain": "main", "blocks": 100, "headers": 100, "pruned": false})
                     }
-                    "getblockhash" => json!("0".repeat(64)),
+                    "getblockhash" => json!(SPLIT_BLOCK),
                     "getbestblockhash" => json!(blk),
                     "listwallets" => json!(["w"]),
                     "getwalletinfo" => json!({"descriptors": true, "private_keys_enabled": false}),

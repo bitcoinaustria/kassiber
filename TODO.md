@@ -65,6 +65,9 @@ nightly session replay. Left over:
 - [ ] The desktop scene check (`scenes_are_accessible_and_translated`) never
   runs in CI. Each Transactions scene waits out a 30 s load deadline on an
   empty book.
+- [ ] The desktop scene check waits for the book only in `chart-` scenes. Until
+  it did, they passed without drawing a chart. Check the other Overview scenes
+  the same way: assert their widget is drawn, and settle first.
 - [ ] Remove the now-unused `KASSIBER_TEST_SQLITE_SEED` hook
   (`kassiber_store::seed_test_prng`).
 - [ ] `interpretation::partial` in `crates/custody` and the tax engine's
@@ -487,6 +490,14 @@ compared the Rust backend's hand-written code with plan 21's named crates.
 - [x] Native Bitcoin Core RPC wallet sync (descriptor and address imports,
   `listsinceblock`/`listtransactions`, watch-only node wallets)
   ([round 2](docs/reference/rust-native-wallet-gaps.md#c6-bitcoin-core-rpc-wallets)).
+- [x] Refuse mainnet backends on the other side of the 2026 BIP110 chain
+  split before a sync, holdings check or connection test uses them
+  ([chain split](docs/reference/backends.md#the-2026-chain-split)).
+- [x] Find Bitcoin Core in its default folders on macOS and Windows, run the
+  managed node on an existing data folder, and control it with `kassiber node`
+  ([managed Bitcoin Core](docs/reference/backends.md#managed-bitcoin-core)).
+- [ ] Extend the split check to chain-analysis acquisition, graph lookups, the
+  Explorer API connection test and, if their APIs allow it, BTCPay servers.
 - [ ] Core receipt input values (#957 CodeRabbit follow-ups; each fails
   closed, the receipt stays unvalued and unlinked): capture receipt names
   for Core address-list wallets too (`fetch.rs` passes an empty `Named`);

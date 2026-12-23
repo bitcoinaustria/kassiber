@@ -35,7 +35,7 @@ const CLI_READ_PATHS: &str = "
     chain-analysis.sources.plan chain-analysis.sources.list
     chain-analysis.psbt.analyze chain-analysis.psbt.compare chain-analysis.psbt.entropy chain-analysis.datasets.query chain-analysis.datasets.list chain-analysis.datasets.get chain-analysis.datasets.preview
     chain-analysis.overview chain-analysis.trace chain-analysis.path chain-analysis.entropy chain-analysis.cases.list chain-analysis.cases.get chain-analysis.cases.compare chain-analysis.labels.list chain-analysis.acquire.plan
-    status update verify-download offline.status health next-actions commands.describe projects.list projects.show
+    status update verify-download offline.status node.status health next-actions commands.describe projects.list projects.show
     operator.status operator.operation.status operator.touch-id.status
     chats.list chats.show secrets.status
     networks.inventory networks.plan networks.split-plan
@@ -78,7 +78,7 @@ const CLI_OPERATOR_PATHS: &str = "
     chain-analysis.sources.authorize chain-analysis.sources.revoke chain-analysis.sources.run
     chain-analysis.datasets.import chain-analysis.datasets.revoke chain-analysis.datasets.discard
     chain-analysis.cases.save chain-analysis.cases.delete chain-analysis.labels.upsert chain-analysis.labels.delete chain-analysis.labels.import chain-analysis.acquire.apply
-    networks.bind networks.split offline.on offline.off
+    networks.bind networks.split offline.on offline.off node.start node.stop node.sign-in
     projects.select chat backends.create backends.update backends.set-default backends.query
     backends.clear-default context.set workspaces.create profiles.create
     accounts.create wallets.create wallets.update wallets.add-key wallets.remove-key wallets.merge
