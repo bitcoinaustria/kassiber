@@ -945,3 +945,67 @@ fn a_loan_does_not_block_comparisons_and_pledged_coins_cannot_be_planned() {
     let more = plan(&conn, json!({"amount":"1.5","price":"50000"})).unwrap();
     assert_eq!(more["options"], json!([]));
 }
+
+#[test]
+fn an_austrian_book_under_fifo_plans_with_its_own_lots() {
+    let conn = priced_book(&[
+        ("alt", "a", "2020-01-01", "inbound", "buy", "1", 10000),
+        ("neu", "a", "2024-01-01", "inbound", "buy", "1", 50000),
+    ]);
+    conn.execute(
+        "UPDATE profiles SET tax_country='at',gains_algorithm='FIFO' WHERE id='p'",
+        [],
+    )
+    .unwrap();
+    run_journals_as(&conn, "at", "FIFO");
+    let sale = |amount: &str| {
+        let sell = json!({"amount":amount,"price":"90000","at":"2027-01-15"});
+        plan(&conn, sell).unwrap()
+    };
+    // The oldest coin goes first: Altbestand, then Neubestand at 27.5 % of 40,000.
+    assert_eq!(
+        offers(&sale("1")),
+        [json!(["a", null, 80000.0, 0, 90000.0])]
+    );
+    let both = sale("2");
+    assert_eq!(
+        offers(&both),
+        [json!(["a", null, 120000.0, 1100000, 169000.0])]
+    );
+    assert_eq!(both["best"]["tax_eur_cents"], json!(1100000));
+    assert_eq!(both["best"]["legs"][0]["regime"], json!(null));
+}
+
+#[test]
+fn a_sale_that_would_change_a_booked_result_is_refused() {
+    // The purchase of 23 December is matched to the sale of 15 December; a
+    // sale on its own day would take it.
+    let conn = priced_book(&[
+        ("first", "a", "2026-12-01", "inbound", "buy", "2", 10000),
+        ("sold", "a", "2026-12-15", "outbound", "sell", "1", 20000),
+        ("back", "a", "2026-12-23", "inbound", "buy", "1", 50000),
+    ]);
+    conn.execute_batch(
+        "UPDATE transactions SET fiat_currency='GBP';
+         UPDATE profiles SET tax_country='gb',fiat_currency='GBP',
+             gains_algorithm='UK_SHARE_MATCHING' WHERE id='p';",
+    )
+    .unwrap();
+    run_journals_as(&conn, "gb", "UK_SHARE_MATCHING");
+    let sale = |at: &str| plan(&conn, json!({"amount":"1","price":"60000","at":at}));
+    assert_eq!(
+        sale("2026-12-23T18:00:00Z").unwrap_err().code,
+        "booked_result_changes"
+    );
+    assert_eq!(offers(&sale("2026-12-24").unwrap()).len(), 1);
+}
+
+#[test]
+fn the_booked_price_counts_under_every_bitcoin_name() {
+    let conn = priced_book(&[("buy", "a", "2024-01-01", "inbound", "buy", "1", 50000)]);
+    conn.execute("UPDATE transactions SET asset='L-BTC'", [])
+        .unwrap();
+    run_journals(&conn);
+    let plan = plan(&conn, json!({"amount":"1"})).unwrap();
+    assert_eq!(plan["price_source"], "latest_booked");
+}

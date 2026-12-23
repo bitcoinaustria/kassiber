@@ -177,7 +177,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         app.reports.report.year = i32::try_from(year).ok();
         changed = true;
     }
-    for (which, wanted) in [(Which::Row, row), (Which::Search, searching)] {
+    // A refresh drops the search's answer as well; only a query about a sale asks again.
+    let asking = matches!(asked_for(&ui.query), Some((Some(_), _)));
+    for (which, wanted) in [(Which::Row, row), (Which::Search, searching && asking)] {
         let plan = app.reports.plan.plan(which);
         if !wanted {
             continue;
@@ -267,6 +269,13 @@ fn edited(a: &mut App) {
     plan.due = Some(due);
 }
 
+/// A whole price without its currency sign, as the field writes and reads it.
+fn price_text(price: f64, currency: &str) -> String {
+    crate::format::fiat_whole(price, currency)
+        .trim_matches(|c: char| !c.is_ascii_digit())
+        .to_owned()
+}
+
 /// The current price as a field shows it.
 fn market(a: &App) -> String {
     let currency = crate::format::book_currency(a);
@@ -274,11 +283,7 @@ fn market(a: &App) -> String {
         .filter(|s| s.fiat_currency() == currency)
         .map(|s| s.rate())
         .filter(|rate| *rate > 0.0)
-        .map(|rate| {
-            crate::format::fiat_whole(rate, &currency)
-                .trim_matches(|c: char| !c.is_ascii_digit())
-                .to_owned()
-        })
+        .map(|rate| price_text(rate, &currency))
         .unwrap_or_default()
 }
 
@@ -332,6 +337,7 @@ pub fn on_reply(a: &mut App, tag: &str, r: &Reply) {
 
 fn answered(a: &mut App, which: Which, r: &Reply) {
     let book = a.expected_scope()["profile_id"].clone();
+    let currency = crate::format::book_currency(a);
     let clock = a.clock;
     let plan = a.reports.plan.plan(which);
     plan.pending = None;
@@ -339,6 +345,7 @@ fn answered(a: &mut App, which: Which, r: &Reply) {
         plan.result = Value::Null;
         plan.error = Some(match r.error_detail["code"].as_str() {
             Some("nothing_to_sell") => label("nothing"),
+            Some("booked_result_changes") => label("changesBooked"),
             Some("validation") if plan.submitted.get("price").is_none() => label("noPrice"),
             Some("validation") => label("invalid"),
             _ => super::books::settings::refused(r),
@@ -368,6 +375,12 @@ fn answered(a: &mut App, which: Which, r: &Reply) {
     plan.answered = plan.submitted.clone();
     if first && plan.amount.text.is_empty() {
         plan.amount = TextEdit::new(written(msat(&answer["amount_msat"])));
+        plan.due = Some(clock);
+    }
+    let price = number(&answer["price"]);
+    if price > 0.0 && plan.submitted.get("price").is_none() && plan.price.text.trim().is_empty() {
+        // The core fell back to the last booked price: show it, and count with what shows.
+        plan.price = TextEdit::new(price_text(price, &currency));
         plan.due = Some(clock);
     }
 }
@@ -926,6 +939,43 @@ mod tests {
         ask(&mut a, Which::Row);
         assert!(a.reports.plan.row.pending.is_some());
         assert_eq!(a.reports.plan.row.submitted["amount"], "1");
+    }
+
+    #[test]
+    fn a_refresh_asks_nothing_for_a_search_about_something_else() {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        a.shell.popup = Some(crate::shell::Popup::Search);
+        for (query, asks) in [
+            ("", false),
+            ("alice", false),
+            ("sell", false),
+            ("sell 0.5", true),
+        ] {
+            a.shell.search = TextEdit::new(query);
+            poll(&mut a, &mut Tx::default());
+            a.book_generation += 1;
+            poll(&mut a, &mut Tx::default());
+            a.clock += 1.0;
+            poll(&mut a, &mut Tx::default());
+            let pending = a.reports.plan.search.pending.take().is_some();
+            assert_eq!(pending, asks, "{query:?}");
+        }
+    }
+
+    #[test]
+    fn a_price_the_core_chose_is_shown_and_counted_with() {
+        let mut a = crate::app::tests::quiet_app();
+        a.reports.plan.row.amount = TextEdit::new("2");
+        ask(&mut a, Which::Row);
+        assert!(a.reports.plan.row.submitted.get("price").is_none());
+        let mut priced = plan(200_000_000_000);
+        priced["price"] = json!("50000.4");
+        let answer = reply(&a, priced);
+        answered(&mut a, Which::Row, &answer);
+        let row = &a.reports.plan.row;
+        assert_eq!(row.sell().unwrap()["price"], "50000");
+        assert!(row.due.is_some(), "asks again with the price it shows");
     }
 
     #[test]
