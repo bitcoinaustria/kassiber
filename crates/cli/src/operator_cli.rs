@@ -27,10 +27,11 @@ use crate::argparse::Namespace;
 use crate::render::{emit_error, Format, Sink};
 
 /// `_DIRECT_COMMANDS`: never routed through a project's broker.
-pub(crate) const DIRECT_COMMANDS: [&str; 8] = [
+pub(crate) const DIRECT_COMMANDS: [&str; 9] = [
     "commands",
     "daemon",
     "chat",
+    "node",
     "offline",
     "operator",
     "projects",
@@ -771,6 +772,7 @@ mod tests {
             "verify-download",
             "commands",
             "daemon",
+            "node",
             "offline",
             "projects",
         ] {

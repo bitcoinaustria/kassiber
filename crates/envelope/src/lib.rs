@@ -385,6 +385,7 @@ pub const KIND_SUBCOMMAND_ATTRS: &[&str] = &[
     "backends_command",
     "commands_command",
     "offline_command",
+    "node_command",
     "operator_command",
     "operator_operation_command",
     "operator_touch_id_command",
