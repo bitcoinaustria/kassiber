@@ -743,18 +743,15 @@
       "proxy": "Proxy",
       "wallets": "Wallets",
       "error": "Error",
+      "own": "Add your own server",
       "default": "all without their own server"
     },
     "exposure": {
-      "exposed_one": "Someone else's server sees your addresses and IP.",
-      "exposed_other": "{{count}} servers run by others see your addresses and IP.",
       "device": "On this computer",
       "lan": "In your network",
-      "among_one": "{{count}} run by someone else",
-      "among_other": "{{count}} run by others",
       "own": "Your own server",
-      "shielded": "Someone else's server via Tor or proxy, sees addresses",
-      "foreign": "Someone else's server, sees addresses and IP",
+      "shielded": "Third-party server via Tor or proxy, sees addresses",
+      "foreign": "Third-party server, sees addresses and IP",
       "unused": "Saved, not in use",
       "account": "Your account at the exchange",
       "prices": "Sees your IP, no wallet data"

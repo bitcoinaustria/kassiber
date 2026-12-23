@@ -14,7 +14,7 @@ use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button;
-use crate::ui::{dot, ic};
+use crate::ui::ic;
 
 /// Nothing leaves this device for a backend: offline mode, or `KASSIBER_NO_EGRESS`.
 pub(crate) fn offline(app: &App) -> bool {
@@ -244,15 +244,30 @@ pub fn on_probe(app: &mut App, r: &Reply) {
 }
 
 /// A new list of servers: what a check found stays only for a server that is still there and
-/// unchanged.
+/// unchanged. One still waiting for its check keeps its turn, with its new address.
 pub(crate) fn servers_read(app: &mut App, data: &Value) {
     let old = backends(app);
     let new = data["backends"].as_array();
     let same = |name: &str| {
-        let find = |list: &[Value]| list.iter().find(|b| b["name"] == name).map(probe_request);
+        // Everything but how the app shows and uses it: some checks name the server alone.
+        let find = |list: &[Value]| {
+            let mut b = list.iter().find(|b| b["name"] == name)?.clone();
+            for shown in [
+                "display_name",
+                "is_default",
+                "wallet_refs",
+                "infrastructure_owner",
+            ] {
+                b.as_object_mut()?.remove(shown);
+            }
+            Some(b)
+        };
         find(&old).is_some() && new.and_then(|new| find(new)) == find(&old)
     };
-    app.shell.probes.retain(|(name, _)| same(name));
+    let there = |name: &str| new.is_some_and(|new| new.iter().any(|b| b["name"] == name));
+    app.shell
+        .probes
+        .retain(|(name, probe)| same(name) || (*probe == Probe::Waiting && there(name)));
 }
 
 /// Whether a probe's answer reports a failure, and its message: the HTTP, Electrum, BTCPay and
@@ -312,18 +327,8 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if open {
         b = b.fill(button::soft_fill(tk));
     }
-    // The glyph is the connection's state. The dot only says that someone else's server sees
-    // addresses; its absence promises nothing.
-    let mut says = label(s);
-    let mut mark = None;
-    if let Some(warning) = super::exposure::warning(app) {
-        says = format!("{says}\n{warning}");
-        mark = Some(
-            dot(tk.r(0.4375), tk.warn.text)
-                .absolute(tk.r(1.25), tk.r(1.1875))
-                .a11y_hidden(),
-        );
-    }
+    // The glyph is the connection's state.
+    let says = label(s);
     let b = b
         .role("button")
         .label(says.clone())
@@ -337,8 +342,7 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 s.send("ui.maintenance.settings", Value::Null, "shell.maintenance");
             }
         })
-        .child(ic(glyph, tk.r(1.0), tn))
-        .children(mark);
+        .child(ic(glyph, tk.r(1.0), tn));
     if open {
         mount_popup(
             tk,
@@ -647,6 +651,20 @@ mod demo_tests {
         assert_eq!(app.shell.probes.len(), 3);
         list(&mut app, json!([a, server("b", "https://other")]));
         assert_eq!(app.shell.probes, [("a".to_owned(), Probe::Ok)]);
+        // Also where the check names the server and not its address. A new label changes nothing.
+        let node = |url: &str, label: &str| json!({"name": "n", "kind": "lnd", "url": url, "display_name": label});
+        list(&mut app, json!([node("https://n", "Node")]));
+        app.shell.probes = vec![("n".into(), Probe::Ok)];
+        list(&mut app, json!([node("https://n", "My node")]));
+        assert_eq!(app.shell.probes.len(), 1);
+        list(&mut app, json!([node("https://other", "My node")]));
+        assert!(app.shell.probes.is_empty());
+        // One that still waits for its turn is checked at its new address, unless it is gone.
+        app.shell.probes = vec![("n".into(), Probe::Waiting)];
+        list(&mut app, json!([node("https://third", "My node")]));
+        assert_eq!(app.shell.probes, [("n".to_owned(), Probe::Waiting)]);
+        list(&mut app, json!([]));
+        assert!(app.shell.probes.is_empty());
     }
 
     #[test]

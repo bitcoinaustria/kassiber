@@ -9,7 +9,7 @@ use rune::{Color, El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::Placement;
 
 use super::Probe;
-use super::exposure::{fact, open};
+use super::exposure::{exposed, fact, open};
 use super::network::{demo, entry, offline};
 use crate::app::App;
 use crate::i18n::{t, tc};
@@ -233,40 +233,32 @@ impl Line {
         }
     }
 
-    /// The line's one dot: the state most worth knowing, so that a failure never hides. Someone
-    /// else's server is amber, as in the title bar. Nothing before a check of the user's own.
-    fn mark(&self, app: &App, tk: &Tk) -> Option<Color> {
+    /// The line's one dot: the last check's worst state, so that a failure never hides. Whose
+    /// the servers are is for the card to say.
+    fn mark(&self, app: &App, tk: &Tk) -> Option<(Color, String)> {
         let marks = self.servers.iter().filter_map(|b| {
-            let state = mark(app, tk, b).map(|(color, _)| color);
-            match probe(app, b) {
-                _ if failed(app, b) => Some((0, tk.alert.text)),
-                _ if fact(app, b).1 => Some((1, tk.warn.text)),
-                Some(Probe::Ok) => state.map(|color| (3, color)),
-                _ => state.map(|color| (2, color)),
-            }
+            let rank = match probe(app, b) {
+                Some(Probe::Failed(_)) => 0,
+                Some(Probe::Ok) => 2,
+                _ => 1,
+            };
+            mark(app, tk, b).map(|mark| (rank, mark))
         });
-        marks.min_by_key(|(rank, _)| *rank).map(|(_, color)| color)
+        marks.min_by_key(|(rank, _)| *rank).map(|(_, mark)| mark)
     }
 
     /// What the dot means, in words for a screen reader.
     fn says(&self, app: &App, tk: &Tk) -> String {
-        let foreign = self.servers.iter().filter(|b| fact(app, b).1).count();
         let bad = self.servers.iter().filter(|b| failed(app, b)).count();
         let mut parts = vec![self.title()];
-        match self.servers.as_slice() {
-            [only] => {
-                parts.push(fact(app, only).0);
-                parts.extend(mark(app, tk, only).map(|(_, state)| state));
-            }
-            servers => {
-                parts.push(crate::format::count(servers.len()));
-                if foreign > 0 {
-                    parts.push(tc("chrome:network.exposure.among", foreign, &[]));
-                }
-                if bad > 0 {
-                    parts.push(tc("chrome:network.checked.unreachable", bad, &[]));
-                }
-            }
+        parts.push(match self.servers.as_slice() {
+            [only] => fact(app, only),
+            servers => crate::format::count(servers.len()),
+        });
+        if bad > 0 && self.servers.len() > 1 {
+            parts.push(tc("chrome:network.checked.unreachable", bad, &[]));
+        } else {
+            parts.extend(self.mark(app, tk).map(|(_, state)| state));
         }
         parts.join(", ")
     }
@@ -288,7 +280,7 @@ impl Line {
             let more = format!("+{}", crate::format::count(more));
             out = out.child(small(tk, more, tk.muted_fg));
         }
-        out = out.children(self.mark(app, tk).map(|color| light(tk, color)));
+        out = out.children(self.mark(app, tk).map(|(color, _)| light(tk, color)));
         if is_open {
             out = out.fill(tk.muted.alpha(0.5));
         }
@@ -304,7 +296,7 @@ impl Line {
         let key = self.key.clone();
         let first = card_key(&self.servers[0]);
         // A press opens a server's settings; a kind has several, so it opens the card.
-        let settings = beside && !self.group && !demo(app);
+        let settings = (beside && !self.group && !demo(app)).then(|| self.servers[0].clone());
         let hovered = key.clone();
         let focused = key.clone();
         let pressed = key.clone();
@@ -314,8 +306,8 @@ impl Line {
             .expanded(is_open)
             .focusable(true)
             .on_press(move |a: &mut App| {
-                if settings {
-                    open(a, section);
+                if let Some(b) = &settings {
+                    open(a, section, b);
                 } else if !beside && a.shell.net_line.as_ref() == Some(&pressed) {
                     a.shell.net_line = None;
                 } else {
@@ -346,22 +338,52 @@ impl Line {
             })
     }
 
+    /// The settings section for adding a server of the user's own, where that would keep their
+    /// addresses from someone else.
+    fn own(&self, app: &App) -> Option<&'static str> {
+        let add = match self.kind {
+            Kind::Bitcoin => "bitcoin",
+            Kind::Liquid => "liquid",
+            _ => return None,
+        };
+        (!demo(app) && self.servers.iter().any(exposed)).then_some(add)
+    }
+
     fn card(&self, app: &App, tk: &Tk) -> El {
-        let mut out = col().w_full();
-        for (i, b) in self.servers.iter().enumerate() {
-            let key = card_key(b);
-            let near = |i: Option<usize>| i.and_then(|i| self.servers.get(i)).map(card_key);
-            let (up, down) = (near(i.checked_sub(1)), near(Some(i + 1)));
-            let line = self.key.clone();
-            let mut one = server(app, tk, b).key(key);
+        let (_, _, section) = self.kind.parts();
+        let mut items: Vec<(String, El)> = Vec::new();
+        for b in &self.servers {
+            let mut one = server(app, tk, b);
             if !demo(app) {
-                let (_, _, section) = self.kind.parts();
+                let b = b.clone();
                 one = one
                     .role("button")
                     .hover(tk.muted.alpha(0.5))
-                    .on_press(move |a: &mut App| open(a, section));
+                    .on_press(move |a: &mut App| open(a, section, &b));
             }
-            out = out.child(one.focusable(true).on_key(
+            items.push((card_key(b), one));
+        }
+        if let Some(add) = self.own(app) {
+            let words = t("chrome:network.card.own");
+            let key = "sh-net-card-own".to_owned();
+            let one = entry(tk, key.clone())
+                .child(ic(&I::PLUS, tk.r(0.875), tk.fg))
+                .child(text(words.clone()).font(tk.tsm(400.0)).color(tk.fg))
+                .role("button")
+                .label(words)
+                .on_press(move |a: &mut App| {
+                    a.shell.popup = None;
+                    crate::settings::add_own_server(a, add);
+                });
+            items.push((key, one));
+        }
+        let keys: Vec<String> = items.iter().map(|(key, _)| key.clone()).collect();
+        let mut out = col().w_full();
+        for (i, (key, one)) in items.into_iter().enumerate() {
+            let near = |i: Option<usize>| i.and_then(|i| keys.get(i)).cloned();
+            let (up, down) = (near(i.checked_sub(1)), near(Some(i + 1)));
+            let line = self.key.clone();
+            out = out.child(one.key(key).focusable(true).on_key(
                 move |_: &mut App, ev: &KeyEvent, tx: &mut Tx| {
                     let to = match ev.key {
                         Key::Left | Key::Right => Some(&line),
@@ -418,7 +440,6 @@ fn wallets(app: &App, b: &Backend) -> Option<String> {
 
 /// Everything known about one server, as labelled lines.
 fn server(app: &App, tk: &Tk, b: &Backend) -> El {
-    let (whose, warns) = fact(app, b);
     let state = mark(app, tk, b);
     let protocol = match protocol_label(b) {
         "Endpoint" | "Rate provider" => None,
@@ -433,9 +454,8 @@ fn server(app: &App, tk: &Tk, b: &Backend) -> El {
         Some(Probe::Failed(error)) if !offline(app) => Some(error.clone()),
         _ => None,
     };
-    let ink = if warns { tk.warn.text } else { tk.fg };
     let facts = [
-        ("server", Some(whose), ink, false),
+        ("server", Some(fact(app, b)), tk.fg, false),
         ("address", Some(b.url.clone()), tk.fg, true),
         ("protocol", protocol, tk.fg, false),
         ("proxy", proxy.filter(|p| !p.is_empty()), tk.fg, true),
@@ -546,8 +566,8 @@ mod tests {
         assert!(words.ends_with(&tc("chrome:network.checked.unreachable", 1, &[])));
     }
 
-    /// A line has one dot, whatever it stands for: a failure before someone else's server, that
-    /// before a server that answered, and none while there is nothing to say.
+    /// A line has one dot, whatever it stands for: a failure before a server still being checked,
+    /// that before one that answered, and none before a check.
     #[test]
     fn a_line_shows_one_dot_for_the_state_most_worth_knowing() {
         let tk = Tk::new(true, 1.0);
@@ -557,16 +577,24 @@ mod tests {
             .map(|n| (n.as_str(), "electrum", "bitcoin"))
             .collect();
         let mut app = with(&servers);
+        let color = |line: &Line, app: &App| line.mark(app, &tk).map(|(color, _)| color);
         let mut line = lines(&app, super::super::exposure::list(&app)).remove(0);
-        assert_eq!((line.servers.len(), line.mark(&app, &tk)), (10, None));
+        assert_eq!((line.servers.len(), color(&line, &app)), (10, None));
         app.shell.probes = names.iter().map(|n| (n.clone(), Probe::Ok)).collect();
-        assert_eq!(line.mark(&app, &tk), Some(tk.good.text));
+        assert_eq!(color(&line, &app), Some(tk.good.text));
+        assert!(
+            line.says(&app, &tk)
+                .ends_with(&t("chrome:network.health.healthy"))
+        );
         app.shell.probes[7].1 = Probe::Running;
-        assert_eq!(line.mark(&app, &tk), Some(tk.muted_fg));
+        assert_eq!(color(&line, &app), Some(tk.muted_fg));
+        // Someone else's server is no alarm: the card says so and offers to add one's own.
+        assert_eq!(line.own(&app), None);
         line.servers[4].wallet_refs = vec!["b/p/w".into()];
-        assert_eq!(line.mark(&app, &tk), Some(tk.warn.text));
+        assert_eq!(color(&line, &app), Some(tk.muted_fg));
+        assert_eq!(line.own(&app), Some("bitcoin"));
         app.shell.probes[9].1 = Probe::Failed("no answer".into());
-        assert_eq!(line.mark(&app, &tk), Some(tk.alert.text));
+        assert_eq!(color(&line, &app), Some(tk.alert.text));
     }
 
     /// The card opens for the open line alone, contacts nothing, and starts closed each time

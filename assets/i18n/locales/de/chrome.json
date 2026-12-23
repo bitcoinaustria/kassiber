@@ -743,18 +743,15 @@
       "proxy": "Proxy",
       "wallets": "Wallets",
       "error": "Fehler",
+      "own": "Eigenen Server hinzufügen",
       "default": "alle ohne eigenen Server"
     },
     "exposure": {
-      "exposed_one": "Ein fremder Server sieht deine Adressen und IP.",
-      "exposed_other": "{{count}} fremde Server sehen deine Adressen und IP.",
       "device": "Auf diesem Computer",
       "lan": "In deinem Netzwerk",
-      "among_one": "{{count}} fremder Server",
-      "among_other": "{{count}} fremde Server",
       "own": "Eigener Server",
-      "shielded": "Fremder Server über Tor oder Proxy, sieht Adressen",
-      "foreign": "Fremder Server, sieht Adressen und IP",
+      "shielded": "Server von Dritten über Tor oder Proxy, sieht Adressen",
+      "foreign": "Server von Dritten, sieht Adressen und IP",
       "unused": "Gespeichert, nicht in Verwendung",
       "account": "Dein Konto bei der Börse",
       "prices": "Sieht deine IP, keine Wallet-Daten"
