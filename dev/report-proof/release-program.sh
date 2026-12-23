@@ -16,6 +16,7 @@ pin=$(cat crates/kassiber-verify/src/ledger-image.txt)
 [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
 if [[ "$record" != $'KLEDGER1\n'"$pin" ]]; then
     echo "Calculation image changed. Review the engine and rebuild the verification fixture before release." >&2
+    printf 'Pinned image: %s\nBuilt record: %s\n' "$pin" "$record" >&2
     exit 1
 fi
 "$CARGO_TARGET_DIR/release/kassiber-ledger-prover" verify crates/kassiber-verify/testdata/export.kproof crates/kassiber-verify/testdata/export.csv >/dev/null

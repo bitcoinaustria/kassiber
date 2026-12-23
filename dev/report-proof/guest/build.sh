@@ -8,6 +8,6 @@ cd "$(dirname "$0")"
 unset CARGO_PROFILE_RELEASE_OPT_LEVEL CARGO_PROFILE_RELEASE_CODEGEN_UNITS \
     CARGO_PROFILE_RELEASE_LTO CARGO_PROFILE_RELEASE_DEBUG CARGO_PROFILE_RELEASE_STRIP \
     CARGO_ENCODED_RUSTFLAGS RUSTFLAGS
-export RUSTC="$RISC0_RUST/bin/rustc" RUSTDOC="$RISC0_RUST/bin/rustdoc"
+export RUSTC="$PWD/rustc.sh" RUSTDOC="$RISC0_RUST/bin/rustdoc"
 export CARGO_TARGET_RISCV32IM_RISC0_ZKVM_ELF_RUSTFLAGS="-C passes=lower-atomic -C link-arg=-Ttext=0x00200800 -C link-arg=--fatal-warnings -C panic=abort --cfg getrandom_backend=\"custom\" --remap-path-prefix=$(cd ../../.. && pwd)=kassiber --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$RISC0_RUST=rust"
 cargo build --locked --release --ignore-rust-version --target riscv32im-risc0-zkvm-elf "$@"

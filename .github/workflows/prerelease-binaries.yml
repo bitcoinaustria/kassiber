@@ -116,6 +116,13 @@ jobs:
           echo "100b597d605b706bec94e1d32bfaaf5851df8d75173f986d4b56a3e90916be53  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RISC0_RUST"
           dev/report-proof/release-program.sh calculation
+          # A second target directory alone cannot detect checkout paths
+          # leaking into the crate identifiers of local path dependencies.
+          relocated="$(mktemp -d "$RUNNER_TEMP/guest-source.XXXXXXXX")"
+          git archive HEAD | tar -xf - -C "$relocated"
+          CARGO_TARGET_DIR="$relocated/target" "$relocated/dev/report-proof/guest/build.sh"
+          cmp calculation/kassiber-calculation.elf \
+            "$relocated/target/riscv32im-risc0-zkvm-elf/release/kassiber-ledger-guest"
       - name: Package the optional local prover and offline report reader
         shell: bash
         env:

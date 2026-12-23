@@ -129,7 +129,12 @@ for the guest. The release workflow pins the Linux x86-64 archive and SHA-256.
 Extract it into a fresh directory, set `RISC0_RUST` to that absolute path,
 and use an absolute target directory. The host prover also needs a C++
 compiler. Only the guest uses the fork's older compiler. The guest script
-sets its linker and atomic lowering flags and remaps build paths.
+sets its linker and atomic lowering flags and remaps build paths. Cargo
+includes absolute paths in the metadata of local dependencies outside the
+guest workspace. The guest compiler wrapper gives those crates stable
+name-and-version identifiers. Use a fresh target directory when changing
+the wrapper. CI builds again from a separate source directory and compares
+the two ELF files byte for byte before packaging.
 
 ```bash
 export CARGO_TARGET_DIR="$PWD/target/ledger"
