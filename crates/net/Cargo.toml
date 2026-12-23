@@ -10,7 +10,7 @@ description = "Consent-bound network routes and RAM-only egress observation for 
 
 [dependencies]
 iroh = { version = "=1.7.0", default-features = false, features = ["tls-aws-lc-rs"], optional = true }
-netdev = { version = "=0.46.3", default-features = false, optional = true }
+netdev = { version = "=0.48.1", default-features = false, optional = true }
 tokio = { version = "1", features = ["rt", "time", "sync", "macros"], optional = true }
 base64 = "0.22"
 httparse = "1.10"

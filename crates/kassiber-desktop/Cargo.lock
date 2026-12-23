@@ -2596,9 +2596,9 @@ dependencies = [
 
 [[package]]
 name = "psbt-v2"
-version = "0.4.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5e00aff98a1ffd2311f02df5d1cdea2ce40572895a891d3491ed30402b38285"
+checksum = "e9bdbfb5dab1f835e12c0f0bdf5f80199d7f91f77ac021c2d069790f1481ffd7"
 dependencies = [
  "bitcoin",
  "bitcoin-consensus-encoding",
@@ -3750,6 +3750,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fa163bcf53957be4beb29c82e6ea07c604dc6e27b7bd904ab8163dfb4ee9a3a9"
 dependencies = [
  "bitcoin_hashes 0.14.101",
+ "rand 0.8.8",
  "secp256k1-sys 0.10.1",
  "serde",
 ]

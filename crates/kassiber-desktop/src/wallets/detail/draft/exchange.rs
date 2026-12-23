@@ -354,6 +354,28 @@ mod tests {
         assert!(Format::Transaction.encode(data, &Value::Null).is_none());
     }
     #[test]
+    fn version_2_files_keep_the_scripts_of_nested_change() {
+        let witness = bitcoin::ScriptBuf::from_bytes(vec![0x51]);
+        let redeem = witness.to_p2wsh();
+        let tx = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![bitcoin::TxIn::default()],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(1000),
+                script_pubkey: redeem.to_p2sh(),
+            }],
+        };
+        let mut psbt = bitcoin::Psbt::from_unsigned_tx(tx).unwrap();
+        // A signer needs both scripts to recognise a "3..." output as change.
+        psbt.outputs[0].redeem_script = Some(redeem);
+        psbt.outputs[0].witness_script = Some(witness);
+        let data = psbt.serialize();
+        let upgraded = Format::V2.encode(data, &Value::Null).unwrap();
+        let back = bitcoin::Psbt::deserialize(&decode(upgraded).unwrap()).unwrap();
+        assert_eq!(back, psbt);
+    }
+    #[test]
     fn late_imports_are_ignored_before_reading_any_data() {
         let mut a = super::super::page::tests::payment();
         let stale = ImportBinding::current(&a).unwrap();
