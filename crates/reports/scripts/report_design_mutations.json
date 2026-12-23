@@ -545,26 +545,42 @@
   },
   {
     "id": "source-flow-deduction",
-    "file": "crates/reports/src/report_design/source_funds/journey.rs",
-    "find": "    let rest = gross.checked_sub(target)?;\n    if sources",
-    "replace": "    let rest = gross.checked_sub(target)? / 2;\n    if sources",
+    "file": "crates/reports/src/report_design/source_funds/flow.rs",
+    "find": "    let rest = gross.checked_sub(msat(target)?)?;",
+    "replace": "    let rest = gross.checked_sub(msat(target)?)? / 2;",
     "expect_failing": ["compact_balance_only_combines_exact_same_asset_categories"],
     "rule": "The source picture shows the exact difference between sources and amount."
   },
   {
     "id": "source-path-fold-evidence",
-    "file": "crates/reports/src/report_design/source_funds/journey.rs",
-    "find": ".find(|s| *s == \"confirmed\")",
-    "replace": ".find(|s| *s == \"wallet\")",
-    "expect_failing": ["long_path_from_many_purchases_keeps_its_picture"],
+    "file": "crates/reports/src/report_design/source_funds/line.rs",
+    "find": "                    .reduce(weaker)?;",
+    "replace": "                    .next()?;",
+    "expect_failing": ["long_path_folds_without_hiding_its_weak_spot"],
     "rule": "A folded run shows its weakest evidence."
   },
   {
     "id": "source-path-fold-gap",
-    "file": "crates/reports/src/report_design/source_funds/journey.rs",
-    "find": "let plain = |h: &Hop| matches!(h.style, \"wallet\" | \"confirmed\");",
-    "replace": "let plain = |h: &Hop| matches!(h.style, \"wallet\" | \"confirmed\" | \"gap\");",
-    "expect_failing": ["long_path_from_many_purchases_keeps_its_picture"],
+    "file": "crates/reports/src/report_design/source_funds/line.rs",
+    "find": "    matches!(style, \"wallet\" | \"confirmed\")",
+    "replace": "    matches!(style, \"wallet\" | \"confirmed\" | \"gap\")",
+    "expect_failing": ["long_path_folds_without_hiding_its_weak_spot"],
     "rule": "A declared gap is never folded away."
+  },
+  {
+    "id": "source-flow-shared-is-not-own",
+    "file": "crates/reports/src/report_design/source_funds/flow.rs",
+    "find": "if truthy(value(edge, \"shared_transaction\"))\n            || ",
+    "replace": "if ",
+    "expect_failing": ["source_picture_names_own_wallets_only_for_a_plain_way"],
+    "rule": "A way through shared transactions is not drawn as own wallets only."
+  },
+  {
+    "id": "source-path-lane-amount",
+    "file": "crates/reports/src/report_design/source_funds/line.rs",
+    "find": "(g, path.outbound(g).map(|h| h.amount).sum())",
+    "replace": "(g, path.outbound(g).map(|h| h.amount).max().unwrap_or(0) / 2)",
+    "expect_failing": ["branched_path_keeps_lanes_apart_and_amounts_exact"],
+    "rule": "A branch prints exactly what it passes on."
   }
 ]

@@ -35,8 +35,8 @@ pub use cross_check::cross_check;
 pub use exit::exit_tax;
 pub use full::full;
 pub use locale::Lang;
-pub use source_funds::journey::Sankey;
 pub use source_funds::source_funds;
+pub use source_funds::{flow::Flow, journey::Sankey, line::Line};
 pub(crate) use summary::{pdf_document as summary_document, prepare as prepare_summary};
 pub use summary::{summary, summary_model};
 pub use wealth::wealth;
@@ -246,6 +246,8 @@ pub enum Block {
     Table(Table),
     Chart(Chart),
     Sankey(Sankey),
+    Flow(Flow),
+    Line(Line),
     Note { text: String, accent: bool },
 }
 
@@ -1237,6 +1239,8 @@ fn pdf_block(block: &Block, doc: &Document) -> Value {
             ])
         }
         Block::Sankey(map) => map.data(),
+        Block::Flow(flow) => flow.data(),
+        Block::Line(line) => line.data(),
         Block::Note { text, accent } => obj([
             ("t", s("note")),
             ("text", s(text.as_str())),
@@ -1703,7 +1707,7 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
                 ),
                 Block::Table(table) => sheets.push(table_sheet(table)),
                 Block::Note { text, .. } => facts.push(SummaryRow::Note(text)),
-                Block::Chart(_) | Block::Sankey(_) => (),
+                Block::Chart(_) | Block::Sankey(_) | Block::Flow(_) | Block::Line(_) => (),
             }
         }
         if facts.is_empty() {

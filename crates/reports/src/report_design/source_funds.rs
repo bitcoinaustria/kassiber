@@ -3,7 +3,9 @@
 //! books read German headings. The local summary is composed from saved
 //! fields. Authored explanations and findings retain their text.
 use super::*;
+pub(super) mod flow;
 pub(super) mod journey;
+pub(super) mod line;
 
 /// Only these bundled images exist in the sealed PDF world. Never resolve
 /// a wallet label, URL, attachment or a user's path as a filename.
@@ -923,35 +925,64 @@ pub fn source_funds(model: &Value) -> Document {
     }
 
     // Source categories flowing into the amount, where they add up.
-    let named_origins = mix
-        .iter()
-        .map(|r| journey::Origin {
-            name: origin_label(r),
-            amount: format!("{} {unit}", quantity(r, "amount").display(lang)),
-            msat: value(r, "amount_msat"),
-            known: origin_label(r) != t("sof.origin.unknown"),
-        })
-        .collect::<Vec<_>>();
+    let transfers = flow::own_transfers(graph);
     let flow_picture = itemized
         .then(|| {
-            journey::origins(
-                &named_origins,
-                (
-                    t(target_key),
-                    format!(
+            let origins = mix
+                .iter()
+                .map(|r| {
+                    let mut detail = format!("{} {unit}", quantity(r, "amount").display(lang));
+                    // How many purchases or payments it took is for the detailed editions.
+                    let count = int(r, "count");
+                    if !limited && count > 1 {
+                        detail.push_str(&format!(
+                            " · {}",
+                            lang.tf("sof.origin_count", &[("count", &count.to_string())])
+                        ));
+                    }
+                    flow::Origin {
+                        name: origin_label(r).into(),
+                        detail,
+                        known: origin_label(r) != t("sof.origin.unknown"),
+                        share: 0.0,
+                    }
+                })
+                .collect();
+            flow::draw(
+                flow::Flow {
+                    origins,
+                    wallets: transfers.map(|n| {
+                        let detail = if n > 0 && (!limited || path) {
+                            lang.tf("sof.own_transfers", &[("count", &n.to_string())])
+                        } else {
+                            String::new()
+                        };
+                        (t("sof.own_wallets").to_owned(), detail)
+                    }),
+                    amount: format!(
                         "{} {unit}",
                         quantity(target, "required_amount").display(lang)
                     ),
-                    value(target, "required_amount_msat"),
-                ),
-                t(if text(explanation, "kind") == "network_fees" {
-                    "sof.compact_fees"
-                } else {
-                    "sof.compact_difference"
-                }),
+                    caption: t(target_key).into(),
+                    date: if present(value(overview, "target_date")) {
+                        lang.date(&text(overview, "target_date"))
+                    } else {
+                        String::new()
+                    },
+                    deducted: None,
+                },
+                &mix.iter()
+                    .map(|r| value(r, "amount_msat"))
+                    .collect::<Vec<_>>(),
+                value(target, "required_amount_msat"),
                 |msat| {
                     format!(
-                        "{} {unit}",
+                        "{} {} {unit}",
+                        t(if text(explanation, "kind") == "network_fees" {
+                            "sof.compact_fees"
+                        } else {
+                            "sof.compact_difference"
+                        }),
                         exact_quantity(&Value::Int(msat.into()), sats).display(lang)
                     )
                 },
@@ -962,29 +993,26 @@ pub fn source_funds(model: &Value) -> Document {
     // graph records, supplied titles, references or attachment metadata.
     if limited {
         sections.retain(|s| matches!(s.id, "overview" | "reconciliation"));
-        // With a single source the payment path already starts there. One
-        // picture is enough.
-        let path_starts_here = path
-            && itemized
-            && mix.len() == 1
-            && asset == "BTC"
-            && !mixed
-            && !incomplete
-            && gaps.is_empty()
-            && matches!(
-                text(route, "route").as_str(),
-                "ordinary" | "shared" | "parallel"
-            );
-        if let Some(flow) = flow_picture.filter(|_| !path_starts_here) {
+        // The picture names the holder's wallets. A way through nothing else
+        // needs no second one.
+        let told = path
+            && transfers.is_some()
+            && flow_picture.is_some()
+            && text(route, "route") == "ordinary";
+        if let Some(flow) = flow_picture {
             // The picture already shows a plain fee with exact figures.
             if text(explanation, "kind") == "network_fees" {
                 sections.retain(|s| s.id != "reconciliation");
             }
             sections.insert(
                 1,
-                section("source_mix", t("sof.reported_sources"), vec![flow]),
+                section(
+                    "source_mix",
+                    t("sof.reported_sources"),
+                    vec![Block::Flow(flow)],
+                ),
             );
-        } else if !inline_sources && !path_starts_here {
+        } else if !inline_sources {
             let sources = mix
                 .iter()
                 .map(|r| {
@@ -1199,8 +1227,8 @@ pub fn source_funds(model: &Value) -> Document {
                 )
             });
             if !mixed && !incomplete && gaps.is_empty() && gross.len() == 1 && asset == "BTC" {
-                let origin = if let [only] = named_origins.as_slice() {
-                    only.name
+                let origin = if let [only] = mix {
+                    origin_label(only)
                 } else {
                     t("sof.col.sources")
                 };
@@ -1235,10 +1263,12 @@ pub fn source_funds(model: &Value) -> Document {
             let standalone = !citations.is_empty()
                 || sections.iter().any(|s| s.id == "statement")
                 || !matches!(steps.first(), Some(Block::Sankey(_)));
-            sections.push(Section {
-                page_break: standalone,
-                ..section("payment_path", t("sof.path.title"), steps)
-            });
+            if !told {
+                sections.push(Section {
+                    page_break: standalone,
+                    ..section("payment_path", t("sof.path.title"), steps)
+                });
+            }
             if !citations.is_empty() {
                 sections.push(section("path_references", t("sof.path.refs"), citations));
             }
@@ -1434,8 +1464,30 @@ pub fn source_funds(model: &Value) -> Document {
     } else {
         "sof.ref_guide"
     });
+    if let Some(picture) = flow_picture {
+        let picture = Block::Flow(picture);
+        match sections.iter_mut().find(|s| s.id == "origin_summary") {
+            Some(origins) => {
+                // The strip says the same with less.
+                origins.blocks.retain(|b| !matches!(b, Block::Chart(_)));
+                origins.blocks.insert(0, picture);
+            }
+            None => sections.push(section(
+                "origin_summary",
+                t("sof.reported_sources"),
+                vec![picture],
+            )),
+        }
+    }
     if !mixed {
-        if let Some(mut view) = journey::overview(report, &refs, lang, sats, shown("flow_links")) {
+        if let Some(mut view) = journey::overview(
+            report,
+            &refs,
+            lang,
+            sats,
+            shown("flow_links"),
+            t(target_key),
+        ) {
             view.lead = format!("{} {guide}", view.lead).trim().to_owned();
             sections.push(view);
         }
@@ -1542,19 +1594,6 @@ pub fn source_funds(model: &Value) -> Document {
     let levels = list(flow, "levels");
     if !sections.iter().any(|s| s.id == "journey") {
         let links = list(flow, "edges");
-        // Without a picture of the path, show at least how the sources make up
-        // the amount. It belongs to them: under the path it would suggest an
-        // unbroken route.
-        if let Some(picture) = flow_picture {
-            match sections.iter_mut().find(|s| s.id == "origin_summary") {
-                Some(origins) => origins.blocks.insert(0, picture),
-                None => sections.push(section(
-                    "origin_summary",
-                    t("sof.reported_sources"),
-                    vec![picture],
-                )),
-            }
-        }
         let mut blocks = Vec::new();
         let show_table = shown("flow_links") && !links.is_empty();
         if links.is_empty() {
@@ -2405,9 +2444,9 @@ pub fn source_funds(model: &Value) -> Document {
     // Exactly one route section precedes the evidence and transaction register.
     let order = [
         "overview",
+        "origin_summary",
         "journey",
         "route_records",
-        "origin_summary",
         "reconciliation",
         "coverage",
         "narrative",

@@ -265,9 +265,10 @@ The [payment path](source-of-funds-review.md#payment-path) keeps that opening
 and fits short paths on the same page. A linked heading leads to a separate
 page for longer statements and ID lists. Selected TXIDs each have a caption and a copyable line.
 Each PDF contains at most one payment path. The compact path reads only
-the frozen route classification and disclosed totals. Thin lines connect
-the points by default. With explicit release, the final spend's input
-amounts set the band proportions. The caption reports earlier deductions
+the frozen route classification and disclosed totals. A way through the
+holder's wallets alone is part of the sources picture. Otherwise lines show the
+ways through and past shared transactions. With explicit release, the final
+spend's input amounts set the band proportions. The caption reports earlier deductions
 and the final fee separately.
 An unresolved or unavailable path uses a text description. Both
 compact layouts total only the purchases selected for the recipient and
@@ -285,20 +286,31 @@ The cover shows a single divided bar only when all displayed shares add
 up to the target in integer msat. It quotes a combined purchase cost only
 for whole imported purchases in one currency.
 
-The technical payment path uses bands proportional to the amounts on the saved
-edges. It groups directly connected internal movements and preserves shared
-allocations and declared gaps. A legend identifies the bands, with dotted
-lines for owner confirmations and dashes for declared gaps. Omitting flow
-links also hides the overview's transfer table. The overview requires a graded, single-asset graph with
-a unique destination and room for every branch (up to eight columns and four
-rows). A longer path folds: the smaller of many sources entering at one stop
-become "9 more sources", and the middle of a run of transfers becomes "27 more
-stops". A fold keeps the exact amounts, shows the weakest evidence inside it and
-never hides a declared gap or joins shared with ordinary transfers. The table
-still lists every connection in order. Ambiguous groupings, deferred privacy
-boundaries, incomplete data and paths too branched to fold have no path picture;
-their source categories flow into the amount under the sources instead, where
-they add up.
+Two pictures carry the statement. Orange is the money, black is where it
+starts and ends, grey is everything else.
+
+- **Sources.** Each source category enters the amount at one scale, with fees or
+  another recorded difference beside it. It appears only when the sources add
+  up exactly to the recorded gross amount in one asset and there are at most
+  five categories. An unknown origin is dashed. Where the recorded way leads
+  only through the holder's wallets, one block stands for them. A shared
+  transaction, a declared gap or an unresolved boundary removes that block. The
+  summary gives no number of transfers; the payment path and the detailed
+  layouts do.
+- **Payment path.** The detailed layouts draw the way as a line. A station is one
+  wallet and each dot in it one entry. Entries of one wallet that follow each
+  other, or go the same way side by side, share a station. The connections keep
+  their evidence: solid for transfers, dotted for the holder's confirmation,
+  dashed for a declared gap, two rails for a shared transaction. Branches get
+  their own lane and print the amount they pass on. The line continues in the
+  next row. Beyond 16 columns the middle of a run folds into "27 more stops"
+  with the weakest evidence inside it. A fold never contains a declared gap or
+  joins shared transactions with ordinary transfers.
+
+The table under the line lists every connection in order. Omitting flow links
+hides it. The line needs a graded path in one asset with a single end and at most
+four lanes. Ambiguous groupings, deferred privacy boundaries, incomplete data
+and wider paths use the tables alone.
 With flow links enabled, the fallback table preserves each connection in
 the saved simplified flow by endpoint and amount. The diagram never
 changes allocations or combines fiat valuations.

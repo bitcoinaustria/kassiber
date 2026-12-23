@@ -100,17 +100,12 @@ fn check_flow(document: &report_design::Document, report: &serde_json::Value, na
     use report_design::Block;
     let blocks: Vec<_> = document.sections.iter().flat_map(|s| &s.blocks).collect();
     // The sources may show how they make up the amount, never as a path.
-    for section in document
-        .sections
-        .iter()
-        .filter(|s| s.id != "origin_summary")
-    {
-        assert!(
-            !section.blocks.iter().any(|b| matches!(b, Block::Sankey(_))),
-            "{name}: {}",
-            section.id
-        );
-    }
+    assert!(
+        !blocks
+            .iter()
+            .any(|b| matches!(b, Block::Line(_) | Block::Sankey(_))),
+        "{name}"
+    );
     let rows = blocks.iter().find_map(|b| match b {
         Block::Table(t) if t.id == "route_records" => Some(&t.rows),
         _ => None,
@@ -379,25 +374,24 @@ fn wallet_overview_uses_the_disclosed_amounts_and_preserves_a_declared_gap() {
                 edge("in","out",10000,"proven"),edge("out","dest",10000,"owner_declared_gap")]}
     });
     let doc = statement(report.clone());
-    let map = doc
+    let line = doc
         .sections
         .iter()
         .flat_map(|s| &s.blocks)
         .find_map(|b| match b {
-            Block::Sankey(map) => Some(map),
+            Block::Line(line) => Some(line),
             _ => None,
         })
         .unwrap();
-    assert_eq!((map.columns, map.nodes.len(), map.bands.len()), (3, 4, 3));
+    let stations = line.stations.iter().map(|s| (s.name.as_str(), s.entries));
     assert_eq!(
-        map.bands.iter().map(|b| b.width).collect::<Vec<_>>(),
-        [0.6, 0.4, 1.0]
+        stations.collect::<Vec<_>>(),
+        [("Wasabi Wallet", 2), ("Coinbase", 1)]
     );
-    assert_eq!(map.bands[2].style, "gap");
-    assert_eq!(
-        map.legend,
-        [("source", "Source"), ("gap", "Gap declared by the owner")]
-    );
+    assert_eq!(line.stations[1].amount, "0.00000010 BTC");
+    assert_eq!(line.tracks.len(), 1);
+    assert_eq!(line.tracks[0].style, "gap");
+    assert!(line.legend.iter().any(|(style, _)| *style == "gap"));
     let mut executive = report.clone();
     executive["report_options"] = json!({"omit_sections":["flow_links"]});
     let executive = statement(executive);
@@ -406,7 +400,7 @@ fn wallet_overview_uses_the_disclosed_amounts_and_preserves_a_declared_gap() {
         .iter()
         .find(|s| s.id == "journey")
         .unwrap();
-    assert!(journey.blocks.iter().any(|b| matches!(b, Block::Sankey(_))));
+    assert!(journey.blocks.iter().any(|b| matches!(b, Block::Line(_))));
     assert!(!journey.blocks.iter().any(|b| matches!(b, Block::Table(_))));
     assert!(report_design::rendered_pdf(&doc)
         .unwrap()
@@ -427,94 +421,221 @@ fn wallet_overview_uses_the_disclosed_amounts_and_preserves_a_declared_gap() {
     assert!(!has_map(report));
 }
 
-/// Twelve purchases, thirty transfers and one step only the holder confirmed.
-/// The picture folds what does not fit and stays exact; the table keeps every
-/// connection in order.
-#[test]
-fn long_path_from_many_purchases_keeps_its_picture() {
+/// The line of a path: stations, connections and the table behind them.
+fn path_line(
+    entries: &[(&str, &str, &str)],
+    hops: &[(&str, &str, i64, &str)],
+) -> (Option<report_design::Line>, usize) {
     use report_design::Block;
     use serde_json::json;
-    let edge = |from: &str, to: &str, amount: i64, grade: &str| {
-        json!({"from":from,"to":to,"asset":"BTC","amount_msat":amount,
-            "link_type":"self_transfer","evidence_grade":grade})
-    };
-    let mut nodes = Vec::new();
-    let mut edges = Vec::new();
-    for i in 0..12 {
-        let id = format!("buy{i}");
-        nodes.push(json!({"id":id,"kind":"fiat_purchase","asset":"BTC","label":format!("Purchase {i}"),"node_type":"source"}));
-        edges.push(edge(&id, "hop0", 1000 * (i + 1), "declared_source"));
-    }
-    for i in 0..30 {
-        let id = format!("hop{i}");
-        nodes.push(json!({"id":id,"kind":"inbound","asset":"BTC","wallet":format!("Wallet {i}"),"node_type":"transaction"}));
-        let to = if i == 29 {
-            "dest".to_owned()
-        } else {
-            format!("hop{}", i + 1)
-        };
-        edges.push(edge(
-            &id,
-            &to,
-            78_000,
-            if i == 15 { "owner_confirmed" } else { "proven" },
-        ));
-    }
-    let target = json!({"id":"dest","kind":"inbound","asset":"BTC","wallet":"Bank","node_type":"transaction"});
-    let mut report = json!({
+    let mut nodes = vec![
+        json!({"id":"buy","kind":"fiat_purchase","asset":"BTC","label":"Purchase","node_type":"source"}),
+    ];
+    nodes.extend(entries.iter().map(|(id, wallet, year)| {
+        json!({"id":id,"kind":"inbound","asset":"BTC","wallet":wallet,"node_type":"transaction",
+            "occurred_at":format!("{year}-03-01T00:00:00Z")})
+    }));
+    let target = json!({"id":"dest","kind":"inbound","direction":"inbound","asset":"BTC","wallet":"Bank","node_type":"transaction"});
+    let starts = entries
+        .iter()
+        .map(|e| e.0)
+        .filter(|id| hops.iter().all(|h| h.1 != *id));
+    let mut edges: Vec<_> = starts
+        .map(|id| ("buy", id, 1000, "declared_source"))
+        .collect();
+    edges.extend(hops);
+    let edges: Vec<_> = edges
+        .iter()
+        .map(|(from, to, amount, grade)| {
+            json!({"from":from,"to":to,"asset":"BTC","amount_msat":amount,
+                "link_type":"self_transfer","evidence_grade":grade})
+        })
+        .collect();
+    let doc = statement(json!({
         "target":target,
         "simplified_flow":{"levels":[{"role":"upstream","nodes":nodes},{"role":"target","nodes":[target]}],"edges":edges}
+    }));
+    assert!(report_design::rendered_pdf(&doc)
+        .unwrap()
+        .off_page
+        .is_empty());
+    let blocks = || doc.sections.iter().flat_map(|s| &s.blocks);
+    let line = blocks().find_map(|b| match b {
+        Block::Line(line) => Some(line.clone()),
+        _ => None,
     });
-    let find = |report: &serde_json::Value| {
-        let doc = statement(report.clone());
-        let blocks = || doc.sections.iter().flat_map(|s| &s.blocks);
-        let map = blocks().find_map(|b| match b {
-            Block::Sankey(map) => Some(map.clone()),
-            _ => None,
-        });
-        let table = blocks().find_map(|b| match b {
-            Block::Table(t) if t.id == "journey_legs" => Some(t.rows.clone()),
-            _ => None,
-        });
-        assert!(report_design::rendered_pdf(&doc)
-            .unwrap()
-            .off_page
-            .is_empty());
-        (map, table)
-    };
-    let (map, table) = find(&report);
-    let (map, table) = (map.unwrap(), table.unwrap());
-    assert!(map.columns <= 8 && map.rows <= 4, "{map:?}");
-    let named = |name: &str| map.nodes.iter().find(|n| n.name == name).unwrap();
-    // 12 + 11 + 10 stay; the other nine purchases are 45 of the 78.
-    assert!((named("9 more sources").height - 45. / 78.).abs() < 1e-9);
-    assert_eq!(named("27 more stops").height, 1.);
-    let into_folded = map.bands.iter().filter(|b| b.x == named("27 more stops").x);
-    assert!(
-        into_folded.clone().count() == 1 && into_folded.clone().all(|b| b.style == "confirmed")
+    let rows = blocks().find_map(|b| match b {
+        Block::Table(t) if t.id == "journey_legs" => Some(t.rows.len()),
+        _ => None,
+    });
+    (line, rows.unwrap_or(0))
+}
+
+/// Sixty wallets in a row fold in the middle, the rest keep their names. The
+/// fold carries its weakest evidence and never swallows a declared gap.
+#[test]
+fn long_path_folds_without_hiding_its_weak_spot() {
+    let ids: Vec<_> = (0..60)
+        .map(|i| (format!("h{i}"), format!("Wallet {i}")))
+        .collect();
+    let mut entries: Vec<_> = ids
+        .iter()
+        .map(|(id, wallet)| (id.as_str(), wallet.as_str(), "2024"))
+        .collect();
+    let mut hops: Vec<_> = ids
+        .windows(2)
+        .map(|w| (w[0].0.as_str(), w[1].0.as_str(), 1000, "proven"))
+        .collect();
+    hops.push(("h59", "dest", 1000, "proven"));
+    hops[30].3 = "owner_confirmed";
+    let (line, rows) = path_line(&entries, &hops);
+    let line = line.unwrap();
+    assert_eq!(rows, 61, "the table lists every connection");
+    assert!(line.columns <= 16);
+    let folded = line.stations.iter().position(|s| s.folded).unwrap();
+    let named = line.stations.len() - 2;
+    assert_eq!(
+        line.stations[folded].name,
+        format!("{} more stops", 60 - named)
     );
-    assert_eq!(table.len(), 42);
-    let last = table.last().unwrap()[1].display(report_design::Lang::En);
-    assert!(last.ends_with("Bank"), "{last}");
-    // A second batch entering later needs a tighter fold, still in one group each.
-    let mut two = report.clone();
-    for (i, to) in (0..4)
-        .map(|i| (i, "hop0"))
-        .chain((4..12).map(|i| (i, "hop1")))
-    {
-        two["simplified_flow"]["edges"][i]["to"] = json!(to);
+    for track in &line.tracks {
+        let beside = track.from == folded || track.to == folded;
+        assert_eq!(track.style, if beside { "confirmed" } else { "wallet" });
     }
-    let (map, _) = find(&two);
-    let map = map.unwrap();
-    let mut folded: Vec<_> = map.nodes.iter().map(|n| n.name.as_str()).collect();
-    folded.retain(|n| n.ends_with("more sources"));
-    folded.sort();
-    assert_eq!(folded, ["3 more sources", "7 more sources"]);
-    // A gap the holder declared is never folded away.
-    report["simplified_flow"]["edges"][27]["evidence_grade"] = json!("owner_declared_gap");
-    let (map, _) = find(&report);
-    let map = map.unwrap();
-    assert_eq!(map.bands.iter().filter(|b| b.style == "gap").count(), 1);
+    hops[30].3 = "owner_declared_gap";
+    let (line, _) = path_line(&entries, &hops);
+    let gaps = |line: &report_design::Line| line.tracks.iter().filter(|t| t.style == "gap").count();
+    assert_eq!(gaps(&line.unwrap()), 1);
+    // One wallet's own entries are a single station, however many.
+    for entry in &mut entries {
+        entry.1 = "Vault";
+    }
+    hops[30].3 = "owner_confirmed";
+    let line = path_line(&entries, &hops).0.unwrap();
+    assert_eq!(line.stations.len(), 2);
+    assert_eq!(
+        (line.stations[0].entries, line.stations[0].inner),
+        (60, "confirmed")
+    );
+}
+
+/// Branches keep their own lane and amount. Entries of one wallet that go the
+/// same way share a station, and a wallet that splits stays one stop.
+#[test]
+fn branched_path_keeps_lanes_apart_and_amounts_exact() {
+    let entries = [
+        ("a1", "Kraken", "2021"),
+        ("a2", "Kraken", "2022"),
+        ("b", "Bitpanda", "2023"),
+        ("c", "Vault", "2024"),
+    ];
+    let hops = [
+        ("a1", "c", 5000, "proven"),
+        ("a2", "c", 1000, "proven"),
+        ("b", "c", 3000, "owner_confirmed"),
+        ("c", "dest", 9000, "proven"),
+    ];
+    let line = path_line(&entries, &hops).0.unwrap();
+    let stations: Vec<_> = line
+        .stations
+        .iter()
+        .map(|s| {
+            (
+                s.name.as_str(),
+                s.years.as_str(),
+                s.entries,
+                s.lane,
+                s.amount.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        stations,
+        [
+            ("Kraken", "2021 – 2022", 2, 0, "0.00000006 BTC"),
+            ("Bitpanda", "2023", 1, 1, "0.00000003 BTC"),
+            ("Vault", "2024", 1, 0, "0.00000009 BTC"),
+            ("Bank", "", 1, 0, "0.00000009 BTC"),
+        ]
+    );
+    assert!(line.stations[0].beside);
+    let styles: Vec<_> = line
+        .tracks
+        .iter()
+        .map(|t| (t.from, t.to, t.style))
+        .collect();
+    assert_eq!(
+        styles,
+        [(0, 2, "wallet"), (1, 2, "confirmed"), (2, 3, "wallet")]
+    );
+    // Five wallets side by side are more than a reader can follow.
+    let names: Vec<_> = (0..5)
+        .map(|i| (format!("w{i}"), format!("Wallet {i}")))
+        .collect();
+    let mut wide: Vec<_> = names
+        .iter()
+        .map(|(id, n)| (id.as_str(), n.as_str(), "2021"))
+        .collect();
+    wide.push(("c", "Vault", "2024"));
+    let mut hops: Vec<_> = names
+        .iter()
+        .map(|(id, _)| (id.as_str(), "c", 1000, "proven"))
+        .collect();
+    hops.push(("c", "dest", 5000, "proven"));
+    assert!(path_line(&wide, &hops).0.is_none());
+}
+
+/// The holder's wallets are named only for a way that runs through nothing
+/// else, and the summary does not say how many transfers it took.
+#[test]
+fn source_picture_names_own_wallets_only_for_a_plain_way() {
+    use report_design::Block;
+    use serde_json::json;
+    let node = |id: &str, direction: &str, wallet: &str| json!({"id":id,"node_type":"transaction","direction":direction,"wallet":wallet,"asset":"BTC"});
+    let edge = |from: &str, to: &str| json!({"from":from,"to":to,"link_type":"self_transfer","asset":"BTC","evidence_grade":"proven"});
+    let report = json!({
+        "report_options":{"omit_sections":["identifying_details"]},
+        "target":{"id":"d","direction":"inbound","asset":"BTC","required_amount_msat":5000,"amount_msat":5000},
+        "overview":{"target_date":"2026-03-04T20:30:45Z"},
+        "source_mix":[{"asset":"BTC","source_type":"fiat_purchase","amount_msat":5000,"count":3}],
+        "graph":{"nodes":[json!({"id":"s","node_type":"source"}),node("a","inbound","A"),node("b","outbound","A"),node("d","inbound","B")],
+            "edges":[edge("s","a"),edge("a","b"),edge("b","d")]},
+        "allocations":{"target_amount_msat":5000,"gross_matches_target":true,
+            "gross_source_requirement":[{"asset":"BTC","amount_msat":5000}]},
+        "disclosure_preview":{"payment_path":{"shared":false,"route":"ordinary","references":[]}}
+    });
+    let flow = |report: &serde_json::Value| {
+        let doc = statement(report.clone());
+        doc.sections
+            .iter()
+            .flat_map(|s| &s.blocks)
+            .find_map(|b| match b {
+                Block::Flow(flow) => Some(flow.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let summary = flow(&report);
+    assert_eq!(summary.wallets, Some(("Own wallets".into(), String::new())));
+    assert!(!summary.origins[0].detail.contains('3'));
+    let mut path = report.clone();
+    path["report_options"]["omit_sections"] =
+        json!(["identifying_details", "intermediate_details"]);
+    let (_, transfers) = flow(&path).wallets.unwrap();
+    assert!(
+        transfers.starts_with("1 "),
+        "received and sent on is no transfer"
+    );
+    for (field, value) in [
+        ("shared_transaction", json!({"id":"x"})),
+        ("evidence_grade", json!("owner_declared_gap")),
+        ("link_type", json!("coinjoin")),
+        ("deferred_privacy_hop", json!(true)),
+    ] {
+        let mut other = report.clone();
+        other["graph"]["edges"][2][field] = value;
+        assert!(flow(&other).wallets.is_none(), "{field}");
+    }
 }
 
 #[test]
@@ -543,25 +664,24 @@ fn compact_balance_only_combines_exact_same_asset_categories() {
     assert_eq!(ids, ["overview", "source_mix", "scope"]);
     // The opening picture: both sources enter in proportion, and the fee
     // leaves beside the declared amount. Every label is an exact figure.
-    let Block::Sankey(flow) = &doc.sections[1].blocks[0] else {
+    let Block::Flow(flow) = &doc.sections[1].blocks[0] else {
         panic!()
     };
-    let stops = flow.nodes.iter().map(|n| (n.x, n.reference.as_str()));
+    let origins: Vec<_> = flow
+        .origins
+        .iter()
+        .map(|o| (o.detail.as_str(), (o.share * 1e4).round()))
+        .collect();
     assert_eq!(
-        stops.collect::<Vec<_>>(),
-        [
-            (0, "0.00000008001 BTC"),
-            (0, "0.00000001999 BTC"),
-            (1, ""),
-            (2, "0.00000009 BTC"),
-            (2, "0.00000001 BTC"),
-        ]
+        origins,
+        [("0.00000008001 BTC", 8001.), ("0.00000001999 BTC", 1999.)]
     );
-    let widths = flow.bands.iter().map(|b| (b.x, (b.width * 1e4).round()));
-    assert_eq!(
-        widths.collect::<Vec<_>>(),
-        [(0, 8001.), (0, 1999.), (1, 9000.), (1, 1000.)]
-    );
+    assert_eq!(flow.amount, "0.00000009 BTC");
+    let (label, share) = flow.deducted.as_ref().unwrap();
+    assert!(label.ends_with("0.00000001 BTC"), "{label}");
+    assert_eq!((share * 1e4).round(), 1000.);
+    // Nothing says these funds passed through the holder's wallets.
+    assert!(flow.wallets.is_none());
     let Block::Kpis(items) = &doc.sections[0].blocks[0] else {
         panic!()
     };

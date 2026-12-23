@@ -445,7 +445,7 @@ fn a_case_saved_with_grades_prints_them_in_the_pdf() {
                 .sections
                 .iter()
                 .flat_map(|s| &s.blocks)
-                .any(|b| matches!(b, Block::Sankey(f) if f.bands.iter().any(|l| l.style=="gap"))));
+                .any(|b| matches!(b, Block::Line(f) if f.tracks.iter().any(|l| l.style=="gap"))));
             let links = document
                 .sections
                 .iter()
