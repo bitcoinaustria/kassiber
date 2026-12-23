@@ -148,6 +148,8 @@ pub fn select(app: &mut App, id: &str) {
     }
     let s = st(app);
     s.open.remove("proof-key");
+    // Every address's evidence has the same copy buttons; a check belongs to the one copied.
+    s.copied = None;
     s.selected = Some(id.to_owned());
 }
 
@@ -542,6 +544,13 @@ mod tests {
         rt.click("ke-cell-0-0");
         rt.frame(1. / 60.);
         assert!(rt.find("ke-proof").is_some() && rt.find("ke-list").is_none());
+        rt.click("ke-copy-out-0-0");
+        assert!(st(&mut rt.state).copied.is_some());
+        rt.update(|a, _| dismiss(a));
+        rt.frame(1. / 60.);
+        // The next address does not show the last one's copy check.
+        rt.click("ke-cell-0-1");
+        assert!(st(&mut rt.state).selected.is_some() && st(&mut rt.state).copied.is_none());
         rt.update(|a, _| dismiss(a));
         rt.frame(1. / 60.);
         rt.click("ke-open-list");
