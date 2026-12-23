@@ -173,6 +173,8 @@ pub(super) fn overview(
     let shared_to: BTreeSet<_> = shared.iter().map(|(_, b)| b).collect();
     let mut group: Vec<_> = (0..nodes.len()).collect();
     let mut legs = Vec::new();
+    // Received and sent on within one wallet: drawn as one stop, still listed.
+    let mut stays = Vec::new();
     // Every connection between two entries, for the line.
     let mut hops = Vec::new();
     // All that reaches the target, also straight from a source.
@@ -229,6 +231,12 @@ pub(super) fn overview(
                 "self_transfer" | "exchange_transfer"
             )
         {
+            stays.push(Leg {
+                from: a,
+                to: b,
+                style,
+                edge: e,
+            });
             let (left, right) = (group[a], group[b]);
             for g in &mut group {
                 if *g == right {
@@ -269,7 +277,11 @@ pub(super) fn overview(
     }
     let pairs: Vec<_> = legs.iter().map(|l| (group[l.from], group[l.to])).collect();
     let place = places(&pairs, nodes.len())?;
-    legs.sort_by_key(|l| (place[group[l.from]], group[l.from], group[l.to]));
+    let mut rows: Vec<_> = legs.iter().chain(&stays).collect();
+    rows.sort_by_key(|l| {
+        let (from, to) = (group[l.from], group[l.to]);
+        (place[from], from, from != to, to, l.from, l.to)
+    });
     let t = |key: &str| lang.t(key);
     let endpoint = |i: usize| {
         format!(
@@ -286,7 +298,7 @@ pub(super) fn overview(
         "source" => t("sof.col.source"),
         _ => t("sof.transfer"),
     };
-    let rows_data = legs.iter().map(|l| {
+    let rows_data = rows.iter().map(|l| {
         vec![
             Cell::Text(endpoint(l.from)),
             Cell::Text(endpoint(l.to)),

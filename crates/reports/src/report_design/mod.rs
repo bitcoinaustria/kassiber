@@ -550,6 +550,27 @@ impl Document {
             })
             .sum()
     }
+    /// The note that the report's own period is still running. The PDF and
+    /// XLSX show it with the scope; the CSV summary and manifest carry it.
+    fn period_notice(&self) -> Option<&str> {
+        let year = self.lang.t("at.open_year").split('{').next()?;
+        let period = self.lang.t("scope.future_end");
+        self.sections
+            .iter()
+            .flat_map(|s| &s.blocks)
+            .find_map(|b| match b {
+                Block::Note { text, accent: true } if text == period || text.starts_with(year) => {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+    }
+    /// One general note per document, whatever its format. A statement on the
+    /// source of funds explains itself.
+    fn disclaimer(&self) -> Option<&'static str> {
+        (!matches!(self.kind, "source_funds" | "transaction_confirmation"))
+            .then(|| self.lang.t("doc.disclaimer"))
+    }
     /// The input version as the footer prints it; unknown is `—`.
     fn version_text(&self) -> String {
         self.input_version
@@ -1325,9 +1346,9 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
         if doc.privacy_mode || doc.kind == "transaction_confirmation" {
             kassiber_envelope::set(&mut meta, "compact_statement", Value::Bool(true));
         }
-    } else {
-        // Source-of-funds statements already explain the holder's declaration.
-        kassiber_envelope::set(&mut meta, "disclaimer", s(lang.t("doc.disclaimer")));
+    }
+    if let Some(disclaimer) = doc.disclaimer() {
+        kassiber_envelope::set(&mut meta, "disclaimer", s(disclaimer));
     }
     if let Some(watermark) = &doc.watermark {
         kassiber_envelope::set(&mut meta, "watermark", s(watermark.as_str()));
@@ -1673,20 +1694,20 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
         summary_band(&mut summary, row, notice.into(), MUTED);
         row += 1;
     }
-    if let Some(watermark) = &doc.watermark {
+    if doc.watermark.is_some() {
         summary_band(
             &mut summary,
             row,
-            format!("{watermark} — {}", doc.lang.t("draft.notice")),
+            doc.lang.t("draft.notice").into(),
             TEXT_TOTAL,
         );
         row += 1;
     }
-    if row == 2 {
-        row = 3;
-    } else {
+    if let Some(disclaimer) = doc.disclaimer() {
+        summary_band(&mut summary, row, disclaimer.into(), MUTED);
         row += 1;
     }
+    row = (row + 1).max(3);
     enum SummaryRow<'a> {
         Pair(&'a str, &'a Cell, Option<&'a str>),
         Note(&'a str),
@@ -1918,6 +1939,12 @@ pub fn csv(doc: &Document) -> Result<Vec<(String, Vec<u8>)>> {
     if let Some(notice) = doc.coverage_notice() {
         facts.push(("source_coverage", "notice", Cell::Text(notice.into())));
     }
+    if let Some(notice) = doc.period_notice() {
+        facts.push(("period", "notice", Cell::Text(notice.into())));
+    }
+    if let Some(disclaimer) = doc.disclaimer() {
+        facts.push(("report", "disclaimer", Cell::Text(disclaimer.into())));
+    }
     if doc.watermark.is_some() {
         facts.push(("draft", "status", Cell::Text("draft".into())));
     }
@@ -2019,6 +2046,9 @@ pub fn csv(doc: &Document) -> Result<Vec<(String, Vec<u8>)>> {
     }
     if let Some(notice) = doc.coverage_notice() {
         kassiber_envelope::set(&mut manifest, "source_coverage_notice", s(notice));
+    }
+    if let Some(notice) = doc.period_notice() {
+        kassiber_envelope::set(&mut manifest, "period_notice", s(notice));
     }
     if doc.watermark.is_some() {
         kassiber_envelope::set(&mut manifest, "draft", Value::Bool(true));

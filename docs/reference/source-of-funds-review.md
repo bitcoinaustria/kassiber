@@ -445,8 +445,8 @@ of names. They do not identify a protocol or prove ownership.
 
 An S-number identifies a source. A T-number identifies a wallet or exchange
 entry in this report. Two wallets can record the same Bitcoin transaction.
-When its ID is disclosed, click the T-number in the diagram to see the full
-ID and all corresponding entries. Click an entry in the register to see its
+When its ID is disclosed, click the T-number in the table under the line to see
+the full ID and all corresponding entries. Click an entry in the register to see its
 transaction details when included. Short hashes also link to the register.
 The title on later pages returns to the cover.
 

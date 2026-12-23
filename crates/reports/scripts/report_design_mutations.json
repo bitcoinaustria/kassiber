@@ -258,8 +258,8 @@
   {
     "id": "report-disclaimer-pdf",
     "file": "crates/reports/src/report_design/mod.rs",
-    "find": "        kassiber_envelope::set(&mut meta, \"disclaimer\", s(lang.t(\"doc.disclaimer\")));",
-    "replace": "",
+    "find": ".then(|| self.lang.t(\"doc.disclaimer\"))",
+    "replace": ".then_some(\"-\")",
     "expect_failing": ["the_full_report_places_the_layer_and_the_notice"],
     "rule": "Regular report PDFs include the shared disclaimer."
   },
@@ -614,5 +614,29 @@
     "replace": "        if b == dest && !source(a) {\n            received",
     "expect_failing": ["branched_path_keeps_lanes_apart_and_amounts_exact"],
     "rule": "The end of the path shows everything the target received."
+  },
+  {
+    "id": "source-flow-ungraded",
+    "file": "crates/reports/src/report_design/source_funds/flow.rs",
+    "find": "\"proven\" | \"owner_confirmed\"\n",
+    "replace": "\"proven\" | \"owner_confirmed\" | \"None\" | \"\"\n",
+    "expect_failing": ["source_picture_names_own_wallets_only_for_a_plain_way"],
+    "rule": "A link without a grade may be a gap, so the picture does not vouch for the way."
+  },
+  {
+    "id": "source-path-table-complete",
+    "file": "crates/reports/src/report_design/source_funds/journey.rs",
+    "find": "legs.iter().chain(&stays).collect();",
+    "replace": "legs.iter().collect();",
+    "expect_failing": ["wallet_overview_uses_the_disclosed_amounts_and_preserves_a_declared_gap"],
+    "rule": "The table under the path lists every connection."
+  },
+  {
+    "id": "design-csv-open-period",
+    "file": "crates/reports/src/report_design/mod.rs",
+    "find": "        facts.push((\"period\", \"notice\", Cell::Text(notice.into())));",
+    "replace": "        let _ = notice;",
+    "expect_failing": ["austrian_model_matches_python_and_renders_deterministically"],
+    "rule": "The CSV says when the tax year is still running."
   }
 ]

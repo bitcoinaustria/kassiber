@@ -392,7 +392,12 @@
         if b.wallets.at(1) != "" { linebreak(); text(size: 8pt, fill: muted, b.wallets.at(1)) }
       })))
     }
-    place(top + left, dx: x2, dy: lift, rect(width: 5pt, height: full - 1pt, radius: 1.2pt, fill: ink))
+    // The black end is what arrived, the grey one below it what was deducted.
+    let gone = if b.deducted == none { 0pt } else { calc.max(1.5pt, b.deducted.at(1) * (full - 1pt)) }
+    place(top + left, dx: x2, dy: lift, rect(width: 5pt, height: full - 1pt - gone, radius: 1.2pt, fill: ink))
+    if b.deducted != none {
+      place(top + left, dx: x2, dy: lift + full - 1pt - gone, rect(width: 5pt, height: gone, fill: rgb("#a9a9b1")))
+    }
     let room = width - x2 - 14pt
     let amount(size) = text(size: size, weight: 600, fill: ink, b.amount)
     place(top + left, dx: x2 + 14pt, dy: lift, box(width: room, height: full - 1pt, align(left + horizon, {
@@ -404,9 +409,9 @@
     })))
     if b.deducted != none {
       let y = lift + full - 1pt
-      let x = x2 - 12pt
+      let x = x2 + 2.5pt
       place(top + left, curve(stroke: 1.1pt + rgb("#a9a9b1"),
-        curve.move((x, y)), curve.cubic((x, y + 11pt), (x + 5pt, y + 14pt), (x2 + 9pt, y + 14pt))))
+        curve.move((x, y)), curve.cubic((x, y + 10pt), (x + 2pt, y + 14pt), (x2 + 11pt, y + 14pt))))
       place(top + left, dx: x2 + 14pt, dy: y + 10pt, box(width: room, { set par(leading: 3.5pt); text(size: 8pt, fill: muted, b.deducted.at(0)) }))
     }
   })

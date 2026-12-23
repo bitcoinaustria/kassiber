@@ -333,6 +333,21 @@ fn check_values(document: &report_design::Document, report: &serde_json::Value, 
         made <= year,
         "{name}: open year"
     );
+    // The spreadsheet and the CSV say the same as the PDF, and carry the one
+    // general note.
+    let files = report_design::csv(document).unwrap();
+    let file = |wanted: &str| {
+        let (_, bytes) = files.iter().find(|(n, _)| n == wanted).unwrap();
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let xlsx = serde_json::to_string(&report_design::xlsx_document(document)).unwrap();
+    for text in [&file("summary.csv"), &file("manifest.json"), &xlsx] {
+        assert_eq!(text.contains(&notice), made <= year, "{name}: open year");
+    }
+    let general = report_design::Lang::De.t("doc.disclaimer");
+    for text in [&file("summary.csv"), &xlsx] {
+        assert_eq!(text.matches(general).count(), 1, "{name}: one disclaimer");
+    }
 }
 
 /// The session's book named its wallet `AustrianE1kv`: one word the

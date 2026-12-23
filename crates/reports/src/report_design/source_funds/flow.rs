@@ -78,7 +78,11 @@ pub(super) fn own_transfers(graph: &Value) -> Option<usize> {
                 text(edge, "link_type").as_str(),
                 "self_transfer" | "exchange_transfer"
             )
-            || text(edge, "evidence_grade") == "owner_declared_gap"
+            // An ungraded link may be a declared gap.
+            || !matches!(
+                text(edge, "evidence_grade").as_str(),
+                "proven" | "owner_confirmed"
+            )
             || !truthy(value(from, "wallet"))
         {
             return None;

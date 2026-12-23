@@ -393,6 +393,12 @@ fn wallet_overview_uses_the_disclosed_amounts_and_preserves_a_declared_gap() {
     assert_eq!(line.tracks.len(), 1);
     assert_eq!(line.tracks[0].style, "gap");
     assert!(line.legend.iter().any(|(style, _)| *style == "gap"));
+    // One stop on the line, every connection in the table under it.
+    let rows = doc.sections.iter().flat_map(|s| &s.blocks).find_map(|b| {
+        let Block::Table(t) = b else { return None };
+        (t.id == "journey_legs").then_some(t.rows.len())
+    });
+    assert_eq!(rows, Some(4));
     let mut executive = report.clone();
     executive["report_options"] = json!({"omit_sections":["flow_links"]});
     let executive = statement(executive);
@@ -734,6 +740,8 @@ fn source_picture_names_own_wallets_only_for_a_plain_way() {
     for (field, value) in [
         ("shared_transaction", json!({"id":"x"})),
         ("evidence_grade", json!("owner_declared_gap")),
+        // Saved without grades: a declared gap would look like any link.
+        ("evidence_grade", json!(null)),
         ("link_type", json!("coinjoin")),
         ("deferred_privacy_hop", json!(true)),
     ] {

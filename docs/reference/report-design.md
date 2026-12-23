@@ -183,12 +183,15 @@ country generator the registry lists (Austria's layer predates the hook and
 stays inline). XLSX and CSV exports carry the
 [country preview notice](tax-countries.md#preview-countries) where applicable.
 Regular PDF reports carry a short disclaimer about the recorded data and
-tax advice once in the first page footer and nowhere else. Source-of-funds
+tax advice once in the first page footer and nowhere else. XLSX shows it on the
+summary sheet and the CSV summary as `report,disclaimer`. Source-of-funds
 statements have their own scope note.
 
 A caveat appears only when it applies to this report, once, and before the
 figures it affects: a tax year or period that is still running, and sources that
-do not reach its end, are noted with the scope on page one. The table of those
+do not reach its end, are noted with the scope on page one. The CSV summary
+(`period,notice`) and manifest (`period_notice`) carry the first, as they do the
+second. The table of those
 sources stays with the open issues. Text for the book's owner (which command to
 run, what to check before sharing) belongs in the app, not in a document
 someone else reads.
