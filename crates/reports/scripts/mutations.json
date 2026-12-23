@@ -12689,5 +12689,15 @@
       "a_node_result_is_fees_earned_less_what_the_channels_cost"
     ],
     "rule": "A transaction the owner excluded pays no opening fee."
+  },
+  {
+    "id": "lightning-result-shared-funding",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "int(row, \"fee\") / int(row, \"channels\").max(1)",
+    "replace": "int(row, \"fee\")",
+    "expect_failing": [
+      "nodes_funded_together_share_the_fee"
+    ],
+    "rule": "A funding transaction's fee is counted once, however many nodes it funded."
   }
 ]
