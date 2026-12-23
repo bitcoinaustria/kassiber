@@ -1045,6 +1045,49 @@ pub fn bark_wallet_history_status(
     }
 }
 
+/// Where a store's Cashu payments end up, from the plugin's configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CashuMode {
+    /// Every accepted token stays in the store's Cashu wallet.
+    Held,
+    /// Some or all tokens are paid on to the store's Lightning wallet.
+    Lightning,
+    /// The plugin did not say, or named a mode this build does not know.
+    Unknown,
+}
+
+impl CashuMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CashuMode::Held => "held",
+            CashuMode::Lightning => "lightning",
+            CashuMode::Unknown => "unknown",
+        }
+    }
+}
+
+fn cashu_mode_of(config: &Value) -> CashuMode {
+    match field(config, "paymentModel") {
+        Value::Str(name) => match name.as_str() {
+            Some("TrustedMintsOnly") => CashuMode::Held,
+            Some("HoldWhenTrusted" | "AutoConvert") => CashuMode::Lightning,
+            _ => CashuMode::Unknown,
+        },
+        _ => CashuMode::Unknown,
+    }
+}
+
+/// Reads the store's Cashu payment mode. An older plugin without the route
+/// or a key that may not read it answers `Unknown`.
+pub fn cashu_mode(reads: Reads<'_>, store_id: &str) -> Result<CashuMode> {
+    let path = format!("{}/cashu", store_path(store_id));
+    match reads.optional(&path, &[], &[403, 404]) {
+        Ok((config, None)) => Ok(cashu_mode_of(&config)),
+        Ok((_, Some(_))) => Ok(CashuMode::Unknown),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod wallet_history_tests {
     use super::*;

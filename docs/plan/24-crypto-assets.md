@@ -39,8 +39,9 @@ Bitcoin and Liquid only.
 - **Pricing.** Trades carry the exchange's own execution value
   (`exchange_execution`, `exact`) for any asset; no rate provider is needed.
   Rows without an execution value (deposits, rewards, airdrops) stay unpriced
-  and land in the existing `missing_price` review until priced; the rates
-  crate stays BTC-only for now.
+  and land in the existing `missing_price` review until priced. Since
+  2026-12-22 the rates cache holds any coin, and one press loads the hourly
+  history of the coins concerned ([price history](../reference/price-history.md)).
 - **Counter-leg swap pricing** (2026-11-14). A swap is one trade, so when
   journal processing prices its Bitcoin (or Liquid Bitcoin) leg from the
   rates cache, the same pass values the other leg at that value and copies
@@ -50,8 +51,8 @@ Bitcoin and Liquid only.
   pairs that exist, so an unpaired, re-paired, excluded or hand-priced Bitcoin
   leg never leaves a stale basis on the other leg. No new rate source and no egress: it only uses a cached
   rate the book already has. A crypto-to-crypto swap without a Bitcoin leg
-  stays unpriced in review, and no asset is ever priced from a rate of its
-  own the rates layer does not have. It lives in the one place rows are
+  takes one value from the coins' own cached rates and stays unpriced in review
+  without one. It lives in the one place rows are
   priced from the cache (`journals/src/prebuild/pricing.rs`).
 - **Withdrawals to an own untracked wallet** (2026-11-14). No chain observer
   exists for other assets, so an exchange withdrawal of ETH to the owner's
