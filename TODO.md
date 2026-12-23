@@ -2121,6 +2121,8 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   book and finding each wallet's Altbestand take seconds.
 - [ ] Planned sales: stop designating Neubestand at a loss once the year's base is
   used up. The tax is the same today, but it can take more sales than needed.
+- [ ] Planned sales: rank every asset's Neubestand by its gain. A book that spells
+  Liquid Bitcoin both `LBTC` and `L-BTC` can get a plan that is not the cheapest.
 - [ ] Planned sales with loans: offer collateral that came back to another own
   wallet (left out today, so the plan understates what can be sold), and check
   that a loan beside a paired channel open in one wallet does not block.
