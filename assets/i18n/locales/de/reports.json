@@ -97,6 +97,8 @@
     "gain": "Gewinn mit {{amount}} zu {{price}}",
     "hidden": "Zeige Beträge an, um einen Verkauf zu planen",
     "nothing": "In diesem Buch gibt es keine Bitcoin zum Verkaufen.",
+    "correct": "Verkaufe {{amount}} zu {{price}}",
+    "noPrice": "Gib einen Preis für einen Bitcoin ein. In diesem Buch gibt es noch keinen.",
     "how": "Was du verkaufst",
     "alt": "Altbestand, steuerfrei",
     "neu": "Neubestand, steuerpflichtig",

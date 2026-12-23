@@ -41,6 +41,8 @@ pub struct Ui {
     submitted: Value,
     result: Value,
     error: Option<String>,
+    /// The core refused the amount or the price itself, so both stay on the page to correct.
+    correct: bool,
     book: Option<String>,
     generation: u64,
     busy: bool,
@@ -226,9 +228,12 @@ fn answered(a: &mut App, r: &Reply) {
     let ui = &mut a.reports.plan;
     ui.pending = None;
     if r.error.is_some() {
+        let code = r.error_detail["code"].as_str();
         ui.result = Value::Null;
-        ui.error = Some(match r.error_detail["code"].as_str() {
+        ui.correct = code == Some("validation");
+        ui.error = Some(match code {
             Some("nothing_to_sell") => label("nothing"),
+            Some("validation") if ui.submitted.get("price").is_none() => label("noPrice"),
             _ => super::books::settings::refused(r),
         });
         return;
@@ -241,6 +246,14 @@ fn answered(a: &mut App, r: &Reply) {
     let asked = number(&ui.submitted["amount"]);
     let total = Stack::of(plan).total();
     if asked > total && total > 0.0 {
+        if ui
+            .sell()
+            .is_none_or(|draft| draft["amount"] != ui.submitted["amount"])
+        {
+            // The amount was changed meanwhile: that one is asked next.
+            ui.due.get_or_insert(clock);
+            return;
+        }
         // More than there is: settle on all of it, as dragging to the end does.
         if !ui.result.is_object() {
             ui.result = plan.clone();
@@ -254,6 +267,7 @@ fn answered(a: &mut App, r: &Reply) {
     }
     let first = ui.submitted.get("amount").is_none();
     ui.result = plan.clone();
+    ui.correct = false;
     if first && ui.amount.text.is_empty() {
         // The marker starts where tax does, on an amount the line can show in full.
         ui.amount = TextEdit::new(all_of(btc(&ui.result["amount_msat"]), total));
@@ -345,7 +359,11 @@ fn written(amount: f64, step: f64) -> String {
 
 /// `part` of a stack of `total`, rounded down to an amount the line shows in full.
 fn all_of(part: f64, total: f64) -> String {
-    let step = step(total);
+    let mut step = step(total);
+    if part > 0.0 && part < step {
+        // A sliver of a large stack keeps digits of its own instead of becoming nothing.
+        step = 10f64.powi((part.log10().floor() as i32 - 2).clamp(-11, 0));
+    }
     written((part / step + 1e-9).floor() * step, step)
 }
 
@@ -672,6 +690,8 @@ pub fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     let ink = inks(tk);
     let (figure, words) = if hidden {
         plain(label("hidden"))
+    } else if ui.correct {
+        (None, line(app, tk, "correct", ("", tk.fg)))
     } else if let Some(error) = &ui.error {
         plain(error.clone())
     } else if best.is_object() {
@@ -724,6 +744,15 @@ pub fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 }))
                 .child(words),
         );
+    if let Some(error) = ui.error.as_ref().filter(|_| ui.correct && !hidden) {
+        card = card.child(
+            text(error.clone())
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap()
+                .role("status"),
+        );
+    }
     if let Some(stack) = known.filter(|_| !hidden) {
         let w = lc::page_w(app, cx, tk) - 2.0 * pad - 2.0;
         card = card.child(stack_bar(tk, ui, stack, w, tk.r(0.75)));
@@ -901,10 +930,55 @@ mod tests {
         let ui = &a.reports.plan;
         assert_eq!(ui.amount.text.replace(',', "."), "13.22");
         assert!(ui.result["best"].is_object() && ui.error.is_none() && ui.due.is_some());
+        // A smaller amount typed while the too large one was asked about stays.
+        a.reports.plan.amount = TextEdit::new("50");
+        ask(&mut a);
+        a.reports.plan.amount = TextEdit::new("3");
+        answer(
+            &mut a,
+            json!({"amount_msat": 5_000_000_000_000_u64, "tax_country": "at",
+            "stack": stack, "best": null}),
+        );
+        assert_eq!(a.reports.plan.amount.text, "3");
+        assert!(a.reports.plan.due.is_some());
         // A cleared field waits for the next number instead of filling itself.
         a.reports.plan.amount = TextEdit::default();
         ask(&mut a);
         assert!(a.reports.plan.pending.is_none() && a.reports.plan.amount.text.is_empty());
+    }
+
+    #[test]
+    fn a_missing_price_keeps_the_fields_to_type_it() {
+        let mut a = crate::app::tests::quiet_app();
+        open(&mut a);
+        ask(&mut a);
+        let refusal = Reply {
+            kind: "ui.profiles.settings".into(),
+            data: Value::Null,
+            error: Some("Give a price for one BTC.".into()),
+            error_detail: json!({"code": "validation"}),
+            elapsed: std::time::Duration::ZERO,
+        };
+        answered(&mut a, &refusal);
+        assert!(a.reports.plan.correct && a.reports.plan.error.is_some());
+        a.reports.plan.price = TextEdit::new("90000");
+        edited(&mut a);
+        // The fields stay while the next answer is on its way.
+        assert!(a.reports.plan.correct && a.reports.plan.error.is_none());
+        a.clock += SETTLE;
+        ask(&mut a);
+        assert_eq!(a.reports.plan.submitted, json!({"price": "90000"}));
+    }
+
+    #[test]
+    fn a_sliver_of_altbestand_is_not_rounded_away() {
+        for (part, total, text) in [
+            (0.0001, 1.0, "0.0001"),
+            (0.000_123_45, 13.2, "0.000123"),
+            (9.524_19, 13.2296, "9.52"),
+        ] {
+            assert_eq!(all_of(part, total).replace(',', "."), text);
+        }
     }
 
     #[test]

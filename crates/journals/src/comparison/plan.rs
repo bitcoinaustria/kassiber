@@ -88,7 +88,8 @@ impl Sell {
     }
 
     /// The sale's instant, as the ledger reads a stored one.
-    fn at(&self, now: &str, year_start: &str, cut: Cut<'_>, last: &str) -> Result<Value> {
+    fn at(&self, now: &str, year_start: &str, cut: Cut<'_>, book: &Prepared) -> Result<Value> {
+        let (last, last_text) = (book.last.as_str(), book.last_text.as_str());
         let raw = match self.at.as_deref().map(str::trim) {
             None => now.max(last).to_owned(),
             // A tax year is named for the calendar year of its first day.
@@ -102,7 +103,10 @@ impl Sell {
             Some(instant) => instant.to_owned(),
         };
         let us = time::parse(&raw).ok_or_else(|| invalid("Expected a day such as 2027-01-15."))?;
-        if time::parse(last).is_some_and(|last| us < last) {
+        // The engine orders rows by their stored text, so the sale is written
+        // in UTC and must follow the last row by its text as well.
+        let raw = time::format(us).ok_or_else(|| invalid("Expected a day such as 2027-01-15."))?;
+        if time::parse(last).is_some_and(|last| us < last) || raw.as_str() < last_text {
             return Err(invalid(format!(
                 "Choose a day after the last booked transaction ({}).",
                 &last[..last.len().min(10)]
@@ -199,8 +203,10 @@ pub struct Prepared {
     pub(super) key: Key,
     pub(super) snapshot: String,
     request: LedgerRequest,
-    /// The latest row's time.
+    /// The latest row's time, and the greatest one as text, by which the
+    /// engine orders. They differ only between rows with different offsets.
     last: String,
+    last_text: String,
     booked: Vec<Booked>,
     held: Vec<Held>,
     price: Option<Decimal>,
@@ -223,6 +229,13 @@ impl Prepared {
             .max_by_key(|row| time::parse(row.ts.raw()))
             .map(|row| row.ts.raw().to_owned())
             .unwrap_or_default();
+        let last_text = request
+            .rows
+            .iter()
+            .map(|row| row.ts.raw())
+            .max()
+            .unwrap_or_default()
+            .to_owned();
         let taxed: BTreeMap<&str, &Row> = request
             .rows
             .iter()
@@ -255,6 +268,7 @@ impl Prepared {
             key,
             snapshot,
             last,
+            last_text,
             booked,
             held: holdings(state, &request)?,
             price,
@@ -694,7 +708,7 @@ pub(super) fn options(
     let asked = sell.msat()?;
     let currency = settings["fiat_currency"].as_str().unwrap_or_default();
     let year_start = settings["tax_year_start"].as_str().unwrap_or("01-01");
-    let ts = sell.at(now, year_start, cut, &book.last)?;
+    let ts = sell.at(now, year_start, cut, book)?;
     let (price, source) = sell.price(book.price.as_ref())?;
     let raw = ts["raw"].as_str().unwrap_or_default().to_owned();
     let year = cut

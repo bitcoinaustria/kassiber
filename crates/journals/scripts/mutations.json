@@ -6220,6 +6220,16 @@
     "rule": "An asset's Neubestand that sells at a loss goes before Altbestand, another's gain after it."
   },
   {
+    "id": "planned-sale-follows-in-the-engines-order",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "        let raw = time::format(us).ok_or_else(",
+    "replace": "        let raw = Some(raw).ok_or_else(",
+    "expect_failing": [
+      "an_austrian_planned_sale_prices_each_wallet_and_nets_the_years_losses"
+    ],
+    "rule": "A planned sale follows the last booked row in the engine's order by text."
+  },
+  {
     "id": "planned-sale-tax-is-the-years-change",
     "file": "crates/journals/src/comparison/plan.rs",
     "find": "            .map(|((after, _), (later, _))| (after - before, later)))",
