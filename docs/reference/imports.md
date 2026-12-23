@@ -277,6 +277,17 @@ Generic wallet imports accept JSON arrays or CSV files with these fields:
 
 `amount` should be positive. If you pass a negative amount, Kassiber normalizes it and infers direction when possible.
 
+### Ecash tokens
+
+A Cashu token is money: whoever reads it can spend it. Every import replaces a
+token (`cashuA…`, `cashuB…`) in any field of a row, its stored evidence
+included, with `ecash-token-removed:` and a short fingerprint before anything
+is written, so a file that holds one never makes the book a hot wallet. The
+fingerprint is the same each time, so importing the file again still finds its
+rows. Logs and text sent to an AI provider drop tokens like private keys.
+Kassiber does not change the file itself, and a file you attach to a
+transaction is kept as it is: remove tokens from it first.
+
 ### Fees on sends
 
 A send's amount and fee fit two readings: 25,418 sat with a 418 sat fee is
@@ -1827,6 +1838,16 @@ show the applied price source separately from the payment quote. A payment
 removed from its settled invoice remains visible as evidence and loses
 its current quote. Verified quotes use the active language and are hidden
 when amounts are hidden.
+
+A [Numo](backends.md#cashu-ecash) sale of items names its rate in the basket
+Numo attaches to the invoice (`posData.bitcoinPrice`, in the basket's
+currency), because the invoice itself is in sats (owner, 2026-12-23). That
+rate counts as the payment's quote and is stored with it as `rateSource`
+`numo_basket`; a tip is priced at it too. It is used only when the invoice is
+in sats, names no order, and asks for at least the basket's sats. The store's
+API key writes the basket: BTCPay's public Point of Sale and pay button do
+not pass one on. Invoices stored before this rule take the rate when a sync
+reads them again.
 
 User-entered prices and applied commercial reviews take precedence.
 Wallet sync checks for competing claims across stores before applying a

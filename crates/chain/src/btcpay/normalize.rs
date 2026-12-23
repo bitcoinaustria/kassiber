@@ -5,6 +5,7 @@
 use super::payment_methods as methods;
 use super::url::{from_py, urlsplit};
 use kassiber_envelope::{dict, get, py_str, s, truthy, AppError};
+use kassiber_pydecimal::{finite_price, Context, Decimal};
 use kassiber_pyjson::{Key, PyStr, Value};
 use sha2::{Digest, Sha256};
 
@@ -260,10 +261,18 @@ fn app_route(order_url: Option<&PyStr>) -> (Option<String>, Option<String>) {
     (None, None)
 }
 
+/// `posData` as an object. Numo sends its basket as JSON text, which BTCPay
+/// passes through.
+fn pos_object(pos_data: &Value) -> Option<Value> {
+    let value = match pos_data {
+        Value::Str(raw) => kassiber_pytext::loads(raw.as_str()?).ok()?,
+        other => other.clone(),
+    };
+    is_dict(&value).then_some(value)
+}
+
 fn pos_label(pos_data: &Value) -> Option<PyStr> {
-    if !is_dict(pos_data) {
-        return None;
-    }
+    let pos_data = &pos_object(pos_data)?;
     for key in [
         "title",
         "name",
@@ -275,13 +284,16 @@ fn pos_label(pos_data: &Value) -> Option<PyStr> {
             return Some(value);
         }
     }
-    let Value::List(cart) = field(pos_data, "cart") else {
-        return None;
+    // `cart` is BTCPay's own Point of Sale, `items` a Numo basket.
+    let (cart, keys) = match (field(pos_data, "cart"), field(pos_data, "items")) {
+        (Value::List(cart), _) => (cart, ["title", "id"]),
+        (_, Value::List(items)) => (items, ["displayName", "name"]),
+        _ => return None,
     };
     let titles: Vec<PyStr> = cart
         .iter()
         .filter(|item| is_dict(item))
-        .filter_map(|item| stripped(field(item, "title")).or_else(|| stripped(field(item, "id"))))
+        .filter_map(|item| keys.iter().find_map(|key| stripped(field(item, key))))
         .collect();
     if titles.is_empty() {
         return None;
@@ -773,6 +785,64 @@ fn invoice_evidence(invoice: &Value) -> Value {
     copy
 }
 
+/// The exchange rate a Numo sale was made at.
+struct BasketQuote {
+    currency: PyStr,
+    rate: String,
+    /// The whole invoice in that currency, tip included.
+    total: String,
+}
+
+/// Numo creates its invoices in sats, so BTCPay states no fiat rate for them;
+/// the rate that turned the shown price into sats is in the basket Numo
+/// attaches. Only the store's API key can write that basket: BTCPay's public
+/// Point of Sale rewrites `posData` to its own fields and always sets an
+/// order, which Numo does not.
+fn numo_quote(invoice: &Value, metadata: &Value) -> Option<BasketQuote> {
+    let ordered = ["orderId", "orderUrl"]
+        .iter()
+        .any(|key| truthy(field(invoice, key)) || truthy(field(metadata, key)));
+    if ordered || text(field(invoice, "currency")) != "SATS".into() {
+        return None;
+    }
+    let basket = pos_object(field(metadata, "posData"))?;
+    if !matches!(field(&basket, "items"), Value::List(items) if !items.is_empty()) {
+        return None;
+    }
+    let Value::Str(currency) = field(&basket, "currency") else {
+        return None;
+    };
+    let code = currency.as_str()?;
+    if code.len() != 3 || code == "BTC" || !code.bytes().all(|b| b.is_ascii_uppercase()) {
+        return None;
+    }
+    let (price, sats) = (
+        field(&basket, "bitcoinPrice"),
+        field(&basket, "totalSatoshis"),
+    );
+    if !matches!(price, Value::Float(_) | Value::Int(_)) || !matches!(sats, Value::Int(_)) {
+        return None;
+    }
+    let decimal = |v: &Value| finite_price(&from_py(&text(v))).ok();
+    let (rate, basket_sats) = (decimal(price)?, decimal(sats)?);
+    let charged = decimal(field(invoice, "amount"))?;
+    let context = Context::RP2;
+    // A tip adds to the basket; an invoice for less is not this sale's.
+    let tip = charged.sub(&basket_sats, &context).ok()?;
+    if !rate.is_positive() || !basket_sats.is_positive() || tip.is_negative() {
+        return None;
+    }
+    let total = charged
+        .mul(&rate, &context)
+        .and_then(|v| v.div(&Decimal::from(100_000_000u64), &context))
+        .ok()?;
+    Some(BasketQuote {
+        currency: currency.clone(),
+        rate: rate.to_canonical(),
+        total: total.to_canonical(),
+    })
+}
+
 /// `_normalize_invoice_provenance`.
 pub fn normalize_invoice(
     store_id: &PyStr,
@@ -784,7 +854,18 @@ pub fn normalize_invoice(
             "BTCPay invoice record was not a JSON object".into(),
         ));
     }
-    let evidence = invoice_evidence(invoice);
+    let mut evidence = invoice_evidence(invoice);
+    let quote = numo_quote(&evidence, &invoice_metadata(&evidence));
+    if let (Some(quote), Value::List(payments)) = (&quote, field(&evidence, "payments")) {
+        // The stored invoice and payment stay identical, and each names where
+        // its rate comes from. `paymentMethods` keeps BTCPay's own.
+        let mut payments = payments.clone();
+        for payment in payments.iter_mut().filter(|p| is_dict(p)) {
+            kassiber_envelope::set(payment, "rate", s(quote.rate.as_str()));
+            kassiber_envelope::set(payment, "rateSource", s("numo_basket"));
+        }
+        kassiber_envelope::set(&mut evidence, "payments", Value::List(payments));
+    }
     let invoice = &evidence;
     let invoice_id = either(&[field(invoice, "id"), field(invoice, "invoiceId")]);
     if !truthy(invoice_id) {
@@ -802,7 +883,16 @@ pub fn normalize_invoice(
     let origin = classify_origin(invoice, &metadata, order_id.as_ref(), titles);
     let mut normalized = Vec::new();
     for payment in payments.iter().filter(|p| is_dict(p)) {
-        normalized.push(normalize_payment(invoice, payment)?);
+        let mut payment = normalize_payment(invoice, payment)?;
+        if let Some(quote) = &quote {
+            kassiber_envelope::set(
+                &mut payment,
+                "invoice_currency",
+                Value::Str(quote.currency.clone()),
+            );
+            kassiber_envelope::set(&mut payment, "invoice_amount", s(quote.total.as_str()));
+        }
+        normalized.push(payment);
     }
     let mut record = dict([
         ("store_id", Value::Str(store_id.clone())),

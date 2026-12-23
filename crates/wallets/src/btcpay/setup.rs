@@ -38,6 +38,9 @@ pub fn reason(code: &str) -> Option<&'static str> {
         "lightning_payment_ledger" => "Kassiber cannot watch this store's Lightning node or wallet directly, so it books BTCPay's settled payments and completed payouts as the balance.",
         "lightning_bark_provenance" => "Kassiber can import this store's Bark wallet. Keep its Lightning invoices for reconciliation.",
         "plugin_payment_ledger" => "Plugin payment method: Kassiber books BTCPay's settled payments and completed payouts as the balance.",
+        "cashu_payment_ledger" => "Kassiber books BTCPay's settled Cashu payments and completed payouts as the balance. Ecash exported from BTCPay's Cashu wallet by hand is not reported and needs its own record.",
+        "cashu_settles_in_lightning" => "This store may pay Cashu on to Lightning, and a wallet in this book may already receive that money. Kassiber keeps the invoices as provenance so nothing counts twice. Choose the payment ledger if none of your tracked wallets receives this store's Lightning.",
+        "cashu_lightning_tracked" => "This store may pay Cashu on to Lightning, and this book already tracks its Lightning wallet. A payment ledger could count the same money twice.",
         "plugin_rail" => "Plugin payment method in an unknown currency; invoices are kept as provenance.",
         "import_bark_wallet_history" => "Import the store's whole Bark wallet from BTCPay: payments, sends, refreshes and their fees.",
         "bark_payment_ledger" => "Kassiber books BTCPay's settled Bark payments and completed payouts as the balance. Once the Bark plugin serves wallet history (0.10 or later) to a key that can view the wallet, the next sync switches to the whole Bark wallet and keeps the payments already booked.",
@@ -811,6 +814,37 @@ fn lightning_ledger_for_store<'a>(routes: &'a [Value], store: &Value) -> Option<
     })
 }
 
+/// The tracked wallet that receives a store's Lightning: one linked to the
+/// store, or the store's imported Bark wallet. Cashu the store converts to
+/// Lightning arrives there too, without a payment hash BTCPay would name.
+fn store_lightning_wallet<'a>(routes: &'a [Value], store: &Value) -> Option<&'a Value> {
+    routes.iter().find(|route| {
+        let action = field(route, "action");
+        field(route, "store_id") == store
+            && !truthy(field(route, "deprecated"))
+            && (action == &s("lightning_wallet")
+                || action == &s("wallet_source")
+                    && field(route, "payment_method_id") == &s(methods::BARK_PAYMENT_METHOD_ID))
+    })
+}
+
+/// [`store_lightning_wallet`] across every saved key for the same server.
+pub(crate) fn store_lightning_wallet_name(
+    conn: &Connection,
+    profile: &str,
+    backends: &Config,
+    backend: &str,
+    server_url: Option<&str>,
+    store: &str,
+) -> Result<Option<String>> {
+    let mut backends = backends.clone();
+    backends.merge(conn)?;
+    let mut names = same_server_backends(&backends, server_url)?;
+    names.push(backend.to_lowercase());
+    let existing = existing_routes(conn, profile, &names)?;
+    Ok(store_lightning_wallet(&existing, &s(store)).map(|r| text(field(r, "wallet"))))
+}
+
 pub(crate) fn bark_ledger_review_required(
     conn: &Connection,
     profile: &str,
@@ -1121,6 +1155,21 @@ pub fn plan(
                 entry(false, Some("shared_wallet_already_imported")),
             );
         }
+        let cashu_method = method_id == methods::CASHU_PAYMENT_METHOD_ID;
+        // Only `held` proves that no token reaches the store's Lightning.
+        let cashu_to_lightning = cashu_method && field(method, "cashu_mode") != &s("held");
+        let store_lightning =
+            store_lightning_wallet(&existing, field(method, "store_id")).is_some();
+        if cashu_to_lightning
+            && store_lightning
+            && truthy(field(field(&actions, "payment_ledger"), "available"))
+        {
+            set(
+                &mut actions,
+                "payment_ledger",
+                entry(false, Some("cashu_lightning_tracked")),
+            );
+        }
         set(method, "actions", actions);
         let rail = text(field(method, "rail"));
         let lightning_rail = rail == RAIL_LIGHTNING || rail == RAIL_LNURL;
@@ -1170,6 +1219,14 @@ pub fn plan(
                 "bark_payment_ledger"
             };
             (action, why) = ("payment_ledger", reason);
+        } else if cashu_method {
+            (action, why) = if cashu_to_lightning && store_lightning {
+                ("provenance_only", "cashu_lightning_tracked")
+            } else if cashu_to_lightning && has_lightning {
+                ("provenance_only", "cashu_settles_in_lightning")
+            } else {
+                ("payment_ledger", "cashu_payment_ledger")
+            };
         } else if rail != RAIL_ONCHAIN || !truthy(field(method, "sync_supported")) {
             (action, why) = if truthy(field(method, "ledger_group")) {
                 ("payment_ledger", "plugin_payment_ledger")
@@ -1252,6 +1309,16 @@ pub fn plan(
     // Keep an explicit ledger choice for a store that settles some Lightning
     // elsewhere. The default must not ask two routes to book the same payments.
     for method in &mut methods_list {
+        if field(field(method, "recommendation"), "reason") == &s("cashu_payment_ledger")
+            && field(method, "cashu_mode") != &s("held")
+            && bark_history_stores.contains(&text(field(method, "store_id")))
+        {
+            set(
+                method,
+                "recommendation",
+                recommendation("provenance_only", Value::Null, "cashu_lightning_tracked"),
+            );
+        }
         if field(field(method, "recommendation"), "reason") == &s("lightning_payment_ledger")
             && bark_history_stores.contains(&text(field(method, "store_id")))
         {

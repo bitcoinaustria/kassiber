@@ -1042,6 +1042,20 @@ projections stay Python. Progress and remaining work for this slice:
     not know the `coinos` kind, so Coinos Lightning, internal and ecash rows
     show as On-chain and the Exchange filter misses them; classify Coinos
     rows by their `raw_json.type` (Codex on #968).
+- [ ] Numo point of sale and Cashu ecash ([backends](docs/reference/backends.md#cashu-ecash)):
+  - [x] Book BTCPay's `CASHU` payments, or keep them as provenance where the
+    store's Lightning wallet already receives them.
+  - Check the Cashu plugin against a live regtest BTCPay with a test mint;
+    the rules follow its source.
+  - [x] Price a sale of items at the rate in its Numo basket (owner,
+    2026-12-23), and keep ecash tokens out of imported rows, logs and AI text.
+  - Refuse or clean an attachment that holds an ecash token; attached files
+    are stored as they are.
+  - Import Numo's own export for a phone used without BTCPay. Today's CSV
+    (v1.11) lists expired sales as completed, shows card sales in sats that
+    were never received, omits withdrawal fees and can hold spendable tokens.
+  - Keep card sales as merchant records only, never as bitcoin rows; Stripe
+    payments carry `numo_payment_id` for matching fees and payouts later.
 - [ ] Exchange backends: pin a self-signed certificate (the chain backends'
   confirmed trust-on-first-use `certificate`) for a self-hosted server such
   as Coinos; until then plain `http://` to another machine is refused and

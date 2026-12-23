@@ -852,6 +852,41 @@ fn payment_ledger(
             ])));
         }
     }
+    // Cashu the store converts to Lightning arrives in the store's Lightning
+    // wallet as well, and BTCPay names no payment hash that would show it.
+    // The mode can change after setup, so ask the plugin on each such sync.
+    if ids.iter().any(|id| id == methods::CASHU_PAYMENT_METHOD_ID) {
+        if let Some(owner) = setup::store_lightning_wallet_name(
+            env.conn,
+            scope.profile_id,
+            env.backends,
+            &name,
+            backend["url"].as_str(),
+            &store,
+        )? {
+            let (client, grant) =
+                env.client("wallets.sync", &scope.binding(&name, &store), backend, None)?;
+            let reads = fetch::Reads {
+                client: &client,
+                consent: &grant.0,
+                deadline: deadline(),
+                progress: env.progress,
+            };
+            let mode = fetch::cashu_mode(reads, &store)?;
+            if mode != fetch::CashuMode::Held {
+                return Err(AppError::new(
+                    "conflict",
+                    format!("Store {store} may pay its Cashu payments on to '{owner}', so '{label}' does not sync"),
+                )
+                .with_hint("Counting them in both wallets would overstate the balance and income. Archive this ledger and keep the store's Cashu invoices as provenance, or unlink the store's Lightning from that wallet if it does not receive them.")
+                .with_details(dict([
+                    ("reason", s("cashu_lightning_tracked")),
+                    ("wallet", s(owner.as_str())),
+                    ("cashu_mode", s(mode.as_str())),
+                ])));
+            }
+        }
+    }
     let mut bark_status = None;
     if bark::is_bark_ledger(config) {
         // Bark plugin 0.10 and later serve the whole wallet: switch to it and

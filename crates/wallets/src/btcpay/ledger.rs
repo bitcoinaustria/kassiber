@@ -282,7 +282,14 @@ pub fn records(
         let raw = kassiber_pyjson::dumps(&raw, &kassiber_pyjson::Options::new().sort_keys(true))
             .map_err(|e| AppError::new("internal_error", e.to_string()))?;
         let hash = field(&row, "payment_hash").clone();
-        let asset = field(&row, "asset");
+        // Records stored before Kassiber knew the Cashu plugin name its method
+        // as the asset; the plugin records every payment in BTC.
+        let bitcoin = s("BTC");
+        let asset = if methods::canonical(&method) == methods::CASHU_PAYMENT_METHOD_ID {
+            &bitcoin
+        } else {
+            field(&row, "asset")
+        };
         out.push(dict([
             ("id", field(&row, "stable_key").clone()),
             ("occurred_at", field(&row, "occurred_at").clone()),
@@ -493,6 +500,26 @@ mod tests {
             .map(|r| py_str(file_import::row_field(r, "fee")))
             .collect();
         assert_eq!(fees, ["0.0001", "7E-11", "0", "0"]);
+    }
+
+    // A payment stored before the Cashu rule, on an invoice BTCPay no longer
+    // lists, is never refreshed: it still names its method as the asset.
+    #[test]
+    fn cashu_payments_stored_as_an_altcoin_book_as_bitcoin() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE btcpay_provenance_records(profile_id, store_id, record_type, amount, occurred_at, stable_key, payment_method_id, status, asset, payment_hash, invoice_id, order_id, origin_kind, origin_label);
+             INSERT INTO btcpay_provenance_records VALUES
+               ('p', 's', 'payment', 10000000, '2026-01-01T00:00:00Z', 'old', 'CASHU-CHAIN', 'Settled', 'CASHU', NULL, 'i', NULL, 'pos', NULL),
+               ('p', 's', 'payment', 20000000, '2026-01-02T00:00:00Z', 'other', 'XMR-CHAIN', 'Settled', 'XMR', NULL, 'i', NULL, 'pos', NULL);",
+        )
+        .unwrap();
+        let (booked, _) = records(&conn, "p", "s", &["BTC-CASHU".into()]).unwrap();
+        let shown: Vec<_> = booked
+            .iter()
+            .map(|r| ["id", "asset", "amount"].map(|k| py_str(file_import::row_field(r, k))))
+            .collect();
+        assert_eq!(shown, [["old", "BTC", "0.0001"]]);
     }
 
     #[test]

@@ -102,6 +102,23 @@ fn payment_methods_match_python() {
     }
 }
 
+#[test]
+fn the_cashu_plugin_settles_in_bitcoin() {
+    // The plugin's id, its spelling in books synced before this rule, and ours.
+    for id in ["CASHU", "cashu", "CASHU-CHAIN", "BTC-CASHU"] {
+        let method = methods::classify(id);
+        assert_eq!(method.payment_method_id, "BTC-CASHU", "{id}");
+        assert_eq!(method.settlement, "cashu", "{id}");
+        assert_eq!(method.chain, Some("bitcoin"), "{id}");
+        assert_eq!(method.ledger_group.as_deref(), Some("BTC-CASHU"), "{id}");
+        assert_eq!(methods::asset(id).as_deref(), Some("BTC"), "{id}");
+        assert!(!methods::is_wallet_history(id), "{id}");
+    }
+    for other in ["CASH", "CASHU-LN", "XCASHU"] {
+        assert!(!methods::classify(other).bitcoin_asset, "{other}");
+    }
+}
+
 /// A frozen `(major, minor)` (a JSON list), saturated like `server_version`.
 fn frozen_version(value: &Value) -> Option<(i64, i64)> {
     let Value::List(parts) = value else {
