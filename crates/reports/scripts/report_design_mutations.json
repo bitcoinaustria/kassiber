@@ -536,6 +536,14 @@
     "rule": "A section Kassiber does not calculate prints no figure."
   },
   {
+    "id": "austrian-sales-net-of-losses",
+    "file": "crates/reports/src/report_design/austrian.rs",
+    "find": "let amount = if id == \"1.1\" {",
+    "replace": "let amount = if false {",
+    "expect_failing": ["austrian_model_matches_python_and_renders_deterministically"],
+    "rule": "Section 1.1 states gains less losses, not both form amounts added up."
+  },
+  {
     "id": "austrian-open-year",
     "file": "crates/reports/src/report_design/austrian.rs",
     "find": ".is_ok_and(|(now, _)| now <= int(",

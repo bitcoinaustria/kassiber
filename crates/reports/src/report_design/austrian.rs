@@ -341,7 +341,15 @@ pub fn austrian(model: &Value) -> Document {
                         Cell::Empty
                     },
                     if covered {
-                        cents_of(value(section, "totals"), "amount_eur_cents")
+                        // KZ 176 takes losses as positive amounts, so adding
+                        // the form amounts would count a loss as income: the
+                        // section states gains less losses.
+                        let amount = if id == "1.1" {
+                            "gain_loss_eur_cents"
+                        } else {
+                            "amount_eur_cents"
+                        };
+                        cents_of(value(section, "totals"), amount)
                     } else {
                         Cell::Empty
                     },
