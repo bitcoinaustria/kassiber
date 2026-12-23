@@ -9,8 +9,8 @@ use rune::{El, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{desc, group, srow_a};
-use super::{is_open, send, toggle_open};
-use crate::app::{App, Reply, ToastTone};
+use super::{is_open, toggle_open};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button, button_busy};
@@ -28,9 +28,11 @@ pub struct Prices {
     scope: Value,
     /// Pairs a source had nothing (more) for, so they are not offered from it again.
     spent: BTreeSet<(Source, String)>,
-    /// The source the running download asks.
-    asking: Option<Source>,
     error: Option<String>,
+    /// The claims on the newest status and on the running download, with the source it asks. A
+    /// new book drops both, and with them the answers of the old one.
+    status: Option<Ticket>,
+    running: Option<(Source, Ticket)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -107,20 +109,31 @@ pub fn load(app: &mut App) {
             ..Default::default()
         };
     }
-    send(app, "ui.rates.history.status", Value::Null, STATUS);
+    let ticket = app.send_ticket("ui.rates.history.status", Value::Null, STATUS);
+    app.settings.prices.status = Some(ticket);
 }
 
 fn start(app: &mut App, source: Source) {
-    if app.settings.is_busy(LOAD) {
+    if app.settings.prices.running.is_some() {
         return;
     }
     app.settings.prices.error = None;
-    app.settings.prices.asking = Some(source);
     let args = json!({"expected_scope": app.expected_scope(), "provider": source.name()});
-    send(app, "ui.rates.history.fetch", args, LOAD);
+    let ticket = app.send_ticket("ui.rates.history.fetch", args, LOAD);
+    app.settings.prices.running = Some((source, ticket));
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    let state = &app.settings.prices;
+    let mut source = Source::Kraken;
+    match (tag, &state.status, &state.running) {
+        (STATUS, Some(ticket), _) if ticket.answers(app) => app.settings.prices.status = None,
+        (LOAD, _, Some((asked, ticket))) if ticket.answers(app) => {
+            source = *asked;
+            app.settings.prices.running = None;
+        }
+        _ => return,
+    }
     match (tag, &r.error) {
         (STATUS, None) => app.settings.prices.needs = pairs(&r.data),
         (LOAD, None) => {
@@ -128,7 +141,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let of = |status: &'static str| rows.iter().filter(move |row| row["status"] == status);
             let loaded = coins(of("loaded"));
             // What still lacks a price after a complete answer, the source does not have.
-            let source = app.settings.prices.asking.unwrap_or(Source::Kraken);
             let complete = r.data["error"].is_null();
             let spent: Vec<(Source, String)> = rows
                 .iter()
@@ -167,8 +179,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 }
 
 fn load_button(app: &App, tk: &Tk, key: String, source: Source, label: &str) -> El {
-    let busy = app.settings.is_busy(LOAD);
-    let mine = busy && app.settings.prices.asking == Some(source);
+    let running = app.settings.prices.running.as_ref();
+    let busy = running.is_some();
+    let mine = running.is_some_and(|(asked, _)| *asked == source);
     let label = if mine {
         t("settings:marketData.historyPending")
     } else {
@@ -372,21 +385,51 @@ pub(super) fn scene(app: &mut App, n: usize) {
 mod tests {
     use super::*;
 
-    fn reply(data: Value) -> Reply {
-        Reply {
-            kind: "ui.rates.history.fetch".into(),
-            data,
-            error: None,
-            error_detail: Value::Null,
-            elapsed: std::time::Duration::ZERO,
-        }
+    use crate::app::tests::{answer, inject_ticket, quiet_app};
+
+    /// Answers a download the way the daemon does.
+    fn loaded(app: &mut App, source: Source, rows: Value, error: Value) {
+        let data = json!({"pairs": rows, "error": error,
+            "journals": {"ok": false, "error": {"message": "held"}}});
+        let (id, ticket) = inject_ticket(app, "ui.rates.history.fetch", LOAD);
+        app.settings.prices.running = Some((source, ticket));
+        answer(app, &id, "ui.rates.history.fetch", data);
+        app.pump();
+        assert!(app.settings.prices.running.is_none());
+    }
+
+    /// Only the newest status counts, and a download of the book before this one changes nothing.
+    #[test]
+    fn a_superseded_answer_reaches_nobody() {
+        let mut app = quiet_app();
+        load(&mut app);
+        let kind = "ui.rates.history.status";
+        let status = |coin: &str| json!({"pairs": [{"pair": format!("{coin}-EUR"), "transactions": 1, "available": true}]});
+        let (old, first) = inject_ticket(&mut app, kind, STATUS);
+        app.settings.prices.status = Some(first);
+        let (new, second) = inject_ticket(&mut app, kind, STATUS);
+        app.settings.prices.status = Some(second);
+        answer(&mut app, &new, kind, status("ETH"));
+        answer(&mut app, &old, kind, status("SOL"));
+        app.pump();
+        assert_eq!(app.settings.prices.split().0, [("ETH".to_owned(), 1)]);
+
+        let (fetch, ticket) = inject_ticket(&mut app, "ui.rates.history.fetch", LOAD);
+        app.settings.prices.running = Some((Source::Kraken, ticket));
+        app.settings.prices.scope = json!("another book");
+        load(&mut app);
+        assert!(app.settings.prices.running.is_none());
+        let late = json!({"pairs": [{"pair": "ETH-EUR", "status": "not_listed"}]});
+        answer(&mut app, &fetch, "ui.rates.history.fetch", late);
+        app.pump();
+        assert!(app.settings.prices.spent.is_empty());
     }
 
     /// Kraken first, then approximate prices, then the owner; a source that has said all it knows
     /// is not offered again.
     #[test]
     fn a_coin_moves_on_when_a_source_has_nothing_for_it() {
-        let mut app = crate::app::tests::quiet_app();
+        let mut app = quiet_app();
         load(&mut app);
         let need = |pair: &str, count: u64, exact: bool, rough: bool| json!({"pair": pair, "transactions": count, "available": exact, "approximate": rough});
         app.settings.prices.needs = vec![
@@ -403,22 +446,13 @@ mod tests {
             })
         };
         assert_eq!(names(&app), ["ETH SOL", "BEST", "LUNA"]);
-        app.sent.clear();
-        start(&mut app, Source::Kraken);
-        assert_eq!(app.settings.prices.asking, Some(Source::Kraken));
         // Not all of it came: only what Kraken does not list moves on.
-        let answer = |rows: Value, error: Value| {
-            reply(json!({"pairs": rows, "error": error,
-                "journals": {"ok": false, "error": {"message": "held"}}}))
-        };
-        on_reply(
+        loaded(
             &mut app,
-            LOAD,
-            &answer(
-                json!([{"pair": "ETH-EUR", "status": "loaded"},
-                    {"pair": "SOL-EUR", "status": "not_listed"}]),
-                json!({"message": "offline"}),
-            ),
+            Source::Kraken,
+            json!([{"pair": "ETH-EUR", "status": "loaded"},
+                {"pair": "SOL-EUR", "status": "not_listed"}]),
+            json!({"message": "offline"}),
         );
         assert_eq!(names(&app), ["ETH", "SOL BEST", "LUNA"]);
         let error = app.settings.prices.error.clone().unwrap();
@@ -428,14 +462,13 @@ mod tests {
         );
         // All of it came and ETH still lacks one: older than Kraken's first price.
         let all = json!([{"pair": "ETH-EUR", "status": "loaded"}]);
-        on_reply(&mut app, LOAD, &answer(all, Value::Null));
+        loaded(&mut app, Source::Kraken, all, Value::Null);
         assert_eq!(names(&app), ["", "ETH SOL BEST", "LUNA"]);
         let tk = app.tk();
         assert!(offer(&app, &tk, "k", &["LUNA"]).is_none());
         assert!(offer(&app, &tk, "k", &["LUNA", "BEST"]).is_some());
-        app.settings.prices.asking = Some(Source::DefiLlama);
         let rough = json!([{"pair": "BEST-EUR", "status": "no_prices"}]);
-        on_reply(&mut app, LOAD, &answer(rough, Value::Null));
+        loaded(&mut app, Source::DefiLlama, rough, Value::Null);
         assert_eq!(names(&app), ["", "ETH SOL", "BEST LUNA"]);
         assert!(offer(&app, &tk, "k", &["BEST"]).is_none());
     }
