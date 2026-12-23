@@ -486,3 +486,109 @@ fn fresh_controllers_can_see_and_stop_a_session_during_handoff() {
         .join("xdg-data/kassiber/bitcoin-core/main")
         .exists());
 }
+
+/// `kassiber node` asks for every choice the desktop shows before a first start,
+/// downloads nothing unasked and changes nothing when it refuses.
+#[test]
+fn node_commands_refuse_before_anything_is_written_or_fetched() {
+    let desk = Desk::with_seed("node", None);
+    let run = |args: &[&str]| {
+        let all: Vec<&str> = std::iter::once("node")
+            .chain(args.iter().copied())
+            .collect();
+        let output = desk.run(&all, b"");
+        let out = String::from_utf8(output.stdout).unwrap();
+        kassiber_pytext::loads(out.trim()).unwrap_or_else(|_| panic!("{args:?}: {out}"))
+    };
+    let code = |reply: &kassiber_pyjson::Value| {
+        path(reply, &["error", "code"])
+            .and_then(text)
+            .map(str::to_owned)
+    };
+    let message = |reply: &kassiber_pyjson::Value| {
+        path(reply, &["error", "message"])
+            .and_then(text)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let status = run(&["status"]);
+    assert_eq!(kind_of(&status), "node.status", "{status:?}");
+    for key in ["in_app", "configured", "background"] {
+        assert_eq!(
+            path(&status, &["data", key]),
+            Some(&kassiber_pyjson::Value::Bool(false)),
+            "{key}"
+        );
+    }
+    let choose = run(&["start"]);
+    assert_eq!(code(&choose).as_deref(), Some("validation"));
+    assert!(message(&choose).contains("how many blocks"), "{choose:?}");
+    let download = run(&["start", "--pruned", "--allow-low-space"]);
+    assert_eq!(code(&download).as_deref(), Some("interaction_required"));
+    let missing = run(&["start", "--pruned", "--folder", "/missing/folder"]);
+    assert_eq!(code(&missing).as_deref(), Some("validation"));
+    // A folder that holds a node decides its own mode.
+    let drive = desk.base_path().join("Bitcoin");
+    std::fs::create_dir_all(drive.join("blocks")).unwrap();
+    std::fs::create_dir(drive.join("chainstate")).unwrap();
+    std::fs::write(drive.join("blocks/blk00000.dat"), [0; 8]).unwrap();
+    let folder = drive.to_str().unwrap();
+    let prune = run(&["start", "--pruned", "--folder", folder]);
+    assert_eq!(code(&prune).as_deref(), Some("validation"));
+    assert!(message(&prune).contains("never pruned"), "{prune:?}");
+    let existing = run(&["start", "--folder", folder]);
+    assert_eq!(
+        code(&existing).as_deref(),
+        Some("interaction_required"),
+        "an existing node needs no mode, only the download"
+    );
+    let stopped = run(&["stop"]);
+    assert_eq!(kind_of(&stopped), "node.stop", "{stopped:?}");
+    assert_eq!(kind_of(&run(&["sign-in", "on"])), "error");
+    // An entry the app made is reported and left alone, but can be turned off.
+    let elsewhere = |expected: bool| {
+        assert_eq!(
+            path(&run(&["status"]), &["data", "autostart_elsewhere"]),
+            Some(&kassiber_pyjson::Value::Bool(expected))
+        );
+    };
+    elsewhere(false);
+    let marker = {
+        let status = run(&["status"]);
+        let data = path(&status, &["data", "data_dir"]).and_then(text).unwrap();
+        let root = std::path::Path::new(data).parent().unwrap().to_owned();
+        std::fs::create_dir_all(&root).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        root.join("login-enabled")
+    };
+    std::fs::write(&marker, "another program").unwrap();
+    elsewhere(true);
+    assert_eq!(code(&run(&["sign-in", "on"])).as_deref(), Some("conflict"));
+    assert_eq!(kind_of(&run(&["sign-in", "off"])), "node.sign-in");
+    assert!(!marker.exists());
+    elsewhere(false);
+    // The same test build refuses egress, so a permitted download stops there.
+    let refused = run(&[
+        "start",
+        "--pruned",
+        "--allow-low-space",
+        "--download",
+        "--tor",
+        "off",
+    ]);
+    assert_eq!(
+        code(&refused).as_deref(),
+        Some("network_egress_disabled"),
+        "{refused:?}"
+    );
+    let status = run(&["status"]);
+    assert_eq!(
+        path(&status, &["data", "configured"]),
+        Some(&kassiber_pyjson::Value::Bool(false))
+    );
+    assert_eq!(std::fs::read_dir(&drive).unwrap().count(), 2);
+}

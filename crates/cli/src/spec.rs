@@ -135,6 +135,7 @@ pub const RUST_ONLY_LEAVES: &[&str] = &[
 /// group prefix ending in `.`. Their own descriptions extend Python's catalog.
 pub const RUST_ONLY_NEW_COMMANDS: &[&str] = &[
     "ext.",
+    "node.",
     "documents.import-statement",
     "documents.statement-imports",
     "documents.rollback-statement",
