@@ -319,6 +319,15 @@ fn check_values(document: &report_design::Document, report: &serde_json::Value, 
         let unknown = data["status"] == "not_modelled" && data["totals"]["row_count"] == 0;
         assert_eq!(matches!(row[4], Cell::Empty), unknown, "{name}: {row:?}");
         assert_eq!(matches!(row[5], Cell::Empty), unknown, "{name}: {row:?}");
+        // Sales state gains less losses, not the two form amounts added up.
+        if row[0].csv() == "1.1" {
+            let rows = data["detail_rows"].as_array().unwrap();
+            let net: i64 = rows
+                .iter()
+                .map(|r| r["gain_loss_eur_cents"].as_i64().unwrap())
+                .sum();
+            assert_eq!(number(&row[5]), net as f64 / 100.0, "{name}: section 1.1");
+        }
     }
     // The year is still running exactly while the report's clock is in it.
     let year = report["tax_year"].as_i64().unwrap();
