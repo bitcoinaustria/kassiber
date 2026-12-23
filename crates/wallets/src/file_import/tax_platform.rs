@@ -630,8 +630,8 @@ fn booked_as_other_fees(rows: &[csv::Row], format: Format) -> BTreeSet<usize> {
         } else if let Some(fee) = code(provider.fee_asset) {
             if Some(&fee) != sent.as_ref() && Some(&fee) != code(provider.incoming_asset).as_ref() {
                 if let Some(key) = key(&fee, c.get(provider.fee_amount)) {
-                    let raw = config::stored_json(&c.json());
-                    named.push((key, repeat::original(format, &raw), index));
+                    let original = repeat::original(format, &row.data.to_string());
+                    named.push((key, original, index));
                 }
             }
         }
