@@ -143,3 +143,6 @@ and refuses when several could
 and Binance keep the Python reference's reading of their BTC rows, pinned by
 `crates/wallets/tests/vectors/python_exchange_api.json`; a vector whose
 output changes on purpose is listed in `python_exchange_api_departures.json`.
+Binance dividend `divTime` and its `time` fallback are milliseconds. As in
+the supplemental CSV importer, a conversion before 3 January 2009 fails
+validation. This catches seconds that would otherwise post in 1970.

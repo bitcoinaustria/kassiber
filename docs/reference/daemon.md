@@ -169,8 +169,11 @@ The assistant's attachment import uses AI-only kinds that are not in
 `ui.wallets.import_attachment.plan` / `.apply`, `ui.imports.rollback.plan`,
 `ui.attachments.add_from_chat` and `ui.wallets.request_input`. Each names a
 chat file by its id (`file-1` …), never a path. Its `ui.imports.list` and `ui.imports.rollback`
-calls go through the AI executor with plan-digest binding, not the desktop's
-`dry_run` / `confirm` arguments. See
+calls go through the AI executor with a separate consent digest. Desktop
+rollback uses `dry_run: true`, then `confirm: "DELETE"` and the returned
+`plan_digest`. Both paths recheck deletions, custody links, checkpoint
+evidence links and file ranges before writing. The assistant cannot detach
+custody or checkpoint links. See
 [onboarding with the assistant](imports.md#onboarding-an-unsupported-exchange-with-the-assistant).
 
 `supported_kinds` describes daemon capabilities, not renderer authority. The
@@ -270,9 +273,13 @@ The desktop manages [a single local Core session](backends.md#managed-bitcoin-co
 with five Rust-only machine operations. `ui.node.status` (read) takes no
 fields. It reads cached progress and local installation and storage metadata
 without probing. Before first start, `ui.node.location` (operator) accepts
-only `folder`, an existing absolute local parent directory from the native
-picker or null for the default. It previews the location in memory. Only
-Start may create the fixed child folder and save the binding.
+only `folder`, an existing absolute local directory from the native picker or
+null for the default. It previews the location in memory. A directory that
+already holds a mainnet node's `blocks` and `chainstate` is used itself and
+reported as `existing: true` with its `pruned` mode, read from its blocks each
+time; any other becomes the parent of the fixed child folder. Only Start may create the child or the marker file
+and save the binding (`configured: true`); it refuses an existing folder's
+other mode.
 `ui.node.start` (operator) requires `confirm: true`,
 a boolean `download` authorizing installation if missing, and a boolean
 `pruned`. A custom folder requires the exact `location_id` from the last
@@ -298,7 +305,10 @@ only uses the cached, verified bundle and shares the original deadline.
 If bootstrap exceeds three minutes, `tor_timeout` ends the attempt without
 starting Core or switching to a direct connection.
 The SOCKS5 check precedes the Core download or launch. A missing or
-mismatched data folder yields `drive`. Rechecking never starts a job.
+mismatched data folder yields `drive`. Rechecking never starts a job. An
+existing folder can also yield `in_use` (another Core holds its lock; nothing
+was written) or `wrong_chain` (it follows the other side of the
+[2026 split](backends.md#the-2026-chain-split); Core was stopped).
 `ui.node.stop` (operator) takes no fields and requests cancellation
 or shutdown for the current foreground or background session. Daemon
 shutdown cancels only its own foreground worker. Responses contain stage, integer percent, installed flag,
@@ -520,6 +530,10 @@ member. Its prices and fees apply only to that member. The route's
 branch. Open and truncated paths keep their individual rows. Annual
 statistics always use individual purchases and sales. An `annual_index`
 filter restores individual rows even when grouping was requested.
+
+A leg of a wallet that holds its bitcoin on Ark (Coinos Spending or a BTCPay
+Bark wallet) carries `layer: "ark"`. It names the network to display. Its
+`rail` stays `bitcoin`, and matching, routes and the event's `kind` use `rail`.
 
 For purchases and sales, `execution_rate` divides consideration by principal,
 while `effective_rate` uses the payment and wallet movement. A positive
@@ -966,6 +980,33 @@ re-supplies auth for the host it wants to reach.
 Both endpoints are desktop mutating kinds because they touch local RPC/cookie
 state and are not AI tools.
 
+<a id="wasabi-on-this-computer"></a>
+
+`ui.backends.wasabi.find` and `ui.backends.wasabi.history` (`wallet`) read the
+Wasabi running on this computer, each only on its own request
+([what they read](imports.md#wasabi-wallet)). Both answer with a `state`. A
+situation the user can resolve is a state, not an error: `not_installed`,
+`rpc_off`, `remote_address`, `other_network` (with `network`), `not_running`,
+`busy`, `login_refused`, `not_loaded`, `not_found`, `unexpected_answer`. With `ready`,
+`find` returns the wallet names in `wallets`; `history` returns `wallet`,
+`transactions`, `coinjoins`, `unconfirmed`, `first`, `last`, `syncing`,
+`coins_unavailable`, `read` and `same`. `same` is the wallet of the book whose
+history this is, or null: `wallet_id`, `wallet`, `known` transactions, and
+whether the history can be imported there (`update`).
+
+The history itself stays in the daemon's memory: a long one is larger than a
+request line may be. `ui.wallets.import_file` takes the id in `read` as
+`wasabi_read` instead of `source_bundle` and records the run. The daemon holds
+one history, for the book it was read in, until it is imported, another is read
+or the book closes; then the id answers `wasabi_read_expired`. Neither request
+stores anything, and no reply contains the RPC login or key paths.
+
+`ui.backends.wasabi.keys` (`wallet` as Wasabi names it, `into` the wallet of the
+book, `expected_scope`) reads the public keys of that wallet's SegWit and
+Taproot accounts and adds those the book's wallet does not watch yet. It answers
+the same states, and `ready` with the number `added`, never a key. None of the
+three is an AI tool.
+
 `ui.wallets.read_public_export` is a local, desktop-only read requiring
 the unlocked book and matching `expected_scope`. Supply exactly one of
 `source_file` or `wallet_material`. For a bare extended key, resubmit
@@ -1097,6 +1138,8 @@ into a wallet-scoped `wasabi` source, returns `wasabi_transactions`,
 Wasabi wallet metadata plus durable UTXO anonymity evidence. Raw wallet JSON,
 full key paths, public keys, xpub/extpub material, encrypted secrets, and
 backend URLs remain outside daemon/UI/AI outputs.
+With `record_run: true` an inline Wasabi bundle records an import run that can
+be undone.
 The result also includes `matched`, `skipped_unmatched`, and
 `skipped_ambiguous` in relevant mode, or `matched`, `unmatched`, `ambiguous`,
 `excluded`, and `reconciliation_records` in Bull Bitcoin/Coinfinity/Pocket full

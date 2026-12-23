@@ -431,6 +431,7 @@ fn reason_cause(reason: &str) -> Option<&'static str> {
         "exchange_transfer_ambiguous" => "exchangeTransferAmbiguous",
         "exchange_lightning_hash_ambiguous" => "exchangeLightningHashAmbiguous",
         "coinbase_movement_repair_required" => "coinbaseMovementRepair",
+        "exchange_movement_unclassified" => "exchangeMovementUnclassified",
         "btcpay_send_unproven" => "btcpaySendUnproven",
         "book_reset_decision_held" => "resetDecisionHeld",
         "custody_basis_barrier" => "basisBarrier",
@@ -863,6 +864,7 @@ pub fn exclusion_fits_reason(reason: &str, category: &str, evidence: &Value) -> 
         Some(
             "unclassifiedIncome"
                 | "nonSaleDisposal"
+                | "exchangeMovementUnclassified"
                 | "ownershipDuplicateOutbound"
                 | "importDuplicate"
                 | "importDuplicateRefill"
@@ -896,7 +898,12 @@ pub fn sheet_tab(reason: &str, category: &str, evidence: &Value) -> &'static str
     }
     if matches!(
         key,
-        Some("unclassifiedIncome" | "nonSaleDisposal" | "valuationUnsupported")
+        Some(
+            "unclassifiedIncome"
+                | "nonSaleDisposal"
+                | "valuationUnsupported"
+                | "exchangeMovementUnclassified"
+        )
     ) || category == "missing_acquisition_history"
     {
         return "tax";
@@ -1511,6 +1518,14 @@ mod tests {
             "needs_decision",
             &Value::Null
         ));
+        assert_eq!(
+            super::sheet_tab(
+                "exchange_movement_unclassified",
+                "needs_decision",
+                &Value::Null
+            ),
+            "tax"
+        );
         assert!(!super::exclusion_fits_reason(
             "insufficient_lots",
             "missing_acquisition_history",

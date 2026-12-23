@@ -469,6 +469,7 @@ fn candidate_row(
             out_rail,
             in_rail,
             false,
+            true,
             route_w,
         ));
     // Amount: what left, then what arrived or the fee.

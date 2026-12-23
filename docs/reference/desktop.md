@@ -137,6 +137,32 @@ The picker carries the model, its reasoning level, the speed toggle and the
 chat's permission mode in one popover (see
 [AI](ai.md#in-app-surface)).
 
+The Overview's **BTC activity** chart has two views, and the app reopens the last one.
+**Balance** shows the holdings with every activity dot on them; a dot's size
+stands for what came in or went out, so moves between own wallets and swaps
+stay small. The average cost is drawn under it on the price's scale, and the
+legend adds the price and the portfolio value. The app remembers the legend's
+switches for each view. **Price** shows
+the BTC price over the range with its high and low, and puts receipts and
+payments on the line where they happened. Moves between own wallets and swaps
+stay out of it. Its header shows how the price moved over the range and splits
+the change in the holdings' value into what the price did and what coins
+coming in and going out did, each day valued at its close. The view reads only
+the prices the book already stores. A book without any price keeps the
+balance.
+
+The full window leads with one figure, the price or the balance, and its change
+over the range. The range's other figures are a line under the plot. Columns at
+the foot of the plot show what was received and sent per day, week or month,
+depending on the range; hovering names the period and its two amounts.
+
+The hover card starts with what the view is about: a day's holdings and their
+value, or its price and how far that is from the average cost. A transaction's
+card has its amount and value, the price, wallet, counterparty and fee, and the
+holdings after it. It names the status only while the transaction is pending,
+failed or in review; pressing the dot opens the transaction with everything
+else.
+
 The app talks only to its daemon. It resolves the binary from `--kassiber-bin`
 or `KASSIBER_BIN` when set, then the bundled sidecar, then, only in builds with
 the `tooling` feature (every debug build and `scripts/run.sh`), the checkout's
@@ -918,8 +944,15 @@ supplies the fiat side. A manual price or market quote leaves it marked as
 unreported. A Lightning receipt shows the wallet and amount in payment order,
 including fractional sats and any recorded fee. A standalone fee appears once.
 Other amounts stay as recorded, even when they already include fees. The bolt
-identifies Lightning without implying a routing path. Payment hashes never
-trigger a chain lookup or open an explorer. Privacy mode masks both sides and
+identifies Lightning without implying a routing path. An Ark payment gets the
+same receipt with the Ark logo, or the mark of the store plugin that holds the
+wallet. Payment hashes and VTXO IDs never trigger a chain lookup or open an
+explorer. An Ark wallet's payment to one of your on-chain wallets joins both
+sides with the coloured link of a swap. So does an exchange deposit or
+withdrawal linked to a wallet. One without a link or a transaction ID gets a
+receipt with the exchange's logo, like a purchase or sale. The transaction
+graph always stays: the link sits above it, and a receipt only appears when
+there is no graph to draw. Privacy mode masks both sides and
 hides the fee. The link between the two sides lights up once on opening.
 Both receipt and swap animations finish in under half a second and respect
 reduced motion.
@@ -1108,9 +1141,13 @@ addresses, their activity and balances. Chat asks you to confirm each
 range. MCP follows the host's approval policy. Neither can export the CSV.
 
 Overview shows a readiness action when the book needs attention. It takes
-you to the issue or reprocesses stale journals in place. A new book offers
-its first connection here. When there is no action or sync status, the
+you to the issue or reprocesses stale journals in place. When there is no action or sync status, the
 widgets start at the top of the page.
+
+A book without connections and transactions asks where they are instead of
+showing empty widgets: search, a wallet, an exchange or a file. Each choice
+opens Add connection. **Explore first** shows the widgets until the book
+is opened again. Node setup and missing Core credentials come first.
 
 Use **More actions** to edit the layout or open a widget's context menu
 to resize or remove it. The grid fits up to six columns and drops to a
@@ -1135,8 +1172,8 @@ A wallet sync after confirmation can clear the hold. Report checks still apply.
 For other incomplete histories the fiat portfolio card turns amber
 and shows an Incomplete or Outdated badge instead of the "vs cost basis"
 percentage. It names the BTC without cost basis and links to Review, or to
-Journals when stale. The holdings header and chart summary drop their unrealized
-percentage. Chart points from the first gap on show cost basis, average cost, and
+Journals when stale. The holdings header drops its unrealized percentage.
+Chart points from the first gap on show cost basis, average cost, and
 unrealized as "—" with an explanation, the average-cost line stops there, and
 earlier points keep their values. When average cost is visible, a hatched
 region marks the plot from the first incomplete day onward (the whole plot if
@@ -1249,7 +1286,10 @@ quote sources and available journal figures.
 
 Complete possible sequences appear once, with the original outgoing amount
 and final receipt. Splits and merges keep each endpoint separate. Expand
-the row to follow the intermediate amounts. Solid lines show individual
+the row to follow the intermediate amounts. A strip of pixels in the colours
+of both networks, the same as in the transaction panel, joins the two sides
+and lights up once when a row opens. Reduced motion keeps it still.
+Unbroken strips show individual
 movements. Dashes mark a possible connection between bookings or an
 estimated amount. Hover or tab to a row to preview up to three intermediate
 asset symbols when the full linear path fits. Hover or focus a transaction
@@ -1733,30 +1773,34 @@ Key exposure (Extras, `/key-exposure`) reads `ui.reports.key_exposure` and
 shows the book's own Bitcoin addresses flagged for address reuse and for public
 keys already on chain, after Keyhole (see [key exposure](key-exposure.md)). Its
 wording presents it as optional Q-day preparation for the extra careful, not an
-urgent problem: a public key alone cannot spend coins today. Nothing on it is styled as an alarm (no red). Its header follows the
-title bar, which names the page, so the header does not repeat the title: an
-"Optional · Q-day prep" tag, the answer in one line by the report's state (a key revealed by a spend leads, then keys
-public by script type; never reassuring while coverage is incomplete), and
-coverage gaps as tags. Three cards with Overview-style captions follow. "Coins
-by key exposure" shows per funded kind (revealed by a spend, public by script
-type, reused with the key still hidden, not exposed; the report's summary
-totals) its amount, count and what to do, as entries that filter the list, over
-one bar; then a "Count Taproot keys as exposed" switch, like Keyhole's (on by
-default, kept for the session across pages and books; off re-reads with
-`taproot_hidden`). "Addresses by wallet" draws one square per funded address,
-most exposed kind and then largest amount first, at most 120 per wallet before
-a "+N more" toggle. Select an active Bitcoin descriptor wallet's name
+urgent problem. A public key alone cannot spend coins today. Nothing on it is
+styled as an alarm (no red). The page shows the assessed balance, the balance
+behind exposed keys and its share. Coverage gaps stay visible as tags above the
+map and the list. The information icon beside refresh explains the check.
+**Coins by key exposure** shows one bar with amounts and counts below it.
+Hover over a group for guidance or select it to list just that group.
+**Count Taproot from** offers **First receipt** (the default) and **First
+spend**. Changing the choice reads the local report again (`taproot_hidden`).
+It lasts for the session across pages and books. Below the bar, each wallet has
+one square per funded address, most exposed kind and then largest amount first.
+The preview fits about two lines per wallet, capped at 120 squares, before a
+"+N more" toggle. Select an active Bitcoin descriptor wallet's name
 to open its **Addresses** tab with key exposure visible for this visit.
-This shortcut leaves the saved switch unchanged. Pressing a square opens and
-scrolls to its row, clearing a filter that hides it. The address list shows
-funded addresses, most exposed first, 100 rows at a time, each as its colour,
-address, kind and counts; "Show N empty addresses" adds the rest. A row opens to its outputs, unspent first with a copy
-button for the outpoint (what a wallet's coin control selects), its full
-address, and its public key folded away. A folded "What this is about" explains
-Q-day, when each script type shows its key, and that the check is local. Amounts blur while amounts are
-hidden; addresses, outpoints, scripts and public keys blur too (named "Hidden
-address"), the squares' labels then omit both, and with shares hidden the bar is left out. A kind holding an
-output of unknown amount shows "Amount unknown" and no bar. The read goes out
+This shortcut leaves the saved switch unchanged. Select a square to see
+the outputs, address or script and available public key over the map.
+
+**Show all exposed addresses** replaces the map with the list of both funded
+exposure groups across wallets. Clear the filter to see all funded addresses.
+When no funded keys count as exposed, **Show all addresses** opens the list
+including empty addresses. **Overview** or Escape returns to the map.
+The list shows most exposed addresses first, 100 rows at a time, each as its
+colour, address, kind and counts. "Show N empty addresses" adds the rest. A row
+opens to its outputs, unspent first with a copy button for the outpoint (what a
+wallet's coin control selects), its full address, and its public key folded
+away. Hiding amounts masks addresses, outpoints, scripts and public keys too.
+The map then omits amounts and addresses from its labels, and its squares open
+nothing. Hiding shares removes the bar and percentage. An unknown funded amount
+also suppresses both and shows "Amount unknown" for affected totals. The read goes out
 with `App::send_ticket`, so a newer read or a book change drops an older answer. The read is local and read-only like Privacy Mirror's (refetched on
 mount and each book refresh cycle, retried before an error shows). Nothing the
 page shows reaches the assistant: asked from this page, it gets the

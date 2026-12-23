@@ -1427,6 +1427,7 @@ mod tests {
     #[test]
     fn assistant_reflows_the_grid_and_restores_the_expanded_sidebar() {
         let mut rt = overview((1120., 880.));
+        rt.update(|a, _| a.ov.skip_first_source = true);
         rt.frame(1. / 60.);
         let bounds = |rt: &Runtime<App>| {
             ["sh-sidebar", "app-main", "ov-cell-stats", "ov-cell-taxYear"]

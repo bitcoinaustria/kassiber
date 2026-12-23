@@ -9,6 +9,7 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+kassiber-chain = { path = "../chain" }
 kassiber-net = { path = "../net" }
 kassiber-setup = { path = "../setup" }
 kassiber-paths = { path = "../paths" }
@@ -32,7 +33,6 @@ kassiber-ipc = { path = "../ipc" }
 
 [dev-dependencies]
 bitcoin = "0.32"
-kassiber-chain = { path = "../chain" }
 kassiber-net = { path = "../net", features = ["test-support"] }
 
 [lints.rust]

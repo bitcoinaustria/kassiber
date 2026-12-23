@@ -186,6 +186,8 @@ pub struct Form {
     pub migrate_credentials: bool,
     pub update_checks: bool,
     pub core_ref: Option<(String, String)>,
+    /// The data folder `core_ref` was found in, when the user picked one.
+    pub core_folder: Option<String>,
     /// A recommendation never selects a server.
     pub backend_mode: Option<BackendMode>,
     pub include_liquid: bool,
@@ -244,6 +246,7 @@ impl Default for Form {
             update_checks: true,
             backend_mode: None,
             core_ref: None,
+            core_folder: None,
             include_liquid: false,
             public_server: None,
             backend_kind: BackendKind::Electrum,
@@ -1092,6 +1095,9 @@ impl Form {
             }
             if let Some(reference) = self.detected_ref() {
                 b["credential_ref"] = json!(reference);
+                if let Some(folder) = &self.core_folder {
+                    b["core_folder"] = json!(folder);
+                }
             }
             args["backend"] = b;
         }
@@ -1479,8 +1485,12 @@ mod tests {
         f.core_ref = Some((url.into(), "opaque".into()));
         let args = |f: &Form| f.complete_args(BackendMode::Custom, 0, "FIFO");
         assert_eq!(args(&f)["backend"]["credential_ref"], "opaque");
+        assert!(args(&f)["backend"].get("core_folder").is_none());
+        f.core_folder = Some("/drive/Bitcoin".into());
+        assert_eq!(args(&f)["backend"]["core_folder"], "/drive/Bitcoin");
         f.use_proxy = true;
         assert!(args(&f)["backend"].get("credential_ref").is_none());
+        assert!(args(&f)["backend"].get("core_folder").is_none());
         f.use_proxy = false;
         f.backend_url = TextEdit::new("http://127.0.0.1:8332");
         assert!(args(&f)["backend"].get("credential_ref").is_none());

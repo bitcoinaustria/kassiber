@@ -125,6 +125,33 @@ genesis block (Liquid testnet, Elements regtest) skips the check, and so
 do callers that pass no `network`. The genesis table lives in
 `kassiber_chain::genesis`.
 
+### The 2026 chain split
+
+In August 2026, nodes enforcing BIP110 rejected Bitcoin's block 961632 and
+continued on their own chain, which later changed its proof of work. It kept
+Bitcoin's genesis block, the network name `main` and the address formats, so
+the genesis check passes on both. Some Bitcoin Knots releases follow it
+(29.5.1 pins its blocks as checkpoints). Its history would book coins that do
+not exist on Bitcoin, so Kassiber compares the server's block 961632 with
+Bitcoin's and refuses any other with `backend_chain_split`
+(`kassiber_chain::split`):
+
+- a mainnet Bitcoin wallet sync from Bitcoin Core RPC, Electrum or Esplora,
+  before any history is stored. The check runs on every sync, because a node
+  can change sides when it is upgraded;
+- a [holdings check](balance-checkpoints.md#checking-against-a-backend);
+- the Bitcoin Core connection test, which reports the node as unusable, and
+  the Electrum test when it knows the network is mainnet. **Find Bitcoin Core
+  on this computer** leaves such a node out.
+
+It costs one block hash or header per wallet sync, sent to the backend being
+synced. A server below that height is not checked: both chains share those
+blocks. An Esplora server that cannot return the block fails the sync, which
+can be retried. The Explorer API connection test only checks that the URL
+answers, and explicit lookups (**Ask this backend**, graph lookups, chain
+analysis) do not run the check. BTCPay and Lightning backends report through
+their own servers and are not checked either.
+
 ## Useful commands
 
 Inspect the merged backend view:
@@ -414,8 +441,17 @@ a birthday when scanning a pruned node, and makes clear that Core verifies
 coverage during the scan. Creating the Kassiber wallet without scanning remains
 available.
 
-The desktop Core detector reads default cookie locations and local
-`bitcoin.conf` RPC settings, then probes reachability, peer/sync state, wallet
+The desktop Core detector reads the cookie and `bitcoin.conf` RPC settings in
+Core's default data folder: `~/Library/Application Support/Bitcoin` on macOS,
+`%APPDATA%\Bitcoin` or `%LOCALAPPDATA%\Bitcoin` on Windows, and `~/.bitcoin`
+on every platform. A `datadir=` in that `bitcoin.conf` is followed. When no
+node answers, **Choose Core's data folder…** searches one folder you pick, such
+as one on an external drive. Outside the default folders, the desktop accepts a
+cookie only when it is named `.cookie` and lies beside the node's `blocks` and
+`chainstate` folders, because its content is sent to the backend's URL (always
+this computer). Editing such a backend needs the drive connected.
+
+The detector then probes reachability, peer/sync state, wallet
 RPC support, and BIP158 block-filter availability. Block filters are reported
 for operator visibility; descriptor sync does not require `blockfilterindex=1`.
 
@@ -1079,8 +1115,36 @@ Choose storage before the first start. The choice sticks for this data directory
 an external SSD. Kassiber shows free space for that disk where available.
 On the first verified start it creates a new **Kassiber Bitcoin Core**
 subfolder for blocks, chainstate, indexes and watch-only wallets. Use an
-encrypted drive that supports private directories and file locking. An
-existing node directory cannot be adopted or moved through this control.
+encrypted drive that supports private directories and file locking.
+
+If the selected folder already holds a mainnet node (its `blocks` and
+`chainstate` folders), Kassiber uses that data where it is instead of
+downloading the chain again. It never costs you blocks: Kassiber does not
+interpret how you prune, and its Core deletes no block in this folder by itself.
+
+- If the oldest block file is still there, the node runs as an archive.
+- Otherwise it runs with `-prune=1`, Core's manual mode, and nothing asks it to
+  prune. The folder therefore grows with the chain until your own Core prunes it
+  again.
+- The block filter index is built for an archive. Core cannot build it once
+  blocks are gone, so it stays off for a pruned node. Wallet scans still work,
+  more slowly. Your own indexes catch up when your Core runs again.
+- Kassiber's Core ignores your `bitcoin.conf`. A node that keeps its blocks
+  elsewhere (`blocksdir`) is refused: start it yourself and
+  [connect to it](#bitcoin-core-rpc).
+
+Quit the other Bitcoin Core before you start. Two programs cannot share a data
+folder, and Kassiber refuses one that is in use without changing it. It adds
+three things to the folder: a marker file, `kassiber-settings.json` and
+`kassiber-wallets` with its watch-only wallets. Core uses that as its wallet
+folder, so it does not load the wallets already there, not even an unnamed one,
+which it would otherwise open by itself. If the data turns
+out to follow the [other side of the 2026 split](#the-2026-chain-split), Core
+is stopped. After Kassiber's Core 32.1 has used the folder, a much older Core
+may not open it. If Core cannot open the folder or refuses its chain on the
+first start, you can choose another one. After that the folder is fixed, and
+existing data is no longer offered.
+
 The executable, Tor files, RPC cookie and folder selection stay on the
 computer. The book stays in its original location.
 
@@ -1151,6 +1215,32 @@ options are off by default.
   reuses a direct-network exception. If skipped, start manually when ready.
   Uncheck the option to disable future starts. Use **Stop** separately to
   end a running session.
+
+The same node is available in a terminal. A command ends before the node does,
+so the node always runs in the background:
+
+```bash
+kassiber node status
+kassiber node start --archive --download            # first start
+kassiber node start --folder /Volumes/SSD/Bitcoin --download   # existing node data
+kassiber node start                                 # later starts
+kassiber node stop                                  # waits for a clean shutdown
+kassiber node sign-in on
+```
+
+The first start needs `--archive` or `--pruned`, unless the folder already holds
+a node. Nothing is downloaded without `--download`. `--tor` is `private`
+(default), `own` or `off` for that start only. A new node on a drive with too
+little space needs `--allow-low-space`. `start` returns at once; `status` shows
+the progress and any refusal such as `in_use`. A node that the open app runs
+without **Keep Core running** shows `in_app: true` and is controlled there.
+Sign-in belongs to the program that turned it on, the app or the command;
+`autostart_elsewhere: true` means the other one did. `sign-in off` works from
+both. The
+commands are refused offline like the app's, never go through the operator
+broker, and are not offered to the assistant or MCP. Save the node as a book's
+backend in the app, or with `kassiber backends create` using the URL and cookie
+below.
 
 The helper never opens a book or starts wallet syncs. By default the data lives under
 `bitcoin-core/main` in the OS user's native Kassiber state directory.
@@ -1280,7 +1370,8 @@ A node you run yourself often serves TLS with a self-signed certificate.
 Kassiber does not trust it silently: you see its SHA-256 fingerprint once,
 compare it with the server, and confirm. The certificate is then pinned for
 that backend only. This works for Electrum `ssl://`, Esplora / Explorer API
-`https://`, and Bitcoin Core RPC `https://` backends, whether already saved or
+`https://`, and Bitcoin Core RPC `https://` backends, and for market prices
+read from your own mempool. The backend can be saved already or
 being added in the desktop (see [adding a backend](#trusting-a-new-backends-certificate)).
 
 ```bash

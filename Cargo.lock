@@ -2567,6 +2567,7 @@ dependencies = [
  "kassiber-wallets",
  "kassiber-workspace",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "zeroize",
 ]
@@ -2782,6 +2783,7 @@ dependencies = [
  "kassiber-pytext",
  "kassiber-store",
  "kassiber-wallets",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -2989,6 +2991,7 @@ name = "kassiber-rates"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "kassiber-chain",
  "kassiber-envelope",
  "kassiber-net",
  "kassiber-paths",

@@ -442,7 +442,7 @@ fn record(row: &csv::Row, n: usize) -> Result<Read, AppError> {
 /// The rows to book from `file` and the rows left out, refusing the whole
 /// file on any row it cannot read.
 pub(super) fn read(file: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
-    let text = csv::read_sig(file)?;
+    let text = csv::read_text(file)?;
     check_header(&text)?;
     let mut skipped = Skipped::default();
     let mut rows: Vec<csv::Row> = Vec::new();

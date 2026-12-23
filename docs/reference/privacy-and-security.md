@@ -246,6 +246,7 @@ Changing the connection invalidates any pending test result.
 
 | Trigger | Destination | Transport | What the other side learns |
 | --- | --- | --- | --- |
+| **Find Wasabi**, then a wallet name, when adding a Wasabi connection | the loopback RPC address in Wasabi's own `Config.json` | plain HTTP JSON-RPC with Wasabi's login: `getstatus` and `listwallets`, then `gethistory` and `listcoins` of the chosen wallet, and `getwalletinfo` only after a separate yes to its public keys | nothing leaves this computer. The local Wasabi sees the requests. The login is not saved; the public keys are stored in the encrypted book like any watch-only key |
 | **Find Bitcoin Core on this computer** during setup | loopback Core candidates from local configuration and cookie locations | authenticated Core RPC health probes | the local Core instance sees a status check. Selecting a result saves a reference to its authentication on completion |
 | **Install Tor and Bitcoin Core** or **Install Tor and start Core** when the bundle is missing | `archive.torproject.org` | Direct DNS and HTTPS GET for the pinned Tor Expert Bundle | The Tor Project sees IP, time, OS, CPU architecture and bundle version. **Use my Tor** skips this request |
 | Start managed Core with automatic Tor setup or sign in with automatic startup enabled | Tor network and a private loopback SOCKS port | After 30 seconds waiting at 5%, Tor retries once with obfs4 bridges and Lyrebird from the verified bundle. Core waits for Tor and uses its SOCKS service. The ledger records Tor launches, not individual circuits | The entry relay or bridge sees the client's IP. Tor state including guard selection persists in the machine-local node folder. Tor logs are discarded after extracting progress. The client stops with the node |
@@ -1059,6 +1060,9 @@ review and send only the required report and specific supporting evidence.
   bootstrap file. It is plaintext. It may contain Bitcoin Core RPC credentials
   and backend tokens until `kassiber secrets migrate-credentials` lifts them
   into the encrypted project DB.
+- **Find Wasabi** and choosing a wallet there read `Config.json` and `network`
+  in Wasabi's data folder. The RPC login stays in memory for that request.
+  Wallet files are not opened.
 - Explicit Core detection or backend creation with a `credential_ref` reads
   current local `~/.bitcoin/bitcoin.conf` and checks candidate cookie paths.
   The opaque reference excludes passwords; creation re-resolves its candidate

@@ -191,28 +191,22 @@ pub(super) fn parse(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
         .collect()
 }
 fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
-    // Python strips keys before casefold lookup. Both operations retain dict
-    // insertion order, including colliding aliases and duplicate headings.
-    let mut entries: Vec<(String, Json)> = Vec::new();
-    let mut original_keys = std::collections::BTreeSet::new();
-    for key in &row.headers {
-        if !original_keys.insert(key) {
-            continue;
-        }
-        let clean = kassiber_pytext::strip(key).to_owned();
-        let value = row.data[key].clone();
-        if let Some((_, old)) = entries.iter_mut().find(|(k, _)| *k == clean) {
-            *old = value;
-        } else {
-            entries.push((clean, value));
-        }
-    }
+    // The CSV reader has already checked normalized uniqueness.
+    let entries: Vec<_> = row
+        .headers
+        .iter()
+        .map(|key| {
+            (
+                kassiber_pytext::strip(key).to_owned(),
+                row.data[key].clone(),
+            )
+        })
+        .collect();
     let get = |names: &[&str]| -> Option<String> {
         names.iter().find_map(|name| {
             let name = column(name);
             entries
                 .iter()
-                .rev()
                 .find(|(k, _)| column(k) == name)
                 .and_then(|(_, v)| v.as_str())
                 .filter(|v| !v.is_empty())

@@ -43,6 +43,8 @@ pub struct State {
     pub(super) next: f64,
     error: Option<String>,
     detect: Option<Ticket>,
+    // The data folder the running or last search read; none searches Core's default folders.
+    core_folder: Option<String>,
     candidates: Option<Vec<(String, String)>>,
 }
 
@@ -90,6 +92,7 @@ impl State {
 
     pub(super) fn clear_detection(&mut self) {
         self.detect = None;
+        self.core_folder = None;
         self.candidates = None;
         self.error = None;
     }
@@ -227,6 +230,9 @@ fn choose(app: &mut App, url: &str, reference: &str) {
     set_text(&mut form.backend_url, url);
     form.use_proxy = false;
     form.core_ref = Some((url.into(), reference.into()));
+    form.core_folder = (reference != REF)
+        .then(|| app.onboarding.node.core_folder.clone())
+        .flatten();
     super::reset_test(app);
 }
 
@@ -418,6 +424,45 @@ fn link(tk: &Tk, key: &str, label: &str, enabled: bool, press: fn(&mut App)) -> 
     if enabled { b.on_press(press) } else { b }
 }
 
+/// Look for a running Core in its default folders, or in the one the user picked.
+fn search(a: &mut App, folder: Option<String>) {
+    let args = match &folder {
+        Some(folder) => json!({"core_folder": folder}),
+        None => json!({}),
+    };
+    let ticket = a.send_ticket("ui.backends.detect_core", args, TAG);
+    let node = &mut a.onboarding.node;
+    node.clear_detection();
+    node.core_folder = folder;
+    node.detect = Some(ticket);
+}
+
+/// The scene of a finished search nothing answered.
+pub(super) fn no_node_found(app: &mut App) {
+    app.onboarding.node.candidates = Some(vec![]);
+}
+
+fn pick_core_folder(_: &mut App, tx: &mut Tx) {
+    tx.open_folder(
+        rune::FileDialogOptions {
+            title: t("onboarding:node.pickDataTitle"),
+            ..Default::default()
+        },
+        |a: &mut App, result: rune::FileDialogResult, _: &mut Tx| {
+            // The answer may arrive after the user moved on or started a search.
+            let node = &a.onboarding.node;
+            if !super::shows(a) || a.onboarding.submitting || node.setup || node.detect.is_some() {
+                return;
+            }
+            if let Ok(Some(path)) = result
+                && let Some(path) = path.to_str()
+            {
+                search(a, Some(path.to_owned()));
+            }
+        },
+    );
+}
+
 pub fn detect(app: &App, tk: &Tk) -> El {
     let n = &app.onboarding.node;
     let mut list = col().w_full().gap(tk.r(0.5)).child(row().child(action(
@@ -429,17 +474,26 @@ pub fn detect(app: &App, tk: &Tk) -> El {
             "onboarding:node.find"
         },
         n.detect.is_none(),
-        |a| {
-            a.onboarding.node.candidates = None;
-            a.onboarding.node.error = None;
-            a.onboarding.node.detect =
-                Some(a.send_ticket("ui.backends.detect_core", json!({}), TAG));
-        },
+        |a| search(a, None),
     )));
     list = list.child(note(tk, &t("onboarding:connections.manual")));
     if let Some(candidates) = &n.candidates {
         if candidates.is_empty() {
             list = list.child(note(tk, &t("onboarding:node.empty")));
+            list = list.child(
+                row().child(
+                    button(
+                        tk,
+                        "onb-core-folder",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("onboarding:node.pickData"),
+                        true,
+                    )
+                    .on_press(pick_core_folder),
+                ),
+            );
         }
         for (i, (url, reference)) in candidates.iter().enumerate() {
             let (url, reference) = (url.clone(), reference.clone());
@@ -503,6 +557,8 @@ fn status_text(stage: &str, pct: u64) -> String {
         "storage" => t("onboarding:node.storageError"),
         "drive" => t("onboarding:node.driveMissing"),
         "missing" => t("onboarding:node.missing"),
+        "in_use" => t("onboarding:node.inUse"),
+        "wrong_chain" => t("onboarding:node.wrongChain"),
         "verification" => t("onboarding:node.invalid"),
         "unsupported" => t("onboarding:node.unsupported"),
         "download" => t("onboarding:node.downloadFailed"),
@@ -772,9 +828,7 @@ pub(super) fn other_connections(tk: &Tk, enabled: bool) -> El {
 
 fn select_folder(a: &mut App, folder: Option<&str>) {
     let node = &mut a.onboarding.node;
-    if node.request.is_some()
-        || !node.status["pruned"].is_null()
-        || active(node.status["stage"].as_str().unwrap_or(""))
+    if node.request.is_some() || saved(node) || active(node.status["stage"].as_str().unwrap_or(""))
     {
         return;
     }
@@ -873,10 +927,16 @@ fn storage_row(n: &State, tk: &Tk, editable: bool) -> El {
     area.key("node-storage")
 }
 
+/// Whether a first start fixed the folder and how many blocks it keeps. A picked
+/// folder that already holds a node reports its mode before that.
+fn saved(n: &State) -> bool {
+    !n.status["pruned"].is_null() && n.status["configured"] != false
+}
+
 fn login_ready(n: &State) -> bool {
     n.status["installed"] == true
         && n.status["tor_installed"] == true
-        && !n.status["pruned"].is_null()
+        && saved(n)
         && !matches!(
             n.status["stage"].as_str(),
             Some(
@@ -1038,7 +1098,9 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
     if stage == "unsupported" {
         return content.child(card.child(note(tk, &status(n)).key("node-unavailable")));
     }
-    let editable = !running && n.status["pruned"].is_null();
+    let editable = !running && !saved(n);
+    // The folder already holds a node, which keeps its own block history setting.
+    let existing = n.status["existing"] == true;
     if stage == "drive" {
         card = card
             .child(
@@ -1060,6 +1122,8 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
                 tk,
                 &t(if installed {
                     "onboarding:node.restartHelp"
+                } else if existing {
+                    "onboarding:node.existingHelp"
                 } else {
                     "onboarding:node.installHelp"
                 }),
@@ -1112,7 +1176,7 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
     } else {
         // Disk space: how much Core keeps, then where.
         let mut disk = col().w_full().gap(tk.r(0.75));
-        if editable {
+        if editable && !existing {
             disk = disk.child(
                 col()
                     .key("node-pruning")
@@ -1169,10 +1233,11 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
             disk = disk.child(
                 note(
                     tk,
-                    &t(if n.pruned {
-                        "onboarding:node.prunedHint"
-                    } else {
-                        "onboarding:node.archiveHint"
+                    &t(match (existing, n.pruned) {
+                        (true, true) => "onboarding:node.existingPruned",
+                        (true, false) => "onboarding:node.existingArchive",
+                        (false, true) => "onboarding:node.prunedHint",
+                        (false, false) => "onboarding:node.archiveHint",
                     }),
                 )
                 .key("node-saved-mode"),

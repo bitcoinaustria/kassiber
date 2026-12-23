@@ -1134,6 +1134,17 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             &[("file", &file)],
         ),
     )];
+    let batch = r
+        .plan
+        .as_ref()
+        .and_then(|p| p.get("batch"))
+        .unwrap_or(&r.batch);
+    if let Some(warning) = super::info::import_warning(batch, tk) {
+        items.push(warning);
+    }
+    if let Some(plan) = &r.plan {
+        items.extend(super::rollback_warnings(plan, tk));
+    }
     if let Some(also) = r
         .plan
         .as_ref()
@@ -1167,7 +1178,9 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if let Some(e) = &r.error {
         items.push(crate::ui::error_line(tk, e));
     }
-    let enabled = !r.pending && !r.plan_pending && r.plan.is_some();
+    let enabled = !r.pending
+        && !r.plan_pending
+        && r.plan.as_ref().and_then(|p| s(p, "plan_digest")).is_some();
     let mut ok = button(
         tk,
         "wd-rollback-confirm",

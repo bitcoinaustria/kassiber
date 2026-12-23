@@ -580,7 +580,6 @@ fn allowed() -> BTreeMap<(&'static str, &'static str), &'static str> {
 }
 
 const ROLLBACK_TO_CEILINGS: &[(&str, usize)] = &[
-    ("crates/imports/src/lib.rs", 1),
     ("crates/journals/src/persistence.rs", 1),
     ("crates/journals/src/prebuild.rs", 1),
     ("crates/journals/src/review_apply.rs", 1),

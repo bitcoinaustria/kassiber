@@ -30,7 +30,7 @@ pub(super) fn identifier_label(r: &Value) -> (String, Option<String>) {
     if !explorer && opt_s(r, "externalId").is_none() {
         return (t("transactions:sourceRecord.kassiberRow"), None);
     }
-    if r["paymentMethod"] == "Lightning" || (r["paymentMethod"] == "Exchange" && !explorer) {
+    if super::off_chain(r) || (r["paymentMethod"] == "Exchange" && !explorer) {
         (
             t("transactions:details.externalId"),
             Some(t("transactions:details.externalIdHint")),
