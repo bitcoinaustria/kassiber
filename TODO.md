@@ -267,6 +267,10 @@ implements six CLI leaves, four daemon kinds and the shared cache/provider API.
 - [ ] Finish the native rates intent inventory and the remaining provider
   error/Retry-After-date, archive/resource, label-context and installed-resource
   parity gates documented in the checkpoint before calling the slice complete.
+- [ ] Let the live price providers fetch other coins than Bitcoin, still one
+  provider at a time and without a silent fallback. Their
+  [history](docs/reference/price-history.md) already covers any coin.
+
 ## Rust backend R5 setup
 
 The [first setup boundary](docs/plan/21-rust-backend.md#r5-setup-first-partial-boundary)

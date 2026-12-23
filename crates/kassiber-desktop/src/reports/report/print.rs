@@ -2955,10 +2955,7 @@ mod tests {
             )
         });
         let viewer = &active(&rt.state).unwrap().viewer;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while viewer.decoding() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        viewer.wait_decoded();
         assert!(viewer.draft());
         for _ in 0..3 {
             rt.frame(1. / 60.);
@@ -2967,16 +2964,8 @@ mod tests {
         // The extra high-resolution image must follow the same revocation
         // boundary, even when it replaces an already visible base image.
         rt.update(|app, _| zoom(app, Zoom::Percent(300)));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        loop {
-            let mut ready = false;
-            rt.update(|app, tx| ready = poll(app, tx));
-            if ready {
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline, "missing 300% image");
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        active(&rt.state).unwrap().viewer.wait_decoded();
+        rt.update(|app, tx| assert!(poll(app, tx), "missing 300% image"));
         assert_eq!(page_size(rt.frame_snapshot(1. / 60.)), Some([2550, 3400]));
 
         let (x, y) = rt.find("print-privacy_mode").unwrap();
