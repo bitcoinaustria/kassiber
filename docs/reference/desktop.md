@@ -519,6 +519,8 @@ The command palette (Cmd/Ctrl+K) opens with the main pages and everyday
 actions. Type to search the current book alongside pages and settings.
 Use `wallet` followed by a name, type, network or status to narrow the results
 to wallets, `tx` for transactions, and `>` for pages and settings.
+`sell 0.5` answers what that sale would leave after tax, and Enter opens it as
+a [planned sale](tax-variants.md#planning-a-sale) on Reports.
 
 Transactions match IDs, counterparties, wallet names, tags, notes and dates.
 Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
@@ -1144,10 +1146,6 @@ Overview shows a readiness action when the book needs attention. It takes
 you to the issue or reprocesses stale journals in place. A new book offers
 its first connection here. When there is no action or sync status, the
 widgets start at the top of the page.
-
-**Plan a sale** is an optional widget: what the book can sell tax-free where its
-rules know such a part, and the way to the
-[planner](tax-variants.md#planning-a-sale). A new layout does not include it.
 
 Use **More actions** to edit the layout or open a widget's context menu
 to resize or remove it. The grid fits up to six columns and drops to a

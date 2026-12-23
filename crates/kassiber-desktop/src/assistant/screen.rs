@@ -133,7 +133,6 @@ pub fn context_for(pathname: &str, search: &str) -> Value {
             filters(&mut m, vec![("year", year)]);
             m
         }
-        "/plan-sale" => ctx("/plan-sale", &["reports"]),
         "/chain-analysis" => ctx("/chain-analysis", &["privacy", "transactions", "transfers"]),
         "/privacy-mirror" => ctx("/privacy-mirror", &["privacy"]),
         // The privacy pack carries `ui_reports_key_exposure`, the report's redacted counts.
