@@ -405,6 +405,7 @@ fn payment_fees(
     connection: &ConnectionRef,
     period: &Period,
     total: &Fees,
+    synced_at: i64,
 ) -> Result<i64> {
     let paid: i64 = rows(
         conn,
@@ -414,7 +415,8 @@ fn payment_fees(
     )?
     .iter()
     .filter(|row| match seconds(&word(row, "occurred_at")) {
-        Some(at) => period.contains(at),
+        // As for the node's own fees: nothing past the last complete sync.
+        Some(at) => period.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY),
         None => period.first.is_none() && period.last.is_none(),
     })
     .map(|row| int(row, "fee"))
@@ -434,10 +436,10 @@ fn percent(value: i128, scale: i128) -> String {
 }
 
 /// The fees over calendar steps, every step of the range included.
-fn series(from: i64, to: i64, days: &BTreeMap<i64, Fees>) -> Value {
-    // `to` is the first moment after the range.
+fn series(from: i64, end: i64, days: &BTreeMap<i64, Fees>) -> Value {
+    // `end` is the range's last moment.
     let first = from.div_euclid(DAY);
-    let last = (to - 1).div_euclid(DAY).max(first);
+    let last = end.div_euclid(DAY).max(first);
     let step = Step::over(last - first + 1);
     let mut steps: BTreeMap<i64, Fees> = BTreeMap::new();
     for day in first..=last {
@@ -459,7 +461,8 @@ fn series(from: i64, to: i64, days: &BTreeMap<i64, Fees>) -> Value {
 
 /// A channel at the node's last sync. A node stops listing a channel as open
 /// when its close begins, and as closed only once that is settled on chain:
-/// a state the last sync did not write again belongs to a closing channel.
+/// a state the last sync did not write again belongs to a closing channel. Core
+/// Lightning lists it and says so itself.
 #[derive(Clone, Copy, PartialEq)]
 enum State {
     Open,
@@ -471,6 +474,7 @@ impl State {
     fn of(row: &Record, last: &Record) -> Self {
         match row.status.as_str() {
             "closed" => Self::Closed,
+            "closing" => Self::Closing,
             _ if row.synced != last.synced => Self::Closing,
             _ => Self::Open,
         }
@@ -612,7 +616,7 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
     let mut summary = total.fields();
     summary.push((
         "paymentFeesMsat",
-        msat(payment_fees(conn, &connection, &period, &total)?),
+        msat(payment_fees(conn, &connection, &period, &total, synced_at)?),
     ));
     let exposure =
         Funds::new(conn, &connection, &records)?.and_then(|funds| funds.exposure(from, to));
@@ -662,7 +666,7 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         (
             dict([("start", iso(from)), ("end", iso(end))]),
             dict(summary),
-            series(from, to, &days),
+            series(from, end, &days),
         )
     } else {
         (Value::Null, Value::Null, Value::Null)

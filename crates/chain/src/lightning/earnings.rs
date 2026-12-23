@@ -323,14 +323,15 @@ pub(super) struct Liquidity {
     pub active: bool,
 }
 
-/// `opened_by_us` and the peer's name, `None` for a private channel.
+/// `opened_by_us`, whether it is `open`, `closing` or `closed`, and the peer's name, `None` for
+/// a private channel.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn state(
     channel: &PyStr,
     short: Option<PyStr>,
     capacity: BigInt,
     opened_by_us: Option<bool>,
-    closed: bool,
+    status: &'static str,
     at: Option<String>,
     peer: Option<PyStr>,
     liquidity: Option<Liquidity>,
@@ -356,7 +357,7 @@ pub(super) fn state(
             Some(false) => "remote",
             None => UNKNOWN,
         },
-        status: if closed { "closed" } else { "open" },
+        status,
         raw: Some(dict(raw)),
         ..Row::default()
     }
@@ -432,7 +433,7 @@ pub fn lnd_earning_records(
             short_channel(field(row, "chan_id")),
             capacity.clone(),
             opener,
-            *closed,
+            if *closed { "closed" } else { "open" },
             opened_at.clone(),
             lnd_alias(field(row, "peer_alias")).filter(|_| !private),
             if *closed { None } else { Some(liquidity(row)?) },

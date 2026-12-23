@@ -1441,5 +1441,15 @@
       "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
     ],
     "rule": "A canceled funding never became a channel."
+  },
+  {
+    "id": "cln-closing-state",
+    "file": "crates/chain/src/lightning/cln/wallet.rs",
+    "find": "\"pending_close\" => \"closing\",",
+    "replace": "\"pending_close\" => \"open\",",
+    "expect_failing": [
+      "a_channel_keeps_what_the_node_says_it_can_move_now"
+    ],
+    "rule": "A channel Core Lightning is closing is stored as closing and moves nothing."
   }
 ]
