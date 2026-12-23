@@ -208,6 +208,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let Some(id) = app.wallets.node.syncing.pop_front() else {
                 return;
             };
+            // Whatever the sync wrote, a failed one included, shows everywhere: in the
+            // overview, the transactions, the balance checks and the readiness badges.
+            app.refresh_reads();
             let label = super::conn::find(app, &id).map(|c| c.label);
             let refused = match &r.error {
                 Some(e) => Some(e.clone()),
@@ -443,6 +446,8 @@ mod tests {
         answer(&mut a, &id, SYNC, done);
         a.pump();
         assert!(a.wallets.node.fetching);
+        // The rest of the app shows what the sync wrote too.
+        assert_eq!(asked(&a, "status").len(), 1);
         let id = asked(&a, SNAPSHOT).pop().unwrap();
         drop_answers(&mut a);
         let snapshot = json!({"alias": "first"});
@@ -544,5 +549,55 @@ mod tests {
                     .all(|(kind, _)| kind != "ui.wallets.sync_checked")
             );
         }
+    }
+
+    /// A fee no one knows, a period without a sync and a policy without a rate are told as
+    /// what they are, never as nothing or zero.
+    #[test]
+    fn what_the_book_does_not_know_is_not_told_as_zero() {
+        let shown = |tab: Tab, change: fn(&mut Value), open: bool| -> String {
+            let size = (1600.0, 1400.0);
+            let mut rt = rune::App::new(rune::AppSpec::new("node", size, nodes, page))
+                .headless_runtime(size, rune::Env::new(true, 1.0));
+            rt.update(|a, _| {
+                a.route = Route("/connections/first".into());
+                a.prefs.privacy = Privacy::Normal;
+                switch(a, "first", tab);
+                let mut report = result::synthetic();
+                change(&mut report);
+                result::show(a, "first", &report);
+                a.wallets.node.live = Some(json!({"channels": [
+                    {"id": "101x1x0", "state": "active", "baseFeeMsat": 1000}
+                ]}));
+                a.wallets.node.open_channel = open.then(|| "101x1x0".into());
+            });
+            for _ in 0..3 {
+                rt.frame(1.0 / 60.0);
+            }
+            (rt.elements().iter().filter_map(|e| e.text.clone()))
+                .fold(String::new(), |all, s| all + &s + "\n")
+        };
+        let say = |key: &str| crate::i18n::t(&format!("connections:node.result.{key}"));
+        let nothing_known = |report: &mut Value| {
+            for key in [
+                "routingIncomeMsat",
+                "rebalanceFeesMsat",
+                "onchainFeesMsat",
+                "resultMsat",
+            ] {
+                report["summary"][key] = 0.into();
+            }
+        };
+        let page = shown(Tab::Overview, nothing_known, false);
+        assert!(!page.contains(&say("nothing")));
+        assert!(page.contains(&tc("connections:node.result.unknown", 1, &[])));
+
+        let never = |report: &mut Value| report["summary"] = Value::Null;
+        for open in [false, true] {
+            let page = shown(Tab::Channels, never, open);
+            let times = page.matches(&say("notCovered")).count();
+            assert_eq!(times, 1 + usize::from(open), "{page}");
+        }
+        assert!(shown(Tab::Channels, |_| (), true).contains("0 ppm + 1,000 msat"));
     }
 }

@@ -235,7 +235,15 @@ pub fn page(
         Tab::Channels => {
             let mut body = col().w_full().gap(tk.section_gap());
             body = match report {
-                Some(report) => body.child(super::channels::table(app, cx, tk, report)),
+                Some(report) => {
+                    if !report.covered {
+                        body = body.child(super::overview::note(
+                            tk,
+                            t("connections:node.result.notCovered"),
+                        ));
+                    }
+                    body.child(super::channels::table(app, cx, tk, report))
+                }
                 None => body.child(super::overview::view(app, tk, c, w, page_h)),
             };
             if let Some(f) = node
@@ -251,7 +259,7 @@ pub fn page(
     };
     if let Some(ch) = (st.open_channel.as_ref()).and_then(|id| report?.channel(id)) {
         let live = node.as_ref().and_then(|n| n.channel(ch));
-        super::sheet::mount(app, tk, ch, live, layer);
+        super::sheet::mount(app, tk, ch, live, report.is_some_and(|r| r.covered), layer);
     }
     out.child(content.role("tabpanel").label(tab_label(st.tab)))
 }

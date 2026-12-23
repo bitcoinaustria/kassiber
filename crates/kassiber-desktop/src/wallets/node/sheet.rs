@@ -23,7 +23,16 @@ fn heading(tk: &Tk, s: &str) -> El {
 
 /// The right sheet (`sm:max-w-md`, popover fill, `border-l`) under the title bar, over a
 /// `bg-background/60 backdrop-blur-xs` overlay.
-pub fn mount(app: &App, tk: &Tk, ch: &Channel, live: Option<&m::Channel>, layer: &mut Vec<El>) {
+///
+/// `covered`: the node was synced within the chosen period, so its fees are known.
+pub fn mount(
+    app: &App,
+    tk: &Tk,
+    ch: &Channel,
+    live: Option<&m::Channel>,
+    covered: bool,
+    layer: &mut Vec<El>,
+) {
     let hide = hidden(app);
     let close = |a: &mut App| a.wallets.node.open_channel = None;
     let state = match live {
@@ -131,6 +140,12 @@ pub fn mount(app: &App, tk: &Tk, ch: &Channel, live: Option<&m::Channel>, layer:
         _ => m::ink_red(tk),
     };
     fees.push(fee("result", m::btc_signed(ch.fees.result), ink));
+    if !covered {
+        fees = vec![super::overview::note(
+            tk,
+            t("connections:node.result.notCovered"),
+        )];
+    }
     body = body.child(section(
         format!(
             "{} · {}",
@@ -161,11 +176,12 @@ pub fn mount(app: &App, tk: &Tk, ch: &Channel, live: Option<&m::Channel>, layer:
             let closed = format!("{} · {kind}", m::short_date(Some(at)));
             facts.push(dr("closed", dv(tk, closed, false), None));
         }
-        if let Some(ppm) = live.fee_rate_ppm {
+        // Either part may be zero, which the snapshot leaves out.
+        if live.fee_rate_ppm.or(live.base_fee_msat).is_some() {
             let value = tr(
                 "connections:node.channelDetail.feePolicyValue",
                 &[
-                    ("rate", &m::count(ppm)),
+                    ("rate", &m::count(live.fee_rate_ppm.unwrap_or(0.0))),
                     ("base", &m::count(live.base_fee_msat.unwrap_or(0.0))),
                 ],
             );

@@ -143,7 +143,8 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, w: f32, page_h: f32) -> El {
     }
 }
 
-fn note(tk: &Tk, message: String) -> El {
+/// A quiet sentence where figures would stand.
+pub fn note(tk: &Tk, message: String) -> El {
     text(message)
         .font(tk.tsm(400.0))
         .color(tk.muted_fg)
@@ -267,37 +268,40 @@ fn result(app: &App, tk: &Tk, report: &Report, chart_w: f32) -> El {
     if !report.covered {
         return out.child(note(tk, t("connections:node.result.notCovered")).mt(tk.r(0.45)));
     }
-    if !total.any() {
-        return out.child(note(tk, t("connections:node.result.nothing")).mt(tk.r(0.45)));
+    // A fee nobody knows is not nothing: then only the line below says so.
+    let mut out = out;
+    if total.any() {
+        let mut parts = row()
+            .w_full()
+            .gap(tk.r(1.5))
+            .center_y()
+            .flex_wrap()
+            .mt(tk.r(0.35));
+        for (key, msat) in total.parts() {
+            parts = parts.child(
+                row()
+                    .gap(tk.r(0.4))
+                    .center_y()
+                    .child(
+                        text(t(&format!("connections:node.result.{key}")))
+                            .font(tk.txs(400.0))
+                            .color(tk.muted_fg),
+                    )
+                    .child(
+                        text(m::btc_signed(msat))
+                            .font(tabular(tk.txs(500.0)))
+                            .color(tk.fg),
+                    ),
+            );
+        }
+        // A single step is said in full by the line above and the parts below.
+        let line = report.steps.len() > 1;
+        out = out
+            .children(line.then(|| chart::view(app, tk, chart_w, report).mt(tk.r(0.45))))
+            .child(parts);
+    } else if total.unknown == 0 {
+        out = out.child(note(tk, t("connections:node.result.nothing")).mt(tk.r(0.45)));
     }
-    let mut parts = row()
-        .w_full()
-        .gap(tk.r(1.5))
-        .center_y()
-        .flex_wrap()
-        .mt(tk.r(0.35));
-    for (key, msat) in total.parts() {
-        parts = parts.child(
-            row()
-                .gap(tk.r(0.4))
-                .center_y()
-                .child(
-                    text(t(&format!("connections:node.result.{key}")))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                )
-                .child(
-                    text(m::btc_signed(msat))
-                        .font(tabular(tk.txs(500.0)))
-                        .color(tk.fg),
-                ),
-        );
-    }
-    // A single step is said in full by the line above and the parts below.
-    let line = report.steps.len() > 1;
-    let out = out
-        .children(line.then(|| chart::view(app, tk, chart_w, report).mt(tk.r(0.45))))
-        .child(parts);
     if total.unknown > 0 {
         let n = total.unknown as usize;
         return out.child(
