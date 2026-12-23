@@ -235,7 +235,7 @@
     "find": ".with_action_binding(binding(&config)?);",
     "replace": ".with_action_binding([0; 32]);",
     "expect_failing": [
-      "lnd_report_consent_binds_book_profile_connection_window_export_and_credentials"
+      "lnd_report_consent_binds_book_profile_connection_window_and_credentials"
     ],
     "rule": "Consent distinguishes the owning book, profile, connection, window, export and complete backend configuration."
   },
@@ -1451,5 +1451,75 @@
       "lnd_local_force_close_returns_its_delayed_output_once"
     ],
     "rule": "LND lists a local force close's delayed output in both balances; it is counted once."
+  },
+  {
+    "id": "lnd-cost-batch-share",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "paid.map(|fee| share(&fee, siblings.len(), index)),",
+    "replace": "paid.map(|fee| share(&fee, 1, index)),",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "One funding fee is shared by the channels it opened, not charged to each."
+  },
+  {
+    "id": "lnd-cost-lost-anchor",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "Ok(Some(fee + anchors.saturating_sub(swept) * ANCHOR * 1000))",
+    "replace": "Ok(Some(fee))",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "An anchor nobody swept is part of what a force close cost its opener."
+  },
+  {
+    "id": "lnd-cost-sweep",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "total += value;\n                continue;",
+    "replace": "continue;",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A sweep's fee is what its inputs held less what it paid out."
+  },
+  {
+    "id": "lnd-cost-refused-read",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "None => None,\n            };\n            records.push(cost(\n                \"open\",",
+    "replace": "None => Some(0.into()),\n            };\n            records.push(cost(\n                \"open\",",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A wallet the node may not show leaves the cost unknown, never zero."
+  },
+  {
+    "id": "lnd-rebalance-own-invoice",
+    "file": "crates/chain/src/lightning/lnd_wallet.rs",
+    "find": "if !own.contains(&py_str(&payment_hash(field(row, \"payment_hash\")))) {",
+    "replace": "if false && !own.contains(&py_str(&payment_hash(field(row, \"payment_hash\")))) {",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "Only a payment of the node's own invoice is a rebalance."
+  },
+  {
+    "id": "lnd-private-peer-name",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": ".filter(|_| !private),",
+    "replace": ".filter(|_| true),",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A private channel's peer is not named in the book."
+  },
+  {
+    "id": "lnd-channel-closed-while-reading",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "channels.open.iter().filter(still_open)",
+    "replace": "channels.open.iter().filter(|_| true)",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A channel in both LND answers is closed and pays its share once."
   }
 ]

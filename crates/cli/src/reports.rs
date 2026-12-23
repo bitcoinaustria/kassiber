@@ -371,10 +371,14 @@ fn source_funds_request(args: &Namespace) -> Value {
 }
 
 fn lightning_request(args: &Namespace) -> Value {
-    dict(
-        ["connection", "window_days", "file", "workspace", "profile"]
+    let mut request = dict(
+        ["connection", "start", "end", "file", "workspace", "profile"]
             .map(|k| (k, args.get(k).cloned().unwrap_or(Value::Null))),
-    )
+    );
+    let text =
+        !args.flag("machine") && matches!(args.text("format"), None | Some("table" | "plain"));
+    kassiber_envelope::set(&mut request, "text", Value::Bool(text));
+    request
 }
 
 fn cross_check_request(args: &Namespace) -> Value {
@@ -1068,7 +1072,7 @@ mod tests {
         assert!(crate::run::implemented("reports.source-funds", &saving));
     }
     #[test]
-    fn lightning_cli_preserves_action_scope_window_file_and_registration() {
+    fn lightning_cli_preserves_scope_range_file_and_registration() {
         for command in [
             "lightning-profitability",
             "export-lightning-profitability-csv",
@@ -1078,8 +1082,10 @@ mod tests {
                 command,
                 "--connection",
                 "node",
-                "--window-days",
-                "7",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
                 "--workspace",
                 "Main",
                 "--profile",
@@ -1097,7 +1103,7 @@ mod tests {
             )
             .unwrap();
             let payload = lightning_request(&args);
-            for key in ["connection", "window_days", "workspace", "profile"] {
+            for key in ["connection", "start", "end", "workspace", "profile"] {
                 assert_eq!(get(&payload, key), args.get(key));
                 assert!(!matches!(get(&payload, key), None | Some(Value::Null)));
             }

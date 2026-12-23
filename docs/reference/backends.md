@@ -399,11 +399,12 @@ A Core Lightning backend with a `TOKEN` (rune), a `COMMANDO_PEER_ID`, or a
 [Core Lightning read-only sync](#core-lightning-read-only-sync).
 
 Both Lightning adapters expose the desktop node snapshot via
-`ui.connections.node.snapshot` and the profitability summary via
-`ui.reports.lightning_profitability`, dispatching through the shared
-Lightning adapter registry. The adapters are strictly read-only: they
+`ui.connections.node.snapshot`. The adapters are strictly read-only: they
 call `getinfo`, channel and balance endpoints, forwarding history,
-payments, invoices, and the fee report, but never open, close, or pay.
+payments, invoices, the fee report and, in LND's wallet sync, the node
+wallet's transactions, but never open, close, or pay. What a node earned
+and cost is computed from the synced book without contacting it
+([Lightning result](lightning-opsec.md#the-lightning-result)).
 Adapters drop preimages, encoded bolt11 strings, onion route hops,
 route hints, and `failure_source_pubkey` before any payload reaches the
 local DB. Private channels surface with `peer_pubkey=null` by default.
@@ -496,7 +497,7 @@ kassiber wallets create \
 kassiber wallets sync --wallet routing-node
 kassiber reports lightning-profitability --connection routing-node
 kassiber reports export-lightning-profitability-csv \
-  --connection routing-node \
+  --connection routing-node --start 2026-01-01 --end 2026-12-31 \
   --file /tmp/kassiber-lightning-profitability.csv
 ```
 
@@ -529,7 +530,10 @@ day-per-channel rows (no per-forward log of "X paid Y through me"),
 balance snapshots are daily-bucketed (no fresh row per sync), invoice
 events from `bkpr-listincome` become wallet transactions (routed events
 do not, avoiding the double-count with the per-forward aggregate), and
-no raw RPC payloads are stored on disk.
+no raw RPC payloads are stored on disk. The bookkeeper leaves a circular
+rebalance out of its income, so the invoice the node paid itself becomes the
+receive side: the two rows pair by payment hash and only the routing fee is
+spent.
 
 ### BTCPay Server (Greenfield API)
 

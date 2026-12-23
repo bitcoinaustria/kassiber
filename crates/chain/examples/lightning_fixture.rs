@@ -75,7 +75,6 @@ fn main() {
         profile_id: "profile".into(),
         connection_id: "wallet".into(),
         window_days: input["window"].as_u64().unwrap_or(30) as u16,
-        export_file: None,
     };
     let result = if input["backend"]["kind"] == "coreln" {
         ClnReportClient::new(&input["backend"], gate.clone(), action).and_then(|client| {

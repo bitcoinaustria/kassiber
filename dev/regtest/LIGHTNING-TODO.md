@@ -79,9 +79,10 @@ The live assertion module verifies:
   routing summary, and forward rows, and returns an LND backup snapshot with
   the CLN-LND and router-LND channels plus LND invoice/payment activity.
 - `reports lightning-profitability` and
-  `reports export-lightning-profitability-csv` include liquidity, routing
-  revenue, payment costs, forwarding counts, and open-cost coverage fields.
-- Persisted Lightning records keep `raw_json = '{}'`.
+  `reports export-lightning-profitability-csv` state routing income, the fees of
+  the merchant's own payments and the mining fee of every channel it opened.
+- Persisted Lightning records keep `raw_json = '{}'`, a public peer's alias and
+  a channel's chain and network aside.
 - AI-safe snapshot/profitability payloads omit peer pubkeys, funding outpoints,
   short channel ids, route-hop identifiers, invoice secrets, preimages, bolt11
   strings, and failure-source nodes.

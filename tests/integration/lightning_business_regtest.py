@@ -502,6 +502,8 @@ def _assert_db_state(data_root: Path) -> dict[str, int]:
                     "Lightning persistence contains invalid raw_json"
                 ) from exc
             allowed_keys = set()
+            if row["record_type"] == "channel_state":
+                allowed_keys = {"peer"}
             if row["record_type"] == "channel":
                 allowed_keys = {"chain", "network"}
                 if row["tag"] == "channel_close":
@@ -573,26 +575,26 @@ def _assert_lnd_snapshot(snapshot: dict[str, Any]) -> None:
         raise AssertionError(f"expected completed LND payments, got {snapshot}")
 
 
-def _assert_profitability(report: dict[str, Any], csv_file: Path) -> None:
+def _assert_result(report: dict[str, Any], csv_file: Path) -> None:
+    """The Lightning result comes from the synced book, never from the node."""
     summary = report.get("summary") or {}
-    if int(summary.get("forwardCount") or 0) < 1:
-        raise AssertionError(f"profitability report missing forwards: {summary}")
-    if int(summary.get("routingRevenueSat") or 0) <= 0:
-        raise AssertionError(f"profitability report missing routing revenue: {summary}")
-    if int(summary.get("paymentCostSat") or 0) <= 0:
-        raise AssertionError(f"profitability report missing payment costs: {summary}")
+    for key in ("routingIncomeMsat", "paymentFeesMsat", "onchainFeesMsat"):
+        if int(summary.get(key) or 0) <= 0:
+            raise AssertionError(f"Lightning result misses {key}: {summary}")
+    if summary.get("unknownOnchainFees") != 0:
+        raise AssertionError(f"Core Lightning states every channel fee: {summary}")
+    if int(summary.get("averageFundsMsat") or 0) <= 0:
+        raise AssertionError(f"synced rows do not reproduce the balance: {summary}")
     channels = report.get("channels") or []
     if len(channels) < 2:
-        raise AssertionError(f"profitability report missing channel rows: {report}")
+        raise AssertionError(f"Lightning result misses channel rows: {report}")
     for channel in channels:
-        if int(channel.get("capacitySat") or 0) <= 0:
-            raise AssertionError(f"channel liquidity missing: {channel}")
-        if "openCostSat" not in channel or "coversOpenCost" not in channel:
-            raise AssertionError(f"open-cost coverage missing: {channel}")
+        paid = int(channel["onchainFeesMsat"]) > 0
+        if int(channel["capacitySat"]) <= 0 or paid != (channel["openedBy"] == "you"):
+            raise AssertionError(f"only the opener pays for a channel: {channel}")
     text = csv_file.read_text(encoding="utf-8")
-    for needle in ("routing_revenue", "payment_cost", "forward_count", "open_cost="):
-        if needle not in text:
-            raise AssertionError(f"CSV export missing {needle!r}: {csv_file}")
+    if text.count("\n") != len(channels) + 3 or "\ntotal," not in text:
+        raise AssertionError(f"CSV export is incomplete: {csv_file}")
 
 
 def run() -> dict[str, Any]:
@@ -641,8 +643,6 @@ def run() -> dict[str, Any]:
         "lightning-profitability",
         "--connection",
         CONNECTION_LABEL,
-        "--window-days",
-        "30",
     )["data"]
     _run_cli(
         data_root,
@@ -650,15 +650,13 @@ def run() -> dict[str, Any]:
         "export-lightning-profitability-csv",
         "--connection",
         CONNECTION_LABEL,
-        "--window-days",
-        "30",
         "--file",
         str(csv_file),
     )
 
     _assert_snapshot(snapshot)
     _assert_lnd_snapshot(lnd_snapshot)
-    _assert_profitability(report, csv_file)
+    _assert_result(report, csv_file)
     counts = _assert_db_state(data_root)
     # The AI-safe Lightning projections (no pubkey, no per-channel peer rows)
     # are pinned by the Rust AI crate: crates/ai/tests/fences.rs and the

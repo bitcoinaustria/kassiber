@@ -1424,12 +1424,13 @@ pub fn read_for_ai(
             book.egress_ledger(after_id, limit)
         }),
         "ui.reports.lightning_profitability" => {
-            // `report.to_ai_envelope_payload()`: the routing aggregate only,
-            // never the connection block or per-channel peer rows.
+            // The node's totals only, never the connection block or the
+            // per-channel rows, which name peers and channels.
             let payload = book.read(kind, arguments, "gui")?;
             let field = |key: &str| get(&payload, key).cloned().ok_or(ToolError::Unexpected);
             Ok(dict([
-                ("windowLabel", field("windowLabel")?),
+                ("syncedAt", field("syncedAt")?),
+                ("period", field("period")?),
                 ("summary", field("summary")?),
             ]))
         }
