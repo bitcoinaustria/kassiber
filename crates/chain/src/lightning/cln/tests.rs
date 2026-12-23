@@ -398,7 +398,9 @@ fn cln_channel_alias_objects_are_short_ids_and_never_peer_names() {
     };
     let mut open = channel("aa", "CHANNELD_NORMAL");
     open["short_channel_id"] = json!("133x2x0");
-    let channels = json!({"channels": [open, channel("bb", "CHANNELD_AWAITING_LOCKIN")]});
+    let mut waiting = channel("bb", "CHANNELD_AWAITING_LOCKIN");
+    waiting["peer_alias"] = json!("ACINQ");
+    let channels = json!({"channels": [open, waiting]});
     let snapshot = acquire(
         |method| {
             Ok(match method {
@@ -433,7 +435,7 @@ fn cln_channel_alias_objects_are_short_ids_and_never_peer_names() {
             ),
             (
                 "12827095x6081831x46501".into(),
-                format!("02{}", id("bb")).as_str().into(),
+                "ACINQ".into(),
                 "pending_open"
             ),
         ]

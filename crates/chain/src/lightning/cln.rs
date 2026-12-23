@@ -732,8 +732,9 @@ fn project(
     for row in &rows.channels {
         if let (Some(peer), Some(alias)) = (
             stripped(field(row, "peer_id")),
-            stripped(first(row, &["peer_alias", "alias"]))
-                .filter(|_| !matches!(field(row, "alias"), Value::Dict(_))),
+            Some(first(row, &["peer_alias", "alias"]))
+                .filter(|name| !matches!(name, Value::Dict(_)))
+                .and_then(stripped),
         ) {
             aliases.insert(peer, alias);
         }
