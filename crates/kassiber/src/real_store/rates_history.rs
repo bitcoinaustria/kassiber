@@ -59,7 +59,7 @@ impl RealBook {
             None | Some(Value::Null) => history::PROVIDER,
             Some(name) => [history::PROVIDER, approximate::PROVIDER]
                 .into_iter()
-                .find(|known| *name == *known)
+                .find(|known| kassiber_envelope::py_str(name) == *known)
                 .ok_or_else(|| {
                     AppError::new("validation", "provider must be kraken or defillama")
                 })?,
