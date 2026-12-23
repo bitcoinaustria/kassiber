@@ -10,7 +10,7 @@ use super::connections::exchange;
 use super::network::{demo, listed, offline};
 use crate::app::App;
 use crate::i18n::{t, tc};
-use crate::settings::model::{self, Backend, Net, Posture};
+use crate::settings::model::{self, Backend, Net, Owner, Posture};
 use crate::theme::Tk;
 
 /// What the dropdown lists: the servers, and the price source while live prices are on.
@@ -30,7 +30,20 @@ fn asked(b: &Backend) -> bool {
         && (b.is_default || !b.wallet_refs.is_empty())
 }
 fn exposed(b: &Backend) -> bool {
-    asked(b) && model::backend_trust(b).posture == Posture::Remote
+    asked(b) && posture(b) == Posture::Remote
+}
+/// The settings' posture, except that a server the user says someone else runs stays theirs in
+/// the user's own network too.
+fn posture(b: &Backend) -> Posture {
+    let posture = model::backend_trust(b).posture;
+    let theirs = b.infrastructure_owner == Some(Owner::ThirdParty) && !loopback(&b.url);
+    match posture {
+        Posture::OnDevice if theirs => match b.proxy {
+            Some(Some(_)) => Posture::Shielded,
+            _ => Posture::Remote,
+        },
+        posture => posture,
+    }
 }
 
 fn key(name: &str) -> String {
@@ -61,7 +74,7 @@ pub(super) fn fact(app: &App, b: &Backend) -> (String, bool) {
     if demo(app) {
         return (t("chrome:network.sample.tag"), false);
     }
-    let name = match model::backend_trust(b).posture {
+    let name = match posture(b) {
         _ if b.net_kind == Net::Fx => "prices",
         _ if exchange(&b.kind.as_deref().unwrap_or("").to_lowercase()) => "account",
         Posture::OnDevice if loopback(&b.url) => "device",
@@ -172,6 +185,10 @@ mod tests {
         let mut app = with(json!([own, remote]));
         assert!(warning(&app).is_some());
         assert_eq!(list(&app).iter().filter(|b| fact(&app, b).1).count(), 1);
+        // Someone else's server in the user's own network is still someone else's.
+        let theirs = json!({"wallet_refs": ["b/p/w"], "infrastructure_owner": "third_party"});
+        let theirs = server("tcp://192.168.1.9:50001", theirs);
+        assert!(warning(&with(json!([own, theirs]))).is_some());
         let network = json!({"offline": true, "environment_blocked": false});
         read(&mut app, "ui.network.offline", network);
         assert_eq!(warning(&app), None);

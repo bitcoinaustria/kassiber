@@ -34,7 +34,7 @@ use crate::theme::Tk;
 use crate::ui::ic;
 
 pub use keys::on_key;
-pub(crate) use network::offline;
+pub(crate) use network::{offline, servers_read};
 pub use transient::on_leave;
 
 /// Rune treats a zero delay from poll as a request for the next display frame.

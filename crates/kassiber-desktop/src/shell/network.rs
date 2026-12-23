@@ -243,6 +243,18 @@ pub fn on_probe(app: &mut App, r: &Reply) {
     next_probe(app);
 }
 
+/// A new list of servers: what a check found stays only for a server that is still there and
+/// unchanged.
+pub(crate) fn servers_read(app: &mut App, data: &Value) {
+    let old = backends(app);
+    let new = data["backends"].as_array();
+    let same = |name: &str| {
+        let find = |list: &[Value]| list.iter().find(|b| b["name"] == name).map(probe_request);
+        find(&old).is_some() && new.and_then(|new| find(new)) == find(&old)
+    };
+    app.shell.probes.retain(|(name, _)| same(name));
+}
+
 /// Whether a probe's answer reports a failure, and its message: the HTTP, Electrum, BTCPay and
 /// Lightning checks answer `ok`, the Bitcoin Core check `reachable` with a nested `error`.
 fn probe_failure(data: &Value) -> Option<Option<String>> {
@@ -320,8 +332,8 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .focusable(true)
         .on_press(|s: &mut App| {
             s.shell.toggle(Popup::Network);
-            // Which price source is on: a local read.
-            if s.read("ui.maintenance.settings").is_none() {
+            // Which price source is on, as it may have changed since: a local read.
+            if s.shell.popup == Some(Popup::Network) {
                 s.send("ui.maintenance.settings", Value::Null, "shell.maintenance");
             }
         })
@@ -640,6 +652,30 @@ mod demo_tests {
         assert!(app.sent.is_empty(), "{:?}", app.sent);
         app.demo.active = None;
         assert_eq!(listed(&app).len(), 1);
+    }
+
+    /// A check's result goes with the server it checked, not with whatever takes its name.
+    #[test]
+    fn a_changed_or_removed_server_loses_its_check_result() {
+        let mut app = quiet_app();
+        let list = |app: &mut App, servers: Value| {
+            let id = inject(app, "ui.backends.settings.list", "app.backends");
+            let data = json!({ "backends": servers });
+            answer(app, &id, "ui.backends.settings.list", data);
+            app.pump();
+        };
+        let server = |name: &str, url: &str| json!({"name": name, "kind": "esplora", "url": url});
+        let (a, b, c) = (
+            server("a", "https://a"),
+            server("b", "https://b"),
+            server("c", "https://c"),
+        );
+        list(&mut app, json!([a, b, c]));
+        app.shell.probes = ["a", "b", "c"].map(|n| (n.into(), Probe::Ok)).into();
+        list(&mut app, json!([a, b, c]));
+        assert_eq!(app.shell.probes.len(), 3);
+        list(&mut app, json!([a, server("b", "https://other")]));
+        assert_eq!(app.shell.probes, [("a".to_owned(), Probe::Ok)]);
     }
 
     #[test]

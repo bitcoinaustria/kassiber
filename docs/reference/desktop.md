@@ -206,7 +206,8 @@ mean that nobody watches the line to it. So nothing is marked as safe. A server
 run by someone else that a wallet asks, without Tor or a proxy, is marked in
 amber, and so is the button in the title bar. A server that is only saved, an
 exchange account and the price source are not. All of it comes from saved
-settings; only **Check connections** contacts them.
+settings; only **Check connections** contacts them, and it does not contact the
+price source.
 
 The 40 pt title bar aligns the page title with the content beside the expanded
 sidebar. Navigation and history stay on the left. Refresh, notifications,
