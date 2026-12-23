@@ -188,6 +188,11 @@ impl ShellUi {
         self.search_cache.get_mut().clear();
     }
 
+    /// A delayed answer for the open query arrived: rank it again.
+    pub(crate) fn search_answered(&mut self) {
+        self.search_cache.get_mut().answered();
+    }
+
     pub fn toggle(&mut self, p: Popup) {
         self.popup = if self.popup == Some(p) { None } else { Some(p) };
         self.net_line = None;

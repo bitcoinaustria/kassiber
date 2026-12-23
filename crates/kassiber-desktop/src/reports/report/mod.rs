@@ -14,7 +14,7 @@
 //! offer a separate copy action. Other formats prompt for a copy immediately.
 
 pub(crate) mod blockers;
-mod country;
+pub(super) mod country;
 pub(crate) use country::disclosure;
 pub mod extra;
 mod files;

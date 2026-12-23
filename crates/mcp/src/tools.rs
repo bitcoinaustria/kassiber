@@ -101,6 +101,8 @@ fn registry_aliases(name: &str) -> Option<&'static [&'static str]> {
         "ui.wallets.balance_trace" => &["daemon:ui.wallets.checkpoints.list"],
         // Rust only: a local spending estimate from the stored coins.
         "ui.wallets.spend_cost" => &["daemon:ui.wallets.utxos"],
+        // Rust only: the gains read over one sale that has not happened.
+        "ui.reports.plan_sale" => &["daemon:ui.reports.capital_gains"],
         "ui.transactions.verify" => &["cli:transactions.verify"],
         // Rust only: the server's own failed calls for its book, read from
         // RAM like the desktop's log snapshot.

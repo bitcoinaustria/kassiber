@@ -741,6 +741,7 @@ fn native_read(
         || kassiber_ai::consent::private_wallet_read(kind)
         || kind == "ui.wallets.balance_trace"
         || kind == "ui.wallets.spend_cost"
+        || kind == "ui.reports.plan_sale"
     {
         return daemon.book_mut()?.service(kind, raw);
     }

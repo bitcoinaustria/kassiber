@@ -401,3 +401,37 @@ fn local_outpoints_work_in_both_directions_including_a_cached_prefund() {
     update(&send, &send, &split);
     assert_eq!(read()["status"], "ambiguous");
 }
+
+#[test]
+fn a_collateral_return_that_is_short_blocks_comparisons() {
+    // One coin bought and pledged; what comes back differs per case.
+    let compare = |returned: i64| {
+        let db = fixture();
+        db.execute_batch(&format!(
+            "DELETE FROM transactions WHERE id='rest';
+             UPDATE transactions SET direction='inbound',kind='buy',
+                 occurred_at='2026-02-01T00:00:00Z',confirmed_at=NULL WHERE id='extra';
+             UPDATE transactions SET amount={returned} WHERE id='back';
+             UPDATE transactions SET fiat_rate=50000,fiat_rate_exact='50000';
+             INSERT INTO loan_legs(id,workspace_id,profile_id,transaction_id,loan_id,role,created_at)
+             VALUES('l1','w','p','post','loan','collateral_lock','2026-03-01T00:00:00Z'),
+                   ('l2','w','p','back','loan','collateral_release','2026-03-03T00:00:00Z');"
+        ))
+        .unwrap();
+        run_journals(&db);
+        let args = kassiber_envelope::dict([(
+            "compare",
+            kassiber_envelope::s(r#"[{"name":"own","pool":"wallet"}]"#),
+        )]);
+        kassiber_journals::comparison::dispatch(
+            &db,
+            "profiles.settings",
+            &args,
+            &kassiber_setup::SystemSources,
+        )
+        .map(|_| ())
+        .map_err(|error| error.code)
+    };
+    assert_eq!(compare(BTC), Ok(()));
+    assert_eq!(compare(BTC / 10 * 9), Err("comparison_blocked".to_owned()));
+}

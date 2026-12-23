@@ -880,6 +880,11 @@ Each side includes up to 100 lot portions with a truncation flag.
 Remaining basis covers the entire projection. Subsequent reads pass
 `expected_snapshot` from the first read. This local projection is
 separate from the assistant's aggregate comparison.
+`compare: {"sell":{"amount":"0.1"}}` (also as text, from the CLI) plans one
+future sale and returns `planned_sale` instead
+([fields](tax-variants.md#planning-a-sale)). The assistant and MCP use
+`ui_reports_plan_sale` instead. Two refusals differ: `comparison_blocked` means the book has open
+issues, `scenario_blocked` that only the tried rules leave rows unresolved.
 
 For scenario comparisons and saves, `include_activity: true` returns the
 first 100 changed rows per variant in chronological order with row ID
