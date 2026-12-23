@@ -2822,8 +2822,9 @@ consolidating, stuck transactions, RBF or CPFP offer the wallets area.
 
 `ui_reports_plan_sale` answers which wallet to sell from, this year or next,
 and what a sale at an assumed price would cost
-([planning a sale](tax-variants.md#planning-a-sale)). It runs the same
-calculation over the processed journals plus the planned sale: the cheapest way
+([planning a sale](tax-variants.md#planning-a-sale)). It runs the
+calculation of Reports and the search over the processed journals plus the
+planned sale: the cheapest way
 across all wallets, and each single wallet that holds enough. Without an amount
 it answers how much sells tax-free. The answer names wallets by label and gives gain, holdings, the
 Austrian estimate and what remains, never IDs, addresses or transactions. It
