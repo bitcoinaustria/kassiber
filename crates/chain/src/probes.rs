@@ -157,7 +157,7 @@ impl Probes {
             "ui.backends.http.test" => self.http(args),
             "ui.backends.electrum.test" => self.electrum(args),
             "ui.backends.bitcoinrpc.test" => self.core(args, saved),
-            "ui.backends.detect_core" => self.detect(&detection::bitcoin_dir()?),
+            "ui.backends.detect_core" => self.detect(detection::search(args)?),
             "ui.backends.wasabi.find" => {
                 wasabi::find(&self.gate, &self.version, &wasabi::data_dir()?)
             }
@@ -173,13 +173,13 @@ impl Probes {
             )),
         }
     }
-    /// Local Core candidates under `root` that answer. A candidate whose node reports a
+    /// The local Core candidates that answer. A candidate whose node reports a
     /// chain other than the network its reference saves (a `test` candidate reaching a
     /// testnet4 node through a shared port) is dropped: saving it would keep the
     /// candidate's network, not the node's.
-    pub(crate) fn detect(&self, root: &std::path::Path) -> Result<Value> {
+    pub(crate) fn detect(&self, candidates: Vec<Value>) -> Result<Value> {
         let mut found = Vec::new();
-        for config in detection::candidates(root)? {
+        for config in candidates {
             let result = (|| {
                 let backend = Backend::new(&config, false)?;
                 let consent = Consent::explicit_trigger(backend.request());
@@ -353,7 +353,7 @@ impl Probes {
     fn core(&self, args: &Value, saved: Option<Value>) -> Result<Value> {
         let detected = optional(args, "credential_ref")
             .map(|reference| {
-                detection::candidates(&detection::bitcoin_dir()?)?
+                detection::search(args)?
                     .into_iter()
                     .find(|v| detection::credential_ref(v) == reference)
                     .ok_or_else(|| {
@@ -588,6 +588,7 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
             "backend",
             "url",
             "credential_ref",
+            "core_folder",
             "birthday",
             "name",
             "network",
@@ -602,6 +603,7 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
             "rpcpassword",
             "rpc_password",
         ][..],
+        "ui.backends.detect_core" => &["core_folder"][..],
         "ui.backends.btcpay.test" => &[
             "backend",
             "server_url",

@@ -209,6 +209,12 @@ pub static SCENES: &[crate::app::Scene] = &[
         super::choose_protocol(a, BackendKind::BitcoinRpc);
         a.onboarding.form.backend_url = TextEdit::new("http://127.0.0.1:8332");
     }),
+    ("onboarding-core-not-found", |a| {
+        setup_at(a, 1);
+        super::choose_existing(a);
+        super::choose_protocol(a, BackendKind::BitcoinRpc);
+        super::node::no_node_found(a);
+    }),
     ("onboarding-node-overview", |a| node_overview(a, "syncing")),
     ("onboarding-node-ready", |a| node_overview(a, "synced")),
     ("onboarding-start", welcome),

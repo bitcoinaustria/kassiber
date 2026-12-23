@@ -7,17 +7,43 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-pub(crate) fn bitcoin_dir() -> Result<PathBuf> {
-    std::env::var_os("HOME")
-        .map(|p| PathBuf::from(p).join(".bitcoin"))
-        .ok_or_else(|| AppError::new("config_error", "Home directory unavailable"))
+fn context() -> Result<kassiber_paths::Context> {
+    kassiber_paths::Context::from_env()
+        .map_err(|_| AppError::new("config_error", "Home directory unavailable"))
 }
 fn expand(path: &str) -> Result<PathBuf> {
-    Ok(if let Some(tail) = path.strip_prefix("~/") {
-        bitcoin_dir()?.parent().unwrap().join(tail)
-    } else {
-        PathBuf::from(path)
-    })
+    context()?
+        .expand_user(Path::new(path))
+        .map_err(|e| AppError::new("validation", e.to_string()))
+}
+/// Every candidate in the folder the user picked (`core_folder`), or in Core's
+/// default folders. The same login found through two folders is listed once.
+/// Two folders can disagree on the password of one login, and only a probe can
+/// tell which is current, so the later one keeps its folder in its reference.
+pub(crate) fn search(args: &Value) -> Result<Vec<Value>> {
+    let picked = args["core_folder"].as_str().map(Path::new);
+    let dirs = context()?.bitcoin_core_search(picked).ok_or_else(|| {
+        AppError::new("validation", "The Bitcoin Core data folder is unavailable").with_hint(
+            "Choose the local folder that holds this node's blocks and chainstate folders.",
+        )
+    })?;
+    search_in(&dirs)
+}
+pub(crate) fn search_in(dirs: &[PathBuf]) -> Result<Vec<Value>> {
+    let mut found: Vec<Value> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for dir in dirs {
+        for mut candidate in candidates(dir)? {
+            if !seen.insert(credential_ref(&candidate)) {
+                if found.contains(&candidate) {
+                    continue;
+                }
+                candidate["credential_folder"] = json!(dir.to_string_lossy());
+            }
+            found.push(candidate);
+        }
+    }
+    Ok(found)
 }
 pub(crate) fn loopback(raw: &str) -> bool {
     let Ok(url) = HttpUrl::parse(raw) else {
@@ -46,11 +72,9 @@ pub(crate) fn validate_cookie(config: &Value) -> Result<()> {
     if managed_cookie(config, &path)? {
         return Ok(());
     }
-    let path = resolve(&path)?;
-    let root = resolve(&bitcoin_dir()?)?;
-    if path.file_name().is_none_or(|n| n != ".cookie") || !path.starts_with(root) {
-        return Err(AppError::new("validation","Desktop Bitcoin Core cookie-file credentials must point at a default .bitcoin cookie file")
-            .with_hint("Use a cookie path under ~/.bitcoin ending in .cookie, or use username/password auth for non-standard Core data directories."));
+    if !context()?.is_bitcoin_core_cookie(&path) {
+        return Err(AppError::new("validation","Desktop Bitcoin Core cookie-file credentials must point at a node's .cookie file")
+            .with_hint("Use the .cookie file in the node's data folder, beside its blocks and chainstate folders. If the data is on an external drive, connect it first."));
     }
     Ok(())
 }
@@ -74,32 +98,6 @@ pub(crate) fn managed_cookie(config: &Value, path: &Path) -> Result<bool> {
         ));
     }
     Ok(true)
-}
-fn resolve(path: &Path) -> Result<PathBuf> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map_err(|_| app("Working directory unavailable"))?
-            .join(path)
-    };
-    let mut result = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                result.pop();
-            }
-            other => {
-                result.push(other.as_os_str());
-            }
-        }
-        // Resolve existing prefixes so symlinks cannot escape ~/.bitcoin.
-        if let Ok(canonical) = kassiber_paths::canonicalize(&result) {
-            result = canonical;
-        }
-    }
-    Ok(result)
 }
 type Settings = BTreeMap<String, BTreeMap<String, String>>;
 fn parse_conf(text: &str) -> Settings {
@@ -173,7 +171,15 @@ pub(crate) fn candidates(root: &Path) -> Result<Vec<Value>> {
                 root.join(p)
             }
         } else {
-            root.join(cookie)
+            // `datadir=` moves everything but bitcoin.conf itself.
+            merged
+                .get("datadir")
+                .filter(|s| !s.is_empty())
+                .map(|s| expand(s))
+                .transpose()?
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| root.to_owned())
+                .join(cookie)
         };
         let mut common = json!({"name":format!("local-core-{network}"),"kind":"bitcoinrpc","chain":"bitcoin","network":network,"url":url,"timeout":2});
         if let (Some(user), Some(password)) = (
@@ -260,6 +266,10 @@ pub(crate) fn credential_ref(config: &Value) -> String {
     ]
     .map(|key| config[key].as_str().unwrap_or(""))
     .join("|");
+    let source = match config["credential_folder"].as_str() {
+        Some(folder) => format!("{source}|{folder}"),
+        None => source,
+    };
     let digest: String = Sha256::digest(source.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))

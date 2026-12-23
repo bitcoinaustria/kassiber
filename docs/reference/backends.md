@@ -441,8 +441,17 @@ a birthday when scanning a pruned node, and makes clear that Core verifies
 coverage during the scan. Creating the Kassiber wallet without scanning remains
 available.
 
-The desktop Core detector reads default cookie locations and local
-`bitcoin.conf` RPC settings, then probes reachability, peer/sync state, wallet
+The desktop Core detector reads the cookie and `bitcoin.conf` RPC settings in
+Core's default data folder: `~/Library/Application Support/Bitcoin` on macOS,
+`%APPDATA%\Bitcoin` or `%LOCALAPPDATA%\Bitcoin` on Windows, and `~/.bitcoin`
+on every platform. A `datadir=` in that `bitcoin.conf` is followed. When no
+node answers, **Choose Core's data folder…** searches one folder you pick, such
+as one on an external drive. Outside the default folders, the desktop accepts a
+cookie only when it is named `.cookie` and lies beside the node's `blocks` and
+`chainstate` folders, because its content is sent to the backend's URL (always
+this computer). Editing such a backend needs the drive connected.
+
+The detector then probes reachability, peer/sync state, wallet
 RPC support, and BIP158 block-filter availability. Block filters are reported
 for operator visibility; descriptor sync does not require `blockfilterindex=1`.
 

@@ -569,6 +569,8 @@
     "use": "Mit {{url}} verbinden",
     "detected": "Kassiber verwendet für diese Adresse die gefundenen Core-Zugangsdaten.",
     "empty": "Kein Mainnet-Node hat geantwortet. Prüfe, ob Core mit aktivierter RPC-Schnittstelle läuft.",
+    "pickData": "Datenordner von Core wählen …",
+    "pickDataTitle": "Ordner mit „blocks“ und „chainstate“ wählen",
     "detectFailed": "Lokale Nodes konnten nicht geprüft werden. Prüfe den Offline-Modus und die RPC-Einstellungen von Core.",
     "ready": "Bereit zur Installation",
     "downloading": "Bitcoin Core wird heruntergeladen · {{percent}} %",

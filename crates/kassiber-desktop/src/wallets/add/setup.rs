@@ -3288,6 +3288,27 @@ fn core_auth_label(c: &Value) -> String {
     t(&format!("connections:add.core.{k}"))
 }
 
+fn pick_core_folder(a: &mut App, tx: &mut rune::Tx) {
+    let generation = st(a).form_gen;
+    tx.open_folder(
+        rune::FileDialogOptions {
+            title: t("connections:add.core.pickDataTitle"),
+            ..Default::default()
+        },
+        move |a: &mut App, result: rune::FileDialogResult, _: &mut rune::Tx| {
+            // The answer may arrive after the form closed or changed.
+            if !a.ov.add_open || st(a).form_gen != generation || st(a).core_detect_pending {
+                return;
+            }
+            if let Ok(Some(path)) = result
+                && let Some(path) = path.to_str()
+            {
+                submit::detect_core_in(a, path.to_owned());
+            }
+        },
+    );
+}
+
 fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let s = st(app);
     let f = &s.form;
@@ -3319,6 +3340,18 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
             text(t("connections:add.core.noneDetected"))
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg),
+        );
+        r = r.child(
+            button(
+                tk,
+                "add-core-folder",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("connections:add.core.pickData"),
+                !detecting,
+            )
+            .on_press(pick_core_folder),
         );
     }
     out.push(r);

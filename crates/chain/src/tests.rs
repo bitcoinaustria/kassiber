@@ -1096,7 +1096,9 @@ fn detect_drops_candidates_whose_node_follows_another_chain() {
         detection::credential_ref(candidates.iter().find(|c| c["network"] == network).unwrap())
     };
     let service = probes::Probes::new(gate(Offline::Online), "fixture");
-    let found = service.detect(root.path()).unwrap();
+    let found = service
+        .detect(detection::candidates(root.path()).unwrap())
+        .unwrap();
     let found = found["candidates"].as_array().unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["chain"], "testnet4");
@@ -1251,4 +1253,58 @@ fn core_batch_call_bisects_oversized_responses() {
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].as_ref().unwrap()["tx"], "tx0");
     assert_eq!(results[1].as_ref().unwrap()["tx"], "tx1");
+}
+
+#[test]
+fn core_search_reads_each_folder_and_follows_a_moved_datadir() {
+    let temp = tempfile::tempdir().unwrap();
+    let (first, second, drive) = (
+        temp.path().join("first"),
+        temp.path().join("second"),
+        temp.path().join("drive"),
+    );
+    for dir in [&first, &second, &drive] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    std::fs::write(first.join(".cookie"), "__cookie__:a").unwrap();
+    std::fs::write(drive.join(".cookie"), "__cookie__:b").unwrap();
+    std::fs::write(
+        second.join("bitcoin.conf"),
+        format!("rpcport=8339\ndatadir={}\n", drive.display()),
+    )
+    .unwrap();
+    let found = detection::search_in(&[first.clone(), second.clone()]).unwrap();
+    let cookies: Vec<_> = found.iter().map(|c| c["cookiefile"].clone()).collect();
+    assert_eq!(
+        cookies,
+        [json!(first.join(".cookie")), json!(drive.join(".cookie"))]
+    );
+    // One login configured in both folders is one candidate.
+    for dir in [&first, &second] {
+        std::fs::write(
+            dir.join("bitcoin.conf"),
+            "[main]\nrpcuser=u\nrpcpassword=p\n[test]\nrpcconnect=node.example\n",
+        )
+        .unwrap();
+    }
+    let dirs = [first, second.clone()];
+    let basic = || -> Vec<Value> {
+        let mut found = detection::search_in(&dirs).unwrap();
+        found.retain(|c| c["auth_source"] == "basic" && c["network"] == "main");
+        found
+    };
+    assert_eq!(basic().len(), 1);
+    // An outdated password in one folder must not hide the working one.
+    std::fs::write(
+        second.join("bitcoin.conf"),
+        "[main]\nrpcuser=u\nrpcpassword=current\n",
+    )
+    .unwrap();
+    let both = basic();
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[1]["password"], "current");
+    assert_ne!(
+        detection::credential_ref(&both[0]),
+        detection::credential_ref(&both[1])
+    );
 }

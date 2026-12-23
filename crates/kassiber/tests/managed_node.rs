@@ -211,12 +211,43 @@ fn onboarding_resolves_an_existing_core_cookie_locally() {
     let dir = home.join(".bitcoin");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join(".cookie"), "__cookie__:synthetic").unwrap();
-    let detected = reference(&candidates(&home).unwrap()[0]);
+    let detected = reference(&candidates(&home, None).unwrap()[0]);
     let args = r#"{"workspace_label":"Main","profile_label":"Book","backend_setup_mode":"custom","backend":{"kind":"bitcoinrpc","name":"home","chain":"bitcoin","network":"main","url":"http://127.0.0.1:8332","credential_ref":"REF"}}"#.replace("REF",&detected);
     let saved = desk.ask("ui.onboarding.complete", &args);
     assert_eq!(kind_of(&saved), "ui.onboarding.complete", "{saved:?}");
     let display = format!("{saved:?}");
     assert!(!display.contains(".cookie") && !display.contains("synthetic"));
+}
+
+/// The folder a user picks is not under `~/.bitcoin`. Its cookie is accepted
+/// only beside node data, so no other file can be sent to a backend.
+#[test]
+fn a_picked_data_folder_connects_only_when_it_holds_a_node() {
+    use kassiber_setup::core_credentials::{candidates, reference};
+    let desk = Desk::with_seed("node", None);
+    let home = desk.base_path().join("home");
+    let drive = kassiber_paths::canonicalize(&desk.base_path())
+        .unwrap()
+        .join("drive");
+    std::fs::create_dir(&drive).unwrap();
+    std::fs::write(drive.join(".cookie"), "__cookie__:synthetic").unwrap();
+    let folder = drive.to_str().unwrap();
+    let login = reference(&candidates(&home, Some(folder)).unwrap()[0]);
+    let create = |name: &str, picked: bool| {
+        let mut args = serde_json::json!({"name":name,"kind":"bitcoinrpc","chain":"bitcoin",
+            "network":"main","url":"http://127.0.0.1:8332","credential_ref":login});
+        if picked {
+            args["core_folder"] = folder.into();
+        }
+        desk.ask("ui.backends.create", &args.to_string())
+    };
+    assert_eq!(kind_of(&create("no-node", true)), "error");
+    std::fs::create_dir(drive.join("blocks")).unwrap();
+    std::fs::create_dir(drive.join("chainstate")).unwrap();
+    assert_eq!(kind_of(&create("no-folder", false)), "error");
+    let saved = create("drive", true);
+    assert_eq!(kind_of(&saved), "ui.backends.create", "{saved:?}");
+    assert!(!format!("{saved:?}").contains("synthetic"));
 }
 
 #[test]

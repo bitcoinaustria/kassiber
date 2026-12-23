@@ -506,7 +506,11 @@ fn custom_args(
         let home = kassiber_paths::Context::from_env()
             .map_err(storage_error)?
             .home;
-        let detected = crate::core_credentials::resolve(&home, &reference)?;
+        let detected = crate::core_credentials::resolve(
+            &home,
+            optional_string(backend_args, "core_folder")?.as_deref(),
+            &reference,
+        )?;
         if kind.as_deref() != Some("bitcoinrpc")
             || optional_string(backend_args, "chain")?.as_deref() != Some("bitcoin")
             || get(&detected, "url") != get(&create_args, "url")

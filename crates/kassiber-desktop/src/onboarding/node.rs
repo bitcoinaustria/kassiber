@@ -43,6 +43,8 @@ pub struct State {
     pub(super) next: f64,
     error: Option<String>,
     detect: Option<Ticket>,
+    // The data folder the running or last search read; none searches Core's default folders.
+    core_folder: Option<String>,
     candidates: Option<Vec<(String, String)>>,
 }
 
@@ -90,6 +92,7 @@ impl State {
 
     pub(super) fn clear_detection(&mut self) {
         self.detect = None;
+        self.core_folder = None;
         self.candidates = None;
         self.error = None;
     }
@@ -227,6 +230,9 @@ fn choose(app: &mut App, url: &str, reference: &str) {
     set_text(&mut form.backend_url, url);
     form.use_proxy = false;
     form.core_ref = Some((url.into(), reference.into()));
+    form.core_folder = (reference != REF)
+        .then(|| app.onboarding.node.core_folder.clone())
+        .flatten();
     super::reset_test(app);
 }
 
@@ -418,6 +424,45 @@ fn link(tk: &Tk, key: &str, label: &str, enabled: bool, press: fn(&mut App)) -> 
     if enabled { b.on_press(press) } else { b }
 }
 
+/// Look for a running Core in its default folders, or in the one the user picked.
+fn search(a: &mut App, folder: Option<String>) {
+    let args = match &folder {
+        Some(folder) => json!({"core_folder": folder}),
+        None => json!({}),
+    };
+    let ticket = a.send_ticket("ui.backends.detect_core", args, TAG);
+    let node = &mut a.onboarding.node;
+    node.clear_detection();
+    node.core_folder = folder;
+    node.detect = Some(ticket);
+}
+
+/// The scene of a finished search nothing answered.
+pub(super) fn no_node_found(app: &mut App) {
+    app.onboarding.node.candidates = Some(vec![]);
+}
+
+fn pick_core_folder(_: &mut App, tx: &mut Tx) {
+    tx.open_folder(
+        rune::FileDialogOptions {
+            title: t("onboarding:node.pickDataTitle"),
+            ..Default::default()
+        },
+        |a: &mut App, result: rune::FileDialogResult, _: &mut Tx| {
+            // The answer may arrive after the user moved on or started a search.
+            let node = &a.onboarding.node;
+            if !super::shows(a) || a.onboarding.submitting || node.setup || node.detect.is_some() {
+                return;
+            }
+            if let Ok(Some(path)) = result
+                && let Some(path) = path.to_str()
+            {
+                search(a, Some(path.to_owned()));
+            }
+        },
+    );
+}
+
 pub fn detect(app: &App, tk: &Tk) -> El {
     let n = &app.onboarding.node;
     let mut list = col().w_full().gap(tk.r(0.5)).child(row().child(action(
@@ -429,17 +474,26 @@ pub fn detect(app: &App, tk: &Tk) -> El {
             "onboarding:node.find"
         },
         n.detect.is_none(),
-        |a| {
-            a.onboarding.node.candidates = None;
-            a.onboarding.node.error = None;
-            a.onboarding.node.detect =
-                Some(a.send_ticket("ui.backends.detect_core", json!({}), TAG));
-        },
+        |a| search(a, None),
     )));
     list = list.child(note(tk, &t("onboarding:connections.manual")));
     if let Some(candidates) = &n.candidates {
         if candidates.is_empty() {
             list = list.child(note(tk, &t("onboarding:node.empty")));
+            list = list.child(
+                row().child(
+                    button(
+                        tk,
+                        "onb-core-folder",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("onboarding:node.pickData"),
+                        true,
+                    )
+                    .on_press(pick_core_folder),
+                ),
+            );
         }
         for (i, (url, reference)) in candidates.iter().enumerate() {
             let (url, reference) = (url.clone(), reference.clone());
