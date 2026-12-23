@@ -3,6 +3,7 @@
 //! The coordinator must still apply them atomically with all positive facts.
 use super::*;
 use crate::compatibility_cache as cache;
+use kassiber_chain::split;
 
 fn identity(a: &Acquisition, c: &CacheInput) -> Value {
     cache::backend_identity(&c.config, &a.chain, &c.network, a.backend.batch_size())
@@ -225,6 +226,18 @@ impl Acquisition {
                 }
             }
         }
+        let require_bitcoin = |tip: u64| {
+            client.require_bitcoin(
+                &self.chain,
+                &c.network,
+                tip,
+                Some(consent),
+                deadline,
+                &|| cancel.check(deadline),
+            )
+        };
+        let first_tip = tip_height.unwrap_or(0);
+        require_bitcoin(first_tip)?;
         // Older checkpoints can hold confirmations above their recorded anchor.
         let current_hashes = cache::esplora_hashes_current(&c.checkpoint);
         let same_tip = same_tip && current_hashes && anchor_version(&c.checkpoint, 2.0);
@@ -507,6 +520,16 @@ impl Acquisition {
                 }
             }
         }
+        // The first tip read can fail or trail the histories. Both sides of
+        // the split share the blocks below it, so its height decides.
+        let highest = transactions
+            .values()
+            .filter_map(|tx| anchor_height(&tx["status"]["block_height"]))
+            .max()
+            .unwrap_or(0);
+        if !split::reached(first_tip) {
+            require_bitcoin(highest)?;
+        }
         // Python's Liquid records decode every history transaction and each
         // input's previous transaction from `tx/<txid>/hex`.
         let liquid = self.chain == "liquid";
@@ -663,6 +686,9 @@ impl Acquisition {
         cancel.check(deadline)?;
         let (mut tip_fingerprint, tip_anchor) = client.tip_anchor(deadline);
         let mut tip_height = tip_anchor.map(u64::from);
+        let first_tip = tip_height.unwrap_or(0);
+        cancel.check(deadline)?;
+        client.require_bitcoin(&self.chain, &c.network, first_tip, deadline)?;
         let mut same_tip = tip_fingerprint
             .as_ref()
             .is_some_and(|tip| c.checkpoint["electrum_tip_fingerprint"] == *tip);
@@ -960,6 +986,12 @@ impl Acquisition {
                 tip_fingerprint = None;
                 tip_height = None;
             }
+        }
+        // The first tip read can fail or trail the histories. Both sides of
+        // the split share the blocks below it, so its height decides.
+        if !split::reached(first_tip) {
+            cancel.check(deadline)?;
+            client.require_bitcoin(&self.chain, &c.network, highest, deadline)?;
         }
         let skipped = !c.checkpoint.as_object().is_none_or(Map::is_empty)
             && changed_hashes.is_empty()
@@ -1350,6 +1382,103 @@ mod tests {
             json!(["a".repeat(64)])
         );
         assert_eq!(retained["scripts"]["omitted"]["complete"], false);
+    }
+    fn cached(backend: Value) -> Acquisition {
+        Acquisition::new_cached(
+            scope(),
+            &backend,
+            &targets(),
+            "fixture",
+            &json!({}),
+            &json!({}),
+            "main",
+        )
+        .unwrap()
+    }
+    /// The chain that split off in 2026 is refused as soon as the tip is known.
+    #[test]
+    fn compatibility_routes_refuse_the_split_chain_before_histories() {
+        let other = "b".repeat(64);
+        let tip = "a".repeat(64);
+        let height = split::HEIGHT.to_string();
+        let server = FakeProvider::replies(vec![
+            (200, tip.clone()),
+            (200, height.clone()),
+            (200, tip),
+            (200, other),
+        ])
+        .unwrap();
+        let a = cached(json!({"kind":"esplora","name":"fixture","url":server.base()}));
+        assert_eq!(run(&a).unwrap_err().code, "backend_chain_split");
+        assert_eq!(server.requests().len(), 4);
+        assert!(server.requests()[3].starts_with(&format!("GET /block-height/{height} ")));
+
+        let response = |id, v| format!("{}\n", json!({"id":id,"result":v}));
+        let server = FakeElectrum::script(vec![
+            (1, response(1, json!(["fixture", "1.6"]))),
+            (
+                1,
+                response(2, json!({"height":split::HEIGHT,"hex":"00".repeat(80)})),
+            ),
+            (1, response(3, json!("00".repeat(80)))),
+        ])
+        .unwrap();
+        let a = cached(json!({"kind":"electrum","url":server.url()}));
+        assert_eq!(run(&a).unwrap_err().code, "backend_chain_split");
+        assert_eq!(server.requests().len(), 3);
+    }
+    /// A failed tip read must not skip the check: history above the split does
+    /// the same job.
+    #[test]
+    fn compatibility_routes_check_the_split_from_history_when_the_tip_is_unreadable() {
+        let stats = json!({"chain_stats":{"tx_count":1},"mempool_stats":{"tx_count":0}});
+        let tx = json!({"txid":"a".repeat(64),"vin":[],"vout":[{"scriptpubkey":"51","value":1}],
+            "status":{"confirmed":true,"block_height":split::HEIGHT + 5,"block_hash":"c".repeat(64),"block_time":1}});
+        let server = FakeProvider::replies(vec![
+            (404, String::new()),
+            (200, stats.to_string()),
+            (200, json!([tx]).to_string()),
+            (200, stats.to_string()),
+            (200, "b".repeat(64)),
+        ])
+        .unwrap();
+        let a = cached(json!({"kind":"esplora","name":"fixture","url":server.base()}));
+        assert_eq!(run(&a).unwrap_err().code, "backend_chain_split");
+        assert_eq!(server.requests().len(), 5);
+
+        let id = "a".repeat(64);
+        let header = "00".repeat(80);
+        let graph = json!({id.clone():{"txid":id,"vin":[],"vout":[{"script_hex":"51","value_sats":1}],
+            "_kassiber_electrum_graph":{"kind":"bitcoin_electrum","version":2}}});
+        let response = |id, v| format!("{}\n", json!({"id":id,"result":v}));
+        let server = FakeElectrum::script(vec![
+            (1, response(1, json!(["fixture", "1.6"]))),
+            (
+                1,
+                format!("{}\n", json!({"id":2,"error":{"code":1,"message":"busy"}})),
+            ),
+            (1, response(3, json!("status"))),
+            (
+                1,
+                response(4, json!([{"tx_hash":id,"height":split::HEIGHT + 5}])),
+            ),
+            (1, response(5, json!(header))),
+            (1, response(6, json!(header))),
+        ])
+        .unwrap();
+        let a = Acquisition::new_cached(
+            scope(),
+            &json!({"kind":"electrum","url":server.url()}),
+            &targets(),
+            "fixture",
+            &json!({}),
+            &graph,
+            "main",
+        )
+        .unwrap();
+        assert_eq!(run(&a).unwrap_err().code, "backend_chain_split");
+        assert_eq!(server.requests().len(), 6);
+        assert!(server.requests()[5].contains("961632"));
     }
     #[test]
     fn compatibility_cached_electrum_skips_history_graph_headers_and_inventory() {

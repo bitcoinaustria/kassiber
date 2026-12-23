@@ -52,6 +52,8 @@ when its node reports that same chain. A Core sync refuses a node whose
 `getblockchaininfo` chain is not the wallet's network
 (`backend_network_mismatch`) before it imports anything, reading the call the
 import already made. Native Electrum sync checks the server's genesis block.
+Every mainnet sync also refuses a backend on the other side of the
+[2026 chain split](backends.md#the-2026-chain-split) (`backend_chain_split`).
 Esplora and the compatibility Electrum route still trust the backend's saved
 network, as they always did for signet and testnet3. The desktop offers `mempool.space:40002` as the testnet4
 public Electrum server and `mempool.space/testnet4` for explorer links.

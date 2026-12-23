@@ -1005,8 +1005,55 @@ fn tape_lines(tape: &Value) -> String {
                 other => panic!("tape event {other}"),
             }
         }
+        let request = &conn[6][0];
+        if request[0] == "w" && !request[2].is_null() {
+            if let Some((request, reply)) = split_exchange(&payload(&request[2])) {
+                let (id, count) = (SPLIT_IDS + id, request.len());
+                out.push_str(&format!(
+                    "open\t{id}\t{}\t{}\t{}\nw\t{id}\t{count}\t{}\nr\t{id}\t{}\neof\t{id}\n",
+                    u8::from(conn[1].as_bool().unwrap()),
+                    b64(conn[2].as_str().unwrap().as_bytes()),
+                    conn[3],
+                    b64(request.as_bytes()),
+                    b64(reply.as_bytes()),
+                ));
+            }
+        }
     }
     out
+}
+
+/// Tape ids of [`split_exchange`]'s connections, past every recorded one.
+const SPLIT_IDS: u64 = 1 << 32;
+
+/// A mainnet Core sync asks for the node's block at the height of the 2026
+/// chain split before `listwallets`. The frozen recordings predate that
+/// question, so each recorded `listwallets` also gets it, answered with
+/// Bitcoin's block.
+fn split_exchange(recorded: &[u8]) -> Option<(String, String)> {
+    let (head, body) = std::str::from_utf8(recorded).ok()?.split_once("\r\n\r\n")?;
+    let asked = body.replace("listwallets", "getblockhash");
+    if asked == body {
+        return None;
+    }
+    let asked = asked.replace("\"params\":[]", "\"params\":[961632]");
+    let head = head.replace(
+        &format!("Content-Length: {}", body.len()),
+        &format!("Content-Length: {}", asked.len()),
+    );
+    let reply = json!({
+        "result": "00000000000000000000d1e01392faa65ceeaed307f0a3159144b84146ff24ba",
+        "error": null,
+        "id": "kassiber-getblockhash",
+    })
+    .to_string();
+    Some((
+        format!("{head}\r\n\r\n{asked}"),
+        format!(
+            "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
+            reply.len()
+        ),
+    ))
 }
 
 /// Newline-delimited JSON-RPC answers by request (method and params), from a

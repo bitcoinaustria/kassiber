@@ -211,12 +211,100 @@ fn onboarding_resolves_an_existing_core_cookie_locally() {
     let dir = home.join(".bitcoin");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join(".cookie"), "__cookie__:synthetic").unwrap();
-    let detected = reference(&candidates(&home).unwrap()[0]);
+    let detected = reference(&candidates(&home, None).unwrap()[0]);
     let args = r#"{"workspace_label":"Main","profile_label":"Book","backend_setup_mode":"custom","backend":{"kind":"bitcoinrpc","name":"home","chain":"bitcoin","network":"main","url":"http://127.0.0.1:8332","credential_ref":"REF"}}"#.replace("REF",&detected);
     let saved = desk.ask("ui.onboarding.complete", &args);
     assert_eq!(kind_of(&saved), "ui.onboarding.complete", "{saved:?}");
     let display = format!("{saved:?}");
     assert!(!display.contains(".cookie") && !display.contains("synthetic"));
+}
+
+/// The folder a user picks is not under `~/.bitcoin`. Its cookie is accepted
+/// only beside node data, so no other file can be sent to a backend.
+#[test]
+fn a_picked_data_folder_connects_only_when_it_holds_a_node() {
+    use kassiber_setup::core_credentials::{candidates, reference};
+    let desk = Desk::with_seed("node", None);
+    let home = desk.base_path().join("home");
+    let drive = kassiber_paths::canonicalize(&desk.base_path())
+        .unwrap()
+        .join("drive");
+    std::fs::create_dir(&drive).unwrap();
+    std::fs::write(drive.join(".cookie"), "__cookie__:synthetic").unwrap();
+    let folder = drive.to_str().unwrap();
+    let login = reference(&candidates(&home, Some(folder)).unwrap()[0]);
+    let create = |name: &str, picked: bool| {
+        let mut args = serde_json::json!({"name":name,"kind":"bitcoinrpc","chain":"bitcoin",
+            "network":"main","url":"http://127.0.0.1:8332","credential_ref":login});
+        if picked {
+            args["core_folder"] = folder.into();
+        }
+        desk.ask("ui.backends.create", &args.to_string())
+    };
+    assert_eq!(kind_of(&create("no-node", true)), "error");
+    std::fs::create_dir(drive.join("blocks")).unwrap();
+    std::fs::create_dir(drive.join("chainstate")).unwrap();
+    assert_eq!(kind_of(&create("no-folder", false)), "error");
+    let saved = create("drive", true);
+    assert_eq!(kind_of(&saved), "ui.backends.create", "{saved:?}");
+    assert!(!format!("{saved:?}").contains("synthetic"));
+}
+
+/// Picking a folder that already holds a node previews that node's own mode, and
+/// nothing is written before a start.
+#[test]
+fn a_folder_with_a_node_is_previewed_with_the_mode_it_has() {
+    let desk = Desk::with_seed("node", None);
+    let drive = kassiber_paths::canonicalize(&desk.base_path())
+        .unwrap()
+        .join("Bitcoin");
+    std::fs::create_dir_all(drive.join("blocks")).unwrap();
+    std::fs::create_dir(drive.join("chainstate")).unwrap();
+    std::fs::write(drive.join("blocks/blk00000.dat"), [0; 8]).unwrap();
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    let mut ask = |kind: &str, args: &str| {
+        daemon.request(kind, "ask", Some(args));
+        kassiber_pytext::loads(&daemon.terminal("ask")).unwrap()
+    };
+    let folder = serde_json::json!({"folder":drive}).to_string();
+    let flag = |reply: &kassiber_pyjson::Value, key: &str| {
+        path(reply, &["data", key]) == Some(&kassiber_pyjson::Value::Bool(true))
+    };
+    let archive = ask("ui.node.location", &folder);
+    assert!(flag(&archive, "existing") && !flag(&archive, "pruned"));
+    assert!(!flag(&archive, "configured"), "{archive:?}");
+    assert_eq!(
+        path(&archive, &["data", "data_dir"]).and_then(text),
+        drive.to_str()
+    );
+    // The blocks decide, whatever the owner's settings say.
+    std::fs::write(drive.join("bitcoin.conf"), "prune=2000\n").unwrap();
+    assert!(!flag(&ask("ui.node.location", &folder), "pruned"));
+    std::fs::rename(
+        drive.join("blocks/blk00000.dat"),
+        drive.join("blocks/blk00007.dat"),
+    )
+    .unwrap();
+    let pruned = ask("ui.node.location", &folder);
+    assert!(flag(&pruned, "existing") && flag(&pruned, "pruned"));
+    assert_ne!(
+        path(&archive, &["data", "location_id"]),
+        path(&pruned, &["data", "location_id"]),
+        "a changed mode needs a new confirmation"
+    );
+    // A node that keeps its blocks elsewhere cannot be used from here.
+    std::fs::rename(
+        drive.join("blocks/blk00007.dat"),
+        desk.base_path().join("blk00007.dat"),
+    )
+    .unwrap();
+    assert_eq!(kind_of(&ask("ui.node.location", &folder)), "error");
+    let mut names: Vec<_> = std::fs::read_dir(&drive)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["bitcoin.conf", "blocks", "chainstate"]);
 }
 
 #[test]

@@ -1381,5 +1381,35 @@
       "bark_method_network_comes_only_from_certain_store_peers"
     ],
     "rule": "A tb1 test prefix never gives a Bark method a network."
+  },
+  {
+    "id": "split-block-hash",
+    "file": "crates/chain/src/split.rs",
+    "find": "    if hash == BITCOIN {",
+    "replace": "    if !hash.is_empty() {",
+    "expect_failing": [
+      "only_bitcoins_block_at_the_split_height_passes"
+    ],
+    "rule": "Only Bitcoin's own block at the split height passes."
+  },
+  {
+    "id": "split-core-probe",
+    "file": "crates/chain/src/probes.rs",
+    "find": "chain[\"blocks\"].as_u64().is_some_and(split::reached)",
+    "replace": "chain[\"blocks\"].is_null()",
+    "expect_failing": [
+      "core_probe_refuses_a_node_on_the_other_side_of_the_split"
+    ],
+    "rule": "The Core connection test does not report a split-chain node as usable."
+  },
+  {
+    "id": "split-core-error",
+    "file": "crates/chain/src/split.rs",
+    "find": "if rpc_code(&error) == Some(-8) => Ok(())",
+    "replace": "if rpc_code(&error).is_some() => Ok(())",
+    "expect_failing": [
+      "a_core_node_below_the_split_passes_and_other_errors_do_not"
+    ],
+    "rule": "Only a node below the split height passes without a block to compare."
   }
 ]
