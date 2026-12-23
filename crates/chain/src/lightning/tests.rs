@@ -681,6 +681,9 @@ fn lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed() {
          "active": true, "remote_balance": "4990000",
          "local_constraints": {"chan_reserve_sat": "1001"},
          "remote_constraints": {"chan_reserve_sat": "50000"}},
+        // It closed between the two reads and is in both answers.
+        {"channel_point": format!("{funding}:1"), "chan_id": "168225279115265", "capacity": "2000000",
+         "initiator": true, "local_balance": "1999301", "commit_fee": "699"},
     ]));
     let balance = kassiber_pytext::loads(r#"{"total_balance": "250000"}"#).unwrap();
     let hash = id("ab");

@@ -374,6 +374,23 @@ fn nodes_funded_together_share_the_fee() {
     let report = run(conn, &[]);
     // 2,000 sat for `a`, which the node opened itself, and half of 500 sat.
     assert_eq!(msat(v(&report, "summary"), "onchainFeesMsat"), 2_250_000);
+
+    // A second wallet that saw the same transaction adds no second fee, and
+    // makes it unknown once the two disagree.
+    conn.execute_batch(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,fee,kind,raw_json,created_at)
+         SELECT 'again',workspace_id,profile_id,'other',external_id,'again',occurred_at,direction,asset,amount,fee,kind,raw_json,created_at
+         FROM transactions WHERE id='tx-c'",
+    )
+    .unwrap();
+    let costs = |conn: &Connection| {
+        let report = run(conn, &[]);
+        ["onchainFeesMsat", "unknownOnchainFees"].map(|key| msat(v(&report, "summary"), key))
+    };
+    assert_eq!(costs(conn), [2_250_000, 0]);
+    conn.execute("UPDATE transactions SET fee=fee+1 WHERE id='again'", [])
+        .unwrap();
+    assert_eq!(costs(conn), [2_000_000, 1]);
 }
 
 #[test]
