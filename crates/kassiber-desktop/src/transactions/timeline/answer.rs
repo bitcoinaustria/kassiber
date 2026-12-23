@@ -1662,7 +1662,12 @@ fn foot(a: &App, tk: &Tk, q: &Question, working: Option<&str>) -> El {
             }),
         );
     }
-    foot
+    col().w_full().child(foot).child(
+        text(t("transactions:timeline.answer.unknownHint"))
+            .font(tk.txs(400.))
+            .color(tk.muted_fg)
+            .wrap(),
+    )
 }
 
 fn ask(a: &App, tk: &Tk, body: El, q: &Question, incoming: bool) -> El {

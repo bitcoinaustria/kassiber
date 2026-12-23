@@ -145,6 +145,7 @@
       "ownConnect": "Add the wallet",
       "ownConnectHint": "It is still missing here",
       "unknown": "I don't remember",
+      "unknownHint": "Kassiber won't ask about this payment again.",
       "unknownFrom": "Origin unknown",
       "unknownTo": "Recipient unknown",
       "unknownSaved": "Noted. Kassiber won't ask about it again.",

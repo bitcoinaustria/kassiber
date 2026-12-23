@@ -145,6 +145,7 @@
       "ownConnect": "Wallet hinzufügen",
       "ownConnectHint": "Sie fehlt hier noch",
       "unknown": "Weiß ich nicht mehr",
+      "unknownHint": "Kassiber fragt nach dieser Zahlung nicht mehr.",
       "unknownFrom": "Herkunft unbekannt",
       "unknownTo": "Empfänger unbekannt",
       "unknownSaved": "Gemerkt. Kassiber fragt nicht mehr danach.",
