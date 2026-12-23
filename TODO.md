@@ -2115,6 +2115,8 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   figure for other countries (a rate the user states, then the registry's
   allowances and holding periods); expected fees; a faster first plan on books above 20,000 entries, where loading the
   book and finding each wallet's Altbestand take seconds.
+- [ ] Planned sales: stop designating Neubestand at a loss once the year's base is
+  used up. The tax is the same today, but it can take more sales than needed.
 - [ ] Planned sales with loans: offer collateral that came back to another own
   wallet (left out today, so the plan understates what can be sold), and check
   that a loan beside a paired channel open in one wallet does not block.

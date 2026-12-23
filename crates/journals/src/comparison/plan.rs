@@ -196,6 +196,22 @@ struct Booked {
     gain: Decimal,
 }
 
+/// A realized entry's row, basis and gain.
+type Booking = (String, Decimal, Decimal);
+
+fn bookings(ledger: &LedgerResponse, wanted: impl Fn(&str) -> bool) -> Vec<Booking> {
+    ledger
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            EntryOut::Realized(d) if wanted(&d.row) => {
+                Some((d.row.clone(), d.cost_basis.0.clone(), d.gain_loss.0.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// What planning needs of a processed book. The caller may keep it for the
 /// next question about the same book; it holds the book's transactions, so
 /// it must go when the book closes or locks.
@@ -208,6 +224,8 @@ pub struct Prepared {
     last: String,
     last_text: String,
     booked: Vec<Booked>,
+    /// Every booked result, which a planned sale must leave as it is.
+    results: Vec<Booking>,
     held: Vec<Held>,
     price: Option<Decimal>,
     /// Austria: each holding's Alt and Neu, by index; the first plan finds
@@ -259,8 +277,13 @@ impl Prepared {
                 _ => None,
             })
             .collect();
-        let price = ["BTC", "LBTC"]
-            .iter()
+        // Bitcoin's own price first, then Liquid Bitcoin's under any of its names.
+        let mut names: Vec<&String> = state.latest_rates.as_object().map_or(vec![], |rates| {
+            rates.keys().filter(|name| is_bitcoin(name)).collect()
+        });
+        names.sort_by_key(|name| (name.as_str() != "BTC", name.as_str() != "LBTC"));
+        let price = names
+            .into_iter()
             .filter_map(|asset| state.latest_rates[asset]["$decimal"].as_str())
             .filter_map(|text| text.parse::<Decimal>().ok())
             .find(Decimal::is_positive);
@@ -270,6 +293,7 @@ impl Prepared {
             last,
             last_text,
             booked,
+            results: bookings(baseline, |_| true),
             held: holdings(state, &request)?,
             price,
             request,
@@ -370,8 +394,16 @@ impl Planner<'_> {
         request.rows.extend(rows);
         let ledger = kassiber_tax_core::sequential(|| kassiber_tax_core::ledger_typed(&request))
             .map_err(crate::boundary::staged_error)?;
-        if ledger.quarantines.iter().any(|q| !planned.contains(&q.row)) {
-            return Err(invalid("The planned sale would change booked results."));
+        // Share matching can hand the planned sale a purchase that an earlier
+        // sale had; its figures alone would hide that change.
+        if ledger.quarantines.iter().any(|q| !planned.contains(&q.row))
+            || bookings(&ledger, |row| !planned.contains(row)) != self.book.results
+        {
+            return Err(AppError::new(
+                "booked_result_changes",
+                "A sale at this time would change an earlier booked result. Choose a later day.",
+            )
+            .into());
         }
         let mut sold = BTreeMap::<String, Sold>::new();
         for entry in &ledger.entries {
@@ -747,8 +779,11 @@ pub(super) fn options(
         )),
         _ => None,
     };
+    // Alt and Neu each at one average is the Austrian default. Under another
+    // method the book's own lots decide, and no designation is proposed.
+    let average = austria.filter(|_| policy.method == Some(request::Method::MovingAverageAt));
     let everything: u64 = planner.wallets.iter().map(|&w| book.held[w].msat).sum();
-    let free: u64 = match austria {
+    let free: u64 = match average {
         Some(_) => {
             let regimes = planner.regimes()?;
             let alt = |wallet: &usize| {
@@ -765,7 +800,7 @@ pub(super) fn options(
     }
     planner.msat = msat;
     let planner = planner;
-    let found = match austria {
+    let found = match average {
         Some(tax_free_first) => planner.austrian(tax_free_first)?,
         // The United States' pools separate at the start of 2025.
         None => planner.plain(match policy.pool_scope {
@@ -831,7 +866,7 @@ pub(super) fn options(
         Ok(tax.map(|(tax, _)| tax))
     };
     // The cheapest way to raise the amount from every wallet together.
-    let candidates = match austria {
+    let candidates = match average {
         Some(_) => planner.combinations()?,
         None => planner.largest().into_iter().collect(),
     };

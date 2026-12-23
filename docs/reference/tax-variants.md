@@ -9,13 +9,16 @@ Kassiber raises the amount from all wallets together (`best`). In Austria it
 compares the orders in which Altbestand and the Neubestand of each asset can go,
 since Neubestand that sells at a loss can save tax, and keeps the way with the
 least tax and the fewest sales. Each sale draws on one of the two, so that its
-designation can be booked as shown.
+designation can be booked as shown. That holds for the Austrian moving average;
+under another method, such as FIFO, the book's own lots decide and the largest
+wallets go first.
 Elsewhere it empties the largest wallets first. `options` lists each single wallet that holds enough,
 cheapest first.
 
 Each answer is a separate run of the filing engine over the finalized rows plus
 the hypothetical sales, under the book's saved policy. The sale must follow the
-last booked transaction, so no booked result changes. Nothing is stored, and
+last booked transaction. Should it still change a booked result, as same-day
+share matching can, it is refused (`booked_result_changes`). Nothing is stored, and
 network or exchange fees are not included.
 
 - **Tax** is available for Austrian books in EUR. It is the difference between
