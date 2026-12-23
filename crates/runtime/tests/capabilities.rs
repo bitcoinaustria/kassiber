@@ -207,6 +207,9 @@ fn tables_match_python() {
             "ui.connections.coinos.create",
             "ui.connections.btcpay.create",
         ),
+        // Price history (docs/reference/price-history.md).
+        ("ui.rates.history.status", "ui.rates.coverage"),
+        ("ui.rates.history.fetch", "ui.rates.kraken_csv.import"),
         ("ui.wallets.inbox_preview", "ui.wallets.ledger_preview"),
         ("ui.wallets.inbox_plan", "ui.wallets.ledger_preview"),
         ("ui.wallets.inbox_apply", "ui.wallets.import_file"),

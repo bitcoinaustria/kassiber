@@ -260,6 +260,11 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                     .done()
             }
         }
+        "ui.rates.history.fetch" => with_target(
+            "Load prices from Kraken for ",
+            stripped(arguments, "pair"),
+            "Load missing prices from Kraken and reprocess journals",
+        ),
         "ui.rates.rebuild" => with_target(
             "Fetch spot prices for ",
             stripped(arguments, "pair"),

@@ -19,6 +19,7 @@ pub mod model;
 pub mod network;
 pub mod nodecard;
 pub mod prefpath;
+pub mod prices;
 pub mod privacy;
 pub mod search;
 pub mod security;
@@ -247,6 +248,7 @@ pub struct Ui {
     pub offline_failed: bool,
     pub bn: network::BookNet,
     pub market: market::Market,
+    pub prices: prices::Prices,
     pub backup: data::Backup,
     pub ai: ai::AiUi,
     pub agents: ai::Agents,
@@ -494,6 +496,7 @@ fn load_section(app: &mut App, sec: usize) {
             data::load_points(app);
         }
         TERMINAL => desktop::load_terminal(app),
+        MARKET => prices::load(app),
         BOOK => {
             let profiles = crate::reports::books::model::parse(
                 app.read("ui.profiles.snapshot").unwrap_or(&Value::Null),
@@ -576,6 +579,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         _ => {
             network::on_reply(app, tag, r);
             market::on_reply(app, tag, r);
+            prices::on_reply(app, tag, r);
             backend::on_reply(app, tag, r);
             nodecard::on_reply(app, tag, r);
             ai::on_reply(app, tag, r);
@@ -1323,6 +1327,16 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.settings.query = rune::TextEdit::new(t("settings:privacy.clipboardLabel"));
     }),
     ("settings-market", |a| open_scene(a, MARKET)),
+    ("settings-market-prices", |a| {
+        open_scene(a, MARKET);
+        a.settle(std::time::Duration::from_secs(10));
+        prices::scene(a, 5);
+    }),
+    ("settings-market-prices-many", |a| {
+        open_scene(a, MARKET);
+        a.settle(std::time::Duration::from_secs(10));
+        prices::scene(a, 30);
+    }),
     ("settings-book", |a| {
         open_scene(a, BOOK);
         crate::wallets::common::pump_until(a, |a| a.reports.books.form.base.is_some());

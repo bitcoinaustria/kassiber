@@ -659,6 +659,78 @@ fn counter_leg(book: &Book<'_>, external: &str) -> Value {
     priced(book, external).0
 }
 
+#[test]
+fn a_swap_between_two_coins_takes_one_value_from_their_own_rates() {
+    let fake = eth_into_btc_and_sol();
+    let home = tempfile::tempdir().unwrap();
+    let book = Book::new(home.path(), "crypto", fake.base());
+    book.ok(&SYNC);
+    let rate = |pair: &str, rate: &str| {
+        book.run(&["rates", "set", pair, "2025-03-01T00:00:00Z", rate]);
+        book.ok(&["journals", "process"])["auto_priced"].clone()
+    };
+    let values = || ["L4", "L4S", "L2", "L2B"].map(|leg| counter_leg(&book, leg));
+    let (own, taken) = (
+        |value: &str| json!([value, "manual"]),
+        |value: &str| json!([value, "swap_counter_leg"]),
+    );
+    let unpriced = json!([null, null]);
+
+    // Only the coin received has a rate: the ETH given up takes its value.
+    assert_eq!(rate("SOL-EUR", "150"), 2);
+    let sol = [taken("1500"), own("1500"), unpriced.clone(), unpriced];
+    assert_eq!(values(), sol);
+    // A second pass changes nothing and prices nothing anew.
+    assert_eq!(book.ok(&["journals", "process"])["auto_priced"], 0);
+    assert_eq!(values(), sol);
+
+    // With both rates the coin given up decides, for either leg.
+    assert_eq!(rate("ETH-EUR", "2900"), 1);
+    assert_eq!(
+        values(),
+        [
+            own("1450.0"),
+            taken("1450.0"),
+            own("1450.0"),
+            json!([null, null])
+        ]
+    );
+    // A Bitcoin leg decides over the other coin's own rate.
+    assert_eq!(rate("BTC-EUR", "60000"), 1);
+    assert_eq!(
+        values(),
+        [
+            own("1450.0"),
+            taken("1450.0"),
+            taken("1500.000"),
+            own("1500.000")
+        ]
+    );
+    assert_eq!(book.ok(&["journals", "quarantined"]), json!([]));
+
+    // Apart, each coin stands on its own rate. Together again they share one
+    // value, also in a pass that has nothing else to price.
+    for leg in ["L2", "L4"] {
+        let pair = pair_of(&book, leg);
+        book.ok(&["transfers", "unpair", "--pair-id", &pair]);
+    }
+    book.ok(&["journals", "process"]);
+    assert_eq!(counter_leg(&book, "L2"), own("1450.0"));
+    assert_eq!(counter_leg(&book, "L4S"), own("1500"));
+    book.ok(&[
+        "transfers",
+        "pair",
+        "--tx-out",
+        "kraken:L2",
+        "--tx-in",
+        "kraken:L2B",
+        "--policy",
+        "carrying-value",
+    ]);
+    book.ok(&["journals", "process"]);
+    assert_eq!(counter_leg(&book, "L2"), taken("1500.000"));
+}
+
 /// The id of the pair whose outbound leg is `external`.
 fn pair_of(book: &Book<'_>, external: &str) -> String {
     let pairs = book.ok(&["transfers", "list"]);
@@ -761,6 +833,102 @@ fn a_counter_leg_price_follows_its_pair_on_every_pass() {
     assert_eq!(counter_leg(&book, "L5"), unpriced);
 }
 
+/// 0.5 ETH leaves and arrives an hour later at another rate. Linked as a
+/// transfer they are no swap: each keeps the price of its own time.
+#[test]
+fn a_linked_transfer_of_one_coin_copies_no_value() {
+    let (buy, out, back) = (1_704_880_800, 1_740_823_200, 1_740_826_800);
+    let funding = |kind: &str, amount: &str, at: i64| json!({"type": kind, "asset": "XETH", "amount": amount, "fee": "0", "time": at, "aclass": "currency"});
+    let fake = kraken(
+        json!({
+            "L1": row("XETH", "1.0", "T1", buy),
+            "L1E": row("ZEUR", "-2000", "T1", buy),
+            "W1": funding("withdrawal", "-0.5", out),
+            "D1": funding("deposit", "0.5", back),
+        }),
+        json!({
+            "T1": {"pair": "XETHZEUR", "cost": "2000", "fee": "0", "price": "2000"},
+        }),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let book = Book::new(home.path(), "crypto", fake.base());
+    book.ok(&SYNC);
+    book.run(&["rates", "set", "ETH-EUR", "2025-03-01T00:00:00Z", "3000"]);
+    book.run(&["rates", "set", "ETH-EUR", "2025-03-01T10:30:00Z", "3100"]);
+    book.ok(&[
+        "transfers",
+        "pair",
+        "--tx-out",
+        "kraken:W1",
+        "--tx-in",
+        "kraken:D1",
+        "--policy",
+        "carrying-value",
+    ]);
+    book.ok(&["journals", "process"]);
+    assert_eq!(counter_leg(&book, "W1"), json!(["1500.0", "manual"]));
+    assert_eq!(counter_leg(&book, "D1"), json!(["1550.0", "manual"]));
+}
+
+/// The coins without a price are named from the book alone, and a refused
+/// download changes nothing.
+#[test]
+fn missing_coin_prices_are_listed_without_network_and_fetched_only_with_it() {
+    let fake = eth_into_btc_and_sol();
+    let home = tempfile::tempdir().unwrap();
+    let book = Book::new(home.path(), "crypto", fake.base());
+    book.ok(&SYNC);
+    book.ok(&["journals", "process"]);
+    book.run(&["context", "set", "--workspace", "Main", "--profile", "Book"]);
+    let status = || daemon(home.path(), "ui.rates.history.status", &json!({}))["data"].clone();
+    assert_eq!(
+        status(),
+        json!({"provider": "kraken", "pairs": [
+            {"pair": "BTC-EUR", "transactions": 1, "available": true},
+            {"pair": "ETH-EUR", "transactions": 2, "available": true},
+            {"pair": "SOL-EUR", "transactions": 1, "available": true},
+        ]})
+    );
+    book.run(&["offline", "on"]);
+    let refused = daemon(home.path(), "ui.rates.history.fetch", &json!({}));
+    assert_eq!(refused["kind"], "error", "{refused}");
+    assert_eq!(
+        refused["error"]["code"], "network_egress_disabled",
+        "{refused}"
+    );
+    let sync = ["rates", "sync", "--source", "kraken"];
+    let output = binary(home.path(), &[&["--machine"], &sync[..]].concat())
+        .output()
+        .unwrap();
+    let refused = envelope(&output, &sync);
+    assert_eq!(
+        refused["error"]["code"], "network_egress_disabled",
+        "{refused}"
+    );
+    assert_eq!(status()["pairs"].as_array().unwrap().len(), 3);
+}
+
+/// A downloaded archive prices any coin the user names, without a network
+/// grant: the book is offline.
+#[test]
+fn a_local_archive_prices_a_named_coin_offline() {
+    let fake = eth_into_btc_and_sol();
+    let home = tempfile::tempdir().unwrap();
+    let book = Book::new(home.path(), "crypto", fake.base());
+    book.ok(&SYNC);
+    book.run(&["offline", "on"]);
+    let file = home.path().join("ETHEUR_60.csv");
+    // The hour that closes at the swap.
+    std::fs::write(&file, "1740819600,2900,2900,2900,2900,1.5,3\n").unwrap();
+    let file = file.to_str().unwrap();
+    let import = ["rates", "sync", "--source", "kraken-csv", "--path", file];
+    let loaded = book.run(&[&import[..], &["--pair", "ETH-EUR"]].concat());
+    assert_eq!(loaded[0]["pair"], "ETH-EUR", "{loaded}");
+    assert_eq!(loaded[0]["samples"], 1, "{loaded}");
+    book.ok(&["journals", "process"]);
+    assert_eq!(counter_leg(&book, "L2"), json!(["1450.0", "ohlcvt_csv"]));
+}
+
 /// A pair converting only part of its source (0.25 of the 0.5 ETH leg) does
 /// not copy the BTC leg's whole value onto the ETH leg: it stays unpriced.
 #[test]
@@ -786,10 +954,10 @@ fn a_partial_swap_takes_no_counter_leg_price() {
     assert_eq!(counter_leg(&book, "L2"), json!([null, null]));
 }
 
-/// A non-Bitcoin leg given a market-price source by hand prices nothing:
-/// the SOL leg of the ETH -> SOL swap stays unpriced.
+/// A coin's leg given a market-price source by hand prices nothing: the SOL
+/// leg of the ETH -> SOL swap stays unpriced.
 #[test]
-fn only_a_bitcoin_leg_prices_its_counter_leg() {
+fn a_price_given_by_hand_prices_no_counter_leg() {
     let fake = eth_into_btc_and_sol();
     let home = tempfile::tempdir().unwrap();
     let book = Book::new(home.path(), "crypto", fake.base());

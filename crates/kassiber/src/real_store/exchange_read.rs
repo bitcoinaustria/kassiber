@@ -38,15 +38,19 @@ struct GrantState {
 }
 impl Grant {
     pub(super) fn mint(&self, route: &exchange_api::Route) -> Option<Consent> {
+        self.mint_request(route.request(), route.cancellation(self.progress.clone()))
+    }
+    pub(super) fn mint_request(
+        &self,
+        request: &kassiber_net::Request,
+        cancel: kassiber_net::Cancel,
+    ) -> Option<Consent> {
         let mut state = self.state.lock().ok()?;
         if state.closed {
             return None;
         }
-        let consent = Consent::explicit_trigger(route.request());
-        if let Some((old, socket)) = state
-            .current
-            .replace((consent.clone(), route.cancellation(self.progress.clone())))
-        {
+        let consent = Consent::explicit_trigger(request);
+        if let Some((old, socket)) = state.current.replace((consent.clone(), cancel)) {
             old.revoke();
             socket.cancel();
         }
