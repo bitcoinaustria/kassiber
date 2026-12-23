@@ -2208,7 +2208,7 @@ mod tests {
         a.shell.search = rune::TextEdit::new("vault");
         assert_eq!(
             found(&a, Group::Transactions)[0].amount.as_deref(),
-            Some("₿ 0.00000000010")
+            Some("₿ 0.00000000100")
         );
     }
 

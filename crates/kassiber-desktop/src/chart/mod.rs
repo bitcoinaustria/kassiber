@@ -2293,6 +2293,7 @@ fn the_price_lens_puts_receipts_and_payments_on_the_price_line() {
     assert_eq!(geo(&ui, &bare, View::Compact).lens, Lens::Balance);
     // Nor has one that knows only what the coins cost.
     let cost = Snapshot::parse(&serde_json::json!({
+        "fiat": {"completeness": {"costBasisComplete": true}},
         "portfolioSeries": [{"date": "2026-03-01", "balanceBtc": 1.0, "costBasisEur": 50_000.0},
             {"date": "2026-03-02", "balanceBtc": 2.0, "costBasisEur": 90_000.0}]
     }))
@@ -2383,6 +2384,7 @@ fn the_columns_under_the_line_add_up_to_the_received_and_spent_figures() {
 #[test]
 fn a_move_between_own_wallets_never_makes_the_largest_dot() {
     let s = Snapshot::parse(&serde_json::json!({
+        "fiat": {"completeness": {"costBasisComplete": true}},
         "portfolioSeries": [
             {"date": "2026-03-01", "balanceBtc": 5.0, "valueEur": 400_000.0, "costBasisEur": 100_000.0, "priceEur": 80_000.0},
             {"date": "2026-03-02", "balanceBtc": 5.1, "valueEur": 408_000.0, "costBasisEur": 108_000.0, "priceEur": 80_000.0},
