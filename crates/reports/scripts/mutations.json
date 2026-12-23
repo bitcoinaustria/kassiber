@@ -12663,8 +12663,8 @@
   {
     "id": "lightning-incomplete-days",
     "file": "crates/reports/src/lightning.rs",
-    "find": "period.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY)",
-    "replace": "period.contains(at)",
+    "find": "self.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY)",
+    "replace": "self.contains(at)",
     "expect_failing": [
       "a_range_after_the_last_sync_has_no_result"
     ],
@@ -12713,8 +12713,8 @@
   {
     "id": "lightning-payments-cutoff",
     "file": "crates/reports/src/lightning.rs",
-    "find": "// As for the node's own fees: nothing past the last complete sync.\n        Some(at) => period.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY),",
-    "replace": "Some(at) => period.contains(at),",
+    "find": "Some(at) => period.counts(at, synced_at),\n        None => period.first.is_none()",
+    "replace": "Some(at) => period.contains(at),\n        None => period.first.is_none()",
     "expect_failing": [
       "a_range_after_the_last_sync_has_no_result"
     ],

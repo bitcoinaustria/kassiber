@@ -145,6 +145,12 @@ impl Period {
         let day = at.div_euclid(DAY);
         self.first.is_none_or(|first| day >= first) && self.last.is_none_or(|last| day <= last)
     }
+    /// Whether something paid or earned at `at` counts. A sync that could not
+    /// read everything still adds its routing days and payments, but no costs:
+    /// nothing past the last complete one does.
+    fn counts(&self, at: i64, synced_at: i64) -> bool {
+        self.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY)
+    }
 }
 
 /// A cell's text, empty where the row says nothing.
@@ -418,8 +424,7 @@ fn payment_fees(
     )?
     .iter()
     .filter(|row| match seconds(&word(row, "occurred_at")) {
-        // As for the node's own fees: nothing past the last complete sync.
-        Some(at) => period.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY),
+        Some(at) => period.counts(at, synced_at),
         None => period.first.is_none() && period.last.is_none(),
     })
     .map(|row| int(row, "fee"))
@@ -580,9 +585,7 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
             first = first.min(at);
         }
         let inside = match at {
-            // A sync that could not read everything still adds its routing
-            // days, but no costs: nothing past the last complete one counts.
-            Some(at) => period.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY),
+            Some(at) => period.counts(at, synced_at),
             // An undated fee was paid before a sync first saw it.
             None => (period.first).is_none_or(|day| record.seen.is_none_or(|at| at >= day * DAY)),
         };
