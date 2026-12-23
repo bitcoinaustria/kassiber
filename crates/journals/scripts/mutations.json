@@ -6220,6 +6220,26 @@
     "rule": "An asset's Neubestand that sells at a loss goes before Altbestand, another's gain after it."
   },
   {
+    "id": "planned-sale-leaves-booked-results",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "            || bookings(&ledger, |row| !planned.contains(row)) != self.book.results",
+    "replace": "            || bookings(&ledger, |row| !planned.contains(row)).len() > usize::MAX - 1",
+    "expect_failing": [
+      "a_sale_that_would_change_a_booked_result_is_refused"
+    ],
+    "rule": "A planned sale is refused when it would change a booked result."
+  },
+  {
+    "id": "planned-sale-average-only-for-the-average-method",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "    let average = austria.filter(|_| policy.method == Some(request::Method::MovingAverageAt));",
+    "replace": "    let average = austria;",
+    "expect_failing": [
+      "an_austrian_book_under_fifo_plans_with_its_own_lots"
+    ],
+    "rule": "Alt and Neu averages are planned only under the Austrian moving average."
+  },
+  {
     "id": "planned-sale-follows-in-the-engines-order",
     "file": "crates/journals/src/comparison/plan.rs",
     "find": "        let raw = time::format(us).ok_or_else(",
