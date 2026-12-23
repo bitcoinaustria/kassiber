@@ -329,7 +329,7 @@ fn fact(
         .child(dd)
 }
 
-pub(super) enum BalanceLayout {
+pub(in crate::wallets) enum BalanceLayout {
     Hero,
     Summary,
     Right,
@@ -337,13 +337,23 @@ pub(super) enum BalanceLayout {
 }
 
 pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, layout: BalanceLayout) -> (El, f32) {
+    amount(app, tk, c.balance, layout)
+}
+
+/// `held` bitcoin with its value; a press swaps which of the two is the large one.
+pub(in crate::wallets) fn amount(
+    app: &App,
+    tk: &Tk,
+    held: f64,
+    layout: BalanceLayout,
+) -> (El, f32) {
     let compact = !matches!(layout, BalanceLayout::Hero | BalanceLayout::Summary);
     let hide = app.prefs.hide_sensitive();
     let (cur, rate) = super::fiat(app);
     let missing = super::rate_missing(app);
     let show_fiat = app.prefs.currency == Currency::Fiat && !missing;
-    let fiat_text = crate::format::fiat(c.balance * rate, &cur);
-    let btc_text = btc(c.balance, 8, false);
+    let fiat_text = crate::format::fiat(held * rate, &cur);
+    let btc_text = btc(held, 8, held < 0.0);
     let (big, small) = if show_fiat {
         (fiat_text.clone(), btc_text.clone())
     } else {
