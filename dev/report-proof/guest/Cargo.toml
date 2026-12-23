@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "kassiber-ledger-guest"
+edition = "2021"
+version = "0.1.0"
+publish = false
+license = "MIT"
+
+[dependencies]
+kassiber-verify = { path = "../../../crates/kassiber-verify", default-features = false, features = ["guest"] }
+kassiber-tax-core = { path = "../../../tax-engine/core" }
+risc0-zkvm = { version = "=3.2.0", default-features = false, features = ["std", "disable-dev-mode"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

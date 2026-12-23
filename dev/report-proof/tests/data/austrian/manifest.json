@@ -1,0 +1,149 @@
+{
+  "schema": "kassiber.report/1",
+  "report": "austrian_e1kv",
+  "book": "Main / Book",
+  "period": {
+    "start": "2025-01-01",
+    "end": "2025-12-31"
+  },
+  "fiat_currency": "EUR",
+  "country": "at",
+  "generated_at": "2026-01-02T03:04:05Z",
+  "journal_input_version": 7,
+  "files": [
+    {
+      "name": "summary.csv",
+      "columns": [
+        "section",
+        "key",
+        "value",
+        "unit"
+      ],
+      "rows": 25,
+      "sha256": "770c4374f446333c491fbf6824e5f227f1bff5c483ab01df34260797875ca82c"
+    },
+    {
+      "name": "e1kv_kennzahlen.csv",
+      "columns": [
+        "kennzahl",
+        "field",
+        "form",
+        "amount_eur"
+      ],
+      "rows": 12,
+      "sha256": "2a668e553fc3d30559a21d304a39ae8dcd3f0d861c9228e0c444d3955a4d5cb6"
+    },
+    {
+      "name": "e1kv_sections.csv",
+      "columns": [
+        "section",
+        "title",
+        "kennzahlen",
+        "status",
+        "rows",
+        "amount_eur"
+      ],
+      "rows": 13,
+      "sha256": "9774a43eb48925bd866ac348fef1139a4e2a0e8f6a1e2b32389562f34a68d959"
+    },
+    {
+      "name": "disposals.csv",
+      "columns": [
+        "section",
+        "date",
+        "wallet",
+        "asset",
+        "quantity",
+        "quantity_msat",
+        "regime",
+        "holding_days",
+        "cost_basis",
+        "proceeds",
+        "gain",
+        "kennzahl"
+      ],
+      "rows": 2,
+      "sha256": "97055e0d19414a3cad7dd8d5e827f83c9d15c460a6866caac871dcf1adc217ae"
+    },
+    {
+      "name": "income.csv",
+      "columns": [
+        "section",
+        "date",
+        "wallet",
+        "asset",
+        "quantity",
+        "quantity_msat",
+        "kind",
+        "income",
+        "kennzahl"
+      ],
+      "rows": 1,
+      "sha256": "2d4c11a663965a3f4e25d2ef7650cb98f4d7735bf0a06c78f62665f41c418469"
+    },
+    {
+      "name": "holdings_by_wallet.csv",
+      "columns": [
+        "wallet",
+        "account",
+        "asset",
+        "quantity",
+        "quantity_msat",
+        "avg_cost",
+        "cost_basis",
+        "market_value",
+        "unrealized"
+      ],
+      "rows": 4,
+      "sha256": "c76a3c8b74b7af1e3ee2c5d2eee63fba1356de770d4fa0e27ddb253e53067745"
+    },
+    {
+      "name": "movements.csv",
+      "columns": [
+        "wallet",
+        "asset",
+        "transactions",
+        "inbound_count",
+        "outbound_count",
+        "inbound_amount",
+        "outbound_amount",
+        "fee_amount"
+      ],
+      "rows": 3,
+      "sha256": "9fedc9e0605488e0d7be54e308d9bc9cc47086a77f2b06348404b2a8578c3770"
+    },
+    {
+      "name": "assumptions.csv",
+      "columns": [
+        "code",
+        "message"
+      ],
+      "rows": 6,
+      "sha256": "81f9941d0b1026e4261ed9c28806fe2b954a7eebde7b4bdd6467634ebc1cb787"
+    },
+    {
+      "name": "transactions.csv",
+      "columns": [
+        "date",
+        "wallet",
+        "reference",
+        "label",
+        "asset",
+        "inbound",
+        "inbound_msat",
+        "outbound",
+        "outbound_msat",
+        "fee",
+        "fee_msat",
+        "cost_basis",
+        "proceeds",
+        "gain",
+        "kennzahl"
+      ],
+      "rows": 3,
+      "sha256": "1129f5f4f90e7f969ed9d41b95301c150b49e8f009c1ade3aa295b6c62f1dd18"
+    }
+  ],
+  "kassiber_version": "1.0.0-alpha.6",
+  "kassiber_commit": "2c9dafe"
+}

@@ -1,0 +1,4 @@
+wallet,asset,transactions,inbound_count,outbound_count,inbound_amount,outbound_amount,fee_amount
+Cold,BTC,1,0,1,0.00000000,0.00123456789,0.00000000456
+Hot,BTC,1,0,1,0.00000000,0.00000100001,0.00000000
+Hot,LBTC,1,1,0,0.00000789001,0.00000000,0.00000000789

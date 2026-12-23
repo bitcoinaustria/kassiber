@@ -1,0 +1,27 @@
+[workspace]
+
+[package]
+name = "kassiber-report-proof"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+# Standalone experiment. No proof setup or proving dependencies in the product.
+[dependencies]
+kassiber-verify = { path = "../../crates/kassiber-verify", features = ["prove", "scan", "qr"] }
+kassiber-release = { path = "../../crates/release", default-features = false }
+sha2 = "0.10"
+rand_core = { version = "0.6", features = ["getrandom"] }
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+csv = "1.4"
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+qr_code = { version = "=2.0.0", default-features = false }
+tar = "0.4"
+flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
+
+[lints.rust]
+unsafe_code = "forbid"

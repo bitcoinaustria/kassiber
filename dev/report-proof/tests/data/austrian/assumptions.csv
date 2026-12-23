@@ -1,0 +1,7 @@
+code,message
+AT-E1KV-FOREIGN-SELF-CUSTODY,"Kassiber ordnet Kryptozeilen den ausländischen Kennzahlen 172, 174 und 176 der E 1kv zu (Eigenverwahrung). Felder für inländische Anbieter mit KESt-Abzug bleiben leer, weil diese Daten noch nicht gespeichert werden."
+AT-E1KV-DETAIL-LIMITATION,Anschaffungsdaten und Behaltedauern werden in den Journalzeilen nicht gespeichert; der Export stützt sich auf die österreichischen Kategorien der Steuerberechnung und die Journalbeträge von Kassiber.
+AT-E1KV-KENNZAHL-REPROCESS,"Laufende Kapitalerträge werden nun KZ 172 statt bisher 175 zugeordnet. Nach dem Upgrade die Journale neu verarbeiten (`journals process`), damit gespeicherte Kennzahlen zu diesem Export passen; Abweichungen stehen unter Offene Punkte."
+AT-COST-BASIS-POOL-SCOPE,Die Anschaffungskosten wurden walletübergreifend berechnet („global“). Vor der Abgabe die Zuordnung je Adresse oder Wallet nach §§ 2 und 6 KryptowährungsVO prüfen.
+AT-002,L-BTC wird in diesem Berichtszeitraum wie BTC als Kryptowährung behandelt.
+AT-REVIEW-GATE,Vor der Einreichung mit einer Steuerberaterin oder einem Steuerberater prüfen; Kassiber ist keine Steuerberatung.

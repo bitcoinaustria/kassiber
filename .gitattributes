@@ -5,3 +5,7 @@ assets/logos/** -text
 # and the release public key is compared with the copy built into the app.
 crates/release/tests/data/** -text
 packaging/release/kassiber-release.pub -text
+# The receipt binds every byte of the exported CSV, including its line endings.
+crates/kassiber-verify/testdata/** -text
+crates/kassiber-verify/testdata/*.csv whitespace=cr-at-eol
+crates/kassiber-verify/testdata/*.kproof binary

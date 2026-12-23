@@ -1,0 +1,3 @@
+section,date,wallet,asset,quantity,quantity_msat,regime,holding_days,cost_basis,proceeds,gain,kennzahl
+1.1,2025-01-01,Cold,BTC,0.00023456788,23456788,Neuvermögen,,1.23,2.33,1.1,174
+3.1,2025-01-01,Cold,BTC,0.00000000003,3,Altvermögen,,0,0,0,

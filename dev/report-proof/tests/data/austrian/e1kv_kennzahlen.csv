@@ -1,0 +1,13 @@
+kennzahl,field,form,amount_eur
+801,Einkünfte aus Spekulationsgeschäften (§ 31),E 1,0
+803,Einkünfte aus Leistungen im Sinne des § 29 Z. 3 EStG,E 1,0
+857,Sonstige tarifsteuerpflichtige Einkünfte aus Kapitalvermögen,E 1kv,0
+862,Einkünfte aus der Überlassung von Kapital,E 1kv,0
+995,Einkünfte aus verbrieften Derivaten,E 1kv,0
+896,Verluste aus verbrieften Derivaten,E 1kv,0
+172,Ausländische laufende Einkünfte,E 1kv,0.12
+174,Ausländische Überschüsse aus realisierten Wertsteigerungen,E 1kv,1.1
+176,Ausländische Verluste,E 1kv,0
+171,Inländische laufende Einkünfte,E 1kv,
+173,Inländische Überschüsse aus realisierten Wertsteigerungen,E 1kv,
+175,Inländische Verluste,E 1kv,

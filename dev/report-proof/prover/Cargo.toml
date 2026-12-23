@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "kassiber-ledger-prover"
+version = "0.1.0"
+license = "MIT"
+publish = false
+edition = "2021"
+
+[features]
+default = ["cpu"]
+cpu = ["risc0-zkvm/prove"]
+
+[dependencies]
+kassiber-verify = { path = "../../../crates/kassiber-verify", default-features = false, features = ["ledger", "qr"] }
+risc0-zkvm = { version = "=3.2.0", default-features = false, features = ["disable-dev-mode"] }
+risc0-binfmt = "=3.0.6"
+risc0-zkos-v1compat = "=2.2.3"

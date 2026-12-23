@@ -1,0 +1,26 @@
+section,key,value,unit
+scope,book,Main / Book,
+scope,tax_year,2025,
+scope,period,01.01.2025 bis 31.12.2025,
+scope,fiat_currency,EUR,
+scope,method,"First in, first out (FIFO)",
+scope,transactions,3,
+scope,wallets,2,
+scope,first_transaction,2024-12-31,
+scope,last_transaction,2025-02-01,
+scope,generated_at,2026-01-02T03:04:05Z,
+scope,journal_input_version,7,
+summary,kz_172,0.12,EUR
+summary,kz_174,1.1,EUR
+summary,kz_176,0,EUR
+summary,kz_801,0,EUR
+issues,quarantines,0,
+issues,kennzahl_mismatches,0,
+method,method,"First in, first out (FIFO)",
+method,engine,Kassiber-Steuerberechnung über das verarbeitete Journal,
+method,regime,"Anschaffungen vor dem 1. März 2021 sind Altvermögen (einjährige Spekulationsfrist), spätere Neuvermögen",
+method,form,E 1kv,
+faq,faq,"Nur die im lokalen Kassiber-Buch gespeicherten, nicht ausgeschlossenen Transaktionen und verarbeiteten Journalzeilen.",
+faq,faq,"Kassiber zeigt nicht modellierte Bereiche bewusst als Platzhalter, damit offene Klassifikationen sichtbar bleiben.",
+faq,faq,"Nein. Der Bericht ist eine prüfpflichtige Übergabe und muss vor der Einreichung mit einer Steuerberaterin, einem Steuerberater oder der eigenen Sachverhaltsprüfung abgeglichen werden.",
+faq,faq,Anbieter- und KESt-Daten sind noch nicht strukturiert modelliert. Diese Werte müssen separat aus dem Bericht des jeweiligen Anbieters geprüft werden.,

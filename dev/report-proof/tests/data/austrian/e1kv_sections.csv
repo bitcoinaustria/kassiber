@@ -1,0 +1,14 @@
+section,title,kennzahlen,status,rows,amount_eur
+1.1,Steuerpflichtige Einkünfte aus dem An- und Verkauf von Kryptowährungen gem. § 27b Abs 3 EStG,"174, 176",modelliert,1,1.1
+1.2,"Steuerpflichtige Einkünfte aus Margin, Derivaten und Futures",,nicht modelliert,0,0
+1.3,Steuerpflichtige Einkünfte aus Spekulationsgeschäften mit Kryptowährungen (§ 31 EStG),801,modelliert,0,0
+2.1,Steuerpflichtige laufende Einkünfte aus der Überlassung von Kryptowährungen,172,modelliert,0,0
+2.2,Steuerpflichtige laufende Einkünfte aus Leistungen zur Transaktionsverarbeitung,172,modelliert,1,0.12
+3.1,Nicht steuerbare Einkünfte aus Altvermögen außerhalb der Spekulationsfrist,,modelliert,1,0
+3.2,Nicht steuerbare Einkünfte gem. § 27b Abs 2 Z 2 Satz 2 EStG,,nicht modelliert,0,0
+3.3,Nicht steuerbare Steuergebühren und Rückerstattungen,,nicht modelliert,0,0
+4.1,Eingegangene Spenden/Trinkgeld,,nicht modelliert,0,0
+4.2,Ausgegangene Spenden/Schenkungen,,nicht modelliert,0,0
+4.3,"Gestohlene, gehackte und verlorene Coins",,nicht modelliert,0,0
+4.4,Mining (kommerziell),,nicht modelliert,0,0
+4.5,Minting,,nicht modelliert,0,0
