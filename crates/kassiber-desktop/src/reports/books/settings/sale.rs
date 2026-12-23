@@ -159,10 +159,8 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
             Some("stale_input" | "journals_stale")
         );
         s.error = Some(match r.error_detail["code"].as_str() {
-            Some("journals_stale") => t("onboarding:books.settings.comparison.stale"),
-            Some("comparison_blocked") => t("onboarding:books.settings.comparison.blocked"),
             Some("stale_input") => label("stale"),
-            _ => refusal(r),
+            _ => comparison::refused(r),
         });
     } else if r.data["profile_id"] == base.profile_id
         && r.data["input_version"] == base.input_version

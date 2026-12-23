@@ -255,7 +255,7 @@ fn computed_basis(
     stages: &[Stages],
 ) -> Result<(HashMap<String, Decimal>, Vec<AssetOutput>), StagedError> {
     let span = crate::timing::span("carry_compute");
-    let outputs = compute(book, lot_assets(book, stages))?;
+    let outputs = compute(book, stages, lot_assets(book, stages))?;
     drop(span);
     let bare = |error| StagedError::new(Stage::Prepare, error);
     let mut basis: HashMap<String, Decimal> = HashMap::new();

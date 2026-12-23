@@ -2384,5 +2384,15 @@
       "ledger::compose::tests::mixed_disposal_keeps_its_row_and_splits_the_wallets_fee_and_proceeds"
     ],
     "rule": "The second slice receives the exact proceeds remaining after the elected slice."
+  },
+  {
+    "id": "wallet-scenario-regime-parts",
+    "file": "tax-engine/core/src/scenarios.rs",
+    "find": "        (\"alt\", btc(flows.inbound.alt)?),\n        (\"neu\", btc(flows.inbound.neu)?),",
+    "replace": "        (\"alt\", btc(flows.inbound.neu)?),\n        (\"neu\", btc(flows.inbound.alt)?),",
+    "expect_failing": [
+      "a_wallet_comparison_carries_the_alt_and_neu_parts_of_one_move"
+    ],
+    "rule": "A per-wallet comparison carries each regime's part of a move in that regime."
   }
 ]

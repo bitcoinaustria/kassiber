@@ -6178,5 +6178,25 @@
       "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
     ],
     "rule": "Only the Coinos sync's mark value names its hash; another writer's mark does not."
+  },
+  {
+    "id": "comparison-exact-non-event-principal",
+    "file": "crates/journals/src/boundary/joins.rs",
+    "find": "        if moved != Some(int(&d[\"canonical_msat\"])? - int(&d[\"current_msat\"])?) {",
+    "replace": "        if moved.is_none() {",
+    "expect_failing": [
+      "only_the_exact_principal_of_non_events_explains_a_difference"
+    ],
+    "rule": "Only a difference equal to the non-event principal to the msat may pass the comparison barrier."
+  },
+  {
+    "id": "comparison-short-collateral-return",
+    "file": "crates/journals/src/comparison.rs",
+    "find": "            || kassiber_transactions::loans::needs_review(conn, id)?",
+    "replace": "            || (kassiber_transactions::loans::needs_review(conn, id)? && false)",
+    "expect_failing": [
+      "a_collateral_return_that_is_short_blocks_comparisons"
+    ],
+    "rule": "A collateral return that differs from its pledge blocks comparisons, as it blocks the reports."
   }
 ]

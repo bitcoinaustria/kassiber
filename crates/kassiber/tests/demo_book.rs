@@ -223,6 +223,25 @@ fn the_demo_book_opens_with_nothing_to_contact() {
         Some(&Value::Bool(true)),
         "{blockers:?}"
     );
+    // A book ready for its reports can compare rules, although its loans
+    // keep the pledged coins' basis in the wallet they left.
+    let profile = path(&blockers, &["data", "health", "profile", "id"])
+        .and_then(text)
+        .unwrap();
+    let plan = |compare: &str| {
+        let answer = desk.ask(
+            "ui.profiles.settings",
+            &format!(r#"{{"profile_id":"{profile}","compare":{compare}}}"#),
+        );
+        assert_eq!(kind_of(&answer), "ui.profiles.settings", "{answer:?}");
+        answer
+    };
+    let compared = plan(r#"[{"name":"Wallet","pool":"wallet"}]"#);
+    let variants = list(&compared, &["data", "variants"]);
+    assert_ne!(
+        path(&variants[0], &["changed_count"]),
+        Some(&Value::from(0_i64))
+    );
     let snapshot = desk.ask("ui.overview.snapshot", "{}");
     assert_eq!(list(&snapshot, &["data", "connections"]).len(), 18);
     let groups = desk.ask("ui.sources.groups", "{}");

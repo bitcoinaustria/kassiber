@@ -1,6 +1,6 @@
 //! Replay several policies over one immutable finalized projection. This
 //! service cannot publish a report or replace the active book's journals.
-use crate::{array, loader, process, scalar, service, Refusal};
+use crate::{array, boundary::joins, loader, process, scalar, service, Refusal};
 use kassiber_custody::codec;
 use kassiber_envelope::{get, py_str, AppError};
 use kassiber_pydecimal::{Context, Decimal};
@@ -219,11 +219,14 @@ fn compare(
         .and_then(|s| s.into_custody())
         .map_err(|e| invalid(e.to_string()))?;
     let mut save_digest = None;
-    let mut result = process::with_ledger(&profile, &snapshot, |state, raw, baseline| {
+    let mut result = process::with_ledger(&profile, &snapshot, |state, raw, baseline, c| {
         if !state.quarantines.is_empty()
             || !array(&state.custody_quantity["issues"]).is_empty()
-            || !array(&state.quantity_differences).is_empty()
             || !array(state.custody_component_blockers).is_empty()
+            || !joins::explained(c, &state.quantity_differences)?
+            // The marks explain a return that is short, too. The reports
+            // refuse it, because the missing part may be a sale.
+            || kassiber_transactions::loans::needs_review(conn, id)?
         {
             return Err(AppError::new(
                 "comparison_blocked",
@@ -292,8 +295,8 @@ fn compare(
                     .map_err(|e| invalid(e.inner.message))?;
             if !alternative.ledger.quarantines.is_empty() {
                 return Err(AppError::new(
-                    "comparison_blocked",
-                    "This policy leaves transactions unresolved.",
+                    "scenario_blocked",
+                    "These rules leave transactions unresolved. The book itself is complete.",
                 )
                 .into());
             }
