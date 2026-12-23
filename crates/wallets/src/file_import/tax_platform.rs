@@ -409,7 +409,7 @@ type OtherFee = (String, String, String, i64);
 /// Blockpit: "outgoing, incoming and fee together must exactly match the
 /// movement on your account": the fee comes on top of what went out and off
 /// what came in.
-/// <https://intercom.help/blockpit/en/articles/12137158-transaction-label-trade>
+/// <https://intercom.help/blockpit/en/articles/18487966-transfer-an-unsupported-exchange-csv-file-into-the-blockpit-excel-template-guide>
 fn fee_included(format: Format) -> bool {
     format == Format::CoinTracking
 }
