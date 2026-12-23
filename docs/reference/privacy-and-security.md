@@ -288,8 +288,8 @@ Changing the connection invalidates any pending test result.
 | Clicking an external documentation, explorer, release, or evidence link | the selected URL in the system browser | browser HTTP(S) | normal browser IP, cookies, referrer policy, and request metadata; Kassiber never preloads those pages |
 | A network question to one Bitcoin backend: the assistant's `ui.backends.query` after the user approves that call, an MCP agent's `backends_query` (row below), or a direct `ui.backends.query` daemon request | only the named backend, else the book's default; a Bitcoin Core RPC, Esplora or Electrum backend, never Liquid, BTCPay, Lightning or exchanges, and no fallback to another server | that backend's configured transport and proxy, with the fixed reads listed in [asking a backend](backends.md#asking-a-backend); each request at most 10 seconds, 30 seconds in all | IP, request timing, and which question was asked: a block height or hash, or a txid, tells that server what the user looked up. A question the backend kind cannot answer contacts nothing. Never an automatic context read; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection |
 | A holdings check of one chain-synced wallet: `kassiber wallets checkpoints check`, the assistant's `ui.wallets.checkpoints.check` after the user approves that call, an MCP agent's `wallets_checkpoints_check`, or a direct daemon request ([checking against a backend](balance-checkpoints.md#checking-against-a-backend)) | only the named backend, else the book's default; Bitcoin Core RPC, Esplora or Electrum on the wallet's network, no fallback | that backend's protocol (`gettxout` per coin; Esplora `scripthash/<hash>/utxo` or Electrum `blockchain.scripthash.listunspent` per known script; the tip before and after) | the backend learns every coin (Core) or every script (Esplora, Electrum) the book knows for that wallet, linked to one connection; use your own node |
-| consented AI tools inside `chat` or the desktop Assistant: those that mutate the book (`ui.wallets.sync`, `ui.wallets.checkpoints.check`, `ui.rates.rebuild`, `ui.rates.history.fetch`, `ui.maintenance.run`, `ui.rates.latest`) and those that only read but do so off-machine (`ui.connections.node.snapshot`, `ui.reports.lightning_profitability`, `ui.backends.query`) | the backends/rate sources of the rows above | as in those rows | as in those rows — tool consent is also network consent for that row. A tool that leaves the machine always prompts, even when it changes nothing, and is never chosen by the assistant's automatic context reads |
-| An external agent's MCP tool call, only at the user's chosen MCP grant of `operator` or above, approved by the agent host: `wallets_sync`, `maintenance_run`, `rates_rebuild`, `rates_history_fetch`, `rates_latest`, `connections_node_snapshot`, `reports_lightning_profitability`, `backends_query`, `wallets_checkpoints_check`, and with full agent access `chain_analysis_acquire_apply`, `chain_analysis_sources_run`. Two of them only grant later egress: `maintenance_configure` can turn on the book's background refresh and report-read sync, whose rows above then apply to the desktop, and `chain_analysis_sources_authorize` stores a recurring acquisition permission the desktop daemon then uses under the acquisition row above | the backends/rate sources of the rows above | as in those rows | as in those rows. These tools carry `openWorldHint: true`; offline mode and `KASSIBER_NO_EGRESS` still block them. Launch, `server/discover`, `tools/list`, and every other tool make no request at any grant, even with the book's report-read sync enabled, and a `read` grant reaches none of these tools. See [MCP](mcp.md) |
+| consented AI tools inside `chat` or the desktop Assistant: those that mutate the book (`ui.wallets.sync`, `ui.wallets.checkpoints.check`, `ui.rates.rebuild`, `ui.rates.history.fetch`, `ui.maintenance.run`, `ui.rates.latest`) and those that only read but do so off-machine (`ui.connections.node.snapshot`, `ui.backends.query`) | the backends/rate sources of the rows above | as in those rows | as in those rows — tool consent is also network consent for that row. A tool that leaves the machine always prompts, even when it changes nothing, and is never chosen by the assistant's automatic context reads |
+| An external agent's MCP tool call, only at the user's chosen MCP grant of `operator` or above, approved by the agent host: `wallets_sync`, `maintenance_run`, `rates_rebuild`, `rates_history_fetch`, `rates_latest`, `connections_node_snapshot`, `backends_query`, `wallets_checkpoints_check`, and with full agent access `chain_analysis_acquire_apply`, `chain_analysis_sources_run`. Two of them only grant later egress: `maintenance_configure` can turn on the book's background refresh and report-read sync, whose rows above then apply to the desktop, and `chain_analysis_sources_authorize` stores a recurring acquisition permission the desktop daemon then uses under the acquisition row above | the backends/rate sources of the rows above | as in those rows | as in those rows. These tools carry `openWorldHint: true`; offline mode and `KASSIBER_NO_EGRESS` still block them. Launch, `server/discover`, `tools/list`, and every other tool make no request at any grant, even with the book's report-read sync enabled, and a `read` grant reaches none of these tools. See [MCP](mcp.md) |
 
 [Desktop exchange reads](exchange-desktop.md#consent-and-privacy) run only
 for the initiating action. The daemon gives each worker the selected
@@ -2154,10 +2154,10 @@ amounts. The assistant reads it through the `ui.reports.privacy_hygiene` tool.
 The port record is the
 [Rust privacy checkpoint](rust-shell.md#privacy-hygiene-checkpoint-r5-reports-privacy-partial).
 
-The native LND profitability acquisition client uses only
-`kassiber-net` HTTP routes. Its caller must provide current consent for the
-book, profile, connection, report window, optional export destination and
-immutable backend configuration, in addition to the endpoint, proxy and TLS
+The Lightning result report reads the book and contacts nothing. The native
+LND client behind the node snapshot, the backend test and the wallet sync uses
+only `kassiber-net` HTTP routes. Its caller must provide current consent for the
+book, profile, connection, window and immutable backend configuration, in addition to the endpoint, proxy and TLS
 trust. Construction performs local configuration/certificate reads and no
 probe. The gate checks offline mode, the product no-egress switch and shared
 consent revocation during transport. The shared book service rechecks scope and
@@ -2165,23 +2165,20 @@ configuration between resources and before publication, and revokes its
 request-local grant on completion or failure. It reads fixed
 1000-event/payment/invoice pages, including private-peer alias
 lookups, and never follows redirects or retries directly around a proxy.
-Only report channels and routing totals leave the helper; errors omit raw
-node bodies. Profitability requests require an explicit CLI read or CSV export,
-daemon request or approved tool call. The desktop Reports page has no direct
-access to this request. See the
-[Lightning product checkpoint](rust-shell.md#lightning-profitability-product-wiring-r5).
+Errors omit raw node bodies. A wallet sync also reads the node wallet's
+transactions (`/v1/transactions`) for the mining fees of its channels, and its
+balance (`/v1/balance/blockchain`).
 
-The native CLN profitability client gates `lightning-cli` launch
+The native CLN client gates `lightning-cli` launch
 through `kassiber-net` for local IPC; commando configurations are refused
 before a request exists. Exact-action
 consent covers the executable, options and backend configuration as well as
-the report scope. Missing or revoked consent, offline/unavailable policy and
+the request's scope. Missing or revoked consent, offline/unavailable policy and
 `KASSIBER_NO_EGRESS` refuse before launch; policy changes and deadlines stop
 and reap an in-flight child. Only fixed read-only resource methods can be
 called. The child owns its transport; the parent records a redacted process
 marker rather than claiming visibility into child sockets. Raw output and
-command details are excluded from errors. It serves the same explicit profitability
-requests through the shared book service. See the
+command details are excluded from errors. See the
 [CLN subprocess boundary](rust-port-egress.md#cln-profitability-subprocess-acquisition-r5-preparation).
 
 ## Private Bitcoin origins

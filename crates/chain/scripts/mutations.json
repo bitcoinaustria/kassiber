@@ -235,7 +235,7 @@
     "find": ".with_action_binding(binding(&config)?);",
     "replace": ".with_action_binding([0; 32]);",
     "expect_failing": [
-      "lnd_report_consent_binds_book_profile_connection_window_export_and_credentials"
+      "lnd_report_consent_binds_book_profile_connection_window_and_credentials"
     ],
     "rule": "Consent distinguishes the owning book, profile, connection, window, export and complete backend configuration."
   },
@@ -298,46 +298,6 @@
       "lnd_report_python_vectors_pin_projection_and_exact_requests"
     ],
     "rule": "Either seconds or nanoseconds may establish that a payment falls inside the window."
-  },
-  {
-    "id": "chain-lnd-report-channel-rounding",
-    "file": "crates/chain/src/lightning.rs",
-    "find": "floor_div(fee(row, \"fee\")?, 1000)",
-    "replace": "fee(row, \"fee\")?",
-    "expect_failing": [
-      "lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary"
-    ],
-    "rule": "Per-channel routing earnings floor each forward independently before aggregation."
-  },
-  {
-    "id": "chain-lnd-report-summary-rounding",
-    "file": "crates/chain/src/lightning.rs",
-    "find": "let revenue = floor_div(revenue_msat, 1000);",
-    "replace": "let revenue = floor_div(revenue_msat, 1000) + 1;",
-    "expect_failing": [
-      "lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary"
-    ],
-    "rule": "Routing summary floors the aggregate msat exactly once."
-  },
-  {
-    "id": "chain-lnd-report-payment-sat-fee",
-    "file": "crates/chain/src/lightning.rs",
-    "find": "fee(row, \"fee_sat\")?",
-    "replace": "fee(row, \"fee\")?",
-    "expect_failing": [
-      "lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary"
-    ],
-    "rule": "Zero or absent payment fee_msat falls back to fee_sat."
-  },
-  {
-    "id": "chain-lnd-report-status",
-    "file": "crates/chain/src/lightning.rs",
-    "find": "[\"SUCCEEDED\", \"SUCCESS\", \"COMPLETE\"]",
-    "replace": "[\"SUCCEEDED\", \"SUCCESS\", \"FAILED\"]",
-    "expect_failing": [
-      "lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary"
-    ],
-    "rule": "Only successful payments contribute costs and counts."
   },
   {
     "id": "chain-lnd-report-private-alias",
@@ -661,26 +621,6 @@
     "rule": "The final alias for a peer wins across all channel rows."
   },
   {
-    "id": "chain-cln-report-rebalance-dedupe",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": "rebalance_count += 1;\n            continue;",
-    "replace": "rebalance_count += 1;",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "Rebalance-tagged pays count attempts without adding bookkeeper fees twice."
-  },
-  {
-    "id": "chain-cln-report-net-before-round",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": "net_profit_sat: sat(&revenue - &payment_cost - &rebalance_cost - &onchain_cost),",
-    "replace": "net_profit_sat: sat(revenue.clone()) - sat(payment_cost.clone()) - sat(rebalance_cost.clone()) - sat(onchain_cost.clone()),",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "Net is computed in msat before symmetric sat truncation."
-  },
-  {
     "id": "chain-cln-report-signed-truncate",
     "file": "crates/chain/src/lightning/cln.rs",
     "find": "value / 1000u32",
@@ -689,96 +629,6 @@
       "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
     ],
     "rule": "Negative CLN msat totals truncate symmetrically toward zero."
-  },
-  {
-    "id": "chain-cln-report-routing-none",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": "let routing_known = routing_known && !window.undated;",
-    "replace": "let routing_known = routing_known;",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "An undated relevant routing fact leaves the requested window unknown."
-  },
-  {
-    "id": "chain-cln-routing-failed-resource",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": "                | ClnMethod::ListIncome\n        )",
-    "replace": "                | ClnMethod::ListBalances\n        )",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "A failed bookkeeper income resource leaves routing unknown."
-  },
-  {
-    "id": "chain-cln-routing-failure-recorded",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": "            failed.push(method);\n",
-    "replace": "",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "A failed optional resource is never a complete empty response."
-  },
-  {
-    "id": "chain-cln-window-start",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": "Ok(value) => self.start <= value && value <= self.end,",
-    "replace": "Ok(value) => self.start < value && value <= self.end,",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "The window includes its exact start."
-  },
-  {
-    "id": "chain-cln-window-end",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": "Ok(value) => self.start <= value && value <= self.end,",
-    "replace": "Ok(value) => self.start <= value,",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "Events after now are outside the window."
-  },
-  {
-    "id": "chain-cln-window-forwards",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": ".filter(|r| settled(r) && window.inside(r, &[\"resolved_time\", \"received_time\"]))",
-    "replace": ".filter(|r| settled(r) && window.inside(r, &[\"received_time\", \"resolved_time\"]))",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "A forward is dated by its resolution time first."
-  },
-  {
-    "id": "chain-cln-window-pays",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": "&& window.inside(r, &[\"completed_at\", \"created_at\"])",
-    "replace": "&& window.inside(r, &[\"created_at\"])",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "A payment is dated by its completion time first."
-  },
-  {
-    "id": "chain-cln-window-income",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": "&& window.inside(r, &[\"timestamp\"])",
-    "replace": "",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "Bookkeeper costs outside the window are excluded."
-  },
-  {
-    "id": "chain-cln-known-zero",
-    "file": "crates/chain/src/lightning/cln.rs",
-    "find": "let routing = routing_known.then(|| Routing {",
-    "replace": "let routing = (routing_known && forward_count != 0).then(|| Routing {",
-    "expect_failing": [
-      "cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals"
-    ],
-    "rule": "A complete empty response is a known zero window."
   },
   {
     "id": "chain-cln-funding-output-zero",
@@ -1451,5 +1301,165 @@
       "lnd_local_force_close_returns_its_delayed_output_once"
     ],
     "rule": "LND lists a local force close's delayed output in both balances; it is counted once."
+  },
+  {
+    "id": "lnd-cost-batch-share",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "paid.map(|fee| share(&fee, siblings.len(), index)),",
+    "replace": "paid.map(|fee| share(&fee, 1, index)),",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "One funding fee is shared by the channels it opened, not charged to each."
+  },
+  {
+    "id": "lnd-cost-lost-anchor",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "Ok(Some(fee + anchors.saturating_sub(swept) * ANCHOR * 1000))",
+    "replace": "Ok(Some(fee))",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "An anchor nobody swept is part of what a force close cost its opener."
+  },
+  {
+    "id": "lnd-cost-sweep",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "total += value;\n                continue;",
+    "replace": "continue;",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A sweep's fee is what its inputs held less what it paid out."
+  },
+  {
+    "id": "lnd-cost-refused-read",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "None => None,\n            };\n            records.push(cost(\n                \"open\",",
+    "replace": "None => Some(0.into()),\n            };\n            records.push(cost(\n                \"open\",",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A wallet the node may not show leaves the cost unknown, never zero."
+  },
+  {
+    "id": "lnd-rebalance-own-invoice",
+    "file": "crates/chain/src/lightning/lnd_wallet.rs",
+    "find": "if !own.contains(&py_str(&payment_hash(field(row, \"payment_hash\")))) {",
+    "replace": "if false && !own.contains(&py_str(&payment_hash(field(row, \"payment_hash\")))) {",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "Only a payment of the node's own invoice is a rebalance."
+  },
+  {
+    "id": "lnd-private-peer-name",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": ".filter(|_| !private),",
+    "replace": ".filter(|_| true),",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A private channel's peer is not named in the book."
+  },
+  {
+    "id": "lnd-liquidity-reserve",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "integer(field(row, balance))? - integer(reserve)?",
+    "replace": "integer(field(row, balance))? - integer(reserve)? * BigInt::from(0)",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "What a side must keep in a channel cannot be sent."
+  },
+  {
+    "id": "lnd-liquidity-closed",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "if *closed { None } else { Some(liquidity(row)?) },",
+    "replace": "Some(liquidity(row)?),",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A closed channel can move nothing and says nothing."
+  },
+  {
+    "id": "cln-liquidity-connected",
+    "file": "crates/chain/src/lightning/cln/wallet.rs",
+    "find": "active: *field(row, \"peer_connected\") == Value::Bool(true)",
+    "replace": "active: *field(row, \"peer_connected\") != Value::Null",
+    "expect_failing": [
+      "a_channel_keeps_what_the_node_says_it_can_move_now"
+    ],
+    "rule": "A channel whose peer is away is not usable now."
+  },
+  {
+    "id": "cln-onchain-account",
+    "file": "crates/chain/src/lightning/cln/wallet.rs",
+    "find": ".is_some_and(|name| name.is(\"wallet\"))",
+    "replace": ".is_some()",
+    "expect_failing": [
+      "a_channel_keeps_what_the_node_says_it_can_move_now"
+    ],
+    "rule": "Only the bookkeeper's wallet account is the on-chain balance."
+  },
+  {
+    "id": "cln-result-failed-read",
+    "file": "crates/chain/src/lightning/cln/wallet.rs",
+    "find": "if RESULT_READS.iter().any(failed) {",
+    "replace": "if RESULT_READS.iter().all(failed) {",
+    "expect_failing": [
+      "a_channel_keeps_what_the_node_says_it_can_move_now"
+    ],
+    "rule": "A failed read never becomes a zero in the result."
+  },
+  {
+    "id": "cln-unstated-opening",
+    "file": "crates/chain/src/lightning/cln/wallet.rs",
+    "find": "if !paid_open.contains(&(channel.clone(), txid.clone())) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "an_opening_the_bookkeeper_does_not_state_is_unknown"
+    ],
+    "rule": "An opening fee the bookkeeper does not state is unknown, not free."
+  },
+  {
+    "id": "channel-cost-identity",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "external_id: format!(\"{txid}:{}\",",
+    "replace": "external_id: format!(\"{tag}{txid}:{}\",",
+    "expect_failing": [
+      "an_opening_the_bookkeeper_does_not_state_is_unknown"
+    ],
+    "rule": "A transaction pays a channel once, whatever a sync took it for."
+  },
+  {
+    "id": "lnd-canceled-funding",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "== \"FUNDING_CANCELED\"",
+    "replace": "== \"NEVER\"",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A canceled funding never became a channel."
+  },
+  {
+    "id": "cln-closing-state",
+    "file": "crates/chain/src/lightning/cln/wallet.rs",
+    "find": "\"pending_close\" => \"closing\",",
+    "replace": "\"pending_close\" => \"open\",",
+    "expect_failing": [
+      "a_channel_keeps_what_the_node_says_it_can_move_now"
+    ],
+    "rule": "A channel Core Lightning is closing is stored as closing and moves nothing."
+  },
+  {
+    "id": "lnd-channel-closed-while-reading",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "channels.open.iter().filter(still_open)",
+    "replace": "channels.open.iter().filter(|_| true)",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A channel in both LND answers is closed and pays its share once."
   }
 ]

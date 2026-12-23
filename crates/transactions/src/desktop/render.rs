@@ -279,7 +279,22 @@ fn present(row: &Value, pair: Option<&Value>, tags: Vec<Value>) -> Value {
     } else {
         description
     };
-    let mut counter = [text(row, "counterparty"), description, text(row, "note")]
+    // Core Lightning names no one: its rows carry the channel or the paid
+    // node's key as counterparty, and a payment's state as description.
+    let raw_id = |s: &str| matches!(s.len(), 64 | 66) && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let (party, description) = match text(row, "kind") {
+        kind @ ("cln_pay" | "cln_invoice") if raw_id(text(row, "counterparty")) => {
+            let said = !["complete", "completed", "paid", ""].contains(&description);
+            let own = match kind {
+                _ if said => description,
+                "cln_pay" => "Core Lightning payment",
+                _ => "Core Lightning invoice",
+            };
+            ("", own)
+        }
+        _ => (text(row, "counterparty"), description),
+    };
+    let mut counter = [party, description, text(row, "note")]
         .into_iter()
         .find(|s| !s.is_empty())
         .unwrap_or_default()

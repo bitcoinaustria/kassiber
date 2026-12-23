@@ -578,10 +578,8 @@ fn evidence_inspection_needs_consent_for_this_call() {
 #[test]
 fn egressing_reads_need_a_consent_bound_to_the_call() {
     let arguments = || dict([("connection", s("node"))]);
-    for name in [
-        "ui.reports.lightning_profitability",
-        "ui.connections.node.snapshot",
-    ] {
+    {
+        let name = "ui.connections.node.snapshot";
         let mut fake = book();
         let mut state = empty();
         let result = run(&mut fake, &mut state, name, arguments(), false);
@@ -622,8 +620,6 @@ fn egressing_reads_need_a_consent_bound_to_the_call() {
                     ("id", s("conn-id-secret")),
                 ]),
             ),
-            ("windowLabel", s("30d")),
-            ("summary", dict([("netProfitSat", Value::from(1))])),
             ("channels", Value::List(vec![peer_row()])),
             ("closedChannels", Value::List(vec![peer_row()])),
             (
@@ -641,35 +637,25 @@ fn egressing_reads_need_a_consent_bound_to_the_call() {
         let result = run(&mut fake, &mut bound, name, arguments(), false);
         assert_eq!(fake.visits, 1, "{name}");
         let output = model_output(&result);
-        if name == "ui.connections.node.snapshot" {
-            // `snapshot_to_dict_for_ai`: operational figures and the
-            // operator's own label, never a pubkey, peer or channel id.
-            for kept in [
-                "my-node",
-                "\"capacitySat\":5",
-                "\"feeMsat\":7",
-                "\"label\":\"Node\"",
-                "\"pubkey\":null",
-            ] {
-                assert!(output.contains(kept), "{kept}: {output}");
-            }
-            for dropped in [
-                "02operatorkey",
-                "03peerkey",
-                "peer\"",
-                "800000x1x0",
-                "secret",
-            ] {
-                assert!(!output.contains(dropped), "{dropped}: {output}");
-            }
-        } else {
-            // The AI projection keeps the aggregate only.
-            assert!(
-                output.contains("30d")
-                    && !output.contains("peer")
-                    && !output.contains("\"connection\""),
-                "{output}"
-            );
+        // `snapshot_to_dict_for_ai`: operational figures and the
+        // operator's own label, never a pubkey, peer or channel id.
+        for kept in [
+            "my-node",
+            "\"capacitySat\":5",
+            "\"feeMsat\":7",
+            "\"label\":\"Node\"",
+            "\"pubkey\":null",
+        ] {
+            assert!(output.contains(kept), "{kept}: {output}");
+        }
+        for dropped in [
+            "02operatorkey",
+            "03peerkey",
+            "peer\"",
+            "800000x1x0",
+            "secret",
+        ] {
+            assert!(!output.contains(dropped), "{dropped}: {output}");
         }
     }
 }
@@ -1321,17 +1307,9 @@ fn auto_reads_never_run_egressing_tools() {
     let mut fake = book();
     let mut state = dict([(
         "advertised_tools",
-        Value::List(vec![
-            s("ui_reports_lightning_profitability"),
-            s("ui_connections_node_snapshot"),
-            s("status"),
-        ]),
+        Value::List(vec![s("ui_connections_node_snapshot"), s("status")]),
     )]);
     let planned = [
-        AutoRead {
-            name: "ui.reports.lightning_profitability",
-            arguments: dict([("connection", s("node"))]),
-        },
         AutoRead {
             name: "ui.connections.node.snapshot",
             arguments: dict([("connection", s("node"))]),
@@ -1359,10 +1337,7 @@ fn auto_reads_never_run_egressing_tools() {
     assert!(context.is_some());
     for record in &records {
         let text = format!("{record:?}");
-        assert!(
-            !text.contains("lightning") && !text.contains("node.snapshot"),
-            "{text}"
-        );
+        assert!(!text.contains("node.snapshot"), "{text}");
     }
 }
 
@@ -2434,5 +2409,39 @@ fn shared_transaction_review_uses_the_full_access_batch_gate() {
             let effects = get(get(artifact, when).unwrap(), "properties").unwrap();
             assert!(get(effects, "shared_transactions").is_some());
         }
+    }
+}
+
+/// The Lightning result is a book read: no consent for a network call, and
+/// the model sees the node's totals, never a channel or its peer.
+#[test]
+fn the_lightning_result_is_a_local_read_without_channels() {
+    let mut fake = book();
+    fake.payload = Some(dict([
+        ("connection", dict([("id", s("conn-id-secret"))])),
+        ("syncedAt", s("2026-12-23T10:00:00Z")),
+        ("period", Value::Null),
+        ("summary", dict([("resultMsat", Value::from(-5_200))])),
+        ("now", dict([("sendMsat", Value::from(31_000))])),
+        ("series", dict([("step", s("month"))])),
+        (
+            "channels",
+            Value::List(vec![dict([
+                ("peer", s("peer-secret")),
+                ("shortChannelId", s("800000x1x0")),
+            ])]),
+        ),
+        ("unattributed", dict([("resultMsat", Value::from(77))])),
+    ]));
+    let arguments = dict([("connection", s("node"))]);
+    let name = "ui.reports.lightning_profitability";
+    let result = run(&mut fake, &mut empty(), name, arguments, false);
+    assert_eq!(fake.visits, 1);
+    let output = model_output(&result);
+    for kept in ["-5200", "syncedAt", "31000", "month"] {
+        assert!(output.contains(kept), "{kept}: {output}");
+    }
+    for dropped in ["secret", "800000x1x0", "77", "channels"] {
+        assert!(!output.contains(dropped), "{dropped}: {output}");
     }
 }

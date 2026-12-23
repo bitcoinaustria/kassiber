@@ -7,8 +7,31 @@ use kassiber_envelope::{dict, get, s};
 use kassiber_mcp::tools::{available_tools, mcp_tools, refusal_for, tool_definitions};
 use kassiber_pyjson::{Key, Value};
 
+/// The vectors without the Lightning result: it asked the node when they were
+/// recorded and reads the synced book now, so every grant may call it
+/// (docs/reference/lightning-opsec.md#the-lightning-result). `RUST_ONLY`
+/// pins what it is today.
 fn vectors() -> Value {
-    kassiber_pytext::loads(include_str!("data/registry.json")).unwrap()
+    fn drop(value: &mut Value) {
+        const TOOL: &str = "reports_lightning_profitability";
+        let named = |v: &Value| *v == s(TOOL) || get(v, "name") == Some(&s(TOOL));
+        match value {
+            Value::List(rows) => {
+                rows.retain(|row| !named(row));
+                rows.iter_mut().for_each(drop);
+            }
+            Value::Dict(fields) => {
+                fields.retain(|(key, _)| {
+                    !matches!(key, Key::Str(k) if k.as_str().is_some_and(|k| k.starts_with(TOOL)))
+                });
+                fields.iter_mut().for_each(|(_, value)| drop(value));
+            }
+            _ => {}
+        }
+    }
+    let mut vectors = kassiber_pytext::loads(include_str!("data/registry.json")).unwrap();
+    drop(&mut vectors);
+    vectors
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
@@ -25,7 +48,7 @@ fn list(value: &Value) -> &[Value] {
 /// Rust-only tools (docs/reference/desktop.md#sources-live-sync-and-file-snapshots):
 /// Python's registry lacks them, so they are compared to their own
 /// classification here and left out of the Python comparison.
-const RUST_ONLY: [(&str, &str); 10] = [
+const RUST_ONLY: [(&str, &str); 11] = [
     ("ui.reports.plan_sale", "operator"),
     ("ui.profiles.settings", "read"),
     ("ui.sources.coverage", "read"),
@@ -36,6 +59,7 @@ const RUST_ONLY: [(&str, &str); 10] = [
     ("ui.wallets.balance_trace", "read"),
     ("ui.sources.groups", "read"),
     ("ui.reports.key_exposure", "read"),
+    ("ui.reports.lightning_profitability", "read"),
 ];
 
 /// The reproducibility check, also Rust only (`docs/reference/rust-shell.md#rust-only-commands`),
@@ -265,6 +289,29 @@ fn frozen_residuals(definition: &mut Value) {
             .unwrap()
             .contains("extension-authoring"));
         *description = "Read one compact Kassiber skill reference by allowlisted name when more workflow detail is needed.".into();
+    }
+    if name == "connections_node_snapshot" {
+        // The snapshot no longer states what the node earned: the result
+        // does, from the book (docs/reference/lightning-opsec.md).
+        let restore = |now: &str, then: &str, value: &mut Value| {
+            let Value::Str(text) = value else {
+                panic!("a description");
+            };
+            let text_now = text.as_str().unwrap();
+            assert!(text_now.contains(now), "{text_now}");
+            *value = s(text_now.replace(now, then));
+        };
+        restore(
+            ", and fee policies. What the node earned is in ui.reports.lightning_profitability, without contacting it.",
+            ", fee policies, and routing window summary.",
+            at(definition, "description").unwrap(),
+        );
+        let window = at(definition, "inputSchema")
+            .and_then(|schema| at(schema, "properties"))
+            .and_then(|properties| at(properties, "window_days"))
+            .and_then(|window| at(window, "description"))
+            .unwrap();
+        restore("Forwards window", "Routing/forwards window", window);
     }
     if name == "source_funds_cases_save" {
         let required = at(definition, "inputSchema")

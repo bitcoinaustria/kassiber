@@ -17,10 +17,6 @@ test-harness = ["kassiber-net/test-observer", "kassiber-net/test-support"]
 name = "client_fixture"
 required-features = ["test-harness"]
 
-[[example]]
-name = "lightning_fixture"
-required-features = ["test-harness"]
-
 [dependencies]
 kassiber-paths = { path = "../paths" }
 kassiber-net = { path = "../net" }

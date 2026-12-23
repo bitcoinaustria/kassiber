@@ -8073,126 +8073,6 @@
     "rule": "Typed privacy-report refusals never gain an unhandled diagnostic string."
   },
   {
-    "id": "lightning-open-threshold",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "(\"coversOpenCost\", Value::Bool(earned >= self.open_cost_sat))",
-    "replace": "(\"coversOpenCost\", Value::Bool(earned > self.open_cost_sat))",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "Earnings equal to the open-cost reference cover that cost."
-  },
-  {
-    "id": "lightning-authoritative-net",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "(\"netProfitSat\", Value::Int(r.net_profit_sat.clone()))",
-    "replace": "(\"netProfitSat\", Value::Int(r.routing_revenue_sat.clone()))",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "The adapter net remains authoritative even when it differs from separately rounded totals."
-  },
-  {
-    "id": "lightning-absent-routing",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "\"lightning_routing_unavailable\",",
-    "replace": "\"validation\",",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "An absent routing window refuses with the typed reference code instead of a zero summary."
-  },
-  {
-    "id": "lightning-missing-earned",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "let earned = c.earned_routing_sat.clone().unwrap_or_else(|| 0.into());\n                            dict([",
-    "replace": "let earned = c.earned_routing_sat.clone().unwrap_or_else(|| 1.into());\n                            dict([",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "Missing channel earnings become zero while preserving the channel."
-  },
-  {
-    "id": "lightning-channel-order",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "self.channels\n                        .iter()",
-    "replace": "self.channels\n                        .iter().rev()",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "Per-channel rows retain adapter order."
-  },
-  {
-    "id": "lightning-binary-division",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "let (whole, fraction) = padded.split_at(padded.len() - 8);",
-    "replace": "let (whole, fraction) = padded.split_at(padded.len() - 7);",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "CSV BTC columns are the exact integer satoshi quotient and eight-digit remainder."
-  },
-  {
-    "id": "lightning-btc-sign",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "Some(magnitude) => (\"-\", magnitude),",
-    "replace": "Some(magnitude) => (\"\", magnitude),",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "Negative satoshi totals keep their sign in the exact BTC column."
-  },
-  {
-    "id": "lightning-csv-crlf",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "points.extend([13, 10]);",
-    "replace": "points.extend([10]);",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "CSV uses the reference excel dialect CRLF line terminators."
-  },
-  {
-    "id": "lightning-csv-quotes",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "if quoted && point == 34 {",
-    "replace": "if quoted && point == 0 {",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "CSV doubles embedded quote characters inside quoted cells."
-  },
-  {
-    "id": "lightning-csv-channel-id",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "\"; id=\".into(),",
-    "replace": "\"; channel=\".into(),",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "The explicit operator CSV retains the exact channel detail string."
-  },
-  {
-    "id": "lightning-csv-publication",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "kassiber_store::layout::write_report_csv(path, encoded.as_bytes())",
-    "replace": "std::fs::OpenOptions::new().append(true).open(path).and_then(|mut f| std::io::Write::write_all(&mut f, encoded.as_bytes()))",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "The shared report writer replaces an existing artifact instead of appending to it."
-  },
-  {
-    "id": "lightning-csv-row-count",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "(\"rows\", Value::Int((rows.len() - 1).into()))",
-    "replace": "(\"rows\", Value::Int(rows.len().into()))",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "Export metadata counts data rows and excludes the header."
-  },
-  {
     "id": "lightning-profile-scope",
     "file": "crates/reports/src/lightning.rs",
     "find": "WHERE profile_id=?1 AND (id=?2 OR lower(label)=lower(?2))",
@@ -8231,36 +8111,6 @@
       "lightning_connection_vectors_pin_scope_ambiguity_config_and_all_tables"
     ],
     "rule": "The adapter lookup retains the literal nonempty string backend reference."
-  },
-  {
-    "id": "lightning-default-open-cost",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "pub const DEFAULT_OPEN_COST_SAT: i64 = 2_500;",
-    "replace": "pub const DEFAULT_OPEN_COST_SAT: i64 = 2_499;",
-    "expect_failing": [
-      "lightning_csv_publication_uses_the_report_writer_and_no_registration"
-    ],
-    "rule": "The shared default open-cost heuristic remains 2500 sat."
-  },
-  {
-    "id": "lightning-create-parents",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "        let rows = self.csv_rows()?;",
-    "replace": "        let rows = self.csv_rows()?;\n        if !path.parent().is_some_and(Path::exists) {\n            return Err(AppError::new(\"export_write_failed\", \"missing parent\"));\n        }",
-    "expect_failing": [
-      "lightning_csv_publication_uses_the_report_writer_and_no_registration"
-    ],
-    "rule": "The shared report writer creates an absent parent directory."
-  },
-  {
-    "id": "lightning-surrogate-refusal",
-    "file": "crates/reports/src/lightning.rs",
-    "find": "let encoded = content.as_str().ok_or_else(|| utf8_error(&content))?;",
-    "replace": "let lossy: String = content.code_points().map(|p| char::from_u32(p).unwrap_or(char::REPLACEMENT_CHARACTER)).collect();\n        let encoded = lossy.as_str();",
-    "expect_failing": [
-      "lightning_report_vectors_pin_wire_csv_rounding_and_all_tables"
-    ],
-    "rule": "A surrogate refuses with the whole-file encoding error before the destination is touched."
   },
   {
     "id": "sof-list-source-profile",
@@ -12649,5 +12499,255 @@
       "a_case_saved_with_grades_prints_them_in_the_pdf"
     ],
     "rule": "A case saved with evidence grades prints them in the PDF."
+  },
+  {
+    "id": "lightning-result-costs",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "self.routing - self.rebalance - self.onchain",
+    "replace": "self.routing - self.onchain",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "Rebalancing is a cost of the node."
+  },
+  {
+    "id": "lightning-result-own-payments",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "Ok((paid - total.rebalance).max(0))",
+    "replace": "Ok(paid.max(0))",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "The fees on the owner's own payments do not count a rebalance twice."
+  },
+  {
+    "id": "lightning-result-other-wallet",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "if record.kind == \"channel_cost\" && record.tag == \"open\" && !is_known {",
+    "replace": "if false {",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "A channel funded by another wallet of the book costs that wallet's recorded fee."
+  },
+  {
+    "id": "lightning-result-current-backend",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "AND record_type='node_funds'\n             ORDER BY occurred_at DESC, updated_at DESC LIMIT 1",
+    "replace": "AND record_type='node_funds'\n             ORDER BY occurred_at, updated_at DESC LIMIT 1",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "Rows of a backend the node has left are not added to the current ones."
+  },
+  {
+    "id": "lightning-result-period-end",
+    "file": "crates/reports/src/lightning.rs",
+    "find": ".map_or(synced_at, |day| ((day + 1) * DAY).min(synced_at));",
+    "replace": ".map_or(synced_at, |day| (day * DAY).min(synced_at));",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "The last day of a period counts whole."
+  },
+  {
+    "id": "lightning-result-short-history",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "total.unknown == 0 && *time >= SHORTEST_RATE",
+    "replace": "total.unknown == 0 && *time > 0",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "A yearly rate needs a month of history."
+  },
+  {
+    "id": "lightning-result-unknown-rate",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "total.unknown == 0 && *time >= SHORTEST_RATE",
+    "replace": "*time >= SHORTEST_RATE",
+    "expect_failing": [
+      "a_missing_fee_or_balance_is_missing_and_never_assumed"
+    ],
+    "rule": "A result with a missing cost states no yearly rate."
+  },
+  {
+    "id": "lightning-result-unreconciled-funds",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "(reported.amount - total).abs() <= rounding",
+    "replace": "(reported.amount - total).abs() <= i64::MAX",
+    "expect_failing": [
+      "a_missing_fee_or_balance_is_missing_and_never_assumed"
+    ],
+    "rule": "Average funds are stated only when the rows reproduce the node's own balance."
+  },
+  {
+    "id": "lightning-result-unsynced-csv",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "if matches!(summary, Value::Null) {\n        return Err(",
+    "replace": "if false {\n        return Err(",
+    "expect_failing": [
+      "a_node_without_a_sync_has_no_result_and_bad_ranges_refuse"
+    ],
+    "rule": "A node that was never synced exports no zero result."
+  },
+  {
+    "id": "lightning-result-csv-names",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "let name = if short.is_empty() {",
+    "replace": "let name = if truthy(value(row, \"peer\")) { word(row, \"peer\") } else if short.is_empty() {",
+    "expect_failing": [
+      "the_csv_has_one_line_per_channel_and_names_no_peer"
+    ],
+    "rule": "The CSV names no peer."
+  },
+  {
+    "id": "lightning-now-connected",
+    "file": "crates/reports/src/lightning.rs",
+    "find": ".filter(|state| connected(state))\n                .map(",
+    "replace": ".map(",
+    "expect_failing": [
+      "the_current_balances_are_the_latest_syncs_own"
+    ],
+    "rule": "Channels whose peer is away add nothing to what the node can send now."
+  },
+  {
+    "id": "lightning-now-unknown",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "if !open.iter().all(known) {",
+    "replace": "if open.is_empty() {",
+    "expect_failing": [
+      "the_current_balances_are_the_latest_syncs_own"
+    ],
+    "rule": "A total over channels the node says nothing about is unknown."
+  },
+  {
+    "id": "lightning-series-end",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "let end = if to == synced_at { to } else { to - 1 };",
+    "replace": "let end = to;",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "The last day of a range ends its series."
+  },
+  {
+    "id": "lightning-series-week",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "day - (day + 3).rem_euclid(7)",
+    "replace": "day - (day + 4).rem_euclid(7)",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "Weeks of the series start on Monday."
+  },
+  {
+    "id": "lightning-closing-channel",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "_ if row.synced != last.synced => Self::Closing,",
+    "replace": "_ if row.synced == \"never\" => Self::Closing,",
+    "expect_failing": [
+      "a_channel_is_closing_when_the_last_sync_says_so_or_no_longer_lists_it"
+    ],
+    "rule": "A channel the last sync did not list is not open."
+  },
+  {
+    "id": "lightning-uncovered-range",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "let known = period.first.is_none_or(|day| day * DAY <= synced_at);",
+    "replace": "let known = true;",
+    "expect_failing": [
+      "a_range_after_the_last_sync_has_no_result"
+    ],
+    "rule": "Days after the last sync are unknown, not zero."
+  },
+  {
+    "id": "lightning-incomplete-days",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "self.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY)",
+    "replace": "self.contains(at)",
+    "expect_failing": [
+      "a_range_after_the_last_sync_has_no_result"
+    ],
+    "rule": "Routing days without their costs are left out."
+  },
+  {
+    "id": "lightning-undated-fee",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "record.seen.is_none_or(|at| at >= day * DAY)",
+    "replace": "record.seen.is_none_or(|_| true)",
+    "expect_failing": [
+      "an_undated_fee_counts_until_the_sync_that_found_it"
+    ],
+    "rule": "An undated fee was paid before a sync first saw it."
+  },
+  {
+    "id": "lightning-excluded-funding",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "AND COALESCE(excluded,0)=0\",",
+    "replace": "\",",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "A transaction the owner excluded pays no opening fee."
+  },
+  {
+    "id": "lightning-result-shared-funding",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "int(row, \"fee\") / int(row, \"channels\").max(1)",
+    "replace": "int(row, \"fee\")",
+    "expect_failing": [
+      "nodes_funded_together_share_the_fee"
+    ],
+    "rule": "A funding transaction's fee is counted once, however many nodes it funded."
+  },
+  {
+    "id": "lightning-closing-said",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "            \"closing\" => Self::Closing,\n",
+    "replace": "",
+    "expect_failing": [
+      "a_channel_is_closing_when_the_last_sync_says_so_or_no_longer_lists_it"
+    ],
+    "rule": "A channel its node calls closing is not open."
+  },
+  {
+    "id": "lightning-payments-cutoff",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "Some(at) => period.counts(at, synced_at),\n        None => period.first.is_none()",
+    "replace": "Some(at) => period.contains(at),\n        None => period.first.is_none()",
+    "expect_failing": [
+      "a_range_after_the_last_sync_has_no_result"
+    ],
+    "rule": "Payment fees end with the last complete sync, like the result beside them."
+  },
+  {
+    "id": "lightning-series-midnight",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "series(from, end, &days)",
+    "replace": "series(from, to - 1, &days)",
+    "expect_failing": [
+      "a_range_after_the_last_sync_has_no_result"
+    ],
+    "rule": "The sync's own day is in the series whenever it is in the sum."
+  },
+  {
+    "id": "lightning-result-funding-seen-twice",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "\"SELECT MAX(fee) AS fee, MIN(fee) AS least,",
+    "replace": "\"SELECT SUM(fee) AS fee, SUM(fee) AS least,",
+    "expect_failing": [
+      "nodes_funded_together_share_the_fee"
+    ],
+    "rule": "One transaction two wallets recorded pays its fee once."
+  },
+  {
+    "id": "lightning-result-funding-disputed",
+    "file": "crates/reports/src/lightning.rs",
+    "find": " && int(row, \"fee\") == int(row, \"least\")",
+    "replace": "",
+    "expect_failing": [
+      "nodes_funded_together_share_the_fee"
+    ],
+    "rule": "A funding fee its observations disagree on is unknown."
   }
 ]

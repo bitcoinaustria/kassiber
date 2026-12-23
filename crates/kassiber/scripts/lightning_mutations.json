@@ -122,8 +122,8 @@
   {
     "id": "lightning-cln-resource-authority",
     "file": "crates/chain/src/lightning/cln.rs",
-    "find": "                check()?;\n                self.read(method, consent, deadline)",
-    "replace": "                let _ = &check;\n                self.read(method, consent, deadline)",
+    "find": "            check()?;\n            self.read(method, consent, deadline)\n        })?;",
+    "replace": "            let _ = &check;\n            self.read(method, consent, deadline)\n        })?;",
     "expect_failing": [
       "cln_checked_report_refuses_between_resources_and_before_return"
     ],
@@ -142,20 +142,20 @@
   {
     "id": "lightning-cli-connection",
     "file": "crates/cli/src/reports.rs",
-    "find": "[\"connection\", \"window_days\", \"file\", \"workspace\", \"profile\"]",
-    "replace": "[\"label\", \"window_days\", \"file\", \"workspace\", \"profile\"]",
+    "find": "[\"connection\", \"start\", \"end\", \"file\", \"workspace\", \"profile\"]",
+    "replace": "[\"label\", \"start\", \"end\", \"file\", \"workspace\", \"profile\"]",
     "expect_failing": [
-      "lightning_cli_preserves_action_scope_window_file_and_registration"
+      "lightning_cli_preserves_scope_range_file_and_registration"
     ],
     "rule": "The CLI forwards the exact connection selector."
   },
   {
     "id": "lightning-cli-export-file",
     "file": "crates/cli/src/reports.rs",
-    "find": "[\"connection\", \"window_days\", \"file\", \"workspace\", \"profile\"]",
-    "replace": "[\"connection\", \"window_days\", \"filename\", \"workspace\", \"profile\"]",
+    "find": "[\"connection\", \"start\", \"end\", \"file\", \"workspace\", \"profile\"]",
+    "replace": "[\"connection\", \"start\", \"end\", \"filename\", \"workspace\", \"profile\"]",
     "expect_failing": [
-      "lightning_cli_preserves_action_scope_window_file_and_registration"
+      "lightning_cli_preserves_scope_range_file_and_registration"
     ],
     "rule": "The export action binds and publishes the requested literal CSV destination."
   },
@@ -165,7 +165,7 @@
     "find": "    \"reports.lightning-profitability\",\n",
     "replace": "",
     "expect_failing": [
-      "lightning_cli_preserves_action_scope_window_file_and_registration"
+      "lightning_cli_preserves_scope_range_file_and_registration"
     ],
     "rule": "The profitability CLI must route to its native family."
   },
@@ -175,7 +175,7 @@
     "find": "    \"reports.export-lightning-profitability-csv\",\n",
     "replace": "",
     "expect_failing": [
-      "lightning_cli_preserves_action_scope_window_file_and_registration"
+      "lightning_cli_preserves_scope_range_file_and_registration"
     ],
     "rule": "The native implementation probe must advertise the completed CSV route."
   },
@@ -185,7 +185,7 @@
     "find": "    \"ui.reports.lightning_profitability\",\n    \"ui.connections.node.snapshot\",\n    \"ui.exports.preview\",",
     "replace": "    \"ui.connections.node.snapshot\",\n    \"ui.exports.preview\",",
     "expect_failing": [
-      "lightning_daemon_preserves_alias_scope_window_and_registration"
+      "lightning_daemon_preserves_alias_scope_range_and_registration"
     ],
     "rule": "The native daemon must advertise its completed profitability kind."
   },
@@ -195,7 +195,7 @@
     "find": ".with_action_binding(binding(&config)?);",
     "replace": ".with_action_binding([0; 32]);",
     "expect_failing": [
-      "lnd_report_consent_binds_book_profile_connection_window_export_and_credentials"
+      "lnd_report_consent_binds_book_profile_connection_window_and_credentials"
     ],
     "rule": "Consent distinguishes the owning book, profile, connection, window, export and complete backend configuration."
   },

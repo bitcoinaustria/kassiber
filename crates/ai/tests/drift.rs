@@ -163,7 +163,6 @@ fn embedded_catalog_has_every_definition() {
     assert_eq!(
         egressing,
         [
-            "ui.reports.lightning_profitability",
             "ui.connections.node.snapshot",
             "ui.rates.rebuild",
             "ui.wallets.sync",

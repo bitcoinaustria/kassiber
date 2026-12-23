@@ -9,11 +9,13 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 mod cln;
+mod earnings;
 mod lnd_wallet;
 mod snapshot;
 pub use cln::{
     wallet_records as cln_wallet_records, ClnReportClient, WalletSnapshot as ClnWalletSnapshot,
 };
+pub use earnings::{lnd_earning_records, LndChannels};
 pub use lnd_wallet::{
     lnd_channel_records, lnd_import_records, lnd_settlement_ids, LndWalletHistory,
 };
@@ -28,7 +30,6 @@ pub struct ReportAction {
     pub profile_id: String,
     pub connection_id: String,
     pub window_days: u16,
-    pub export_file: Option<String>,
 }
 
 impl ReportAction {
@@ -51,7 +52,6 @@ impl ReportAction {
             self.profile_id,
             self.connection_id,
             self.window_days,
-            self.export_file,
             backend
         ]);
         Ok(Sha256::digest(input.to_string().as_bytes()).into())
@@ -84,44 +84,6 @@ impl SyncAction {
         ]);
         Ok(Sha256::digest(input.to_string().as_bytes()).into())
     }
-}
-
-#[derive(Debug, PartialEq)]
-pub struct Channel {
-    pub id: PyStr,
-    pub peer_alias: PyStr,
-    pub capacity_sat: BigInt,
-    pub earned_routing_sat: Option<BigInt>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Routing {
-    pub window_label: String,
-    pub routing_revenue_sat: BigInt,
-    pub payment_cost_sat: BigInt,
-    pub rebalance_cost_sat: BigInt,
-    pub onchain_cost_sat: BigInt,
-    pub net_profit_sat: BigInt,
-    pub forward_count: usize,
-    pub payment_count: usize,
-    pub rebalance_count: usize,
-}
-
-/// The node fields `NodeSnapshot` keeps from `getinfo`, as the reference
-/// coerces them; nothing else from the node response is retained.
-#[derive(Debug, Default, PartialEq)]
-pub struct NodeInfo {
-    pub alias: PyStr,
-    pub network: PyStr,
-    pub block_height: Option<BigInt>,
-    pub peer_count: BigInt,
-}
-
-#[derive(Debug, PartialEq)]
-pub struct ProfitabilitySnapshot {
-    pub channels: Vec<Channel>,
-    pub routing: Option<Routing>,
-    pub node: NodeInfo,
 }
 
 pub struct LndReportClient {
@@ -301,22 +263,9 @@ impl LndReportClient {
         decode(&response.body)
     }
 
-    pub fn fetch(
-        &self,
-        consent: Option<&Consent>,
-        deadline: Instant,
-    ) -> Result<ProfitabilitySnapshot> {
-        self.fetch_checked(consent, deadline, || Ok(()))
-    }
-
-    pub fn fetch_checked(
-        &self,
-        consent: Option<&Consent>,
-        deadline: Instant,
-        check: impl FnMut() -> Result<()>,
-    ) -> Result<ProfitabilitySnapshot> {
-        self.snapshot_checked(consent, deadline, check)
-            .map(NodeSnapshot::profitability)
+    /// The snapshot without a scope to recheck between its reads.
+    pub fn fetch(&self, consent: Option<&Consent>, deadline: Instant) -> Result<NodeSnapshot> {
+        self.snapshot_checked(consent, deadline, || Ok(()))
     }
 
     /// `LndAdapter.fetch_node_snapshot`: the same nine reads (plus private
@@ -465,16 +414,6 @@ impl LndReportClient {
                 _ => {}
             }
         }
-        let mut per_channel: BTreeMap<PyStr, (BigInt, BigInt)> = BTreeMap::new();
-        for row in &forwards {
-            if let Some(outgoing) = optional_text(field(row, "chan_id_out")) {
-                let slot = per_channel
-                    .entry(outgoing)
-                    .or_insert_with(|| (0.into(), 0.into()));
-                slot.0 += 1;
-                slot.1 += floor_div(fee(row, "fee")?, 1000);
-            }
-        }
         let mut aliases = BTreeMap::new();
         let peers = open_rows
             .iter()
@@ -521,28 +460,13 @@ impl LndReportClient {
         }
         let channels = open_rows
             .iter()
-            .map(|row| lnd_channel(row, false, &fee_lookup, &per_channel, &aliases))
+            .map(|row| lnd_channel(row, false, &fee_lookup, &aliases))
             .collect::<Result<Vec<_>>>()?;
         let empty = BTreeMap::new();
         let closed_channels = closed_rows
             .iter()
-            .map(|row| lnd_channel(row, true, &empty, &empty, &aliases))
+            .map(|row| lnd_channel(row, true, &empty, &aliases))
             .collect::<Result<Vec<_>>>()?;
-        let mut revenue_msat: BigInt = 0.into();
-        for forward in &forwards {
-            revenue_msat += fee(forward, "fee")?;
-        }
-        let revenue = floor_div(revenue_msat, 1000);
-        let mut payment_cost: BigInt = 0.into();
-        let mut payment_count = 0;
-        for row in &scoped_payments {
-            if ["SUCCEEDED", "SUCCESS", "COMPLETE"]
-                .contains(&kassiber_pytext::upper(&py_str(field(row, "status"))).as_str())
-            {
-                payment_count += 1;
-                payment_cost += floor_div(fee(row, "fee_sat")?, 1000);
-            }
-        }
         let mut totals = Vec::new();
         for (nested, fallback) in [
             ("local_balance", "balance"),
@@ -590,17 +514,6 @@ impl LndReportClient {
             total_capacity_sat: channels.iter().map(|c| &c.capacity_sat).sum(),
             channels,
             closed_channels,
-            routing: Some(Routing {
-                window_label: format!("Last {} days", self.window_days),
-                net_profit_sat: &revenue - &payment_cost,
-                routing_revenue_sat: revenue,
-                payment_cost_sat: payment_cost,
-                rebalance_cost_sat: 0.into(),
-                onchain_cost_sat: 0.into(),
-                forward_count: forwards.len(),
-                payment_count,
-                rebalance_count: 0,
-            }),
             forwards,
         })
     }
@@ -645,7 +558,6 @@ fn lnd_channel(
     row: &Value,
     closed: bool,
     fees: &BTreeMap<PyStr, (BigInt, BigInt)>,
-    per_channel: &BTreeMap<PyStr, (BigInt, BigInt)>,
     aliases: &BTreeMap<PyStr, PyStr>,
 ) -> Result<NodeChannel> {
     let chan_id = optional_text(field(row, "chan_id"));
@@ -657,7 +569,6 @@ fn lnd_channel(
     let remote = field(row, "remote_pubkey");
     let key = chan_id.clone().unwrap_or_default();
     let fee_row = fees.get(&key);
-    let forward_row = per_channel.get(&key);
     let id = chan_id
         .clone()
         .or_else(|| point.map(text))
@@ -750,8 +661,6 @@ fn lnd_channel(
         opened_at: None,
         closed_at,
         close_kind,
-        forward_count: forward_row.map(|f| f.0.clone()),
-        earned_routing_sat: forward_row.map(|f| f.1.clone()),
         htlc_count: (htlcs != 0).then(|| htlcs.into()),
     })
 }

@@ -3364,11 +3364,10 @@ impl Book for RealBook {
                 &mut AnalysisSources::default(),
             );
         }
-        if lightning::COMMANDS.contains(&command) {
+        if command == lightning::SNAPSHOT {
             return lightning::execute(
                 self.conn()?,
                 &self.backends,
-                command,
                 args,
                 self.lightning_gate.clone(),
                 crate::version::current(),
