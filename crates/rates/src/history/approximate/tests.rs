@@ -163,14 +163,46 @@ fn dollars_become_euro_and_never_replace_a_better_price() {
             row(new, "1.0000000", PROVIDER),
         ]
     );
-    // Kraken's prices take over where they exist by now.
+    // A better price after it helps no transaction in between.
     put(conn, "BEST-EUR", new + 60, "1.01", "kraken-csv");
+    retire(conn, "BEST-EUR").unwrap();
+    assert_eq!(cached(conn, "BEST-EUR").len(), 4);
+    // Kraken's prices take over where they exist by now.
+    put(conn, "BEST-EUR", new - 60, "1.01", "kraken-csv");
     retire(conn, "BEST-EUR").unwrap();
     let left: Vec<_> = cached(conn, "BEST-EUR")
         .into_iter()
         .filter(|(_, _, source)| source == PROVIDER)
         .collect();
     assert_eq!(left, [row(old, "2.0100883", PROVIDER)]);
+}
+
+/// A transaction priced approximately is priced again when better prices
+/// arrive, unless the owner accepted its price or it has another source.
+#[test]
+fn better_prices_reopen_what_was_priced_approximately() {
+    let (_root, b) = book();
+    let conn = b.connection();
+    crate::tests::seed_need(conn);
+    let price = |provider: &str, pair: &str, accepted: Option<&str>| {
+        conn.execute(
+            "UPDATE transactions SET fiat_rate=2,fiat_rate_exact='2',fiat_price_source='rates_cache',
+             pricing_source_kind='fmv_provider',pricing_provider=?1,pricing_pair=?2,
+             pricing_quality='coarse_fallback',pricing_review_accepted_price=?3",
+            params![provider, pair, accepted],
+        )
+        .unwrap();
+        retire(conn, "BEST-EUR").unwrap();
+        conn.query_row("SELECT fiat_rate_exact FROM transactions", [], |r| {
+            r.get::<_, Option<String>>(0)
+        })
+        .unwrap()
+        .is_some()
+    };
+    assert!(!price(PROVIDER, "BEST-EUR", None));
+    assert!(price(PROVIDER, "BEST-EUR", Some("2")));
+    assert!(price(PROVIDER, "CRO-EUR", None));
+    assert!(price("kraken-csv", "BEST-EUR", None));
 }
 
 #[test]

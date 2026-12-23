@@ -60,9 +60,10 @@ press that names its source: Kassiber never asks DefiLlama on its own.
 - **Marked approximate:** they are stored as `coarse`, so a book that reviews
   approximate prices asks before it books them.
 - **Never instead of a better price:** one is stored only where no other source
-  has a price within half a day, and goes when Kraken's arrive.
+  has a price in the half day before. When Kraken's arrive, transactions priced
+  approximately are priced again, except those whose price the owner accepted.
 - **Which coin a code means** stands in a table in the program
-  (`crates/rates/data/coin_ids.csv`, about 700 codes). It holds a code only when no
+  (`crates/rates/data/coin_ids.csv`, 705 codes). It holds a code only when no
   other coin of that code comes near it in size, and for about 30 coins that
   exchanges have delisted or renamed, by hand. Current prices were compared with
   CoinGecko's on 2026-12-23; delisted coins have none to compare. Other codes stay

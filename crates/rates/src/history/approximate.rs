@@ -169,7 +169,8 @@ fn dollars_per_euro(conn: &Connection, euro: &[Quote], at: i64) -> Result<Option
 }
 
 /// Stores the prices in the caller's transaction, only where no better source
-/// has one within half a day, and says per pair what became of it.
+/// has one in the half day before, and says per pair what became of it. A
+/// better price after it helps no transaction in between.
 pub fn store(conn: &Connection, found: &Approximate) -> Result<Value> {
     let context = Context::RP2;
     let fetched_at = time::iso_now();
@@ -178,7 +179,7 @@ pub fn store(conn: &Connection, found: &Approximate) -> Result<Value> {
         let in_euro = coin.pair.ends_with("-EUR");
         let (mut count, mut first, mut last) = (0, None, None);
         for (at, usd) in coin.prices.iter().filter(|(at, _)| *at >= coin.since) {
-            let near = [at - STEP, at + STEP].map(|at| time::epoch(at).unwrap_or_default());
+            let near = [at - STEP, *at].map(|at| time::epoch(at).unwrap_or_default());
             let better: bool = conn
                 .prepare_cached(
                     "SELECT EXISTS(SELECT 1 FROM rates_cache WHERE pair=?1
@@ -241,13 +242,23 @@ pub fn store(conn: &Connection, found: &Approximate) -> Result<Value> {
     Ok(Value::List(rows))
 }
 
-/// Drops approximate prices where a better source has one by now.
+/// Drops approximate prices where a better source has one by now, and takes
+/// the coin's approximate prices off its transactions, except those the owner
+/// accepted: the next processing gives each the newest price before it.
 pub(super) fn retire(conn: &Connection, pair: &str) -> Result<()> {
     conn.execute(
         "DELETE FROM rates_cache AS a WHERE a.pair=?1 AND a.source=?2 AND EXISTS(
            SELECT 1 FROM rates_cache b WHERE b.pair=a.pair AND b.source<>a.source
              AND b.timestamp BETWEEN strftime('%Y-%m-%dT%H:%M:%SZ',a.timestamp,'-12 hours')
-                                 AND strftime('%Y-%m-%dT%H:%M:%SZ',a.timestamp,'+12 hours'))",
+                                 AND a.timestamp)",
+        [pair, PROVIDER],
+    )
+    .map_err(sql_error)?;
+    conn.execute(
+        &format!(
+            "{UNPRICE} WHERE pricing_pair=?1 AND pricing_provider=?2
+             AND fiat_price_source='rates_cache' AND pricing_review_accepted_price IS NULL"
+        ),
         [pair, PROVIDER],
     )
     .map_err(sql_error)?;

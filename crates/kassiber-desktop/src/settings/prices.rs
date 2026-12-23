@@ -3,7 +3,7 @@
 //! Offered where the gap shows, in Review and in Settings › Market data; opening either contacts
 //! nobody.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
@@ -26,13 +26,23 @@ pub struct Prices {
     needs: Vec<Value>,
     /// The book `needs` are of.
     scope: Value,
-    /// Pairs a source had nothing (more) for, so they are not offered from it again.
-    spent: BTreeSet<(Source, String)>,
+    /// Pairs a source has given all it has for, so they are not offered from it again, with the
+    /// transactions still left without a price then: more of them are a new gap.
+    spent: BTreeMap<(Source, String), Left>,
     error: Option<String>,
     /// The claims on the newest status and on the running download, with the source it asks. A
     /// new book drops both, and with them the answers of the old one.
     status: Option<Ticket>,
     running: Option<(Source, Ticket)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Left {
+    /// The source does not have the coin at all.
+    Never,
+    /// The next status says how many.
+    Unknown,
+    Some(u64),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -85,7 +95,7 @@ impl Prices {
     fn split(&self) -> (Coins, Coins, Coins) {
         let can = |row: &Value, source: Source| {
             let pair = row["pair"].as_str().unwrap_or("").to_owned();
-            row[source.field()].as_bool() == Some(true) && !self.spent.contains(&(source, pair))
+            row[source.field()].as_bool() == Some(true) && !self.spent.contains_key(&(source, pair))
         };
         let (open, rest): (Vec<_>, Vec<_>) =
             self.needs.iter().partition(|row| can(row, Source::Kraken));
@@ -97,6 +107,27 @@ impl Prices {
             coins(rough.into_iter()),
             coins(closed.into_iter()),
         )
+    }
+}
+
+impl Prices {
+    /// Takes a new status. A pair with more unpriced transactions than its source left behind has
+    /// a new gap, from an import or a sync, and is offered again.
+    fn update(&mut self, needs: Vec<Value>) {
+        self.needs = needs;
+        let needs = &self.needs;
+        self.spent.retain(|(_, pair), left| {
+            let row = needs.iter().find(|row| row["pair"] == pair.as_str());
+            let now = row
+                .and_then(|row| row["transactions"].as_u64())
+                .unwrap_or(0);
+            match *left {
+                Left::Never => return true,
+                Left::Some(before) if now > before => return false,
+                _ => *left = Left::Some(now),
+            }
+            true
+        });
     }
 }
 
@@ -135,19 +166,22 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         _ => return,
     }
     match (tag, &r.error) {
-        (STATUS, None) => app.settings.prices.needs = pairs(&r.data),
+        (STATUS, None) => app.settings.prices.update(pairs(&r.data)),
         (LOAD, None) => {
             let rows = pairs(&r.data);
             let of = |status: &'static str| rows.iter().filter(move |row| row["status"] == status);
             let loaded = coins(of("loaded"));
             // What still lacks a price after a complete answer, the source does not have.
             let complete = r.data["error"].is_null();
-            let spent: Vec<(Source, String)> = rows
-                .iter()
-                .filter(|row| complete || row["status"] == "not_listed")
-                .filter_map(|row| Some((source, row["pair"].as_str()?.to_owned())))
-                .collect();
-            app.settings.prices.spent.extend(spent);
+            for row in &rows {
+                let left = match row["status"].as_str() {
+                    Some("not_listed") => Left::Never,
+                    _ if complete => Left::Unknown,
+                    _ => continue,
+                };
+                let pair = row["pair"].as_str().unwrap_or("").to_owned();
+                app.settings.prices.spent.insert((source, pair), left);
+            }
             let told = |of: &Value, key| {
                 of["message"]
                     .as_str()
@@ -471,5 +505,19 @@ mod tests {
         loaded(&mut app, Source::DefiLlama, rough, Value::Null);
         assert_eq!(names(&app), ["", "ETH SOL", "BEST LUNA"]);
         assert!(offer(&app, &tk, "k", &["BEST"]).is_none());
+        // The status after the downloads says what they left; more than that is a new gap, for
+        // which the sources that have the coin are offered again.
+        let status = |eth, sol, best| {
+            vec![
+                need("ETH-EUR", eth, true, true),
+                need("SOL-EUR", sol, true, true),
+                need("BEST-EUR", best, false, true),
+            ]
+        };
+        app.settings.prices.update(status(5, 3, 2));
+        assert_eq!(names(&app), ["", "ETH SOL", "BEST"]);
+        app.settings.prices.update(status(4, 3, 2));
+        app.settings.prices.update(status(5, 9, 3));
+        assert_eq!(names(&app), ["ETH", "SOL BEST", ""]);
     }
 }

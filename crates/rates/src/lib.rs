@@ -37,6 +37,10 @@ const LATEST_ORDER: &str = "timestamp DESC, CASE WHEN source = 'manual' THEN 0 E
 const LOOKUP_ORDER: &str =
     "timestamp DESC, CASE WHEN source = 'manual' THEN 0 ELSE 1 END ASC, fetched_at DESC";
 
+/// Takes a price from the cache off a transaction; the next processing prices
+/// it again. Needs a condition.
+pub(crate) const UNPRICE: &str = "UPDATE transactions SET fiat_rate=NULL,fiat_value=NULL,fiat_price_source=NULL,fiat_rate_exact=NULL,fiat_value_exact=NULL,pricing_source_kind=NULL,pricing_provider=NULL,pricing_pair=NULL,pricing_timestamp=NULL,pricing_fetched_at=NULL,pricing_granularity=NULL,pricing_method=NULL,pricing_external_ref=NULL,pricing_quality=NULL";
+
 pub(crate) fn sql_error(e: rusqlite::Error) -> AppError {
     let e = kassiber_store::map_sqlite_error(e);
     AppError::new(e.code, e.message).retryable(e.retryable)
@@ -554,7 +558,11 @@ fn rebuild(
             if !selected {
                 continue;
             }
-            conn.execute("UPDATE transactions SET fiat_rate=NULL,fiat_value=NULL,fiat_price_source=NULL,fiat_rate_exact=NULL,fiat_value_exact=NULL,pricing_source_kind=NULL,pricing_provider=NULL,pricing_pair=NULL,pricing_timestamp=NULL,pricing_fetched_at=NULL,pricing_granularity=NULL,pricing_method=NULL,pricing_external_ref=NULL,pricing_quality=NULL WHERE id=?",[text(&row,"id").unwrap_or("")]).map_err(sql_error)?;
+            conn.execute(
+                &format!("{UNPRICE} WHERE id=?"),
+                [text(&row, "id").unwrap_or("")],
+            )
+            .map_err(sql_error)?;
             profiles.insert(text(&row, "profile_id").unwrap_or("").to_owned());
             transactions += 1;
         }
