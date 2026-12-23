@@ -34,6 +34,7 @@ fn snapshot(
     scope: &Scope<'_>,
     query: &Query<'_>,
     scale: &str,
+    detours: &[String],
 ) -> Result<String> {
     let state = rows(
         conn,
@@ -45,12 +46,16 @@ fn snapshot(
     let Some(state) = state.first() else {
         return Err(invalid("Missing timeline profile"));
     };
-    let binding = Value::List(vec![
+    let mut binding = vec![
         query.filters.clone(),
         state.clone(),
         Value::Bool(query.current),
         s(scale),
-    ]);
+    ];
+    if !detours.is_empty() {
+        binding.push(s(detours.join(",")));
+    }
+    let binding = Value::List(binding);
     Ok(Sha256::digest(py_str(&binding).as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -75,7 +80,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     unknown(
         opts,
         "timeline",
-        &["scale", "slots", "snapshot", "wallet", "offset"],
+        &["scale", "slots", "snapshot", "wallet", "offset", "detours"],
     )?;
     let scale = optional(opts, "scale")?.unwrap_or_else(|| "month".to_owned());
     let width = match scale.as_str() {
@@ -87,7 +92,10 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     let slots = strings(opts, "slots", 20)?;
     let wallet = optional(opts, "wallet")?;
     let offset = integer(opts, "offset")?;
-    let version = snapshot(conn, scope, &q, &scale)?;
+    // Payments the caller knows to have come back over an unknown wallet. They
+    // also count as missing, as far as the filters select them.
+    let detours = strings(opts, "detours", 500)?;
+    let version = snapshot(conn, scope, &q, &scale, &detours)?;
     let expected = optional(opts, "snapshot")?;
     if expected.as_ref().is_some_and(|v| *v != version) {
         return Err(AppError::new(
@@ -193,13 +201,15 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     let sent = ids(q.matches.iter().map(|m| s(m.out.as_str())).collect())?;
     let parts = q.matches.iter().flat_map(|m| &m.inputs);
     let received = ids(parts.map(|id| s(id.as_str())).collect())?;
-    q.bind.splice(0..0, [sent, received]);
+    let detours = ids(detours.into_iter().map(s).collect())?;
+    q.bind.splice(0..0, [detours, sent, received]);
     let base = format!(
         "SELECT *,{slot} AS slot,(asks AND NOT sent AND NOT received AND NOT unarrived AND item_key LIKE 'tx:%') AS question,
-            (asks AND unarrived AND NOT sent AND item_key LIKE 'tx:%') AS missing,
+            (asks AND (unarrived OR detoured) AND NOT sent AND item_key LIKE 'tx:%') AS missing,
             (asks AND sent) AS matched FROM (
         SELECT t.id, kassiber_timestamp_us(t.occurred_at) AS stamp, t.created_at AS created, w.label AS wallet,
         {GAP} AS gap, ({status})='review' AS review, (1 IN ({question},{missing})) AS asks, {missing} AS unarrived,
+        t.id IN (SELECT value FROM json_each(?)) AS detoured,
         t.id IN (SELECT value FROM json_each(?)) AS sent, t.id IN (SELECT value FROM json_each(?)) AS received, {} AS item_key
         {FROM} WHERE {conditions})",
         group(grouped)

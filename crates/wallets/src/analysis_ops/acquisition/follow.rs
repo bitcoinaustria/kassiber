@@ -847,9 +847,17 @@ impl Trail<'_, '_> {
 /// people in one, so without a clear answer nobody else is followed.
 fn start(payment: &Payment, book: &Book, seen: &BTreeMap<String, Seen>) -> Result<Vec<u32>> {
     let seen = &seen[&payment.txid];
+    // An output of the same amount can be a receipt of a wallet from a file.
+    let owned = book.owned(&payment.txid, &seen.outputs);
+    let receipts = book.receipts.get(&payment.txid);
+    let received = receipts.is_some_and(|r| r.iter().any(|r| r.sats == payment.sats));
     let exact: Vec<u32> = (0u32..)
         .zip(&seen.outputs)
-        .filter(|(_, o)| o.sats == payment.sats && !book.scripts.contains(&o.script))
+        .filter(|(n, o)| {
+            o.sats == payment.sats
+                && !book.scripts.contains(&o.script)
+                && owned.as_ref().map_or(!received, |own| !own.contains(n))
+        })
         .map(|(n, _)| n)
         .collect();
     if let [only] = exact[..] {

@@ -223,7 +223,8 @@ const GAPS: [Goal; 3] = [Goal::Match, Goal::Missing, Goal::Gap];
 /// Missing wallets include the detours, which arrive in a read of their own.
 fn targets(ui: &TxUi, index: &Index, goal: Goal) -> Vec<(Slot, usize, usize)> {
     let mut found = index.targets(goal).to_vec();
-    if goal == Goal::Missing {
+    // In a selection too large to load, the daemon counts them.
+    if goal == Goal::Missing && ui.timeline.remote().is_none() {
         let rows = ui.timeline.rows(ui);
         for d in paths::detours(ui).iter().filter(|d| !d.counted) {
             let slot = Slot::new(&d.left.replace('T', " "), ui.timeline.scale);
@@ -234,20 +235,10 @@ fn targets(ui: &TxUi, index: &Index, goal: Goal) -> Vec<(Slot, usize, usize)> {
                 .and_then(|col| {
                     index.columns[col].lanes.iter().find_map(|(&lane, cell)| {
                         let at = cell.rows.iter().position(|&i| rows[i].id == d.out)?;
-                        // A remote period previews one event.
-                        let pos = if ui.timeline.remote().is_some() {
-                            cell.shown()
-                        } else {
-                            at
-                        };
-                        rows[cell.rows[at]].question.then_some((lane, pos))
+                        rows[cell.rows[at]].question.then_some((lane, at))
                     })
                 });
-            match cell {
-                Some((lane, pos)) => found.push((slot, lane, pos)),
-                None if ui.timeline.remote().is_some() => found.push((slot, usize::MAX, 0)),
-                None => {}
-            }
+            found.extend(cell.map(|(lane, pos)| (slot, lane, pos)));
         }
         found.sort_unstable();
         found.dedup();

@@ -1440,6 +1440,39 @@ fn an_exchange_payout_without_an_arrival_is_missing_not_just_unexplained() {
     for (key, n) in [("missing", 1), ("matches", 1), ("questions", 1)] {
         assert_eq!(get(year, key), Some(&Value::Int(n.into())), "{key}");
     }
+    // Payments known to have come back are gaps too, while they still ask and
+    // only where the filters select them.
+    let known = Value::List(["wallet", "sold", "older"].map(s).into());
+    let mut opts = dict([("scale", s("year")), ("detours", known)]);
+    for (since, n) in [("2026-01-01", 2), ("2026-06-01", 0)] {
+        let mut args = base.clone();
+        set(&mut args, "since", s(since));
+        set(&mut args, "timeline", opts.clone());
+        let summary = timeline_read(conn, &args).unwrap();
+        let year = &records(&summary, "buckets")[0];
+        assert_eq!(get(year, "missing"), Some(&Value::Int(n.into())), "{since}");
+        if n > 0 {
+            assert_eq!(get(year, "questions"), Some(&Value::Int(1.into())));
+            set(
+                &mut opts,
+                "snapshot",
+                get(&summary, "snapshot").unwrap().clone(),
+            );
+            set(&mut opts, "slots", Value::List(vec![s("2026")]));
+            set(&mut args, "timeline", opts.clone());
+            let window = timeline_read(conn, &args).unwrap();
+            let found = records(&window, "cells")
+                .iter()
+                .filter(|c| !matches!(get(c, "firstMissing"), None | Some(Value::Null)))
+                .map(py_id)
+                .collect::<Vec<_>>();
+            assert_eq!(found, ["wallet", "gone"]);
+            opts = dict([
+                ("scale", s("year")),
+                ("detours", get(&opts, "detours").unwrap().clone()),
+            ]);
+        }
+    }
     let ids = ["gone", "sold", "wallet", "g", "old", "older"]
         .map(str::to_owned)
         .into();

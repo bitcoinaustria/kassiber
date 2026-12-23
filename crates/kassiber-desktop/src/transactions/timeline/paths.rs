@@ -12,6 +12,8 @@ pub(super) struct Paths {
     list: u64,
     ticket: Option<Ticket>,
     rows: Vec<Value>,
+    /// The payments of the detours that no other rule counts as a gap.
+    pub(super) open: Vec<String>,
 }
 
 pub(super) fn eligible(a: &App) -> bool {
@@ -58,13 +60,13 @@ pub(in crate::transactions) fn poll(a: &mut App) -> bool {
         "txs.timeline.paths",
     );
     // Keep what is drawn until the new answer, unless another book opened.
-    let rows = a
+    let (rows, open) = a
         .txs
         .timeline
         .paths
         .take()
         .filter(|p| p.scope == scope)
-        .map(|p| p.rows)
+        .map(|p| (p.rows, p.open))
         .unwrap_or_default();
     a.txs.timeline.paths = Some(Paths {
         scope,
@@ -72,6 +74,7 @@ pub(in crate::transactions) fn poll(a: &mut App) -> bool {
         list: a.txs.generation,
         ticket: Some(ticket),
         rows,
+        open,
     });
     true
 }
@@ -97,6 +100,9 @@ pub(in crate::transactions) fn reply(a: &mut App, r: &Reply) {
     {
         p.rows.clone_from(rows);
     }
+    let open = detours(&a.txs).into_iter().filter(|d| !d.counted);
+    let open = open.map(|d| d.out).take(500).collect();
+    a.txs.timeline.paths.as_mut().unwrap().open = open;
 }
 
 /// Coins that left for an unknown script and came back over observed spends.
@@ -230,6 +236,7 @@ pub(in crate::transactions) fn scene(a: &mut App) {
         book,
         list: ui.generation,
         ticket: None,
+        open: vec![],
         rows: vec![json!({"out_id":"trace-send","in_id":"trace-recv","competing":false,"hops":2})],
     });
     ui.invalidate_wallet_labels();

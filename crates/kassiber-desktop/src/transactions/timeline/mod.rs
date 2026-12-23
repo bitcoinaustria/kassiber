@@ -102,6 +102,10 @@ impl Timeline {
             .or_else(|| self.calendar.as_ref().filter(|c| c.ready))
     }
 
+    fn detours(&self) -> &[String] {
+        self.paths.as_ref().map_or(&[], |p| p.open.as_slice())
+    }
+
     fn rows<'a>(&'a self, ui: &'a TxUi) -> &'a [Row] {
         self.remote()
             .map_or(ui.rows.as_slice(), |c| c.previews.as_slice())

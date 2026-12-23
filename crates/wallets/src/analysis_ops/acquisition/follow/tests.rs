@@ -536,6 +536,26 @@ fn a_batch_names_the_payment_by_its_amount_or_not_at_all() {
 }
 
 #[test]
+fn an_output_received_by_a_wallet_from_a_file_is_not_the_payment() {
+    // As large as the payment, but the book has it already.
+    let found = follow(
+        vec![fund(1, &[(1, 100_000), (2, 40_000), (3, 60_000)])],
+        100_000,
+        &[(0, 100_000)],
+        false,
+        3,
+    );
+    let mut resting: Vec<_> = found["resting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["amountSat"].as_i64().unwrap())
+        .collect();
+    resting.sort();
+    assert_eq!(resting, [40_000, 60_000]);
+}
+
+#[test]
 fn a_receipt_that_fits_several_outputs_never_picks_one() {
     // Change came back to a wallet from a file, as large as the payment. Which
     // of the two outputs is the payment is anybody's guess.

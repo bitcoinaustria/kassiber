@@ -382,7 +382,10 @@ hours, in one way only, and no other send could use one of them. A match counts 
 as `matches`, `firstMatch` and `nextMatch` instead of as questions. An exchange withdrawal
 without any arrival, note, tag or classification carries `missing: true` as
 well and is counted as `missing`, `firstMissing` and `nextMissing` instead,
-whatever text the importer gave it. A period's preview shows a history gap
+whatever text the importer gave it. `timeline.detours` can name up to 500
+payments that `timeline_paths` found to have come back; those of them that ask
+and match the filters count as `missing` too, and still as questions. Repeat it
+with the snapshot. A period's preview shows a history gap
 first, then such a payment. A match
 is a display hint and never changes the books. With this flag, links from the last journal run stay visible
 while only transaction edits or declined matches wait for the next run. After an import, link

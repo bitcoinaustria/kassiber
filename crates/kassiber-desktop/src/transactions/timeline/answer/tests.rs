@@ -650,6 +650,63 @@ fn with_gaps() -> Runtime<App> {
     rt
 }
 
+/// The gaps of a selection too large to load, of which `missing` payments in
+/// October 2024 are selected.
+fn streamed(rt: &mut Runtime<App>, missing: usize) {
+    rt.update(|a, _| {
+        begin_stream(a);
+        assert!(super::super::poll(a));
+        let read = &a.sent.last().unwrap().1["timeline"];
+        assert_eq!(read["detours"], json!(["away"]));
+        timeline_answer(
+            a,
+            json!({"snapshot":"s","scale":"month","txs":[],"buckets":[
+                {"slot":"2024-10","count":1,"gaps":0,"reviews":0,"questions":1,"missing":missing}]}),
+        );
+    });
+}
+
+#[test]
+fn a_detour_outside_the_selection_is_no_gap() {
+    let mut rt = with_gaps();
+    streamed(&mut rt, 0);
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!(open_gaps(&rt.state.txs, index), (0, 0));
+    settle(&mut rt);
+    assert!(rt.find("history-gap-next").is_none());
+}
+
+#[test]
+fn a_detour_outside_the_loaded_dates_is_read_before_it_is_asked() {
+    let mut rt = with_gaps();
+    streamed(&mut rt, 1);
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!(open_gaps(&rt.state.txs, index), (0, 1));
+    settle(&mut rt);
+    press(&mut rt, "history-gap-next");
+    rt.update(|a, _| {
+        assert!(super::super::poll(a));
+        let row = json!({"id":"away","account":"Sparrow","amountSat":-900000,"asset":"BTC","date":"2024-10-08 09:00","question":true});
+        timeline_answer(
+            a,
+            json!({"snapshot":"s","scale":"month","txs":[row],"cells":[
+                {"slot":"2024-10","lane":"Sparrow","count":1,"review":0,"firstQuestion":0,"firstMissing":0,"id":"away"}]}),
+        );
+    });
+    tick(&mut rt);
+    assert_eq!(current(&rt), "away");
+    assert!(rt.state.txs.answers.open.as_ref().unwrap().detour.is_some());
+    // Its answer settles the question and the gap at once.
+    rt.update(|a, _| {
+        let h = &mut a.txs.timeline;
+        let at = (h.selected.clone().unwrap(), h.scale);
+        let c = h.calendar.as_mut().unwrap();
+        c.answered("away", &at.0, 0, at.1, Goal::Missing);
+        let index = c.index(at.1);
+        assert_eq!((index.questions, index.missing), (0, 0));
+    });
+}
+
 #[test]
 fn missing_wallets_get_a_lane_and_one_button_leads_through_every_gap() {
     let mut rt = with_gaps();

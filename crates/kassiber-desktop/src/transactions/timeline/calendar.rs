@@ -81,6 +81,8 @@ pub(super) struct Calendar {
     generation: u64,
     /// The list query it belongs to.
     key: String,
+    /// Payments that came back, for the daemon to count within the filters.
+    detours: Vec<String>,
     snapshot: String,
     buckets: Vec<Bucket>,
     /// Every wallet of the selection, loaded or not. Rows must not come and go.
@@ -144,12 +146,15 @@ impl Calendar {
             .binary_search_by_key(&selection.0, |bucket| bucket.slot)
         {
             let b = &mut self.buckets[i];
-            let open = match goal {
-                Goal::Match => &mut b.matches,
-                Goal::Missing => &mut b.missing,
-                _ => &mut b.questions,
-            };
-            *open = open.saturating_sub(1);
+            // One that came back is both a question and a gap.
+            let back = goal != Goal::Match && self.detours.iter().any(|d| d == id);
+            for (open, hit) in [
+                (&mut b.matches, goal == Goal::Match),
+                (&mut b.missing, goal == Goal::Missing || back),
+                (&mut b.questions, goal == Goal::Question || back),
+            ] {
+                *open = open.saturating_sub(usize::from(hit));
+            }
         }
         let slot = selection.0.key(scale);
         let first = match goal {
@@ -331,6 +336,9 @@ impl Calendar {
                 args["limit"] = json!(SLICE);
             }
         }
+        if !self.detours.is_empty() {
+            opts["detours"] = json!(self.detours);
+        }
         if !self.snapshot.is_empty() {
             opts["snapshot"] = json!(self.snapshot);
         }
@@ -382,7 +390,8 @@ impl Calendar {
                     if count == 0
                         || gaps > reviews
                         || reviews > count
-                        || questions + matches + missing > count
+                        || questions + matches > count
+                        || missing > count
                         || buckets.last().is_some_and(|b: &Bucket| b.slot >= slot)
                     {
                         return None;
@@ -476,7 +485,7 @@ pub(in crate::transactions) fn poll(app: &mut App) -> bool {
     if !ui.has_more
         || h.calendar
             .as_ref()
-            .is_some_and(|c| c.generation != ui.generation)
+            .is_some_and(|c| c.generation != ui.generation || c.detours != h.detours())
     {
         retire(h, ui.has_more.then_some(ui.list_key.as_str()));
     }
@@ -538,9 +547,11 @@ pub(in crate::transactions) fn poll(app: &mut App) -> bool {
         .calendar
         .as_ref()
         .map_or(Some(Read::Overview), |c| c.request(h));
+    let detours = h.detours().to_vec();
     let c = h.calendar.get_or_insert_with(|| Calendar {
         generation: ui.generation,
         key: ui.list_key.clone(),
+        detours,
         ..Default::default()
     });
     let Some(page) = c.continuation.take().or_else(|| {
