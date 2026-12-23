@@ -193,8 +193,10 @@ impl Board<'_> {
             .collect()
     }
 
-    pub(super) fn leg(&self, cell: Cell) -> (String, String) {
-        let r = self.shown(cell);
+    /// Wallet and amount at one end. A cell that stands for several moves shows
+    /// only one of them, so the amount comes from where this one arrived.
+    pub(super) fn leg(&self, link: Link, cell: Cell) -> (String, String) {
+        let r = self.shown(if link.hint.is_none() { link.to } else { cell });
         (
             self.wallet(cell.lane),
             amount(r, Some(&self.index.wallets[cell.lane])),

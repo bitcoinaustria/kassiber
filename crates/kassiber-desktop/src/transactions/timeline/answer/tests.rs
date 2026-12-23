@@ -318,6 +318,22 @@ fn declining_a_move_in_parts_declines_every_part_and_undo_restores_them() {
 }
 
 #[test]
+fn a_decline_that_fails_halfway_leaves_no_part_declined() {
+    let mut rt = in_parts();
+    press(&mut rt, "history-gap-next");
+    press(&mut rt, "history-answer-no-sent");
+    respond(&mut rt, "ui.transfers.dismiss", Ok(json!({"id":"d1"})));
+    let error = json!({"code":"internal_error","message":"disk full"});
+    respond(&mut rt, "ui.transfers.dismiss", Err(error));
+    let args = respond(&mut rt, "ui.transfers.dismissals.delete", Ok(json!({})));
+    assert_eq!(args["dismissal_id"], "d1");
+    // The question is still open, and so is the answer.
+    let answers = &rt.state.txs.answers;
+    assert!(answers.saving.is_none() && answers.undoing.is_none());
+    assert!(!rt.state.toasts.iter().any(|t| t.key == Some("tx-answer")));
+}
+
+#[test]
 fn declining_a_match_asks_the_open_question_and_never_expires() {
     let mut rt = asking();
     // The arrow's other end asks the same thing.
@@ -434,15 +450,13 @@ fn income_shows_its_effect_unless_there_is_none() {
         if confirms {
             press(&mut rt, "history-answer-apply");
         }
-        let args = respond(&mut rt, "ui.review.apply", Ok(json!({})));
+        // The undo takes back the edit the plan made, and no later one.
+        let done = json!({"operations":[{"result":{"history_event_id":"e9"}}]});
+        let args = respond(&mut rt, "ui.review.apply", Ok(done));
         assert_eq!(
             args["expected_scope"],
             json!({"workspace_id":"w","profile_id":"p"})
         );
-        // The undo needs the edit the plan made.
-        let edits = json!({"events":[{"id":"e9","reason":"Answered on the timeline"}]});
-        let args = respond(&mut rt, "ui.transactions.history", Ok(edits));
-        assert_eq!(args["field"], "kind");
         assert_eq!(current(&rt), "out");
         undo(&mut rt);
         let args = respond(&mut rt, "ui.transactions.history.revert", Ok(json!({})));

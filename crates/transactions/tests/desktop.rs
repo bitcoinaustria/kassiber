@@ -880,6 +880,40 @@ fn questions_are_unexplained_payments_and_an_answer_keeps_the_last_links() {
         Some(&Value::Int((at("synced") as i64).into()))
     );
 
+    // A run that changed nothing keeps the old date of its entries. Edits it
+    // included must neither hide later ones nor excuse a removed link.
+    let again = |after: i64| {
+        conn.execute_batch(&format!(
+            "UPDATE profiles SET last_processed_input_version=journal_input_version WHERE id='p';
+            UPDATE profiles SET journal_input_version=journal_input_version+{after} WHERE id='p'"
+        ))
+        .unwrap();
+        !asked(&timeline_read(conn, &everything).unwrap()).is_empty()
+    };
+    assert!(!again(1) && !again(2));
+    assert!(again(0));
+    let note = |text: &str| {
+        kassiber_transactions::metadata::execute(
+            conn,
+            &Scope {
+                workspace_id: "w",
+                profile_id: "p",
+            },
+            &kassiber_transactions::metadata::Command::Update(Box::new(
+                kassiber_transactions::metadata::GroupedUpdate {
+                    transaction: "open-in".into(),
+                    source: "gui".into(),
+                    note: Some(s(text)),
+                    ..Default::default()
+                },
+            )),
+        )
+        .unwrap();
+    };
+    note("first");
+    note("second");
+    assert!(!asked(&timeline_read(conn, &everything).unwrap()).is_empty());
+
     // New observations make the stored links incomplete: ask nothing.
     conn.execute_batch("UPDATE profiles SET journal_input_version=journal_input_version+1 WHERE id='p';
         INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,occurred_at,created_at,kind)
@@ -1196,6 +1230,15 @@ fn a_send_that_arrived_in_parts_is_one_match_when_they_add_up_exactly() {
     add("rival-b", "cold", "outbound", 520_000, 0, false, start);
     for (id, sats) in [("r1", 300_000), ("r2", 200_000), ("r3", 220_000)] {
         add(id, "ln", "inbound", sats, 0, false, start + 1);
+    }
+    // Two arrivals fit the second send, so it is unsure and gets no match. It
+    // could also have used a part of the first one.
+    let start = 120_000;
+    add("torn-a", "cold", "outbound", 500_000, 0, false, start);
+    add("torn-b", "cold", "outbound", 520_000, 0, false, start);
+    let arrivals = [300_000, 200_000, 220_000, 520_000, 520_000];
+    for (n, sats) in arrivals.into_iter().enumerate() {
+        add(&format!("t{n}"), "ln", "inbound", sats, 0, false, start + 1);
     }
     // Many small arrivals always add up to something.
     let start = 110_000;

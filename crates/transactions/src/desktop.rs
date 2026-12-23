@@ -272,23 +272,24 @@ fn current(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
     Ok(result.first().is_some_and(|r| truthy(&val(r, "current"))))
 }
 /// Whether only transaction edits separate the stored journals from the book.
-/// Each edit takes one input version and leaves one history event, so any
-/// import, link change or upgrade since the last run breaks the count. An
-/// edit clears the run's own marks on the profile; its entries still date it.
-/// Declining a match works the same way and leaves a dismissal instead.
-/// Times are whole seconds and a reviewed answer writes its edit and its run
-/// in the same one, so events of that second may fall on either side.
+/// Each edit leaves a history event with the input versions it led from and to,
+/// so any import, link change or upgrade since the last run breaks the count.
+/// Declining a match takes one version and leaves a dismissal, which only has a
+/// date. An edit clears the run's own marks on the profile; its entries still
+/// date it. Times are whole seconds, so a dismissal in the second of the run
+/// may fall on either side.
 fn only_edited(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
     let result = rows(conn, "WITH run AS (SELECT MAX(created_at) AS at FROM journal_entries WHERE profile_id=?1),
-        edits AS (SELECT SUM(e.changed_at>run.at) AS after, COUNT(*) AS since
-            FROM (SELECT profile_id,changed_at FROM transaction_edit_events
-                UNION ALL SELECT profile_id,created_at FROM transaction_pair_dismissals) e, run
-            WHERE e.profile_id=?1 AND e.changed_at>=run.at)
+        edits AS (SELECT COALESCE(SUM(e.journal_input_version_after-e.journal_input_version),0) AS versions
+            FROM transaction_edit_events e JOIN profiles p ON p.id=e.profile_id
+            WHERE e.profile_id=?1 AND e.journal_input_version>=p.last_processed_input_version),
+        declined AS (SELECT COALESCE(SUM(d.created_at>run.at),0) AS after, COUNT(*) AS since
+            FROM transaction_pair_dismissals d, run WHERE d.profile_id=?1 AND d.created_at>=run.at)
         SELECT p.last_processed_input_version>0
-            AND p.journal_input_version-p.last_processed_input_version BETWEEN edits.after AND edits.since
+            AND p.journal_input_version-p.last_processed_input_version-edits.versions BETWEEN declined.after AND declined.since
             AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.profile_id=?1 AND t.created_at>run.at)
             AS edited
-        FROM profiles p, run, edits WHERE p.id=?1", [scope.profile_id])?;
+        FROM profiles p, run, edits, declined WHERE p.id=?1", [scope.profile_id])?;
     Ok(result.first().is_some_and(|r| truthy(&val(r, "edited"))))
 }
 /// `transaction_review_queue_counts(conn, profile_id)` over the whole book.

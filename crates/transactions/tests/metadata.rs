@@ -1694,6 +1694,13 @@ fn guarded_undo_restores_a_whole_answer_until_one_of_its_fields_changes() {
     let before = count(&book, "transaction_edit_events");
     let error = execute(book.connection(), &scope(), &undo(&event)).unwrap_err();
     assert_eq!(error.code, "conflict");
+    // An import writes a note without an event of its own.
+    let imported = answer("Strike");
+    let sql = "UPDATE transactions SET note='From the file' WHERE id='tx'";
+    book.connection().execute_batch(sql).unwrap();
+    let before = before + 1;
+    let error = execute(book.connection(), &scope(), &undo(&imported)).unwrap_err();
+    assert_eq!(error.code, "conflict");
     let error = execute(book.connection(), &scope(), &undo("missing")).unwrap_err();
     assert_eq!(error.code, "conflict");
     assert_eq!(kind().as_deref(), Some("buy"));

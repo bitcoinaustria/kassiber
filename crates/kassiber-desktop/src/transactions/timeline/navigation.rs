@@ -54,7 +54,11 @@ pub(super) fn rail(names: El, vertical: bool, least: f32) -> El {
             a.txs.timeline.stretch(delta, tx)
         })
         .on_magnify(|a: &mut App, e: rune::MagnifyEvent, tx: &mut Tx| {
-            !e.cancelled && a.txs.timeline.stretch((1. + e.delta).max(0.1).log2(), tx)
+            // The whole pinch belongs to the rows, its first touch and their
+            // limits included. Otherwise the dates behind them would scale.
+            let stretched =
+                !e.cancelled && a.txs.timeline.stretch((1. + e.delta).max(0.1).log2(), tx);
+            stretched || !e.cancelled && !e.wheel
         })
 }
 

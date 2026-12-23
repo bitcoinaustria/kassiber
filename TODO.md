@@ -2921,6 +2921,11 @@ Remaining:
   in the Link manually dialog.
 - [ ] Answer several alike payments at once from the timeline.
 - [ ] Color timeline payments by reviewed origin (KYC, no KYC, mixed).
+- [ ] Bind a timeline Undo to exactly what it saved. A joined detour, a declined
+  match and "nothing happened after this date" are taken back by their current
+  record, so an Undo pressed after somebody else changed it takes that back too.
+- [ ] Decline or undo a transfer in parts as one request. The desktop sends one
+  request per part, so closing it in between leaves only some of them changed.
 - [x] Browse the filtered transaction timeline and inspect exchange rates,
   matched movements and possible routes in [Matches](docs/reference/desktop.md#matches-and-transfers).
 

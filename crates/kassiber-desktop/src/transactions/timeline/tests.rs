@@ -258,6 +258,26 @@ fn several_moves_out_of_one_cell_each_keep_their_arrow() {
         assert_eq!(paths(&rt), arrows);
         assert!(rt.find("history-path-2-0").is_none());
     }
+    // Each end names the amount of its own move, not of the one A shows.
+    let move_of = |id: &str, day: &str, wallet: &str, sats: i64| {
+        json!({"id":id,"type":"Transfer","asset":"BTC","date":format!("2025-01-{day} 08:15"),
+            "pair":{"type":"transfer","outWallet":"A","inWallet":wallet,"outAsset":"BTC","inAsset":"BTC",
+                "outAmountSat":sats,"inAmountSat":sats}})
+    };
+    let rows = json!([
+        move_of("one", "03", "B", 1_000_000),
+        move_of("two", "04", "C", 2_000_000)
+    ]);
+    rt.update(|a, _| page(a, rows, false));
+    settle(&mut rt);
+    for (wallet, amount) in [("B", "0,01"), ("C", "0,02")] {
+        let way = format!("A {amount} BTC → {wallet} {amount} BTC");
+        let named = rt.elements().into_iter().any(|e| {
+            let said = [e.label, e.help].into_iter().flatten();
+            said.into_iter().any(|s| s.contains(&way))
+        });
+        assert!(named, "{way}");
+    }
 }
 
 #[test]
@@ -1944,6 +1964,8 @@ fn a_pinch_survives_the_change_of_period_it_causes() {
         pinch(&mut rt, 0.1, rune::GesturePhase::Moved);
     }
     assert!(rt.state.txs.timeline.scale == Scale::Day);
+    // The board keeps its height until the fingers let go.
+    assert!(rt.state.txs.timeline.moving());
     // The days are not there yet, and the fingers keep moving.
     rt.update(|a, _| a.txs.list = ListState::Loading);
     settle(&mut rt);
@@ -1959,6 +1981,48 @@ fn a_pinch_survives_the_change_of_period_it_causes() {
     pinch(&mut rt, 0., rune::GesturePhase::Ended);
     let h = &rt.state.txs.timeline;
     assert!(!h.pinching && h.live.is_none() && h.fraction == 0.);
+}
+
+#[test]
+fn a_pinch_on_the_wallet_names_never_scales_the_dates() {
+    let mut rt = scene(1080., Lang::De);
+    rt.update(|a, _| page(a, months(1), false));
+    settle(&mut rt);
+    let [x, y, w, h] = rt.presented("history-rail").unwrap().0;
+    let (x, y) = (x + w / 2., y + h / 2.);
+    let pinch = |rt: &mut Runtime<App>, by: f32, phase| {
+        rt.magnify_event(rune::MagnifyEvent::new(by).at(x, y).phase(phase));
+        settle(rt);
+    };
+    let zoom = rt.state.txs.timeline.zoom;
+    pinch(&mut rt, 0., rune::GesturePhase::Began);
+    // The rows stop at their limit well before the fingers do.
+    for _ in 0..40 {
+        pinch(&mut rt, 0.1, rune::GesturePhase::Moved);
+    }
+    pinch(&mut rt, 0., rune::GesturePhase::Ended);
+    let h = &rt.state.txs.timeline;
+    assert!(h.rows > 0.5 && h.zoom == zoom && h.live.is_none() && !h.pinching);
+}
+
+#[test]
+fn a_drag_back_to_where_it_started_leaves_everything_as_it_was() {
+    let mut rt = scene(1080., Lang::De);
+    rt.update(|a, _| page(a, months(1), false));
+    settle(&mut rt);
+    let before = columns_drawn(&rt);
+    let [x, y, _, h] = rt.presented("history-dates").unwrap().0;
+    let (x, y) = (x + 200., y + h / 2.);
+    rt.pointer_down(x, y);
+    for to in [-60., 0.] {
+        rt.pointer_move(x + to, y);
+        settle(&mut rt);
+    }
+    assert!(rt.state.txs.timeline.moving());
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(!rt.state.txs.timeline.moving());
+    assert_eq!(columns_drawn(&rt), before);
 }
 
 #[test]

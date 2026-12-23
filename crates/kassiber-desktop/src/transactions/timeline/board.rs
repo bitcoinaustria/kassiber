@@ -693,7 +693,7 @@ impl Board<'_> {
             && !self.hide
         {
             parts.extend(self.annotation(link));
-            let [(a, out), (b, input)] = [link.from, link.to].map(|cell| self.leg(cell));
+            let [(a, out), (b, input)] = [link.from, link.to].map(|cell| self.leg(link, cell));
             parts.push(format!("{a} {out} → {b} {input}"));
         }
         let hint = parts.join(" · ");

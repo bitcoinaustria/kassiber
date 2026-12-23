@@ -205,6 +205,7 @@ impl Timeline {
             || self.live.is_some()
             || self.brush.active()
             || self.held_rows.is_some()
+            || self.pinching
     }
 
     fn set_zoom(&mut self, zoom: f32, first: Option<usize>) {

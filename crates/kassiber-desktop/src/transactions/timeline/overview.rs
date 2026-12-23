@@ -294,6 +294,9 @@ impl Span {
                 h.brush.held = Some(held);
             } else if d.dx != 0. {
                 self.commit(h, held.part, held.now);
+            } else if h.live.is_some() {
+                // Back where it started.
+                self.restore(h, &held);
             }
         }
     }
@@ -417,6 +420,7 @@ impl Nav {
                         // A press without a movement must not switch the period.
                         part if up && d.dx != 0. => self.commit(h, part, held.now),
                         part if !up => self.follow(h, part, held.now),
+                        _ if h.live.is_some() => self.restore(h, &held),
                         _ => {}
                     }
                     if !up {

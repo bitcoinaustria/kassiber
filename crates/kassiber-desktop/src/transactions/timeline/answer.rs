@@ -104,8 +104,6 @@ struct Save {
 enum Stage {
     Edit,
     Income,
-    /// Reading which edit the applied plan made.
-    Event,
     Link,
     Decline,
     Bridge,
@@ -488,7 +486,6 @@ fn legs(q: &Question) -> Vec<[&str; 2]> {
     })
 }
 
-/// Marks the reviewed edit, so that Undo finds it and no other.
 const REASON: &str = "Answered on the timeline";
 
 fn operations(q: &Question) -> Vec<Value> {
@@ -716,7 +713,11 @@ fn saved(a: &mut App, r: &Reply) {
     }
     let mut s = a.txs.answers.saving.take().unwrap();
     let scope = a.expected_scope();
-    if r.error.is_some() && s.stage != Stage::Event {
+    if r.error.is_some() {
+        // The parts declined so far belong to an answer that was not given.
+        if s.stage == Stage::Decline && a.txs.answers.undoing.is_none() {
+            revert(a, std::mem::take(&mut s.undo));
+        }
         // Keep the question open. A stale plan is calculated again.
         let stale = is_stale(r);
         match &mut a.txs.answers.open {
@@ -735,7 +736,7 @@ fn saved(a: &mut App, r: &Reply) {
         }
         return;
     }
-    let revert = |event: Option<&str>| {
+    let restore = |event: Option<&str>| {
         event.map(|event| {
             (
                 "ui.transactions.history.revert",
@@ -745,24 +746,10 @@ fn saved(a: &mut App, r: &Reply) {
         })
     };
     let undo: Vec<Edit> = match s.stage {
-        Stage::Income => {
-            s.stage = Stage::Event;
-            s.ticket = a.send_ticket(
-                "ui.transactions.history",
-                json!({"transaction":s.id, "field":"kind", "limit":1, "expected_scope":scope}),
-                SAVE,
-            );
-            a.txs.answers.saving = Some(s);
-            return;
-        }
-        // Somebody else's edit may have come in between. Leave that one alone.
-        Stage::Event => {
-            let edit = &r.data["events"][0];
-            revert(edit["id"].as_str().filter(|_| edit["reason"] == REASON))
-                .into_iter()
-                .collect()
-        }
-        Stage::Edit => revert(r.data["history_event_id"].as_str())
+        Stage::Income => restore(common::applied_id(&r.data, "history_event_id").as_deref())
+            .into_iter()
+            .collect(),
+        Stage::Edit => restore(r.data["history_event_id"].as_str())
             .into_iter()
             .collect(),
         Stage::Link => r.data["operations"]
@@ -825,7 +812,9 @@ fn finish(a: &mut App, s: Save, undo: Vec<Edit>, scope: Value) {
         return a.refresh_reads();
     }
     let linked = matches!(s.stage, Stage::Link | Stage::Bridge);
-    a.txs.answers.refresh_at = Some(a.clock + if linked { 0. } else { SETTLE });
+    // An answered payment shows its answer until then. These change others too.
+    let now = linked || s.stage == Stage::Decline;
+    a.txs.answers.refresh_at = Some(a.clock + if now { 0. } else { SETTLE });
     let current = a
         .txs
         .answers

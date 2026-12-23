@@ -208,7 +208,19 @@ pub(super) fn undo_edit(
            AND t.profile_id=e.profile_id AND t.workspace_id=e.workspace_id",
         [scope.workspace_id, scope.profile_id, transaction, event],
     )?;
-    if int(&state[0], "fields") == 0 || int(&state[0], "superseded") != 0 {
+    // An import can fill a field without an event.
+    let tx = super::transaction(lock, scope.profile_id, transaction)?;
+    let mut changed = false;
+    for row in rows(
+        lock,
+        "SELECT field,after_value FROM transaction_edit_fields WHERE event_id=?",
+        [event],
+    )? {
+        let blank = |v: Value| if v == s("") { Value::Null } else { v };
+        let now = blank(self::state(lock, &tx, text(&row, "field"))?);
+        changed |= json(&now)? != json(&blank(load(&value(&row, "after_value"))))?;
+    }
+    if int(&state[0], "fields") == 0 || int(&state[0], "superseded") != 0 || changed {
         return Err(
             AppError::new("conflict", "This edit is no longer the latest one.")
                 .with_hint("Check the transaction's edit history before restoring a value."),

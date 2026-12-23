@@ -36,6 +36,8 @@ struct Payment {
     /// Without a fee the import counted into it.
     amount: i64,
     fee: i64,
+    /// Several single arrivals fit it. It could still have arrived in parts.
+    unsure: bool,
 }
 
 type Dismissed = BTreeSet<(String, String)>;
@@ -88,6 +90,7 @@ pub(super) fn matches(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<Move>>
             at,
             amount: num(row, "amount") - if included { fee } else { 0 },
             fee,
+            unsure: false,
         };
         if text(row, "direction") == "outbound" {
             out.push(payment);
@@ -146,10 +149,11 @@ pub(super) fn matches(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<Move>>
             }
         }
     }
-    out.retain({
-        let mut sent = sent.iter();
-        move |_| sent.next() == Some(&0)
-    });
+    let settled: BTreeSet<_> = found.iter().map(|m| m.out.clone()).collect();
+    for (a, &n) in out.iter_mut().zip(&sent) {
+        a.unsure = n > 0;
+    }
+    out.retain(|a| !settled.contains(&a.id));
     input.retain({
         let mut received = received.iter();
         move |_| received.next() == Some(&0)
@@ -206,7 +210,7 @@ fn splits(out: &[Payment], mut input: Vec<Payment>, dismissed: &Dismissed) -> Ve
                 }
             }
         }
-        if sums == 1 {
+        if sums == 1 && !a.unsure {
             // They are sorted by time.
             first.sort_unstable();
             found.push((a, first));
