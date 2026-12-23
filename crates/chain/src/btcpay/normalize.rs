@@ -5,7 +5,7 @@
 use super::payment_methods as methods;
 use super::url::{from_py, urlsplit};
 use kassiber_envelope::{dict, get, py_str, s, truthy, AppError};
-use kassiber_pydecimal::{finite_price, Context, Decimal};
+use kassiber_pydecimal::{bounded_price, finite_price, Context, Decimal};
 use kassiber_pyjson::{Key, PyStr, Value};
 use sha2::{Digest, Sha256};
 
@@ -793,6 +793,12 @@ struct BasketQuote {
     total: String,
 }
 
+/// A payment without an id is stored under a hash of itself, which a rate
+/// added here would change.
+fn quotable(payment: &Value) -> bool {
+    is_dict(payment) && truthy(field(payment, "id"))
+}
+
 /// Numo creates its invoices in sats, so BTCPay states no fiat rate for them;
 /// the rate that turned the shown price into sats is in the basket Numo
 /// attaches. Only the store's API key can write that basket: BTCPay's public
@@ -836,10 +842,12 @@ fn numo_quote(invoice: &Value, metadata: &Value) -> Option<BasketQuote> {
         .mul(&rate, &context)
         .and_then(|v| v.div(&Decimal::from(100_000_000u64), &context))
         .ok()?;
+    // Storage refuses a value outside the pricing range; it only costs the quote.
+    let total = bounded_price(total).ok()?;
     Some(BasketQuote {
         currency: currency.clone(),
-        rate: rate.to_canonical(),
-        total: total.to_canonical(),
+        rate: rate.to_string(),
+        total: total.to_string(),
     })
 }
 
@@ -860,7 +868,7 @@ pub fn normalize_invoice(
         // The stored invoice and payment stay identical, and each names where
         // its rate comes from. `paymentMethods` keeps BTCPay's own.
         let mut payments = payments.clone();
-        for payment in payments.iter_mut().filter(|p| is_dict(p)) {
+        for payment in payments.iter_mut().filter(|p| quotable(p)) {
             kassiber_envelope::set(payment, "rate", s(quote.rate.as_str()));
             kassiber_envelope::set(payment, "rateSource", s("numo_basket"));
         }
@@ -883,8 +891,9 @@ pub fn normalize_invoice(
     let origin = classify_origin(invoice, &metadata, order_id.as_ref(), titles);
     let mut normalized = Vec::new();
     for payment in payments.iter().filter(|p| is_dict(p)) {
+        let quote = quote.as_ref().filter(|_| quotable(payment));
         let mut payment = normalize_payment(invoice, payment)?;
-        if let Some(quote) = &quote {
+        if let Some(quote) = quote {
             kassiber_envelope::set(
                 &mut payment,
                 "invoice_currency",

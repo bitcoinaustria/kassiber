@@ -768,9 +768,14 @@ fn normalize(input: &csv::Row) -> Result<Record, AppError> {
 fn normalize_labeled(input: &csv::Row, label: &str, generic: bool) -> Result<Record, AppError> {
     let mut record = normalize_row(input, label, generic)?;
     // Every imported row passes here before it is matched or stored.
-    for value in record.fields.values_mut() {
+    for (key, value) in record.fields.iter_mut() {
         if let Sql::Text(text) = value {
-            if let Some(safe) = ecash::without_tokens(text) {
+            let safe = if key.as_str() == "raw_json" {
+                ecash::json_without_tokens(text)
+            } else {
+                ecash::without_tokens(text)
+            };
+            if let Some(safe) = safe {
                 *text = safe;
             }
         }

@@ -1051,6 +1051,10 @@ projections stay Python. Progress and remaining work for this slice:
     2026-12-23), and keep ecash tokens out of imported rows, logs and AI text.
   - Refuse or clean an attachment that holds an ecash token; attached files
     are stored as they are.
+  - Offer to remove tokens an earlier build already stored with an imported
+    row.
+  - Scope a payment ledger's records to its BTCPay server, not the store ID
+    alone (CodeRabbit on #1176; two servers would need the same random ID).
   - Import Numo's own export for a phone used without BTCPay. Today's CSV
     (v1.11) lists expired sales as completed, shows card sales in sats that
     were never received and omits withdrawal fees.

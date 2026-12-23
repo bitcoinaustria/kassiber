@@ -562,4 +562,22 @@ fn a_ledger_the_store_never_kept_ecash_for_stops_beside_its_lightning() {
     );
     let rows = ok(root, &["transactions", "list"]);
     assert_eq!(rows, json!([]), "{rows}");
+    // It does not block the rest of the recommended setup.
+    let method = cashu(root);
+    assert_eq!(method["recommendation"]["action"], "skip", "{method}");
+    assert_eq!(
+        method["recommendation"]["reason"],
+        "cashu_lightning_tracked"
+    );
+    let recommended = [
+        "btcpay",
+        "setup",
+        "--backend",
+        "shop",
+        "--label",
+        "Kiosk",
+        "--recommended",
+        "--no-sync",
+    ];
+    ok(root, &recommended);
 }

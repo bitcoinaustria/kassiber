@@ -285,6 +285,8 @@ included, with `ecash-token-removed:` and a short fingerprint before anything
 is written, so a file that holds one never makes the book a hot wallet. The
 fingerprint is the same each time, so importing the file again still finds its
 rows. Logs and text sent to an AI provider drop tokens like private keys.
+A row an earlier build stored with a token as its transaction ID is not
+recognised again, so importing that file refuses instead of adding it twice.
 Kassiber does not change the file itself, and a file you attach to a
 transaction is kept as it is: remove tokens from it first.
 
@@ -1846,8 +1848,8 @@ rate counts as the payment's quote and is stored with it as `rateSource`
 `numo_basket`; a tip is priced at it too. It is used only when the invoice is
 in sats, names no order, and asks for at least the basket's sats. The store's
 API key writes the basket: BTCPay's public Point of Sale and pay button do
-not pass one on. Invoices stored before this rule take the rate when a sync
-reads them again.
+not pass one on. Receipts already in the book keep their price: a sync skips
+invoice pages that did not change.
 
 User-entered prices and applied commercial reviews take precedence.
 Wallet sync checks for competing claims across stores before applying a

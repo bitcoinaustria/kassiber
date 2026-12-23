@@ -1288,6 +1288,16 @@ pub fn plan(
             wallet = Value::Null;
             (action, why) = ("skip", "bark_ledger_review_required");
         }
+        // A ledger set up before the store's Lightning was tracked. Its wallet
+        // and history stay; the rest of the plan can still be applied.
+        if cashu_method
+            && action == "payment_ledger"
+            && field(field(field(method, "actions"), action), "reason")
+                == &s("cashu_lightning_tracked")
+        {
+            wallet = Value::Null;
+            (action, why) = ("skip", "cashu_lightning_tracked");
+        }
         // Legacy books may already track the same wallet on two servers.
         // Leave those sources untouched when applying the rest of the plan.
         if action == "wallet_source" && !imported_here.is_empty() {

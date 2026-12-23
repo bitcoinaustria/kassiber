@@ -827,21 +827,10 @@ fn cashu_window(
     scope: &Scope<'_>,
     backend: &Json,
     config: &Json,
-    label: &str,
-    store: &str,
+    (label, store): (&str, &str),
+    (owner, linked): &(String, bool),
 ) -> Result<Option<ledger::CashuWindow>> {
     let name = text(&backend["name"]);
-    let receiver = setup::cashu_receiver(
-        env.conn,
-        scope.profile_id,
-        env.backends,
-        &name,
-        backend["url"].as_str(),
-        store,
-    )?;
-    let Some((owner, linked)) = receiver else {
-        return Ok(None);
-    };
     let stated = |key: &str| config[key].as_str().filter(|v| !v.is_empty());
     let held_since = stated(ledger::CASHU_HELD_SINCE);
     let booked = ledger::has_active_rows(env.conn, scope.profile_id, &scope.wallet_id())?;
@@ -925,7 +914,12 @@ fn payment_ledger(
     let lightning = ids
         .iter()
         .any(|id| methods::ledger_group(id).as_deref() == Some("lightning"));
-    if lightning {
+    // Links can change while the invoices are read, so the import checks them
+    // again under its own write lock.
+    let refuse_linked = || -> Result<()> {
+        if !lightning {
+            return Ok(());
+        }
         if let Some(owner) = crate::btcpay::setup::lightning_link_owner(
             env.conn,
             scope.profile_id,
@@ -942,12 +936,27 @@ fn payment_ledger(
                 ("wallet", s(owner.as_str())),
             ])));
         }
-    }
+        Ok(())
+    };
+    refuse_linked()?;
+    let receiver = || {
+        if !ids.iter().any(|id| id == methods::CASHU_PAYMENT_METHOD_ID) {
+            return Ok(None);
+        }
+        setup::cashu_receiver(
+            env.conn,
+            scope.profile_id,
+            env.backends,
+            &name,
+            backend["url"].as_str(),
+            &store,
+        )
+    };
+    let cashu_receiver = receiver()?;
     // Checked before the invoices are read: a refusal stores nothing.
-    let cashu = if ids.iter().any(|id| id == methods::CASHU_PAYMENT_METHOD_ID) {
-        cashu_window(env, scope, backend, config, &label, &store)?
-    } else {
-        None
+    let cashu = match &cashu_receiver {
+        Some(receiver) => cashu_window(env, scope, backend, config, (&label, &store), receiver)?,
+        None => None,
     };
     let mut bark_status = None;
     if bark::is_bark_ledger(config) {
@@ -1023,6 +1032,13 @@ fn payment_ledger(
     let conn = env.conn;
     nested(conn, None, || {
         check_ledger_config(conn, scope, config)?;
+        refuse_linked()?;
+        if receiver()? != cashu_receiver {
+            return Err(AppError::new(
+                "conflict",
+                "The Lightning wallets this store may pay into changed during sync. Retry.",
+            ));
+        }
         let (count, wallets) =
             ledger::existing_tracked_elsewhere(conn, scope.profile_id, &wallet_id)?;
         if count > 0 {
@@ -1111,7 +1127,7 @@ fn payment_ledger(
             ("source_mode", s(ledger::SOURCE_MODE)),
             (
                 "payment_method_ids",
-                Value::List(ids.into_iter().map(s).collect()),
+                Value::List(ids.iter().map(|id| s(id.as_str())).collect()),
             ),
             ("fetched", Value::Int((records.len() + held.len()).into())),
             ("ledger", ledger_counts),

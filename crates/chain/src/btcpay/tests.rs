@@ -103,6 +103,32 @@ fn payment_methods_match_python() {
 }
 
 #[test]
+fn a_numo_basket_quotes_only_what_can_be_stored() {
+    let sale = |rate: &str, payment: &str| {
+        let invoice = kassiber_pytext::loads(&format!(
+            r#"{{"id":"i","currency":"SATS","amount":"10000","metadata":{{"posData":{{
+                "currency":"EUR","bitcoinPrice":{rate},"totalSatoshis":10000,"items":[{{"name":"x"}}]}}}},
+                "payments":[{{{payment}"paymentMethodId":"CASHU","value":"0.0001"}}]}}"#
+        ))
+        .unwrap();
+        let normalized =
+            normalize::normalize_invoice(&PyStr::from("store"), &invoice, &|_| None).unwrap();
+        let Value::List(payments) = field(&normalized, "payments") else {
+            panic!("payments")
+        };
+        let read = |key: &str| from_py(&text(field(&payments[0], key)));
+        (read("invoice_currency"), read("rate"))
+    };
+    let id = r#""id":"cashu-1","#;
+    assert_eq!(sale("95000.5", id), ("EUR".into(), "95000.5".into()));
+    // Out of the pricing range, not a rate, or a payment stored under a hash
+    // of itself: no quote, and the invoice is read all the same.
+    for (rate, id) in [("1e-10", id), ("1e30", id), ("-1", id), ("95000.5", "")] {
+        assert_eq!(sale(rate, id), ("SATS".into(), "None".into()), "{rate}");
+    }
+}
+
+#[test]
 fn the_cashu_plugin_settles_in_bitcoin() {
     // The plugin's id, its spelling in books synced before this rule, and ours.
     for id in ["CASHU", "cashu", "CASHU-CHAIN", "BTC-CASHU"] {
