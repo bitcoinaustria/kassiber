@@ -669,6 +669,12 @@
       "saved": "Stack goal saved.",
       "removed": "Stack goal removed."
     },
+    "sale": {
+      "description": "How much you can sell tax-free, and what a sale would cost.",
+      "taxFree": "tax-free when you sell",
+      "hint": "See what selling would cost in tax",
+      "open": "Plan a sale"
+    },
     "grid": {
       "statsTitle": "Key figures",
       "gridAria": "Overview widgets",

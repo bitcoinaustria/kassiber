@@ -560,7 +560,7 @@ fn apply_typed(app: &mut App) {
 /// final `.` or `,` with one or two digits after it is the decimal mark, every other one groups
 /// thousands (`150.000`, `150,000`, `150'000,50`). None unless it is a positive amount with at
 /// most twelve whole digits.
-fn parse_price(raw: &str) -> Option<String> {
+pub(crate) fn parse_price(raw: &str) -> Option<String> {
     let s: String = raw
         .chars()
         .filter(|c| !c.is_whitespace() && !matches!(c, '€' | '$' | '£' | '\'' | '’'))
@@ -752,19 +752,20 @@ fn strings(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The page's two regime colours, shared by the split bar, the regime tags and the tile glyphs:
+/// The two regime colours, shared by the split bar, the regime tags, the tile glyphs and
+/// Plan a sale:
 /// bitcoin orange for what the tax touches (a deeper orange for the tax itself), emerald for
 /// what stays out of it. Colour marks data only (`docs/buttons.md`), never a control.
-struct Inks {
-    free: Color,
-    free_text: Color,
+pub(crate) struct Inks {
+    pub free: Color,
+    pub free_text: Color,
     basis: Color,
-    gain: Color,
-    gain_text: Color,
+    pub gain: Color,
+    pub gain_text: Color,
     tax: Color,
 }
 
-fn inks(tk: &Tk) -> Inks {
+pub(crate) fn inks(tk: &Tk) -> Inks {
     let hex = |dark: &str, light: &str| {
         rune::color::hex(if tk.dark { dark } else { light }).unwrap_or(tk.fg)
     };

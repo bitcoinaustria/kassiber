@@ -1145,6 +1145,10 @@ you to the issue or reprocesses stale journals in place. A new book offers
 its first connection here. When there is no action or sync status, the
 widgets start at the top of the page.
 
+**Plan a sale** is an optional widget: what the book can sell tax-free where its
+rules know such a part, and the way to the
+[planner](tax-variants.md#planning-a-sale). A new layout does not include it.
+
 Use **More actions** to edit the layout or open a widget's context menu
 to resize or remove it. The grid fits up to six columns and drops to a
 single column when two tiles cannot fit beside the dock. Resizing keeps

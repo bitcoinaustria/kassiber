@@ -35,6 +35,7 @@ pub const EXTRAS: &[Option<(&str, &Icon, &str)>] = &[
     Some(("nav:book.reconcile", &I::FINGERPRINT, "/reconcile")),
     Some(("nav:book.sourceFunds", &I::BADGE_CHECK, "/source-of-funds")),
     None,
+    Some(("nav:book.planSale", &I::BANKNOTE, "/plan-sale")),
     Some((
         "chrome:shell.extras.exitCalculator",
         &I::LOG_OUT,
@@ -60,11 +61,13 @@ pub const EXTRAS: &[Option<(&str, &Icon, &str)>] = &[
 
 /// `extrasActive`: arriving on a page that lives under Extras (a pill, a link on Reports, first
 /// load) opens the fold, so the current page shows in the nav. Called on every route change.
+/// The sale planner stays out: its widget opens it, and it needs no list beside it.
 pub fn reveal_route(app: &mut App) {
     let path = app.route.path().to_owned();
     let under_extras = EXTRAS
         .iter()
         .flatten()
+        .filter(|(_, _, href)| *href != crate::reports::plan::ROUTE)
         .any(|(_, _, href)| path == *href || path.starts_with(&format!("{href}/")));
     if under_extras {
         app.shell.extras_open = true;

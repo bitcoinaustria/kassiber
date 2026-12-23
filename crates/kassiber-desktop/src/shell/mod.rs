@@ -313,6 +313,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("/transactions", "nav:book.transactions"),
     ("/connections", "nav:book.wallets"),
     ("/review", "nav:book.review"),
+    ("/plan-sale", "nav:book.planSale"),
     ("/reports", "nav:book.reports"),
     ("/assistant", "nav:book.assistant"),
     ("/activity", "nav:book.activity"),

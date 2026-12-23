@@ -198,6 +198,7 @@ pub fn title(app: &App, id: WidgetId) -> String {
         WidgetId::Attention => super::attention::title(),
         WidgetId::Age => super::age::title(),
         WidgetId::Goal => super::goal::title(),
+        WidgetId::Sale => super::sale::title(),
     }
 }
 
@@ -213,6 +214,7 @@ pub fn icon(id: WidgetId) -> &'static Icon {
         WidgetId::Attention => &I::BELL,
         WidgetId::Age => &I::HOURGLASS,
         WidgetId::Goal => &I::TARGET,
+        WidgetId::Sale => &I::BANKNOTE,
     }
 }
 
@@ -231,6 +233,7 @@ pub fn dest(app: &App, id: WidgetId) -> Option<(&'static str, String)> {
             Some(("/reports", t("overview:widgets.tax.openReports")))
         }
         WidgetId::Attention => super::attention::first(app),
+        WidgetId::Sale => Some((crate::reports::plan::ROUTE, t("overview:widgets.sale.open"))),
         WidgetId::Chart | WidgetId::Goal => None,
     }
 }
@@ -280,6 +283,7 @@ pub fn frame_key(id: WidgetId, pv: bool) -> String {
         WidgetId::Attention => "attention-widget",
         WidgetId::Age => "holding-age-widget",
         WidgetId::Goal => "stack-goal-widget",
+        WidgetId::Sale => "plan-sale-widget",
     };
     if pv { format!("pv-{k}") } else { k.to_owned() }
 }
@@ -356,6 +360,7 @@ pub fn tile(
         WidgetId::Attention => super::attention::body(app, tk, s, &slot),
         WidgetId::Age => super::age::body(app, tk, s, x, &slot),
         WidgetId::Goal => super::goal::body(app, tk, s, x, &slot),
+        WidgetId::Sale => super::sale::body(app, tk, s, x, &slot),
         WidgetId::Chart => unreachable!(),
     };
     shell
@@ -486,6 +491,7 @@ pub fn natural_h(
         WidgetId::Attention => Some(super::attention::natural(app, tk, s, size)),
         WidgetId::Age => Some(super::age::natural(app, tk, size)),
         WidgetId::Goal => Some(super::goal::natural(tk, size)),
+        WidgetId::Sale => Some(super::sale::natural(tk)),
         _ => None,
     };
     content.map_or(base, |c| (c + frame::chrome_h(tk)).ceil().min(base))

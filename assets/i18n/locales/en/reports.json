@@ -88,6 +88,25 @@
     "review": "Review disclosures",
     "fileActions": "File actions"
   },
+  "plan": {
+    "amount": "Bitcoin to sell",
+    "price": "Price of one bitcoin",
+    "after": "for {{amount}} at {{price}}, after about {{tax}} tax",
+    "free": "for {{amount}} at {{price}}, {{tax}}",
+    "saves": "for {{amount}} at {{price}}, with about {{tax}} less tax this year",
+    "gain": "gain on {{amount}} at {{price}}",
+    "hidden": "Show amounts to plan a sale",
+    "nothing": "There is no bitcoin to sell in this book.",
+    "how": "What to sell",
+    "alt": "Altbestand, tax-free",
+    "neu": "Neubestand, taxed",
+    "smaller": "+{{count}} smaller",
+    "waiting": "Waiting until {{year}} costs about {{amount}} more tax.",
+    "choose": "Choose Altbestand or Neubestand like this when you book each sale.",
+    "estimate": "Estimate at {{rate}} for this book, without fees. Not tax advice.",
+    "noEstimate": "Kassiber does not estimate tax for this country yet.",
+    "untaxed": "tax-free"
+  },
   "sale": {
     "open": "How is this calculated?",
     "year": "{{book}} · Individual sale in tax year {{year}}",

@@ -1,15 +1,28 @@
 # Planning sales and comparing tax policies
 
 Two separate tools read the processed journals and change nothing.
-**Plan a sale** estimates what a future sale would cost in tax. **Reports → Tax Optimisation** compares accounting rules over the past.
+**Plan a sale** estimates what a future sale would cost in tax. Open it from
+the optional Overview widget, under **Extras** or in search. **Reports → Tax Optimisation** compares accounting rules over the past.
 
 ## Planning a sale
+
+The page is laid out like a wallet's: a card with the figure and one bar, then
+the sales behind it. The bar is everything the book could sell; in Austria its
+tax-free part, the Altbestand, comes first, and the page opens on selling that
+part. Drag the marker, or type over the amount or the price beside the figure,
+which is what remains after tax, or the gain where Kassiber has no estimate.
+Typing more than there is selects everything. **What to sell** lists the sales,
+largest first; a row opens its wallet. The **Plan a sale** widget shows how much
+sells tax-free. It is off until you add it on Overview (**Add widget**), and it
+starts no calculation.
 
 Kassiber raises the amount from all wallets together (`best`). In Austria it
 compares the orders in which Altbestand and the Neubestand of each asset can go,
 since Neubestand that sells at a loss can save tax, and keeps the way with the
 least tax and the fewest sales.
-Elsewhere it empties the largest wallets first. `options` lists each single wallet that holds enough,
+Elsewhere it empties the largest wallets first. The page says so when the same
+sale would cost more tax a year later, for example because this year's losses
+would no longer count. `options` lists each single wallet that holds enough,
 cheapest first.
 
 Each answer is a separate run of the filing engine over the finalized rows plus

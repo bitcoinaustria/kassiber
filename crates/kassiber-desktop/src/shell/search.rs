@@ -186,6 +186,7 @@ fn page_subtitle(href: &str) -> Option<String> {
         "/books" => "books",
         "/source-of-funds" => "source-of-funds",
         "/journals" => "journals",
+        "/plan-sale" => "plan-sale",
         "/reports" => "reports",
         "/exit-tax" => "exit-tax",
         "/review" => "quarantine",

@@ -669,6 +669,12 @@
       "saved": "Bestandsziel gespeichert.",
       "removed": "Bestandsziel entfernt."
     },
+    "sale": {
+      "description": "Wie viel du steuerfrei verkaufen kannst und was ein Verkauf kostet.",
+      "taxFree": "beim Verkauf steuerfrei",
+      "hint": "Sieh, wie viel Steuer ein Verkauf kostet",
+      "open": "Verkauf planen"
+    },
     "grid": {
       "statsTitle": "Kennzahlen",
       "gridAria": "Widgets der Übersicht",

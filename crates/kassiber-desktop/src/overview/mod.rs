@@ -24,6 +24,7 @@ pub(crate) mod holdings_model;
 pub(crate) mod l10n;
 mod menu;
 pub(crate) mod recent;
+mod sale;
 pub use recent::{counterparty_el, counterparty_label};
 mod stats;
 mod welcome;
@@ -976,6 +977,28 @@ pub static SCENES: &[crate::app::Scene] = &[
             ],
         );
         a.ov.edit.on = true;
+    }),
+    // The optional sale planner beside Key figures (Medium), and small beside Holding age.
+    ("overview-plan-sale", |a| {
+        home(
+            a,
+            &[
+                (W::Stats, Size::Medium),
+                (W::Sale, Size::Medium),
+                (W::Chart, Size::XLarge),
+            ],
+        )
+    }),
+    ("overview-plan-sale-small", |a| {
+        home(
+            a,
+            &[
+                (W::Sale, Size::Small),
+                (W::Age, Size::Small),
+                (W::Stats, Size::Medium),
+                (W::Chart, Size::XLarge),
+            ],
+        )
     }),
     // A goal ahead of the stack (₿150), Small and Medium side by side, for the layout variants.
     ("overview-goal-progress", |a| {
