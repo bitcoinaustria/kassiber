@@ -48,7 +48,7 @@ fn days(args: &Value) -> Result<i64, AppError> {
     Ok(days)
 }
 /// `_app_error_payload`.
-fn error_payload(error: &AppError) -> Value {
+pub(super) fn error_payload(error: &AppError) -> Value {
     dict([
         ("code", s(error.code.as_str())),
         ("message", s(redact_secret_text(&error.message))),
@@ -83,6 +83,23 @@ impl RealBook {
             .map_err(map_sqlite_error)
             .map_err(error)?
             .ok_or_else(|| AppError::new("not_found", "profile not found"))
+    }
+
+    /// The books recalculated with the prices just stored. A refusal does
+    /// not undo them, so it is part of the answer.
+    pub(super) fn recalculated(&mut self) -> Result<Value, AppError> {
+        match self.process_journals(None, None, false, &mut |_| {}) {
+            Ok(reply) => {
+                let result = reply.payload().clone();
+                reply.after_reply()?;
+                Ok(dict([("ok", Value::Bool(true)), ("result", result)]))
+            }
+            Err(failure) if failure.error.code != "internal_error" => Ok(dict([
+                ("ok", Value::Bool(false)),
+                ("error", error_payload(&failure.error)),
+            ])),
+            Err(failure) => Err(*failure.error),
+        }
     }
 
     pub(super) fn rates_rebuild(&mut self, args: &Value) -> Result<Value, AppError> {
@@ -194,18 +211,7 @@ impl RealBook {
                     return Err(failure);
                 }
             }
-            journals = match self.process_journals(None, None, false, &mut |_| {}) {
-                Ok(reply) => {
-                    let result = reply.payload().clone();
-                    reply.after_reply()?;
-                    dict([("ok", Value::Bool(true)), ("result", result)])
-                }
-                Err(failure) if failure.error.code != "internal_error" => dict([
-                    ("ok", Value::Bool(false)),
-                    ("error", error_payload(&failure.error)),
-                ]),
-                Err(failure) => return Err(*failure.error),
-            };
+            journals = self.recalculated()?;
         }
         kassiber_envelope::set(&mut payload, "reprice", reprice_payload);
         kassiber_envelope::set(&mut payload, "journals", journals);

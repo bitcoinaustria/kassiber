@@ -342,6 +342,18 @@ impl Viewer {
     pub fn decoding(&self) -> bool {
         self.sheets.iter().any(|s| !s.image.is_ready())
     }
+    /// Blocks until every page image, and the sharper one of the current page, is decoded.
+    #[cfg(all(test, feature = "tooling"))]
+    pub fn wait_decoded(&self) {
+        for image in self
+            .sheets
+            .iter()
+            .map(|s| &s.image)
+            .chain(self.detail.iter().map(|(_, image)| image))
+        {
+            image.wait().unwrap();
+        }
+    }
     pub fn failed(&self) -> bool {
         self.ticket.is_none() && !self.decoding() && !self.ready()
     }

@@ -139,8 +139,9 @@ fn embedded_catalog_has_every_definition() {
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
     // ui.wallets.checkpoints.check, ui.wallets.spend_cost, ui.profiles.settings
     // and ui.source_funds.evidence.inspect.
-    // Plus five Bitcoin account group tools and the address range read.
-    assert_eq!(tools().len(), 210);
+    // Plus five Bitcoin account group tools and the address range read,
+    // and the price history download.
+    assert_eq!(tools().len(), 211);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -172,6 +173,7 @@ fn embedded_catalog_has_every_definition() {
             "ui.chain_analysis.sources.run",
             "ui.backends.query",
             "ui.wallets.checkpoints.check",
+            "ui.rates.history.fetch",
         ]
     );
     // `REVERSIBLE_TOOLS` is the one place reversibility is assigned.

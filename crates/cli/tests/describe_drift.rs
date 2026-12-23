@@ -441,6 +441,12 @@ fn registry_catalog() -> Value {
         "the book environment choices"
     );
     let text = text
+        // `rates sync` comes before `rates rebuild`, which has the same text.
+        .replacen(
+            "Rate source (coinbase-exchange, mempool, kraken-csv, coingecko)",
+            kassiber_cli::spec::RATES_SYNC_SOURCE_HELP,
+            1,
+        )
         .replace("Maximum tool-loop iterations per turn (default: 16 for review, 8 otherwise).", kassiber_cli::spec::TOOL_LOOP_HELP)
         .replace(
             "Tax country for the book (CLI profile; currently supported: generic, at)",
