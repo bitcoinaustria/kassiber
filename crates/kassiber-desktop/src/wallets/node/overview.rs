@@ -165,7 +165,13 @@ fn head(app: &App, tk: &Tk, now: &Now) -> El {
         ("canReceive", Some(peers(tk)), now.receive),
         ("onChain", None, now.onchain),
     ] {
-        let Some(value) = value else { continue };
+        // What the node did not say is said to be unknown: the balance beside it lacks it.
+        let value = match value {
+            Some(value) => sens(m::btc(value), tabular(tk.tsm(500.0)), tk.fg, hide),
+            None => text(t("connections:node.result.unknownFee"))
+                .font(tk.tsm(500.0))
+                .color(tk.warn.text),
+        };
         let label = text(t(&format!("connections:node.overview.{key}")))
             .font(tk.txs(400.0))
             .color(tk.muted_fg);
@@ -179,7 +185,7 @@ fn head(app: &App, tk: &Tk, now: &Now) -> El {
                         .children(ink.map(|ink| dot(tk.r(0.5), ink)))
                         .child(label),
                 )
-                .child(sens(m::btc(value), tabular(tk.tsm(500.0)), tk.fg, hide)),
+                .child(value),
         );
     }
     row()

@@ -650,6 +650,12 @@ mod tests {
         assert!(!page.contains(&say("nothing")));
         assert!(page.contains(&tc("connections:node.result.unknown", 1, &[])));
 
+        // A balance without the on-chain part says that the part is missing.
+        let unread = |report: &mut Value| report["now"]["onchainMsat"] = Value::Null;
+        let unknown = format!("\n{}\n", say("unknownFee"));
+        assert!(shown(Tab::Overview, unread, false).contains(&unknown));
+        assert!(!shown(Tab::Overview, |_| (), false).contains(&unknown));
+
         let never = |report: &mut Value| report["summary"] = Value::Null;
         for open in [false, true] {
             let page = shown(Tab::Channels, never, open);
