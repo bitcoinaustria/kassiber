@@ -446,11 +446,14 @@ account"). No real export has confirmed them yet.
 
 Kassiber reads each file by its own tool's rule. A CoinTracking send is stored
 as the wallet debit with `amount_includes_fee`, and a fee larger than its
-amount is refused. An `Other Fee` row and a trade that name the same fee
-(exchange, time, asset and quantity) book it once; without such a row the fee
-the trade names is kept. The [export](#moving-to-cointracking-or-blockpit) and
+amount is refused. An `Other Fee` row in another crypto asset is a fee-only
+spend, like a fee a trade names. If both name the same fee (exchange, time,
+asset and quantity), it is booked once; without such a row the fee the trade
+names is kept. The [export](#moving-to-cointracking-or-blockpit) and
 the [comparison](#checking-cointracking-or-blockpit-against-the-book) follow
-the same rules. A Bitcoin receipt from which Blockpit takes a fee still books
+the same rules. A CoinTracking file that Kassiber itself wrote before
+2026-12-23 states a send without its fee: export it again instead of importing
+it. A Bitcoin receipt from which Blockpit takes a fee still books
 the amount before that fee.
 
 **CoinTracking imports from earlier builds** put the fee on top, so a purchase
@@ -461,9 +464,12 @@ Import the complete export again:
   counted in `updated`; process the journals afterwards. A price you set
   yourself stays, and a send a custody review anchors is named in
   `corrections_ignored`;
-- in a wallet that holds other crypto assets, receipts with a fee in the
-  received asset and doubled `Other Fee` rows need a clean start:
-  [undo the earlier run](#import-runs-and-rolling-one-back), then import again.
+- where the earlier reading stored other quantities (in a wallet that holds
+  other crypto assets: a receipt with a fee in the received asset, an
+  `Other Fee` row, a swap with a fee in what was given), the import stops with
+  `import_earlier_fee_reading` and writes nothing, so no transaction is booked
+  twice. [Undo the earlier run](#import-runs-and-rolling-one-back), then import
+  again.
 
 ### Assets: Bitcoin by default, other crypto assets by choice
 

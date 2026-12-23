@@ -612,11 +612,7 @@ fn assert_import_vectors(cases: &Json) {
                 .iter()
                 .find(|c| c["text"] == plain["text"])
             {
-                if !(name.starts_with("cointracking:")
-                    && cointracking_fee_departure(name, base, &outcome))
-                {
-                    assert_eq!(outcome["records"], base["records"], "{name}");
-                }
+                assert_eq!(outcome["records"], base["records"], "{name}");
             }
             continue;
         }
@@ -645,9 +641,6 @@ fn assert_import_vectors(cases: &Json) {
             );
             continue;
         }
-        if name.starts_with("cointracking:") && cointracking_fee_departure(name, case, &outcome) {
-            continue;
-        }
         match outcome.get("records") {
             Some(records) => assert_eq!(
                 kassiber_pytext::loads(&records.to_string()).unwrap(),
@@ -664,57 +657,6 @@ fn assert_import_vectors(cases: &Json) {
             }
         }
     }
-}
-
-/// The frozen vectors put CoinTracking's fee on top of amounts that already
-/// contain it (docs/reference/imports.md#fees-in-these-exports). A row that
-/// states a fee may differ in what the fee touches and in nothing else; any
-/// other row must match. Returns whether the case was such a departure.
-fn cointracking_fee_departure(name: &str, case: &Json, outcome: &Json) -> bool {
-    const FEE: [&str; 5] = [
-        "amount_includes_fee",
-        "fiat_rate",
-        "fiat_rate_exact",
-        "fiat_value",
-        "fiat_value_exact",
-    ];
-    // A fee above the amount said to contain it.
-    let refused = outcome["error"]["message"]
-        .as_str()
-        .is_some_and(|message| message.contains("with a larger fee of"));
-    let Some(frozen) = case["records"].as_array() else {
-        return refused;
-    };
-    let fee = |record: &Json| {
-        let raw: Json =
-            serde_json::from_str(record["fields"]["raw_json"].as_str().unwrap()).unwrap();
-        raw.as_object().unwrap().iter().any(|(key, value)| {
-            ["fee", "fee amount"].contains(&river::column(key).as_str())
-                && value.as_str().is_some_and(|v| {
-                    v.chars()
-                        .any(|c| kassiber_pytext::decimal_value(c as u32).is_some_and(|d| d > 0))
-                })
-        })
-    };
-    if !frozen.iter().any(fee) {
-        return false;
-    }
-    let Some(records) = outcome["records"].as_array() else {
-        assert!(refused, "{name}: {outcome}");
-        return true;
-    };
-    assert_eq!(records.len(), frozen.len(), "{name}");
-    for (new, old) in records.iter().zip(frozen) {
-        let (mut new, mut old) = (new.clone(), old.clone());
-        if fee(&old) {
-            for key in FEE {
-                new["fields"][key] = Json::Null;
-                old["fields"][key] = Json::Null;
-            }
-        }
-        assert_eq!(new, old, "{name}");
-    }
-    true
 }
 
 /// What the current code makes of one import vector: `{"records": [...]}`,

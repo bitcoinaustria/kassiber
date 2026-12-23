@@ -6402,6 +6402,26 @@
     "rule": "CoinTracking's send contains its fee; the comparison keeps the principal apart."
   },
   {
+    "id": "cross-csv-other-fee-once",
+    "file": "crates/reports/src/cross_check_csv.rs",
+    "find": "                Some(left) if standalone && *left > 0 => {",
+    "replace": "                Some(left) if false && standalone && *left > 0 => {",
+    "expect_failing": [
+      "cross_check_csv::tests::cointracking_fees_read_as_the_importer_reads_them"
+    ],
+    "rule": "An Other Fee row and the trade naming the same Bitcoin fee are one fee."
+  },
+  {
+    "id": "cross-csv-included-cash-fee",
+    "file": "crates/reports/src/cross_check_csv.rs",
+    "find": "if inbound && fee_cash.greater(&n)? {",
+    "replace": "if false {",
+    "expect_failing": [
+      "cross_check_csv::tests::cointracking_fees_read_as_the_importer_reads_them"
+    ],
+    "rule": "A cash fee cannot exceed the payment that contains it."
+  },
+  {
     "id": "platform-csv-cointracking-debit",
     "file": "crates/reports/src/platform_csv.rs",
     "find": "if event == \"fee\" || target == \"cointracking\" {",

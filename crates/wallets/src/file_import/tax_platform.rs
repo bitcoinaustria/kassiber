@@ -2,6 +2,7 @@ use super::exchange::Columns;
 use super::river::{abs, arithmetic, nonnegative, positive, repr, truth, zero};
 use super::*;
 use assets::{Scope, Tally};
+use std::collections::BTreeSet;
 
 const COINTRACKING_REQUIRED: &[&str] = &[
     "Type",
@@ -390,8 +391,8 @@ struct Parse<'a> {
     tally: Tally,
     /// How often each swap's economics occurred so far in the file.
     swaps: BTreeMap<String, usize>,
-    /// CoinTracking's `Other Fee` rows no trade has claimed yet.
-    other_fees: BTreeMap<OtherFee, usize>,
+    /// The rows whose third-currency fee an `Other Fee` row books.
+    other_fees: BTreeSet<usize>,
 }
 /// What ties an `Other Fee` row to the trade that names the same fee:
 /// the exchange, the moment, the asset and the exact quantity.
@@ -411,34 +412,21 @@ type OtherFee = (String, String, String, i64);
 /// what came in.
 /// <https://intercom.help/blockpit/en/articles/18487966-transfer-an-unsupported-exchange-csv-file-into-the-blockpit-excel-template-guide>
 fn fee_included(format: Format) -> bool {
+    #[cfg(test)]
+    if FEES_ON_TOP.with(std::cell::Cell::get) {
+        return false;
+    }
     format == Format::CoinTracking
 }
 
-impl Parse<'_> {
-    /// Whether an `Other Fee` row of the export already books this fee. Each
-    /// such row answers for one trade.
-    fn booked_as_other_fee(
-        &mut self,
-        c: &Columns,
-        code: &str,
-        fee: &PriceNumber,
-        index: usize,
-    ) -> Result<bool, AppError> {
-        if self.other_fees.is_empty() {
-            return Ok(false);
-        }
-        let Some(key) = other_fee(c, platform(self.format), code, fee, index)? else {
-            return Ok(false);
-        };
-        Ok(match self.other_fees.get_mut(&key) {
-            Some(left) if *left > 0 => {
-                *left -= 1;
-                true
-            }
-            _ => false,
-        })
-    }
+#[cfg(test)]
+thread_local! {
+    /// Reads CoinTracking as builds before 2026-12-23 did, so upgrade tests
+    /// start from the rows those builds really stored.
+    pub(super) static FEES_ON_TOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
+impl Parse<'_> {
     fn crypto(&self) -> bool {
         self.target.is_some_and(|t| t.scope == Scope::Crypto)
     }
@@ -613,30 +601,49 @@ fn other_fee(
     )))
 }
 
-/// The export's `Other Fee` rows, counted. A row this cannot read is left to
-/// the import, which names it.
-fn other_fees(rows: &[csv::Row], format: Format) -> BTreeMap<OtherFee, usize> {
+/// The rows (from 1) naming a third-currency fee that an `Other Fee` row of
+/// the export books. Each `Other Fee` row answers for one of them, chosen by
+/// content, so a reordered export reads the same. A row this cannot read is
+/// left to the import, which names it.
+fn booked_as_other_fees(rows: &[csv::Row], format: Format) -> BTreeSet<usize> {
     let provider = platform(format);
-    let mut found = BTreeMap::new();
+    let mut booked = BTreeSet::new();
     if !fee_included(format) {
-        return found;
+        return booked;
     }
+    let mut fees = BTreeMap::<OtherFee, usize>::new();
+    let mut named = Vec::new();
     for (index, row) in rows.iter().enumerate() {
+        let index = index + 1;
         let c = Columns::new(row);
-        if !type_key(c.get(provider.kind), provider).is_ok_and(|(_, key)| key == "other fee") {
-            continue;
-        }
-        let Some(code) = c.opt(provider.outgoing_asset).map(|v| asset(&v)) else {
-            continue;
+        let code = |names: &[&str]| c.opt(names).map(|v| asset(&v));
+        let label = format!("{} row {index}", provider.name);
+        let key = |code: &str, raw: Option<String>| {
+            let fee = fee_amount(raw, code, index, &label).ok()?;
+            other_fee(&c, provider, code, &fee, index).ok()?
         };
-        let label = format!("{} row {}", provider.name, index + 1);
-        if let Ok(Some(amount)) = number(c.get(provider.outgoing_amount), "Sent Amount", &label) {
-            if let Ok(Some(key)) = other_fee(&c, provider, &code, &amount, index + 1) {
-                *found.entry(key).or_default() += 1;
+        let sent = code(provider.outgoing_asset);
+        if type_key(c.get(provider.kind), provider).is_ok_and(|(_, key)| key == "other fee") {
+            if let Some(key) = sent.and_then(|code| key(&code, c.get(provider.outgoing_amount))) {
+                *fees.entry(key).or_default() += 1;
+            }
+        } else if let Some(fee) = code(provider.fee_asset) {
+            if Some(&fee) != sent.as_ref() && Some(&fee) != code(provider.incoming_asset).as_ref() {
+                if let Some(key) = key(&fee, c.get(provider.fee_amount)) {
+                    let raw = config::stored_json(&c.json());
+                    named.push((key, repeat::original(format, &raw), index));
+                }
             }
         }
     }
-    found
+    named.sort();
+    for (key, _, index) in named {
+        if let Some(left) = fees.get_mut(&key).filter(|left| **left > 0) {
+            *left -= 1;
+            booked.insert(index);
+        }
+    }
+    booked
 }
 
 /// Read the same captured rows for inspection and for a file import.
@@ -670,7 +677,7 @@ pub(super) fn parse_table(
         target,
         tally: Tally::default(),
         swaps: BTreeMap::new(),
-        other_fees: other_fees(&rows, format),
+        other_fees: booked_as_other_fees(&rows, format),
     };
     let mut occurrences = BTreeMap::<String, usize>::new();
     let mut result = vec![];
@@ -795,12 +802,8 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
     let standalone =
         inbound.is_none() && outbound.is_none() && p.held(fee_code.as_deref()).is_some();
     let mut sent_raw = c.get(provider.outgoing_amount);
-    if standalone && fee_charged {
-        if let (Some(code), Some(fee)) = (p.held(fee_code.as_deref()), &fee) {
-            if p.booked_as_other_fee(&c, &code, fee, index)? {
-                return Ok(vec![]);
-            }
-        }
+    if standalone && p.other_fees.contains(&index) {
+        return Ok(vec![]);
     }
     // A fiat-only row's fee in another crypto asset (a deposit charging BNB)
     // is a fee-only spend, unpriced: the unrelated fiat movement is not its
@@ -835,6 +838,27 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
     let Some(held) = inbound.clone().or(outbound.clone()) else {
         return Ok(vec![]);
     };
+    // The row stands for the fee of a trade, so it books like one: a fee-only
+    // spend, never a sale at the fee's value. A Bitcoin fee keeps the
+    // reference's standalone spend, as it does on a trade.
+    if fee_included(format)
+        && outbound.is_some()
+        && exchange::bitcoin(Some(&held)).is_none()
+        && type_key(c.get(provider.kind), provider)?.1 == "other fee"
+    {
+        let quantity = fee_amount(sent_raw, &held, index, &label)?;
+        let shared = Shared::of(&c, provider, index)?;
+        let external = shared.txid.clone().unwrap_or_default();
+        let (amount, fee) = assets::fee_only(quantity);
+        return Ok(vec![shared.unpriced(
+            format,
+            &external,
+            "outbound",
+            &held,
+            (&amount, &fee),
+            "fee",
+        )]);
+    }
     let bitcoin = exchange::bitcoin(Some(&held)).is_some();
     let leg = if bitcoin { "Bitcoin" } else { held.as_str() };
     let opposing = if inbound.is_some() {
@@ -876,13 +900,8 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
             .unwrap_or(false)
         {
             match p.held(fee_code.as_deref()) {
-                Some(code) => {
-                    let booked = match &fee {
-                        Some(fee) => p.booked_as_other_fee(&c, &code, fee, index)?,
-                        None => false,
-                    };
-                    third = (!booked).then(|| (code, fee_raw.clone()));
-                }
+                Some(_) if p.other_fees.contains(&index) => {}
+                Some(code) => third = Some((code, fee_raw.clone())),
                 None => {
                     let shown = fee_code
                         .clone()
@@ -1072,7 +1091,7 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
             }),
             tally: Tally::default(),
             swaps: BTreeMap::new(),
-            other_fees: BTreeMap::new(),
+            other_fees: BTreeSet::new(),
         };
         rows.extend(record(original, index, &mut narrow)?);
     } else if let Some((code, raw)) = third {
@@ -1224,10 +1243,8 @@ fn swap(
     let reference = format!("{}-swap:{digest}:{occurrence}", format.migration_kind());
     // The swap's identity above names the fee as the export states it, so an
     // earlier import of the same export keeps its reference.
-    if let Some((code, amount)) = &third {
-        if p.booked_as_other_fee(c, code, amount, index)? {
-            third = None;
-        }
+    if p.other_fees.contains(&index) {
+        third = None;
     }
     let in_fee = if included && exchange::bitcoin(Some(into)).is_none() {
         zero()
@@ -1270,6 +1287,69 @@ fn swap(
         ));
     }
     Ok(rows)
+}
+
+/// Refuses an export some of whose rows an earlier build stored in this
+/// wallet with other quantities. Until 2026-12-23 CoinTracking's fees were
+/// read as on top (`fee_included`): a receipt lost its fee twice, an `Other
+/// Fee` row and its trade both booked one fee, and that row was a sale. Such
+/// a row would not be recognised and would be booked beside its earlier self,
+/// so nothing is written until the earlier run is undone. Sends and prices of
+/// other rows are repaired in place (`FEE_INCLUSIVE_REPAIR`), except a swap's
+/// send, whose pair keeps the quantity it was reviewed with.
+pub(super) fn refuse_earlier_fee_reading(
+    conn: &Connection,
+    wallet: &str,
+    format: Format,
+    records: &[Record],
+) -> Result<(), AppError> {
+    if !fee_included(format) {
+        return Ok(());
+    }
+    let row = |fields: &Fields| {
+        let number = |key: &str| integer_or_zero(fields.get(key));
+        (
+            string(fields, "direction"),
+            string(fields, "asset"),
+            number("amount"),
+            number("fee"),
+            string(fields, "kind") == "swap" && number("amount_includes_fee") != 0,
+        )
+    };
+    let mut read = BTreeMap::<repeat::Proof, Vec<_>>::new();
+    for record in records {
+        if let Some(original) = repeat::original(format, &string(&record.fields, "raw_json")) {
+            read.entry(original).or_default().push(row(&record.fields));
+        }
+    }
+    let scope = Scope::of_wallet(conn, wallet)?;
+    let stored = query(
+        conn,
+        "SELECT direction,asset,amount,fee,amount_includes_fee,kind,raw_json FROM transactions WHERE wallet_id=? AND excluded=0",
+        &[Sql::Text(wallet.into())],
+    )?;
+    let earlier = stored
+        .iter()
+        .filter(|fields| {
+            // A narrowed scope reads fewer rows; that says nothing about fees.
+            (scope == Scope::Crypto || exchange::bitcoin(Some(&string(fields, "asset"))).is_some())
+                && repeat::original(format, &string(fields, "raw_json"))
+                    .and_then(|original| read.get(&original))
+                    .is_some_and(|rows| !rows.contains(&row(fields)))
+        })
+        .count();
+    if earlier == 0 {
+        return Ok(());
+    }
+    Err(AppError::new(
+        "import_earlier_fee_reading",
+        format!(
+            "{earlier} {} in this wallet from an earlier CoinTracking import {} a fee twice",
+            if earlier == 1 { "transaction" } else { "transactions" },
+            if earlier == 1 { "counts" } else { "count" },
+        ),
+    )
+    .with_hint("Undo that import run, then import the complete CoinTracking export again. Nothing was changed."))
 }
 
 fn query(conn: &Connection, sql: &str, args: &[Sql]) -> Result<Vec<Fields>, AppError> {

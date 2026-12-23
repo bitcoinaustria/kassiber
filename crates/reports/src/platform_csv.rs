@@ -657,13 +657,9 @@ mod tests {
                 Ok(result) => {
                     assert!(get(&result, "report_snapshot").is_none());
                     let bytes = std::fs::read(&path).unwrap();
-                    let mut frozen = case["content"].as_str().unwrap().to_owned();
-                    if frozen.starts_with("Type,Buy Amount,") {
-                        frozen = crate::cross_check_csv::cointracking_restated(&frozen);
-                    }
                     assert_eq!(
                         String::from_utf8(bytes).unwrap(),
-                        frozen,
+                        case["content"].as_str().unwrap(),
                         "{} bytes",
                         case["name"]
                     );
@@ -698,16 +694,7 @@ mod tests {
                 &kassiber_pyjson::dumps(&actual, &Default::default()).unwrap(),
             )
             .unwrap();
-            let mut expected = case["expected"].clone();
-            if let (Some(content), Some(bytes)) =
-                (case["content"].as_str(), expected.pointer_mut("/ok/bytes"))
-            {
-                if content.starts_with("Type,Buy Amount,") {
-                    let restated = crate::cross_check_csv::cointracking_restated(content);
-                    *bytes = restated.len().into();
-                }
-            }
-            assert_eq!(actual, expected, "{} payload", case["name"]);
+            assert_eq!(actual, case["expected"], "{} payload", case["name"]);
             assert_eq!(dump(conn), before, "{} tables", case["name"]);
             conn.execute_batch("ROLLBACK TO platform_fixture; RELEASE platform_fixture")
                 .unwrap();
