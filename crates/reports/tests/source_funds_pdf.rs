@@ -496,6 +496,20 @@ fn long_path_from_many_purchases_keeps_its_picture() {
     assert_eq!(table.len(), 42);
     let last = table.last().unwrap()[1].display(report_design::Lang::En);
     assert!(last.ends_with("Bank"), "{last}");
+    // A second batch entering later needs a tighter fold, still in one group each.
+    let mut two = report.clone();
+    for (i, to) in (0..4)
+        .map(|i| (i, "hop0"))
+        .chain((4..12).map(|i| (i, "hop1")))
+    {
+        two["simplified_flow"]["edges"][i]["to"] = json!(to);
+    }
+    let (map, _) = find(&two);
+    let map = map.unwrap();
+    let mut folded: Vec<_> = map.nodes.iter().map(|n| n.name.as_str()).collect();
+    folded.retain(|n| n.ends_with("more sources"));
+    folded.sort();
+    assert_eq!(folded, ["3 more sources", "7 more sources"]);
     // A gap the holder declared is never folded away.
     report["simplified_flow"]["edges"][27]["evidence_grade"] = json!("owner_declared_gap");
     let (map, _) = find(&report);

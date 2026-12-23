@@ -168,7 +168,6 @@ fn fit(mut hops: Vec<Hop>, stops: usize, dest: usize) -> Option<Picture> {
                         let h = &hops[i];
                         (h.to, h.style) == (to, style)
                             && style != "gap"
-                            && !more.contains_key(&h.from)
                             && hops.iter().filter(|o| o.from == h.from).count() == 1
                             && hops.iter().all(|o| o.to != h.from)
                     })
@@ -176,11 +175,23 @@ fn fit(mut hops: Vec<Hop>, stops: usize, dest: usize) -> Option<Picture> {
                 if leaves.len() < keep + 2 {
                     continue;
                 }
-                leaves.sort_by_key(|&i| (std::cmp::Reverse(hops[i].amount), hops[i].from));
+                // The largest keep their names; an earlier fold joins this one.
+                leaves.sort_by_key(|&i| {
+                    let h = &hops[i];
+                    (
+                        more.contains_key(&h.from),
+                        std::cmp::Reverse(h.amount),
+                        h.from,
+                    )
+                });
                 let folded: BTreeSet<_> = leaves.split_off(keep).into_iter().collect();
                 let amount = folded
                     .iter()
                     .try_fold(0i128, |sum, &i| sum.checked_add(hops[i].amount))?;
+                let count = folded
+                    .iter()
+                    .map(|&i| more.get(&hops[i].from).map_or(1, |m: &More| m.count))
+                    .sum();
                 let mut i = 0;
                 hops.retain(|_| {
                     i += 1;
@@ -195,7 +206,7 @@ fn fit(mut hops: Vec<Hop>, stops: usize, dest: usize) -> Option<Picture> {
                 more.insert(
                     next,
                     More {
-                        count: folded.len(),
+                        count,
                         sources: true,
                     },
                 );
