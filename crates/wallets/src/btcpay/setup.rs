@@ -39,6 +39,7 @@ pub fn reason(code: &str) -> Option<&'static str> {
         "lightning_bark_provenance" => "Kassiber can import this store's Bark wallet. Keep its Lightning invoices for reconciliation.",
         "plugin_payment_ledger" => "Plugin payment method: Kassiber books BTCPay's settled payments and completed payouts as the balance.",
         "cashu_payment_ledger" => "Kassiber books BTCPay's settled Cashu payments and completed payouts as the balance. Ecash exported from BTCPay's Cashu wallet by hand is not reported and needs its own record.",
+        "cashu_payment_ledger_from_now" => "This store keeps its Cashu ecash, so Kassiber books BTCPay's settled Cashu payments. Earlier ones may have been converted to Lightning and already be in a wallet you track, so booking starts with the first sync.",
         "cashu_settles_in_lightning" => "This store may pay Cashu on to Lightning, and a wallet in this book may already receive that money. Kassiber keeps the invoices as provenance so nothing counts twice. Choose the payment ledger if none of your tracked wallets receives this store's Lightning.",
         "cashu_lightning_tracked" => "This store may pay Cashu on to Lightning, and this book already tracks its Lightning wallet. A payment ledger could count the same money twice.",
         "plugin_rail" => "Plugin payment method in an unknown currency; invoices are kept as provenance.",
@@ -828,21 +829,37 @@ fn store_lightning_wallet<'a>(routes: &'a [Value], store: &Value) -> Option<&'a 
     })
 }
 
-/// [`store_lightning_wallet`] across every saved key for the same server.
-pub(crate) fn store_lightning_wallet_name(
+/// A tracked wallet that may receive the Cashu a store converts to
+/// Lightning, and whether it is known to be the store's: that wallet, else
+/// any Lightning wallet not linked to another store.
+pub(crate) fn cashu_receiver(
     conn: &Connection,
     profile: &str,
     backends: &Config,
     backend: &str,
     server_url: Option<&str>,
     store: &str,
-) -> Result<Option<String>> {
+) -> Result<Option<(String, bool)>> {
     let mut backends = backends.clone();
     backends.merge(conn)?;
     let mut names = same_server_backends(&backends, server_url)?;
     names.push(backend.to_lowercase());
     let existing = existing_routes(conn, profile, &names)?;
-    Ok(store_lightning_wallet(&existing, &s(store)).map(|r| text(field(r, "wallet"))))
+    if let Some(route) = store_lightning_wallet(&existing, &s(store)) {
+        return Ok(Some((text(field(route, "wallet")), true)));
+    }
+    let Value::List(wallets) = lightning_wallets(conn, profile)? else {
+        return Ok(None);
+    };
+    Ok(wallets
+        .iter()
+        .find(|wallet| {
+            !existing.iter().any(|route| {
+                field(route, "action") == &s("lightning_wallet")
+                    && field(route, "wallet") == field(wallet, "wallet")
+            })
+        })
+        .map(|wallet| (text(field(wallet, "wallet")), false)))
 }
 
 pub(crate) fn bark_ledger_review_required(
@@ -1224,6 +1241,8 @@ pub fn plan(
                 ("provenance_only", "cashu_lightning_tracked")
             } else if cashu_to_lightning && has_lightning {
                 ("provenance_only", "cashu_settles_in_lightning")
+            } else if has_lightning || store_lightning {
+                ("payment_ledger", "cashu_payment_ledger_from_now")
             } else {
                 ("payment_ledger", "cashu_payment_ledger")
             };
@@ -1310,13 +1329,17 @@ pub fn plan(
     // elsewhere. The default must not ask two routes to book the same payments.
     for method in &mut methods_list {
         if field(field(method, "recommendation"), "reason") == &s("cashu_payment_ledger")
-            && field(method, "cashu_mode") != &s("held")
             && bark_history_stores.contains(&text(field(method, "store_id")))
         {
+            let (action, why) = if field(method, "cashu_mode") == &s("held") {
+                ("payment_ledger", "cashu_payment_ledger_from_now")
+            } else {
+                ("provenance_only", "cashu_lightning_tracked")
+            };
             set(
                 method,
                 "recommendation",
-                recommendation("provenance_only", Value::Null, "cashu_lightning_tracked"),
+                recommendation(action, Value::Null, why),
             );
         }
         if field(field(method, "recommendation"), "reason") == &s("lightning_payment_ledger")

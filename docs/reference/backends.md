@@ -754,12 +754,30 @@ readable with the read-only key) and reports it as `cashu_mode`:
 BTCPay names no payment hash for converted ecash, so Kassiber cannot match
 such a payment to the Lightning receipt. When a wallet is linked to the
 store's Lightning, or its Bark wallet is imported, setup does not offer the
-ledger in the last two modes. A ledger sync asks for the mode again in that
-case and stops with `conflict` (`cashu_lightning_tracked`) unless it is
-`held`, so a mode changed after setup never counts a sale twice. A Lightning
-wallet that is tracked but not linked to the store does not stop a ledger
-chosen by hand.
+ledger in the last two modes, and a ledger that already exists stops with
+`conflict` (`cashu_lightning_tracked`) unless the store is or was known to
+keep its ecash. Each such sync asks for the mode again. A ledger
+chosen by hand in the last two modes books beside a Lightning wallet that is
+tracked but not linked to the store.
 
+The mode says nothing about the past: a store that keeps its ecash now may
+have converted it before. Beside a tracked Lightning wallet, a ledger
+therefore books only from a date on, `cashu_held_since` in the wallet's
+configuration. It is the first sync that saw `held`. Earlier payments stay
+records and are counted in the sync's `ledger.held_before_cashu_date`. If you
+know since when the store keeps its ecash, state it:
+
+```sh
+kassiber wallets update --wallet "Kiosk" --config '{"cashu_held_since": "2026-01-01"}'
+```
+
+- Payments a ledger booked before a Lightning wallet was linked to the store
+  stop the next sync (`cashu_history_unproven`) until the date is stated or
+  they are excluded.
+- When a sync sees the store convert, it keeps what is booked and holds back
+  everything new (`ledger.cashu_mode`). Booking resumes from the first sync
+  that sees the store keep its ecash again. A change and return between two
+  syncs is not seen.
 - With Hold When Trusted and a tracked Lightning wallet, the ecash the store
   keeps is not in any balance: BTCPay does not say which payments it kept.
 - Ecash exported from BTCPay's Cashu wallet is not reported to a read-only

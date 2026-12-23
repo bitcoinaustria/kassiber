@@ -8,6 +8,7 @@ use kassiber_net::test_support::HandledProvider;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const KEY: &str = "synthetic-btcpay-key";
@@ -42,13 +43,16 @@ struct Shop {
     hits: Arc<Mutex<Vec<String>>>,
     /// The plugin's `paymentModel`; `None` answers 404 (an older plugin).
     mode: Arc<Mutex<Option<&'static str>>>,
+    /// Lists one more sale.
+    extra: Arc<AtomicBool>,
 }
 
 impl Shop {
     fn start(cashu: bool, mode: Option<&'static str>) -> Self {
         let hits = Arc::new(Mutex::new(Vec::new()));
         let mode = Arc::new(Mutex::new(mode));
-        let (seen, current) = (hits.clone(), mode.clone());
+        let extra = Arc::new(AtomicBool::new(false));
+        let (seen, current, more) = (hits.clone(), mode.clone(), extra.clone());
         let server = HandledProvider::start(move |request| {
             let target = request.target.as_str();
             seen.lock().unwrap().push(target.to_owned());
@@ -79,9 +83,8 @@ impl Shop {
                     ),
                     None => (404, json!({"code": "not-found"})),
                 },
-                path if path.starts_with("/api/v1/stores/shop/invoices?") => (
-                    200,
-                    json!([
+                path if path.starts_with("/api/v1/stores/shop/invoices?") => {
+                    let mut sales = vec![
                         // 10,000 sats and a tip of 500 at the counter's rate.
                         sale("numo-sale", json!({"posData": basket()}), 10_500),
                         // The same basket on an ordered invoice is not Numo's,
@@ -89,22 +92,31 @@ impl Shop {
                         sale(
                             "ordered",
                             json!({"orderId": "o-1", "posData": basket()}),
-                            20_000
+                            20_000,
                         ),
                         sale(
                             "keypad",
                             json!({"itemDesc": "Payment of 30000 sats"}),
-                            30_000
+                            30_000,
                         ),
-                    ]),
-                ),
+                    ];
+                    if more.load(Ordering::Relaxed) {
+                        sales.push(sale("meanwhile", json!({}), 40_000));
+                    }
+                    (200, json!(sales))
+                }
                 path if path.starts_with("/api/v1/stores/shop/payouts?") => (200, json!([])),
                 _ => (400, json!({"code": "unexpected"})),
             };
             (status, body.to_string())
         })
         .unwrap();
-        Shop { server, hits, mode }
+        Shop {
+            server,
+            hits,
+            mode,
+            extra,
+        }
     }
 
     fn mode_reads(&self) -> usize {
@@ -254,14 +266,18 @@ fn ledger(root: &Path) -> String {
     ledgers[0]["label"].as_str().unwrap().to_owned()
 }
 
-/// Links the store's Lightning to the tracked wallet `Phoenix`.
-fn link_lightning(root: &Path) {
+fn create_phoenix(root: &Path) {
     ok(
         root,
         &[
             "wallets", "create", "--label", "Phoenix", "--kind", "phoenix",
         ],
     );
+}
+
+/// Links the store's Lightning to the tracked wallet `Phoenix`.
+fn link_lightning(root: &Path) {
+    create_phoenix(root);
     ok(
         root,
         &[
@@ -285,8 +301,6 @@ fn ecash_the_store_keeps_books_as_bitcoin_with_its_items() {
     let root = dir.path();
     let shop = Shop::start(true, Some("TrustedMintsOnly"));
     book(root, &shop);
-    // Even next to a tracked Lightning wallet: none of it gets there.
-    link_lightning(root);
     let method = cashu(root);
     assert_eq!(method["label"], "Cashu ecash", "{method}");
     assert_eq!(method["cashu_mode"], "held", "{method}");
@@ -387,6 +401,49 @@ fn ecash_paid_on_to_lightning_is_not_offered_twice() {
     }
 }
 
+fn state_held_since(root: &Path, label: &str, date: &str) {
+    let config = json!({"cashu_held_since": date}).to_string();
+    ok(
+        root,
+        &["wallets", "update", "--wallet", label, "--config", &config],
+    );
+}
+
+#[test]
+fn sales_from_before_the_store_kept_its_ecash_are_held_back() {
+    // Linked to the store or not, the Lightning wallet may hold old sales.
+    for linked in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let shop = Shop::start(true, Some("TrustedMintsOnly"));
+        book(root, &shop);
+        if linked {
+            link_lightning(root);
+        } else {
+            create_phoenix(root);
+        }
+        let method = cashu(root);
+        assert_eq!(method["recommendation"]["action"], "payment_ledger");
+        assert_eq!(
+            method["recommendation"]["reason"], "cashu_payment_ledger_from_now",
+            "{method}"
+        );
+        let label = ledger(root);
+        for _ in 0..2 {
+            let synced = ok(root, &["wallets", "sync", "--wallet", &label]);
+            let counts = &synced[0]["ledger"];
+            assert_eq!(synced[0]["imported"], 0, "{synced}");
+            assert_eq!(counts["held_before_cashu_date"], 3, "{synced}");
+            assert!(counts["cashu_held_since"].is_string(), "{synced}");
+        }
+        // The user knows the store never converted these.
+        state_held_since(root, &label, "2025-01-16");
+        let synced = ok(root, &["wallets", "sync", "--wallet", &label]);
+        assert_eq!(synced[0]["imported"], 3, "{synced}");
+        assert_eq!(synced[0]["ledger"]["held_before_cashu_date"], 0);
+    }
+}
+
 #[test]
 fn a_mode_changed_after_setup_stops_the_ledger() {
     let dir = tempfile::tempdir().unwrap();
@@ -395,24 +452,38 @@ fn a_mode_changed_after_setup_stops_the_ledger() {
     book(root, &shop);
     let label = ledger(root);
     let before = shop.mode_reads();
-    ok(root, &["wallets", "sync", "--wallet", &label]);
+    let sync = || run(root, &["wallets", "sync", "--wallet", &label], None).to_string();
+    let synced = ok(root, &["wallets", "sync", "--wallet", &label]);
+    assert_eq!(synced[0]["imported"], 3, "{synced}");
     assert_eq!(
         shop.mode_reads(),
         before,
         "no tracked Lightning, nothing to ask"
     );
 
+    // The linked wallet may already hold the sales booked here.
     link_lightning(root);
+    let refused = sync();
+    assert!(refused.contains("cashu_history_unproven"), "{refused}");
+    assert_eq!(shop.mode_reads(), before + 1);
+    state_held_since(root, &label, "2025-01-16");
     let synced = ok(root, &["wallets", "sync", "--wallet", &label]);
     assert_eq!(synced[0]["status"], "synced", "{synced}");
-    assert_eq!(shop.mode_reads(), before + 1);
 
-    *shop.mode.lock().unwrap() = Some("AutoConvert");
-    let refused = run(root, &["wallets", "sync", "--wallet", &label], None).to_string();
-    assert!(
-        refused.contains("may pay its Cashu payments on to 'Phoenix'"),
-        "{refused}"
-    );
+    // A sale from after the store starts converting is held back, and stays
+    // so once it keeps its ecash again; what was booked before stays.
+    shop.extra.store(true, Ordering::Relaxed);
+    for mode in ["AutoConvert", "TrustedMintsOnly", "TrustedMintsOnly"] {
+        *shop.mode.lock().unwrap() = Some(mode);
+        let synced = ok(root, &["wallets", "sync", "--wallet", &label]);
+        assert_eq!(synced[0]["imported"], 0, "{mode} {synced}");
+        assert_eq!(
+            synced[0]["ledger"]["held_before_cashu_date"], 1,
+            "{mode} {synced}"
+        );
+    }
+    let rows = ok(root, &["transactions", "list", "--wallet", &label]);
+    assert_eq!(rows.as_array().unwrap().len(), 3, "{rows}");
 }
 
 #[test]
@@ -474,4 +545,21 @@ fn an_import_never_brings_a_spendable_token_into_the_book() {
         }
     }
     assert!(files > 0);
+}
+
+#[test]
+fn a_ledger_the_store_never_kept_ecash_for_stops_beside_its_lightning() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let shop = Shop::start(true, Some("AutoConvert"));
+    book(root, &shop);
+    let label = ledger(root);
+    link_lightning(root);
+    let refused = run(root, &["wallets", "sync", "--wallet", &label], None).to_string();
+    assert!(
+        refused.contains("may pay its Cashu payments on to 'Phoenix'"),
+        "{refused}"
+    );
+    let rows = ok(root, &["transactions", "list"]);
+    assert_eq!(rows, json!([]), "{rows}");
 }

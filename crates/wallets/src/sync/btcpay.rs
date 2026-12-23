@@ -802,6 +802,97 @@ fn check_ledger_config(conn: &Connection, scope: &Scope<'_>, config: &Json) -> R
     Ok(())
 }
 
+/// Merges `changes` into the ledger's stored configuration.
+fn update_ledger_config(conn: &Connection, scope: &Scope<'_>, changes: Json) -> Result<()> {
+    conn.execute(
+        "UPDATE wallets SET config_json = json_patch(config_json, ?) WHERE profile_id = ? AND id = ?",
+        [
+            changes.to_string(),
+            scope.profile_id.to_owned(),
+            scope.wallet_id(),
+        ],
+    )
+    .map_err(crate::database_error)?;
+    Ok(())
+}
+
+/// From when a store's Cashu payments may be booked beside a Lightning wallet
+/// the book tracks; `None` when no such wallet can hold them already.
+///
+/// Cashu the store converts to Lightning arrives in that wallet too, and
+/// BTCPay names no payment hash that would show it. The plugin only states
+/// its mode now, so the past stays unproven until the user dates it.
+fn cashu_window(
+    env: &Env<'_>,
+    scope: &Scope<'_>,
+    backend: &Json,
+    config: &Json,
+    label: &str,
+    store: &str,
+) -> Result<Option<ledger::CashuWindow>> {
+    let name = text(&backend["name"]);
+    let receiver = setup::cashu_receiver(
+        env.conn,
+        scope.profile_id,
+        env.backends,
+        &name,
+        backend["url"].as_str(),
+        store,
+    )?;
+    let Some((owner, linked)) = receiver else {
+        return Ok(None);
+    };
+    let stated = |key: &str| config[key].as_str().filter(|v| !v.is_empty());
+    let held_since = stated(ledger::CASHU_HELD_SINCE);
+    let booked = ledger::has_active_rows(env.conn, scope.profile_id, &scope.wallet_id())?;
+    if !linked && held_since.is_none() && booked {
+        // The user chose this ledger next to a wallet not linked to the
+        // store, or tracked that wallet later.
+        return Ok(None);
+    }
+    let (client, grant) =
+        env.client("wallets.sync", &scope.binding(&name, store), backend, None)?;
+    let reads = fetch::Reads {
+        client: &client,
+        consent: &grant.0,
+        deadline: deadline(),
+        progress: env.progress,
+    };
+    let mode = fetch::cashu_mode(reads, store)?;
+    let book_from = stated(ledger::CASHU_BOOK_FROM);
+    let window = |since: &str, from: Option<&str>| ledger::CashuWindow {
+        held_since: since.to_owned(),
+        book_from: from.map(str::to_owned),
+        mode: mode.as_str(),
+    };
+    if mode == fetch::CashuMode::Held {
+        let now = crate::lifecycle::now(env.conn)?;
+        let resumed = book_from == Some(ledger::CASHU_CONVERTED);
+        return Ok(Some(window(
+            held_since.unwrap_or(&now),
+            if resumed { Some(&now) } else { book_from },
+        )));
+    }
+    if let Some(since) = held_since {
+        // What it booked while the store kept its Cashu stays; nothing new is
+        // proven until a sync sees the store keep it again.
+        return Ok(Some(window(since, Some(ledger::CASHU_CONVERTED))));
+    }
+    if !linked {
+        return Ok(None);
+    }
+    Err(AppError::new(
+        "conflict",
+        format!("Store {store} may pay its Cashu payments on to '{owner}', so '{label}' does not sync"),
+    )
+    .with_hint("Counting them in both wallets would overstate the balance and income. Archive this ledger and keep the store's Cashu invoices as provenance, or unlink the store's Lightning from that wallet if it does not receive them.")
+    .with_details(dict([
+        ("reason", s("cashu_lightning_tracked")),
+        ("wallet", s(owner.as_str())),
+        ("cashu_mode", s(mode.as_str())),
+    ])))
+}
+
 /// `_sync_btcpay_payment_ledger`: the store's provenance is the balance
 /// source, so a failed refresh or a double booking fails the sync.
 #[allow(clippy::too_many_arguments)]
@@ -852,41 +943,12 @@ fn payment_ledger(
             ])));
         }
     }
-    // Cashu the store converts to Lightning arrives in the store's Lightning
-    // wallet as well, and BTCPay names no payment hash that would show it.
-    // The mode can change after setup, so ask the plugin on each such sync.
-    if ids.iter().any(|id| id == methods::CASHU_PAYMENT_METHOD_ID) {
-        if let Some(owner) = setup::store_lightning_wallet_name(
-            env.conn,
-            scope.profile_id,
-            env.backends,
-            &name,
-            backend["url"].as_str(),
-            &store,
-        )? {
-            let (client, grant) =
-                env.client("wallets.sync", &scope.binding(&name, &store), backend, None)?;
-            let reads = fetch::Reads {
-                client: &client,
-                consent: &grant.0,
-                deadline: deadline(),
-                progress: env.progress,
-            };
-            let mode = fetch::cashu_mode(reads, &store)?;
-            if mode != fetch::CashuMode::Held {
-                return Err(AppError::new(
-                    "conflict",
-                    format!("Store {store} may pay its Cashu payments on to '{owner}', so '{label}' does not sync"),
-                )
-                .with_hint("Counting them in both wallets would overstate the balance and income. Archive this ledger and keep the store's Cashu invoices as provenance, or unlink the store's Lightning from that wallet if it does not receive them.")
-                .with_details(dict([
-                    ("reason", s("cashu_lightning_tracked")),
-                    ("wallet", s(owner.as_str())),
-                    ("cashu_mode", s(mode.as_str())),
-                ])));
-            }
-        }
-    }
+    // Checked before the invoices are read: a refusal stores nothing.
+    let cashu = if ids.iter().any(|id| id == methods::CASHU_PAYMENT_METHOD_ID) {
+        cashu_window(env, scope, backend, config, &label, &store)?
+    } else {
+        None
+    };
     let mut bark_status = None;
     if bark::is_bark_ledger(config) {
         // Bark plugin 0.10 and later serve the whole wallet: switch to it and
@@ -977,7 +1039,22 @@ fn payment_ledger(
             ("wallets", Value::List(wallets.into_iter().map(s).collect())),
         ])));
         }
-        let (records, counts) = ledger::records(conn, scope.profile_id, &store, &ids)?;
+        let (mut records, counts) = ledger::records(conn, scope.profile_id, &store, &ids)?;
+        let unproven = match &cashu {
+            Some(window) => {
+                let (keep, unproven) = ledger::split_unproven_cashu(
+                    conn,
+                    scope.profile_id,
+                    &wallet_id,
+                    records,
+                    window,
+                )?;
+                records = keep;
+                update_ledger_config(conn, scope, window.config())?;
+                unproven
+            }
+            None => 0,
+        };
         let (records, held) =
             ledger::split_tracked_elsewhere(conn, scope.profile_id, &wallet_id, records)?;
         let mut outcome = file_import::import_records(
@@ -1009,6 +1086,19 @@ fn payment_ledger(
             "held_tracked_elsewhere",
             Value::Int(held.len().into()),
         );
+        if let Some(window) = &cashu {
+            set(
+                &mut ledger_counts,
+                "held_before_cashu_date",
+                Value::Int(unproven.into()),
+            );
+            set(
+                &mut ledger_counts,
+                "cashu_held_since",
+                s(window.held_since.as_str()),
+            );
+            set(&mut ledger_counts, "cashu_mode", s(window.mode));
+        }
         let missing = get(&provenance, "payouts_permission_missing").is_some_and(truthy);
         let fields: Vec<(&str, Value)> = vec![
             ("backend", s(name.as_str())),

@@ -319,6 +319,89 @@ pub fn records(
     Ok((file_import::record_rows(out), counts_value(counts)))
 }
 
+/// The date from which the store is known to keep its Cashu: the first sync
+/// that saw it, or an earlier one the user states.
+pub const CASHU_HELD_SINCE: &str = "cashu_held_since";
+/// Set when a sync saw the store convert Cashu again: [`CASHU_CONVERTED`],
+/// then the sync that saw it keep Cashu once more.
+pub const CASHU_BOOK_FROM: &str = "cashu_book_from";
+pub const CASHU_CONVERTED: &str = "converted";
+
+/// Which Cashu payments a ledger beside a tracked Lightning wallet may book.
+pub struct CashuWindow {
+    pub held_since: String,
+    pub book_from: Option<String>,
+    /// The plugin's mode this sync read.
+    pub mode: &'static str,
+}
+
+impl CashuWindow {
+    pub fn config(&self) -> serde_json::Value {
+        serde_json::json!({
+            CASHU_HELD_SINCE: self.held_since,
+            CASHU_BOOK_FROM: self.book_from,
+        })
+    }
+    /// ISO UTC text: a plain date sorts before every time on that day.
+    fn proves(&self, occurred_at: &str) -> bool {
+        let from = self.book_from.as_deref().unwrap_or_default();
+        from != CASHU_CONVERTED && occurred_at >= self.held_since.as_str() && occurred_at >= from
+    }
+}
+
+pub fn has_active_rows(conn: &Connection, profile_id: &str, wallet_id: &str) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transactions WHERE profile_id = ? AND wallet_id = ? AND excluded = 0)",
+        [profile_id, wallet_id],
+        |row| row.get(0),
+    )
+    .map_err(database)
+}
+
+/// Holds back payments the store may have converted to Lightning, and counts
+/// them. Rows the ledger booked while it could prove them stay; ones booked
+/// before `held_since` stop the sync, as the Lightning wallet may hold them.
+pub fn split_unproven_cashu(
+    conn: &Connection,
+    profile_id: &str,
+    wallet_id: &str,
+    records: Vec<Row>,
+    window: &CashuWindow,
+) -> Result<(Vec<Row>, usize)> {
+    let booked: std::collections::BTreeSet<String> = rows(
+        conn,
+        "SELECT external_id FROM transactions WHERE profile_id = ? AND wallet_id = ? AND excluded = 0",
+        [profile_id, wallet_id],
+    )?
+    .iter()
+    .map(|row| or_text(field(row, "external_id")))
+    .collect();
+    let (mut keep, mut unproven, mut doubtful) = (Vec::new(), 0, 0);
+    for record in records {
+        let occurred = py_str(file_import::row_field(&record, "occurred_at"));
+        let known = booked.contains(&py_str(file_import::row_field(&record, "id")));
+        if known && occurred.as_str() < window.held_since.as_str() {
+            doubtful += 1;
+        } else if known || window.proves(&occurred) {
+            keep.push(record);
+        } else {
+            unproven += 1;
+        }
+    }
+    if doubtful > 0 {
+        return Err(AppError::new(
+            "conflict",
+            format!("{doubtful} Cashu payment(s) in this ledger may also be in a Lightning wallet you track"),
+        )
+        .with_hint("The store keeps its Cashu now, but BTCPay does not say whether it did when they were paid. Set cashu_held_since in this wallet's configuration to the date it started, or exclude those payments here.")
+        .with_details(dict([
+            ("reason", s("cashu_history_unproven")),
+            ("payments", Value::Int(doubtful.into())),
+        ])));
+    }
+    Ok((keep, unproven))
+}
+
 fn counts_value(counts: [i64; 3]) -> Value {
     dict([
         ("payments", Value::Int(counts[0].into())),
