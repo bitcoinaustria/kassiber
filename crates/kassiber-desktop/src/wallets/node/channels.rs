@@ -30,6 +30,24 @@ fn paid(msat: i64) -> String {
     }
 }
 
+/// What opening and closing cost, and that a part of it is not known.
+fn mining(tk: &Tk, fees: &Fees, hide: bool) -> El {
+    let num = |value: String, ink: Color| sens(value, crate::ui::table::num_style(tk), ink, hide);
+    let unknown = || t("connections:node.result.unknownFee");
+    match (fees.onchain, fees.unknown) {
+        (paid_fees, 0) => num(paid(-paid_fees), tk.muted_fg),
+        (0, _) => num(unknown(), tk.warn.text),
+        (paid_fees, _) => col()
+            .items_end()
+            .child(num(paid(-paid_fees), tk.muted_fg))
+            .child(
+                text(format!("+ {}", unknown()))
+                    .font(tk.txs(400.0))
+                    .color(tk.warn.text),
+            ),
+    }
+}
+
 /// The best result first, the closed channels after the open ones; then what no single
 /// channel explains.
 pub fn table(app: &App, cx: &Cx<App>, tk: &Tk, report: &Report) -> El {
@@ -74,11 +92,7 @@ pub fn table(app: &App, cx: &Cx<App>, tk: &Tk, report: &Report) -> El {
                 if fees.earned == 0 { tk.muted_fg } else { tk.fg },
             ),
             num(paid(-fees.rebalance), tk.muted_fg),
-            if fees.unknown > 0 && fees.onchain == 0 {
-                num(t("connections:node.result.unknownFee"), tk.warn.text)
-            } else {
-                num(paid(-fees.onchain), tk.muted_fg)
-            },
+            mining(tk, fees, hide),
             num(paid(fees.result), ink),
         ];
         trow(tk, &COLS, cells, last)

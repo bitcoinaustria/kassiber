@@ -2465,7 +2465,8 @@ node:
 opens the channel. **Details** has the node's identity, its state in the book
 and the balance checks. **Refresh** is the only action that contacts the node:
 it syncs the wallet, then reads the live snapshot, which adds the identity,
-recent forwards and a channel's fee policy. "Hide all" also blanks the
+recent forwards and a channel's fee policy. What the node left unanswered is
+named on the page until the next Refresh. "Hide all" also blanks the
 liquidity bars, and the result is left out while amounts are hidden.
 
 ### Connection detail: Status card

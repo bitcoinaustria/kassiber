@@ -222,6 +222,17 @@ pub fn page(
                 .wrap(),
         );
     }
+    if !st.unread.is_empty() {
+        let methods = st.unread.join(", ");
+        out = out.child(
+            text(tr("connections:node.unread", &[("methods", &methods)]))
+                .key("node-unread")
+                .role("status")
+                .font(tk.tsm(400.0))
+                .color(tk.warn.text)
+                .wrap(),
+        );
+    }
     out = out.child(tabs(tk, st.tab));
     let w = cx
         .layout_size("wallets-node")

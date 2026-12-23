@@ -19,7 +19,7 @@ use rune::{Cx, El, Key, KeyEvent, Tx};
 use serde_json::{Value, json};
 
 use super::conn::Conn;
-use crate::app::{App, Reply, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::tc;
 use crate::theme::Tk;
 
@@ -42,6 +42,17 @@ impl Tab {
     }
 }
 
+type Asked = Vec<(String, Ticket)>;
+
+/// Takes the connection whose request the answer `on_reply` is handling now belongs to.
+fn answered(app: &mut App, queue: fn(&mut State) -> &mut Asked) -> Option<String> {
+    let mut waiting = std::mem::take(queue(&mut app.wallets.node));
+    let at = waiting.iter().position(|(_, ticket)| ticket.answers(app));
+    let id = at.map(|at| waiting.remove(at).0);
+    *queue(&mut app.wallets.node) = waiting;
+    id
+}
+
 #[derive(Default)]
 pub struct State {
     /// The connection this state belongs to; another connection starts fresh.
@@ -60,11 +71,13 @@ pub struct State {
     pub open_channel: Option<String>,
     /// The copy button showing "Copied" (key, until app clock).
     pub copied: Option<(String, f64)>,
-    /// The connection of each Refresh in flight, in send order (replies come in order). Kept
-    /// across connections, so a reply for one never lands on another's page.
-    pub asked: std::collections::VecDeque<String>,
+    /// What the last Refresh could not read of the node (`method_errors`).
+    pub unread: Vec<String>,
+    /// The connection of each snapshot read in flight, with its request. Kept across
+    /// connections, so an answer finds the node it was asked of and no other's page.
+    pub asked: Asked,
     /// The same for the wallet syncs that come first.
-    pub syncing: std::collections::VecDeque<String>,
+    pub syncing: Asked,
 }
 
 /// The connection with its live snapshot merged in (`resolvedConnection.node`).
@@ -93,6 +106,7 @@ impl State {
             live: k.live,
             fetching: k.fetching,
             error: k.error,
+            unread: k.unread,
             asked: k.asked,
             syncing: k.syncing,
             result: k.result,
@@ -119,7 +133,7 @@ pub(super) fn switch(app: &mut App, id: &str, tab: Tab) {
     app.wallets.node = State {
         conn_id: Some(id.to_owned()),
         tab,
-        fetching: asked.iter().chain(&syncing).any(|pending| pending == id),
+        fetching: (asked.iter().chain(&syncing)).any(|(pending, _)| pending == id),
         asked,
         syncing,
         ..State::default()
@@ -173,14 +187,11 @@ pub fn sync(app: &mut App, id: &str) {
         "process_journals": true,
     });
     args["expected_scope"] = app.expected_scope();
-    if app
-        .send("ui.wallets.sync_checked", args, "wallets.node.sync")
-        .is_some()
-    {
-        app.wallets.node.fetching = true;
-        app.wallets.node.error = None;
-        app.wallets.node.syncing.push_back(id.to_owned());
-    }
+    let (_, ticket) = app.send_independent("ui.wallets.sync_checked", args, "wallets.node.sync");
+    let st = &mut app.wallets.node;
+    (st.fetching, st.error) = (true, None);
+    st.unread.clear();
+    st.syncing.push((id.to_owned(), ticket));
 }
 
 /// The node is in the book again: read the result from it, and the live snapshot from the
@@ -189,23 +200,28 @@ fn synced(app: &mut App, id: String) {
     if app.wallets.node.conn_id.as_deref() == Some(id.as_str()) {
         result::stale(app);
     }
-    if app
-        .send(
-            "ui.connections.node.snapshot",
-            json!({ "connection": id }),
-            "wallets.node.snapshot",
-        )
-        .is_some()
-    {
-        app.wallets.node.asked.push_back(id);
-    }
+    let (_, ticket) = app.send_independent(
+        "ui.connections.node.snapshot",
+        json!({ "connection": id }),
+        "wallets.node.snapshot",
+    );
+    app.wallets.node.asked.push((id, ticket));
+}
+
+/// The node's methods a sync that finished only in part could not read.
+fn unread(sync: &Value) -> Vec<String> {
+    let results = sync["results"].as_array().into_iter().flatten();
+    results
+        .filter_map(|r| r["method_errors"].as_object())
+        .flat_map(|errors| errors.keys().cloned())
+        .collect()
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         result::TAG | result::ACTIVITY_TAG => result::on_reply(app, tag, r),
         "wallets.node.sync" => {
-            let Some(id) = app.wallets.node.syncing.pop_front() else {
+            let Some(id) = answered(app, |st| &mut st.syncing) else {
                 return;
             };
             // Whatever the sync wrote, a failed one included, shows everywhere: in the
@@ -226,11 +242,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             };
             match refused {
                 Some(e) => finish(app, &id, Err(e)),
-                None => synced(app, id),
+                None => {
+                    if app.wallets.node.conn_id.as_deref() == Some(id.as_str()) {
+                        app.wallets.node.unread = unread(&r.data);
+                    }
+                    synced(app, id)
+                }
             }
         }
         "wallets.node.snapshot" => {
-            let Some(id) = app.wallets.node.asked.pop_front() else {
+            let Some(id) = answered(app, |st| &mut st.asked) else {
                 return;
             };
             let outcome = match &r.error {
@@ -258,6 +279,11 @@ fn finish(app: &mut App, id: &str, outcome: Result<Value, String>) {
                 1,
                 &[],
             ),
+        ),
+        // The page says what is missing.
+        Ok(_) if ours && !app.wallets.node.unread.is_empty() => (
+            ToastTone::Warning,
+            crate::i18n::t("connections:node.refreshedInPart"),
         ),
         // `recordConnectionSynced`.
         Ok(_) => (
@@ -350,6 +376,11 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-node-error", |a| {
         open_node(a);
         a.wallets.node.error = Some("lnd backend is not configured for this wallet".into());
+    }),
+    // SYNTHETIC: the last Refresh could not read everything.
+    ("wallets-node-partial", |a| {
+        open_populated(a, Tab::Channels);
+        a.wallets.node.unread = vec!["bkpr-listincome".into(), "listforwards".into()];
     }),
     ("wallets-node-populated", |a| {
         open_populated(a, Tab::Overview)
@@ -464,6 +495,33 @@ mod tests {
         answer(&mut a, &id, SYNC, refused);
         a.pump();
         assert!(!a.wallets.node.fetching && a.wallets.node.error.is_some());
+        assert!(asked(&a, SNAPSHOT).is_empty());
+
+        // What the node left unanswered stays on the page although its snapshot came.
+        sync(&mut a, "first");
+        let id = asked(&a, SYNC).pop().unwrap();
+        drop_answers(&mut a);
+        let part = json!({"results": [{"wallet": "Node first", "status": "partial",
+            "method_errors": {"listforwards": "timed out"}}]});
+        answer(&mut a, &id, SYNC, part);
+        a.pump();
+        let id = asked(&a, SNAPSHOT).pop().unwrap();
+        drop_answers(&mut a);
+        answer(&mut a, &id, SNAPSHOT, json!({"alias": "first"}));
+        a.pump();
+        assert!(!a.wallets.node.fetching && a.wallets.node.error.is_none());
+        assert_eq!(a.wallets.node.unread, ["listforwards"]);
+
+        // An answer the page no longer waits for is not taken for a newer request's.
+        sync(&mut a, "first");
+        let old = asked(&a, SYNC).pop().unwrap();
+        a.wallets.node = State::default();
+        switch(&mut a, "first", Tab::Overview);
+        sync(&mut a, "first");
+        drop_answers(&mut a);
+        answer(&mut a, &old, SYNC, json!({"results": []}));
+        a.pump();
+        assert!(a.wallets.node.fetching && a.wallets.node.error.is_none());
         assert!(asked(&a, SNAPSHOT).is_empty());
     }
 

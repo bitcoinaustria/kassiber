@@ -940,7 +940,9 @@
       "transactions": "Transaktionen",
       "kassiberId": "Kassiber-ID"
     },
-    "neverSyncedCln": "Einmal aktualisieren, um zu sehen, was dieser Node verdient hat und was seine Channels gekostet haben. Core Lightning braucht dafür sein Bookkeeper-Plugin."
+    "neverSyncedCln": "Einmal aktualisieren, um zu sehen, was dieser Node verdient hat und was seine Channels gekostet haben. Core Lightning braucht dafür sein Bookkeeper-Plugin.",
+    "refreshedInPart": "Nur teilweise aktualisiert",
+    "unread": "Dein Node hat {{methods}} nicht beantwortet. Was davon abhängt, fehlt oder stammt von der letzten vollständigen Aktualisierung."
   },
   "utxos": {
     "title": "UTXOs",

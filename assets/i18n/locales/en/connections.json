@@ -940,7 +940,9 @@
       "transactions": "Transactions",
       "kassiberId": "Kassiber ID"
     },
-    "neverSyncedCln": "Refresh once to see what this node earned and what its channels cost. Core Lightning needs its bookkeeper plugin for this."
+    "neverSyncedCln": "Refresh once to see what this node earned and what its channels cost. Core Lightning needs its bookkeeper plugin for this.",
+    "refreshedInPart": "Refreshed in part",
+    "unread": "Your node did not answer {{methods}}. What depends on it is missing or from the last complete refresh."
   },
   "utxos": {
     "title": "UTXOs",

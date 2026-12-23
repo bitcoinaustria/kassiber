@@ -130,7 +130,7 @@ pub fn mount(
             fees.push(fee(key, m::btc_signed(-paid), tk.fg));
         }
     }
-    if ch.fees.unknown > 0 && ch.fees.onchain == 0 {
+    if ch.fees.unknown > 0 {
         let unknown = t("connections:node.result.unknownFee");
         fees.push(fee("mining", unknown, tk.warn.text));
     }
