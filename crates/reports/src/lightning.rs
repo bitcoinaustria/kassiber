@@ -259,14 +259,17 @@ fn funded_elsewhere(
 ) -> Result<Option<(i64, Option<i64>)>> {
     let found = rows(
         conn,
-        "SELECT SUM(fee) AS fee, MIN(occurred_at) AS at,
+        "SELECT MAX(fee) AS fee, MIN(fee) AS least, MIN(occurred_at) AS at,
              (SELECT COUNT(DISTINCT wallet_id||' '||channel_id) FROM lightning_node_records
               WHERE profile_id=?1 AND record_type='channel_cost' AND tag='open' AND txid=?2) AS channels
          FROM transactions
          WHERE profile_id=?1 AND external_id=?2 AND direction='outbound' AND fee>0",
         params![py_str(&connection.profile_id), txid],
     )?;
-    Ok(found.first().filter(|row| int(row, "fee") > 0).map(|row| {
+    // Several wallets of the book may have recorded the one transaction, each
+    // with its whole fee. Where they disagree the fee is not known.
+    let agreed = |row: &&Value| int(row, "fee") > 0 && int(row, "fee") == int(row, "least");
+    Ok(found.first().filter(agreed).map(|row| {
         let share = int(row, "fee") / int(row, "channels").max(1);
         (share, seconds(&word(row, "at")))
     }))

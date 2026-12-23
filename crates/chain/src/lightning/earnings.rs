@@ -352,7 +352,12 @@ pub fn lnd_earning_records(
     records.extend(lnd_wallet::rebalance_days(history)?.rows("rebalance_day")?);
 
     let chain = LndChain::new(channels.transactions);
-    let rows: Vec<(&Value, bool)> = (channels.open.iter().map(|row| (row, false)))
+    // A channel that closed between the two reads is in both answers: it is closed.
+    let gone: std::collections::BTreeSet<PyStr> =
+        channels.closed.iter().filter_map(point).collect();
+    let still_open = |row: &&Value| point(row).is_none_or(|point| !gone.contains(&point));
+    let rows: Vec<(&Value, bool)> = (channels.open.iter().filter(still_open))
+        .map(|row| (row, false))
         .chain(channels.closed.iter().map(|row| (row, true)))
         .collect();
     // One funding transaction may open several of the node's channels.

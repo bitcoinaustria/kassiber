@@ -715,6 +715,9 @@ fn lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed() {
         {"channel_point": "remote:0", "chan_id": "139637976793088", "capacity": "5000000",
          "initiator": false, "private": true, "peer_alias": "Their name", "local_balance": "1000",
          "commit_fee": "2811", "pending_htlcs": [{"incoming": false, "amount": "50"}]},
+        // It closed between the two reads and is in both answers.
+        {"channel_point": format!("{funding}:1"), "chan_id": "168225279115265", "capacity": "2000000",
+         "initiator": true, "local_balance": "1999301", "commit_fee": "699"},
     ]));
     let hash = id("ab");
     let part = |channel: &str, fee: &str| {
