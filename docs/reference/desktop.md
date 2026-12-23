@@ -1132,9 +1132,13 @@ addresses, their activity and balances. Chat asks you to confirm each
 range. MCP follows the host's approval policy. Neither can export the CSV.
 
 Overview shows a readiness action when the book needs attention. It takes
-you to the issue or reprocesses stale journals in place. A new book offers
-its first connection here. When there is no action or sync status, the
+you to the issue or reprocesses stale journals in place. When there is no action or sync status, the
 widgets start at the top of the page.
+
+A book without connections and transactions asks where they are instead of
+showing empty widgets: search, a wallet, an exchange or a file. Each choice
+opens Add connection. **Explore first** shows the widgets until the book
+is opened again. Node setup and missing Core credentials come first.
 
 Use **More actions** to edit the layout or open a widget's context menu
 to resize or remove it. The grid fits up to six columns and drops to a
