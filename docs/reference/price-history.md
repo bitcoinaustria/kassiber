@@ -24,8 +24,8 @@ card in Review offers the same. One press (`ui.rates.history.fetch`, CLI
 
 The download runs beside the app and holds no part of the book. Only the
 finished prices are written, in one transaction. A failure keeps the coins read
-before it and names the reason. Switching the book, locking or going offline
-stops it.
+before it and names the reason. Switching the book, locking, going offline or
+stopping the chat that started it stops it.
 
 `ui.rates.history.status` lists the coins from the book alone. Opening the page
 or Review contacts nobody; offline mode and `KASSIBER_NO_EGRESS` refuse the

@@ -1035,6 +1035,8 @@ fn an_assistant_price_download_leaves_the_request_loop_free() {
         /// Every worker started, and how often its answer was asked for.
         asked: Vec<(std::thread::ThreadId, i64)>,
         interrupted: i64,
+        /// Downloads ended with the book.
+        ended: usize,
     }
     impl Book for Prices {
         fn connection_request(
@@ -1056,7 +1058,10 @@ fn an_assistant_price_download_leaves_the_request_loop_free() {
             id: std::thread::ThreadId,
             mode: FinishRead,
         ) -> Option<Result<Value, AppError>> {
-            assert!(mode == FinishRead::Poll);
+            if mode != FinishRead::Poll {
+                self.ended += 1;
+                return Some(Err(AppError::new("cancelled", "closed")));
+            }
             let at = self.asked.iter().position(|(of, _)| *of == id).unwrap();
             self.asked[at].1 += 1;
             // The one started later is done first.
@@ -1139,4 +1144,17 @@ fn an_assistant_price_download_leaves_the_request_loop_free() {
         daemon.finish_connections(FinishRead::Poll).unwrap();
     }
     assert_eq!(daemon.assistant_prices.len(), 1);
+
+    // Stopping the chat stops its download at once, and the slot is free when
+    // the worker is done.
+    let last = running(daemon.assistant_prices(PriceStep::Start(&args)));
+    let stopped = daemon.assistant_prices(PriceStep::Stop(last));
+    assert_eq!(stopped.err().unwrap().code, "cancelled");
+    for _ in 0..3 {
+        daemon.finish_connections(FinishRead::Poll).unwrap();
+    }
+    assert_eq!(daemon.assistant_prices.len(), 1);
+    // Closing or changing the book ends the rest.
+    daemon.finish_connections(FinishRead::Cancel).unwrap();
+    assert!(daemon.assistant_prices.is_empty());
 }

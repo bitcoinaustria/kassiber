@@ -666,8 +666,12 @@ fn mutate(
                 let Some(id) = running else {
                     return Ok(answer);
                 };
-                step = PriceStep::Ask(id);
                 std::thread::sleep(std::time::Duration::from_millis(100));
+                step = if host.stopped() {
+                    PriceStep::Stop(id)
+                } else {
+                    PriceStep::Ask(id)
+                };
             }
         }
         "ui.rates.rebuild" | "ui.rates.latest" | "ui.maintenance.configure" => {
