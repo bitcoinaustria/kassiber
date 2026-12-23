@@ -58,6 +58,185 @@ impl Frame {
     }
 }
 
+/// The ground between a line and `foot` in horizontal bands, each with its middle
+/// height: Rune's shapes have no gradient fill. Bands meet on whole points, so hard-edged fills
+/// leave neither seams nor overlaps.
+fn area_bands(line: &[[f32; 2]], foot: f32) -> Vec<(Vec<[f32; 2]>, f32)> {
+    // The tint is faint: more bands than its colour has 8-bit steps would only cost frame time.
+    const BANDS: f32 = 45.0;
+    let peak = line.iter().map(|p| p[1]).fold(foot, f32::min).floor();
+    let foot = foot.round();
+    let step = ((foot - peak) / BANDS).ceil().max(2.0);
+    let mut out = Vec::new();
+    let mut top = peak;
+    while top < foot {
+        let low = (top + step).min(foot);
+        let mid = (top + low) / 2.0;
+        // The stretches where the line is above the band's low edge, its top cut at the band's.
+        let mut run: Vec<[f32; 2]> = Vec::new();
+        let mut close = |run: &mut Vec<[f32; 2]>| {
+            if let (Some(a), Some(b)) = (run.first().copied(), run.last().copied())
+                && b[0] > a[0]
+            {
+                run.push([b[0], low]);
+                run.push([a[0], low]);
+                out.push((std::mem::take(run), mid));
+            }
+            run.clear();
+        };
+        let push = |run: &mut Vec<[f32; 2]>, p: [f32; 2]| {
+            // Only the ends of a flat stretch matter.
+            if let [.., a, b] = run[..]
+                && a[1] == p[1]
+                && b[1] == p[1]
+            {
+                run.pop();
+            }
+            run.push(p);
+        };
+        for w in line.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let at = |y: f32| [a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]), y];
+            if a[1] < low && run.is_empty() {
+                push(&mut run, [a[0], a[1].max(top)]);
+            }
+            // Where the segment crosses the band's edges, in its own direction.
+            let mut cuts: Vec<f32> = [top, low]
+                .into_iter()
+                .filter(|y| (a[1] < *y) != (b[1] < *y))
+                .collect();
+            if a[1] > b[1] {
+                cuts.reverse();
+            }
+            for y in cuts {
+                push(&mut run, at(y));
+                if y == low && b[1] >= low {
+                    close(&mut run);
+                }
+            }
+            if b[1] < low {
+                push(&mut run, [b[0], b[1].max(top)]);
+            }
+        }
+        close(&mut run);
+        top = low;
+    }
+    out
+}
+
+/// The step of the received and sent columns a hovered plot column falls in.
+fn hovered_flow(c: &Ctx, hover: Option<usize>) -> Option<usize> {
+    let p = c.geo.plot.get(hover?)?;
+    let day = (p.sort_ms / super::data::DAY_MS).floor() as i64;
+    c.geo
+        .flows
+        .iter()
+        .position(|f| (f.first..f.end).contains(&day))
+}
+
+/// The room between the caption's line and the tallest column.
+const FLOW_CAPTION: f32 = 24.0;
+
+/// What came in and went out per day, week or month: a pair of columns each at the foot of the
+/// Price lens' full window, on one scale of their own.
+fn flow_columns(c: &Ctx, mut shape: Shape, hover: Option<usize>) -> Shape {
+    let (tk, f) = (c.tk, c.frame);
+    let room = c.lane_h() - FLOW_CAPTION;
+    let most = c
+        .geo
+        .flows
+        .iter()
+        .map(|b| b.received.max(b.sent))
+        .fold(0.0, f64::max);
+    let on = hovered_flow(c, hover);
+    let dim = c.dim(SeriesKey::Events, 1.0, 0.3);
+    for (i, b) in c.geo.flows.iter().enumerate() {
+        let x = |day: i64| {
+            c.x_ms(day as f64 * super::data::DAY_MS)
+                .clamp(f.left, f.right)
+        };
+        let (x0, x1) = (x(b.first), x(b.end));
+        let w = ((x1 - x0) * 0.36).clamp(1.0, 14.0);
+        let mid = (x0 + x1) / 2.0;
+        let alpha = dim
+            * match on {
+                None => 0.7,
+                Some(o) if o == i => 1.0,
+                Some(_) => 0.35,
+            };
+        for (v, left, ink) in [
+            (b.received, mid - w - 0.5, tk.flow_in),
+            (b.sent, mid + 0.5, tk.flow_out),
+        ] {
+            if v > 0.0 {
+                // The smallest amount still shows that something moved.
+                let h = ((v / most) as f32 * room).max(1.5);
+                let r = (w / 4.0).min(h / 2.0).min(2.0);
+                shape = shape.rounded_rect_corners(
+                    [left, f.bottom - h, w, h],
+                    [r, r, 0.0, 0.0],
+                    ink.alpha(alpha),
+                );
+            }
+        }
+    }
+    shape.line(
+        [f.left, f.bottom],
+        [f.right, f.bottom],
+        1.0,
+        LineCap::Butt,
+        tk.border,
+    )
+}
+
+/// What the columns are, or the hovered step's two amounts.
+fn flow_caption(c: &Ctx, hover: Option<usize>) -> El {
+    use super::data::FlowStep;
+    let tk = c.tk;
+    let st = tk.t2xs(500.0).features("'tnum' 1");
+    let out = row()
+        .key(format!("flow-caption-{}", c.view as usize))
+        .absolute(c.frame.left, c.frame.bottom - c.lane_h())
+        .gap(tk.r(0.75))
+        .inert();
+    let Some(b) = hovered_flow(c, hover).map(|i| c.geo.flows[i]) else {
+        let key = match c.geo.flow_step {
+            FlowStep::Day => "overview:treasury.flowsPer.day",
+            FlowStep::Week => "overview:treasury.flowsPer.week",
+            FlowStep::Month => "overview:treasury.flowsPer.month",
+        };
+        return out.child(text(crate::i18n::t(key)).font(st).color(tk.muted_fg));
+    };
+    let first = Day::from_epoch_days(b.first);
+    let when = match c.geo.flow_step {
+        FlowStep::Day => first.long_ui(),
+        FlowStep::Week => format!(
+            "{} \u{2013} {}",
+            first.month_day_ui(),
+            Day::from_epoch_days(b.end - 1).month_day_ui()
+        ),
+        FlowStep::Month => first.month_year_ui(),
+    };
+    let figure = |key: &str, v: f64, ink: Color| {
+        row()
+            .gap(tk.r(0.25))
+            .child(text(crate::i18n::t(key)).font(st).color(tk.muted_fg))
+            .child(crate::ui::sensitive(
+                format::btc(v, 8, false),
+                st,
+                ink,
+                c.hide,
+            ))
+    };
+    out.child(text(when).font(st).color(tk.fg))
+        .child(figure(
+            "overview:widgets.flows.received",
+            b.received,
+            tk.flow_in,
+        ))
+        .child(figure("overview:widgets.flows.spent", b.sent, tk.flow_out))
+}
+
 /// Splits a polyline into dashes of `on`/`off` points.
 pub fn dashed(points: &[[f32; 2]], on: f32, off: f32) -> Vec<Vec<[f32; 2]>> {
     let mut out = Vec::new();
@@ -251,12 +430,31 @@ impl Ctx<'_> {
     fn price_band(&self) -> (f64, f64) {
         let (over, under) = match self.geo.lens {
             Lens::Balance => (0.0, 0.0),
-            Lens::Price => (14.0, 22.0),
+            Lens::Price => (14.0, 22.0 + self.lane_h()),
         };
         (
             (self.frame.top + over) as f64,
             (self.frame.bottom - under) as f64,
         )
+    }
+    /// The height the received and sent columns take at the foot of the plot, caption included.
+    fn lane_h(&self) -> f32 {
+        if self.geo.flows.is_empty() {
+            0.0
+        } else {
+            ((self.frame.bottom - self.frame.top) * 0.2).clamp(52.0, 132.0)
+        }
+    }
+    /// Where the lines' own part of the plot ends: over the columns' lane, or at the plot's foot.
+    fn lines_bottom(&self) -> f32 {
+        self.frame.bottom - self.lane_h()
+    }
+    /// The tint at height `y` under the price line: strongest at its `peak`, gone at the foot.
+    fn price_tint(&self, y: f32, peak: f32) -> Color {
+        let foot = self.lines_bottom();
+        let t = ((y - peak) / (foot - peak).max(1.0)).clamp(0.0, 1.0);
+        self.price_ink()
+            .alpha(self.dim(SeriesKey::Price, 0.2, 0.06) * (1.0 - t))
     }
     /// The height of an activity dot, on the line its lens is about.
     fn y_marker(&self, e: &super::data::Ev) -> f32 {
@@ -467,7 +665,7 @@ pub fn plot(
                 Some(v),
                 match geo.basis_off {
                     None => c.y_price(v),
-                    Some(Beyond::Below) => f.bottom - 7.5,
+                    Some(Beyond::Below) => c.lines_bottom() - 7.5,
                     Some(Beyond::Above) => f.top + 7.5,
                 },
                 tk.chart_basis,
@@ -479,6 +677,12 @@ pub fn plot(
                 false,
             );
         }
+    }
+
+    let mut lane: Vec<El> = Vec::new();
+    if !geo.flows.is_empty() {
+        shape = flow_columns(c, shape, hover);
+        lane.push(flow_caption(c, hover));
     }
 
     // Lines.
@@ -503,6 +707,7 @@ pub fn plot(
             over_card(col, c.backing),
         );
     }
+    let mut ground: Option<El> = None;
     if c.vis.price {
         let xy: Vec<[f32; 2]> = collect(&|p| p.l_price, &|v| c.y_price(v))
             .into_iter()
@@ -513,6 +718,21 @@ pub fn plot(
         } else {
             (0.72, Some((3.0, 5.0)), 1.6)
         };
+        if price_lens {
+            // Its own canvas: hovering redraws the marks over it, never the tint.
+            let peak = xy.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+            let mut tint = Shape::new();
+            for (band, y) in area_bands(&xy, c.lines_bottom()) {
+                tint = tint.fill_crisp(band, c.price_tint(y, peak));
+            }
+            ground = Some(
+                canvas(tint)
+                    .key(format!("plot-ground-{vk}"))
+                    .absolute(0.0, 0.0)
+                    .size(f.w, f.h)
+                    .inert(),
+            );
+        }
         let col = c.price_ink().alpha(c.dim(SeriesKey::Price, rest, 0.2));
         shape = stroke_dashed(
             shape,
@@ -688,7 +908,12 @@ pub fn plot(
         }
         // Crosshair: the horizontal line at the pointer, its value on each axis, and the date.
         if let Some(y) = ui.cross_y[v].filter(|y| ui.crosshair && *y >= f.top && *y <= f.bottom) {
-            for d in dashed(&[[f.left, y], [f.right, y]], 3.0, 3.0) {
+            // The columns have a scale of their own: no price is read off over them.
+            let on_lines = y <= c.lines_bottom();
+            for d in dashed(&[[f.left, y], [f.right, y]], 3.0, 3.0)
+                .into_iter()
+                .filter(|_| on_lines)
+            {
                 shape = shape.stroke_with(d, false, 1.0, LineCap::Butt, hair);
             }
             let tag = |label: String, x: f32, y: f32, right_aligned: bool, centred: bool| {
@@ -724,7 +949,7 @@ pub fn plot(
                 };
                 cursor_els.push(tag(label, f.left - 4.0, y, true, false));
             }
-            if right_axis && (c.vis.price || c.vis.portfolio_value || c.vis.basis) {
+            if right_axis && on_lines && (c.vis.price || c.vis.portfolio_value || c.vis.basis) {
                 let (top, bottom) = c.price_band();
                 let val = geo.price_axis.value_at(y as f64, top, bottom);
                 cursor_els.push(tag(fiat_label(val), f.right + 2.0, y, false, false));
@@ -921,6 +1146,7 @@ pub fn plot(
             s.chart.reset_zoom(view);
             tx.instant();
         })
+        .children(ground)
         .child(
             canvas(shape)
                 .key(format!("plot-shape-{vk}"))
@@ -929,6 +1155,7 @@ pub fn plot(
                 .inert(),
         )
         .children(labels)
+        .children(lane)
         .children(extremes.into_iter().map(|(_, el)| el))
         .children(dots)
         // The last-value tags sit in the gutters, off the lines and dots.
@@ -962,7 +1189,7 @@ pub fn plot(
                     None,
                     None,
                     Some(f.w - f.right + 6.0),
-                    Some(f.h - f.bottom + 6.0),
+                    Some(f.h - c.lines_bottom() + 6.0),
                 )
                 .radius(h / 2.0)
                 .fill(tk.popover)
@@ -1165,6 +1392,12 @@ fn extreme_labels(c: &Ctx) -> Vec<(CountLabel, El)> {
         return vec![];
     };
     let st = tk.t2xs(500.0).features("'tnum' 1");
+    let peak = c.y_price(
+        geo.plot
+            .iter()
+            .filter_map(|p| p.l_price)
+            .fold(f64::NEG_INFINITY, f64::max),
+    );
     ["overview:treasury.priceHigh", "overview:treasury.priceLow"]
         .into_iter()
         .zip(extremes)
@@ -1198,7 +1431,12 @@ fn extreme_labels(c: &Ctx) -> Vec<(CountLabel, El)> {
                     .key(format!("price-extreme-{i}-{}", c.view as usize))
                     .absolute(left - 3.0, top)
                     .px(3.0)
-                    .fill(c.backing)
+                    .fill(if i == 0 {
+                        c.backing
+                    } else {
+                        // Under the line: the ground it stands on is tinted.
+                        over_card(c.price_tint(top + h / 2.0, peak), c.backing)
+                    })
                     .inert()
                     .child(text(label).font(st).color(tk.muted_fg)),
             ))
@@ -1431,4 +1669,35 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
         );
     }
     d
+}
+
+#[test]
+fn the_bands_under_a_line_cover_its_area_once() {
+    let shoelace = |p: &[[f32; 2]]| {
+        let n = p.len();
+        (0..n)
+            .map(|i| {
+                let (a, b) = (p[i], p[(i + 1) % n]);
+                (a[0] * b[1] - b[0] * a[1]) as f64
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    };
+    let foot = 200.0;
+    // Peaks, valleys, a flat stretch on a band's edge, a drop to the foot and back.
+    let ys = [
+        120.0, 40.0, 97.5, 12.0, 12.0, 12.0, 180.0, 200.0, 60.0, 61.0, 150.0,
+    ];
+    let line: Vec<[f32; 2]> = (0..ys.len()).map(|i| [i as f32 * 30.0, ys[i]]).collect();
+    let bands = area_bands(&line, foot);
+    let drawn: f64 = bands.iter().map(|(p, _)| shoelace(p)).sum();
+    let under: f64 = line
+        .windows(2)
+        .map(|w| ((2.0 * foot - w[0][1] - w[1][1]) / 2.0 * (w[1][0] - w[0][0])) as f64)
+        .sum();
+    assert!((drawn - under).abs() < 1.0, "{drawn} {under}");
+    // A flat line at or under the foot has no ground.
+    assert!(area_bands(&[[0.0, 200.0], [50.0, 200.0]], foot).is_empty());
+    assert!(area_bands(&[], foot).is_empty());
 }

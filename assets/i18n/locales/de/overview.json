@@ -333,6 +333,12 @@
     },
     "priceHigh": "Hoch {{price}}",
     "priceLow": "Tief {{price}}",
+    "flowsPer": {
+      "day": "Ein- und Ausgänge pro Tag",
+      "week": "Ein- und Ausgänge pro Woche",
+      "month": "Ein- und Ausgänge pro Monat"
+    },
+    "priceOverCost": "Kurs gegenüber deinen Ø Anschaffungskosten",
     "valueFromPrice": "Wertänderung durch den Kurs",
     "valueFromCoins": "Wertänderung durch Ein- und Ausgänge",
     "events_one": "{{count}} Ereignis",

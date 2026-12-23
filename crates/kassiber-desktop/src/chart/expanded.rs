@@ -115,12 +115,13 @@ pub fn head(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>) -> El {
     head
 }
 
+fn percent(p: f64) -> String {
+    let p = format!("{}{:.2}", if p >= 0.0 { "+" } else { "\u{2212}" }, p.abs());
+    tr("overview:treasury.rangeChangePercent", &[("percent", &p)])
+}
+
 fn hero(tk: &Tk, s: &Snapshot, g: &Geo, hide: bool) -> El {
     let cur = s.fiat_currency();
-    let percent = |p: f64| {
-        let p = format!("{}{:.2}", if p >= 0.0 { "+" } else { "\u{2212}" }, p.abs());
-        tr("overview:treasury.rangeChangePercent", &[("percent", &p)])
-    };
     // (the figure, its change, the change's direction); a price is no secret of the book's.
     let (figure, change, private) = match g.lens {
         Lens::Price => (
@@ -189,6 +190,23 @@ pub fn figures(app: &App, tk: &Tk, s: &Snapshot, g: &Geo) -> El {
     let hide = app.prefs.hide_sensitive();
     let cur = s.fiat_currency();
     let mut items: Vec<(&str, String)> = Vec::new();
+    // The distance between the two lines: the price against what a coin cost on average.
+    if g.lens == Lens::Price
+        && g.basis_trusted
+        && let Some(p) = g.display.get(g.range.end)
+        && p.coverage == super::data::BasisCoverage::Complete
+        && let Some(cost) = p.avg_cost.filter(|c| *c > 0.0 && p.price > 0.0)
+    {
+        let d = p.price - cost;
+        items.push((
+            "overview:treasury.priceOverCost",
+            format!(
+                "{} ({})",
+                format::signed_fiat(d, &cur),
+                percent(d / cost * 100.0)
+            ),
+        ));
+    }
     if let Some([price, coins]) = g.price_change.and_then(|p| p.value) {
         items.push((
             "overview:treasury.valueFromPrice",

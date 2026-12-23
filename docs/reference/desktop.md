@@ -149,7 +149,10 @@ balance.
 
 The full window leads with one figure, the price or the balance, and its change
 over the range. The range's other figures are a line under the plot, and a
-day's holdings, average cost and unrealized gain are in the hover card.
+day's holdings, average cost and unrealized gain are in the hover card. In the
+Price view, columns at the foot of the plot show what was received and sent per
+day, week or month, depending on the range; hovering names the period and its
+two amounts.
 
 The app talks only to its daemon. It resolves the binary from `--kassiber-bin`
 or `KASSIBER_BIN` when set, then the bundled sidecar, then, only in builds with

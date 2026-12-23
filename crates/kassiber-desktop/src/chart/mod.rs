@@ -420,6 +420,10 @@ pub struct Geo {
     pub extremes: Option<[data::Extreme; 2]>,
     /// The average cost lies beyond the fitted price scale, on this side of it.
     pub basis_off: Option<data::Beyond>,
+    /// The full window's Price lens: what came in and went out per day, week or month. Together
+    /// they are `sums`' received and spent.
+    pub flow_step: data::FlowStep,
+    pub flows: Vec<data::Flow>,
     pub years: Vec<(i32, usize)>,
     pub selectable: Vec<Period>,
 }
@@ -674,6 +678,7 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
     let mut counts = Counts::default();
     let mut sums = Sums::default();
     let mut drawable = Vec::new();
+    let mut moves = Vec::new();
     for &(col, i) in &events[first..end] {
         let p = &plotted[i];
         let e = p.ev.as_ref().unwrap();
@@ -696,6 +701,9 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
                 }
             }
             AFlow::Movement => sums.movement += e.activity_btc,
+        }
+        if price_lens && expanded && vis.events {
+            moves.push((p.sort_ms, e.flow, e.activity_btc));
         }
         if e.fee > 0.0 {
             sums.fee += e.fee;
@@ -832,6 +840,7 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
         .iter()
         .map(|m| m.ev.as_ref().unwrap().size)
         .fold(0.0, f64::max);
+    let (flow_step, flows) = data::flows(&moves, win);
     Geo {
         resolved,
         lens,
@@ -875,6 +884,8 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
         price_change,
         extremes,
         basis_off,
+        flow_step,
+        flows,
         plot,
         years: c.years.clone(),
         selectable: c.selectable.clone(),
@@ -2039,6 +2050,21 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_price(a, Period::Y4);
         a.chart.expanded = true;
     }),
+    // The full window over a year with a day hovered (its week's columns), and light.
+    ("chart-price-expanded-hover", |a| {
+        scene_price(a, Period::Y1);
+        a.chart.expanded = true;
+        scene_hover_view(a, View::Expanded, 878.0, 260.0);
+    }),
+    ("chart-price-expanded-light", |a| {
+        scene_price(a, Period::Y4);
+        a.chart.expanded = true;
+        a.prefs.theme = crate::app::ThemeMode::Light;
+    }),
+    ("chart-price-expanded-30d", |a| {
+        scene_price(a, Period::D30);
+        a.chart.expanded = true;
+    }),
     ("chart-expanded-balance", |a| {
         a.chart.set_lens(Lens::Balance);
         a.chart.set_period(Period::Y4);
@@ -2177,6 +2203,45 @@ fn the_price_lens_puts_receipts_and_payments_on_the_price_line() {
     }))
     .unwrap();
     assert_eq!(geo(&ui, &bare, View::Compact).lens, Lens::Balance);
+}
+
+#[test]
+fn the_columns_under_the_price_add_up_to_the_received_and_spent_figures() {
+    let day = |i: i64| format::Day::from_epoch_days(20_000 + i).iso();
+    let series: Vec<_> = (0..800)
+        .map(|i| serde_json::json!({"date": day(i), "balanceBtc": 1.0, "valueEur": 50_000.0, "priceEur": 50_000.0}))
+        .collect();
+    let txs: Vec<_> = (0..800)
+        .step_by(9)
+        .map(|i| {
+            let sat = if i % 2 == 0 { 30_000_000 } else { -10_000_000 };
+            serde_json::json!({"id": format!("t{i}"), "date": format!("{} 09:00", day(i)), "amountSat": sat, "balanceBtc": 1.0, "conf": 1})
+        })
+        .collect();
+    let s = Snapshot::parse(&serde_json::json!({"portfolioSeries": series, "activityTxs": txs}))
+        .unwrap();
+    let mut ui = ChartUi {
+        lens: Lens::Price,
+        ..Default::default()
+    };
+    for (period, step) in [
+        (Period::D30, data::FlowStep::Day),
+        (Period::Y1, data::FlowStep::Week),
+        (Period::All, data::FlowStep::Month),
+    ] {
+        ui.set_period(period);
+        let g = geo(&ui, &s, View::Expanded);
+        assert_eq!(g.flow_step, step);
+        assert!(g.flows.windows(2).all(|w| w[0].end == w[1].first));
+        let total = |pick: fn(&data::Flow) -> f64| g.flows.iter().map(pick).sum::<f64>();
+        assert!(g.sums.received > 0.0 && g.sums.spent > 0.0);
+        assert!((total(|f| f.received) - g.sums.received).abs() < 1e-9);
+        assert!((total(|f| f.sent) - g.sums.spent).abs() < 1e-9);
+    }
+    // They belong to the dots' legend entry, and to the full window.
+    assert!(geo(&ui, &s, View::Compact).flows.is_empty());
+    ui.vis.events = false;
+    assert!(geo(&ui, &s, View::Expanded).flows.is_empty());
 }
 
 #[test]

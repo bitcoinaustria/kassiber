@@ -1204,6 +1204,92 @@ pub fn off_scale(plot: &[Pt]) -> Option<Beyond> {
     }
 }
 
+/// How long one pair of columns under the price stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlowStep {
+    Day,
+    Week,
+    Month,
+}
+
+impl FlowStep {
+    fn over(w: Win) -> FlowStep {
+        match w.span() / DAY_MS {
+            d if d <= 62.0 => FlowStep::Day,
+            d if d <= 400.0 => FlowStep::Week,
+            _ => FlowStep::Month,
+        }
+    }
+    /// The first day of the step `day` is in: weeks start on Monday, as the axis' do.
+    fn start(self, day: i64) -> i64 {
+        match self {
+            FlowStep::Day => day,
+            // 1970-01-05 was a Monday.
+            FlowStep::Week => day - (day - 4).rem_euclid(7),
+            FlowStep::Month => Day {
+                d: 1,
+                ..Day::from_epoch_days(day)
+            }
+            .epoch_days(),
+        }
+    }
+    fn next(self, start: i64) -> i64 {
+        match self {
+            FlowStep::Day => start + 1,
+            FlowStep::Week => start + 7,
+            FlowStep::Month => self.start(start + 31),
+        }
+    }
+}
+
+/// What came in and went out during one step, in BTC.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flow {
+    /// The step's own days, `first..end`; the window may cut it.
+    pub first: i64,
+    pub end: i64,
+    pub received: f64,
+    pub sent: f64,
+}
+
+/// The receipts and payments (`moves`: moment, flow, BTC) per calendar step of the window, in
+/// order and without gaps; none when nothing moved.
+pub fn flows(moves: &[(f64, AFlow, f64)], w: Win) -> (FlowStep, Vec<Flow>) {
+    let step = FlowStep::over(w);
+    let day = |ms: f64| (ms / DAY_MS).floor() as i64;
+    let (Some(from), Some(to)) = (
+        moves.iter().map(|m| day(m.0)).min(),
+        moves.iter().map(|m| day(m.0)).max(),
+    ) else {
+        return (step, vec![]);
+    };
+    let mut out = Vec::new();
+    let mut first = step.start(day(w.lo).min(from));
+    let last = day(w.hi).max(to);
+    while first <= last {
+        let end = step.next(first);
+        out.push(Flow {
+            first,
+            end,
+            received: 0.0,
+            sent: 0.0,
+        });
+        first = end;
+    }
+    for (ms, flow, btc) in moves {
+        let i = out.partition_point(|f| f.end <= day(*ms));
+        match flow {
+            AFlow::Incoming => out[i].received += btc,
+            AFlow::Outgoing => out[i].sent += btc,
+            AFlow::Fee | AFlow::Movement => {}
+        }
+    }
+    if out.iter().all(|f| f.received <= 0.0 && f.sent <= 0.0) {
+        out.clear();
+    }
+    (step, out)
+}
+
 /// Puts the dots on the drawn price line: each takes the line's value at its own moment, so it
 /// touches the line where the line is thinned or a day has no close.
 pub fn ride_price(markers: &mut [Pt], plot: &[Pt]) {

@@ -333,6 +333,12 @@
     },
     "priceHigh": "High {{price}}",
     "priceLow": "Low {{price}}",
+    "flowsPer": {
+      "day": "Received and sent per day",
+      "week": "Received and sent per week",
+      "month": "Received and sent per month"
+    },
+    "priceOverCost": "Price vs. your average cost",
     "valueFromPrice": "Value change from price",
     "valueFromCoins": "Value change from coins in and out",
     "events_one": "{{count}} event",
