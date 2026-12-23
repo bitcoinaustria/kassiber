@@ -738,6 +738,15 @@
       "exchange": "Exchanges",
       "prices": "Prices"
     },
+    "card": {
+      "server": "Server",
+      "address": "Address",
+      "protocol": "Protocol",
+      "proxy": "Proxy",
+      "wallets": "Wallets",
+      "error": "Error",
+      "default": "all without their own server"
+    },
     "exposure": {
       "exposed_one": "Someone else's server sees your addresses and IP.",
       "exposed_other": "{{count}} servers run by others see your addresses and IP.",

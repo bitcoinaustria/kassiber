@@ -190,9 +190,16 @@ override applies to installed-app CLI forwarding.
 
 The title bar's network button opens **Connections**: every saved server and the
 price source, with its kind, whose it is, and how the last check went. Up to
-five show as they are. More fold into one line per kind (Bitcoin, Liquid,
-Lightning, BTCPay, exchanges, prices); a kind with an unreachable server comes
-first and open. The address and an error are in the tooltip.
+five are listed one by one. More show as one line per kind (Bitcoin, Liquid,
+Lightning, BTCPay, exchanges, prices) with a dot for each checked server; a kind
+with an unreachable server comes first and says so.
+
+Resting the pointer on a line opens a card to its left with each server's
+address, protocol, proxy, wallets and last error. The list itself does not move.
+A press opens a server's settings, on the line or in the card; on a kind's line
+it opens the card. From the keyboard, focusing a line opens its card, Left or
+Right moves between the two, and Up and Down move within the card. Where the
+window has no room for the card, a press shows the same content under the line.
 
 The panel states facts and promises nothing: a server of the user's own does not
 mean that nobody watches the line to it. So nothing is marked as safe. A server

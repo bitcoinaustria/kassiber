@@ -7,6 +7,7 @@
 //! and mount into the overlay layer above everything.
 
 pub(crate) mod books;
+mod connections;
 pub(crate) mod crash;
 mod exposure;
 mod keys;
@@ -124,6 +125,8 @@ pub struct ShellUi {
     pub book: Option<String>,
     pub probes: Vec<(String, Probe)>,
     pub probing: bool,
+    /// The connections dropdown's line whose card is open.
+    pub net_line: Option<String>,
     /// The window's size as last laid out (narrow-window rail, ⌘B, palette height).
     pub window_w: f32,
     pub window_h: f32,
@@ -164,6 +167,7 @@ impl Default for ShellUi {
             book: None,
             probes: vec![],
             probing: false,
+            net_line: None,
             window_w: 0.0,
             panel_rect: [0.0; 4],
             window_h: 0.0,
@@ -186,6 +190,7 @@ impl ShellUi {
 
     pub fn toggle(&mut self, p: Popup) {
         self.popup = if self.popup == Some(p) { None } else { Some(p) };
+        self.net_line = None;
         if self.popup == Some(Popup::Search) {
             self.clear_search_cache();
             self.search = TextEdit::new("");

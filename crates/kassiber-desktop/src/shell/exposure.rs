@@ -6,7 +6,8 @@
 
 use rune::El;
 
-use super::network::{demo, exchange, listed, offline};
+use super::connections::exchange;
+use super::network::{demo, listed, offline};
 use crate::app::App;
 use crate::i18n::{t, tc};
 use crate::settings::model::{self, Backend, Net, Posture};

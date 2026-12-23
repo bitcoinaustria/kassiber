@@ -738,6 +738,15 @@
       "exchange": "Börsen",
       "prices": "Kurse"
     },
+    "card": {
+      "server": "Server",
+      "address": "Adresse",
+      "protocol": "Protokoll",
+      "proxy": "Proxy",
+      "wallets": "Wallets",
+      "error": "Fehler",
+      "default": "alle ohne eigenen Server"
+    },
     "exposure": {
       "exposed_one": "Ein fremder Server sieht deine Adressen und IP.",
       "exposed_other": "{{count}} fremde Server sehen deine Adressen und IP.",

@@ -12,7 +12,6 @@ use super::{Popup, Probe, mount_popup};
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc};
 use crate::icons as I;
-use crate::settings::model::{Backend, Net};
 use crate::theme::Tk;
 use crate::ui::button;
 use crate::ui::{dot, ic};
@@ -337,6 +336,7 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             Placement::BottomEnd,
             panel(app, tk),
         );
+        super::connections::mount(app, tk, layer);
     }
     b
 }
@@ -454,20 +454,7 @@ fn panel(app: &App, tk: &Tk) -> El {
                 ),
         );
     } else {
-        let mut groups = col().w_full().max_h(tk.r(28.0)).scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        });
-        // A few read best as they are; many fold into one line per kind.
-        if list.len() <= FEW {
-            for b in &list {
-                groups = groups.child(server(app, tk, b, true));
-            }
-        } else {
-            for group in groups_of(app, list) {
-                groups = groups.child(group.view(app, tk));
-            }
-        }
-        wrap = wrap.child(groups);
+        wrap = wrap.child(super::connections::view(app, tk, list));
     }
     let mut out = col()
         .w(width)
@@ -514,260 +501,6 @@ fn checked_summary(app: &App) -> Option<String> {
         .map(|(name, n)| tc(&format!("chrome:network.checked.{name}"), n, &[]))
         .collect();
     (!parts.is_empty() && !offline(app)).then(|| parts.join(" · "))
-}
-
-/// The kinds of connection, in the order the dropdown lists them.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Bitcoin,
-    Liquid,
-    Lightning,
-    BtcPay,
-    Exchange,
-    Prices,
-}
-const KINDS: [Kind; 6] = [
-    Kind::Bitcoin,
-    Kind::Liquid,
-    Kind::Lightning,
-    Kind::BtcPay,
-    Kind::Exchange,
-    Kind::Prices,
-];
-impl Kind {
-    fn of(b: &Backend) -> Self {
-        let kind = b.kind.as_deref().unwrap_or("").to_lowercase();
-        match b.net_kind {
-            _ if exchange(&kind) => Self::Exchange,
-            _ if kind == "btcpay" => Self::BtcPay,
-            Net::Btc => Self::Bitcoin,
-            Net::Liquid => Self::Liquid,
-            Net::Ln => Self::Lightning,
-            Net::Fx => Self::Prices,
-        }
-    }
-    /// Glyph, fold key, and settings section.
-    fn parts(self) -> (&'static rune::Icon, &'static str, &'static str) {
-        match self {
-            Self::Bitcoin => (&I::BITCOIN, "bitcoin", "bitcoin"),
-            Self::Liquid => (&I::DROPLETS, "liquid", "liquid"),
-            Self::Lightning => (&I::ZAP, "lightning", "bitcoin"),
-            Self::BtcPay => (&I::RECEIPT, "btcpay", "bitcoin"),
-            Self::Exchange => (&I::ARROW_LEFT_RIGHT, "exchange", "bitcoin"),
-            Self::Prices => (&I::CHART_LINE, "prices", "market"),
-        }
-    }
-}
-/// An exchange account's API. It knows the account, not the wallets.
-pub(super) fn exchange(kind: &str) -> bool {
-    matches!(
-        kind,
-        "kraken"
-            | "coinbase"
-            | "binance"
-            | "bitpanda"
-            | "bitvavo"
-            | "bitstamp"
-            | "bitfinex"
-            | "bitcoinde"
-            | "coinos"
-    )
-}
-
-/// Up to this many connections show without folding.
-const FEW: usize = 5;
-
-struct Group {
-    kind: Kind,
-    servers: Vec<Backend>,
-    /// A failure never hides in a fold.
-    open: bool,
-}
-fn probe<'a>(app: &'a App, id: &str) -> Option<&'a Probe> {
-    let mut probes = app.shell.probes.iter();
-    probes.find(|(name, _)| name == id).map(|(_, probe)| probe)
-}
-fn groups_of(app: &App, list: Vec<Backend>) -> Vec<Group> {
-    let mut groups: Vec<Group> = KINDS
-        .into_iter()
-        .map(|kind| {
-            let of = list.iter().filter(|b| Kind::of(b) == kind);
-            let servers: Vec<Backend> = of.cloned().collect();
-            let failed = servers
-                .iter()
-                .any(|b| matches!(probe(app, &b.id), Some(Probe::Failed(_))));
-            Group {
-                kind,
-                servers,
-                open: failed,
-            }
-        })
-        .filter(|group| !group.servers.is_empty())
-        .collect();
-    groups.sort_by_key(|group| !group.open);
-    groups
-}
-
-/// How the last check went. Nothing before one: the row then has no state to show.
-fn mark(app: &App, tk: &Tk, probe: Option<&Probe>) -> Option<(Color, String)> {
-    if offline(app) || demo(app) {
-        return None;
-    }
-    let (color, name) = match probe? {
-        Probe::Ok => (tk.good.text, "healthy"),
-        Probe::Failed(_) => (tk.alert.text, "failed"),
-        Probe::Waiting | Probe::Running => (tk.muted_fg, "checking"),
-    };
-    Some((color, t(&format!("chrome:network.health.{name}"))))
-}
-
-impl Group {
-    fn view(&self, app: &App, tk: &Tk) -> El {
-        if let [only] = self.servers.as_slice() {
-            return server(app, tk, only, true);
-        }
-        let (glyph, name, _) = self.kind.parts();
-        let key = format!("sh-net-g-{name}");
-        let open = crate::settings::is_open(app, &key, self.open);
-        let title = t(&format!("chrome:network.kinds.{name}"));
-        let names: Vec<&str> = self.servers.iter().map(|b| b.name.as_str()).collect();
-        let worst = self
-            .servers
-            .iter()
-            .filter_map(|b| probe(app, &b.id))
-            .max_by_key(|p| match p {
-                Probe::Ok => 0,
-                Probe::Waiting | Probe::Running => 1,
-                Probe::Failed(_) => 2,
-            });
-        // Folded, the line names its servers, unless one of them is worth a warning.
-        let foreign = self
-            .servers
-            .iter()
-            .filter(|b| super::exposure::fact(app, b).1);
-        let foreign = foreign.count();
-        let (caption, ink) = match foreign {
-            _ if open => (String::new(), tk.muted_fg),
-            0 => (names.join(", "), tk.muted_fg),
-            n => (tc("chrome:network.exposure.among", n, &[]), tk.warn.text),
-        };
-        let mut head = entry(tk, key.clone())
-            .min_h(tk.r(2.25))
-            .child(ic(glyph, tk.r(1.0), tk.muted_fg))
-            .child(
-                text(title.clone())
-                    .font(tk.tsm(500.0))
-                    .color(tk.fg)
-                    .single_line(),
-            )
-            .child(
-                text(caption.clone())
-                    .font(tk.txs(400.0))
-                    .color(ink)
-                    .truncate()
-                    .w(0.0)
-                    .grow(1.0),
-            );
-        let state = mark(app, tk, worst);
-        let mut label = format!("{title}, {}", names.join(", "));
-        if let Some((color, state)) = state.filter(|_| !open) {
-            label = format!("{label}, {state}");
-            head = head.child(dot(tk.r(0.4375), color));
-        }
-        let head = head
-            .child(
-                text(crate::format::count(self.servers.len()))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-            )
-            .child(ic(
-                if open {
-                    &I::CHEVRON_UP
-                } else {
-                    &I::CHEVRON_DOWN
-                },
-                tk.r(0.875),
-                tk.muted_fg,
-            ))
-            .role("button")
-            .label(label)
-            .expanded(open);
-        let first = self.open;
-        let head = head
-            .focusable(true)
-            .on_press(move |a: &mut App| crate::settings::toggle_open(a, &key, first));
-        let mut out = col().w_full().child(head);
-        if open {
-            for b in &self.servers {
-                out = out.child(server(app, tk, b, false));
-            }
-        }
-        out
-    }
-}
-
-/// One connection: its name, whose it is, and how the last check went. `alone` shows its kind,
-/// which its group says otherwise.
-fn server(app: &App, tk: &Tk, b: &Backend, alone: bool) -> El {
-    let (glyph, _, section) = Kind::of(b).parts();
-    let probe = probe(app, &b.id);
-    let state = mark(app, tk, probe);
-    let (fact, warns) = super::exposure::fact(app, b);
-    let mut help = format!("{}\n{}", crate::settings::model::protocol_label(b), b.url);
-    if let Some(Probe::Failed(error)) = probe {
-        help = format!("{help}\n{error}");
-    }
-    let label = [
-        Some(b.name.clone()),
-        Some(fact.clone()),
-        state.as_ref().map(|(_, state)| state.clone()),
-    ];
-    let label: Vec<String> = label.into_iter().flatten().collect();
-    let mut r = entry(tk, format!("sh-net-row-{}", b.id));
-    r = if alone {
-        r.child(ic(glyph, tk.r(1.0), tk.muted_fg))
-    } else {
-        r.pl(tk.r(2.25))
-    };
-    r = r
-        .child(
-            col()
-                .w(0.0)
-                .grow(1.0)
-                .gap(tk.r(0.125))
-                .child(
-                    crate::ui::oneline::revealed(b.name.clone(), crate::ui::oneline::Cut::Middle)
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg),
-                )
-                .child(
-                    text(fact)
-                        .font(tk.txs(400.0))
-                        .color(if warns { tk.warn.text } else { tk.muted_fg })
-                        .truncate(),
-                ),
-        )
-        .help(help);
-    if let Some((color, state)) = state {
-        // Only what is not as it should be needs words.
-        let words =
-            (probe != Some(&Probe::Ok)).then(|| text(state).font(tk.txs(400.0)).color(tk.muted_fg));
-        r = r.child(
-            row()
-                .gap(tk.r(0.375))
-                .center_y()
-                .children(words)
-                .child(dot(tk.r(0.4375), color)),
-        );
-    }
-    // A real row opens its settings; a sample row has none to open.
-    if demo(app) {
-        return r;
-    }
-    r.role("button")
-        .label(label.join(", "))
-        .focusable(true)
-        .on_press(move |a: &mut App| super::exposure::open(a, section))
 }
 
 /// One line of the dropdown's list.
@@ -817,65 +550,6 @@ mod probe_tls_tests {
         );
         assert_eq!(probe_failure(&json!({"ok": false, "url": "u"})), Some(None));
         assert_eq!(probe_failure(&json!({"ok": true})), None);
-    }
-}
-
-#[cfg(test)]
-mod group_tests {
-    use super::*;
-    use crate::app::tests::{answer, inject, quiet_app};
-
-    fn with(servers: &[(&str, &str, &str)]) -> App {
-        let mut app = quiet_app();
-        let servers: Vec<Value> = servers
-            .iter()
-            .map(|(name, kind, chain)| {
-                json!({"name": name, "kind": kind, "chain": chain, "url": "https://example.org"})
-            })
-            .collect();
-        let id = inject(&mut app, "ui.backends.settings.list", "app.backends");
-        let data = json!({ "backends": servers });
-        answer(&mut app, &id, "ui.backends.settings.list", data);
-        app.pump();
-        app
-    }
-
-    /// Many connections fold into one line per kind, and the kind with a failure comes first
-    /// and open.
-    #[test]
-    fn many_connections_fold_by_kind_and_a_failure_stays_in_sight() {
-        let mut app = with(&[
-            ("a", "electrum", "bitcoin"),
-            ("b", "esplora", "bitcoin"),
-            ("c", "liquid-esplora", "liquid"),
-            ("d", "lnd", "bitcoin"),
-            ("e", "btcpay", "bitcoin"),
-            ("f", "kraken", ""),
-            ("g", "bitpanda", ""),
-        ]);
-        let shape = |app: &App| -> Vec<(&str, usize, bool)> {
-            groups_of(app, super::super::exposure::list(app))
-                .iter()
-                .map(|g| (g.kind.parts().1, g.servers.len(), g.open))
-                .collect()
-        };
-        assert_eq!(
-            shape(&app),
-            [
-                ("bitcoin", 2, false),
-                ("liquid", 1, false),
-                ("lightning", 1, false),
-                ("btcpay", 1, false),
-                ("exchange", 2, false),
-            ]
-        );
-        assert_eq!(checked_summary(&app), None);
-        app.shell.probes = vec![
-            ("a".into(), Probe::Ok),
-            ("g".into(), Probe::Failed("no answer".into())),
-        ];
-        assert_eq!(shape(&app)[0], ("exchange", 2, true));
-        assert!(checked_summary(&app).is_some());
     }
 }
 

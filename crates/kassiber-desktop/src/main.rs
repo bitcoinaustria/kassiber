@@ -542,6 +542,14 @@ fn scene_visual_hover(a: &mut App, call: &str, chart: &str, index: usize) {
 /// also someone else's and live prices.
 fn scene_network_privacy(a: &mut App, remote: bool) {
     a.settle(std::time::Duration::from_secs(20));
+    let status = a.read("status").cloned().unwrap_or_default();
+    let label = |key: &str| status[key].as_str().unwrap_or_default().to_owned();
+    let book = format!(
+        "{}/{}",
+        label("current_workspace"),
+        label("current_profile")
+    );
+    let wallets = ["Alltag", "Tresor"].map(|name| format!("{book}/{name}"));
     let mut put = |kind: &str, data: serde_json::Value| {
         let reply = app::Reply {
             kind: kind.into(),
@@ -555,7 +563,7 @@ fn scene_network_privacy(a: &mut App, remote: bool) {
     let server = |name: &str, kind: &str, url: &str, default: bool| {
         serde_json::json!({"name": name, "display_name": name, "kind": kind, "chain": "bitcoin",
             "network": "main", "url": url, "has_url": true, "is_default": default,
-            "wallet_refs": ["Privat/Privat/Alltag"]})
+            "wallet_refs": &wallets})
     };
     let mut servers = vec![server(
         "Heim-Node",
@@ -620,7 +628,7 @@ fn scene_network_many(a: &mut App) {
         list.extend(more.iter().map(|(name, kind, chain, url)| {
             serde_json::json!({"name": name, "display_name": name, "kind": kind, "chain": chain,
                 "network": "main", "url": url, "has_url": true, "is_default": false,
-                "wallet_refs": ["Privat/Privat/Alltag"]})
+                "wallet_refs": ["Privat/Privat/Laden"]})
         }));
         a.shell.probes = list
             .iter()
@@ -881,6 +889,16 @@ static SCENES: &[crate::app::Scene] = &[
     ("network-many", |a| {
         scene_network_privacy(a, true);
         scene_network_many(a);
+    }),
+    // The card the pointer opens beside a line: one server, and a kind with several.
+    ("network-card", |a| {
+        scene_network_privacy(a, true);
+        a.shell.net_line = Some("sh-net-row-mempool.space".into());
+    }),
+    ("network-many-card", |a| {
+        scene_network_privacy(a, true);
+        scene_network_many(a);
+        a.shell.net_line = Some("sh-net-g-lightning".into());
     }),
     // The demo book's dropdown: three sample rows, tagged, and no Check connections.
     ("network-demo", scene_network_demo),
