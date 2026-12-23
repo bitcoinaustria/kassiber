@@ -426,17 +426,17 @@ fn a_store_without_cashu_is_never_asked_about_it() {
 }
 
 #[test]
-fn a_numo_export_never_brings_a_spendable_token_into_the_book() {
+fn an_import_never_brings_a_spendable_token_into_the_book() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let shop = Shop::start(false, None);
     book(root, &shop);
     let token = format!("cashuB{}", "oGFteBhodHRwczovL21pbnQ".repeat(8));
-    let file = root.join("numo.csv");
+    let file = root.join("activity.csv");
     std::fs::write(
         &file,
         format!(
-            "date,direction,asset,amount,fee,txid,description,Invoice/Cashu Request\n\
+            "date,direction,asset,amount,fee,txid,description,reference\n\
              2026-12-01T10:00:00Z,outbound,BTC,0.0001,0,w-1,Paid out {token},{token}\n"
         ),
     )

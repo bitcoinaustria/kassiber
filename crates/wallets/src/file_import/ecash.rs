@@ -1,7 +1,6 @@
 //! A Cashu token is money: whoever reads it can spend it. Kassiber is
-//! watch-only, so no token may reach the book. Some exports hold one (Numo
-//! writes an ecash withdrawal's token into its activity CSV), and an import
-//! keeps each row as evidence.
+//! watch-only, so no token may reach the book, and an import keeps each row
+//! as evidence.
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 

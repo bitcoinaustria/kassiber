@@ -1053,7 +1053,7 @@ projections stay Python. Progress and remaining work for this slice:
     are stored as they are.
   - Import Numo's own export for a phone used without BTCPay. Today's CSV
     (v1.11) lists expired sales as completed, shows card sales in sats that
-    were never received, omits withdrawal fees and can hold spendable tokens.
+    were never received and omits withdrawal fees.
   - Keep card sales as merchant records only, never as bitcoin rows; Stripe
     payments carry `numo_payment_id` for matching fees and payouts later.
 - [ ] Exchange backends: pin a self-signed certificate (the chain backends'
