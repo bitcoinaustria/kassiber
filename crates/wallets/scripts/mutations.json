@@ -10719,5 +10719,15 @@
       "a_circular_payment_books_its_receive_side_once"
     ],
     "rule": "Only an invoice this node paid itself becomes the receive side of a rebalance."
+  },
+  {
+    "id": "cln-circular-unread-income",
+    "file": "crates/wallets/src/sync/node.rs",
+    "find": "method == \"bkpr-listincome\"",
+    "replace": "method == \"none\"",
+    "expect_failing": [
+      "a_circular_payment_books_its_receive_side_once"
+    ],
+    "rule": "Without the bookkeeper's income no invoice is taken for a missing receipt."
   }
 ]

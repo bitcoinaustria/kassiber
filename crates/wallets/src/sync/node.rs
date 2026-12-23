@@ -262,8 +262,13 @@ fn to_import(record: &Value) -> Option<Value> {
 /// a rebalance out of `bkpr-listincome` (`incomestmt.c`: "Skip events for
 /// rebalances"), so the paid invoice is its only record. Without this row the
 /// payment would book as a disposal of the whole amount; with it the recorded
-/// payment-hash rule pairs both sides and only the fee leaves the wallet.
-fn circular_receipts(records: &[Value]) -> Vec<Value> {
+/// payment-hash rule pairs both sides and only the fee leaves the wallet. A
+/// sync that could not read the income adds none: a node old enough to list
+/// the invoice there would have it booked twice.
+fn circular_receipts(records: &[Value], unread: &[(String, String)]) -> Vec<Value> {
+    if unread.iter().any(|(method, _)| method == "bkpr-listincome") {
+        return Vec::new();
+    }
     let hashes = |kind: &str| -> std::collections::BTreeSet<String> {
         records
             .iter()
@@ -474,7 +479,7 @@ pub(crate) fn sync_core_lightning(
         updated += i64::from(was_updated);
         imports.extend(to_import(record));
     }
-    imports.extend(circular_receipts(&records));
+    imports.extend(circular_receipts(&records, &snapshot.errors));
     imports.extend(routing_income(&records));
     let imports = stamp_network(imports, &Value::Str(snapshot.network.clone()))?;
     let fetched = imports.len();
@@ -773,7 +778,7 @@ mod tests {
                 ("status", s("own rebalance")),
             ])
         };
-        let receipts = circular_receipts(&[
+        let records = [
             record("pay", "a"),
             record("invoice", "a"),
             record("pay", "b"),
@@ -782,7 +787,10 @@ mod tests {
             record("invoice", "c"),
             record("income", "c"),
             record("pay", "d"),
-        ]);
+        ];
+        let failed = |method: &str| [(method.to_owned(), "timed out".to_owned())];
+        assert!(circular_receipts(&records, &failed("bkpr-listincome")).is_empty());
+        let receipts = circular_receipts(&records, &failed("listforwards"));
         let shown: Vec<_> = receipts
             .iter()
             .map(|r| {
