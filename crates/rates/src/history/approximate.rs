@@ -245,7 +245,7 @@ pub fn store(conn: &Connection, found: &Approximate) -> Result<Value> {
 /// Drops approximate prices where a better source has one by now, and takes
 /// the coin's approximate prices off its transactions, except those the owner
 /// accepted: the next processing gives each the newest price before it.
-pub(super) fn retire(conn: &Connection, pair: &str) -> Result<()> {
+pub(crate) fn retire(conn: &Connection, pair: &str) -> Result<()> {
     conn.execute(
         "DELETE FROM rates_cache AS a WHERE a.pair=?1 AND a.source=?2 AND EXISTS(
            SELECT 1 FROM rates_cache b WHERE b.pair=a.pair AND b.source<>a.source

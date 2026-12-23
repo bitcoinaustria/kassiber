@@ -316,6 +316,26 @@ fn a_downloaded_archive_brings_every_coin_of_the_book_and_no_other() {
          ('d','w','p','wallet','d','d','2024-05-02T10:30:00Z','inbound','DOGE',1,0,'EUR','reward','now');",
     )
     .unwrap();
+    // Priced approximately before: the archive's price takes over.
+    let rough = "2024-05-02T09:30:00Z";
+    upsert(
+        conn,
+        &Sample {
+            pair: "DOGE-EUR",
+            timestamp: rough,
+            rate: "0.2",
+            source: approximate::PROVIDER,
+            fetched_at: "now",
+            ..Sample::default()
+        },
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE transactions SET fiat_rate=0.2,fiat_rate_exact='0.2',fiat_price_source='rates_cache',
+         pricing_provider=?,pricing_pair='DOGE-EUR',pricing_timestamp=? WHERE id='d'",
+        [approximate::PROVIDER, rough],
+    )
+    .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Kraken.zip");
     let row = candle(1_714_640_400, "0.13");
@@ -338,6 +358,14 @@ fn a_downloaded_archive_brings_every_coin_of_the_book_and_no_other() {
         .map(|r| (text(r, "pair").unwrap(), text(r, "granularity").unwrap()))
         .collect();
     assert_eq!(pairs, [("BTC-EUR", "hourly"), ("DOGE-EUR", "hourly")]);
+    let left: Option<String> = conn
+        .query_row(
+            "SELECT fiat_rate_exact FROM transactions WHERE id='d'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, None);
 }
 
 #[test]

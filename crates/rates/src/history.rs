@@ -624,7 +624,6 @@ pub fn store(conn: &Connection, histories: &[History]) -> Result<Value> {
             )?;
         }
         if !history.is_empty() {
-            approximate::retire(conn, &history.pair)?;
             invalidate(conn, &history.pair)?;
         }
         let edge = |price: Option<&Priced>| optional(price.map(|p| p.candle.timestamp.as_str()));

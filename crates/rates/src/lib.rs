@@ -235,9 +235,12 @@ pub fn upsert(conn: &Connection, sample: &Sample<'_>) -> Result<Value> {
         ("method", optional(sample.method)),
     ]))
 }
+/// After new prices of `pair` from any source: approximate ones give way, and
+/// the books that use the currency need processing.
 pub(crate) fn invalidate(conn: &Connection, pair: &str) -> Result<()> {
     if price_pair(pair) {
         begin_write(conn)?;
+        history::approximate::retire(conn, pair)?;
         conn.execute("UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1,ownership_review_counts_json=NULL WHERE upper(fiat_currency)=?",[pair.split_once('-').unwrap().1]).map_err(sql_error)?;
     }
     Ok(())
