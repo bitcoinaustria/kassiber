@@ -406,7 +406,12 @@ pub fn lnd_earning_records(
     let chain = LndChain::new(channels.transactions);
     // A canceled funding never became a channel.
     let canceled = |row: &&Value| upper_text(field(row, "close_type")) == "FUNDING_CANCELED";
-    let rows: Vec<(&Value, bool)> = (channels.open.iter().map(|row| (row, false)))
+    // A channel that closed between the two reads is in both answers: it is closed.
+    let gone: std::collections::BTreeSet<PyStr> =
+        channels.closed.iter().filter_map(point).collect();
+    let still_open = |row: &&Value| point(row).is_none_or(|point| !gone.contains(&point));
+    let rows: Vec<(&Value, bool)> = (channels.open.iter().filter(still_open))
+        .map(|row| (row, false))
         .chain((channels.closed.iter().filter(|row| !canceled(row))).map(|row| (row, true)))
         .collect();
     // One funding transaction may open several of the node's channels.

@@ -12729,5 +12729,25 @@
       "a_range_after_the_last_sync_has_no_result"
     ],
     "rule": "The sync's own day is in the series whenever it is in the sum."
+  },
+  {
+    "id": "lightning-result-funding-seen-twice",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "\"SELECT MAX(fee) AS fee, MIN(fee) AS least,",
+    "replace": "\"SELECT SUM(fee) AS fee, SUM(fee) AS least,",
+    "expect_failing": [
+      "nodes_funded_together_share_the_fee"
+    ],
+    "rule": "One transaction two wallets recorded pays its fee once."
+  },
+  {
+    "id": "lightning-result-funding-disputed",
+    "file": "crates/reports/src/lightning.rs",
+    "find": " && int(row, \"fee\") == int(row, \"least\")",
+    "replace": "",
+    "expect_failing": [
+      "nodes_funded_together_share_the_fee"
+    ],
+    "rule": "A funding fee its observations disagree on is unknown."
   }
 ]

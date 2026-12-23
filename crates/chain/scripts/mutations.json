@@ -1451,5 +1451,15 @@
       "a_channel_keeps_what_the_node_says_it_can_move_now"
     ],
     "rule": "A channel Core Lightning is closing is stored as closing and moves nothing."
+  },
+  {
+    "id": "lnd-channel-closed-while-reading",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "channels.open.iter().filter(still_open)",
+    "replace": "channels.open.iter().filter(|_| true)",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A channel in both LND answers is closed and pays its share once."
   }
 ]
