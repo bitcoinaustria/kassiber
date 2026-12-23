@@ -166,5 +166,8 @@ fn a_deeply_nested_server_reply_is_an_error_and_not_a_crash() {
     );
     let reply = kassiber_pyjson::dumps(&reply, &Default::default()).unwrap();
     assert_eq!(server.requests().len(), 1, "{reply}");
-    assert!(reply.contains("did not respond with Electrum-format JSON"), "{reply}");
+    assert!(
+        reply.contains("did not respond with Electrum-format JSON"),
+        "{reply}"
+    );
 }
