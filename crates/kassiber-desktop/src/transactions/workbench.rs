@@ -1209,6 +1209,9 @@ fn flow_axis_steps_are_round_and_include_zero() {
     assert_eq!(ticks[2], 0.0);
     assert!(ticks[4] > bar && ticks[4] == -ticks[0]);
     assert!(tick_decimals(&ticks) <= 2, "{ticks:?}");
+    // Millisatoshis keep a scale to stand on.
+    let tiny = flow_ticks(1e-11, false);
+    assert!(tiny[4] > 1e-11 && tiny[3] > 0.0, "{tiny:?}");
     for n in [1.0, 3.0, 13.0, 207.0] {
         let ticks = flow_ticks(n, true);
         assert!(ticks[4] >= n && ticks.iter().all(|t| t.fract() == 0.0));

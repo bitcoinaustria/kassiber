@@ -48,10 +48,10 @@ impl Frame {
         }
     }
 
-    /// The Price lens has one axis, on the right: the plot takes the balance axis' gutter.
-    /// In the full window it starts at the page's own margin, under the head's text.
-    pub fn through(mut self, lens: Lens, view: View) -> Frame {
-        if lens == Lens::Price {
+    /// A single axis is on the right: the plot takes the left one's gutter. In the full window
+    /// it starts at the page's own margin, under the head's text.
+    pub fn through(mut self, one_axis: bool, view: View) -> Frame {
+        if one_axis {
             self.left = if view == View::Expanded { 2.0 } else { 8.0 };
         }
         self
@@ -138,7 +138,7 @@ fn hovered_flow(c: &Ctx, hover: Option<usize>) -> Option<usize> {
 const FLOW_CAPTION: f32 = 24.0;
 
 /// What came in and went out per day, week or month: a pair of columns each at the foot of the
-/// Price lens' full window, on one scale of their own.
+/// full window's plot, on one scale of their own.
 fn flow_columns(c: &Ctx, mut shape: Shape, hover: Option<usize>) -> Shape {
     let (tk, f) = (c.tk, c.frame);
     let room = c.lane_h() - FLOW_CAPTION;
@@ -416,20 +416,17 @@ impl Ctx<'_> {
             .x_ms(ms, self.frame.left as f64, self.frame.right as f64) as f32
     }
     fn y_btc(&self, v: f64) -> f32 {
-        self.geo
-            .btc_axis
-            .y(v, self.frame.top as f64, self.frame.bottom as f64) as f32
+        self.geo.btc_axis.y(v, self.band().0, self.band().1) as f32
     }
     fn y_price(&self, v: f64) -> f32 {
-        self.geo
-            .price_axis
-            .y(v, self.price_band().0, self.price_band().1) as f32
+        self.geo.price_axis.y(v, self.band().0, self.band().1) as f32
     }
-    /// The heights the fiat axis spans. The Price lens leaves room over and under the line for
-    /// the labels of its high and low.
-    fn price_band(&self) -> (f64, f64) {
+    /// The heights the value axes span. The Price lens leaves room over and under the line for
+    /// the labels of its high and low, the balance some under its zero for the columns' caption.
+    fn band(&self) -> (f64, f64) {
         let (over, under) = match self.geo.lens {
-            Lens::Balance => (0.0, 0.0),
+            Lens::Balance if self.geo.flows.is_empty() => (0.0, 0.0),
+            Lens::Balance => (0.0, 14.0 + self.lane_h()),
             Lens::Price => (14.0, 22.0 + self.lane_h()),
         };
         (
@@ -449,12 +446,38 @@ impl Ctx<'_> {
     fn lines_bottom(&self) -> f32 {
         self.frame.bottom - self.lane_h()
     }
-    /// The tint at height `y` under the price line: strongest at its `peak`, gone at the foot.
-    fn price_tint(&self, y: f32, peak: f32) -> Color {
-        let foot = self.lines_bottom();
+    /// The foot of the leading line's ground: the balance's axis, or where the columns begin.
+    fn ground_foot(&self) -> f32 {
+        match self.geo.lens {
+            Lens::Balance => self.band().1 as f32,
+            Lens::Price => self.lines_bottom(),
+        }
+    }
+    /// The tint at height `y` under the leading line: strongest at its `peak`, gone at the foot.
+    fn tint(&self, y: f32, peak: f32) -> Color {
+        let foot = self.ground_foot();
         let t = ((y - peak) / (foot - peak).max(1.0)).clamp(0.0, 1.0);
-        self.price_ink()
-            .alpha(self.dim(SeriesKey::Price, 0.2, 0.06) * (1.0 - t))
+        let key = match self.geo.lens {
+            Lens::Balance => SeriesKey::Primary,
+            Lens::Price => SeriesKey::Price,
+        };
+        self.tk
+            .chart_btc
+            .alpha(self.dim(key, 0.2, 0.06) * (1.0 - t))
+    }
+    /// The ground under the leading line, its own canvas: hovering redraws the marks over it,
+    /// never the tint.
+    fn ground(&self, line: &[[f32; 2]]) -> El {
+        let peak = line.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+        let mut tint = Shape::new();
+        for (band, y) in area_bands(line, self.ground_foot()) {
+            tint = tint.fill_crisp(band, self.tint(y, peak));
+        }
+        canvas(tint)
+            .key(format!("plot-ground-{}", self.view as usize))
+            .absolute(0.0, 0.0)
+            .size(self.frame.w, self.frame.h)
+            .inert()
     }
     /// The height of an activity dot, on the line its lens is about.
     fn y_marker(&self, e: &super::data::Ev) -> f32 {
@@ -587,7 +610,8 @@ pub fn plot(
     };
     // Percent change is not an amount: it stays readable with amounts hidden.
     let values_shown = !c.hide || geo.pct;
-    // The Price lens' one axis is on the right, percent included.
+    // A single axis is on the right, percent included. It is the balance's or the price's own.
+    let bal_right = geo.one_axis && !price_lens;
     let right_axis = values_shown && (geo.fiat_axis || price_lens);
     if values_shown && c.app.chart.show_last {
         let mut tag =
@@ -630,7 +654,14 @@ pub fn plot(
         if c.vis.primary
             && let Some(v) = geo.last_bal
         {
-            tag("btc", Some(v), c.y_btc(v), tk.chart_btc, btc_label(v), true);
+            tag(
+                "btc",
+                Some(v),
+                c.y_btc(v),
+                tk.chart_btc,
+                btc_label(v),
+                !bal_right,
+            );
         }
         if c.vis.price
             && let Some(v) = geo.last_price
@@ -719,19 +750,7 @@ pub fn plot(
             (0.72, Some((3.0, 5.0)), 1.6)
         };
         if price_lens {
-            // Its own canvas: hovering redraws the marks over it, never the tint.
-            let peak = xy.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
-            let mut tint = Shape::new();
-            for (band, y) in area_bands(&xy, c.lines_bottom()) {
-                tint = tint.fill_crisp(band, c.price_tint(y, peak));
-            }
-            ground = Some(
-                canvas(tint)
-                    .key(format!("plot-ground-{vk}"))
-                    .absolute(0.0, 0.0)
-                    .size(f.w, f.h)
-                    .inert(),
-            );
+            ground = Some(c.ground(&xy));
         }
         let col = c.price_ink().alpha(c.dim(SeriesKey::Price, rest, 0.2));
         shape = stroke_dashed(
@@ -764,11 +783,12 @@ pub fn plot(
         }
     }
     if c.vis.primary {
-        let xy = collect(&|p| p.l_bal, &|v| c.y_btc(v));
+        let xy = step_after(&collect(&|p| p.l_bal, &|v| c.y_btc(v)));
+        ground = Some(c.ground(&xy));
         let col = tk.chart_btc.alpha(c.dim(SeriesKey::Primary, 1.0, 0.3));
         shape = stroke_dashed(
             shape,
-            &step_after(&xy),
+            &xy,
             None,
             c.width(SeriesKey::Primary, 2.5, 3.0),
             over_card(col, c.backing),
@@ -861,13 +881,21 @@ pub fn plot(
         if let (Some((x0, x1)), Some(p0), Some(p1)) =
             (band_x(lo, hi), geo.display.get(lo), geo.display.get(hi))
         {
+            let close = |i| super::data::close_at(&geo.display, i).unwrap_or(0.0);
+            let prices = [close(lo), close(hi)];
             let up = if price_lens {
-                p1.price >= p0.price
+                prices[1] >= prices[0]
             } else {
                 p1.balance >= p0.balance
             };
             shape = band(shape, x0, x1, if up { tk.good.solid } else { tk.kb_accent });
-            cursor_els.push(measure_card(c, p0, p1, &day(lo), &day(hi), (x0 + x1) / 2.0));
+            cursor_els.push(measure_card(
+                c,
+                [p0, p1],
+                prices,
+                [&day(lo), &day(hi)],
+                (x0 + x1) / 2.0,
+            ));
         }
     }
 
@@ -906,24 +934,23 @@ pub fn plot(
         if c.vis.basis && geo.basis_off.is_none() {
             dot(p.l_avg, &|v| c.y_price(v), tk.chart_basis, r);
         }
-        // Crosshair: the horizontal line at the pointer, its value on each axis, and the date.
+        // Crosshair: the horizontal line at the pointer and its value on each axis. The day is
+        // in the hover card.
         if let Some(y) = ui.cross_y[v].filter(|y| ui.crosshair && *y >= f.top && *y <= f.bottom) {
             // The columns have a scale of their own: no price is read off over them.
-            let on_lines = y <= c.lines_bottom();
+            let on_lines = y <= c.ground_foot();
             for d in dashed(&[[f.left, y], [f.right, y]], 3.0, 3.0)
                 .into_iter()
                 .filter(|_| on_lines)
             {
                 shape = shape.stroke_with(d, false, 1.0, LineCap::Butt, hair);
             }
-            let tag = |label: String, x: f32, y: f32, right_aligned: bool, centred: bool| {
-                let w = tag_w(&label);
-                let x = if centred {
-                    date_pill_span(&f, &label, x).0
-                } else if right_aligned {
-                    x - w
+            let tag = |label: String, left: bool| {
+                let w = 30f32.max((label.chars().count() as f32 * 5.8).round() + 10.0);
+                let x = if left {
+                    f.left - 4.0 - w
                 } else {
-                    x
+                    f.right + 2.0
                 };
                 row()
                     .absolute(x, y - TAG_H / 2.0)
@@ -938,29 +965,20 @@ pub fn plot(
                             .color(tk.background),
                     )
             };
-            if values_shown && !price_lens && (c.vis.primary || c.vis.events) {
-                let val = geo
-                    .btc_axis
-                    .value_at(y as f64, f.top as f64, f.bottom as f64);
+            let (top, bottom) = c.band();
+            if values_shown && on_lines && !price_lens && (c.vis.primary || c.vis.events) {
+                let val = geo.btc_axis.value_at(y as f64, top, bottom);
                 let label = if geo.pct {
                     pct_label(val, pct_span)
                 } else {
                     format::btc_axis(val, geo.btc_axis.fit.or(geo.btc_tag_domain))
                 };
-                cursor_els.push(tag(label, f.left - 4.0, y, true, false));
+                cursor_els.push(tag(label, !bal_right));
             }
             if right_axis && on_lines && (c.vis.price || c.vis.portfolio_value || c.vis.basis) {
-                let (top, bottom) = c.price_band();
                 let val = geo.price_axis.value_at(y as f64, top, bottom);
-                cursor_els.push(tag(fiat_label(val), f.right + 2.0, y, false, false));
+                cursor_els.push(tag(fiat_label(val), false));
             }
-            cursor_els.push(tag(
-                day(geo.display_of(i)),
-                x,
-                f.bottom + DATE_PILL_DY,
-                false,
-                true,
-            ));
         }
     }
 
@@ -985,61 +1003,59 @@ pub fn plot(
         );
     }
     // A label under a tag showed only its cut-off rest ("25 000" over half of "EUR").
-    let covered = |side: usize, y: f32, lines: usize| {
-        let reach = (TAG_H + lines as f32 * TICK_LINE) / 2.0;
+    let covered = |side: usize, y: f32| {
+        let reach = (TAG_H + TICK_LINE) / 2.0;
         tag_ys[side].iter().any(|t| (t - y).abs() < reach)
     };
     if values_shown {
         let btc_tick_decimals = super::axes::tick_decimals(&geo.btc_axis.ticks);
         for t in geo.btc_axis.ticks.iter().filter(|_| !price_lens) {
             let y = c.y_btc(*t);
-            if y.is_finite() && !covered(0, y, 1) {
+            if y.is_finite() && !covered(usize::from(bal_right), y) {
                 let n = labels.len();
                 labels.push(
-                    row()
-                        .key(format!("btctick-{vk}-{n}"))
-                        .absolute(f.left - 10.0 - 80.0, y - TICK_LINE / 2.0)
-                        .w(80.0)
-                        .justify_end()
-                        .inert()
-                        .child(
-                            text(if geo.pct {
-                                pct_label(*t, pct_span)
-                            } else {
-                                format::btc_axis_tick(*t, geo.btc_axis.fit, btc_tick_decimals)
-                            })
-                            .font(tick_style)
-                            .color(tick_ink),
-                        ),
+                    if bal_right {
+                        row().absolute(f.right + 10.0, y - TICK_LINE / 2.0)
+                    } else {
+                        row()
+                            .absolute(f.left - 10.0 - 80.0, y - TICK_LINE / 2.0)
+                            .w(80.0)
+                            .justify_end()
+                    }
+                    .key(format!("btctick-{vk}-{n}"))
+                    .inert()
+                    .child(
+                        text(if geo.pct {
+                            pct_label(*t, pct_span)
+                        } else {
+                            geo.btc_axis.btc_label(*t, btc_tick_decimals)
+                        })
+                        .font(tick_style)
+                        .color(tick_ink),
+                    ),
                 );
             }
         }
         if right_axis {
             for t in &geo.price_axis.ticks {
                 let y = c.y_price(*t);
-                if y.is_finite() {
-                    // Recharts' `Text` wraps at spaces when the label is wider than the axis
-                    // (64 − 6 − 4 = 54 pt): `120 000` over `EUR`, centred on the value.
+                if y.is_finite() && !covered(1, y) {
                     let label = if geo.pct {
                         pct_label(*t, pct_span)
                     } else if c.view == View::Expanded {
                         format::plain_number(*t, c.cur)
                     } else {
-                        format::fiat_price(*t, c.cur)
+                        format::fiat_whole(*t, c.cur)
                     };
-                    let lines = super::metrics::wrap(&label, 10.0, 54.0);
-                    if covered(1, y, lines.len()) {
-                        continue;
-                    }
-                    let top = y - lines.len() as f32 * TICK_LINE / 2.0;
-                    let mut col_el = rune::col()
-                        .key(format!("fiattick-{vk}-{}", labels.len()))
-                        .absolute(f.right + 10.0, top)
-                        .inert();
-                    for l in lines {
-                        col_el = col_el.child(text(l).font(tick_style).color(tick_ink));
-                    }
-                    labels.push(col_el);
+                    labels.push(
+                        text(label)
+                            .key(format!("fiattick-{vk}-{}", labels.len()))
+                            .font(tick_style)
+                            .color(tick_ink)
+                            .single_line()
+                            .absolute(f.right + 10.0, y - TICK_LINE / 2.0)
+                            .inert(),
+                    );
                 }
             }
         }
@@ -1124,7 +1140,7 @@ pub fn plot(
             let i = super::interact::nearest(cols, e.x);
             live.set([e.x, e.y]);
             if let Some(plan) = &tip_plan {
-                plan.follow([e.x, e.y], [e.window_x, e.window_y]);
+                plan.follow([e.window_x, e.window_y]);
             }
             // Half-point steps: the value labels change no faster than they can be read.
             let cy = (cross && e.y >= top && e.y <= bottom).then(|| (e.y * 2.0).round() / 2.0);
@@ -1189,7 +1205,7 @@ pub fn plot(
                     None,
                     None,
                     Some(f.w - f.right + 6.0),
-                    Some(f.h - c.lines_bottom() + 6.0),
+                    Some(f.h - c.ground_foot() + 6.0),
                 )
                 .radius(h / 2.0)
                 .fill(tk.popover)
@@ -1217,23 +1233,8 @@ pub fn plot(
     root
 }
 
-/// The crosshair's value tags and date pill: their height, and the date pill's centre under
-/// the plot (where the x-axis labels sit).
-pub const TAG_H: f32 = 15.0;
-pub const DATE_PILL_DY: f32 = 20.2;
-
-/// A crosshair tag's width for `label`.
-fn tag_w(label: &str) -> f32 {
-    30f32.max((label.chars().count() as f32 * 5.8).round() + 10.0)
-}
-
-/// The date pill's left and right ends in plot points: centred on the hovered column at `x`,
-/// clamped inside the plot. The hover card keeps clear of the same span.
-pub fn date_pill_span(f: &Frame, label: &str, x: f32) -> (f32, f32) {
-    let w = tag_w(label);
-    let left = (x - w / 2.0).clamp(f.left, (f.right - w).max(f.left));
-    (left, left + w)
-}
+/// The height of the value tags in the gutters.
+const TAG_H: f32 = 15.0;
 
 /// The plot's own element. Everything in it is placed by the data's domain, so on a range
 /// change, zoom or pan it lands at once, as the web's Recharts layers do
@@ -1261,7 +1262,13 @@ fn last_tag(series: &str, view: usize, x: f32, y: f32, w: f32, color: Color, lab
 
 /// The measurement between two display points: change in balance and in value, each with its
 /// percentage, and the time between them.
-fn measure_card(c: &Ctx, p0: &Pt, p1: &Pt, from: &str, to: &str, cx: f32) -> El {
+fn measure_card(
+    c: &Ctx,
+    [p0, p1]: [&Pt; 2],
+    prices: [f64; 2],
+    [from, to]: [&str; 2],
+    cx: f32,
+) -> El {
     let (tk, f) = (c.tk, c.frame);
     let pct = |d: f64, base: f64| {
         if base.abs() > 1e-12 {
@@ -1309,10 +1316,10 @@ fn measure_card(c: &Ctx, p0: &Pt, p1: &Pt, from: &str, to: &str, cx: f32) -> El 
         .border(1.0, tk.border)
         .inert()
         .child(if c.geo.lens == Lens::Price {
-            let dp = p1.price - p0.price;
+            let dp = prices[1] - prices[0];
             line(
                 crate::i18n::t("overview:treasury.series.btcPrice"),
-                format!("{}{}", format::signed_fiat(dp, c.cur), pct(dp, p0.price)),
+                format!("{}{}", format::signed_fiat(dp, c.cur), pct(dp, prices[0])),
                 tone(dp),
             )
         } else {
@@ -1414,7 +1421,7 @@ fn extreme_labels(c: &Ctx) -> Vec<(CountLabel, El)> {
             if !y.is_finite() {
                 return None;
             }
-            let label = tr(key, &[("price", &format::fiat_price(e.price, c.cur))]);
+            let label = tr(key, &[("price", &format::fiat_whole(e.price, c.cur))]);
             let (w, h) = (count_w(&label, st), st.line_px());
             // Clear of a dot on the same day.
             let top = if i == 0 { y - h - 12.0 } else { y + 12.0 };
@@ -1435,7 +1442,7 @@ fn extreme_labels(c: &Ctx) -> Vec<(CountLabel, El)> {
                         c.backing
                     } else {
                         // Under the line: the ground it stands on is tinted.
-                        over_card(c.price_tint(top + h / 2.0, peak), c.backing)
+                        over_card(c.tint(top + h / 2.0, peak), c.backing)
                     })
                     .inert()
                     .child(text(label).font(st).color(tk.muted_fg)),
@@ -1530,14 +1537,14 @@ fn thin_counts(labels: &[Option<CountLabel>], gap: f32, taken: &[CountLabel]) ->
         .collect()
 }
 
-/// A dot's radius: its area grows with its share of the largest dot's volume.
+/// A dot's radius: its area grows with its share of the largest amount that came in or went out.
 fn dot_radius(c: &Ctx, e: &super::data::Ev) -> f32 {
     let (amin, amax) = if c.view == View::Expanded {
         (50.0, 320.0)
     } else {
         (80.0, 480.0)
     };
-    let area = amin + (amax - amin) * (e.size / c.geo.max_size.max(1e-12)) as f32;
+    let area = amin + (amax - amin) * (e.weight() / c.geo.max_size.max(1e-12)) as f32;
     (area / std::f32::consts::PI).sqrt().max(3.0)
 }
 
