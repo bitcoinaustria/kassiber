@@ -1,7 +1,8 @@
 //! The ⌘K palette (ShellSearch.tsx + search/appSearch.ts). An empty query shows the launcher
 //! ("Go to", "Quick actions"); a typed one ranks pages, actions, settings, wallets, review
 //! items and transactions from the snapshot. A pause also searches local records for
-//! older notes and tags, exact identifiers or Bitcoin addresses.
+//! older notes and tags, exact identifiers or Bitcoin addresses, and for the
+//! user's labels of addresses and coins.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,10 +20,14 @@ use crate::model::Snapshot;
 use crate::theme::Tk;
 use crate::ui::ic;
 
+use crate::wallets::detail::labels::KIND as LABELS;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Nav(String),
     Transaction(String),
+    /// A wallet, open on the address with this index.
+    Address(String, u32),
     Refresh,
     AddWallet,
     ProcessJournals,
@@ -883,6 +888,25 @@ fn transaction(tx: &crate::model::Tx, terms: &[String]) -> Item {
     row
 }
 
+/// A labelled address opens its wallet there, a labelled coin the transaction that made it.
+fn labelled(row: &Value, c: &crate::model::Connection) -> Item {
+    let reference = crate::format::compact_id(row["ref"].as_str().unwrap_or_default());
+    let index = row["index"].as_u64().and_then(|i| u32::try_from(i).ok());
+    let action = match (row["transaction"].as_str(), index) {
+        (Some(id), _) => Action::Transaction(id.to_owned()),
+        (None, Some(index)) => Action::Address(c.id.clone(), index),
+        (None, None) => Action::Nav(format!("/connections/{}", c.id)),
+    };
+    item(
+        Group::Wallets,
+        row["label"].as_str().unwrap_or_default(),
+        Some(format!("{} · {reference}", c.label)),
+        None,
+        &I::TAG,
+        action,
+    )
+}
+
 fn ranked(app: &App, raw: &str, fixed: &Entries, lookup: Option<&Lookup>) -> Vec<Item> {
     let (filter, q) = query(raw);
     let extra = lookup.map_or(&[][..], |v| v.rows.as_slice());
@@ -1032,6 +1056,20 @@ fn ranked(app: &App, raw: &str, fixed: &Entries, lookup: Option<&Lookup>) -> Vec
                     Action::Nav(href),
                 ),
             ));
+        }
+    }
+    if show_book
+        && let Some(snapshot) = app.snapshot()
+        && let Some(lookup) = lookup
+    {
+        for row in &lookup.labels {
+            let wallet = |c: &&crate::model::Connection| row["wallet"] == c.id;
+            if let Some(c) = snapshot.connections.iter().find(wallet) {
+                let it = labelled(row, c);
+                let exact = it.label.to_lowercase() == lower;
+                let s = score(&it.label.to_lowercase(), &terms).max(1);
+                scored.push((if exact { 120 } else { s }, it));
+            }
         }
     }
     scored.retain(|(_, it)| match filter {
@@ -1218,6 +1256,7 @@ fn run(app: &mut App, action: Action) {
     match action {
         Action::Nav(href) => go(app, &href),
         Action::Transaction(id) => crate::txdetail::open_search_result(app, &id),
+        Action::Address(id, index) => crate::wallets::detail::open_address(app, &id, index),
         Action::Refresh => app.refresh_book_from_title_bar(false),
         Action::FullRescan => app.refresh_book_from_title_bar(true),
         // As from the app menu: the connection dialog opens once Connections shows.
@@ -1247,6 +1286,8 @@ pub(super) struct Lookup {
     rows: Vec<crate::model::Tx>,
     resolved: Option<Value>,
     wallet_ids: std::collections::HashSet<String>,
+    labels_ticket: Option<crate::app::Ticket>,
+    labels: Vec<Value>,
 }
 
 impl Lookup {
@@ -1312,6 +1353,22 @@ fn request(raw: &str) -> Option<(&'static str, Value)> {
     ))
 }
 
+/// The words to look for in the user's address and coin labels: any text that is not itself
+/// an identifier or an amount.
+fn label_request(raw: &str) -> Option<Value> {
+    use crate::wallets::add::libs::address_list;
+    let (filter, term) = query(raw);
+    let address: String = term.split_whitespace().collect();
+    let text = matches!(filter, Filter::All | Filter::Wallets)
+        && term.chars().count() >= 3
+        && term.len() <= 160
+        && !address_list::looks_like_bitcoin_address(&address)
+        && address_list::classify_key_material(term).is_none()
+        && !looks_like_txid(term)
+        && sats(term).is_none();
+    text.then(|| json!({ "query": term }))
+}
+
 /// Wait until typing pauses. Refreshing a book invalidates the previous answer
 /// even if both snapshots contain the same number of rows.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
@@ -1350,10 +1407,26 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         let ticket = app.send_ticket(kind, args, "shell.resolve");
         app.shell.lookup.as_mut().unwrap().ticket = Some(ticket);
     }
+    let query = &app.shell.lookup.as_ref().unwrap().query;
+    if let Some(mut args) = label_request(query) {
+        args["expected_scope"] = app.expected_scope();
+        let (_, ticket) = app.send_independent(LABELS, args, "shell.resolve");
+        app.shell.lookup.as_mut().unwrap().labels_ticket = Some(ticket);
+    }
     false
 }
 
 pub fn on_resolve(app: &mut App, r: &Reply) {
+    if r.kind == LABELS {
+        let lookup = app.shell.lookup.as_ref().filter(|v| v.current(app));
+        if lookup.is_some_and(|v| v.labels_ticket.as_ref().is_some_and(|t| t.answers(app))) {
+            let lookup = app.shell.lookup.as_mut().unwrap();
+            lookup.labels_ticket = None;
+            lookup.labels = r.data["matches"].as_array().cloned().unwrap_or_default();
+            app.shell.search_cache.get_mut().rerank = true;
+        }
+        return;
+    }
     if !app
         .shell
         .lookup
@@ -1890,6 +1963,55 @@ mod tests {
         assert_eq!(a.shell.popup, Some(Popup::Search));
         close(&mut a);
         assert!(a.shell.lookup.is_none());
+    }
+
+    #[test]
+    fn labels_lead_to_the_address_or_transaction_they_name() {
+        // Identifiers, amounts, pages and transaction searches never look for a label.
+        for q in [
+            "re",
+            "tx rent",
+            "> rent",
+            "123 sats",
+            "1BoatSLRHtKNngkdXEeobR76b53LETtpyT",
+        ] {
+            assert!(label_request(q).is_none(), "{q}");
+        }
+        for (q, words) in [("Rent March", "Rent March"), ("wallet rent", "rent")] {
+            assert_eq!(label_request(q), Some(json!({ "query": words })));
+        }
+        let mut a = quiet_app();
+        a.overview = book(2);
+        a.shell.toggle(Popup::Search);
+        a.shell.search = rune::TextEdit::new("rent");
+        let (id, ticket) = crate::app::tests::inject_ticket(&mut a, LABELS, "shell.resolve");
+        a.shell.lookup = Some(Lookup {
+            labels_ticket: Some(ticket),
+            due: None,
+            ..Lookup::new(&a)
+        });
+        let matches = json!({"matches":[
+            {"ref":"bc1qaddress","label":"Rent March","wallet":"w0","index":7,"transaction":null},
+            {"ref":"aa:0","label":"Rent deposit","wallet":"w1","index":null,"transaction":"row"},
+            {"ref":"3Single","label":"Rent old","wallet":"w1","index":null,"transaction":null},
+            {"ref":"bc1qgone","label":"Rent elsewhere","wallet":"other","index":1,"transaction":null}
+        ]});
+        crate::app::tests::answer(&mut a, &id, LABELS, matches);
+        a.pump();
+        assert!(a.read(LABELS).is_none());
+        let hits = found(&a, Group::Wallets);
+        let actions: Vec<_> = hits.iter().map(|h| (h.label.as_str(), &h.action)).collect();
+        assert_eq!(
+            actions,
+            [
+                ("Rent March", &Action::Address("w0".into(), 7)),
+                ("Rent deposit", &Action::Transaction("row".into())),
+                ("Rent old", &Action::Nav("/connections/w1".into())),
+            ]
+        );
+        assert!(hits[0].detail.as_ref().unwrap().contains("bc1qaddress"));
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        assert!(found(&a, Group::Wallets).is_empty());
     }
 
     #[test]

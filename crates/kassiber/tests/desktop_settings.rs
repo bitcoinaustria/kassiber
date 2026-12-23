@@ -445,6 +445,30 @@ fn address_pages_require_the_current_book_and_refuse_missing_observation() {
     assert_eq!(error(&args), "validation");
 }
 
+#[test]
+fn address_labels_are_read_only_for_the_open_book() {
+    let desk = Desk::new("wallet_labels");
+    desk.change(
+        "INSERT INTO bip329_labels(id,workspace_id,profile_id,record_type,ref,label,data_json,created_at)
+         VALUES('l','w','p','addr','bc1qlabelled','Rent','{}','2025');",
+    );
+    let mut args = serde_json::json!({"refs":["bc1qlabelled"]});
+    let code = |args: &serde_json::Value| {
+        let reply = desk.ask("ui.wallets.labels", &args.to_string());
+        path(&reply, &["error", "code"])
+            .and_then(text)
+            .map(str::to_owned)
+    };
+    assert_eq!(code(&args).as_deref(), Some("validation"));
+    args["expected_scope"] = serde_json::json!({"workspace_id":"w","profile_id":"foreign"});
+    assert_eq!(code(&args).as_deref(), Some("stale_context"));
+    args["expected_scope"]["profile_id"] = serde_json::json!("p");
+    let reply = desk.ask("ui.wallets.labels", &args.to_string());
+    let labels = list(&reply, &["data", "labels"]);
+    assert_eq!(labels.len(), 1);
+    assert_eq!(path(&labels[0], &["label"]).and_then(text), Some("Rent"));
+}
+
 // --- ui.wallets.utxos (tests/test_rust_desktop_utxos.py) ---
 
 const UTXO_BACKENDS: &[&str] = &[

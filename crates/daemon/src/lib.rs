@@ -156,6 +156,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.output_descriptor",
     "ui.wallets.read_public_export",
     kassiber_wallets::transaction_bytes::KIND,
+    kassiber_wallets::labels::KIND,
     "ui.connections.exchange.preview",
     connections::CANCEL,
     "ui.connections.coinos.key_guide",
@@ -401,6 +402,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(checkpoints::KINDS);
     kinds.push("ui.wallets.addresses");
     kinds.push(kassiber_wallets::transaction_bytes::KIND);
+    kinds.push(kassiber_wallets::labels::KIND);
     kinds.push(freshness::product::CHECKED_SYNC);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
@@ -1091,6 +1093,7 @@ impl Daemon {
                     | "ui.wallets.inbox_apply"
                     | "ui.reports.private_origins"
                     | kassiber_wallets::transaction_bytes::KIND
+                    | kassiber_wallets::labels::KIND
                     | freshness::product::CHECKED_SYNC
             ))
             && args
@@ -1480,7 +1483,9 @@ impl Daemon {
         }
         if matches!(
             kind_text.as_str(),
-            "ui.wallets.addresses" | kassiber_wallets::transaction_bytes::KIND
+            "ui.wallets.addresses"
+                | kassiber_wallets::transaction_bytes::KIND
+                | kassiber_wallets::labels::KIND
         ) || checkpoints::KINDS.contains(&kind_text.as_str())
         {
             if let Some(locked) = self.open_lazily(&request_id)? {
