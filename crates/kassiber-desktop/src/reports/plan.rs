@@ -50,6 +50,8 @@ pub struct Ui {
     open: bool,
     /// Its sales are listed.
     listed: bool,
+    /// Opened from the search: Reports turns to the sale's year once the answer names it.
+    seek: bool,
     row: Plan,
     search: Plan,
     /// The search text the search plan is about.
@@ -163,6 +165,15 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         changed = true;
     }
     let row = ui.open && visible && app.route.path() == "/reports";
+    if row
+        && ui.seek
+        && let Some(year) = ui.row.result["year"].as_i64()
+    {
+        ui.seek = false;
+        // A book without entries this year would open on an earlier one.
+        app.reports.report.year = i32::try_from(year).ok();
+        changed = true;
+    }
     for (which, wanted) in [(Which::Row, row), (Which::Search, searching)] {
         let plan = app.reports.plan.plan(which);
         if !wanted {
@@ -272,6 +283,8 @@ fn ask(a: &mut App, which: Which) {
     plan.due = None;
     let Some(sell) = plan.sell() else { return };
     if plan.submitted == sell && plan.result.is_object() {
+        // Known already: the search shows it instead of "Calculating…".
+        a.shell.search_answered();
         return;
     }
     let scope = a.expected_scope();
@@ -459,13 +472,13 @@ pub(crate) fn open_found(a: &mut App) {
     ui.query.clear();
     ui.open = true;
     ui.listed = false;
+    ui.seek = true;
     // An answer under way belongs to the search; the row asks for itself.
     ui.row = Plan {
         due: Some(a.clock),
         pending: None,
         ..plan
     };
-    a.reports.report.year = None;
     crate::shell::go(a, "/reports");
 }
 
@@ -476,13 +489,6 @@ fn toggle(a: &mut App) {
     if ui.open && !ui.row.result.is_object() {
         ui.row.due = Some(clock);
     }
-}
-
-/// Whether `year` is the book's current tax year, the only one a sale can still join.
-fn current(r: &Report, year: i32) -> bool {
-    use super::books::settings_model::{today, year_containing};
-    let start = r.tax_year.as_ref().map_or((1, 1), |(start, _)| *start);
-    year_containing(start, today()).0.y == year
 }
 
 /// A number in the sentence that is typed over.
@@ -574,7 +580,7 @@ fn sentence(app: &App, tk: &Tk, currency: &str) -> El {
 
 /// The row under the current year's figures: closed it is one quiet line.
 pub(super) fn section(app: &App, tk: &Tk, r: &Report, year: i32) -> Option<El> {
-    if app.prefs.hide_sensitive() || r.needs_journals || !current(r, year) {
+    if app.prefs.hide_sensitive() || r.needs_journals || r.current_year() != year {
         return None;
     }
     let ui = &app.reports.plan;
@@ -880,6 +886,25 @@ mod tests {
         answered(&mut a, Which::Row, &answer);
         assert_eq!(a.reports.plan.row.amount.text, "3");
         assert!(a.reports.plan.row.due.is_some());
+    }
+
+    #[test]
+    fn a_found_sale_turns_reports_to_its_year_once() {
+        let mut a = crate::app::tests::quiet_app();
+        a.route = crate::app::Route("/reports".into());
+        a.reports.plan.open = true;
+        a.reports.plan.seek = true;
+        a.reports.plan.row.result = plan(200_000_000_000);
+        a.reports.plan.generation = a.book_generation;
+        poll(&mut a, &mut Tx::default());
+        assert_eq!(a.reports.report.year, Some(2026));
+        a.reports.report.year = Some(2024);
+        poll(&mut a, &mut Tx::default());
+        assert_eq!(
+            a.reports.report.year,
+            Some(2024),
+            "the picker wins afterwards"
+        );
     }
 
     #[test]

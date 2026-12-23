@@ -420,16 +420,21 @@ impl Report {
         }
     }
 
-    /// The years the picker lists: the report's, plus the shown one, newest first.
+    /// The book's current tax year, the only one a planned sale can still join.
+    pub fn current_year(&self) -> i32 {
+        use crate::reports::books::settings_model::{today, year_containing};
+        let start = self.tax_year.as_ref().map_or((1, 1), |(start, _)| *start);
+        year_containing(start, today()).0.y
+    }
+
+    /// The years the picker lists: the report's, the shown and the current one, newest first.
     pub fn years(&self, effective: i32) -> Vec<i32> {
         let mut v: Vec<i32> = if self.available_years.is_empty() {
             vec![effective]
         } else {
             self.available_years.clone()
         };
-        if !v.contains(&effective) {
-            v.push(effective);
-        }
+        v.extend([effective, self.current_year()]);
         v.sort_by(|a, b| b.cmp(a));
         v.dedup();
         v
