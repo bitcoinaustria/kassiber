@@ -399,8 +399,10 @@ fn remembered(
         let tx: Option<&Seen> = seen.get(txid);
         tx.is_some_and(|tx| (*n as usize) < tx.outputs.len())
     };
-    let Some(Ok(start)) = Some(start(payment, &book, &seen)).filter(|_| spent.keys().all(known))
-    else {
+    if !spent.keys().all(known) {
+        return Ok(None);
+    }
+    let Ok(start) = start(payment, &book, &seen) else {
         return Ok(None);
     };
     let mut found = evaluate(payment, &book, &start, &seen, &spent);
