@@ -545,6 +545,10 @@ fn an_austrian_planned_sale_prices_each_wallet_and_nets_the_years_losses() {
             "{bad}"
         );
     }
+    // An hour after the loss, stated in another time zone: its text is the
+    // smaller one, and the engine orders by text.
+    let at = |at| offers(&plan(&conn, json!({"amount":"1","price":"90000","at":at})).unwrap());
+    assert_eq!(at("2026-02-01T11:00:00-02:00"), at("2026-02-01T13:00:00Z"));
 }
 
 /// Forty wallets with mixed histories: enough for every way of selling.
