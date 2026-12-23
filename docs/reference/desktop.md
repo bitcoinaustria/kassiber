@@ -772,9 +772,12 @@ deep, and six with **Look further**:
 | Finding | What the card offers |
 | --- | --- |
 | **All of it came back** | Join both ends. The fees on the way and the effect are shown first |
-| **Part of it came back** | Where the rest sits, and adding the missing wallet |
-| **The coins are still there** | Adding that wallet, with its address filled in, or recording a payment |
+| **Part of it came back** | How much is still elsewhere, and adding the missing wallet |
+| **The coins are still there** | Adding that wallet, or recording a payment |
 | **Nothing came back** | Recording a payment, or looking further |
+
+A new wallet starts with every address on the way filled in. Remove the ones
+that are not yours. After its first sync the two ends link by themselves.
 
 It stops at payments to many people and at coinjoins, because from there the
 coins could be anybody's. Once other coins join on the way, an amount is only

@@ -39,6 +39,11 @@ fn says(rt: &Runtime<App>, text: &str) -> bool {
     all.any(|said| said.contains(text))
 }
 
+fn says_label(rt: &Runtime<App>, text: &str) -> bool {
+    let mut all = rt.elements().into_iter().filter_map(|e| e.label);
+    all.any(|said| said.contains(text))
+}
+
 /// Goes as far as the server's answer.
 fn followed(answer: Value) -> Runtime<App> {
     let mut rt = payment();
@@ -106,7 +111,7 @@ fn a_part_that_came_back_is_never_joined_as_the_whole() {
     let address = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
     let part = json!({"returned_sat":3000000,"resting_sat":390000,
         "returned":[{"id":"got","account":"Sparrow","occurredAt":"2025-01-12T10:00:00Z","amountSat":3000000,"hops":1,"mixed":false}],
-        "resting":[{"address":address,"amountSat":390000,"hops":1,"mixed":false}]});
+        "resting":[{"address":address,"amountSat":390000,"hops":1,"mixed":false}],"addresses":[address,"1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"]});
     let mut rt = followed(found("returned", part));
     assert_eq!(sent(&rt, "ui.review.cases"), 0);
     assert!(rt.find("history-follow-join-sent").is_none());
@@ -114,7 +119,9 @@ fn a_part_that_came_back_is_never_joined_as_the_whole() {
         &rt,
         "0,0039 BTC liegen noch auf einer anderen Adresse"
     ));
-    // The missing wallet starts with the address the rest sits on.
+    // The missing wallet starts with every address on the way. The one the
+    // rest sits on alone would leave the payment itself unexplained.
+    assert!(says_label(&rt, "2 Adressen vom Weg"));
     press(&mut rt, "history-follow-add-sent");
     assert!(rt.state.ov.add_open && !rt.state.txs.answers.showing());
     assert_eq!(rt.state.ov.add_selected, Some("address-list"));
@@ -122,7 +129,7 @@ fn a_part_that_came_back_is_never_joined_as_the_whole() {
         [e.text, e.label]
             .into_iter()
             .flatten()
-            .any(|s| s.contains(address))
+            .any(|s| s.contains(address) && s.contains("1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"))
     }));
 }
 

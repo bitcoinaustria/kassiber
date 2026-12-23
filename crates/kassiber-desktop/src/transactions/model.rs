@@ -372,6 +372,8 @@ pub struct Match {
     pub sent: Side,
     /// Never empty. More than one when it arrived in parts, the first one first.
     pub received: Vec<Side>,
+    /// Sent, but neither arrived nor recorded as the fee.
+    pub missing_sat: f64,
     /// It arrived later than transfers usually do.
     pub late: bool,
 }
@@ -404,6 +406,7 @@ impl Match {
         (!received.is_empty()).then_some(Match {
             sent: side(&m["sent"])?,
             received,
+            missing_sat: n(m, "missingSat"),
             late: m["late"] == true,
         })
     }

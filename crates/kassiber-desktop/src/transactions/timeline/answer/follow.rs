@@ -45,10 +45,11 @@ impl Trail {
         }
     }
 
-    /// The same if the dialog for a new wallet can start with it.
-    fn fillable(&self) -> Option<&str> {
-        self.address()
-            .filter(|at| crate::wallets::add::takes_address(at))
+    /// Every address on the way that the dialog for a new wallet can start with.
+    fn fillable(&self) -> Vec<&str> {
+        let all = self.list("addresses").iter().filter_map(Value::as_str);
+        all.filter(|at| crate::wallets::add::takes_address(at))
+            .collect()
     }
 
     /// The link that settles it: one receipt that is the whole payment.
@@ -375,10 +376,9 @@ fn answered(a: &App, tk: &Tk, body: El, q: &Question) -> El {
             false,
         );
     }
-    let hint = if trail.fillable().is_some() {
-        text_of("filled")
-    } else {
-        t("transactions:timeline.answer.addWalletHint")
+    let hint = match trail.fillable().len() {
+        0 => t("transactions:timeline.answer.addWalletHint"),
+        n => crate::i18n::tc("transactions:timeline.follow.filled", n, &[]),
     };
     // Only coins that still sit somewhere ask whose address that is.
     let [mine, paid] = if status == "resting" {
@@ -425,15 +425,15 @@ fn more(a: &mut App) {
     plan(a, hops);
 }
 
-/// The missing wallet, with the address its coins sit on already filled in.
+/// The missing wallet, with the addresses the coins went through filled in.
 fn add(a: &mut App) {
     let open = a.txs.answers.open.as_ref();
-    let Some(address) = open.and_then(|q| q.trail.fillable()).map(str::to_owned) else {
-        return connect(a);
-    };
-    if !blocked(a) {
+    let addresses = open.map_or(vec![], |q| q.trail.fillable()).join("\n");
+    if addresses.is_empty() {
+        connect(a);
+    } else if !blocked(a) {
         a.txs.answers.close();
-        crate::wallets::add::open_address(a, &address);
+        crate::wallets::add::open_addresses(a, &addresses);
     }
 }
 
@@ -502,6 +502,10 @@ pub(in crate::transactions) fn scene(a: &mut App, status: &str) {
         "resting" => (vec![], vec![rest]),
         _ => (vec![], vec![]),
     };
+    let stops = json!([
+        "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+        "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+    ]);
     if status != "ask" {
         let sum =
             |list: &[Value]| -> i64 { list.iter().filter_map(|r| r["amountSat"].as_i64()).sum() };
@@ -513,7 +517,7 @@ pub(in crate::transactions) fn scene(a: &mut App, status: &str) {
         trail.found = Some(
             json!({"status":status,"whole":false,"max_hops":3,"furthest_hops":6,
             "returned_sat":sum(&returned),"resting_sat":sum(&resting),"moved_on_sat":0,
-            "returned":returned,"resting":resting,"stopped":stopped}),
+            "returned":returned,"resting":resting,"stopped":stopped,"addresses":stops}),
         );
     }
     let wallet = payment.wallet.clone();

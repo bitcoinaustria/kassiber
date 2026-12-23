@@ -278,8 +278,9 @@ fn current(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
 /// takes the stamp off, which leaves zero.
 /// Declining a match takes one version and leaves a dismissal, which only has a
 /// date. An edit clears the run's own marks on the profile; its entries still
-/// date it. Times are whole seconds, so a dismissal in the second of the run
-/// may fall on either side.
+/// date it. Excluding a payment, or classifying one that is linked, can undo a
+/// link, so neither keeps them. Times are whole seconds, so a dismissal in the
+/// second of the run may fall on either side.
 fn only_edited(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
     let result = rows(conn, &format!("WITH run AS (SELECT MAX(created_at) AS at FROM journal_entries WHERE profile_id=?1),
         edits AS (SELECT COALESCE(SUM(e.journal_input_version_after-e.journal_input_version),0) AS versions
@@ -290,6 +291,13 @@ fn only_edited(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
         SELECT p.last_processed_input_version>0 AND p.journal_semantics_version IN (0,{})
             AND p.journal_input_version-p.last_processed_input_version-edits.versions BETWEEN declined.after AND declined.since
             AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.profile_id=?1 AND t.created_at>run.at)
+            AND NOT EXISTS(SELECT 1 FROM transaction_edit_events e JOIN transaction_edit_fields f ON f.event_id=e.id
+                WHERE e.profile_id=?1 AND e.journal_input_version>=p.last_processed_input_version
+                AND (f.field='excluded' OR f.field IN ('kind','taxable','at_regime','at_category') AND (
+                    EXISTS(SELECT 1 FROM journal_custody_decisions d WHERE d.profile_id=?1
+                        AND e.transaction_id IN (d.source_transaction_id,d.target_transaction_id))
+                    OR EXISTS(SELECT 1 FROM journal_custody_economic_relations r WHERE r.profile_id=?1
+                        AND e.transaction_id IN (r.source_transaction_id,r.target_transaction_id)))))
             AS edited
         FROM profiles p, run, edits, declined WHERE p.id=?1", kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION), [scope.profile_id])?;
     Ok(result.first().is_some_and(|r| truthy(&val(r, "edited"))))

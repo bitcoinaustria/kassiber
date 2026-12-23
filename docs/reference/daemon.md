@@ -364,7 +364,8 @@ the overview the labels of all matching `wallets`, buckets a `questions` count, 
 own wallets (same asset, received between two hours before and 72 hours after
 the send, at most 1% or 2,500 sats missing beside the recorded fee, not
 declined) also carry a `match` with the whole move: `sent`, the `received`
-list and `late`. Each side has `id`, `account`, `occurredAt`, `amountSat` and
+list, `missingSat` (what was sent but neither arrived nor recorded as the
+fee) and `late`. Each side has `id`, `account`, `occurredAt`, `amountSat` and
 `feeSat`, inside the filter or not. Payments
 without such a match can still have a late one: received up to 30 days after
 the send with at most 1% and at most 2,500 sats missing, `late: true`. A send that no
@@ -668,7 +669,8 @@ the lists `returned` (`id`, `account`, `occurredAt`, `amountSat`, `hops`,
 `returned_sat`, `resting_sat` and `moved_on_sat`, and why a branch ended in
 `stopped` (`hops`, `many_people`, `busy_address`, `unclear`, `budget`,
 `unavailable`).
-`mixed` marks amounts that other coins joined, which are upper limits.
+`addresses` lists every stop on a way that led back or to coins that still sit
+there, for adding the missing wallet. `mixed` marks amounts that other coins joined, which are upper limits.
 `fee_sat` is null in that case. `whole` is true only when one receipt is the
 entire payment less the fees on the way. The transactions read are kept as
 reference observations. Nothing is linked or booked.

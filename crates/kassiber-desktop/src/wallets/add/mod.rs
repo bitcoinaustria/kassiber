@@ -580,18 +580,18 @@ pub(super) fn open_public_export(app: &mut App, material: String) {
     public::preview(app);
 }
 
-/// Whether [`open_address`] can take this address.
+/// Whether [`open_addresses`] can take this address.
 pub(crate) fn takes_address(address: &str) -> bool {
     !libs::address_list::parse(address).valid.is_empty()
 }
 
-/// A watch-only wallet of one address the caller found on the chain.
-pub(crate) fn open_address(app: &mut App, address: &str) {
+/// A watch-only wallet of addresses the caller found on the chain, one a line.
+pub(crate) fn open_addresses(app: &mut App, addresses: &str) {
     if app.locked || app.ov.add_open || submitting(app) {
         return;
     }
     open(app, Some("address-list"));
-    stm(app).form.address_list = TextEdit::new(address);
+    stm(app).form.address_list = TextEdit::new(addresses);
 }
 
 pub(crate) fn open_for_core(app: &mut App, name: &'static str) {

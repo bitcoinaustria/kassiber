@@ -174,6 +174,35 @@ fn a_match_shows_reasons_and_effect_and_is_linked_with_one_press() {
 }
 
 #[test]
+fn what_got_lost_on_the_way_is_named_and_counts_as_a_fee() {
+    let mut rt = asking();
+    rt.update(|a, _| {
+        let mut whole = moved(
+            false,
+            &[("got", "Sparrow", "2024-09-12T17:05:00Z", 3398000)],
+        );
+        whole["missingSat"] = json!(2000);
+        let got = json!({"match":whole, "amountSat":3398000});
+        page(
+            a,
+            rows(&[("sent", json!({"match":whole})), ("got", got)]),
+            false,
+        );
+        a.sent.clear();
+    });
+    settle(&mut rt);
+    press(&mut rt, "history-gap-next");
+    assert!(rt.elements().into_iter().any(|e| {
+        e.text
+            .is_some_and(|s| s == "Die Differenz von 0,00002 BTC zählt als Netzwerkgebühr.")
+    }));
+    respond(&mut rt, "ui.review.cases", Ok(cases()));
+    let args = respond(&mut rt, "ui.review.plan", Ok(plan(json!([]))));
+    // Without it the reports would be held after the confirmation.
+    assert_eq!(args["operations"][0]["residual"], "network_fee");
+}
+
+#[test]
 fn a_late_match_asks_carefully_and_says_how_much_later() {
     let mut rt = asking();
     for (arrived, late, title, apart) in [

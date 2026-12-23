@@ -400,8 +400,15 @@ fn change_stays_in_the_missing_wallet_and_is_named_with_its_address() {
         ),
         (&json!(60_000), &json!(39_000), &json!(1_000))
     );
-    let address = bitcoin::Address::from_script(&script(2), bitcoin::Network::Bitcoin).unwrap();
-    assert_eq!(found["resting"][0]["address"], address.to_string());
+    let address = |owner: u8| {
+        let found = bitcoin::Address::from_script(&script(owner), bitcoin::Network::Bitcoin);
+        json!(found.unwrap().to_string())
+    };
+    assert_eq!(found["resting"][0]["address"], address(2));
+    // Without the stop before it, the way there would stay open.
+    let mut stops = [address(1), address(2)];
+    stops.sort_by_key(|a| a.to_string());
+    assert_eq!(found["addresses"], json!(stops));
     // Nothing moved at all.
     let found = follow(vec![a], 100_000, &[], true, 3);
     assert_eq!(
@@ -438,6 +445,7 @@ fn coins_of_others_limit_what_can_be_said() {
     );
     assert_eq!(found["returned"][0]["mixed"], true);
     // A payout to many people, or a mix of equal amounts, is not followed.
+    assert_eq!(found["addresses"].as_array().unwrap().len(), 1);
     let crowd: Vec<(u8, u64)> = (10..20).map(|n| (n, 9_000 + u64::from(n))).collect();
     let b = spend(&[(&a, 0)], &crowd);
     let next = spend(&[(&b, 0)], &[(MINE, 8_000)]);
@@ -493,6 +501,26 @@ fn a_batch_names_the_payment_by_its_amount_or_not_at_all() {
     assert_eq!(error.code, "follow_unavailable");
     // Nobody else in it was looked at.
     assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
+fn a_receipt_that_fits_several_outputs_never_picks_one() {
+    // Change came back to a wallet from a file, as large as the payment. Which
+    // of the two outputs is the payment is anybody's guess.
+    let chain = Arc::new(Chain {
+        txs: vec![fund(1, &[(MINE, 100_000), (2, 100_000)])],
+        ..Chain::default()
+    });
+    let received = [(&chain.txs[0], 100_000)];
+    let server = http(&chain);
+    let url = server.base_url();
+    let conn = book("esplora", &url, &chain.txs[0], 100_000, &received, false);
+    let error = ask(&conn, "sent", 3).unwrap_err();
+    assert_eq!(error.code, "follow_unavailable");
+    // With its script the answer is clear.
+    let conn = book("esplora", &url, &chain.txs[0], 100_000, &received, true);
+    let found = ask(&conn, "sent", 3).unwrap();
+    assert_eq!(found["resting_sat"], 100_000);
 }
 
 #[test]

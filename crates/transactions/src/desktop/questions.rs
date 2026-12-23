@@ -24,6 +24,8 @@ pub(super) struct Move {
     pub out: String,
     /// What arrived, the first part first. Nearly always one payment.
     pub inputs: Vec<String>,
+    /// Sent, but neither arrived nor recorded as the fee.
+    pub missing: i64,
     /// Arrived after the usual time: a weaker finding, asked more carefully.
     pub late: bool,
 }
@@ -144,6 +146,7 @@ pub(super) fn matches(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<Move>>
                 found.push(Move {
                     out: a.id.clone(),
                     inputs: vec![input[partner[i]].id.clone()],
+                    missing: (a.amount - input[partner[i]].amount).max(0),
                     late,
                 });
             }
@@ -222,6 +225,7 @@ fn splits(out: &[Payment], mut input: Vec<Payment>, dismissed: &Dismissed) -> Ve
         .map(|(a, parts)| Move {
             out: a.id.clone(),
             inputs: parts.iter().map(|&j| input[j].id.clone()).collect(),
+            missing: 0,
             late: false,
         })
         .collect()
@@ -312,6 +316,7 @@ pub(super) fn attach(
             let whole = dict([
                 ("sent", sent),
                 ("received", Value::List(received)),
+                ("missingSat", render::sat(m.missing)),
                 ("late", Value::Bool(m.late)),
             ]);
             set(row, "match", whole);

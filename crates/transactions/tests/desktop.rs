@@ -892,7 +892,7 @@ fn questions_are_unexplained_payments_and_an_answer_keeps_the_last_links() {
     };
     assert!(!again(1) && !again(2));
     assert!(again(0));
-    let note = |text: &str| {
+    let edit = |id: &str, change: kassiber_transactions::metadata::GroupedUpdate| {
         kassiber_transactions::metadata::execute(
             conn,
             &Scope {
@@ -901,18 +901,40 @@ fn questions_are_unexplained_payments_and_an_answer_keeps_the_last_links() {
             },
             &kassiber_transactions::metadata::Command::Update(Box::new(
                 kassiber_transactions::metadata::GroupedUpdate {
-                    transaction: "open-in".into(),
+                    transaction: id.into(),
                     source: "gui".into(),
-                    note: Some(s(text)),
-                    ..Default::default()
+                    ..change
                 },
             )),
         )
         .unwrap();
     };
-    note("first");
-    note("second");
-    assert!(!asked(&timeline_read(conn, &everything).unwrap()).is_empty());
+    let noted = |text: &str| kassiber_transactions::metadata::GroupedUpdate {
+        note: Some(s(text)),
+        ..Default::default()
+    };
+    let kind = |kind: &str| kassiber_transactions::metadata::GroupedUpdate {
+        kind: Some(s(kind)),
+        ..Default::default()
+    };
+    let asks = || !asked(&timeline_read(conn, &everything).unwrap()).is_empty();
+    edit("open-in", noted("first"));
+    edit("open-in", noted("second"));
+    assert!(asks());
+    // A linked payment can keep its link with a note, but not as a sale.
+    edit("g", noted("moved"));
+    assert!(asks());
+    edit("g", kind("sell"));
+    assert!(!asks());
+    assert!(again(0));
+    // Leaving a payment out can take the other end of a link with it.
+    let excluded = kassiber_transactions::metadata::GroupedUpdate {
+        excluded: Some(Value::Bool(true)),
+        ..Default::default()
+    };
+    edit("open-in", excluded);
+    assert!(!asks());
+    assert!(again(0));
     // After an upgrade the stored links follow other rules until the next run.
     let version = kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION;
     let built = |by: i64| {
@@ -1087,7 +1109,22 @@ fn a_late_arrival_is_matched_more_strictly_and_never_against_a_timely_one() {
     let found: std::collections::BTreeMap<_, _> = records(&list, "txs")
         .iter()
         .filter_map(|row| {
-            let late = get(get(row, "match")?, "late") == Some(&Value::Bool(true));
+            let whole = get(row, "match")?;
+            // The fee is no loss, whether it was recorded or not.
+            let lost = match partner(row)?.trim_end_matches("-in") {
+                "share" => 500,
+                "floor" => 2_500,
+                _ if py_id(row).starts_with("share") => 500,
+                _ if py_id(row).starts_with("floor") => 2_500,
+                _ => 0,
+            };
+            assert_eq!(
+                get(whole, "missingSat"),
+                Some(&Value::Int(lost.into())),
+                "{}",
+                py_id(row)
+            );
+            let late = get(whole, "late") == Some(&Value::Bool(true));
             Some((py_id(row), (partner(row)?, late)))
         })
         .collect();

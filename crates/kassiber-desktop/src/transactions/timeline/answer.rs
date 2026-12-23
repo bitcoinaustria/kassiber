@@ -485,6 +485,11 @@ fn calculate(a: &mut App, step: fn(Plan) -> Step) {
     }
 }
 
+/// What the suggested move lost beside its recorded fee, in sats.
+fn short(q: &Question) -> f64 {
+    q.row.matched.as_ref().map_or(0., |m| m.missing_sat)
+}
+
 /// Out and in of the suggested move, once for each part that arrived.
 fn legs(q: &Question) -> Vec<[&str; 2]> {
     q.row.matched.as_ref().map_or(vec![], |m| {
@@ -502,9 +507,15 @@ fn operations(q: &Question) -> Vec<Value> {
         Step::Match(_) => legs(q)
             .into_iter()
             .map(|[out, input]| {
-                json!({"type":"pair", "out_transaction_id":out, "in_transaction_id":input,
-                "pair_kind":"manual", "policy":"carrying-value",
-                "reason":"Confirmed on the timeline"})
+                let mut pair = json!({"type":"pair", "out_transaction_id":out,
+                    "in_transaction_id":input, "pair_kind":"manual", "policy":"carrying-value",
+                    "reason":"Confirmed on the timeline"});
+                // Left open, the difference would hold the reports. The card
+                // names it before it can be confirmed.
+                if short(q) > 0. {
+                    pair["residual"] = json!("network_fee");
+                }
+                pair
             })
             .collect(),
         Step::Found(_) => q.trail.operation(&q.row.id).into_iter().collect(),
@@ -1348,9 +1359,19 @@ fn matched(a: &App, tk: &Tk, body: El, q: &Question, plan: &Plan, m: &Match) -> 
             details.on_press(look_closer)
         });
     }
-    body.child(arrivals(a, tk, named(&m.sent), arrived, [tk.chart_btc; 2]))
-        .child(facts(tk, reasons(m)))
-        .child(ui::hairline(tk.border))
+    let mut body = body
+        .child(arrivals(a, tk, named(&m.sent), arrived, [tk.chart_btc; 2]))
+        .child(facts(tk, reasons(m)));
+    if short(q) > 0. {
+        body = body.child(note(
+            tk,
+            tr(
+                "transactions:timeline.answer.bridgeFee",
+                &[("amount", &super::board::units(short(q), &q.row.asset))],
+            ),
+        ));
+    }
+    body.child(ui::hairline(tk.border))
         .child(outcome(tk, plan))
         .child(last)
 }
@@ -1884,6 +1905,7 @@ pub(in crate::transactions) fn scene(a: &mut App) {
             r.matched = Some(Match {
                 sent: side(&r.id, &r.wallet, &r.timeline_at),
                 received: vec![side("moved", "Vault", "2025-06-07 17:40")],
+                missing_sat: 0.,
                 late: false,
             });
             sent = Some(r.clone());

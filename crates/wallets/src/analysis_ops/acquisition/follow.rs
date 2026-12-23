@@ -407,7 +407,7 @@ fn mixes(inputs: usize, outputs: &[Output]) -> bool {
 impl Book {
     /// The outputs of a transaction that belong to the book. A wallet from a
     /// file has no scripts, so its receipt names the output by its amount.
-    /// None when a receipt fits no output.
+    /// None when a receipt fits no output, or one of several alike.
     fn owned(&self, txid: &str, outputs: &[Output]) -> Option<BTreeSet<u32>> {
         let numbered = || (0u32..).zip(outputs);
         let mut owned: BTreeSet<u32> = numbered()
@@ -420,11 +420,25 @@ impl Book {
         if sum(&owned) == received {
             return Some(owned);
         }
+        // Receipts whose output is not known by its script, by amount.
+        let mut open = BTreeMap::<i64, usize>::new();
         for receipt in receipts {
-            let fits = numbered().find(|(n, o)| !owned.contains(n) && o.sats == receipt.sats);
-            if let Some((n, _)) = fits {
-                owned.insert(n);
+            *open.entry(receipt.sats).or_default() += 1;
+        }
+        for &n in &owned {
+            if let Some(count) = open.get_mut(&outputs[n as usize].sats) {
+                *count = count.saturating_sub(1);
             }
+        }
+        for (sats, count) in open.into_iter().filter(|(_, count)| *count > 0) {
+            let fits: Vec<u32> = numbered()
+                .filter(|(n, o)| !owned.contains(n) && o.sats == sats)
+                .map(|(n, _)| n)
+                .collect();
+            if fits.len() != count {
+                return None;
+            }
+            owned.extend(fits);
         }
         (sum(&owned) == received).then_some(owned)
     }
@@ -793,6 +807,33 @@ fn evaluate(
             None => *stopped.entry("hops").or_default() += coin.sats,
         }
     }
+    // The missing wallet, address by address: every stop on a way that ended
+    // in the book or where the coins still are. One stop alone would leave
+    // the way before it open.
+    let mut stops = BTreeSet::<&Point>::new();
+    loop {
+        let found = stops.len();
+        for (point, coin) in coins.iter().filter(|(_, coin)| !coin.mixed) {
+            let leads = match spent.get(point) {
+                Some(Spend::Unspent) => true,
+                Some(Spend::By(txid)) => {
+                    book.receipts.contains_key(txid) || stops.iter().any(|p| p.0 == *txid)
+                }
+                _ => false,
+            };
+            if leads && coin.sats > 0 {
+                stops.insert(point);
+            }
+        }
+        if stops.len() == found {
+            break;
+        }
+    }
+    let address = |(txid, n): &Point| {
+        let script = &seen[txid].outputs[*n as usize].script;
+        crate::key_exposure::address_for_script(script, &payment.network)
+    };
+    let addresses: BTreeSet<String> = stops.iter().filter_map(|point| address(point)).collect();
     let unclear = ["unavailable", "budget", "unclear"];
     let status = if !returned.is_empty() {
         "returned"
@@ -817,6 +858,10 @@ fn evaluate(
         ("fee_sat", fees.map_or(Value::Null, int)),
         ("whole", Value::Bool(whole)),
         (
+            "addresses",
+            Value::List(addresses.iter().map(|a| s(a.as_str())).collect()),
+        ),
+        (
             "returned",
             Value::List(
                 returned
@@ -839,12 +884,12 @@ fn evaluate(
             Value::List(
                 resting
                     .iter()
-                    .map(|((txid, n), coin)| {
-                        let script = &seen[txid].outputs[*n as usize].script;
-                        let address =
-                            crate::key_exposure::address_for_script(script, &payment.network);
+                    .map(|(point, coin)| {
                         dict([
-                            ("address", address.map_or(Value::Null, |a| s(a.as_str()))),
+                            (
+                                "address",
+                                address(point).map_or(Value::Null, |a| s(a.as_str())),
+                            ),
                             ("amountSat", int(coin.sats)),
                             ("hops", int(coin.hops as i64)),
                             ("mixed", Value::Bool(coin.mixed)),
