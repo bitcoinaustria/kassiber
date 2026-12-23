@@ -16,15 +16,15 @@ use crate::{
     ui::{
         self,
         button::{Size, Variant, button, icon_button},
-        ic, pairing,
+        ic, pairing, pixels,
         reveal::{Reveal, fade},
         surface,
     },
 };
-use rune::{Cx, El, col, row, text};
+use rune::{Cx, El, Tx, col, row, text};
 pub(super) use scenes::{
-    sample, sample_annual_sale, sample_comparison, sample_fees, sample_missing, sample_move,
-    sample_open, sample_route,
+    sample, sample_annual_sale, sample_ark, sample_comparison, sample_fees, sample_missing,
+    sample_move, sample_open, sample_route,
 };
 use serde_json::{Value, json};
 const PAGE: usize = 25;
@@ -43,6 +43,33 @@ pub struct State {
     show_all: bool,
     show_comparison: bool,
     show_details: bool,
+    /// The light that runs once along a match when it opens: its start and current frame.
+    pulse: Option<(f64, u8)>,
+}
+/// The frame of the open match's pulse.
+fn pulse(a: &App) -> Option<u8> {
+    a.custody.economics.pulse.map(|(_, frame)| frame)
+}
+fn expand(a: &mut App, row: Option<usize>) {
+    let motion = !a.shell.marks.reduced_motion();
+    let p = &mut a.custody.economics;
+    p.expanded = row;
+    p.show_details = false;
+    p.pulse = row.filter(|_| motion).map(|_| (a.clock, 0));
+}
+/// Advances the pulse. True when the open match has to be drawn again.
+pub(super) fn animate(a: &mut App, tx: &mut Tx) -> bool {
+    let Some((start, shown)) = a.custody.economics.pulse else {
+        return false;
+    };
+    let frame = pixels::frame_at(a.clock - start)
+        .filter(|_| eligible(a) && !a.shell.marks.reduced_motion());
+    a.custody.economics.pulse = frame.map(|frame| (start, frame));
+    if let Some(frame) = frame {
+        let next = start + f64::from(frame + 1) * pixels::STEP;
+        tx.wake_after(std::time::Duration::from_secs_f64((next - a.clock).max(0.)));
+    }
+    frame != Some(shown)
 }
 fn eligible(a: &App) -> bool {
     a.route.0 == super::route::HOME && !a.locked && !a.switching() && !a.prefs.hide_sensitive()
@@ -207,24 +234,31 @@ fn percent(raw: &str) -> String {
     };
     format!("{sign}{} %", number(raw))
 }
+/// The network to show for a leg: an Ark wallet's own, else the chain it settles on.
+fn network(v: &Value) -> &str {
+    match s(v, "layer") {
+        "ark" => "ark",
+        _ => s(v, "rail"),
+    }
+}
 fn asset_mark(v: &Value) -> AssetMark {
     if v["basis"].is_string() {
         AssetMark::Fiat
     } else {
-        AssetMark::crypto(s(v, "asset"), s(v, "rail"))
+        AssetMark::crypto(s(v, "asset"), network(v))
     }
 }
 fn leg_value(event: &Value, key: &str, sats: bool) -> (String, Option<String>) {
     let v = &event[key];
     let asset = s(v, "asset");
     let same = event["in"]["asset"] == event["out"]["asset"]
-        && event["in"]["rail"] != event["out"]["rail"];
+        && network(&event["in"]) != network(&event["out"]);
     let note = match s(v, "basis") {
         "reported" => Some(l("reported")),
         "consideration" => Some(l("consideration")),
         "missing" if !event["market_value"].is_string() => Some(l("noAmount")),
-        _ if same && matches!(s(v, "rail"), "bitcoin" | "lightning" | "liquid") => {
-            Some(l(s(v, "rail")))
+        _ if same && matches!(network(v), "bitcoin" | "lightning" | "liquid" | "ark") => {
+            Some(l(network(v)))
         }
         _ => None,
     };
@@ -277,14 +311,19 @@ fn flow(
         track::fees(event)
     };
 
+    // A route can start or end in several places. Its first one names the colour.
+    let end = |key: &str| {
+        let event = group
+            .and_then(|path| route::endpoints(path, key).next())
+            .unwrap_or(event);
+        asset_mark(&event[key])
+    };
+    let ends = [end("out"), end("in")];
     let charges = col()
         .min_w(0.)
         .shrink()
         .children(fees.iter().map(|f| f.view(tk)));
     if !horizontal {
-        if fees.is_empty() && !inferred {
-            return pairing::Size::List.flow(tk, leg("out"), leg("in"), false);
-        }
         return col()
             .w_full()
             .gap(tk.r(0.375))
@@ -293,7 +332,7 @@ fn flow(
                 row()
                     .center_y()
                     .gap(tk.r(0.5))
-                    .child(track::down(tk, inferred))
+                    .child(track::down(tk, ends, inferred, None))
                     .child(charges),
             )
             .child(leg("in"));
@@ -303,17 +342,42 @@ fn flow(
     let minimum = tk.r(14.).min(available - tk.r(10.55));
     let slot = minimum.max((available - tk.r(2.3)) / 2.);
     let preview = group.and_then(|path| route::preview(tk, marks, path, slot));
-    let connector = track::connector(tk, inferred, available);
+    // What the outgoing amount and the charges leave of the slot.
+    let sent = match group {
+        Some(path) => route::endpoints(path, "out").collect(),
+        None => vec![event],
+    }
+    .into_iter()
+    .map(|e| {
+        let (value, note) = leg_value(e, "out", group.is_some());
+        ui::table::text_width(&value, c::tnum(tk.tsm(500.)))
+            .max(note.map_or(0., |s| ui::table::text_width(&s, tk.txs(400.))))
+    })
+    .fold(0., f32::max);
+    let charged = fees
+        .iter()
+        .map(|f| ui::table::text_width(&f.text, c::tnum(tk.txs(500.))) + tk.r(0.5))
+        .fold(0., f32::max);
+    let length = slot - tk.r(role::RAIL.1 + 1.25) - sent - charged;
+    let strip = track::strip(tk, ends, inferred, length, tk.r(0.1875), None);
+    let connector = row()
+        .w(0.)
+        .grow(1.)
+        .center()
+        .clip_x()
+        .a11y_hidden()
+        // A few loose pixels say less than the arrow alone.
+        .children((strip.columns >= 7).then(|| strip.view(tk)));
     let connector = if let Some(preview) = preview {
         row()
             .w(0.)
             .grow(1.)
             .center_y()
             .h(tk.r(1.5))
-            .child(connector.group_opacity(1., 0.35))
+            .child(connector.group_opacity(0.8, 0.35))
             .child(preview)
     } else {
-        connector
+        connector.group_opacity(0.8, 1.)
     };
     let from = row()
         .center_y()
@@ -485,8 +549,7 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
         .hover(tk.row_hover)
         .focus_highlight(tk.accent)
         .on_press(move |a: &mut App| {
-            a.custody.economics.expanded = (!open).then_some(i);
-            a.custody.economics.show_details = false;
+            expand(a, (!open).then_some(i));
         });
     let btn = if inferred_connection(v, grouped.is_some()) {
         btn.help(l("inferred"))
@@ -495,7 +558,13 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
     };
     if open {
         let content = if v["kind"] == "wallet_path" {
-            missing::view(tk, v, width, marks.app.prefs.developer_tools)
+            missing::view(
+                tk,
+                v,
+                width,
+                marks.app.prefs.developer_tools,
+                pulse(marks.app),
+            )
         } else {
             detail::view(tk, marks, v, p.data.as_ref().unwrap(), width)
         };
@@ -940,6 +1009,42 @@ mod tests {
         answer(a, &id, kind, data);
         a.pump();
     }
+    #[test]
+    fn an_opened_match_lights_up_once_and_not_with_reduced_motion() {
+        let size = (720., 720.);
+        let spec = rune::AppSpec::new("matches", size, book, |_, _| col());
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, tx| {
+            expand(a, Some(0));
+            assert_eq!(pulse(a), Some(0));
+            a.clock += 0.25;
+            assert!(animate(a, tx));
+            assert!(pulse(a).is_some_and(|frame| frame > 0));
+            a.clock += 0.25;
+            assert!(animate(a, tx));
+            assert_eq!(pulse(a), None);
+            assert!(!animate(a, tx));
+            expand(a, None);
+            assert_eq!(pulse(a), None);
+            a.shell.marks.set_reduced_for_test(true);
+            expand(a, Some(0));
+            assert_eq!(pulse(a), None);
+        });
+    }
+
+    #[test]
+    fn an_ark_wallet_shows_its_own_network_on_a_transfer_to_the_chain() {
+        let event = json!({"kind":"transfer",
+            "out":{"asset":"BTC","amount":"0.01","rail":"bitcoin","layer":"ark"},
+            "in":{"asset":"BTC","amount":"0.01","rail":"bitcoin"}});
+        assert_eq!(leg_value(&event, "out", false).1, Some(l("ark")));
+        assert_eq!(leg_value(&event, "in", false).1, Some(l("bitcoin")));
+        assert!(matches!(
+            asset_mark(&event["out"]),
+            AssetMark::Rail(crate::logos::RailLogo::Ark)
+        ));
+    }
+
     #[test]
     fn narrow_connectors_distinguish_possible_links_with_and_without_charges() {
         for fees in [

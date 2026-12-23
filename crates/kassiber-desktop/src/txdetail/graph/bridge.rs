@@ -1,5 +1,7 @@
 //! One short pulse for a swap selection or a newly displayed local receipt.
-use super::{App, Ctx, Entry, SWAP_FRAMES, receipt};
+use super::{App, Ctx, Entry, receipt};
+use crate::logos::Logo;
+use crate::ui::pixels;
 use rune::{Color, El, Tx};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,7 +69,6 @@ fn present(app: &mut App) {
 }
 
 pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    const STEP: f64 = 0.020;
     present(app);
     if app.graph.pulse.as_ref().is_some_and(|p| {
         p.kind == Kind::Receipt
@@ -81,12 +82,12 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let Some(p) = &mut app.graph.pulse else {
         return false;
     };
-    let frame = ((app.clock - p.start) / STEP) as u8;
-    if frame >= SWAP_FRAMES || app.shell.marks.reduced_motion() {
+    let frame = pixels::frame_at(app.clock - p.start).filter(|_| !app.shell.marks.reduced_motion());
+    let Some(frame) = frame else {
         app.graph.pulse = None;
         return true;
-    }
-    let next = p.start + f64::from(frame + 1) * STEP;
+    };
+    let next = p.start + f64::from(frame + 1) * pixels::STEP;
     tx.wake_after(std::time::Duration::from_secs_f64(
         (next - app.clock).max(0.),
     ));
@@ -94,17 +95,15 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
 }
 
 pub(super) enum Strip {
-    Swap { stacked: bool, reverse: bool },
-    Trade,
-    Lightning,
+    Swap {
+        stacked: bool,
+        reverse: bool,
+    },
+    /// A record without a chain graph, with its network's or exchange's logo in the middle.
+    Receipt(Option<Logo>),
 }
 
-pub(super) fn lightning(tk: &super::Tk) -> Color {
-    rune::color::hex(if tk.dark { "#bf95ff" } else { "#7944bf" }).unwrap()
-}
-
-/// The rest pattern is deterministic. A receipt has more room for the
-/// outer pixels to fade, with a clear centre for the Lightning rail logo.
+/// A receipt has more room for the outer pixels to fade, with a clear centre for its logo.
 pub(super) fn pixels(
     c: &Ctx,
     colors: [Color; 2],
@@ -113,86 +112,40 @@ pub(super) fn pixels(
     frame: Option<u8>,
 ) -> El {
     let tk = c.tk;
-    let stacked = matches!(strip, Strip::Swap { stacked: true, .. });
-    let reverse = matches!(strip, Strip::Swap { reverse: true, .. });
-    let swap = matches!(strip, Strip::Swap { .. });
-    let bolt = matches!(strip, Strip::Lightning);
-    let progress = frame.map_or(0., |f| f32::from(f) / f32::from(SWAP_FRAMES - 1));
-    let energy = (std::f32::consts::PI * progress).sin().max(0.);
-    let head = progress * 1.4 - 0.2;
-    let pitch = tk.r(if stacked { 0.1875 } else { 0.25 });
-    let columns = if swap {
-        17
-    } else {
-        ((width / pitch) as i32).clamp(17, 61) | 1
+    let base = pixels::Strip {
+        colors,
+        pitch: tk.r(0.25),
+        columns: pixels::Strip::columns(width, tk.r(0.25), 17, 61),
+        dense: false,
+        vertical: false,
+        reverse: false,
+        clear: None,
+        dashed: false,
+        frame,
     };
-    let (length, breadth) = (columns as f32 * pitch, 7. * pitch);
-    let mut shape = rune::Shape::new();
-    for x in 0..columns {
-        let u = x as f32 / (columns - 1) as f32;
-        let travel = if reverse { 1. - u } else { u };
-        let spread = if swap { 0.17 } else { 0.14 };
-        let light = (-((travel - head) / spread).powi(2)).exp() * energy;
-        for y in 0i32..7 {
-            let row = (y - 3).abs();
-            let seed = if swap {
-                ((x * 13 + y * 7 + x * y * 3) % 17) as f32 / 17.
-            } else {
-                ((x * 37 + y * 19 + x * y * 5 + x * x * 7) % 101) as f32 / 101.
-            };
-            let base = match row {
-                0 => 0.72,
-                1 if seed < 0.65 => 0.34,
-                2 if !swap && seed < 0.35 => 0.2,
-                _ => 0.,
-            };
-            let falloff = if swap { 0.17 } else { 0.27 };
-            let flare = light * (1. - row as f32 * falloff) * (1. + seed);
-            let fade = if swap {
-                1.
-            } else {
-                (u.min(1. - u) * 4. + 0.1).min(1.)
-            };
-            let alpha = (base * fade + flare).min(1.);
-            if alpha < 0.09 || (bolt && (x - columns / 2).abs() <= 4) {
-                continue;
+    let logo = match strip {
+        Strip::Swap { stacked, reverse } => {
+            return pixels::Strip {
+                pitch: tk.r(if stacked { 0.1875 } else { 0.25 }),
+                columns: 17,
+                dense: true,
+                vertical: stacked,
+                reverse,
+                ..base
             }
-            let color = colors[usize::from(u + (seed - 0.5) * 0.3 > 0.5)];
-            let shine = if swap { 0.76 } else { 0.48 };
-            let ink = color.mix(if tk.dark { Color::WHITE } else { tk.fg }, shine * light);
-            let (a, b) = ((x as f32 + 0.5) * pitch, (y as f32 + 0.5) * pitch);
-            let (a, b) = if stacked { (b, a) } else { (a, b) };
-            let r = pitch * (0.34 + 0.1 * light);
-            shape = shape.fill(
-                vec![
-                    [a - r, b - r],
-                    [a + r, b - r],
-                    [a + r, b + r],
-                    [a - r, b + r],
-                ],
-                ink.alpha(alpha),
-            );
+            .view(tk);
         }
-    }
-    let (w, h) = if stacked {
-        (breadth, length)
-    } else {
-        (length, breadth)
+        Strip::Receipt(None) => return base.view(tk),
+        Strip::Receipt(Some(logo)) => logo,
     };
-    let canvas = rune::canvas(shape).size(w, h);
-    if !bolt {
-        return canvas;
-    }
-    let mark = crate::logos::fitted_at(
-        c.app,
-        2.,
-        crate::logos::RailLogo::Lightning.logo(tk.dark),
-        tk.r(1.75),
-        tk.r(2.),
-    );
+    let strip = pixels::Strip {
+        clear: Some(4),
+        ..base
+    };
+    let mark = crate::logos::fitted_at(c.app, 2., logo, tk.r(1.75), tk.r(2.));
     rune::row()
         .center()
-        .size(w, tk.r(2.))
-        .child(canvas.absolute(0., tk.r(0.125)))
+        .size(strip.size().0, tk.r(2.))
+        .child(strip.view(tk).absolute(0., tk.r(0.125)))
         .child(mark)
 }
