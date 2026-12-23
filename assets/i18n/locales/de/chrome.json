@@ -714,18 +714,47 @@
     "hideHint": "Du kannst den Hinweis unter Einstellungen → Desktop → Entwicklerwerkzeuge wieder einblenden."
   },
   "network": {
-    "outboundConnections": "Ausgehende Verbindungen",
+    "outboundConnections": "Verbindungen",
     "checkConnections": "Verbindungen prüfen",
     "loading": "Verbindungen werden geladen…",
     "loadError": "Die konfigurierten Verbindungen konnten nicht geladen werden.",
     "noneConfigured": "Nichts ist verbunden.",
     "addConnection": "Verbindung hinzufügen",
-    "columnState": "Status",
-    "columnConnection": "Verbindung",
-    "columnEndpoint": "Endpunkt",
     "sample": {
       "tag": "Beispiel",
       "note": "Demo-Buch: Beispielverbindungen. Es wird nichts kontaktiert."
+    },
+    "checked": {
+      "unreachable_one": "{{count}} nicht erreichbar",
+      "unreachable_other": "{{count}} nicht erreichbar"
+    },
+    "kinds": {
+      "bitcoin": "Bitcoin",
+      "liquid": "Liquid",
+      "lightning": "Lightning",
+      "btcpay": "BTCPay",
+      "exchange": "Börsen",
+      "prices": "Kurse"
+    },
+    "card": {
+      "server": "Server",
+      "address": "Adresse",
+      "protocol": "Protokoll",
+      "proxy": "Proxy",
+      "wallets": "Wallets",
+      "error": "Fehler",
+      "own": "Eigenen Server hinzufügen",
+      "default": "alle ohne eigenen Server"
+    },
+    "exposure": {
+      "device": "Auf diesem Computer",
+      "lan": "In deinem Netzwerk",
+      "own": "Eigener Server",
+      "shielded": "Server von Dritten über Tor oder Proxy, sieht Adressen",
+      "foreign": "Server von Dritten, sieht Adressen und IP",
+      "unused": "Gespeichert, nicht in Verwendung",
+      "account": "Dein Konto bei der Börse",
+      "prices": "Sieht deine IP, keine Wallet-Daten"
     },
     "route": {
       "tor": "Tor",
@@ -744,8 +773,8 @@
       "sample": "Beispielverbindungen (Demo-Buch)"
     },
     "health": {
-      "healthy": "In Ordnung",
-      "failed": "Fehlgeschlagen",
+      "healthy": "Erreichbar",
+      "failed": "Nicht erreichbar",
       "checking": "Wird geprüft",
       "notCheckable": "Nicht prüfbar",
       "notChecked": "Nicht geprüft",

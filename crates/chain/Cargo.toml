@@ -27,6 +27,7 @@ kassiber-net = { path = "../net" }
 kassiber-envelope = { path = "../envelope" }
 kassiber-pyjson = { path = "../pyjson" }
 kassiber-pytext = { path = "../pytext" }
+kassiber-pydecimal = { path = "../pydecimal" }
 # Withholds what a request carried from what the server sends back.
 kassiber-credentials = { path = "../credentials" }
 serde_json = "1"
