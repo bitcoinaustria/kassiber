@@ -323,9 +323,16 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
     let mut stats = Vec::new();
     // An open planned sale joins the figures, and each one it changes says so.
     let plan = crate::reports::plan::added(app, r.year);
-    let planned = |s: Stat, of: fn(&crate::reports::plan::Added) -> f64| match &plan {
+    let with_plan = t("reports:plan.with");
+    let planned = |s: Stat, of: fn(&crate::reports::plan::Added) -> f64, basis: bool| match &plan {
+        // A provisional figure stays one with a planned sale on top.
+        Some(plan) if of(plan).abs() >= 0.005 && basis && provisional => s.line_with(
+            format!("{provisional_label} · {with_plan}"),
+            Some(amber),
+            false,
+        ),
         Some(plan) if of(plan).abs() >= 0.005 => s.line_with(
-            t("reports:plan.with"),
+            with_plan.clone(),
             Some(crate::reports::ledger::exit_tax::inks(tk).gain_text),
             false,
         ),
@@ -355,6 +362,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
             &[("year", &r.year_label(r.year))],
         )),
         |plan| plan.proceeds,
+        false,
     ));
     stats.push(planned(
         basis_line(
@@ -368,6 +376,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
             model::method_short(&r.method),
         ),
         |plan| plan.basis,
+        true,
     ));
     let mut parts = vec![];
     // The amounts in the line, which the tile never cuts.
@@ -422,7 +431,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         gain.line(format!("{action} · {includes}"))
             .line_keep_whole(amounts)
     };
-    stats.push(planned(gain, |plan| plan.gain).button(
+    stats.push(planned(gain, |plan| plan.gain, true).button(
         format!("{result_label} · {action}"),
         crate::reports::books::settings::sale::open_report,
     ));
@@ -463,7 +472,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         } else {
             s.line(detail)
         };
-        stats.push(planned(s, |plan| plan.tax));
+        stats.push(planned(s, |plan| plan.tax, true));
     }
     row_of(
         app,
