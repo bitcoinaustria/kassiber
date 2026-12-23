@@ -474,7 +474,7 @@ fn a_waiting_import_checks_fingerprints_after_the_other_writer_commits() {
          VALUES('a','ws','p','treasury','Treasury','asset','2025-01-01')",
         )
         .unwrap();
-    let second = Connection::open(&path).unwrap();
+    let mut second = Connection::open(&path).unwrap();
     let backends = test_backends();
     let scope = setup_scope(&backends);
     let routes = [dict([

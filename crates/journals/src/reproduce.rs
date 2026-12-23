@@ -527,11 +527,7 @@ fn select(
     profile_id: &str,
 ) -> Result<Vec<BTreeMap<String, Cell>>, Refusal> {
     let mut statement = conn.prepare(sql)?;
-    let names: Vec<String> = statement
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let rows = statement.query_map([profile_id], |row| {
         (0..names.len())
             .map(|i| Ok((names[i].clone(), Cell::from_sql(row.get::<_, Sql>(i)?))))

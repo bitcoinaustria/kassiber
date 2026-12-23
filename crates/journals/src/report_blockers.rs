@@ -43,7 +43,6 @@ pub(crate) fn query(
     let mut statement = conn.prepare(sql)?;
     let names: Vec<String> = statement
         .column_names()
-        .iter()
         .map(|name| (*name).to_owned())
         .collect();
     let mut cursor = statement.query(params)?;

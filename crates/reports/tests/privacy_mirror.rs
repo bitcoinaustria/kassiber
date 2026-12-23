@@ -123,7 +123,6 @@ fn table_hashes(conn: &Connection) -> Value {
         let mut stmt = conn.prepare(&format!("SELECT * FROM \"{name}\"")).unwrap();
         let columns = stmt
             .column_names()
-            .iter()
             .map(|s| s.to_string())
             .collect::<Vec<_>>();
         let mut rows = stmt

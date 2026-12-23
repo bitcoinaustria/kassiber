@@ -174,7 +174,6 @@ impl Reader {
         let mut seen = BTreeSet::new();
         let columns: Vec<_> = statement
             .column_names()
-            .into_iter()
             .enumerate()
             .filter(|(_, name)| seen.insert(*name))
             .filter(|(_, name)| !safe || *name != "_closed_confirmation_observation")

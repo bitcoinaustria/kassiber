@@ -28,7 +28,7 @@ fn mapped_error(error: &kassiber_store::rusqlite::Error) -> AppError {
     // their message without exposing the SQL statement or connection details.
     // The shell's shared envelope still applies output redaction.
     if let kassiber_store::rusqlite::Error::SqliteFailure(code, Some(message)) = error {
-        if code.extended_code == kassiber_store::rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER {
+        if code.extended_code.get() == kassiber_store::rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER {
             return AppError::new("internal_error", message.clone());
         }
     }
@@ -91,7 +91,7 @@ pub(super) fn capture_sqlite<T>(
 
 pub fn rows(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>> {
     let mut stmt = conn.prepare(sql).map_err(error)?;
-    let names: Vec<_> = stmt.column_names().iter().map(|x| x.to_string()).collect();
+    let names: Vec<_> = stmt.column_names().map(|x| x.to_string()).collect();
     let mut cursor = stmt.query(params).map_err(error)?;
     let mut result = Vec::new();
     while let Some(row) = cursor.next().map_err(error)? {

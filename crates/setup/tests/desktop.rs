@@ -78,20 +78,18 @@ fn frozen_python_desktop_responses_and_database_states() {
             let mut stmt = f.book.connection().prepare(&sql).unwrap();
             let values = stmt
                 .query_map([], |r| {
-                    Ok(dict(r.as_ref().column_names().iter().enumerate().map(
-                        |(i, k)| {
-                            (
-                                *k,
-                                match r.get_ref(i).unwrap() {
-                                    ValueRef::Null => Value::Null,
-                                    ValueRef::Integer(n) => Value::Int(n.into()),
-                                    ValueRef::Real(n) => Value::Float(n),
-                                    ValueRef::Text(t) => s(std::str::from_utf8(t).unwrap()),
-                                    _ => panic!(),
-                                },
-                            )
-                        },
-                    )))
+                    Ok(dict(r.as_ref().column_names().enumerate().map(|(i, k)| {
+                        (
+                            k,
+                            match r.get_ref(i).unwrap() {
+                                ValueRef::Null => Value::Null,
+                                ValueRef::Integer(n) => Value::Int(n.into()),
+                                ValueRef::Real(n) => Value::Float(n),
+                                ValueRef::Text(t) => s(std::str::from_utf8(t).unwrap()),
+                                _ => panic!(),
+                            },
+                        )
+                    })))
                 })
                 .unwrap()
                 .collect::<std::result::Result<Vec<_>, _>>()

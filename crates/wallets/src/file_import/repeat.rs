@@ -141,6 +141,15 @@ fn canonical_cells(format: Format, row: &mut Json) {
     }
 }
 
+/// The export row alone, whatever was made of it.
+pub(super) fn original(format: Format, raw: &str) -> Option<Proof> {
+    let mut original: Json = serde_json::from_str(raw).ok()?;
+    original.as_object()?;
+    canonical_cells(format, &mut original);
+    original.sort_all_objects();
+    Some(Sha256::digest(original.to_string().as_bytes()).into())
+}
+
 /// Tax-tool swap IDs incorporate the original spelling of every amount.
 /// All legs, including any third-asset fee, must match as a single unit.
 fn swap(format: Format, id: &str) -> Option<(&str, &str)> {

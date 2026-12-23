@@ -45,7 +45,7 @@ fn dump(c: &Connection, table: &str) -> Value {
     let mut stmt = c
         .prepare(&format!("SELECT * FROM \"{}\"", table.replace('"', "\"\"")))
         .unwrap();
-    let names: Vec<_> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+    let names: Vec<_> = stmt.column_names().map(|n| n.to_string()).collect();
     let mut cursor = stmt.query([]).unwrap();
     let mut out = vec![];
     while let Some(r) = cursor.next().unwrap() {

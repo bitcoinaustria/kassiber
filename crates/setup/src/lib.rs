@@ -65,7 +65,7 @@ fn sql_error(error: rusqlite::Error) -> AppError {
 }
 fn row_value(row: &Row<'_>) -> rusqlite::Result<Value> {
     let mut fields = Vec::with_capacity(row.as_ref().column_count());
-    for (index, name) in row.as_ref().column_names().iter().enumerate() {
+    for (index, name) in row.as_ref().column_names().enumerate() {
         let value = column_value(row, index)?;
         fields.push(((*name).to_owned(), value));
     }
@@ -94,7 +94,7 @@ fn visit_rows(
     mut visit: impl FnMut(&Value),
 ) -> Result<()> {
     let mut stmt = conn.prepare(sql).map_err(sql_error)?;
-    let mut converted = dict(stmt.column_names().iter().map(|name| (*name, Value::Null)));
+    let mut converted = dict(stmt.column_names().map(|name| (name, Value::Null)));
     let mut query = stmt.query(params).map_err(sql_error)?;
     while let Some(row) = query.next().map_err(sql_error)? {
         if let Value::Dict(fields) = &mut converted {
