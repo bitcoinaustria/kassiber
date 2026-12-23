@@ -3,6 +3,8 @@ use super::*;
 use kassiber_setup::Sources;
 use std::path::{Path, PathBuf};
 
+pub(crate) const CONFIRMATION: &str = "ui.reports.export_transaction_confirmation_pdf";
+
 pub fn handles(command: &str) -> bool {
     matches!(
         command,
@@ -30,7 +32,7 @@ pub fn handles(command: &str) -> bool {
             | "ui.reports.export_xlsx"
             | "ui.reports.export_pdf"
             | "ui.reports.export_summary_pdf"
-            | "ui.reports.export_transaction_confirmation_pdf"
+            | CONFIRMATION
             | "ui.reports.export_exit_tax_pdf"
             | "reports.export-year-handoff"
             | "ui.reports.export_year_handoff"
@@ -260,14 +262,14 @@ pub fn execute(
     exports_root: &Path,
     sources: &dyn Sources,
 ) -> Result<Value> {
-    execute_with_page(
-        verify_qr::Verification::Omit,
-        conn,
-        command,
-        args,
-        exports_root,
-        sources,
-    )
+    // Direct callers omit the comparison page. A one-page confirmation
+    // has no such page and normally gets its comparison in a separate PNG.
+    let verification = if command == CONFIRMATION {
+        verify_qr::Verification::Compare
+    } else {
+        verify_qr::Verification::Omit
+    };
+    execute_with_page(verification, conn, command, args, exports_root, sources)
 }
 
 /// Enable the additional PDF page only for an explicitly requested save.
@@ -299,7 +301,7 @@ pub fn execute_with_page(
             "Exit-tax exports use market prices; assumed_btc_price is for the preview only",
         ));
     }
-    if command == "ui.reports.export_transaction_confirmation_pdf" {
+    if command == CONFIRMATION {
         // A failed COMMIT cannot roll back a file already on disk.
         let mut saved = false;
         let (mut result, target, pdf) = export::admitted(conn, || {
@@ -309,11 +311,7 @@ pub fn execute_with_page(
         })
         .map_err(|error| if saved { published_error() } else { error })?;
         // The companion may take minutes. Release the SQLite writer first.
-        if let Some(code) = verify_qr::beside_confirmation(
-            &target,
-            &pdf,
-            verification == verify_qr::Verification::Prove,
-        ) {
+        if let Some(code) = verify_qr::beside_confirmation(&target, &pdf, verification) {
             replace(&mut result, "verify_qr", code);
         }
         return Ok(result);

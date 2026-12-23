@@ -95,8 +95,7 @@ fn report_type(command: &str) -> Option<(&'static str, bool)> {
 /// Whether a successful `command` leaves a check code. Transaction
 /// confirmations add theirs in the exporter, whose answer names no path.
 pub fn covers(command: &str) -> bool {
-    report_type(&canonical(command)).is_some()
-        || command == "ui.reports.export_transaction_confirmation_pdf"
+    report_type(&canonical(command)).is_some() || command == export_request::CONFIRMATION
 }
 
 fn canonical(command: &str) -> String {
@@ -248,6 +247,10 @@ fn outcome(status: &str, reason: &str, message: impl Into<String>) -> Value {
     ])
 }
 
+fn disabled() -> Value {
+    outcome("skipped", "disabled", "Turned off with --no-verify-qr.")
+}
+
 fn created(labels: &str, folder: bool, saved: &Saved, extra: bool, name_path: bool) -> Value {
     let mut label = labels.split('|');
     let mut next = || s(label.next().unwrap_or(""));
@@ -324,7 +327,7 @@ pub fn attach(conn: &Connection, command: &str, args: &Value, result: &mut Value
     };
     let prove = mode == Verification::Prove;
     let outcome = if mode == Verification::Omit {
-        outcome("skipped", "disabled", "Turned off with --no-verify-qr.")
+        disabled()
     } else if special(args) || special_path(&target) || !regular(Path::new(&target), folder) {
         outcome(
             "skipped",
@@ -465,8 +468,12 @@ pub(crate) fn confirmation_labels() -> Option<String> {
 }
 
 /// The managed confirmation's code. Its answer names no path, nor does this.
-pub(crate) fn beside_confirmation(target: &Path, pdf: &[u8], prove: bool) -> Option<Value> {
+pub(crate) fn beside_confirmation(target: &Path, pdf: &[u8], mode: Verification) -> Option<Value> {
+    if mode == Verification::Omit {
+        return Some(disabled());
+    }
     let labels = confirmation_labels()?;
+    let prove = mode == Verification::Prove;
     let saved = check_image::for_bytes(pdf, &labels, prove)
         .map_err(Failure::code)
         .and_then(|image| save(target, &image));
@@ -563,6 +570,19 @@ mod tests {
 
         let exports = root.path().join("exports");
         let kind = "ui.reports.export_transaction_confirmation_pdf";
+        let omitted = verification(kind, &dict([(OPT_OUT, Value::Bool(true))])).unwrap();
+        let saved =
+            export_request::execute_with_page(omitted, conn, kind, &options, &exports, &Fixed)
+                .unwrap();
+        assert_eq!(issued(), 0, "an opt-out started QR generation");
+        let files = std::fs::read_dir(exports.join("reports")).unwrap();
+        let paths: Vec<_> = files.map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].extension().is_some_and(|ext| ext == "pdf"));
+        let code = value(&saved, "verify_qr");
+        assert_eq!(text(code, "status"), "skipped");
+        assert_eq!(text(code, "reason"), "disabled");
+
         export_request::execute(conn, kind, &options, &exports, &Fixed).unwrap();
         assert_eq!(issued(), 1);
         let kind = "ui.transactions.export_csv";
