@@ -31,7 +31,7 @@ bc-lifehash = "=0.1.0"
 qr_code = { version = "=2.0.0", default-features = false }
 # Rust Bitcoin's BIP370 codec and the BC-UR transport. QR images can also be
 # opened locally on hosts without the native camera capture service.
-psbt-v2 = { version = "=0.4.0", optional = true }
+psbt-v2 = { version = "=0.5.1", optional = true }
 ur = { version = "=0.5.2" }
 minicbor = { version = "2", features = ["alloc"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

@@ -117,7 +117,7 @@ third-party package or runtime requirement is added.
 | `lwk_registry` | `0.20.0` (transitive, `client` feature off) | Required by `lwk_wollet` 0.20 for asset-registry types; its `reqwest` client is compiled out, and `crates/net/tests/dependencies.rs` fails if the feature appears | MIT OR BSD-2-Clause |
 | `bitcoin_hashes` / `bitcoin-internals` | `1.2.0` / `0.6.0` (transitive) | The hash and internals crates `elements` 0.27 builds on, alongside the 0.14 line `bitcoin` 0.32 uses | CC0-1.0 |
 | `aes-gcm-siv`, `bip39`, `fxhash`, `qr_code`, `bmp-monochrome`, `regex-lite`, `tokio-macros` | locked transitive | LWK's own store encryption, mnemonic, hashing, QR, parsing and runtime-macro dependencies. LWK does not enable Tokio networking. | MIT OR Apache-2.0 / CC0-1.0 (`bip39`) / MIT (`bmp-monochrome`, `tokio-macros`) |
-| `iroh` / `netdev` / `tokio` | `=1.7.0` / `=0.46.3` / `1` | Experimental Pro exchange in `kassiber-net`. Authenticated direct QUIC with TLS exporter, OS interface prefixes and cancellable async runtime for one local PSBT exchange. The existing TCP client cannot provide these. | MIT OR Apache-2.0 / MIT / MIT |
+| `iroh` / `netdev` / `tokio` | `=1.7.0` / `=0.48.1` / `1` | Experimental Pro exchange in `kassiber-net`. Authenticated direct QUIC with TLS exporter, OS interface prefixes and cancellable async runtime for one local PSBT exchange. The existing TCP client cannot provide these. | MIT OR Apache-2.0 / MIT / MIT |
 | `aws-lc-rs` / `aws-lc-sys` | `1.20.0` / `0.48.0` (transitive) | Iroh's local TLS provider for X25519MLKEM768. Its Rust-only ML-KEM alternative requires a version of `kem` incompatible with the locked `age` backup library. | ISC AND (Apache-2.0 OR ISC) / ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) |
 | `bip39` | `=2.2.2`, no default features (already locked through LWK) | The BIP39 English word list, so the workbook reader can recognise a recovery word list in an attached file and mask it; Kassiber is watch-only and never derives or keeps a seed | CC0-1.0 |
 | `bitcoin_hashes` | `0.14` (already locked) | Python-compatible UUIDv5 review identities using the existing SHA-1 primitive | CC0-1.0 |
@@ -200,7 +200,7 @@ Apache-2.0 license for the Highlights code included by Rune.
 | `keyring-core`, `apple-native-keyring-store`, `windows-native-keyring-store`, `zbus-secret-service-keyring-store` / `zeroize` | `1.0` / `1.8` | The same native credential stores and versions as the backend and the earlier Tauri desktop, so items they wrote keep working; passphrase buffers are cleared | MIT OR Apache-2.0 |
 | `miniz_oxide` | `0.8.9` (already locked) | Raw DEFLATE for BBQR wallet-material scans; the standard library has no inflater | MIT OR Zlib OR Apache-2.0 |
 | `qr_code` / `base64` via `bitcoin` | `=2.0.0` / `0.21.7` | Local wallet QR encoding and Pro PSBT exchange including Base64 files. No device discovery or network support. | MIT OR Apache-2.0 |
-| `psbt-v2` | `=0.4.0` | Pro BIP370 conversion for compatible wallet files | CC0-1.0 |
+| `psbt-v2` | `=0.5.1` | Pro BIP370 conversion for compatible wallet files | CC0-1.0 |
 | `ur` / `minicbor` | `=0.5.2` / `2.3.1` | Wallet BC-UR multipart transport and CBOR registry data | MIT / BlueOak-1.0.0 |
 | `image` / `quircs` | `0.25.10` / `=0.10.3` | Local PNG and JPEG input and QR decoding | MIT OR Apache-2.0 / MIT |
 | `v4l` | `=0.14.0` | Linux camera capture on explicit scan | MIT |
@@ -501,7 +501,7 @@ Kassiber uses `unescaper` under the MIT option.
 | `prost-types` | 0.11.9 | Apache-2.0 | crates.io |
 | `protobuf` | 3.7.2 | MIT | crates.io |
 | `protobuf-support` | 3.7.2 | MIT | crates.io |
-| `psbt-v2` | 0.4.0 | CC0-1.0 | crates.io |
+| `psbt-v2` | 0.5.1 | CC0-1.0 | crates.io |
 | `pxfm` | 0.1.30 | BSD-3-Clause OR Apache-2.0 | crates.io |
 | `qr_code` | 2.0.0 | MIT OR Apache-2.0 | crates.io |
 | `quircs` | 0.10.3 | MIT | crates.io |
