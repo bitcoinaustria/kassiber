@@ -29,6 +29,8 @@ pub enum Action {
     Lock,
     Settings,
     FullRescan,
+    /// The planned sale the query describes, on Reports.
+    PlanSale,
 }
 
 /// A palette group: the id selects `chrome:search.group.<id>` for its heading.
@@ -38,6 +40,8 @@ pub enum Group {
     QuickActions,
     Actions,
     Pages,
+    /// What a sale would cost; it answers the query itself.
+    Sale,
     Review,
     Settings,
     Transactions,
@@ -51,6 +55,7 @@ impl Group {
             Group::QuickActions => "chrome:search.group.quickActions",
             Group::Actions => "chrome:search.group.actions",
             Group::Pages => "chrome:search.group.pages",
+            Group::Sale => "chrome:search.group.sale",
             Group::Review => "chrome:search.group.review",
             Group::Settings => "chrome:search.group.settings",
             Group::Transactions => "chrome:search.group.transactions",
@@ -62,6 +67,7 @@ impl Group {
         match self {
             Group::GoTo | Group::QuickActions | Group::Actions => 0,
             Group::Pages => 1,
+            Group::Sale => 2,
             Group::Review => 3,
             Group::Settings => 4,
             Group::Transactions => 5,
@@ -1034,6 +1040,21 @@ fn ranked(app: &App, raw: &str, fixed: &Entries, lookup: Option<&Lookup>) -> Vec
             ));
         }
     }
+    if filter == Filter::All
+        && let Some((title, detail)) = crate::reports::plan::found(app)
+    {
+        scored.push((
+            200,
+            item(
+                Group::Sale,
+                &title,
+                Some(detail),
+                None,
+                &I::BANKNOTE,
+                Action::PlanSale,
+            ),
+        ));
+    }
     scored.retain(|(_, it)| match filter {
         Filter::All => true,
         Filter::Pages => matches!(it.group, Group::Pages | Group::Settings),
@@ -1127,6 +1148,10 @@ pub(super) struct Cache {
 }
 
 impl Cache {
+    pub(super) fn answered(&mut self) {
+        self.rerank = true;
+    }
+
     /// Drops the list (a book reset or lock); `fixed` holds nothing of a book.
     pub(super) fn clear(&mut self) {
         self.last = None;
@@ -1225,6 +1250,7 @@ fn run(app: &mut App, action: Action) {
         Action::ProcessJournals => app.process_journals(),
         Action::Lock => super::overlays::lock(app),
         Action::Settings => crate::settings::open(app),
+        Action::PlanSale => crate::reports::plan::open_found(app),
     }
 }
 

@@ -5,6 +5,14 @@ Two separate tools read the processed journals and change nothing.
 
 ## Planning a sale
 
+In the app a planned sale has no page of its own. **Plan a sale** is a
+row of the current tax year on **Reports**. Open, it adds the sale to the figures at the
+top, which then say so, and names the wallets to sell from. Closing it restores the
+booked figures. It opens on what sells tax-free where the rules know such a part. The
+amount and the price are typed in the row, and more than there is becomes everything.
+The search answers the same question: type `sell 0.5` or `verkaufe 0,5 zu 90000`, and
+Enter opens the sale as that row. A planned sale is never booked, stored or exported.
+
 Kassiber raises the amount from all wallets together (`best`). In Austria it
 compares the orders in which Altbestand and the Neubestand of each asset can go,
 since Neubestand that sells at a loss can save tax, and keeps the way with the
