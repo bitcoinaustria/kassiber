@@ -2110,8 +2110,8 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   over one projection. Expose policy choices and comparison totals through
   the read-only assistant and MCP tool.
 - [x] [Plan a sale](docs/reference/tax-variants.md#planning-a-sale) across
-  wallets with the Austrian indicative tax, including an Alt/Neu designation, as a
-  row on Reports and an answer in the search.
+  wallets with the Austrian indicative tax, including an Alt/Neu designation: a
+  row on Reports, an answer in the search, and an assistant and MCP read.
 - [ ] More quick answers in the search, as `sell 0.5` gives one: converting
   between BTC, sats and the book's currency, also at a past date, and what a
   wallet or the whole book is worth after tax. One result row each, local only.

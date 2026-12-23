@@ -259,6 +259,41 @@ fn the_demo_book_opens_with_nothing_to_contact() {
         path(&options[0], &["wallet"]).and_then(text),
         Some("Cold Storage 2024")
     );
+    // The assistant's tool gives the same answer by wallet name only.
+    let access = desk.base_path().join("planner-agents.json");
+    fs::write(
+        &access,
+        r#"{"schema_version":1,"mcp_enabled":true,"grant":"operator","agent_access":"full"}"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&access, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let mut server = desk
+        .raw_command(&["--data-root", desk.root.to_str().unwrap(), "mcp", "serve"])
+        .env("KASSIBER_AGENT_ACCESS_FILE", &access)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    let session = [
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"reports_plan_sale","arguments":{"amount":"5","price":"90000","at":"next_tax_year","wallet":"Cold Storage 2024"}}}"#,
+    ];
+    let mut input = server.stdin.take().unwrap();
+    for message in session {
+        writeln!(input, "{message}").unwrap();
+    }
+    drop(input);
+    let answer = String::from_utf8(server.wait_with_output().unwrap().stdout).unwrap();
+    let answer = answer.lines().last().unwrap();
+    assert!(answer.contains("Cold Storage 2024"), "{answer}");
+    assert!(answer.contains(r#"\"tax_eur_cents\":0"#), "{answer}");
+    assert!(!answer.contains("wallet_id"), "{answer}");
     let snapshot = desk.ask("ui.overview.snapshot", "{}");
     assert_eq!(list(&snapshot, &["data", "connections"]).len(), 18);
     let groups = desk.ask("ui.sources.groups", "{}");

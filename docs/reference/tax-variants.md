@@ -59,6 +59,9 @@ kassiber profiles settings --compare '{"sell":{"amount":"0.1","price":"90000","a
 | `at` | A day (noon UTC), an instant, or `next_tax_year` for the first day of the book's next tax year. Now when absent. |
 | `wallet` | One wallet ID. Every wallet that holds Bitcoin or Liquid Bitcoin when absent. |
 
+The assistant and MCP plan sales with `ui_reports_plan_sale`, which takes the
+same fields and names wallets by label ([details](ai.md#planning-a-sale)).
+
 `planned_sale.stack` splits what could be sold into `tax_free_msat` and
 `rest_msat`. `best` has the same figures as an option plus its `legs`, one sale
 each with wallet, `regime` and `msat`; it is null when the book holds less than
@@ -87,7 +90,7 @@ Measured on synthetic Austrian books (optimised build, 48-thread workstation):
 | 500 | 50,000 | 29 s | 1.3 s |
 
 The first plan loads and checks the whole book, as journal processing does (13 s
-for the largest).
+for the largest). The assistant receives the twelve best options and a count of the rest.
 
 ## Comparing rules
 
