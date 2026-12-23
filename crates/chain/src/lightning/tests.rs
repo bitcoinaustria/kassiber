@@ -194,7 +194,6 @@ pub(super) fn action() -> ReportAction {
         profile_id: "profile".into(),
         connection_id: "lnd-wallet".into(),
         window_days: 30,
-        export_file: None,
     }
 }
 // Generous budgets: a loopback `connect()` to the fake node occasionally
@@ -236,7 +235,7 @@ fn lnd_report_construction_and_refusals_make_no_attempts() {
 }
 
 #[test]
-fn lnd_report_consent_binds_book_profile_connection_window_export_and_credentials() {
+fn lnd_report_consent_binds_book_profile_connection_window_and_credentials() {
     let gate = gate();
     let original = LndReportClient::new(
         &config("http://must-not-resolve.invalid"),
@@ -261,9 +260,6 @@ fn lnd_report_consent_binds_book_profile_connection_window_export_and_credential
     changes.push((a, config("http://must-not-resolve.invalid")));
     let mut a = action();
     a.window_days = 31;
-    changes.push((a, config("http://must-not-resolve.invalid")));
-    let mut a = action();
-    a.export_file = Some("target/disposable.csv".into());
     changes.push((a, config("http://must-not-resolve.invalid")));
     let mut c = config("http://must-not-resolve.invalid");
     c["token"] = json!("ccdd");
@@ -628,8 +624,175 @@ fn lnd_local_force_close_returns_its_delayed_output_once() {
         integer(field(closed, "amount_msat")).unwrap()
     };
     let sat = |n: u64| BigInt::from(n * 1000);
-    assert_eq!(returned("LOCAL_FORCE_CLOSE", "1496530", "1496530"), sat(1_496_530));
-    assert_eq!(returned("LOCAL_FORCE_CLOSE", "1496530", "1546530"), sat(1_546_530));
-    assert_eq!(returned("REMOTE_FORCE_CLOSE", "1496530", "50000"), sat(1_546_530));
-    assert_eq!(returned("COOPERATIVE_CLOSE", "1999301", "0"), sat(1_999_301));
+    assert_eq!(
+        returned("LOCAL_FORCE_CLOSE", "1496530", "1496530"),
+        sat(1_496_530)
+    );
+    assert_eq!(
+        returned("LOCAL_FORCE_CLOSE", "1496530", "1546530"),
+        sat(1_546_530)
+    );
+    assert_eq!(
+        returned("REMOTE_FORCE_CLOSE", "1496530", "50000"),
+        sat(1_546_530)
+    );
+    assert_eq!(
+        returned("COOPERATIVE_CLOSE", "1999301", "0"),
+        sat(1_999_301)
+    );
+}
+
+/// The rows `lnd_earning_records` stores as `kind tag channel fee amount`,
+/// the values in whole satoshis; `?` marks an unknown fee.
+fn earned(records: &[Value]) -> Vec<String> {
+    let sat = |row: &Value, key: &str| integer(field(row, key)).unwrap() / 1000u32;
+    let mut lines: Vec<_> = records
+        .iter()
+        .map(|row| {
+            let channel = ["channel_id", "account"]
+                .iter()
+                .find_map(|key| optional_text(field(row, key)))
+                .map_or_else(|| "-".to_owned(), |id| py_str(&Value::Str(id)));
+            let fee = if *field(row, "status") == Value::from("unknown") {
+                "?".to_owned()
+            } else {
+                sat(row, "fee_msat").to_string()
+            };
+            format!(
+                "{} {} {} {fee} {}",
+                py_str(field(row, "record_type")),
+                py_str(field(row, "tag")),
+                channel.trim_start_matches("0a"),
+                sat(row, "amount_msat"),
+            )
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// An LND 0.18 node's answers after one transaction opened two channels, one
+/// of them closed cooperatively, the other by the node's own force close with
+/// a later sweep, and one payment it sent to itself. Every cost is the node's
+/// own arithmetic: nothing is assumed, and what it cannot say is unknown.
+#[test]
+fn lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed() {
+    let load = |value: Json| match kassiber_pytext::loads(&value.to_string()).unwrap() {
+        Value::List(rows) => rows,
+        _ => panic!("rows"),
+    };
+    let id = |fill: &str| fill.repeat(32);
+    let (funding, coop, force, sweep) = (id("0a"), id("0b"), id("0c"), id("0d"));
+    let outputs = |amounts: &[u64]| {
+        amounts
+            .iter()
+            .enumerate()
+            .map(|(i, a)| json!({"output_index": i.to_string(), "amount": a.to_string()}))
+            .collect::<Vec<_>>()
+    };
+    let transactions = load(json!([
+        {"tx_hash": funding, "total_fees": "1783", "time_stamp": "1800000000",
+         "output_details": outputs(&[1_500_000, 2_000_000])},
+        {"tx_hash": coop, "total_fees": "0", "time_stamp": "1800086400",
+         "output_details": outputs(&[1_999_301])},
+        {"tx_hash": force, "total_fees": "0", "time_stamp": "1800086400",
+         "output_details": outputs(&[330, 1_496_530])},
+        {"tx_hash": sweep, "total_fees": "0", "time_stamp": "1800172800",
+         "output_details": outputs(&[1_489_855]),
+         "previous_outpoints": [{"outpoint": format!("{force}:1"), "is_our_output": false}]},
+    ]));
+    let closed = load(json!([
+        {"channel_point": format!("{funding}:0"), "chan_id": "168225279115264", "capacity": "1500000",
+         "closing_tx_hash": force, "open_initiator": "INITIATOR_LOCAL", "close_type": "LOCAL_FORCE_CLOSE",
+         "settled_balance": "1496530", "time_locked_balance": "1496530",
+         "resolutions": [{"resolution_type": "COMMIT", "outcome": "CLAIMED", "amount_sat": "1496530",
+                          "sweep_txid": sweep, "outpoint": {"txid_str": force, "output_index": 1}}]},
+        {"channel_point": format!("{funding}:1"), "chan_id": "168225279115265", "capacity": "2000000",
+         "closing_tx_hash": coop, "open_initiator": "INITIATOR_LOCAL", "close_type": "COOPERATIVE_CLOSE",
+         "settled_balance": "1999301", "time_locked_balance": "0"},
+    ]));
+    let open = load(json!([
+        {"channel_point": "remote:0", "chan_id": "139637976793088", "capacity": "5000000",
+         "initiator": false, "private": true, "peer_alias": "Their name", "local_balance": "1000",
+         "commit_fee": "2811", "pending_htlcs": [{"incoming": false, "amount": "50"}]},
+    ]));
+    let hash = id("ab");
+    let part = |channel: &str, fee: &str| {
+        json!({"status": "SUCCEEDED", "resolve_time_ns": "1800000000000000000", "route": {
+            "total_fees_msat": fee, "total_amt_msat": "75000000",
+            "hops": [{"chan_id": channel, "pub_key": "route-secret"},
+                     {"chan_id": "9", "pub_key": "route-secret"}]}})
+    };
+    let mut history = LndWalletHistory {
+        network: "regtest".into(),
+        payments: load(json!([
+            {"payment_hash": hash, "status": "SUCCEEDED", "value_msat": "149000000", "fee_msat": "7000",
+             "htlcs": [part("139637976793088", "4000"), part("168225279115265", "3000"),
+                       {"status": "FAILED", "route": {"total_fees_msat": "99000"}}]},
+            {"payment_hash": id("cd"), "status": "SUCCEEDED", "value_msat": "5000", "fee_msat": "9000",
+             "htlcs": [part("139637976793088", "9000")]},
+        ])),
+        invoices: load(json!([{"r_hash": hash, "state": "SETTLED"}])),
+        forwards: load(json!([
+            {"timestamp": "1800000000", "chan_id_out": "139637976793088", "fee_msat": "900",
+             "amt_out_msat": "1000000"},
+            {"timestamp": "1800000001", "chan_id_out": "139637976793088", "fee_msat": "1100",
+             "amt_out_msat": "1000000"},
+        ])),
+    };
+    let records = |transactions: Option<&[Value]>, history: &LndWalletHistory| {
+        let channels = LndChannels {
+            open: &open,
+            closed: &closed,
+            transactions,
+        };
+        lnd_earning_records(history, &channels, "2027-02-01T00:00:00Z").unwrap()
+    };
+    let known = records(Some(&transactions), &history);
+    assert_eq!(
+        earned(&known),
+        [
+            // Capacity less the payouts, and the anchor nobody swept.
+            "channel_cost close :0 3470 0",
+            "channel_cost close :1 699 0",
+            // Half each: one transaction paid 1,783 sat for both.
+            "channel_cost open :0 891 0",
+            "channel_cost open :1 891 0",
+            "channel_cost sweep :0 6675 0",
+            // Payout and cost together are what each channel held.
+            "channel_funds close :0 0 -1500000",
+            "channel_funds close :1 0 -2000000",
+            "channel_funds open :0 0 1500000",
+            "channel_funds open :1 0 2000000",
+            "channel_state local :0 0 1500000",
+            "channel_state local :1 0 2000000",
+            "channel_state remote remote:0 0 5000000",
+            // Two fees, one of them under a satoshi, add up before rounding.
+            "forward_day  127x1x0 2 2000",
+            // The reserve is the opener's; what is in flight is still ours.
+            "node_funds  - 0 1050",
+            "rebalance_day  127x1x0 4 75000",
+            "rebalance_day  153x1x1 3 75000",
+        ]
+    );
+    let stored = kassiber_pyjson::dumps(&Value::List(known), &Default::default()).unwrap();
+    for private in ["route-secret", "Their name", hash.as_str()] {
+        assert!(!stored.contains(private), "{private}");
+    }
+    // A macaroon without on-chain reads.
+    history.payments.clear();
+    let unknown: Vec<_> = earned(&records(None, &history))
+        .into_iter()
+        .filter(|line| line.starts_with("channel_cost"))
+        .collect();
+    assert_eq!(
+        unknown,
+        [
+            "channel_cost close :0 ? 0",
+            "channel_cost close :1 ? 0",
+            "channel_cost open :0 ? 0",
+            "channel_cost open :1 ? 0",
+            "channel_cost sweep :0 ? 0",
+        ]
+    );
 }

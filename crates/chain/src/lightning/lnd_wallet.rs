@@ -80,6 +80,33 @@ impl LndReportClient {
         })
     }
 
+    /// `/v1/transactions`: the node wallet's own transactions, whose fees are
+    /// the only record of what its channels cost on chain. `None` when the
+    /// node does not answer (a macaroon without on-chain reads): costs are
+    /// then unknown, and the rest of the sync stands.
+    pub fn wallet_transactions(
+        &self,
+        consent: Option<&Consent>,
+        deadline: Instant,
+    ) -> Result<Option<Vec<Value>>> {
+        match self.read("/v1/transactions", None, consent, deadline) {
+            Ok(payload) => Ok(Some(
+                lnd_rows(&payload, "transactions")?
+                    .into_iter()
+                    .cloned()
+                    .collect(),
+            )),
+            Err(error)
+                if ["interaction_required", "network_egress_disabled"]
+                    .contains(&error.code.as_str())
+                    || Instant::now() >= deadline =>
+            {
+                Err(error)
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
     /// `/v1/channels` and `/v1/channels/closed`: the rows behind the
     /// wallet's channel-lifecycle evidence.
     pub fn wallet_channels(
@@ -396,6 +423,92 @@ fn payment(row: &Value) -> Result<Option<Value>> {
     )))
 }
 
+fn succeeded(row: &Value) -> bool {
+    ["SUCCEEDED", "COMPLETE", "COMPLETED"].contains(&upper_text(field(row, "status")).as_str())
+}
+
+/// Fees this node paid to move its own funds between its own channels: a
+/// payment that settled one of its own invoices. Each successful part's fee
+/// belongs to the channel it left through.
+pub(super) fn rebalance_days(history: &LndWalletHistory) -> Result<earnings::Days> {
+    let own: BTreeSet<String> = history
+        .invoices
+        .iter()
+        .filter(|row| {
+            lnd_truthy(field(row, "settled")) || upper_text(field(row, "state")) == "SETTLED"
+        })
+        .filter_map(|row| match payment_hash(field(row, "r_hash")) {
+            Value::Str(hash) => hash.as_str().map(str::to_owned),
+            _ => None,
+        })
+        .collect();
+    let mut days = earnings::Days::default();
+    for row in history.payments.iter().filter(|row| succeeded(row)) {
+        if !own.contains(&py_str(&payment_hash(field(row, "payment_hash")))) {
+            continue;
+        }
+        let at = match settled_at(row)? {
+            Some(at) => at,
+            None => match lnd_iso(field(row, "creation_date"))? {
+                Some(at) => at,
+                None => continue,
+            },
+        };
+        let paid = fee(row, "fee")?;
+        let mut parts = Vec::new();
+        for part in match field(row, "htlcs") {
+            Value::List(parts) => parts.as_slice(),
+            _ => &[],
+        } {
+            if *field(part, "status") != s("SUCCEEDED") {
+                continue;
+            }
+            let route = field(part, "route");
+            let first = match field(route, "hops") {
+                Value::List(hops) => hops.first().map(|hop| field(hop, "chan_id")),
+                _ => None,
+            };
+            parts.push((
+                first.and_then(earnings::short_channel),
+                integer(field(route, "total_amt_msat"))?,
+                integer(field(route, "total_fees_msat"))?,
+            ));
+        }
+        // Parts that do not add up to the payment's fee attribute nothing.
+        if parts.iter().map(|part| &part.2).sum::<BigInt>() != paid {
+            parts = vec![(None, integer(field(row, "value_msat"))?, paid)];
+        }
+        for (channel, amount, fee) in parts {
+            days.add(&at, channel, amount, fee);
+        }
+    }
+    Ok(days)
+}
+
+/// The node's own balance in an open channel. LND's `local_balance` leaves
+/// out what the opener sets aside for the commitment fee and both anchors,
+/// and what this node has in flight.
+pub(super) fn own_balance(row: &Value) -> Result<BigInt> {
+    let mut sat = integer(field(row, "local_balance"))?;
+    if local_initiator(row) == Some(true) {
+        sat += integer(field(row, "commit_fee"))?;
+        if upper_text(field(row, "commitment_type")).contains("ANCHORS")
+            || text(field(row, "commitment_type")).is("SIMPLE_TAPROOT")
+        {
+            sat += 660;
+        }
+    }
+    for htlc in match field(row, "pending_htlcs") {
+        Value::List(rows) => rows.as_slice(),
+        _ => &[],
+    } {
+        if !lnd_truthy(field(htlc, "incoming")) {
+            sat += integer(field(htlc, "amount"))?;
+        }
+    }
+    Ok(sat * 1000u32)
+}
+
 /// `_lnd_routing_income_imports`: settled forwarding fees, one row per UTC day.
 fn routing_income(forwards: &[Value]) -> Result<Vec<Value>> {
     let mut days: BTreeMap<String, BigInt> = BTreeMap::new();
@@ -502,7 +615,7 @@ fn py_str_or_empty(value: &Value) -> String {
 }
 
 /// `_lnd_local_initiator`.
-fn local_initiator(row: &Value) -> Option<bool> {
+pub(super) fn local_initiator(row: &Value) -> Option<bool> {
     if get(row, "initiator").is_some() {
         return Some(lnd_truthy(field(row, "initiator")));
     }
@@ -541,7 +654,7 @@ fn local_funding_sat(row: &Value, initiator: Option<bool>, infer: bool) -> Resul
 /// counts the delayed main output in both `settled_balance` and
 /// `time_locked_balance` (chain_watcher.go, `dispatchLocalForceClose`); after
 /// any other close the two are separate amounts.
-fn closed_balance(row: &Value) -> Result<BigInt> {
+pub(super) fn closed_balance(row: &Value) -> Result<BigInt> {
     let settled = integer(field(row, "settled_balance"))?;
     let locked = integer(field(row, "time_locked_balance"))?;
     Ok(

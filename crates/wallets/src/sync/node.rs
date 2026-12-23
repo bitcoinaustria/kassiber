@@ -63,7 +63,7 @@ fn upsert(
     profile: &Value,
     wallet_id: &str,
     backend: &str,
-    sync_id: &str,
+    sync_id: Option<&str>,
     node_id: &Value,
     record: &Value,
     timestamp: &str,
@@ -109,6 +109,11 @@ fn upsert(
         value if truthy(value) => kassiber_envelope::py_str(value),
         _ => "{}".into(),
     };
+    // A closed channel no longer names its peer: keep the name it had.
+    let raw = match &existing {
+        Some((_, _, _, Some(before))) if kind == "channel_state" && raw == "{}" => before.clone(),
+        _ => raw,
+    };
     conn.execute(
         "INSERT INTO lightning_node_records(
             id, workspace_id, profile_id, wallet_id, backend_name, node_id,
@@ -124,8 +129,12 @@ fn upsert(
             peer_id = excluded.peer_id,
             channel_id = excluded.channel_id,
             direction = excluded.direction,
-            amount_msat = excluded.amount_msat,
-            fee_msat = excluded.fee_msat,
+            -- A day's fees only grow. A smaller sum means the node has pruned
+            -- part of that day, not that it earned less.
+            amount_msat = CASE WHEN excluded.record_type IN ('forward_day', 'rebalance_day')
+                THEN MAX(amount_msat, excluded.amount_msat) ELSE excluded.amount_msat END,
+            fee_msat = CASE WHEN excluded.record_type IN ('forward_day', 'rebalance_day')
+                THEN MAX(fee_msat, excluded.fee_msat) ELSE excluded.fee_msat END,
             tag = excluded.tag,
             status = excluded.status,
             currency = excluded.currency,
@@ -465,7 +474,7 @@ pub(crate) fn sync_core_lightning(
             profile,
             &wallet_id,
             &name,
-            &sync_id,
+            Some(&sync_id),
             &node_id,
             record,
             &completed_at,
@@ -723,7 +732,32 @@ pub(crate) fn sync_lnd(
         let (open, closed) = client.wallet_channels(Some(&consent), deadline)?;
         let channels =
             kassiber_chain::lightning::lnd_channel_records(&open, &closed, &history.network)?;
-        persist_lnd_channels(conn, profile, &wallet_id, &name, &channels, &clock.now())?;
+        let now = clock.now();
+        persist_lnd_channels(conn, profile, &wallet_id, &name, &channels, &now)?;
+        // After every read the ledger needs: what the node will not say about
+        // its on-chain costs leaves those costs unknown, not the sync failed.
+        let transactions = client.wallet_transactions(Some(&consent), deadline)?;
+        let earnings = kassiber_chain::lightning::lnd_earning_records(
+            &history,
+            &kassiber_chain::lightning::LndChannels {
+                open: &open,
+                closed: &closed,
+                transactions: transactions.as_deref(),
+            },
+            &now,
+        )?;
+        for record in &earnings {
+            upsert(
+                conn,
+                profile,
+                &wallet_id,
+                &name,
+                None,
+                &Value::Null,
+                record,
+                &now,
+            )?;
+        }
         crate::invalidate_journals(conn, &profile_id)?;
         let count = |key: &str| get(&outcome, key).cloned().unwrap_or(Value::Int(0.into()));
         Ok(dict([
@@ -791,9 +825,6 @@ mod tests {
             })
             .collect();
         let id = format!("cln:invoice:{}", "a".repeat(64));
-        assert_eq!(
-            shown,
-            [[id.as_str(), "inbound", "0.002", "core_lightning"]]
-        );
+        assert_eq!(shown, [[id.as_str(), "inbound", "0.002", "core_lightning"]]);
     }
 }

@@ -5,7 +5,6 @@ use kassiber_net::{Consent, Gate, Request};
 use kassiber_pyjson::Value;
 use kassiber_reports::lightning::{self, ConnectionRef};
 use kassiber_setup::backends::Config;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, AppError>;
@@ -31,12 +30,7 @@ pub(super) fn network_gate() -> Gate {
     gate
 }
 
-pub(super) const COMMANDS: &[&str] = &[
-    "reports.lightning-profitability",
-    "reports.export-lightning-profitability-csv",
-    "ui.reports.lightning_profitability",
-    "ui.connections.node.snapshot",
-];
+pub(super) const SNAPSHOT: &str = "ui.connections.node.snapshot";
 
 enum Client {
     Cln(Box<ClnReportClient>),
@@ -50,6 +44,25 @@ impl Client {
             Self::Lnd(c) => c.request(),
         }
     }
+}
+
+/// The desktop defaults invalid windows, infinite floats included, to 30
+/// days, then clamps valid integers.
+fn window_days(raw: &Value) -> Result<u16> {
+    let parsed = match raw {
+        Value::Int(n) => n.clone(),
+        Value::Bool(b) => i64::from(*b).into(),
+        Value::Str(t) => t
+            .as_str()
+            .and_then(|t| kassiber_pytext::parse_int(t).ok())
+            .unwrap_or_else(|| 30.into()),
+        Value::Float(n) if n.is_finite() => {
+            kassiber_pytext::parse_int(&format!("{:.0}", n.trunc()))
+                .map_err(|_| AppError::new("internal_error", "invalid Lightning window"))?
+        }
+        _ => 30.into(),
+    };
+    Ok(u16::try_from(parsed.max(1.into()).min(365.into())).expect("clamped window"))
 }
 
 struct Grant(Consent);
@@ -118,7 +131,6 @@ fn state(conn: &Connection, connection: &ConnectionRef) -> Result<Vec<Option<Str
 }
 
 struct Prepared<'a> {
-    command: &'a str,
     conn: &'a Connection,
     config: &'a Config,
     args: Value,
@@ -128,52 +140,37 @@ struct Prepared<'a> {
     capabilities: Value,
     client: Client,
     gate: Gate,
-    file: Option<String>,
 }
 
 impl<'a> Prepared<'a> {
     fn new(
         conn: &'a Connection,
         config: &'a Config,
-        command: &'a str,
         args: &Value,
         gate: Gate,
         version: &str,
     ) -> Result<Self> {
-        if !COMMANDS.contains(&command) {
-            return Err(AppError::new(
-                "not_implemented",
-                "Unsupported Lightning report action",
-            ));
-        }
-        let desktop = command.starts_with("ui.");
         let mut args = args.clone();
-        if desktop {
-            for key in ["workspace", "profile"] {
-                if !matches!(get(&args, key), Some(Value::Str(_))) {
-                    set(&mut args, key, Value::Null);
-                }
+        for key in ["workspace", "profile"] {
+            if !matches!(get(&args, key), Some(Value::Str(_))) {
+                set(&mut args, key, Value::Null);
             }
         }
         let connection = lightning::resolve_connection(conn, &args)?;
-        let capabilities = capabilities(&connection.kind, desktop)?;
-        let window =
-            lightning::daemon_window_days(get(&args, "window_days").unwrap_or(&Value::Null))?;
+        let capabilities = capabilities(&connection.kind, true)?;
+        let window = window_days(get(&args, "window_days").unwrap_or(&Value::Null))?;
         let backend = backend(conn, config, &connection)?;
-        let file = (command == "reports.export-lightning-profitability-csv")
-            .then(|| get(&args, "file").map(py_str).unwrap_or_default());
         let state = state(conn, &connection)?;
         let book_id = state[0]
             .clone()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| AppError::new("validation", "Book identity is unavailable"))?;
         let action = ReportAction {
-            operation: command.into(),
+            operation: SNAPSHOT.into(),
             book_id,
             profile_id: py_str(&connection.profile_id),
             connection_id: py_str(&connection.id),
             window_days: window,
-            export_file: file.clone(),
         };
         let raw = kassiber_pyjson::dumps(&backend, &Default::default())
             .map_err(|_| AppError::new("config_error", "Invalid backend configuration"))?;
@@ -189,7 +186,6 @@ impl<'a> Prepared<'a> {
             )?)),
         };
         Ok(Self {
-            command,
             conn,
             config,
             args,
@@ -199,7 +195,6 @@ impl<'a> Prepared<'a> {
             capabilities,
             client,
             gate,
-            file,
         })
     }
 
@@ -230,63 +225,20 @@ impl<'a> Prepared<'a> {
         self.gate
             .authorize(self.client.request().clone(), consent.cloned())
             .map_err(|e| e.app_error())?;
-        if self.command == "ui.connections.node.snapshot" {
-            // `_lightning_node_snapshot_payload`: the operator's own full
-            // projection; the AI variant is `NodeSnapshot::to_ai_dict`.
-            let mut payload = snapshot.to_dict();
-            set(&mut payload, "capabilities", self.capabilities.clone());
-            set(
-                &mut payload,
-                "connection",
-                dict([
-                    ("label", self.connection.label.clone()),
-                    ("kind", kassiber_envelope::s(self.connection.kind.as_str())),
-                    ("lightningCapabilities", self.capabilities.clone()),
-                    ("id", self.connection.id.clone()),
-                ]),
-            );
-            return Ok(payload);
-        }
-        let snapshot = snapshot.profitability();
-        let snapshot = lightning::Snapshot {
-            channels: snapshot
-                .channels
-                .into_iter()
-                .map(|c| lightning::Channel {
-                    id: c.id,
-                    peer_alias: c.peer_alias,
-                    capacity_sat: c.capacity_sat,
-                    earned_routing_sat: c.earned_routing_sat,
-                })
-                .collect(),
-            routing: snapshot.routing.map(|r| lightning::Routing {
-                window_label: r.window_label.into(),
-                routing_revenue_sat: r.routing_revenue_sat,
-                payment_cost_sat: r.payment_cost_sat,
-                rebalance_cost_sat: r.rebalance_cost_sat,
-                onchain_cost_sat: r.onchain_cost_sat,
-                net_profit_sat: r.net_profit_sat,
-                forward_count: r.forward_count.into(),
-                payment_count: r.payment_count.into(),
-                rebalance_count: r.rebalance_count.into(),
-            }),
-        };
-        let report = lightning::build_report(
-            self.connection.clone(),
-            snapshot,
-            lightning::DEFAULT_OPEN_COST_SAT.into(),
-        )?;
-        if let Some(file) = &self.file {
-            return report.export_csv(Path::new(file));
-        }
-        let mut payload = report.payload();
-        let mut connection = get(&payload, "connection").unwrap().clone();
+        // `_lightning_node_snapshot_payload`: the operator's own full
+        // projection; the AI variant is `NodeSnapshot::to_ai_dict`.
+        let mut payload = snapshot.to_dict();
+        set(&mut payload, "capabilities", self.capabilities.clone());
         set(
-            &mut connection,
-            "lightningCapabilities",
-            self.capabilities.clone(),
+            &mut payload,
+            "connection",
+            dict([
+                ("label", self.connection.label.clone()),
+                ("kind", kassiber_envelope::s(self.connection.kind.as_str())),
+                ("lightningCapabilities", self.capabilities.clone()),
+                ("id", self.connection.id.clone()),
+            ]),
         );
-        set(&mut payload, "connection", connection);
         Ok(payload)
     }
 }
@@ -396,7 +348,6 @@ pub(super) fn backend_test(
             profile_id: "backend-test".into(),
             connection_id: name.clone(),
             window_days: 1,
-            export_file: None,
         };
         let client = match kind.as_str() {
             "coreln" => Client::Cln(Box::new(ClnReportClient::new(&raw, gate.clone(), action)?)),
@@ -462,12 +413,11 @@ pub(super) fn backend_test(
 pub(super) fn execute(
     conn: &Connection,
     config: &Config,
-    command: &str,
     args: &Value,
     gate: Gate,
     version: &str,
 ) -> Result<Value> {
-    let prepared = Prepared::new(conn, config, command, args, gate, version)?;
+    let prepared = Prepared::new(conn, config, args, gate, version)?;
     let grant = Grant(Consent::explicit_trigger(prepared.client.request()));
     prepared.run(Some(&grant.0))
 }
@@ -478,6 +428,7 @@ mod tests {
     use kassiber_envelope::s;
     use kassiber_net::{test_support::FakeProvider, Ledger, Offline};
     use kassiber_store::Book;
+    use std::path::Path;
 
     fn fixture(root: &Path, url: &str) -> (Book, Config, Value) {
         let book = Book::create(&root.join("data"), None).unwrap();
@@ -513,55 +464,16 @@ mod tests {
         let (book, config, args) = fixture(root.path(), node.base());
         let conn = book.connection();
         let gate = gate();
-        let prepared =
-            Prepared::new(conn, &config, COMMANDS[0], &args, gate.clone(), "test").unwrap();
+        let prepared = Prepared::new(conn, &config, &args, gate.clone(), "test").unwrap();
         assert_eq!(prepared.run(None).unwrap_err().code, "interaction_required");
         let consent = Consent::explicit_trigger(prepared.client.request());
-        let desktop =
-            Prepared::new(conn, &config, COMMANDS[2], &args, gate.clone(), "test").unwrap();
-        assert_eq!(
-            desktop.run(Some(&consent)).unwrap_err().code,
-            "interaction_required"
-        );
         let mut changed_args = args.clone();
         set(&mut changed_args, "window_days", Value::Int(7.into()));
-        let changed = Prepared::new(
-            conn,
-            &config,
-            COMMANDS[0],
-            &changed_args,
-            gate.clone(),
-            "test",
-        )
-        .unwrap();
+        let changed = Prepared::new(conn, &config, &changed_args, gate.clone(), "test").unwrap();
         assert_eq!(
             changed.run(Some(&consent)).unwrap_err().code,
             "interaction_required"
         );
-        let mut export_args = args.clone();
-        set(
-            &mut export_args,
-            "file",
-            s(root
-                .path()
-                .join("report.csv")
-                .to_string_lossy()
-                .into_owned()),
-        );
-        let changed = Prepared::new(
-            conn,
-            &config,
-            COMMANDS[1],
-            &export_args,
-            gate.clone(),
-            "test",
-        )
-        .unwrap();
-        assert_eq!(
-            changed.run(Some(&consent)).unwrap_err().code,
-            "interaction_required"
-        );
-        assert!(!root.path().join("report.csv").exists());
         consent.revoke();
         assert_eq!(
             prepared.run(Some(&consent)).unwrap_err().code,
@@ -586,7 +498,7 @@ mod tests {
             ),
         ] {
             let prepared =
-                Prepared::new(conn, &config, COMMANDS[0], &args, gate.clone(), "test").unwrap();
+                Prepared::new(conn, &config, &args, gate.clone(), "test").unwrap();
             let proof = Consent::explicit_trigger(prepared.client.request());
             conn.execute_batch(change).unwrap();
             assert_eq!(
@@ -598,7 +510,7 @@ mod tests {
         }
         let offline = Gate::new(|| Offline::Offline, Ledger::default());
         assert_eq!(
-            execute(conn, &config, COMMANDS[0], &args, offline, "test")
+            execute(conn, &config, &args, offline, "test")
                 .unwrap_err()
                 .code,
             "network_egress_disabled"
@@ -618,8 +530,7 @@ mod tests {
             .query_row("SELECT total_changes()", [], |r| r.get(0))
             .unwrap();
         let gate = gate();
-        let prepared =
-            Prepared::new(conn, &config, COMMANDS[0], &args, gate.clone(), "test").unwrap();
+        let prepared = Prepared::new(conn, &config, &args, gate.clone(), "test").unwrap();
         let proof;
         {
             let grant = Grant(Consent::explicit_trigger(prepared.client.request()));
@@ -630,7 +541,7 @@ mod tests {
                     get(&payload, "connection").unwrap(),
                     "lightningCapabilities"
                 ),
-                Some(&capabilities("lnd", false).unwrap())
+                Some(&capabilities("lnd", true).unwrap())
             );
             let declared = get(
                 get(&payload, "connection").unwrap(),
@@ -649,7 +560,6 @@ mod tests {
             ] {
                 assert_eq!(get(declared, key), Some(&Value::Bool(true)));
             }
-            assert_eq!(get(&payload, "windowLabel"), Some(&s("Last 30 days")));
         }
         assert!(gate
             .authorize(prepared.client.request().clone(), Some(proof))
@@ -662,7 +572,7 @@ mod tests {
         );
         conn.execute("UPDATE wallets SET kind='nwc' WHERE id='cold'", [])
             .unwrap();
-        let error = Prepared::new(conn, &config, COMMANDS[0], &args, gate.clone(), "test")
+        let error = Prepared::new(conn, &config, &args, gate.clone(), "test")
             .err()
             .unwrap();
         assert_eq!(error.code, "lightning_adapter_unavailable");
@@ -671,7 +581,7 @@ mod tests {
             [],
         )
         .unwrap();
-        let error = Prepared::new(conn, &config, COMMANDS[0], &args, gate.clone(), "test")
+        let error = Prepared::new(conn, &config, &args, gate.clone(), "test")
             .err()
             .unwrap();
         assert_eq!(error.code, "not_found");

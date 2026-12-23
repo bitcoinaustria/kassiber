@@ -7,8 +7,31 @@ use kassiber_envelope::{dict, get, s};
 use kassiber_mcp::tools::{available_tools, mcp_tools, refusal_for, tool_definitions};
 use kassiber_pyjson::{Key, Value};
 
+/// The vectors without the Lightning result: it asked the node when they were
+/// recorded and reads the synced book now, so every grant may call it
+/// (docs/reference/lightning-opsec.md#the-lightning-result). `RUST_ONLY`
+/// pins what it is today.
 fn vectors() -> Value {
-    kassiber_pytext::loads(include_str!("data/registry.json")).unwrap()
+    fn drop(value: &mut Value) {
+        const TOOL: &str = "reports_lightning_profitability";
+        let named = |v: &Value| *v == s(TOOL) || get(v, "name") == Some(&s(TOOL));
+        match value {
+            Value::List(rows) => {
+                rows.retain(|row| !named(row));
+                rows.iter_mut().for_each(drop);
+            }
+            Value::Dict(fields) => {
+                fields.retain(|(key, _)| {
+                    !matches!(key, Key::Str(k) if k.as_str().is_some_and(|k| k.starts_with(TOOL)))
+                });
+                fields.iter_mut().for_each(|(_, value)| drop(value));
+            }
+            _ => {}
+        }
+    }
+    let mut vectors = kassiber_pytext::loads(include_str!("data/registry.json")).unwrap();
+    drop(&mut vectors);
+    vectors
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
@@ -25,7 +48,7 @@ fn list(value: &Value) -> &[Value] {
 /// Rust-only tools (docs/reference/desktop.md#sources-live-sync-and-file-snapshots):
 /// Python's registry lacks them, so they are compared to their own
 /// classification here and left out of the Python comparison.
-const RUST_ONLY: [(&str, &str); 9] = [
+const RUST_ONLY: [(&str, &str); 10] = [
     ("ui.profiles.settings", "read"),
     ("ui.sources.coverage", "read"),
     ("ui.sources.attest_coverage", "accounting_decisions"),
@@ -35,6 +58,7 @@ const RUST_ONLY: [(&str, &str); 9] = [
     ("ui.wallets.balance_trace", "read"),
     ("ui.sources.groups", "read"),
     ("ui.reports.key_exposure", "read"),
+    ("ui.reports.lightning_profitability", "read"),
 ];
 
 /// The reproducibility check, also Rust only (`docs/reference/rust-shell.md#rust-only-commands`),

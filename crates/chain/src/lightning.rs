@@ -9,11 +9,13 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 mod cln;
+mod earnings;
 mod lnd_wallet;
 mod snapshot;
 pub use cln::{
     wallet_records as cln_wallet_records, ClnReportClient, WalletSnapshot as ClnWalletSnapshot,
 };
+pub use earnings::{lnd_earning_records, LndChannels};
 pub use lnd_wallet::{
     lnd_channel_records, lnd_import_records, lnd_settlement_ids, LndWalletHistory,
 };
@@ -28,7 +30,6 @@ pub struct ReportAction {
     pub profile_id: String,
     pub connection_id: String,
     pub window_days: u16,
-    pub export_file: Option<String>,
 }
 
 impl ReportAction {
@@ -51,7 +52,6 @@ impl ReportAction {
             self.profile_id,
             self.connection_id,
             self.window_days,
-            self.export_file,
             backend
         ]);
         Ok(Sha256::digest(input.to_string().as_bytes()).into())

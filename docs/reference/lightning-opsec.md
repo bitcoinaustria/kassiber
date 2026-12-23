@@ -190,47 +190,72 @@ encode the policy where they can:
   `onchainBalance`) and must not contain endpoint URLs, peer ids, channel ids,
   descriptors, tokens, or wallet config.
 
-### Profitability exports
+### What a sync stores for the Lightning result
 
-The operator CSV formats satoshi amounts as exact eight-place BTC strings,
-including values beyond floating-point integer precision. A missing routing
-window refuses the report with `lightning_routing_unavailable`; unavailable
-earnings are never represented as a successful zero summary.
-CSV output is fully rendered and UTF-8 validated before touching the destination,
-then uses the shared CSV writer with platform newline translation disabled.
-Ordinary files use a sibling file and atomic replacement, preserving existing
-permissions and writing through final symlinks; new files use the process umask.
-Parent directories are created, device/pipe destinations are written directly,
-and storage failures use `export_write_failed`. Encoding failure leaves every
-destination untouched; publication failure preserves an ordinary staged file's
-previous artifact.
+`reports lightning-profitability`, its CSV export and
+`ui.reports.lightning_profitability` read the book and contact nothing. The
+node syncs store what they need in `lightning_node_records`
+([`earnings.rs`](../../crates/chain/src/lightning/earnings.rs)):
 
-LND profitability pages forwarding events across the requested time window and
-payments in stable index order before filtering their timestamps. Invoice
-counts also page to exhaustion: only an empty page ends a history. Any
-non-empty page whose cursor does not advance refuses with
-`lightning_history_incomplete`, whatever its size, because a proxy may cap pages
-below the requested size; a partial total cannot masquerade as a complete
-report. An advancing cursor continues even when a proxy returns fewer events
-than requested. These reads occur only within the explicitly requested
-snapshot/report action; constructing an adapter contacts nothing.
+| `record_type` | One row per | Holds |
+| --- | --- | --- |
+| `forward_day` | UTC day and outgoing channel | routing fees earned, amount forwarded |
+| `rebalance_day` | UTC day and outgoing channel | fees of payments that settled the node's own invoice |
+| `channel_cost` | channel and transaction | the mining fee this node paid to open, close or sweep the channel, or `unknown` |
+| `channel_funds` | channel and open or close | what it brought into or took out of the node's channels |
+| `channel_state` | channel | short id, size, who opened it, open or closed, a public peer's alias |
+| `node_funds` | node | its own balance over open channels at the last sync |
 
-Core Lightning profitability requires successful channel, forward, payment and
-bookkeeper-income resources. A complete empty window has known zero totals;
-failed resources leave routing unavailable. The requested window bounds settled
-forward revenue, completed payment fees and bookkeeper fee events by their
-timestamps, including channel earnings. A relevant event with no usable time
-leaves the window unavailable instead of assigning it to a guessed period.
+No route, peer key, invoice or payment is among them. Of a payment's route
+only the first hop is read, which is the node's own channel. A day's sums
+never shrink: a smaller sum on a later sync means the node pruned part of that
+day (`autoclean`), not that it earned less.
+
+**Where the costs come from.** Core Lightning's bookkeeper states every mining
+and rebalance fee with its channel (`bkpr-listincome`); fees of its own
+on-chain wallet are no channel's cost. LND states none, so they are its own
+arithmetic over one more read, `/v1/transactions`: the funding transaction's
+fee, split evenly over the channels it opened; for the opener, what a closing
+transaction leaves out of the channel's capacity, and an anchor nobody swept;
+a sweep's inputs less its output. A fee that cannot be computed that way, or a
+macaroon that may not read on-chain transactions, leaves the cost `unknown`.
+It is never estimated and never counted as zero.
+
+### The Lightning result
+
+Result = routing fees earned − rebalancing fees − channel mining fees, over
+whole UTC days. Fees on the owner's own payments are stated beside it: they
+would be paid without a routing node too. A channel funded by another wallet
+of the book takes that wallet's recorded transaction fee. Fees no listed
+channel explains are reported as `unattributed`.
+
+Average funds are the node's own balance over time, rebuilt from
+`channel_funds` and the wallet's ledger rows. They are stated only when that
+arithmetic reproduces `node_funds` to the satoshi LND rounds each channel to;
+otherwise history is missing and the figure is null. The yearly rate also
+needs every mining fee to be known and 30 days of history.
+
+The CSV has one line per channel and leaves peer names out. It is written
+through the shared CSV writer; storage failures use `export_write_failed`, and
+a node that was never synced refuses with `lightning_result_unavailable`.
+
+### Complete histories
+
+LND histories page to exhaustion: only an empty page ends one. Any non-empty
+page whose cursor does not advance refuses with `lightning_history_incomplete`,
+whatever its size, because a proxy may cap pages below the requested size.
+These reads occur only within an explicit sync or snapshot; constructing an
+adapter contacts nothing.
 
 ### AI tool surface redaction
 
 The daemon's AI dispatch path swaps the full payload (`NodeSnapshot::to_dict`
-and the full profitability report) for the redacted variants
+and the full Lightning result) for the redacted variants
 (`NodeSnapshot::to_ai_dict` and the AI projection of
 `ui.reports.lightning_profitability` in `crates/ai/src/projections.rs`). The AI payload drops the operator's own
 `pubkey`, every channel's `peerPubkey` / `peerAlias` / `shortChannelId`
 / `fundingOutpoint`, every forward's peer aliases and short channel
-ids, and the per-channel covers-open-cost rows. The desktop / CLI
+ids, and the result's per-channel rows. The desktop / CLI
 surface still returns the full payload — it is the operator's own
 data, displayed in their own UI. The AI redacted shape applies even
 when the operator owns the connection because tool transcripts are
@@ -239,40 +264,18 @@ easier to leak than the GUI.
 When in doubt, discard. Adding a Tier-2 record later is a small change;
 revoking it from a leaked DB is impossible.
 
-## Native report acquisition boundary
+## Acquisition boundary
 
-The `kassiber_chain::lightning::LndReportClient` serves the profitability
-read/CSV routes through the shared book service and returns only
-profitability channels and routing totals. Its public result has no fields for
-credentials, node or peer pubkeys, funding outpoints, invoices, payments,
-forward events, routes or failure strings. Private peer ids are used only
-inside the request to resolve aliases; a missing alias becomes `private peer`.
-Closed channels still participate in the reference's alias lookup but never
-become report rows. All raw response parsing stays inside the client, with no
-persistence or raw-body error previews. The node snapshot and the Lightning
-backend test use the same clients. The
-[service checkpoint](rust-shell.md#lightning-report-service-verification-r5-completion)
-records the port's report-route parity and privacy differences.
+`LndReportClient` and `ClnReportClient` in `kassiber_chain::lightning` serve
+the node snapshot, the Lightning backend test and the wallet sync. All raw
+response parsing stays inside them, with no raw-body error previews. Private
+peer ids are used only inside a request to resolve aliases; a missing alias
+becomes `private peer`. LND's alias lookup errors and Core Lightning's `alias`
+object, which holds the channel's short ids, are never shown as a peer's name.
 
-The `ClnReportClient` serves the same actions with the same report-only result.
-It curates CLN resource rows before reshaping, validates ancillary fields that a
-full snapshot can refuse, and drops unused invoice/payment/account payloads.
-It preserves the reference's optional-resource behavior, except that consent,
-offline and overall request-budget refusals propagate. No node observations
-are persisted. The fixed read-only subprocess API and its consent, cleanup,
-observer and RAM-metadata boundaries are described in
+Exact-action grants cover book, profile, connection, window and private
+backend configuration, with fresh checks between resources. Missing or revoked
+consent, changed scope, offline mode and the product no-egress switch refuse
+even local nodes and subprocesses. The fixed read-only subprocess API and its
+consent, cleanup, observer and RAM-metadata boundaries are described in
 [CLN acquisition egress](rust-port-egress.md#cln-profitability-subprocess-acquisition-r5-preparation).
-
-## Native profitability reports
-
-The CLI profitability report, CSV export and daemon request share the same
-discard boundary. Only open-channel report fields and routing aggregates
-leave acquisition. They do not persist snapshots or
-change accounting authority. The explicit operator CSV keeps the reference
-alias/channel-id columns; the full report remains outside AI and diagnostics
-projections. Exact-action grants cover book/profile/connection, window, export
-path and private backend configuration, with fresh checks between resources
-and before publication. Missing/revoked consent, changed scope, offline mode
-and the product no-egress switch refuse even local nodes/subprocesses. Native
-errors omit raw node bodies and CLN command/output details. See the
-[product checkpoint](rust-shell.md#lightning-profitability-product-wiring-r5).

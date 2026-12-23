@@ -54,8 +54,6 @@ pub enum ValueType {
     Str,
     Int,
     Float,
-    /// `kassiber.cli.main._lightning_window_days`: an int from 1 to 365.
-    LightningWindowDays,
 }
 
 /// An action's `help`.

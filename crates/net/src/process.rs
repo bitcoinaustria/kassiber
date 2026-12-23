@@ -34,6 +34,7 @@ pub enum ClnMethod {
     ListIncome,
     ListBalances,
     ListAccountEvents,
+    ListClosedChannels,
 }
 
 impl ClnMethod {
@@ -48,6 +49,7 @@ impl ClnMethod {
             Self::ListIncome => "bkpr-listincome",
             Self::ListBalances => "bkpr-listbalances",
             Self::ListAccountEvents => "bkpr-listaccountevents",
+            Self::ListClosedChannels => "listclosedchannels",
         }
     }
 }

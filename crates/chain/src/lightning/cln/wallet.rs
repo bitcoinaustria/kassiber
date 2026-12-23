@@ -75,6 +75,16 @@ const INCOME: &[&str] = &[
     "txid",
 ];
 const BALANCE_ACCOUNT: &[&str] = &["account", "peer_id", "balances", "account_closed"];
+/// `listclosedchannels`, which a node keeps after `listpeerchannels` forgot
+/// the channel. Its peer id is not read.
+const CLOSED_CHANNEL: &[&str] = &[
+    "channel_id",
+    "short_channel_id",
+    "alias",
+    "opener",
+    "private",
+    "total_msat",
+];
 const ACCOUNT_EVENT: &[&str] = &[
     "account",
     "type",
@@ -98,6 +108,7 @@ pub struct WalletSnapshot {
     income: Vec<Value>,
     balances: Vec<Value>,
     account_events: Vec<Value>,
+    closed_channels: Vec<Value>,
     /// `errors`: each optional method that failed, with its message.
     pub errors: Vec<(String, String)>,
 }
@@ -189,6 +200,21 @@ impl ClnReportClient {
                 Err(error) => return Err(error),
             });
         }
+        // Added in CLN 23.05; an older node only leaves its forgotten
+        // channels out of the per-channel list.
+        let closed = match read(ClnMethod::ListClosedChannels) {
+            Err(error)
+                if [
+                    "interaction_required",
+                    "network_egress_disabled",
+                    "backend_timeout",
+                ]
+                .contains(&error.code.as_str()) =>
+            {
+                return Err(error)
+            }
+            closed => closed.ok(),
+        };
         check()?;
         self.gate
             .authorize(self.request.clone(), consent.cloned())
@@ -209,6 +235,9 @@ impl ClnReportClient {
             income: sanitized(income.as_ref(), "income_events", |r| pick(r, INCOME)),
             balances: sanitized(balances.as_ref(), "accounts", balance_account),
             account_events: sanitized(events.as_ref(), "events", |r| pick(r, ACCOUNT_EVENT)),
+            closed_channels: sanitized(closed.as_ref(), "closedchannels", |r| {
+                pick(r, CLOSED_CHANNEL)
+            }),
             errors,
         })
     }
@@ -656,6 +685,112 @@ fn channels(snapshot: &WalletSnapshot) -> Result<Vec<Value>> {
     Ok(records)
 }
 
+/// The rows behind the Lightning result report (`earnings`). The bookkeeper
+/// states every mining fee and rebalance fee with the channel that caused it,
+/// so nothing is derived here; `wallet` and `external` are the node's
+/// on-chain wallet, whose fees are no channel's cost.
+fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Value>> {
+    let on_channel = |row: &Value| {
+        stripped(field(row, "account")).filter(|a| !a.is("wallet") && !a.is("external"))
+    };
+    let at = |row: &Value| -> Result<Option<String>> {
+        let at = timestamp(field(row, "timestamp"))?;
+        Ok((at != UNKNOWN_OCCURRED_AT).then_some(at))
+    };
+    let mut opened: BTreeMap<PyStr, (Option<String>, Option<String>)> = BTreeMap::new();
+    let mut records = Vec::new();
+    // What each lifecycle event moved into or out of the channel, by kind.
+    let mut moved: BTreeMap<(PyStr, &'static str), (Option<String>, BigInt)> = BTreeMap::new();
+    for event in &snapshot.account_events {
+        let (Some(account), Some(tag)) = (on_channel(event), stripped(field(event, "tag"))) else {
+            continue;
+        };
+        let tag = match tag.as_str() {
+            Some("channel_open") => {
+                let txid = stripped(field(event, "outpoint")).and_then(|o| {
+                    o.as_str()
+                        .map(|o| o.split(':').next().unwrap_or(o).to_owned())
+                });
+                opened.insert(account.clone(), (at(event)?, txid));
+                "open"
+            }
+            Some("pushed" | "leased" | "lease_fee") => "open",
+            Some("channel_close") => "close",
+            _ => continue,
+        };
+        let slot = moved
+            .entry((account, tag))
+            .or_insert_with(|| (None, 0.into()));
+        slot.0 = slot.0.take().max(at(event)?);
+        slot.1 += msat(field(event, "credit_msat"))? - msat(field(event, "debit_msat"))?;
+    }
+    for ((channel, tag), (at, amount)) in moved {
+        if amount != BigInt::from(0) {
+            records.push(earnings::funds(tag, &channel, at, amount)?);
+        }
+    }
+    let mut rebalances = earnings::Days::default();
+    for row in &snapshot.income {
+        let (Some(account), Some(tag)) = (on_channel(row), stripped(field(row, "tag"))) else {
+            continue;
+        };
+        let paid = msat(field(row, "debit_msat"))? - msat(field(row, "credit_msat"))?;
+        if tag.is("rebalance_fee") {
+            if let Some(at) = at(row)? {
+                rebalances.add(&at, Some(account), 0.into(), paid);
+            }
+        } else if tag.is("onchain_fee") {
+            let txid = stripped(field(row, "txid"))
+                .and_then(|t| t.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let open = opened
+                .get(&account)
+                .is_some_and(|(_, funding)| funding.as_ref() == Some(&txid));
+            let tag = if open { "open" } else { "close" };
+            records.push(earnings::cost(tag, &account, &txid, at(row)?, Some(paid))?);
+        }
+    }
+    records.extend(rebalances.rows("rebalance_day")?);
+    let mut own = BigInt::from(0);
+    let mut listed = BTreeSet::new();
+    for (row, forgotten) in (snapshot.channels.iter().map(|row| (row, false)))
+        .chain(snapshot.closed_channels.iter().map(|row| (row, true)))
+    {
+        let Some(channel) = stripped(field(row, "channel_id")) else {
+            continue;
+        };
+        if !listed.insert(channel.clone()) {
+            continue;
+        }
+        let closed = forgotten
+            || CLOSED_STATES.contains(&channel_state(
+                first(row, &["state", "status"]),
+                field(row, "peer_connected"),
+            ));
+        if !closed {
+            own += msat(field(row, "to_us_msat"))?;
+        }
+        let opener = match stripped(first(row, &["opener", "funder"])) {
+            Some(who) if who.is("local") || who.is("LOCAL") => Some(true),
+            Some(_) => Some(false),
+            None => None,
+        };
+        let peer = stripped(field(row, "peer_alias"))
+            .filter(|_| field(row, "private") != &Value::Bool(true));
+        records.push(earnings::state(
+            &channel,
+            short_id(row),
+            msat(field(row, "total_msat"))?,
+            opener,
+            closed,
+            opened.get(&channel).and_then(|(at, _)| at.clone()),
+            peer,
+        )?);
+    }
+    records.push(earnings::node_funds(synced_at, own)?);
+    Ok(records)
+}
+
 /// `snapshot_records`: aggregated forwards, paid invoices, completed pays,
 /// invoice-only bookkeeper income, daily balances and channel txids.
 pub fn wallet_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Value>> {
@@ -671,5 +806,6 @@ pub fn wallet_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<
     }
     records.extend(balances(snapshot, synced_at)?);
     records.extend(channels(snapshot)?);
+    records.extend(earning_records(snapshot, synced_at)?);
     Ok(records)
 }
