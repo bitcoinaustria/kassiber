@@ -8,7 +8,8 @@ Two separate tools read the processed journals and change nothing.
 Kassiber raises the amount from all wallets together (`best`). In Austria it
 compares the orders in which Altbestand and the Neubestand of each asset can go,
 since Neubestand that sells at a loss can save tax, and keeps the way with the
-least tax and the fewest sales.
+least tax and the fewest sales. Each sale draws on one of the two, so that its
+designation can be booked as shown.
 Elsewhere it empties the largest wallets first. `options` lists each single wallet that holds enough,
 cheapest first.
 
