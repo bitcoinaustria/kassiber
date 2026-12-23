@@ -164,12 +164,16 @@ recorded are not re-exported; re-run the report and save the case again.
 ### PDF layouts
 
 Every source-of-funds PDF identifies the holder’s declaration in the title.
-The compact scope note and the detailed limitations explain that Kassiber
-has not verified the information or certified the source of funds or ownership.
-The summary places the note below the headline figures and any warnings
-on the first page, with or without the payment path. It explains which intermediate
-steps are omitted or grouped and how wallet names and transaction IDs are
-handled.
+The summary opens with the amount and a picture: each source category flows
+into it in proportion, with recorded deductions beside it. The picture uses
+only figures the summary discloses, and appears only when the sources add up
+to the recorded gross amount in one asset. Otherwise a table lists them. An
+unknown origin is dashed. A block names the holder's own wallets when the
+recorded way leads through nothing else, without saying how often. The basis closes the first page in two sentences: whose
+records the statement rests on, and that intermediate steps and wallet names
+are left out or grouped. The PDF makes no claim about verification. Reminders
+for the holder, such as what sharing the report reveals, appear in the app
+before the export and stay out of the document.
 Preparation and confirmation say when the PDF shows multi-party transactions,
 even with all transaction IDs and individual path amounts omitted. The
 confirmation also shows whether the recipient sees amounts per path.
@@ -232,9 +236,10 @@ Check **Show payment path** to add a short account of how funds moved to the
 overview. The second part groups transfers between the holder's wallets and
 recognized shared transactions, including remixes. It leaves out individual
 rounds, participants, times, outpoints and wallet names. A single diagram
-shows the source and destination totals. Orange marks funds that went
-through shared transactions. Grey marks other transfers that contribute
-to the destination. The diagram uses thin lines by default. Sharing the
+shows the source and destination totals. Two rails mark funds that went
+through shared transactions, a single line the other transfers. A path without
+shared transactions needs no diagram of its own: the picture of the sources
+gives the number of transfers between the holder's wallets. Sharing the
 split replaces them with bands proportional to the amounts. If the saved
 records cannot support a continuous
 BTC path, the PDF describes the available steps in words. The diagram
@@ -430,19 +435,18 @@ selected details. Use the title in the page header to return. The scope
 lists the target time and transaction counts. Short appendices share a
 landscape page. A matching bank entry supports the funding of a purchase.
 The recorded path after purchase is a separate question. On
-graded routes that fit, **Payment path** groups wallet movements in a single
-diagram and shows larger amounts as wider bands. For larger or ambiguous
-routes the selected tables carry the detail. Orange marks shared transfers.
-An amber dashed line depends on a declared gap. Amber dots mark an
-owner confirmation. When flow links are included, the table below the
-diagram gives exact amounts and references, including small shares that
-may be hard to see. Wallet logos come from exact matches against a bundled list
+graded routes that fit, **Payment path** draws the way as a line with a station
+per wallet and a dot per entry. Dotted connections rest on an owner
+confirmation, dashed ones on a declared gap, and two rails mark a shared
+transaction. For wider or ambiguous routes the selected tables carry the
+detail. When flow links are included, the table below the line gives exact
+amounts and references. Wallet logos come from exact matches against a bundled list
 of names. They do not identify a protocol or prove ownership.
 
 An S-number identifies a source. A T-number identifies a wallet or exchange
 entry in this report. Two wallets can record the same Bitcoin transaction.
-When its ID is disclosed, click the T-number in the diagram to see the full
-ID and all corresponding entries. Click an entry in the register to see its
+When its ID is disclosed, click the T-number in the table under the line to see
+the full ID and all corresponding entries. Click an entry in the register to see its
 transaction details when included. Short hashes also link to the register.
 The title on later pages returns to the cover.
 

@@ -1125,18 +1125,20 @@ impl Daemon {
                 }
                 // Private reads recheck scope in the observer snapshot. Wallet
                 // mutations also need to know that the caller bound its target.
-                if !matches!(
-                    kind_text.as_str(),
-                    "ui.wallets.addresses"
-                        | "ui.reports.private_origins"
-                        | "ui.wallets.update"
-                        | "ui.profiles.separate_plan"
-                        | "ui.profiles.separate"
-                        | "ui.wallets.delete"
-                        | "ui.wallets.add_key"
-                        | "ui.wallets.remove_key"
-                        | "ui.wallets.merge"
-                ) {
+                if !kassiber_wallets::signature_checks::KINDS.contains(&kind_text.as_str())
+                    && !matches!(
+                        kind_text.as_str(),
+                        "ui.wallets.addresses"
+                            | "ui.reports.private_origins"
+                            | "ui.wallets.update"
+                            | "ui.profiles.separate_plan"
+                            | "ui.profiles.separate"
+                            | "ui.wallets.delete"
+                            | "ui.wallets.add_key"
+                            | "ui.wallets.remove_key"
+                            | "ui.wallets.merge"
+                    )
+                {
                     args = Some(Value::Dict(
                         pairs
                             .iter()

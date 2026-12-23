@@ -3,7 +3,9 @@
 //! books read German headings. The local summary is composed from saved
 //! fields. Authored explanations and findings retain their text.
 use super::*;
+pub(super) mod flow;
 pub(super) mod journey;
+pub(super) mod line;
 
 /// Only these bundled images exist in the sealed PDF world. Never resolve
 /// a wallet label, URL, attachment or a user's path as a filename.
@@ -31,37 +33,6 @@ use crate::report_design::{
     col, fact, list, Block, Cell, Column, Document, Fact, Kind, Lang, Section, Table,
 };
 
-/// Match saved English text, including older checklists, to its translation.
-const TEXTS: &[&str] = &[
-    "sof.verify.origin",
-    "sof.verify.coverage",
-    "sof.verify.destination",
-    "sof.verify.snapshot",
-    "sof.verify.eur",
-    "sof.check.root",
-    "sof.check.hops",
-    "sof.check.target",
-    "sof.check.snapshot",
-    "sof.check.at_eur",
-    "sof.subtitle.at_eur",
-    "sof.privacy_note",
-    "sof.ownership_note",
-    "sof.excluded.descriptors",
-    "sof.excluded.xpubs",
-    "sof.excluded.wallet_files",
-    "sof.excluded.seeds",
-    "sof.excluded.tokens",
-    "sof.excluded.history",
-];
-
-fn translated(lang: Lang, raw: &str) -> String {
-    TEXTS
-        .iter()
-        .find(|key| Lang::En.get(key) == Some(raw))
-        .and_then(|key| lang.get(key))
-        .unwrap_or(raw)
-        .to_owned()
-}
 fn label(raw: &str) -> String {
     raw.replace('_', " ")
 }
@@ -822,11 +793,9 @@ pub fn source_funds(model: &Value) -> Document {
     };
     // Use the source categories as the opening rows only when they account
     // for the exact gross requirement in a single asset.
-    let inline_sources = limited
-        && !mix.is_empty()
+    let itemized = !mix.is_empty()
         && gross.len() == 1
         && text(&gross[0], "asset") == asset
-        && !truthy(value(allocations, "gross_matches_target"))
         && mix
             .iter()
             .try_fold(kassiber_pyjson::BigInt::from(0), |sum, r| {
@@ -836,6 +805,7 @@ pub fn source_funds(model: &Value) -> Document {
                 }
             })
             .is_some_and(|sum| value(&gross[0], "amount_msat") == &Value::Int(sum));
+    let inline_sources = limited && itemized && !truthy(value(allocations, "gross_matches_target"));
     if gross.len() == 1 && text(&gross[0], "asset") == asset {
         let root = &gross[0];
         if !truthy(value(allocations, "gross_matches_target")) {
@@ -954,11 +924,95 @@ pub fn source_funds(model: &Value) -> Document {
         ));
     }
 
+    // Source categories flowing into the amount, where they add up.
+    let transfers = flow::own_transfers(graph);
+    let flow_picture = itemized
+        .then(|| {
+            let origins = mix
+                .iter()
+                .map(|r| {
+                    let mut detail = format!("{} {unit}", quantity(r, "amount").display(lang));
+                    // How many purchases or payments it took is for the detailed editions.
+                    let count = int(r, "count");
+                    if !limited && count > 1 {
+                        detail.push_str(&format!(
+                            " · {}",
+                            lang.tf("sof.origin_count", &[("count", &count.to_string())])
+                        ));
+                    }
+                    flow::Origin {
+                        name: origin_label(r).into(),
+                        detail,
+                        known: origin_label(r) != t("sof.origin.unknown"),
+                        share: 0.0,
+                    }
+                })
+                .collect();
+            flow::draw(
+                flow::Flow {
+                    origins,
+                    wallets: transfers.map(|n| {
+                        let detail = if n > 0 && (!limited || path) {
+                            lang.tf("sof.own_transfers", &[("count", &n.to_string())])
+                        } else {
+                            String::new()
+                        };
+                        (t("sof.own_wallets").to_owned(), detail)
+                    }),
+                    amount: format!(
+                        "{} {unit}",
+                        quantity(target, "required_amount").display(lang)
+                    ),
+                    caption: t(target_key).into(),
+                    date: if present(value(overview, "target_date")) {
+                        lang.date(&text(overview, "target_date"))
+                    } else {
+                        String::new()
+                    },
+                    deducted: None,
+                },
+                &mix.iter()
+                    .map(|r| value(r, "amount_msat"))
+                    .collect::<Vec<_>>(),
+                value(target, "required_amount_msat"),
+                |msat| {
+                    format!(
+                        "{} {} {unit}",
+                        t(if text(explanation, "kind") == "network_fees" {
+                            "sof.compact_fees"
+                        } else {
+                            "sof.compact_difference"
+                        }),
+                        exact_quantity(&Value::Int(msat.into()), sats).display(lang)
+                    )
+                },
+            )
+        })
+        .flatten();
     // The short PDF uses a positive list of aggregate fields. No raw text,
     // graph records, supplied titles, references or attachment metadata.
     if limited {
         sections.retain(|s| matches!(s.id, "overview" | "reconciliation"));
-        if !inline_sources {
+        // The picture names the holder's wallets. A way through nothing else
+        // needs no second one.
+        let told = path
+            && transfers.is_some()
+            && flow_picture.is_some()
+            && text(route, "route") == "ordinary";
+        if let Some(flow) = flow_picture {
+            // The picture already shows a plain fee with exact figures.
+            if text(explanation, "kind") == "network_fees" {
+                sections.retain(|s| s.id != "reconciliation");
+            }
+            sections.insert(
+                1,
+                section(
+                    "source_mix",
+                    t("sof.reported_sources"),
+                    vec![Block::Flow(flow)],
+                ),
+            );
+        } else if !inline_sources {
             let sources = mix
                 .iter()
                 .map(|r| {
@@ -1173,8 +1227,8 @@ pub fn source_funds(model: &Value) -> Document {
                 )
             });
             if !mixed && !incomplete && gaps.is_empty() && gross.len() == 1 && asset == "BTC" {
-                let origin = if from_exchange {
-                    t("sof.origin.fiat_purchase")
+                let origin = if let [only] = mix {
+                    origin_label(only)
                 } else {
                     t("sof.col.sources")
                 };
@@ -1209,10 +1263,12 @@ pub fn source_funds(model: &Value) -> Document {
             let standalone = !citations.is_empty()
                 || sections.iter().any(|s| s.id == "statement")
                 || !matches!(steps.first(), Some(Block::Sankey(_)));
-            sections.push(Section {
-                page_break: standalone,
-                ..section("payment_path", t("sof.path.title"), steps)
-            });
+            if !told {
+                sections.push(Section {
+                    page_break: standalone,
+                    ..section("payment_path", t("sof.path.title"), steps)
+                });
+            }
             if !citations.is_empty() {
                 sections.push(section("path_references", t("sof.path.refs"), citations));
             }
@@ -1232,11 +1288,14 @@ pub fn source_funds(model: &Value) -> Document {
         if truthy(statement) && truthy(value(preview, "attachments")) {
             scope.push(t("sof.claim.enclosed"));
         }
-        scope.push(t("sof.summary_scope"));
         let scope = section("scope", t("sof.compact_scope"), vec![note(scope.join(" "))]);
-        // Keep the qualification with the headline amount, even when the
-        // first page circulates separately from a path or statement.
-        sections.insert(1, scope);
+        // The figures come first. The basis closes the opening page, which
+        // may circulate without a later path or statement.
+        let end = sections
+            .iter()
+            .position(|s| s.page_break)
+            .unwrap_or(sections.len());
+        sections.insert(end, scope);
         return Document {
             kind: "source_funds",
             title: title.into(),
@@ -1405,8 +1464,30 @@ pub fn source_funds(model: &Value) -> Document {
     } else {
         "sof.ref_guide"
     });
+    if let Some(picture) = flow_picture {
+        let picture = Block::Flow(picture);
+        match sections.iter_mut().find(|s| s.id == "origin_summary") {
+            Some(origins) => {
+                // The strip says the same with less.
+                origins.blocks.retain(|b| !matches!(b, Block::Chart(_)));
+                origins.blocks.insert(0, picture);
+            }
+            None => sections.push(section(
+                "origin_summary",
+                t("sof.reported_sources"),
+                vec![picture],
+            )),
+        }
+    }
     if !mixed {
-        if let Some(mut view) = journey::overview(report, &refs, lang, sats, shown("flow_links")) {
+        if let Some(mut view) = journey::overview(
+            report,
+            &refs,
+            lang,
+            sats,
+            shown("flow_links"),
+            t(target_key),
+        ) {
             view.lead = format!("{} {guide}", view.lead).trim().to_owned();
             sections.push(view);
         }
@@ -1658,30 +1739,8 @@ pub fn source_funds(model: &Value) -> Document {
         )
     });
 
-    // 6. Evidence checklist and review gates
-    let checklist = list(context, "evidence_checklist");
-    let mut blocks = vec![if checklist.is_empty() {
-        note(t("sof.no_checklist"))
-    } else {
-        Block::Table(table(
-            "evidence_checklist",
-            t("sof.checklist").into(),
-            vec![
-                col("item", "#", Kind::Count, 0.15),
-                col("requirement", t("sof.col.requirement"), Kind::Text, 3.0),
-            ],
-            checklist
-                .iter()
-                .enumerate()
-                .map(|(i, item)| {
-                    vec![
-                        Cell::Count(i as i64 + 1),
-                        Cell::Text(translated(lang, &py_str(item))),
-                    ]
-                })
-                .collect(),
-        ))
-    }];
+    // 6. Open findings. Reminders to check the case belong in the app.
+    let mut blocks = Vec::new();
     // Export eligibility is an internal guard, not a verdict for recipients.
     if !list(gates, "warnings").is_empty() || !list(gates, "blockers").is_empty() {
         blocks.push(Block::Facts(vec![
@@ -1733,7 +1792,9 @@ pub fn source_funds(model: &Value) -> Document {
                 .collect(),
         )));
     }
-    sections.push(section("review_gates", t("sof.review_gates"), blocks));
+    if !blocks.is_empty() {
+        sections.push(section("review_gates", t("sof.review_gates"), blocks));
+    }
 
     // 7. Missing history and gaps, when there are any
     if !gaps.is_empty() {
@@ -2363,24 +2424,7 @@ pub fn source_funds(model: &Value) -> Document {
             Cell::Text(wallets_named.join(", ")),
         ));
     }
-    let excluded: Vec<String> = list(preview, "excluded")
-        .iter()
-        .map(|item| translated(lang, &py_str(item)))
-        .collect();
-    if !excluded.is_empty() {
-        footprint.push(fact(
-            "excluded",
-            t("sof.excluded"),
-            Cell::Text(excluded.join(", ")),
-        ));
-    }
     blocks.push(Block::Facts(footprint));
-    if truthy(value(preview, "ownership_note")) {
-        blocks.push(note(translated(lang, &text(preview, "ownership_note"))));
-    }
-    if truthy(value(preview, "privacy_note")) {
-        blocks.push(note(translated(lang, &text(preview, "privacy_note"))));
-    }
     sections.push(section(
         "disclosure",
         t(if txids.is_empty() {
@@ -2391,31 +2435,20 @@ pub fn source_funds(model: &Value) -> Document {
         blocks,
     ));
 
-    sections.push(section(
-        "scope",
-        t("scope.title"),
-        vec![Block::Facts(scope)],
-    ));
-    // 11. Limitations
-    let mut blocks = vec![
-        note(t("sof.summary_scope")),
-        note(t("sof.limit.evidence")),
-        note(t("sof.limit.opening")),
-        note(t("sof.limit.suggested")),
-    ];
+    let mut blocks = vec![Block::Facts(scope), note(t("sof.summary_scope"))];
     if !list(flow, "deferred_privacy_hops").is_empty() {
         blocks.push(note(t("sof.limit.privacy")));
     }
-    sections.push(section("limitations", t("sof.limitations"), blocks));
+    sections.push(section("scope", t("scope.title"), blocks));
 
     // Exactly one route section precedes the evidence and transaction register.
     let order = [
         "overview",
         "origin_summary",
-        "reconciliation",
-        "coverage",
         "journey",
         "route_records",
+        "reconciliation",
+        "coverage",
         "narrative",
         "origins",
         "evidence_grades",
@@ -2426,19 +2459,11 @@ pub fn source_funds(model: &Value) -> Document {
         "data_sources",
         "disclosure",
         "scope",
-        "limitations",
     ];
     sections.sort_by_key(|s| {
-        // Keep findings by the evidence. A routine checklist can follow
-        // the transaction register alongside the scope and limitations.
-        let key = if s.id == "review_gates" && !has_findings && !txids.is_empty() {
-            "scope"
-        } else {
-            s.id
-        };
         order
             .iter()
-            .position(|&id| id == key)
+            .position(|&id| id == s.id)
             .unwrap_or(order.len())
     });
     sections.extend(appendices);

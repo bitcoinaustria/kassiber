@@ -2125,6 +2125,7 @@ mod tests {
                     ("count", Value::Int(12.into())),
                 ]),
             ),
+            ("ui.wallets.signers", dict([("wallet", s("treasury"))])),
             ("ui.wallets.groups.save", dict([("label", s("Family"))])),
             (
                 "ui.wallets.groups.dissolve",
@@ -2201,6 +2202,8 @@ mod tests {
             "ui.profiles.snapshot",
             "ui.workspace.overview.snapshot",
             "ui.wallets.addresses",
+            "ui.transactions.signatures",
+            "ui.wallets.signers",
             "ui.wallets.groups.save",
             "ui.wallets.groups.dissolve",
             "ui.chat_files.wallets.apply",
