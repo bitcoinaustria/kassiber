@@ -131,6 +131,14 @@
     "addConnection": "Verbindung hinzufügen",
     "addConnectionAria": "Verbindung hinzufügen"
   },
+  "firstSource": {
+    "title": "Wo sind deine Transaktionen?",
+    "search": "Wallets, Börsen und Dienste suchen",
+    "wallets": "Wallet hinzufügen",
+    "exchanges": "Börse verbinden",
+    "files": "Datei importieren",
+    "later": "Erst einmal umsehen"
+  },
   "readiness": {
     "connectSource": {
       "title": "Quelle verbinden",
