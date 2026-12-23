@@ -455,7 +455,10 @@ fn hiding_an_account_name_never_infers_custody_from_it() {
         accounts.total.as_ref().unwrap()[0],
         Cell::Text("Total".into())
     );
-    assert_eq!(wallets.rows[0][0], Cell::Text("Exchange / platform".into()));
+    assert_eq!(
+        wallets.rows[0][0],
+        Cell::Text(doc.lang.t("privacy.platform").into())
+    );
     assert_eq!(wallets.title, doc.lang.t("wealth.custody.title"));
     assert!(wallets.columns.iter().all(|c| c.key != "account"));
     assert!(!format!("{holdings:?}").contains("Secret account"));

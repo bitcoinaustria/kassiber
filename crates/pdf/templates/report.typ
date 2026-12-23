@@ -14,10 +14,10 @@
 #let tint = rgb(palette.header)
 #let journey-color(style) = {
   if style=="source" {ink}
-  else if style=="shared" {orange}
+  else if style=="shared" {rgb("#b86200")}
   else if style in ("gap","confirmed","privacy","attested") {amber}
-  else if style=="target" {rgb("#47474c")}
-  else {rgb("#97979f")}
+  else if style=="target" {ink}
+  else {orange}
 }
 #let series-color(i) = (ink, rgb("#94949c"), orange, muted, rgb("#bfbfc5")).at(calc.rem(i,5))
 #let linked(body) = text(fill:ink,underline(stroke:0.45pt+muted,offset:1.6pt,body))
@@ -119,7 +119,7 @@
 }
 
 // A table is its header, a hairline under it and right-aligned figures.
-#let report-table(block, statement: false, refs: (:)) = {
+#let report-table(block, statement: false, refs: (:), swatches: false) = {
   if block.title != "" { std.block(sticky: true, below: 5pt, text(size: 9.5pt, weight: 600, block.title)) }
   let cols = block.columns
   let opening = statement and block.id=="origin_summary"
@@ -128,6 +128,12 @@
   let header-size = if opening {9pt} else if statement {8pt} else {7pt}
   let aligns = cols.map(c => if c.align == "right" { right } else { left })
   let header = cols.map(c => text(size: header-size, weight: 500, fill: muted, hyphenate: false, c.label))
+  // On paper a full transaction ID costs four lines. Its ends identify it;
+  // the workbook and CSV of the same report carry it whole.
+  let block = if statement { block } else {
+    block + (rows: block.rows.map(row => row.enumerate().map(((i, v)) =>
+      if cols.at(i).mono and is-hash(v) { v.slice(0, 8) + "…" + v.slice(-6) } else { v })))
+  }
   let body = block.rows.enumerate().map(((r, row)) => row.enumerate().map(((i, value)) => {
     let plain = cell-text(value, size:font-size, mono-face: cols.at(i).mono, tabular: cols.at(i).align == "right")
     let key = value.split(" ").first()
@@ -152,7 +158,7 @@
       or (block.id == "evidence_links" and i == 2)
       or (block.id == "flow_links" and i in (1,2))
       or (block.id in ("attribution","bank_evidence","origin_summary","purchase_checks") and i == 0)) {
-      if block.id=="origin_summary" and block.columns.len()==3 {
+      if swatches and block.columns.len()==3 {
         box(width:6pt,height:6pt,radius:1pt,fill:series-color(r))
         h(3pt)
       }
@@ -174,8 +180,8 @@
   set table.cell(breakable: false)
   // Headers and text wrap only at spaces and figures never wrap, so every
   // column is at least as wide as its longest word and its widest figure.
-  // The weights share out the page; a column wider than its content gives
-  // its spare room first, and only then do text columns wrap.
+  // The weights share out the page. A column wider than its content gives its
+  // spare room to one that would wrap; only then does long prose wrap.
   let inset = 4pt
   layout(size => {
   let pad = 2 * inset + 0.5pt
@@ -198,12 +204,17 @@
   let header = if crowded {
     cols.map(c => text(size: header-size, weight: 500, fill: muted, hyphenate: true, c.label))
   } else { header }
-  let need = if crowded { fits.map(f => f.cell-need) } else { fits.map(f => f.need) }
+  // Leave a hyphenated header room for a syllable or two where that fits.
+  let syllables = fits.map(f => calc.max(f.cell-need, calc.min(f.need, 42pt)))
+  let need = if not crowded { fits.map(f => f.need) }
+    else if syllables.sum() <= size.width { syllables }
+    else { fits.map(f => f.cell-need) }
   let natural = if crowded {
-    fits.map(f => calc.max(f.cell-need, f.cell-natural))
+    fits.zip(need).map(((f, n)) => calc.max(n, f.cell-natural))
   } else { fits.map(f => calc.max(f.need, f.natural)) }
   let weight-sum = cols.map(c => c.width).sum()
-  let widths = cols.zip(need).map(((c, n)) => calc.max(size.width * c.width / weight-sum, n))
+  let want = natural.zip(need).map(((w, n)) => calc.max(calc.min(w, size.width * 0.34), n))
+  let widths = cols.zip(want).map(((c, n)) => calc.max(size.width * c.width / weight-sum, n))
   let give(widths, floor) = {
     let extra = widths.sum() - size.width
     let spare = widths.zip(floor).map(((w, f)) => calc.max(0pt, w - f))
@@ -213,7 +224,18 @@
       widths.zip(spare).map(((w, sp)) => w - take * (sp / total))
     }
   }
-  let widths = give(give(widths, natural), need)
+  let widths = give(widths, want)
+  // Too wide even so: the longest text wraps first, so names, dates and
+  // short references keep to one line.
+  let widths = if widths.sum() <= size.width { widths } else {
+    let capped(level) = widths.zip(need).map(((w, n)) => calc.max(n, calc.min(w, level)))
+    let (low, high) = (0pt, size.width)
+    for _ in range(24) {
+      let middle = (low + high) / 2
+      if capped(middle).sum() > size.width { high = middle } else { low = middle }
+    }
+    capped(low)
+  }
   table(
     columns: widths,
     fill: (x,y) => if y == 0 { if not opening {tint} } else if block.total != none and y == block.rows.len()+1 { rgb(palette.total) },
@@ -222,13 +244,13 @@
       bottom: if y == 0 { 0.5pt + muted } else if not opening { 0.25pt + hairline },
       top: if block.total != none and y == block.rows.len() + 1 { 0.4pt + hairline } else { none },
     ),
-    inset: (x: if opening {0pt} else {4pt}, y: if opening {6pt} else if statement and block.id=="journey_legs" {5pt} else if long-appendix {3.8pt} else {4.2pt}),
+    inset: (x, _) => (left: if not opening {4pt} else if x > 0 {8pt} else {0pt}, right: if opening {0pt} else {4pt}, rest: if opening {6pt} else if statement and block.id=="journey_legs" {5pt} else if long-appendix {3.8pt} else {4.2pt}),
     table.header(..header),
     ..body,
     ..total,
   )
   })
-  if block.note != "" { v(3pt); text(size: if statement {8.5pt} else {7pt}, fill: muted, block.note) }
+  if block.note != "" { std.block(above: 4pt, below: 0pt, text(size: if statement {8.5pt} else {7pt}, fill: muted, block.note)) }
 }
 
 #let note(block) = {
@@ -318,84 +340,255 @@
   if not statement { v(6pt) }
 }
 
-// The same scale applies to every ribbon. Overlay a dashed centreline
-// for declared gaps, even if the band is less than a printer dot wide.
-#let sankey(b, refs, compact: false) = layout(size => {
-  let schematic = compact and b.at("schematic", default:false)
-  let pad = if compact {55pt} else {34pt}
-  let step = (size.width - 2 * pad) / (b.columns - 1)
-  let px(x) = pad + x * step
-  let pitch = if compact {94pt} else if b.columns==2 and b.rows==1 {76pt} else {106pt}
-  let py(y) = (if b.columns==2 and b.rows==1 {12pt} else {33pt}) + y * pitch
-  let band = if b.columns==2 and b.rows==1 {12pt} else {0.42 * pitch}
-  box(width: 100%, height: b.rows * pitch + (if compact {10pt} else {-5pt}), {
-    for l in b.bands {
-      let a = px(l.x)
-      let z = a + step
-      let m = a + step / 2
-      let y = py(l.start)
-      let v = py(l.end)
-      let r = l.width * band / 2
-      let paint = journey-color(l.style)
-      if schematic {
-        place(top + left, curve(stroke:(paint:paint,thickness:1.6pt),
-          curve.move((a,y)),curve.cubic((m,y),(m,v),(z,v))))
+// Money is orange, where it ends up is black, everything else is grey.
+#let origin-shades = ("#f7931a", "#f9b055", "#fbc98a", "#fcdbb2", "#fdead3").map(rgb)
+
+// Each source flows into the amount at one scale, through one block for the
+// holder's wallets however many transfers those saw.
+#let money-flow(b) = layout(size => {
+  let width = size.width
+  // One source needs no height to compare.
+  let full = if b.origins.len() == 1 { 46pt } else { 88pt }
+  let row = 28pt
+  let (x0, x1, x2) = (0.29 * width, 0.56 * width, 0.77 * width)
+  let sources = b.origins.map(o => calc.max(o.share * full, row))
+  let stack-height = sources.sum() + 9pt * (sources.len() - 1)
+  let tall = calc.max(stack-height, full)
+  let lift = (tall - full) / 2
+  let ribbon-end = if b.wallets == none { x2 } else { x1 }
+  box(width: 100%, height: tall + (if b.deducted == none { 2pt } else { calc.max(0pt, 34pt - (tall - full) / 2) }), {
+    let y = (tall - stack-height) / 2
+    let entered = 0pt
+    for (i, o) in b.origins.enumerate() {
+      let h = calc.max(o.share * full, 0.8pt)
+      let from = y + (sources.at(i) - h) / 2
+      let to = lift + entered
+      let thick = calc.max(h - 1pt, 0.6pt)
+      let m = (x0 + ribbon-end) / 2
+      let shade = if o.known { origin-shades.at(i) } else { amber }
+      place(top + left, curve(
+        fill: if o.known { shade } else { shade.lighten(78%) },
+        stroke: if o.known { none } else { (paint: amber, thickness: 0.8pt, dash: (3pt, 2pt)) },
+        curve.move((x0 + 4pt, from)),
+        curve.cubic((m, from), (m, to), (ribbon-end, to)),
+        curve.line((ribbon-end, to + thick)),
+        curve.cubic((m, to + thick), (m, from + thick), (x0 + 4pt, from + thick)),
+        curve.close(mode: "straight")))
+      place(top + left, dx: x0, dy: from, rect(width: 4pt, height: thick, radius: 1pt, fill: if o.known { ink } else { amber }))
+      place(top + left, dy: y + sources.at(i) / 2 - 12pt, box(width: x0 - 9pt, align(right, {
+        set par(leading: 5.5pt)
+        text(size: 10pt, weight: 600, fill: ink, o.name)
+        linebreak()
+        text(size: 8pt, fill: muted, o.detail)
+      })))
+      y += sources.at(i) + 9pt
+      entered += o.share * full
+    }
+    if b.wallets != none {
+      place(top + left, dx: x1, dy: lift, rect(width: x2 - x1, height: full - 1pt, fill: tint))
+      place(top + left, dx: x1, dy: lift, box(width: x2 - x1, height: full - 1pt, align(center + horizon, {
+        set par(leading: 5.5pt)
+        text(size: 10pt, weight: 600, fill: ink, b.wallets.at(0))
+        if b.wallets.at(1) != "" { linebreak(); text(size: 8pt, fill: muted, b.wallets.at(1)) }
+      })))
+    }
+    // The black end is what arrived, the grey one below it what was deducted.
+    let gone = if b.deducted == none { 0pt } else { calc.max(1.5pt, b.deducted.at(1) * (full - 1pt)) }
+    place(top + left, dx: x2, dy: lift, rect(width: 5pt, height: full - 1pt - gone, radius: 1.2pt, fill: ink))
+    if b.deducted != none {
+      place(top + left, dx: x2, dy: lift + full - 1pt - gone, rect(width: 5pt, height: gone, fill: rgb("#a9a9b1")))
+    }
+    let room = width - x2 - 14pt
+    let amount(size) = text(size: size, weight: 600, fill: ink, b.amount)
+    place(top + left, dx: x2 + 14pt, dy: lift, box(width: room, height: full - 1pt, align(left + horizon, {
+      set par(leading: 4.5pt)
+      amount(if measure(amount(12.5pt)).width <= room { 12.5pt } else { 9.5pt })
+      linebreak()
+      text(size: 8pt, fill: muted, b.caption)
+      if b.date != "" { linebreak(); text(size: 8pt, fill: muted, b.date) }
+    })))
+    if b.deducted != none {
+      let y = lift + full - 1pt
+      let x = x2 + 2.5pt
+      place(top + left, curve(stroke: 1.1pt + rgb("#a9a9b1"),
+        curve.move((x, y)), curve.cubic((x, y + 10pt), (x + 2pt, y + 14pt), (x2 + 11pt, y + 14pt))))
+      place(top + left, dx: x2 + 14pt, dy: y + 10pt, box(width: room, { set par(leading: 3.5pt); text(size: 8pt, fill: muted, b.deducted.at(0)) }))
+    }
+  })
+})
+
+#let track-stroke(style) = {
+  if style == "gap" { (paint: amber, thickness: 1.5pt, dash: (4pt, 2.5pt)) }
+  else if style == "confirmed" { (paint: orange, thickness: 2.2pt, cap: "round", dash: (0.1pt, 4.4pt)) }
+  else if style == "shared" { (paint: rgb("#b86200"), thickness: 4pt) }
+  else { (paint: orange, thickness: 2.2pt) }
+}
+#let draw-track(style, ..parts) = {
+  place(top + left, curve(stroke: track-stroke(style), ..parts))
+  // Two rails: more than one holder's money moves here.
+  if style == "shared" { place(top + left, curve(stroke: 1.4pt + white, ..parts)) }
+}
+#let entry-dot = circle(radius: 2.6pt, fill: white, stroke: 1.5pt + orange)
+
+// The way as a line with stations: a wallet each, a dot for every entry in it.
+// It runs on in the next row where the page ends.
+#let money-line(b) = layout(size => {
+  // A link inside a station that is more than a plain transfer needs room to show.
+  let weak(p) = p.inner != "wallet" and not p.beside
+  let step(p) = if weak(p) { 16pt } else { 7.6pt }
+  let pad = 7.5pt
+  let cap = 15pt
+  let between = if b.lanes > 1 { 32pt } else { 20pt }
+  let lead = 14pt
+  let pitch = if b.lanes > 1 { 55pt } else { 47pt }
+  let last = b.stations.len() - 1
+  let name(p) = text(size: 8.8pt, weight: 600, fill: if p.folded { muted } else { ink }, p.name)
+  let sub(value) = text(size: 7.6pt, fill: muted, value)
+  let number(p) = text(size: 7.6pt, weight: 600, fill: rgb("#b86200"), str(int(p.entries)))
+  let many(p) = p.entries > (if weak(p) { 6 } else { 14 })
+  let body(p) = if p.folded { 34pt } else if many(p) { 2 * pad + 2 * 7.6pt + measure(number(p)).width + 38pt }
+    else { calc.max(2 * pad + (p.entries - 1) * step(p), 24pt) }
+  let label(p) = calc.max(measure(name(p)).width, measure(sub(p.years)).width, measure(sub(p.amount)).width)
+  let columns = range(int(b.columns)).map(c => calc.max(0pt, ..b.stations.enumerate()
+    .filter(((i, p)) => p.column == c)
+    .map(((i, p)) => if i == last { 19pt + label(p) } else { calc.max(body(p), label(p)) })))
+  // Fill each row; a continued row starts with a short lead-in.
+  let spot = ()
+  let row = 0
+  let x = 0pt
+  for (c, w) in columns.enumerate() {
+    if x > 0pt and x + w + (if c == columns.len() - 1 { 0pt } else { lead }) > size.width {
+      row += 1
+      x = lead
+    }
+    spot.push((row: row, x: x))
+    x += w + between
+  }
+  let lanes = range(row + 1).map(r => 1 + calc.max(0,
+    ..b.stations.filter(p => spot.at(int(p.column)).row == r).map(p => int(p.lane)),
+    ..b.tracks.map(t => t.via.enumerate().filter(((k, _)) =>
+      spot.at(int(b.stations.at(int(t.from)).column) + 1 + k).row == r).map(((_, l)) => int(l))).flatten()))
+  let level(lane) = 20pt + lane * pitch
+  // Every row is a block of its own, so a long way runs on to the next page.
+  for r in range(row + 1) { std.block(width: 100%, height: lanes.at(r) * pitch, above: 0pt, below: 0pt, breakable: false, {
+    for t in b.tracks {
+      let from = b.stations.at(int(t.from))
+      let to = b.stations.at(int(t.to))
+      let first = int(from.column)
+      let at = spot.at(first)
+      let points = ((row: at.row, x: at.x + body(from), lane: from.lane),)
+      for (k, lane) in t.via.enumerate() { points.push((..spot.at(first + 1 + k), lane: lane)) }
+      points.push((..spot.at(int(to.column)), lane: to.lane))
+      for (p, q) in points.zip(points.slice(1)) {
+        let begin = p.x
+        let y = level(p.lane)
+        if p.row != q.row {
+          if p.row == r { draw-track(t.style, curve.move((begin, y)), curve.line((size.width, y))) }
+          begin = 0pt
+          y = level(if p.lane < lanes.at(q.row) { p.lane } else { q.lane })
+        }
+        if q.row != r { continue }
+        let z = level(q.lane)
+        if y == z {
+          draw-track(t.style, curve.move((begin, y)), curve.line((q.x, z)))
+        } else {
+          let turn = calc.max(begin, q.x - 18pt)
+          let m = (turn + q.x) / 2
+          draw-track(t.style, curve.move((begin, y)), curve.line((turn, y)), curve.cubic((m, y), (m, z), (q.x, z)))
+        }
+      }
+    }
+    for (i, p) in b.stations.enumerate() {
+      let at = spot.at(int(p.column))
+      if at.row != r { continue }
+      let y = level(p.lane)
+      let x = at.x
+      if i == last {
+        place(top + left, dx: x, dy: y - 6.5pt, circle(radius: 6.5pt, fill: ink))
+        place(top + left, dx: x + 19pt, dy: y - 10pt, { set par(leading: 3.5pt); name(p); linebreak(); sub(p.amount) })
         continue
       }
-      place(top + left, curve(fill: paint.lighten(65%), stroke: none,
-        curve.move((a,y - r)), curve.cubic((m,y - r),(m,v - r),(z,v - r)),
-        curve.line((z,v+r)), curve.cubic((m,v+r),(m,y+r),(a,y+r)), curve.close(mode:"straight")))
-      if l.style in ("gap","confirmed") {
-        place(top + left, curve(stroke: (paint: amber, thickness: 1.2pt,
-          dash: if l.style=="gap" { (4pt,2pt) } else { (1pt,2pt) }),
-          curve.move((a,y)),curve.cubic((m,y),(m,v),(z,v))))
+      let w = body(p)
+      place(top + left, dx: x, dy: y - cap / 2, rect(width: w, height: cap, radius: cap / 2,
+        fill: if p.folded { white } else { orange.lighten(85%) },
+        stroke: if p.folded { (paint: rgb("#a9a9b1"), thickness: 0.8pt, dash: (2.5pt, 2pt)) } else { none }))
+      let dot(dx) = place(top + left, dx: x + dx - 2.6pt, dy: y - 2.6pt, entry-dot)
+      if p.folded {
+        for k in range(3) { place(top + left, dx: x + w / 2 + (k - 1) * 6pt - 1.1pt, dy: y - 1.1pt, circle(radius: 1.1pt, fill: muted)) }
+      } else if many(p) {
+        let n = number(p)
+        if not p.beside {
+          let rest = (w - measure(n).width) / 2 - 2.5pt
+          draw-track(p.inner, curve.move((x + pad, y)), curve.line((x + rest, y)))
+          draw-track(p.inner, curve.move((x + w - rest, y)), curve.line((x + w - pad, y)))
+        }
+        for k in range(2) { dot(pad + k * 7.6pt); dot(w - pad - k * 7.6pt) }
+        place(top + left, dx: x + (w - measure(n).width) / 2, dy: y - measure(n).height / 2, n)
+      } else {
+        let inset = (w - (p.entries - 1) * step(p)) / 2
+        if p.entries > 1 and not p.beside {
+          draw-track(p.inner, curve.move((x + inset, y)), curve.line((x + w - inset, y)))
+        }
+        for k in range(int(p.entries)) { dot(inset + k * step(p)) }
+      }
+      place(top + left, dx: x, dy: y - cap / 2 - 11.5pt, name(p))
+      place(top + left, dx: x, dy: y + cap / 2 + 4pt, { set par(leading: 3pt); sub(p.years); if p.amount != "" { if p.years != "" { linebreak() }; sub(p.amount) } })
+    }
+  }) }
+  v(2pt)
+  box({ box(baseline: 0.5pt, entry-dot); h(4pt); text(size: 7.6pt, fill: muted, b.entry) })
+  for key in b.legend {
+    h(14pt)
+    box({
+      box(width: 18pt, height: 5pt, draw-track(key.style, curve.move((0pt, 2.5pt)), curve.line((18pt, 2.5pt))))
+      h(4pt)
+      text(size: 7.6pt, fill: muted, key.label)
+    })
+  }
+})
+
+// The compact path: through shared transactions, past them or both. Without
+// released amounts the lines have one weight.
+#let route(b) = layout(size => {
+  let pad = 55pt
+  let step = (size.width - 2 * pad) / (b.columns - 1)
+  let px(x) = pad + x * step
+  let pitch = if b.schematic { 60pt } else { 80pt }
+  let py(y) = (if b.schematic { 9pt } else { 24pt }) + y * pitch
+  let band = 36pt
+  box(width: 100%, height: b.rows * pitch + 2pt, {
+    for l in b.bands {
+      let (a, z) = (px(l.x), px(l.x + 1))
+      let m = (a + z) / 2
+      let (y, v) = (py(l.start), py(l.end))
+      let paint = journey-color(l.style)
+      if b.schematic {
+        draw-track(l.style, curve.move((a, y)), curve.cubic((m, y), (m, v), (z, v)))
+      } else {
+        let r = l.width * band / 2
+        place(top + left, curve(fill: paint.lighten(25%), stroke: none,
+          curve.move((a, y - r)), curve.cubic((m, y - r), (m, v - r), (z, v - r)),
+          curve.line((z, v + r)), curve.cubic((m, v + r), (m, y + r), (a, y + r)), curve.close(mode: "straight")))
       }
     }
     for nd in b.nodes {
-      let x = px(nd.x)
-      let y = py(nd.y)
-      let hgt = calc.max(1pt,nd.height * band)
-      let paint = journey-color(nd.style)
-      if schematic {
-        place(top+left,dx:x - 4pt,dy:y - 4pt,circle(radius:4pt,fill:paint))
-      } else {
-        place(top+left,dx:x - 2.5pt,dy:y - hgt/2,
-          rect(width:5pt,height:hgt,radius:1pt,fill:paint))
-      }
-      if compact {
-        let gap = if nd.x == 1 or b.rows == 1 {7pt} else {14pt}
-        place(top+left,dx:x - pad,dy:y + (if schematic {13pt} else {band/2 + gap}),
-          std.block(width:2*pad,align(center,{
-            set par(leading:5pt)
-            text(size:10pt,weight:600,fill:ink,hyphenate:false,nd.name)
-            if nd.reference!="" { linebreak(); text(size:9pt,fill:ink,nd.reference) }
-          })))
-      } else {
-        place(top+left,dx:x - 32pt,dy:y + band/2 + 4pt,
-          std.block(width:64pt,inset:1pt,align(center,{
-            set par(leading: 2pt)
-            if nd.style!="source" {logo(nd.name)}
-            text(size:7.8pt,weight:500,fill:ink,hyphenate:false,nd.name.split(" ").map(w=>if w.clusters().len()>10 {w.clusters().join("\u{200b}")} else {w}).join(" "))
-            linebreak()
-            jump(nd.reference,text(size:7.5pt,fill:ink,nd.reference),refs)
-          })))
-      }
-    }
-  })
-  align(center, {
-    for (i,key) in b.legend.enumerate() {
-      if i > 0 { h(12pt) }
-      box({
-        let paint = journey-color(key.style)
-        if key.style in ("gap","confirmed") {
-          box(width:16pt, height:5pt, place(left+horizon, line(length:16pt,
-            stroke:(paint:paint, thickness:1.2pt, dash:if key.style=="gap" {(4pt,2pt)} else {(1pt,2pt)}))))
-        } else {
-          box(width:12pt, height:5pt, fill:paint, radius:1pt)
+      let (x, y) = (px(nd.x), py(nd.y))
+      let end = nd.style in ("source", "target")
+      let half = if b.schematic { 6pt } else { calc.max(0.5pt, nd.height * band / 2) }
+      if b.schematic {
+        if end { place(top + left, dx: x - 6pt, dy: y - 6pt, circle(radius: 6pt, fill: ink)) }
+        else {
+          place(top + left, dx: x - 14pt, dy: y - 7.5pt, rect(width: 28pt, height: 15pt, radius: 7.5pt, fill: orange.lighten(85%)))
+          place(top + left, dx: x - 2.6pt, dy: y - 2.6pt, entry-dot)
         }
-        h(3pt)
-        text(size:8pt, fill:ink, key.label)
-      })
+      } else {
+        place(top + left, dx: x - 2.5pt, dy: y - half, rect(width: 5pt, height: 2 * half, radius: 1pt, fill: if end { ink } else { journey-color(nd.style) }))
+      }
+      place(top + left, dx: x - pad, dy: y + half + 6pt, box(width: 2 * pad, align(center, {
+        set par(leading: 4pt)
+        text(size: 9.5pt, weight: 600, fill: ink, hyphenate: false, nd.name)
+        if nd.reference != "" { linebreak(); text(size: 8.5pt, fill: muted, nd.reference) }
+      })))
     }
   })
 })
@@ -492,7 +685,8 @@
   for b in s.blocks {
     block(above:gap,below:gap,inset:(left:if top-section {0pt} else {26pt}),width:100%,breakable:b.t=="table" and b.id!="disclosed_txids",{
       if b.t=="kpis" { statement-amount(b.items) }
-      else if b.t=="sankey" { sankey(b,(:),compact:true) }
+      else if b.t=="sankey" { route(b) }
+      else if b.t=="flow" { money-flow(b) }
       else if b.t=="table" and b.id=="disclosed_txids" {
         statement-reference(b,explorers,stacked:s.id=="path_references")
       } else if s.id=="payment_path" and b.t=="facts" {
@@ -520,7 +714,7 @@
       text(size:9pt,number-width:"tabular",fill:muted,
         context str(counter(page).at(label(item.anchor)).first())))))
 
-#let section-index(nav) = block(width:100%,above:14pt,
+#let section-index(nav) = block(width:100%,above:14pt,breakable:false,
   grid(columns:(1fr,1fr),column-gutter:24pt,align:horizon,
     ..nav.map(item => grid.cell(stroke:(bottom:0.4pt+hairline),index-entry(item)))))
 
@@ -554,7 +748,9 @@
   report-heading(heading-data,anchor,index,not cover,8pt,statement:statement)
   for b in s.blocks {
     let checklist = statement and b.t=="table" and b.id=="evidence_checklist" and b.rows.len()<=6 and b.rows.all(row=>row.last().len()<=300)
-    block(above: 7pt, below: 7pt, breakable: b.t == "table" and not checklist,
+    // A titled table starts something new; a note belongs to what it follows.
+    let titled = b.t in ("table", "chart") and b.title != "" and b != s.blocks.first()
+    block(above: if titled { 15pt } else { 7pt }, below: 7pt, breakable: b.t == "line" or b.t == "table" and not checklist,
       width:if statement {100%} else {auto}, inset:(left:if cover {26pt} else {0pt}),
       sticky: statement and (s.id == "coverage" or (b.t=="note" and b != s.blocks.last())), {
       if cover and (b.t=="facts" or (b.t=="table" and b.id=="reconciliation")) {
@@ -584,9 +780,10 @@
         }
       }
       else if statement and b.t=="table" and b.id=="disclosed_txids" { transaction-register(b,refs,explorers) }
-      else if b.t == "table" { report-table(b,statement:statement,refs:refs) }
+      else if b.t == "table" { report-table(b,statement:statement,refs:refs,swatches:s.id=="origin_summary" and s.blocks.any(x => x.t=="chart")) }
       else if b.t == "chart" { chart(b, statement: statement, strip:s.id=="origin_summary") }
-      else if b.t == "sankey" { sankey(b,refs) }
+      else if b.t == "flow" { money-flow(b) }
+      else if b.t == "line" { money-line(b) }
       else if b.t == "note" and statement and b.tone=="accent" {
         std.block(width:100%,fill:rgb(palette.warning),stroke:(left:2pt+amber),inset:8pt,
           text(size:9pt,fill:amber,b.text))
@@ -715,7 +912,7 @@
       text(size:10pt,fill:muted,breakable(m.book) + "  ·  " + breakable(m.period)),
       text(size:10pt,fill:muted,m.kicker.replace(regex("^Kassiber( · )?"),"")))
   }
-  if not statement and nav.len()>1 { section-index(nav) }
+  if m.at("index", default: false) and nav.len()>1 { section-index(nav) }
   let unit = if statement { data.sections.first().blocks.first().items.first().detail } else {""}
   let rich = compact and data.sections.any(s =>
     (s.id=="statement" and s.blocks.len()>4) or

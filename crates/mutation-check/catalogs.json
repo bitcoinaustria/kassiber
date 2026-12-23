@@ -593,7 +593,9 @@
     "--test",
     "artifact_vectors",
     "--test",
-    "tax_country_vectors"
+    "tax_country_vectors",
+    "--test",
+    "wealth"
    ],
    "timeout_secs": 7200
   },

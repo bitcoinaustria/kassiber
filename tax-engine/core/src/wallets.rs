@@ -463,13 +463,25 @@ fn count<'a>(
     Ok(())
 }
 
-/// The wallet pass; with `change` (its instant and the allocation's wallet
-/// order), one universal pool before it.
+/// The principal of an Austrian move by the regime holding it.
+pub(crate) type Carried = [(&'static str, Decimal); 2];
+
+/// A planning run's rules, which the filing path never has.
+#[derive(Clone, Copy)]
+struct Planning<'p> {
+    country: crate::Country,
+    variant: &'p crate::scenarios::Variant,
+    /// Austrian moves by entry index.
+    carried: &'p HashMap<usize, Carried>,
+}
+
+/// The planning pass over one asset.
 pub(crate) fn scenario(
     asset: &crate::engine::PreparedAsset<'_>,
     method: MethodName,
     country: crate::Country,
     variant: &crate::scenarios::Variant,
+    carried: &HashMap<usize, Carried>,
 ) -> EngineResult<(Vec<Fragment>, Vec<WalletHoldingOut>)> {
     let (order, basis) = match method {
         MethodName::MovingAverageAt => (Order::Fifo, Basis::Austrian),
@@ -486,10 +498,16 @@ pub(crate) fn scenario(
         order,
         basis,
         None,
-        Some((country, variant)),
+        Some(Planning {
+            country,
+            variant,
+            carried,
+        }),
     )
 }
 
+/// The wallet pass; with `change` (its instant and the allocation's wallet
+/// order), one universal pool before it.
 #[allow(clippy::too_many_arguments)]
 fn pass(
     entries: &[Entry],
@@ -499,7 +517,7 @@ fn pass(
     order: Order,
     basis: Basis,
     change: Option<(i64, &[String])>,
-    scenario: Option<(crate::Country, &crate::scenarios::Variant)>,
+    scenario: Option<Planning<'_>>,
 ) -> EngineResult<(Vec<Fragment>, Vec<WalletHoldingOut>)> {
     let (change_us, wallet_order) = match change {
         Some((us, wallet_order)) => (Some(us), wallet_order),
@@ -526,7 +544,7 @@ fn pass(
 
     // A wallet move can fund a same-instant disposal. Global simulations
     // instead follow PreparedAsset's order of disposals before move fees.
-    let global = scenario.is_some_and(|(_, v)| v.pool == Some(crate::model::PoolScope::Global));
+    let global = scenario.is_some_and(|p| p.variant.pool == Some(crate::model::PoolScope::Global));
     let rank = |kind: EntryKind| match kind {
         EntryKind::In => 0,
         EntryKind::Intra if global => 2,
@@ -545,7 +563,10 @@ fn pass(
     let mut universal = change_us.is_some();
     for index in order_of_pass {
         let entry = &entries[index];
-        if let Some((country, variant)) = scenario {
+        if let Some(Planning {
+            country, variant, ..
+        }) = scenario
+        {
             if !variant.from_year.is_empty() {
                 let year = country.tax_year(&entry.ts)?;
                 holdings.order =
@@ -607,10 +628,10 @@ fn pass(
                 let wallet = pool(wallet);
                 let unit = holdings.average(wallet)?;
                 let choices = scenario
-                    .and_then(|(_, v)| v.specific.get(&entry.unique_id))
+                    .and_then(|p| p.variant.specific.get(&entry.unique_id))
                     .filter(|_| entry.transaction_type == crate::entry::TransactionType::Sell);
                 if let Some((country, rates)) = scenario
-                    .and_then(|(c, v)| v.minimize_tax.as_ref().map(|rates| (c, rates)))
+                    .and_then(|p| Some((p.country, p.variant.minimize_tax.as_ref()?)))
                     .filter(|_| {
                         choices.is_none()
                             && entry.transaction_type == crate::entry::TransactionType::Sell
@@ -701,13 +722,24 @@ fn pass(
                     holdings.move_cost(from, None, &unit, &taken)?;
                     emit(&mut by_event, entries, lots, index, taken, &unit)?;
                 }
-                if from != to && gt13(crypto_received, &zero())? {
-                    let unit = holdings.average(from)?;
-                    let taken = holdings.take(from, crypto_received, entry)?;
-                    for (lot, amount) in &taken {
-                        holdings.put(to, *lot, amount.clone())?;
+                // The holdings the principal leaves and arrives in: the pools
+                // themselves, or each regime's part of an Austrian move.
+                let whole = [(from, to, crypto_received)];
+                let split = scenario.and_then(|p| p.carried.get(&index)).map(|parts| {
+                    parts
+                        .each_ref()
+                        .map(|(regime, amount)| ((from.0, *regime), (to.0, *regime), amount))
+                });
+                let parts = split.as_ref().map_or(&whole[..], |parts| &parts[..]);
+                for &(from, to, crypto_received) in parts {
+                    if from != to && gt13(crypto_received, &zero())? {
+                        let unit = holdings.average(from)?;
+                        let taken = holdings.take(from, crypto_received, entry)?;
+                        for (lot, amount) in &taken {
+                            holdings.put(to, *lot, amount.clone())?;
+                        }
+                        holdings.move_cost(from, Some(to), &unit, &taken)?;
                     }
-                    holdings.move_cost(from, Some(to), &unit, &taken)?;
                 }
             }
         }

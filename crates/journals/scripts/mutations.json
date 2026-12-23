@@ -6178,5 +6178,125 @@
       "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
     ],
     "rule": "Only the Coinos sync's mark value names its hash; another writer's mark does not."
+  },
+  {
+    "id": "comparison-exact-non-event-principal",
+    "file": "crates/journals/src/boundary/joins.rs",
+    "find": "        if moved != Some(int(&d[\"canonical_msat\"])? - int(&d[\"current_msat\"])?) {",
+    "replace": "        if moved.is_none() {",
+    "expect_failing": [
+      "only_the_exact_principal_of_non_events_explains_a_difference"
+    ],
+    "rule": "Only a difference equal to the non-event principal to the msat may pass the comparison barrier."
+  },
+  {
+    "id": "comparison-short-collateral-return",
+    "file": "crates/journals/src/comparison.rs",
+    "find": "            || kassiber_transactions::loans::needs_review(conn, id)?",
+    "replace": "            || (kassiber_transactions::loans::needs_review(conn, id)? && false)",
+    "expect_failing": [
+      "a_collateral_return_that_is_short_blocks_comparisons"
+    ],
+    "rule": "A collateral return that differs from its pledge blocks comparisons, as it blocks the reports."
+  },
+  {
+    "id": "planned-sale-pledge-takes-no-altbestand",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "            .map(|wallet| self.row(wallet, 0, held[wallet].booked, None))",
+    "replace": "            .map(|wallet| self.row(wallet, 0, held[wallet].msat, None))",
+    "expect_failing": [
+      "a_pledge_leaves_the_altbestand_to_sell"
+    ],
+    "rule": "A pledge designates neither Altbestand nor Neubestand."
+  },
+  {
+    "id": "planned-sale-loss-before-altbestand",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "[[None, own, other], [own, other, None], [own, None, other]]",
+    "replace": "[[None, own, other], [own, other, None]]",
+    "expect_failing": [
+      "a_loss_goes_before_altbestand_and_a_gain_after_it"
+    ],
+    "rule": "An asset's Neubestand that sells at a loss goes before Altbestand, another's gain after it."
+  },
+  {
+    "id": "planned-sale-leaves-booked-results",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "            || bookings(&ledger, |row| !planned.contains(row)) != self.book.results",
+    "replace": "            || bookings(&ledger, |row| !planned.contains(row)).len() > usize::MAX - 1",
+    "expect_failing": [
+      "a_sale_that_would_change_a_booked_result_is_refused"
+    ],
+    "rule": "A planned sale is refused when it would change a booked result."
+  },
+  {
+    "id": "planned-sale-average-only-for-the-average-method",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "    let average = austria.filter(|_| policy.method == Some(request::Method::MovingAverageAt));",
+    "replace": "    let average = austria;",
+    "expect_failing": [
+      "an_austrian_book_under_fifo_plans_with_its_own_lots"
+    ],
+    "rule": "Alt and Neu averages are planned only under the Austrian moving average."
+  },
+  {
+    "id": "planned-sale-follows-in-the-engines-order",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "        let raw = time::format(us).ok_or_else(",
+    "replace": "        let raw = Some(raw).ok_or_else(",
+    "expect_failing": [
+      "an_austrian_planned_sale_prices_each_wallet_and_nets_the_years_losses"
+    ],
+    "rule": "A planned sale follows the last booked row in the engine's order by text."
+  },
+  {
+    "id": "planned-sale-tax-is-the-years-change",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "            .map(|((after, _), (later, _))| (after - before, later)))",
+    "replace": "            .map(|((after, _), (later, _))| (after + 0 * before, later)))",
+    "expect_failing": [
+      "planned_sale_adds_only_its_own_tax_to_a_year_with_gains"
+    ],
+    "rule": "A planned sale costs the change in the year's estimate, not the whole estimate."
+  },
+  {
+    "id": "planned-sale-takes-the-cheapest-spread",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "        let order = (tax.is_none(), tax, legs.len());",
+    "replace": "        let order = (tax.is_none(), tax.map(|tax| -tax), legs.len());",
+    "expect_failing": [
+      "a_sale_spreads_over_wallets_where_that_costs_least"
+    ],
+    "rule": "A sale across wallets takes the holdings with the least tax."
+  },
+  {
+    "id": "planned-sale-pledged-coins",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "        let msat = booked.min(*observed.get(&(wallet, asset)).unwrap_or(&u64::MAX));",
+    "replace": "        let _ = &observed;\n        let msat = booked;",
+    "expect_failing": [
+      "a_loan_does_not_block_comparisons_and_pledged_coins_cannot_be_planned"
+    ],
+    "rule": "Coins pledged for a loan are not available for a planned sale."
+  },
+  {
+    "id": "planned-sale-mix-decides-the-result",
+    "file": "crates/journals/src/comparison/plan.rs",
+    "find": "        let mix = |way: &Way| (self.book.held[way.wallet].asset.clone(), way.alt, way.neu);",
+    "replace": "        let mix = |way: &Way| {\n            let alt = if way.alt > 0 { self.msat } else { 0 };\n            (self.book.held[way.wallet].asset.clone(), alt, self.msat - alt)\n        };",
+    "expect_failing": [
+      "one_answer_for_all_wallets_is_each_wallets_own_answer"
+    ],
+    "rule": "Wallets share a result only when they sell the same amounts of Alt and Neu."
+  },
+  {
+    "id": "planned-sale-kept-book-follows-processing",
+    "file": "crates/journals/src/comparison.rs",
+    "find": "        if let Some(book) = kept.as_ref().filter(|book| book.key == key) {",
+    "replace": "        if let Some(book) = kept.as_ref() {",
+    "expect_failing": [
+      "a_kept_book_answers_the_same_and_only_for_the_state_it_was_loaded_from"
+    ],
+    "rule": "A kept book answers only for the processed state it was loaded from."
   }
 ]

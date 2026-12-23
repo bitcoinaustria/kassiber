@@ -10432,6 +10432,42 @@
    "summary_template": null,
    "egresses": false,
    "reversible": false
+  },
+  {
+   "name": "ui.reports.plan_sale",
+   "wire_name": "ui_reports_plan_sale",
+   "description": "Estimate what one future sale of Bitcoin would cost in tax, before it happens. `best` raises the amount from all wallets together, in Austria with the least tax: one sale per entry in `legs`, the tax they add to the year and what the user keeps; it is null when the book holds less. `options` lists what each wallet that holds enough would cost on its own, cheapest first. `stack` says how much of the book sells tax-free. Use it for questions such as how much can be sold tax-free, which wallet to sell from, this year or next (`tax_next_year_eur_cents`), or what a sale at some price would cost. Each option is the book's own tax rules run over the processed journals plus that one sale. In Austria a `regime` or `election` of alt or neu means those holdings are designated for the sale; the user must set that choice on the transaction once it is booked. `sales` 2 means two separate sales: all of the Altbestand, then the rest. A large book lists its 12 best options; `options_omitted` counts the others. `tax_eur_cents` is null where Kassiber has no estimate (every country but Austria): give the gain and never work out a tax yourself. Fees are not included. Say it is an estimate and not tax advice. Local: it books nothing, stores nothing and contacts nothing. Kassiber cannot sell.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "amount": {
+      "type": "string",
+      "maxLength": 24,
+      "description": "BTC to sell as plain decimal text, e.g. \"0.25\". Leave out for everything that sells tax-free."
+     },
+     "price": {
+      "type": "string",
+      "maxLength": 24,
+      "description": "Assumed price of one BTC in the book's currency, e.g. \"90000\". Leave out for the latest price in the book; the answer says which it used."
+     },
+     "at": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "A day such as 2027-01-15, or next_tax_year for the first day of the book's next tax year. Leave out for now."
+     },
+     "wallet": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "Wallet id or label, to look at one wallet only."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.reports.plan_sale",
+   "summary_template": "Estimate the tax on a planned sale",
+   "egresses": false,
+   "reversible": false
   }
  ],
  "aliases": {
