@@ -16,7 +16,7 @@ impl From<rusqlite::Error> for Refusal {
     fn from(e: rusqlite::Error) -> Self {
         if let rusqlite::Error::SqliteFailure(code, Some(message)) = e {
             use rusqlite::ffi;
-            let family = match code.extended_code & 0xff {
+            let family = match code.extended_code.get() & 0xff {
                 ffi::SQLITE_CONSTRAINT | ffi::SQLITE_MISMATCH => "IntegrityError",
                 ffi::SQLITE_TOOBIG => "DataError",
                 ffi::SQLITE_INTERNAL | ffi::SQLITE_NOTFOUND => "InternalError",
@@ -26,7 +26,7 @@ impl From<rusqlite::Error> for Refusal {
                 _ => "OperationalError",
             };
             let mut refusal = Self::new(family, message);
-            refusal.sqlite_code = Some(code.extended_code);
+            refusal.sqlite_code = Some(code.extended_code.get());
             return refusal;
         }
         Self::new("DatabaseError", e.to_string())

@@ -54,8 +54,6 @@ pub enum ValueType {
     Str,
     Int,
     Float,
-    /// `kassiber.cli.main._lightning_window_days`: an int from 1 to 365.
-    LightningWindowDays,
 }
 
 /// An action's `help`.
@@ -153,6 +151,10 @@ pub const RUST_ONLY_NEW_COMMANDS: &[&str] = &[
     "reports.private-origins",
     "backends.query",
 ];
+
+/// `rates sync --source`: also Kraken's hourly history of any coin
+/// (docs/reference/price-history.md).
+pub const RATES_SYNC_SOURCE_HELP: &str = "Rate source (coinbase-exchange, mempool, coingecko; kraken: hourly history of every coin in the book; kraken-csv: a downloaded Kraken archive)";
 
 /// Whether a dotted command path is one of [`RUST_ONLY_NEW_COMMANDS`].
 pub fn rust_only_new(dotted: &str) -> bool {

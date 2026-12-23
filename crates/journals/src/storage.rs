@@ -34,8 +34,8 @@ impl Cell for ValueRef<'_> {
 
 struct CellParam<'a>(ValueRef<'a>);
 impl ToSql for CellParam<'_> {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(rusqlite::types::ToSqlOutput::Borrowed(self.0))
+    fn to_sql(&self, target: rusqlite::types::Assign) -> rusqlite::Result<()> {
+        self.0.to_sql(target)
     }
 }
 

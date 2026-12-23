@@ -12,14 +12,14 @@
 //! - `dialogs`: the More actions menu and the edit / reveal / remove / rollback dialogs.
 //! - `ui`: shadcn pieces drawn locally.
 
-mod actions;
+pub(super) mod actions;
 mod addresses;
 mod archive;
 mod coins;
 mod descriptor;
 mod dialogs;
-mod hero;
-mod history;
+pub(super) mod hero;
+pub(super) mod history;
 mod info;
 pub(crate) use info::rollback_warnings;
 mod keys;
@@ -27,8 +27,8 @@ pub(crate) mod menu;
 mod notices;
 mod overview;
 mod pages;
-mod signers;
-mod txs;
+pub(crate) mod signers;
+pub(super) mod txs;
 pub mod ui;
 
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, row, text};

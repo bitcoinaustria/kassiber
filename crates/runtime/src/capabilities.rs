@@ -178,6 +178,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.wallets.groups.activity ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
     ui.wallets.addresses
+    ui.transactions.signatures ui.wallets.signers
     ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review
     ui.backends.list ui.backends.options ui.backends.public_defaults
     ui.backends.settings.list
@@ -198,7 +199,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.custody.gaps.review_context ui.custody.gaps.history
     ui.custody.review.plan ui.transfers.rules.list ui.saved_views.list
     ui.networks.binding ui.networks.inventory ui.networks.plan ui.networks.partition_plan
-    ui.profiles.snapshot ui.profiles.settings ui.rates.summary ui.rates.coverage
+    ui.profiles.snapshot ui.profiles.settings ui.rates.summary ui.rates.coverage ui.rates.history.status
     ui.audit.changes_since_last_answer ui.report.blockers.snapshot
     ui.audit.evidence.summary ui.review.worklist ui.maintenance.settings
     ui.review.cases ui.review.request_input ui.review.plan ui.review.receipt
@@ -259,7 +260,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.saved_views.create ui.saved_views.delete ui.onboarding.complete
     ui.networks.bind ui.networks.partition_export
     ui.profiles.create ui.profiles.rename
-    ui.profiles.switch ui.rates.kraken_csv.import ui.rates.rebuild
+    ui.profiles.switch ui.rates.kraken_csv.import ui.rates.history.fetch ui.rates.rebuild
     ui.maintenance.configure ui.maintenance.run ui.freshness.configure
     ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.stop
     ui.freshness.run ui.freshness.cancel ui.freshness.pause
@@ -305,8 +306,7 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.chat.sessions.delete ui.chat.sessions.clear ui.chat.history.configure
     ui.agent_access.configure ui.agent_access.unlock ui.agent_access.lock
     ui.agent_access.pairing
-    ui.transactions.signatures ui.transactions.signatures.verify
-    ui.wallets.signers ui.wallets.signers.rename
+    ui.transactions.signatures.verify ui.wallets.signers.rename
     ui.wallets.read_public_export ui.wallets.output_descriptor ui.transactions.raw
     wallets.reveal_descriptor backends.reveal_token daemon.shutdown
 ";

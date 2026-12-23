@@ -214,6 +214,29 @@ in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
 override applies to installed-app CLI forwarding.
 
+The title bar's network button opens **Connections**: a short list of the saved
+servers and the price source. Up to five are listed one by one. More show as one
+line per kind (Bitcoin, Liquid, Lightning, BTCPay, exchanges, prices) with the
+number of further servers ("+9"). A line has one dot, for the last check: red for
+a server that did not answer, green for one that did, none before a check. A kind
+with an unreachable server comes first.
+
+Resting the pointer on a line opens a card to its left with everything else:
+whose each server is, its state, address, protocol, proxy, wallets (hidden by the
+privacy modes as elsewhere) and last error. The list itself does not move.
+A press opens a server's own settings page, on the line or in the card; on a
+kind's line it opens the card. From the keyboard, focusing a line opens its card, Left or
+Right moves between the two, and Up and Down move within the card. Where the
+window has no room for the card, a press shows the same content under the line.
+
+Whose a server is stands in the card as a fact, without a warning in the list or
+the title bar: many do not mind, and a server of the user's own does not mean
+that nobody watches the line to it. Where a wallet asks a Bitcoin or Liquid server
+run by someone else, without Tor or a proxy, the card offers **Add your own
+server**. The server's own page takes a proxy and whose it is. Settings → Privacy
+lists all third-party services. All of it comes from saved settings; only **Check
+connections** contacts the servers, and it does not contact the price source.
+
 The 40 pt title bar aligns the page title with the content beside the expanded
 sidebar. Navigation and history stay on the left. Refresh, notifications,
 privacy, network, lock and the optional side panel stay directly available.
@@ -519,6 +542,8 @@ The command palette (Cmd/Ctrl+K) opens with the main pages and everyday
 actions. Type to search the current book alongside pages and settings.
 Use `wallet` followed by a name, type, network or status to narrow the results
 to wallets, `tx` for transactions, and `>` for pages and settings.
+`sell 0.5` answers what that sale would leave after tax, and Enter opens it as
+a [planned sale](tax-variants.md#planning-a-sale) on Reports.
 
 Transactions match IDs, counterparties, wallet names, tags, notes and dates.
 Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
@@ -2522,6 +2547,31 @@ on-chain for an on-chain wallet, Lightning and LNURL for a node, and sends one
 [`ui.connections.btcpay.attach`](daemon.md#btcpay-store-groups) per method.
 A refusal, such as a payment ledger already booking the store's Lightning,
 stays in the dialog.
+
+### Lightning node page
+
+A node's page is a wallet page: the same amount card, step chart and rows, drawn by the same
+code (`wallets/detail/{hero,history/plot,txs}.rs`), with amounts in ₿. Its **Overview** is
+drawn from the book as the last sync left it, so it is complete when it opens and contacts no
+node:
+
+- one card with the balance over channels and on-chain, what the node can send and receive
+  now, and the result for 30 days, this year, one year or everything. The chart adds the
+  result up from the period's first day; a point's hover card has that day's, week's,
+  month's or quarter's own fees. Under it stand the routing fees earned, rebalancing and
+  channel fees ([what counts](lightning-opsec.md#the-lightning-result)); a fee the node has
+  no record of is said to be missing;
+- the open channels, the best earners first, each with one bar: what the node can send, then
+  what it can receive (what both sides must leave in the channel is not drawn);
+- its latest transactions. Both lists show as many rows as the window has room for.
+
+**Channels** lists every channel including closed ones with the same fees; a row
+opens the channel. **Details** has the node's identity, its state in the book
+and the balance checks. **Refresh** is the only action that contacts the node:
+it syncs the wallet, then reads the live snapshot, which adds the identity,
+recent forwards and a channel's fee policy. What the node left unanswered is
+named on the page until the next Refresh. "Hide all" also blanks the
+liquidity bars, and the result is left out while amounts are hidden.
 
 ### Connection detail: Status card
 

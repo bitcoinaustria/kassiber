@@ -7,6 +7,7 @@
 mod csv;
 pub use csv::read_archive_member as read_kraken_archive_member;
 mod desktop;
+pub mod history;
 pub use desktop::{coverage, coverage_settling, run as desktop_command, Settled};
 
 /// The bundled Kraken seed directory, relative to the source checkout. Display
@@ -35,6 +36,10 @@ const LATEST_ORDER: &str = "timestamp DESC, CASE WHEN source = 'manual' THEN 0 E
 // The pricing lookup in this base intentionally has no source/id tie-break.
 const LOOKUP_ORDER: &str =
     "timestamp DESC, CASE WHEN source = 'manual' THEN 0 ELSE 1 END ASC, fetched_at DESC";
+
+/// Takes a price from the cache off a transaction; the next processing prices
+/// it again. Needs a condition.
+pub(crate) const UNPRICE: &str = "UPDATE transactions SET fiat_rate=NULL,fiat_value=NULL,fiat_price_source=NULL,fiat_rate_exact=NULL,fiat_value_exact=NULL,pricing_source_kind=NULL,pricing_provider=NULL,pricing_pair=NULL,pricing_timestamp=NULL,pricing_fetched_at=NULL,pricing_granularity=NULL,pricing_method=NULL,pricing_external_ref=NULL,pricing_quality=NULL";
 
 pub(crate) fn sql_error(e: rusqlite::Error) -> AppError {
     let e = kassiber_store::map_sqlite_error(e);
@@ -91,6 +96,9 @@ pub fn require_supported_pair(pair: &str) -> Result<String> {
     }
     Ok(pair)
 }
+/// The pair a cached price of `asset` is stored under. Any asset can be
+/// priced in euro or US dollar; whether the book holds such a price is for
+/// the caller to look up.
 pub fn transaction_rate_pair(asset: &str, fiat: &str) -> Option<String> {
     let asset = kassiber_pytext::strip(asset).to_uppercase();
     // Both Liquid ticker spellings price from the Bitcoin pair (6cb9ff8d8).
@@ -100,7 +108,28 @@ pub fn transaction_rate_pair(asset: &str, fiat: &str) -> Option<String> {
         &asset
     };
     let pair = format!("{asset}-{}", kassiber_pytext::strip(fiat).to_uppercase());
-    PAIRS.contains(&pair.as_str()).then_some(pair)
+    price_pair(&pair).then_some(pair)
+}
+/// `<ASSET>-EUR` or `<ASSET>-USD` for an asset that is not itself money.
+fn price_pair(pair: &str) -> bool {
+    pair.split_once('-').is_some_and(|(asset, fiat)| {
+        ["EUR", "USD"].contains(&fiat)
+            && !["EUR", "USD", "GBP", "CHF", "CAD", "AUD", "JPY"].contains(&asset)
+            && (1..=20).contains(&asset.len())
+            && asset
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+    })
+}
+/// A pair the cache may price transactions with. Live providers know only
+/// [`PAIRS`]; see [`require_supported_pair`].
+pub fn require_price_pair(pair: &str) -> Result<String> {
+    let pair = normalize_pair(pair)?;
+    if !price_pair(&pair) {
+        return Err(validation(format!("Pair '{pair}' is not supported"))
+            .with_hint("Use a coin in euro or US dollar, e.g. BTC-EUR or ETH-USD"));
+    }
+    Ok(pair)
 }
 pub fn normalize_market_provider(source: &str) -> Result<String> {
     let normalized = kassiber_pytext::strip(if source.is_empty() {
@@ -206,9 +235,12 @@ pub fn upsert(conn: &Connection, sample: &Sample<'_>) -> Result<Value> {
         ("method", optional(sample.method)),
     ]))
 }
+/// After new prices of `pair` from any source: approximate ones give way, and
+/// the books that use the currency need processing.
 pub(crate) fn invalidate(conn: &Connection, pair: &str) -> Result<()> {
-    if PAIRS.contains(&pair) {
+    if price_pair(pair) {
         begin_write(conn)?;
+        history::approximate::retire(conn, pair)?;
         conn.execute("UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1,ownership_review_counts_json=NULL WHERE upper(fiat_currency)=?",[pair.split_once('-').unwrap().1]).map_err(sql_error)?;
     }
     Ok(())
@@ -254,7 +286,7 @@ pub fn set_manual(conn: &Connection, args: &Value) -> Result<Value> {
 }
 fn row_value(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let mut entries = Vec::new();
-    for (i, name) in row.as_ref().column_names().iter().enumerate() {
+    for (i, name) in row.as_ref().column_names().enumerate() {
         let value = match row.get_ref(i)? {
             ValueRef::Null => Value::Null,
             ValueRef::Integer(n) => Value::from(n),
@@ -268,7 +300,7 @@ fn row_value(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
                 ))
             }
         };
-        entries.push((kassiber_pyjson::Key::from(*name), value));
+        entries.push((kassiber_pyjson::Key::from(name), value));
     }
     Ok(Value::Dict(entries))
 }
@@ -302,9 +334,35 @@ pub fn cached_at_or_before(
     pair: &str,
     occurred_at: &str,
 ) -> Result<Option<Value>> {
-    let pair = require_supported_pair(pair)?;
+    let pair = require_price_pair(pair)?;
     let ts = timestamp(occurred_at, "occurred_at")?;
-    Ok(query(conn,&format!("SELECT {COLUMNS} FROM rates_cache WHERE pair=? AND timestamp <= ? ORDER BY {LOOKUP_ORDER} LIMIT 1"),[pair,ts])?.pop())
+    // `10:00:00.5Z` sorts before `10:00:00Z`: text only gets near, and within
+    // one second the instant decides.
+    let at = time::parse(&ts);
+    let near = at.and_then(|at| time::format(at + 1_000_000)).unwrap_or(ts);
+    let mut lookup = conn
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM rates_cache WHERE pair=? AND timestamp <= ? ORDER BY {LOOKUP_ORDER}"
+        ))
+        .map_err(sql_error)?;
+    let mut rows = lookup.query([pair, near]).map_err(sql_error)?;
+    let mut best: Option<(i64, Value)> = None;
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        let row = row_value(row).map_err(sql_error)?;
+        let Some(instant) = text(&row, "timestamp").and_then(time::parse) else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_some_and(|(found, _)| *found - instant >= 1_000_000)
+        {
+            break;
+        }
+        if Some(instant) <= at && best.as_ref().is_none_or(|(found, _)| instant > *found) {
+            best = Some((instant, row));
+        }
+    }
+    Ok(best.map(|(_, row)| row))
 }
 pub fn range(conn: &Connection, args: &Value) -> Result<Value> {
     let pair = normalize_pair(text(args, "pair").unwrap_or(""))?;
@@ -449,7 +507,11 @@ fn rebuild(
     }
     let pair = text(args, "pair")
         .filter(|v| !v.is_empty())
-        .map(require_supported_pair)
+        .map(if source == "kraken-csv" {
+            require_price_pair
+        } else {
+            require_supported_pair
+        })
         .transpose()?;
     let path = text(args, "path").filter(|v| !v.is_empty());
     if source == "kraken-csv" && path.is_none() {
@@ -494,12 +556,16 @@ fn rebuild(
             let selected = if let Some(pair) = &pair {
                 candidate.as_ref() == Some(pair)
             } else {
-                candidate.as_deref().is_some_and(|p| PAIRS.contains(&p))
+                candidate.as_deref().is_some_and(price_pair)
             };
             if !selected {
                 continue;
             }
-            conn.execute("UPDATE transactions SET fiat_rate=NULL,fiat_value=NULL,fiat_price_source=NULL,fiat_rate_exact=NULL,fiat_value_exact=NULL,pricing_source_kind=NULL,pricing_provider=NULL,pricing_pair=NULL,pricing_timestamp=NULL,pricing_fetched_at=NULL,pricing_granularity=NULL,pricing_method=NULL,pricing_external_ref=NULL,pricing_quality=NULL WHERE id=?",[text(&row,"id").unwrap_or("")]).map_err(sql_error)?;
+            conn.execute(
+                &format!("{UNPRICE} WHERE id=?"),
+                [text(&row, "id").unwrap_or("")],
+            )
+            .map_err(sql_error)?;
             profiles.insert(text(&row, "profile_id").unwrap_or("").to_owned());
             transactions += 1;
         }

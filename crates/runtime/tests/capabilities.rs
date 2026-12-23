@@ -207,6 +207,9 @@ fn tables_match_python() {
             "ui.connections.coinos.create",
             "ui.connections.btcpay.create",
         ),
+        // Price history (docs/reference/price-history.md).
+        ("ui.rates.history.status", "ui.rates.coverage"),
+        ("ui.rates.history.fetch", "ui.rates.kraken_csv.import"),
         ("ui.wallets.inbox_preview", "ui.wallets.ledger_preview"),
         ("ui.wallets.inbox_plan", "ui.wallets.ledger_preview"),
         ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
@@ -306,13 +309,13 @@ fn tables_match_python() {
         ("ui.wallets.groups.options", "ui.wallets.list"),
         ("ui.wallets.groups.save", "ui.attachments.add"),
         ("ui.wallets.groups.dissolve", "ui.attachments.add"),
-        // Signer names and key fingerprints stay in the paired desktop.
-        ("ui.transactions.signatures", "wallets.reveal_descriptor"),
+        // Agents read checks and names; checking and naming stay in the desktop.
+        ("ui.transactions.signatures", "ui.wallets.addresses"),
         (
             "ui.transactions.signatures.verify",
             "wallets.reveal_descriptor",
         ),
-        ("ui.wallets.signers", "wallets.reveal_descriptor"),
+        ("ui.wallets.signers", "ui.wallets.addresses"),
         ("ui.wallets.signers.rename", "wallets.reveal_descriptor"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.addresses", "ui.wallets.utxos"),

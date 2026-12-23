@@ -341,6 +341,20 @@ pub struct Maintenance {
 
 /// What a read needs from the open book. Implemented by the daemon; every
 /// method runs on its request loop.
+/// See [`Book::price_history`].
+#[derive(Clone, Copy)]
+pub enum PriceStep<'a> {
+    Start(&'a Value),
+    Ask(u64),
+    /// The user stopped the chat: end the download without an answer.
+    Stop(u64),
+}
+pub enum PriceReply {
+    Ready(Value),
+    /// Still running, under this number.
+    Running(u64),
+}
+
 pub trait Book {
     /// Opaque local restore point, if this book is encrypted.
     fn before_write(&mut self) -> Result<Option<String>, ToolError> {
@@ -463,6 +477,11 @@ pub trait Book {
     ) -> Result<Value, ToolError> {
         Err(not_native(kind, "this book").into())
     }
+    /// Loads missing prices beside the request loop: one step starts the
+    /// download, the next ones ask for the answer of that very download.
+    fn price_history(&mut self, _step: PriceStep<'_>) -> Result<PriceReply, ToolError> {
+        Err(not_native("ui.rates.history.fetch", "this book").into())
+    }
     /// `_maintenance_run_payload(..., state=...)`: the payload, and the
     /// automatic refresh it attempted, if any. With `sync_attempted`, an
     /// `if_enabled` refresh is skipped as the turn already ran one.
@@ -551,6 +570,10 @@ pub trait ReadHost {
         _expected_fiat_currency: Option<&str>,
     ) -> Result<(Value, Option<String>), ToolError> {
         Err(not_native("ui.wallets.read_document", "this host").into())
+    }
+    /// Whether the user stopped the turn this call belongs to.
+    fn stopped(&self) -> bool {
+        false
     }
 }
 
@@ -677,11 +700,11 @@ fn execute_read_only_inner(
             Some(&agent_access_remediation()),
         );
     }
-    if entry.name == "ui.wallets.addresses" && !full_access(runtime.state) {
+    if crate::consent::private_wallet_read(&entry.name) && !full_access(runtime.state) {
         return tool_result_denied_with(
             "agent_access_restricted",
             Some(&PyStr::from(
-                "Sharing wallet addresses requires full agent access.",
+                "Sharing wallet addresses or signers requires full agent access.",
             )),
             Some(&agent_access_remediation()),
         );

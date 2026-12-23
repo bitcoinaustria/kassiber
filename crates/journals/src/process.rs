@@ -349,7 +349,7 @@ pub(crate) fn render_loaded<R>(
     snapshot: &Snapshot,
     then: impl FnOnce(&crate::JournalState<'_>) -> Result<R, Refusal>,
 ) -> Result<R, Refusal> {
-    with_ledger(profile, snapshot, |state, _, _| then(state))
+    with_ledger(profile, snapshot, |state, _, _, _| then(state))
 }
 
 /// Comparisons borrow the exact finalized request used to render the baseline.
@@ -360,6 +360,7 @@ pub(crate) fn with_ledger<R>(
         &crate::JournalState<'_>,
         Option<&Value>,
         &kassiber_tax_core::ledger::response::LedgerResponse,
+        &boundary::RenderOperands<'_>,
     ) -> Result<R, Refusal>,
 ) -> Result<R, Refusal> {
     let span = crate::timing::span("custody");
@@ -398,7 +399,7 @@ pub(crate) fn with_ledger<R>(
     let operands = custody.operands(snapshot, &stages);
     let state = boundary::build_operands(profile, &operands, &wallets, &response, String::new)?;
     drop(render_span);
-    let result = then(&state, request, &response);
+    let result = then(&state, request, &response, &operands);
     let span = kassiber_custody::timing::span("drops");
     drop(state);
     drop(response);

@@ -325,7 +325,7 @@ pub fn content_sha256(paths: &[PathBuf]) -> Result<String> {
 
 fn json_rows(conn: &Connection, query: &str, profile_id: &str) -> Result<Vec<serde_json::Value>> {
     let mut stmt = conn.prepare(query).map_err(sql_error)?;
-    let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+    let names: Vec<String> = stmt.column_names().map(|n| n.to_string()).collect();
     let result = stmt
         .query_map([profile_id], |row| {
             let mut fields = serde_json::Map::new();

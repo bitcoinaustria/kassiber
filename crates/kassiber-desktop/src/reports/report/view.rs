@@ -149,11 +149,9 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if let Some(n) = coverage_notice(app, tk) {
         page = page.child(n);
     }
-    let figures = breakdown(app, cx, tk, layer, &report, year, hidden, width).child(rules(
-        tk,
-        &report,
-        ui.show_rules,
-    ));
+    let figures = breakdown(app, cx, tk, layer, &report, year, hidden, width)
+        .children(crate::reports::plan::section(app, tk, &report, year))
+        .child(rules(tk, &report, ui.show_rules));
     let exports = files::panel(app, cx, tk, layer, &report, year);
     // Keep the export choices near the figures even in a single column.
     // Leave room for saved-file actions in the two-column layout.
@@ -323,6 +321,25 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
     let provisional_label = t("reports:metrics.provisional");
     let provisional_help = t("reports:metrics.provisionalHelp");
     let mut stats = Vec::new();
+    // An open planned sale joins the figures, and each one it changes says so.
+    let plan = crate::reports::plan::added(app, r.year);
+    let with_plan = t("reports:plan.with");
+    let planned = |s: Stat, of: fn(&crate::reports::plan::Added) -> f64, basis: bool| match &plan {
+        // A provisional figure stays one with a planned sale on top.
+        Some(plan) if of(plan).abs() >= 0.005 && basis && provisional => s.line_with(
+            format!("{provisional_label} · {with_plan}"),
+            Some(amber),
+            false,
+        ),
+        Some(plan) if of(plan).abs() >= 0.005 => s.line_with(
+            with_plan.clone(),
+            Some(crate::reports::ledger::exit_tax::inks(tk).gain_text),
+            false,
+        ),
+        _ => s,
+    };
+    let plus =
+        |v: f64, of: fn(&crate::reports::plan::Added) -> f64| v + plan.as_ref().map_or(0.0, of);
     // The line under a basis figure: "Provisional" (a signal) or what the figure covers.
     let basis_line = |s: Stat, quiet: String| {
         if provisional {
@@ -332,28 +349,34 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
             s.line(quiet)
         }
     };
-    stats.push(
+    stats.push(planned(
         Stat::new(
             "rep-metric-0",
             &I::BANKNOTE,
             t("transactions:tax.proceeds"),
-            money(r.proceeds),
+            money(plus(r.proceeds, |plan| plan.proceeds)),
         )
         .sensitive(true)
         .line(tr(
             "reports:metrics.disposalsIn",
             &[("year", &r.year_label(r.year))],
         )),
-    );
-    stats.push(basis_line(
-        Stat::new(
-            "rep-metric-1",
-            &I::COINS,
-            t("transactions:tax.costBasis"),
-            money(r.cost),
-        )
-        .sensitive(true),
-        model::method_short(&r.method),
+        |plan| plan.proceeds,
+        false,
+    ));
+    stats.push(planned(
+        basis_line(
+            Stat::new(
+                "rep-metric-1",
+                &I::COINS,
+                t("transactions:tax.costBasis"),
+                money(plus(r.cost, |plan| plan.basis)),
+            )
+            .sensitive(true),
+            model::method_short(&r.method),
+        ),
+        |plan| plan.basis,
+        true,
     ));
     let mut parts = vec![];
     // The amounts in the line, which the tile never cuts.
@@ -383,15 +406,16 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         tr("reports:metrics.includes", &[("parts", &parts.join(" · "))])
     };
     let result_label = t("reports:country.overall");
+    let total = plus(r.gain, |plan| plan.gain);
     let mut gain = Stat::new(
         "rep-metric-2",
         &I::TRENDING_UP,
         result_label.clone(),
-        model::signed_fiat(r.gain, cur),
+        model::signed_fiat(total, cur),
     )
     .sensitive(true);
-    if r.gain.abs() >= 0.005 {
-        gain = gain.ink(gain_ink(tk, r.gain, true));
+    if total.abs() >= 0.005 {
+        gain = gain.ink(gain_ink(tk, total, true));
     }
     let action = t("reports:sale.open");
     gain = if provisional {
@@ -407,13 +431,13 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         gain.line(format!("{action} · {includes}"))
             .line_keep_whole(amounts)
     };
-    stats.push(gain.button(
+    stats.push(planned(gain, |plan| plan.gain, true).button(
         format!("{result_label} · {action}"),
         crate::reports::books::settings::sale::open_report,
     ));
     if let Some((amount, progressive, _)) = &r.tax {
         let value = amount
-            .map(|c| money(c / 100.0))
+            .map(|c| money(plus(c / 100.0, |plan| plan.tax)))
             .unwrap_or_else(|| "—".into());
         let sub = t(if (progressive / 100.0).abs() >= 0.005 {
             "reports:metrics.taxSubWithout801"
@@ -448,7 +472,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         } else {
             s.line(detail)
         };
-        stats.push(s);
+        stats.push(planned(s, |plan| plan.tax, true));
     }
     row_of(
         app,

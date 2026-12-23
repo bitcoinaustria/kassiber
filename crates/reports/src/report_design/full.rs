@@ -820,18 +820,7 @@ pub fn full(model: &Value) -> Document {
         lead: String::new(),
         page_break: false,
         landscape: false,
-        blocks: vec![
-            Block::Facts(method),
-            Block::Note {
-                text: t(if austria || layer.is_some() {
-                    "method.review_gate"
-                } else {
-                    "method.disclaimer"
-                })
-                .into(),
-                accent: false,
-            },
-        ],
+        blocks: vec![Block::Facts(method)],
     });
 
     // 10. Every transaction in scope
@@ -881,6 +870,7 @@ pub fn full(model: &Value) -> Document {
         blocks: vec![table_or(transactions, t("transactions.none"))],
     });
 
+    open_with_coverage(&mut sections);
     Document {
         kind: "full",
         title: t("full.title").into(),

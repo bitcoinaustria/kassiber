@@ -70,7 +70,7 @@ Shared sections, in this order wherever a report has them:
 | 6 | Fees (`fees`) | network and venue fees in BTC and fiat |
 | 7 | Transfers and custody (`transfers`) | internal transfers, swaps and pegs, reviewed custody notes |
 | 8 | Open issues (`issues`) | quarantines, stale journals, missing prices, review gates, report blockers |
-| 9 | Method and provenance (`method`) | method, engine, pricing sources, assumptions, review gate text |
+| 9 | Method and provenance (`method`) | method, engine, pricing sources, assumptions |
 
 Disposals and income stay apart. Python's capital-gains rows hold both
 (`entry_type` `disposal` and `income`), so the full report lists them in the
@@ -183,14 +183,27 @@ country generator the registry lists (Austria's layer predates the hook and
 stays inline). XLSX and CSV exports carry the
 [country preview notice](tax-countries.md#preview-countries) where applicable.
 Regular PDF reports carry a short disclaimer about the recorded data and
-tax advice once in the first page footer. Source-of-funds statements have
-their own scope note.
+tax advice once in the first page footer and nowhere else. XLSX shows it on the
+summary sheet and the CSV summary as `report,disclaimer`. Source-of-funds
+statements have their own scope note.
+
+A caveat appears only when it applies to this report, once, and before the
+figures it affects: a tax year or period that is still running, and sources that
+do not reach its end, are noted with the scope on page one. The CSV summary
+(`period,notice`) and manifest (`period_notice`) carry the first, as they do the
+second. The table of those
+sources stays with the open issues. Text for the book's owner (which command to
+run, what to check before sharing) belongs in the app, not in a document
+someone else reads.
 
 ### Austrian sections
 
 The Austrian PDF overview places a short label above each euro amount
 and its Kennzahl below it. The FinanzOnline table retains the full field
 names. The workbook keeps self-contained labels for the same figures.
+Sections Kassiber does not calculate read "not included" and have no figure.
+The transaction list keeps notes, descriptions and tags in their own `note`
+column, which a report without names leaves out in every format.
 
 Today's Austrian report numbers its sections (1.1 Veräußerungen Altvermögen …
 4.5). The shared report keeps one Disposals and one Income table; each row
@@ -230,7 +243,7 @@ an explicit set of aggregate fields for origins, destination and reconciliation.
 The holder can select additional fields, document summaries, originals and
 the target ID with its saved public explorer link. All layouts name the
 holder’s declaration in the title, identify Kassiber as the software and
-explain the limits of the information. Shared PDF templates leave the author
+say whose records it rests on. Shared PDF templates leave the author
 field empty.
 
 All layouts open with the pixel wordmark and a small print of
@@ -255,9 +268,10 @@ The [payment path](source-of-funds-review.md#payment-path) keeps that opening
 and fits short paths on the same page. A linked heading leads to a separate
 page for longer statements and ID lists. Selected TXIDs each have a caption and a copyable line.
 Each PDF contains at most one payment path. The compact path reads only
-the frozen route classification and disclosed totals. Thin lines connect
-the points by default. With explicit release, the final spend's input
-amounts set the band proportions. The caption reports earlier deductions
+the frozen route classification and disclosed totals. A way through the
+holder's wallets alone is part of the sources picture. Otherwise lines show the
+ways through and past shared transactions. With explicit release, the final
+spend's input amounts set the band proportions. The caption reports earlier deductions
 and the final fee separately.
 An unresolved or unavailable path uses a text description. Both
 compact layouts total only the purchases selected for the recipient and
@@ -275,14 +289,31 @@ The cover shows a single divided bar only when all displayed shares add
 up to the target in integer msat. It quotes a combined purchase cost only
 for whole imported purchases in one currency.
 
-The technical payment path uses bands proportional to the amounts on the saved
-edges. It groups directly connected internal movements and preserves shared
-allocations and declared gaps. A legend identifies the bands, with dotted
-lines for owner confirmations and dashes for declared gaps. Omitting flow
-links also hides the overview's transfer table. The overview requires a graded, single-asset graph with
-a unique destination and room for every branch (up to eight columns, four
-rows and fourteen visible transfers). Ambiguous groupings, deferred privacy
-boundaries, incomplete data and larger graphs use the selected tables alone.
+Two pictures carry the statement. Orange is the money, black is where it
+starts and ends, grey is everything else.
+
+- **Sources.** Each source category enters the amount at one scale, with fees or
+  another recorded difference beside it. It appears only when the sources add
+  up exactly to the recorded gross amount in one asset and there are at most
+  five categories. An unknown origin is dashed. Where the recorded way leads
+  only through the holder's wallets, one block stands for them. A shared
+  transaction, a declared gap or an unresolved boundary removes that block. The
+  summary gives no number of transfers; the payment path and the detailed
+  layouts do.
+- **Payment path.** The detailed layouts draw the way as a line. A station is one
+  wallet and each dot in it one entry. Entries of one wallet that follow each
+  other, or go the same way side by side, share a station. The connections keep
+  their evidence: solid for transfers, dotted for the holder's confirmation,
+  dashed for a declared gap, two rails for a shared transaction. Branches get
+  their own lane and print the amount they pass on. The line continues in the
+  next row. Beyond 16 columns the middle of a run folds into "27 more stops"
+  with the weakest evidence inside it. A fold never contains a declared gap or
+  joins shared transactions with ordinary transfers.
+
+The table under the line lists every connection in order. Omitting flow links
+hides it. The line needs a graded path in one asset with a single end and at most
+four lanes. Ambiguous groupings, deferred privacy boundaries, incomplete data
+and wider paths use the tables alone.
 With flow links enabled, the fallback table preserves each connection in
 the saved simplified flow by endpoint and amount. The diagram never
 changes allocations or combines fiat valuations.
@@ -291,7 +322,8 @@ Transaction table levels retain the saved distance from the target, independent
 of these visual positions. One table covers transaction and level details when
 both are selected. Values can overlap within a level and are never summed there.
 
-The detailed statement links to selected sections by number and page.
+The detailed statement shows the payment path on its first page when it
+fits and links to selected sections by number and page.
 Continuation headers link back to the opening. The scope includes the
 target timestamp, transaction counts and snapshot hash. The appendices
 share landscape pages and repeat column headings when a table continues.
@@ -306,7 +338,7 @@ other book English. Every label, note and heading is a key in one string
 table per language (`crates/reports/src/report_design/strings.rs`); builders
 and templates never translate ad hoc, and a test requires both tables to hold
 the same keys. German uses the Austrian tax terms (Veräußerungen,
-Anschaffungskosten, Einkünfte, Altvermögen/Neuvermögen, Spekulationsfrist,
+Anschaffungskosten, Einkünfte, Altbestand/Neubestand, Spekulationsfrist,
 Wegzugsbesteuerung) and Austrian month names (Jänner); the Kennzahl wording is
 verbatim from today's Austrian PDF.
 
@@ -340,8 +372,8 @@ reads either book the same way.
   account hide the name and retain the amounts. A wallet's custody class
   cannot be inferred from its account name. The audit package has separate
   controls. The wordmark and dawn motif sit above the left-aligned title.
-  Regular reports link to all titled sections in a two-column
-  index. The detailed source-of-funds statement uses the same layout for
+  Regular reports with more than 120 table rows link to all titled sections
+  in a two-column index; shorter ones need none. The detailed source-of-funds statement uses the same layout for
   its selected sections. Each entry links the section number, title and
   actual page number to the heading. PDF bookmarks cover the whole report.
   From page 2 the underlined running title returns to the cover.
@@ -354,7 +386,10 @@ reads either book the same way.
   and orange for shared transactions. Labels, numbers, line weights and dashes
   keep the information available in black and white.
 - **Tables and figures.** Pale grey PDF headers and fine horizontal rules
-  guide the eye across amount columns. Detailed tables use a warm tint
+  guide the eye across amount columns. A column gives up its spare width before
+  text in another one wraps, and the longest text wraps first. Regular reports
+  print a transaction ID by its first eight and last six characters; the
+  workbook and CSV carry it whole. Detailed tables use a warm tint
   behind totals. Headline figures use the same column widths on every row.
   Six figures form two rows of three. Labels align at the top and values
   share a baseline even when a label wraps. The heading carries a shared
@@ -582,7 +617,7 @@ keep byte parity with Python except where the new format changes them:
 | Austrian CSV bundle | `files`, `sheets`, `report_snapshot.content_sha256` | the design's files (`summary.csv`, one per table, `manifest.json`) and table ids; `form`, `tax_year`, `rows` and `summary_rows` stay Python's |
 | Transactions and capital-gains CSV | `bytes` | the new columns' file; `rows`, `title`, `wallet`, `warnings` and `range` stay Python's |
 | Source-of-funds bundle | `bytes` | The ZIP includes the declaration PDF and updated hash. The manifest explains what hashes can establish. Minimal includes only selected originals with neutral names and omits book and case identifiers. |
-| Austrian E 1kv | `pages`, `bytes`, `report_snapshot.content_sha256`, `renderer` | the new PDF's; `renderer` is `typst` instead of `reportlab`; `title`, `sections` (Python's section ids, each still present in the new layout), `assumptions` and `transactions` stay Python's |
+| Austrian E 1kv | `pages`, `bytes`, `report_snapshot.content_sha256`, `renderer` | the new PDF's; `renderer` is `typst` instead of `reportlab`; `title`, `sections` (Python's section ids without `faq`, which the layout no longer has), `assumptions` and `transactions` stay Python's |
 
 ## Owner decisions (2026-11-04)
 

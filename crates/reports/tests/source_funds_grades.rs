@@ -445,7 +445,7 @@ fn a_case_saved_with_grades_prints_them_in_the_pdf() {
                 .sections
                 .iter()
                 .flat_map(|s| &s.blocks)
-                .any(|b| matches!(b, Block::Sankey(f) if f.bands.iter().any(|l| l.style=="gap"))));
+                .any(|b| matches!(b, Block::Line(f) if f.tracks.iter().any(|l| l.style=="gap"))));
             let links = document
                 .sections
                 .iter()
@@ -750,7 +750,7 @@ fn managed_mail_funding_split_review_and_selective_export() {
     assert_eq!(doc.title, "Selbstauskunft zur Mittelherkunft");
     let shown = format!("{doc:?}");
     assert!(shown.contains("0,01500000 BTC") && !shown.contains("Gesamtpreis"));
-    assert!(shown.contains("Kassiber hat die Angaben nicht geprüft"));
+    assert!(shown.contains("Zwischenstationen und Wallet-Namen sind nicht enthalten"));
     assert!(
         shown.contains("Ersparnisse") && shown.contains("Schenkung") && shown.contains("E-Mail")
     );

@@ -43,7 +43,6 @@ pub(crate) fn query(
     let mut statement = conn.prepare(sql)?;
     let names: Vec<String> = statement
         .column_names()
-        .iter()
         .map(|name| (*name).to_owned())
         .collect();
     let mut cursor = statement.query(params)?;
@@ -597,13 +596,31 @@ fn component_blocker(conn: &Connection, scope: &Scope<'_>) -> Result<Option<Valu
 /// still needs its price.
 pub fn rates_coverage(conn: &Connection, args: &Value) -> Result<Value> {
     kassiber_rates::coverage_settling(conn, args, &|profile, missing| {
-        match crate::loader::replaced_among(conn, profile, missing) {
-            Ok(replaced) => Ok(replaced),
-            Err(crate::loader::Error::Database(error)) => Err(sql_error(error)),
-            // Facts the hold stage would refuse settle nothing.
-            Err(_) => Ok(BTreeSet::new()),
-        }
+        replaced(conn, profile, missing)
     })
+}
+
+/// The coins whose transactions journal processing could not price from the
+/// cache, by the same rules: the book's own age limit, and no row that can
+/// never book.
+pub fn price_needs(conn: &Connection, profile: &str) -> Result<Vec<kassiber_rates::history::Need>> {
+    let window = kassiber_setup::book_settings::rate_age_minutes(conn, profile)? * 60_000_000;
+    kassiber_rates::history::needs(conn, profile, window, &|profile, missing| {
+        replaced(conn, profile, missing)
+    })
+}
+
+fn replaced(
+    conn: &Connection,
+    profile: &str,
+    missing: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    match crate::loader::replaced_among(conn, profile, missing) {
+        Ok(replaced) => Ok(replaced),
+        Err(crate::loader::Error::Database(error)) => Err(sql_error(error)),
+        // Facts the hold stage would refuse settle nothing.
+        Err(_) => Ok(BTreeSet::new()),
+    }
 }
 
 /// `build_report_blockers_snapshot(conn)` over the caller's workspace health

@@ -364,7 +364,7 @@ fn wrap(conn: &Connection, job: &Value, failure: Failure) -> Result<AppError> {
         Failure::Database(error) => {
             let mut details = empty();
             if let rusqlite::Error::SqliteFailure(code, _) = &error {
-                let name = match code.extended_code {
+                let name = match code.extended_code.get() {
                     5 => "SQLITE_BUSY",
                     6 => "SQLITE_LOCKED",
                     261 => "SQLITE_BUSY_RECOVERY",
@@ -401,7 +401,7 @@ fn wrap(conn: &Connection, job: &Value, failure: Failure) -> Result<AppError> {
                 put(
                     &mut details,
                     "sqlite_error_code",
-                    Value::from(code.extended_code),
+                    Value::from(code.extended_code.get()),
                 );
                 if !name.is_empty() {
                     put(&mut details, "sqlite_error_name", s(name));

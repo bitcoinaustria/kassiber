@@ -214,6 +214,16 @@ pub(super) fn normalize_tax_year(raw: &Value) -> Result<i64> {
     }
     Ok(i64::try_from(year).unwrap())
 }
+/// What one realized row adds to its Kennzahl, in cents; KZ 176 states a loss
+/// as a positive amount. Stored rows and planned sales round here alike.
+pub(super) fn stated_cents(income: bool, code: Option<i64>, gain: &Decimal) -> Result<Value> {
+    match code {
+        _ if income => cents(gain),
+        Some(176) => cents(&gain.abs(&DECIMAL).map_err(arithmetic)?),
+        Some(172 | 174 | 801) => cents(gain),
+        _ => Ok(zero()),
+    }
+}
 fn detail(row: Value) -> Result<Value> {
     let category = text(&row, "at_category");
     let labels = value(metadata(), "AUSTRIAN_E1KV_CATEGORY_LABELS");
@@ -255,15 +265,7 @@ fn detail(row: Value) -> Result<Value> {
             .map_err(arithmetic)?,
         )?
     };
-    let amount = if text(&row, "entry_type") == "income" {
-        gain.clone()
-    } else if code == Some(176) {
-        gain.abs(&DECIMAL).map_err(arithmetic)?
-    } else if matches!(code, Some(172 | 174 | 801)) {
-        gain.clone()
-    } else {
-        Decimal::zero()
-    };
+    let amount = stated_cents(text(&row, "entry_type") == "income", code, &gain)?;
     let (year, date) = calendar::vienna(&text(&row, "occurred_at"))?;
     let fallback = |a, b| {
         if truthy(value(&row, a)) {
@@ -305,7 +307,7 @@ fn detail(row: Value) -> Result<Value> {
         ("proceeds_eur_cents", cents(&proceeds)?),
         ("gain_loss_eur_cents", cents(&gain)?),
         ("income_eur_cents", cents(&income)?),
-        ("form_amount_eur_cents", cents(&amount)?),
+        ("form_amount_eur_cents", amount),
         ("holding_period_days", Value::Null),
         (
             "kennzahl",

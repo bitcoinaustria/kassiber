@@ -1487,3 +1487,44 @@ fn an_exchange_payout_without_an_arrival_is_missing_not_just_unexplained() {
     let answered = ["old", "older"].map(|id| asking.get(id));
     assert_eq!(answered, [None, None], "{asking:?}");
 }
+
+/// Core Lightning stores a channel id or the paid node's key as the
+/// counterparty and a payment's state as its description: neither names
+/// anyone, what the invoice was for does.
+#[test]
+fn a_core_lightning_row_is_titled_by_its_invoice_and_never_by_a_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    let (channel, node) = ("a1".repeat(32), format!("03{}", "b2".repeat(32)));
+    conn.execute_batch(&format!(
+        r#"INSERT INTO workspaces(id,label,created_at) VALUES('w','W','2025');
+        INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','P','2025');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+            VALUES('wal','w','p','Node','coreln','{{}}','2025');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,kind,description,counterparty,raw_json,created_at) VALUES
+            ('1','w','p','wal','1','2025-01-05T00:00:00Z','inbound','BTC',1000,0,'cln_invoice','Lunch, table 4','{channel}','{{}}','2025'),
+            ('2','w','p','wal','2','2025-01-04T00:00:00Z','inbound','BTC',1000,0,'cln_invoice','paid','{channel}','{{}}','2025'),
+            ('3','w','p','wal','3','2025-01-03T00:00:00Z','outbound','BTC',1000,0,'cln_pay','complete','{node}','{{}}','2025'),
+            ('4','w','p','wal','4','2025-01-02T00:00:00Z','outbound','BTC',1000,0,'cln_pay','complete','Bakery','{{}}','2025'),
+            ('5','w','p','wal','5','2025-01-01T00:00:00Z','inbound','BTC',1000,0,'deposit','complete','{channel}','{{}}','2025');"#
+    ))
+    .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let page = execute(conn, &scope, "ui.transactions.list", None).unwrap();
+    let Some(Value::List(txs)) = get(&page, "txs") else {
+        panic!("missing rows")
+    };
+    let titles: Vec<_> = txs.iter().map(|tx| get(tx, "counter").cloned()).collect();
+    let expected = [
+        "Lunch, table 4",
+        "Core Lightning invoice",
+        "Core Lightning payment",
+        "Bakery",
+        channel.as_str(),
+    ];
+    assert_eq!(titles, expected.map(|title| Some(s(title))));
+}

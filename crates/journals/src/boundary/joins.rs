@@ -121,6 +121,59 @@ pub(super) fn differences(
     }
     Ok(json!(differences))
 }
+/// Whether every balance difference is exactly the principal of movements that
+/// are no tax event by design: a loan leg or channel funding keeps its basis
+/// in the wallet it left, while its network fee is booked. Anything else, or a
+/// single msat more or less, is an open balance issue.
+pub(crate) fn explained(
+    c: &super::RenderOperands<'_>,
+    differences: &Value,
+) -> Result<bool, Refusal> {
+    if array(differences).is_empty() {
+        return Ok(true);
+    }
+    let mut ids: BTreeSet<String> = c
+        .loan_legs
+        .iter()
+        .map(|leg| &leg["transaction_id"])
+        .filter(|id| truth(id))
+        .map(string)
+        .collect();
+    ids.extend(
+        c.channel_roles
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, role)| *role == "channel_open" || *role == "channel_close")
+            .map(|(id, _)| id.clone()),
+    );
+    let (observations, postings) = c.quantity_refs();
+    let wallets: HashMap<_, _> = observations
+        .iter()
+        .filter(|o| ids.contains(&string(o.at("transaction_id"))))
+        .map(|o| (string(o.at("quantity_hash")), string(o.at("wallet_id"))))
+        .collect();
+    let mut principal = BTreeMap::<_, BalanceSum>::new();
+    for posting in &postings {
+        // The fee goes back to the wallet that paid it: the tax rows keep it.
+        if let Some(wallet) = wallets.get(&string(posting.at("observation_hash"))) {
+            if *posting.at("location_kind") == "wallet" || *posting.at("location_kind") == "fee" {
+                principal
+                    .entry((wallet.clone(), string(posting.at("asset"))))
+                    .or_default()
+                    .add(posting.at("amount_msat"))?;
+            }
+        }
+    }
+    for d in array(differences) {
+        let key = (string(&d["wallet_id"]), string(&d["asset"]));
+        let moved = principal.get(&key).map(BalanceSum::value);
+        if moved != Some(int(&d["canonical_msat"])? - int(&d["current_msat"])?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 // Most wallet totals fit i128. Promote before overflow, retaining arbitrary
 // precision for historical quantities without allocating a BigInt per posting.
 #[derive(Default)]
@@ -554,6 +607,37 @@ mod tests {
         let operands = super::super::RenderOperands::from_json(c);
         let (observations, postings) = operands.quantity_refs();
         super::differences(&operands, &observations, &postings, holdings)
+    }
+
+    #[test]
+    fn only_the_exact_principal_of_non_events_explains_a_difference() {
+        // A pledge of 1,000 msat with a 10 msat fee, and an ordinary receipt.
+        let mut c = json!({
+            "loan_legs": [{"transaction_id": "pledge", "role": "collateral_lock"}],
+            "channel_roles": {}, "quantity_state": {"projection": {
+                "observations": [
+                    {"quantity_hash": "h1", "transaction_id": "pledge", "wallet_id": "cold"},
+                    {"quantity_hash": "h2", "transaction_id": "buy", "wallet_id": "cold"}],
+                "postings": [
+                    {"observation_hash": "h1", "location_kind": "wallet", "location_id": "cold", "asset": "BTC", "amount_msat": -1010},
+                    {"observation_hash": "h1", "location_kind": "fee", "location_id": "network_fee", "asset": "BTC", "amount_msat": 10},
+                    {"observation_hash": "h1", "location_kind": "external", "location_id": "lender", "asset": "BTC", "amount_msat": 1000},
+                    {"observation_hash": "h2", "location_kind": "wallet", "location_id": "cold", "asset": "BTC", "amount_msat": 5000}]}}});
+        let check = |c: &Value, wallet: &str, current: i64| {
+            let differences = json!([{"wallet_id": wallet, "asset": "BTC",
+                "canonical_msat": 3990, "current_msat": current}]);
+            explained(&super::super::RenderOperands::from_json(c), &differences).unwrap()
+        };
+        assert!(check(&c, "cold", 4990));
+        assert!(!check(&c, "cold", 4991));
+        assert!(!check(&c, "hot", 4990));
+        c["loan_legs"] = json!([]);
+        assert!(!check(&c, "cold", 4990));
+        // Channel funding is the same kind of movement; a payment is not.
+        c["channel_roles"] = json!({"pledge": "channel_open"});
+        assert!(check(&c, "cold", 4990));
+        c["channel_roles"] = json!({"pledge": "payment"});
+        assert!(!check(&c, "cold", 4990));
     }
 
     #[test]

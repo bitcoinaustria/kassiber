@@ -34,7 +34,6 @@ pub(crate) fn rows(conn: &Connection, sql: &str, params: impl Params) -> Result<
     let mut statement = conn.prepare(sql).map_err(sql_error)?;
     let names: Vec<String> = statement
         .column_names()
-        .iter()
         .map(|name| (*name).to_owned())
         .collect();
     let mut cursor = statement.query(params).map_err(sql_error)?;

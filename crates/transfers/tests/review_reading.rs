@@ -115,7 +115,6 @@ fn desktop_pair_readings_refuse_ambiguous_reviews_and_foreign_profiles() {
         .unwrap();
     let columns: Vec<String> = statement
         .column_names()
-        .iter()
         .map(|name| name.to_string())
         .collect();
     let mut duplicate: Vec<SqlValue> = statement

@@ -17,16 +17,13 @@ test-harness = ["kassiber-net/test-observer", "kassiber-net/test-support"]
 name = "client_fixture"
 required-features = ["test-harness"]
 
-[[example]]
-name = "lightning_fixture"
-required-features = ["test-harness"]
-
 [dependencies]
 kassiber-paths = { path = "../paths" }
 kassiber-net = { path = "../net" }
 kassiber-envelope = { path = "../envelope" }
 kassiber-pyjson = { path = "../pyjson" }
 kassiber-pytext = { path = "../pytext" }
+kassiber-pydecimal = { path = "../pydecimal" }
 # Withholds what a request carried from what the server sends back.
 kassiber-credentials = { path = "../credentials" }
 serde_json = "1"

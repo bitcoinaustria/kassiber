@@ -922,10 +922,15 @@ impl App {
     }
 
     /// Something the screen waits for is in flight (the route progress line): a request other
-    /// than an assistant answer, or a book refresh's replies held until they swap in together.
+    /// than an assistant answer or a planned sale's next figure (it shows its own wait),
+    /// or a book refresh's replies held until they swap in together.
     /// Read from the requests themselves, so no path can leave it on (or off) by miscounting.
     pub fn foreground_busy(&self) -> bool {
-        !self.cycle.held.is_empty() || self.pending.values().any(|(_, kind, _)| kind != "ai.chat")
+        !self.cycle.held.is_empty()
+            || self
+                .pending
+                .values()
+                .any(|(tag, kind, _)| kind != "ai.chat" && !self.reports.plan.follows_up(tag))
     }
 
     fn deliver_held(&mut self) {
@@ -1510,6 +1515,9 @@ impl App {
             if kind == "ui.profiles.snapshot" {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
+            }
+            if kind == "ui.backends.settings.list" {
+                crate::shell::servers_read(self, &reply.data);
             }
             self.reads.insert_rc(kind, Rc::clone(&reply));
         }

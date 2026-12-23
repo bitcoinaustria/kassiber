@@ -186,6 +186,8 @@ fn backend_wallet_and_btcpay_provenance_references_block_deletion() {
     let pid = text(&p, "id");
     let wid = text(&p, "workspace_id");
     f.book.connection().execute("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('wallet',?,?,'Settlement','address_list','{\"btcpay_provenance\":[{\"backend\":\" PRIVATE \"}]}','t')",[wid,pid]).unwrap();
+    // Routing ignores the name's case, so its references do too.
+    f.book.connection().execute("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('direct',?,?,'Till','address_list','{\"backend\":\"Private\"}','t')",[text(&p, "workspace_id"),text(&p, "id")]).unwrap();
     let err = c
         .execute(
             f.book.connection(),
@@ -197,7 +199,10 @@ fn backend_wallet_and_btcpay_provenance_references_block_deletion() {
     assert_eq!(err.code, "conflict");
     assert_eq!(
         get(err.details.as_ref().unwrap(), "wallet_refs"),
-        Some(&Value::List(vec![s("Main/Book/Settlement")]))
+        Some(&Value::List(vec![
+            s("Main/Book/Settlement"),
+            s("Main/Book/Till")
+        ]))
     );
 }
 

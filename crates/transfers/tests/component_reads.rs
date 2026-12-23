@@ -32,7 +32,7 @@ fn dump(c: &Connection) -> Value {
     let tables:Vec<String>=c.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").unwrap().query_map([],|r|r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
     dict(tables.iter().map(|t| {
         let mut stmt = c.prepare(&format!("SELECT * FROM \"{t}\"")).unwrap();
-        let names: Vec<_> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+        let names: Vec<_> = stmt.column_names().map(|n| n.to_string()).collect();
         let mut cursor = stmt.query([]).unwrap();
         let mut result = Vec::new();
         while let Some(row) = cursor.next().unwrap() {

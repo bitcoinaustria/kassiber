@@ -325,7 +325,7 @@ pub(super) fn preview(
 /// `assumed_btc_price`: absent, null or empty for market prices, else a positive amount in
 /// the book's currency (a decimal string or an integer), at most cent precision and below
 /// a trillion.
-pub(crate) fn assumed_price(args: &Value) -> Result<Option<Decimal>> {
+pub fn assumed_price(args: &Value) -> Result<Option<Decimal>> {
     let raw = value(args, "assumed_btc_price");
     let invalid = || {
         AppError::new("validation", "Invalid assumed BTC price")
@@ -1120,6 +1120,21 @@ mod tests {
             conn.execute_batch("SAVEPOINT exit_vector").unwrap();
             conn.execute_batch(case["sql"].as_str().unwrap()).unwrap();
             let args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
+            if case["name"] == "wallet-transfer-priced" {
+                // The vectors predate prices of other coins
+                // (docs/reference/price-history.md): recorded without one,
+                // where the book's own rate now values the holding.
+                let report = execute_with_sources(conn, "reports.exit-tax", &args, &Fixed).unwrap();
+                assert!(
+                    encoded(&report).contains(
+                        r#""asset": "OTHER", "pair": "OTHER-EUR", "rate": 12.0, "source": "cache""#
+                    ),
+                    "{}",
+                    encoded(&report)
+                );
+                conn.execute("DELETE FROM rates_cache WHERE pair='OTHER-EUR'", [])
+                    .unwrap();
+            }
             let result = execute_with_sources(conn, "reports.exit-tax", &args, &Fixed);
             if case["expected"].get("error").is_some() {
                 let expected =

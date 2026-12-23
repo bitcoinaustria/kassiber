@@ -1683,7 +1683,8 @@
     "syncFirst": "Sync this wallet, then check again. Saved checks stay as they are.",
     "mixedKeys": "Different keys signed different inputs, so this payment can't be attributed to one set of signers.",
     "notVerified": "The stored transaction couldn't be verified. Kassiber checks standard signatures by this wallet's keys over the whole transaction, on every input.",
-    "failed": "The signatures couldn't be checked. Reload the payment and try again."
+    "failed": "The signatures couldn't be checked. Reload the payment and try again.",
+    "share": "Share the names of the keys that signed this payment with the AI provider? Transaction {{transaction}}"
   },
   "raw": {
     "title": "Raw transaction",
