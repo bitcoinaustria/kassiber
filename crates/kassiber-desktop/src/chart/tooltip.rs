@@ -6,8 +6,8 @@ use rune_kit::{Placement, popover};
 
 use super::data::{AFlow, BasisCoverage, Pt};
 use super::plot::Ctx;
-use super::tip_place::{PillBand, place, rows_that_fit};
-use super::{ChartPopup, View, flow_color};
+use super::tip_place::{place, rows_that_fit};
+use super::{ChartPopup, Lens, View, change_tone, flow_color, percent};
 use crate::app::App;
 use crate::format::{self, Day};
 use crate::i18n::{t, tc, tr};
@@ -40,6 +40,22 @@ fn card(tk: &Tk, min_w: f32, max_w: f32, pad: f32) -> El {
             color: Color::BLACK.alpha(if tk.dark { 0.35 } else { 0.1 }),
             ..Shadow::default()
         })
+}
+
+/// [`kv`] for what is good to know but not the card's point: smaller, and grey throughout.
+fn kv_quiet(tk: &Tk, label: &str, value: String, hidden: bool) -> El {
+    let st = tk.t2xs(400.0).features("'tnum' 1");
+    row()
+        .w_full()
+        .gap(12.0)
+        .justify_between()
+        .child(
+            text(label.to_owned())
+                .font(st)
+                .color(tk.muted_fg)
+                .single_line(),
+        )
+        .child(sensitive(value, st, tk.muted_fg, hidden))
 }
 
 /// A label and its value on one row. The label and an amount stay whole.
@@ -93,32 +109,6 @@ fn chip_box(tk: &Tk) -> El {
     row().px(6.0).py(1.0).radius(tk.r(0.25)).fill(tk.muted)
 }
 
-/// The tag and transaction-id chips under a single event. The id is whole and cut in the
-/// middle to the card's width, so both of its ends stay. While amounts or everything is
-/// hidden the id chip is left out: no part of the id shows, not even blurred.
-fn chips(tk: &Tk, tag: Option<&str>, id: Option<&str>, hide: bool) -> Option<El> {
-    let tag = tag.filter(|t| !t.is_empty());
-    let id = id.filter(|i| !i.is_empty() && !hide);
-    if tag.is_none() && id.is_none() {
-        return None;
-    }
-    let mut chips = row().w_full().min_w(0.0).gap(6.0).flex_wrap();
-    if let Some(tag) = tag {
-        chips = chips.child(chip(tk, tag.to_owned()));
-    }
-    if let Some(id) = id {
-        chips = chips.child(
-            chip_box(tk).shrink().child(
-                line(id, Cut::Middle)
-                    .font(tk.t2xs(500.0).mono())
-                    .color(tk.muted_fg)
-                    .shrink(),
-            ),
-        );
-    }
-    Some(chips)
-}
-
 /// What the view measured for the hover card: its last laid-out size and event-list height,
 /// the plot's window origin, and the window's size.
 #[derive(Clone, Copy, Debug, Default)]
@@ -136,34 +126,14 @@ pub struct TipEnv {
 pub struct TipPlan {
     size: [f32; 2],
     window: [f32; 2],
-    /// The crosshair's date pill under the plot (top, bottom, left, right in plot points);
-    /// `None` without the crosshair.
-    pill: Option<[f32; 4]>,
-    plot_y: (f32, f32),
     delta: rune::Live<[f32; 2]>,
 }
 
 impl TipPlan {
-    /// The card's offset from the pointer at `local` (plot points), which is at `win` in the
-    /// window.
-    fn delta_at(&self, local: [f32; 2], win: [f32; 2]) -> [f32; 2] {
-        let (ox, oy) = (win[0] - local[0], win[1] - local[1]);
-        let shown = local[1] >= self.plot_y.0 && local[1] <= self.plot_y.1;
-        let pill = self
-            .pill
-            .filter(|_| shown)
-            .map(|[top, bottom, left, right]| PillBand {
-                top: top + oy,
-                bottom: bottom + oy,
-                left: left + ox,
-                right: right + ox,
-            });
-        let at = place(win, self.size, self.window, pill);
-        [at[0] - win[0], at[1] - win[1]]
-    }
-    /// The pointer moved to `local` (plot points), `win` in the window: the card follows.
-    pub fn follow(&self, local: [f32; 2], win: [f32; 2]) {
-        self.delta.set(self.delta_at(local, win));
+    /// The pointer moved to `win` in the window: the card follows.
+    pub fn follow(&self, win: [f32; 2]) {
+        let at = place(win, self.size, self.window);
+        self.delta.set([at[0] - win[0], at[1] - win[1]]);
     }
 }
 
@@ -217,18 +187,14 @@ pub fn tooltip(c: &Ctx, env: &TipEnv) -> Option<Tip> {
     } else {
         [1440.0, 900.0]
     };
-    let f = c.frame;
     let plan = TipPlan {
         size,
         window,
-        pill: pill_band(c),
-        plot_y: (f.top, f.bottom),
         delta: ui.tip_delta[v].clone(),
     };
     let local = ui.tip_pos.get();
     let origin = env.origin.unwrap_or([0.0, 0.0]);
-    plan.delta
-        .set(plan.delta_at(local, [origin[0] + local[0], origin[1] + local[1]]));
+    plan.follow([origin[0] + local[0], origin[1] + local[1]]);
     let at = format!("chart-tip-at-{v}");
     // A point that rides the pointer inside the plot (and the plot through any scroll).
     let anchor = rune::el()
@@ -259,32 +225,6 @@ pub fn tooltip(c: &Ctx, env: &TipEnv) -> Option<Tip> {
     Some(Tip { anchor, card, plan })
 }
 
-/// The crosshair's date pill under the plot, in plot points: where the plot draws it, on the
-/// hovered column and clamped inside the plot (`plot::date_pill_span`).
-fn pill_band(c: &Ctx) -> Option<[f32; 4]> {
-    let ui = &c.app.chart;
-    if !ui.crosshair {
-        return None;
-    }
-    let f = c.frame;
-    let i = ui.hover[c.view as usize]?;
-    let p = c.geo.plot.get(i)?;
-    let label = c
-        .geo
-        .display
-        .get(c.geo.display_of(i))
-        .map(|p| {
-            Day::parse(&p.date)
-                .map(|d| d.long_ui())
-                .unwrap_or_else(|| p.detail.clone())
-        })
-        .unwrap_or_default();
-    let (left, right) = super::plot::date_pill_span(&f, &label, c.x(i, p));
-    let mid = f.bottom + super::plot::DATE_PILL_DY;
-    let half = super::plot::TAG_H / 2.0;
-    Some([mid - half, mid + half, left, right])
-}
-
 /// How many of a merged dot's events the card lists: 8, fewer when the window is too short
 /// for the card (its height without the list measured from the last layout).
 fn event_rows(c: &Ctx, p: &Pt, env: &TipEnv) -> usize {
@@ -310,18 +250,15 @@ fn event_rows(c: &Ctx, p: &Pt, env: &TipEnv) -> usize {
 /// The most events a merged dot's card lists.
 pub(super) const MAX_ROWS: usize = 8;
 
-fn status_text(status: Option<TxStatus>, conf: Option<f64>) -> String {
-    match status {
-        Some(TxStatus::Confirmed) => tc(
-            "overview:tooltip.confirmations",
-            conf.unwrap_or(0.0) as usize,
-            &[],
-        ),
-        Some(TxStatus::Pending) => t("overview:txStatus.pending"),
-        Some(TxStatus::Review) => t("overview:txStatus.review"),
-        Some(TxStatus::Failed) => t("overview:txStatus.failed"),
-        None => t("overview:tooltip.unknown"),
-    }
+/// A transaction's state when it needs a look; a confirmed one needs no word.
+fn status_text(status: Option<TxStatus>) -> Option<String> {
+    let key = match status? {
+        TxStatus::Confirmed => return None,
+        TxStatus::Pending => "overview:txStatus.pending",
+        TxStatus::Review => "overview:txStatus.review",
+        TxStatus::Failed => "overview:txStatus.failed",
+    };
+    Some(t(key))
 }
 
 fn type_label(label: &str) -> String {
@@ -402,8 +339,17 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
         .child(text(e.flow.label()).font(tk.txs(600.0)).color(tk.fg));
     if merged {
         head_left = head_left.child(chip(tk, tc("overview:tooltip.mergedEvents", e.count, &[])));
-    } else if let Some(kind) = &e.tx_type {
-        head_left = head_left.child(chip(tk, type_label(kind)));
+    } else {
+        let kind = e.tx_type.as_deref().map(type_label);
+        // An import often tags a row with its type: one chip says it.
+        let tag = e.tag.clone().filter(|tag| {
+            !tag.is_empty()
+                && [kind.as_deref(), e.tx_type.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .all(|k| !k.eq_ignore_ascii_case(tag))
+        });
+        head_left = head_left.children(kind.into_iter().chain(tag).map(|l| chip(tk, l)));
     }
     let mut right = col().items_end();
     if let Some(cap) = caption {
@@ -415,6 +361,16 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
         tone,
         hide,
     ));
+    if !merged {
+        // What the amount was worth that day. A merged dot's net has no such figure: its events
+        // happened at many prices.
+        right = right.child(sensitive(
+            format::fiat(e.fiat, c.cur),
+            tk.txs(400.0).features("'tnum' 1"),
+            tk.muted_fg,
+            hide,
+        ));
+    }
     let mut card = card(tk, 280.0, 320.0, 12.0).child(
         row()
             .w_full()
@@ -482,31 +438,29 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
         card = card.child(list);
     }
     let mut rows = col().w_full().gap(4.0);
+    if merged {
+        rows = rows.child(kv(
+            tk,
+            &t("overview:tooltip.fiatVolume"),
+            format::fiat(e.fiat, c.cur),
+            hide,
+            None,
+        ));
+    }
+    rows = rows.child(kv(
+        tk,
+        &t("overview:tooltip.btcPrice"),
+        format::fiat_whole(p.price, c.cur),
+        false,
+        None,
+    ));
     if let Some(a) = &e.account {
-        rows = rows.child(kv_name(tk, &t("overview:tooltip.source"), a));
+        rows = rows.child(kv_name(tk, &t("overview:tooltip.wallet"), a));
     }
     if let Some(cp) = &e.counter {
         rows = rows.child(kv_name(tk, &t("overview:tooltip.counterparty"), cp));
     }
-    rows = rows.child(kv(
-        tk,
-        &t(if merged {
-            "overview:tooltip.fiatVolume"
-        } else {
-            "overview:tooltip.fiatValue"
-        }),
-        format::fiat(e.fiat, c.cur),
-        hide,
-        None,
-    ));
-    rows = rows.child(kv(
-        tk,
-        &t("overview:tooltip.btcPrice"),
-        format::fiat_price(p.price, c.cur),
-        false,
-        None,
-    ));
-    if e.fee > 0.0 {
+    if e.fee > 0.0 && (merged || e.flow != AFlow::Fee) {
         rows = rows.child(kv(
             tk,
             &t("overview:tooltip.fee"),
@@ -515,35 +469,39 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
             None,
         ));
     }
-    rows = rows.child(kv(
-        tk,
-        &t("overview:tooltip.positionAfter"),
-        format::btc(p.balance, 8, false),
-        hide,
-        None,
-    ));
+    if let Some(status) = status_text(e.status) {
+        rows = rows.child(kv(
+            tk,
+            &t("overview:tooltip.status"),
+            status,
+            false,
+            Some(tk.warn.text),
+        ));
+    }
     let avg = if p.coverage == BasisCoverage::Incomplete {
         None
     } else {
         p.avg_cost
     };
-    rows = rows.child(kv(
-        tk,
-        &t("overview:tooltip.avgBasisAfter"),
-        avg.map(|v| format::fiat_price(v, c.cur))
-            .unwrap_or_else(|| "—".into()),
-        hide,
-        None,
-    ));
-    if e.status.is_some() || !merged {
-        rows = rows.child(kv(
-            tk,
-            &t("overview:tooltip.status"),
-            status_text(e.status, e.conf),
-            false,
-            None,
-        ));
-    }
+    // The holdings after it are nowhere else in the app, so they stay, under the rest.
+    rows = rows.child(
+        col()
+            .w_full()
+            .pt(2.0)
+            .gap(2.0)
+            .child(kv_quiet(
+                tk,
+                &t("overview:tooltip.positionAfter"),
+                format::btc(p.balance, 8, false),
+                hide,
+            ))
+            .child(kv_quiet(
+                tk,
+                &t("overview:tooltip.avgBasisAfter"),
+                avg.map_or_else(|| "—".into(), |v| format::fiat_whole(v, c.cur)),
+                hide,
+            )),
+    );
     card = card.child(rows);
     if p.coverage == BasisCoverage::Incomplete {
         card = card.child(
@@ -554,69 +512,96 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
                 .w(296.0),
         );
     }
-    if let Some(chips) = chips(tk, e.tag.as_deref(), e.id.as_deref(), hide) {
-        card = card.child(chips);
-    }
     card
 }
 
+/// A day without a transaction of its own: first what the lens is about, then the rest.
 fn base_card(c: &Ctx, p: &Pt) -> El {
     let tk = c.tk;
     let hide = c.hide;
     let incomplete = p.coverage == BasisCoverage::Incomplete;
-    let avg = if incomplete { None } else { p.avg_cost };
-    let unreal = if incomplete {
-        ("—".to_owned(), tk.fg)
-    } else {
-        let pct = if p.cost_basis != 0.0 {
-            format!(
-                " ({}{:.1}%)",
-                if p.unrealized >= 0.0 { "+" } else { "\u{2212}" },
-                (p.unrealized / p.cost_basis.abs() * 100.0).abs()
+    let dash = || "—".to_owned();
+    let gain = (!incomplete).then_some(p.unrealized);
+    let gain_pct = gain
+        .filter(|_| p.cost_basis != 0.0)
+        .map(|g| g / p.cost_basis.abs() * 100.0);
+    let avg = p.avg_cost.filter(|_| !incomplete);
+    let lead = |label: &str, value: String, hidden: bool| {
+        row()
+            .w_full()
+            .gap(12.0)
+            .items_end()
+            .justify_between()
+            .child(
+                text(t(label))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .single_line(),
             )
-        } else {
-            String::new()
-        };
-        (
-            format!("{}{}", format::signed_fiat(p.unrealized, c.cur), pct),
-            if p.unrealized >= 0.0 {
-                tk.good.solid
-            } else {
-                tk.kb_accent
-            },
-        )
+            .child(sensitive(
+                value,
+                tk.tsm(600.0).features("'tnum' 1"),
+                tk.fg,
+                hidden,
+            ))
     };
-    let mut card = card(tk, 220.0, 300.0, 10.0)
+    let price = format::fiat_whole(p.price, c.cur);
+    let balance = format::btc(p.balance, 8, false);
+    let tone = gain.map(|g| change_tone(tk, g));
+    let quiet = |label: &str, value: String, hidden: bool| kv_quiet(tk, &t(label), value, hidden);
+    let gain_label = |with_pct: bool| {
+        gain.map_or_else(dash, |g| {
+            let v = format::signed_fiat(g, c.cur);
+            match gain_pct.filter(|_| with_pct) {
+                Some(pct) => format!("{v} ({})", percent(pct)),
+                None => v,
+            }
+        })
+    };
+    let rows: Vec<El> = match c.geo.lens {
+        Lens::Price => vec![
+            lead("overview:tooltip.btcPrice", price, false),
+            // The price against the average cost is the unrealized gain's percentage.
+            kv(
+                tk,
+                &t("overview:tooltip.overCost"),
+                gain_pct.map_or_else(dash, percent),
+                hide,
+                tone,
+            ),
+            quiet(
+                "overview:tooltip.avgBasis",
+                avg.map_or_else(dash, |v| format::fiat_whole(v, c.cur)),
+                hide,
+            ),
+            quiet("overview:tooltip.btcBalance", balance, hide),
+            quiet("overview:tooltip.unrealized", gain_label(false), hide),
+        ],
+        Lens::Balance => vec![
+            lead("overview:tooltip.btcBalance", balance, hide),
+            kv(
+                tk,
+                &t("overview:tooltip.fiatValue"),
+                if p.value_eur > 0.0 || p.balance == 0.0 {
+                    format::fiat(p.value_eur, c.cur)
+                } else {
+                    dash()
+                },
+                hide,
+                None,
+            ),
+            quiet("overview:tooltip.btcPrice", price, false),
+            quiet(
+                "overview:tooltip.avgBasis",
+                avg.map_or_else(dash, |v| format::fiat_whole(v, c.cur)),
+                hide,
+            ),
+            quiet("overview:tooltip.unrealized", gain_label(true), hide),
+        ],
+    };
+    let mut card = card(tk, 240.0, 300.0, 10.0)
         .child(text(p.detail.clone()).font(tk.txs(600.0)).color(tk.fg))
-        .child(kv(
-            tk,
-            &t("overview:tooltip.btcBalance"),
-            format::btc(p.balance, 8, false),
-            hide,
-            None,
-        ))
-        .child(kv(
-            tk,
-            &t("overview:tooltip.btcPrice"),
-            format::fiat_price(p.price, c.cur),
-            false,
-            None,
-        ))
-        .child(kv(
-            tk,
-            &t("overview:tooltip.avgBasis"),
-            avg.map(|v| format::fiat_price(v, c.cur))
-                .unwrap_or_else(|| "—".into()),
-            hide,
-            None,
-        ))
-        .child(kv(
-            tk,
-            &t("overview:tooltip.unrealized"),
-            unreal.0,
-            hide,
-            Some(unreal.1),
-        ));
+        .children(rows);
     if incomplete {
         card = card.child(
             text(basis_hint())
@@ -837,6 +822,7 @@ mod tests {
                 amount_sat: 50_000_000.0,
                 eur: Some(30_000.0),
                 conf: 6.0,
+                tag: "deposit".into(),
                 ..Tx::default()
             }],
             ..Snapshot::default()
@@ -844,13 +830,14 @@ mod tests {
     }
 
     /// The single-event hover card in `privacy`, laid out on its own.
-    fn event_card(privacy: Privacy) -> Vec<rune::ElementInfo> {
+    fn event_card(privacy: Privacy, edit: fn(&mut Tx)) -> Vec<rune::ElementInfo> {
         elements(400.0, move || {
             let mut app = crate::app::tests::quiet_app();
             app.prefs.privacy = privacy;
             app.chart.group = false;
             app.chart.set_period(crate::chart::Period::All);
-            let s = book();
+            let mut s = book();
+            edit(&mut s.activity_txs[0]);
             let g = geo(&app.chart, &s, View::Compact);
             let m = g
                 .markers
@@ -865,13 +852,20 @@ mod tests {
                 view: View::Compact,
                 frame: Frame::new(782.0, 300.0, false, false, false),
                 hide: app.prefs.hide_sensitive(),
-                vis: app.chart.vis,
+                vis: app.chart.vis[0],
                 active: None,
                 cur: "EUR",
                 backing: tk.card,
             };
             super::event_card(&c, m, super::MAX_ROWS).key("card")
         })
+    }
+
+    fn texts(els: &[rune::ElementInfo]) -> Vec<&str> {
+        els.iter()
+            .flat_map(|e| [e.text.as_deref(), e.label.as_deref(), e.help.as_deref()])
+            .flatten()
+            .collect()
     }
 
     /// The card's right edge.
@@ -883,34 +877,27 @@ mod tests {
         card.rect[0] + card.rect[2]
     }
 
-    /// In Normal mode the card's id chip holds the whole transaction id (cut in the middle to
-    /// fit, so both of its ends show). In Hide amounts and Hide all, no text in the card holds
-    /// any part of it: not the whole, its start or its end.
     #[test]
-    fn the_event_card_shows_its_id_only_in_normal_mode() {
-        let els = event_card(Privacy::Normal);
-        let id = els
+    fn the_event_card_is_short_and_says_only_what_needs_a_look() {
+        let els = event_card(Privacy::Normal, |_| ());
+        let shown = texts(&els);
+        // The transaction's page has the id and the confirmations.
+        assert!(!shown.iter().any(|s| s.contains(&TXID[..6])));
+        assert!(!shown.contains(&"Status"), "{shown:?}");
+        // The type and an equal tag are one chip.
+        assert_eq!(shown.iter().filter(|s| **s == "Deposit").count(), 1);
+        let worth = els
             .iter()
-            .find(|e| e.text.as_deref() == Some(TXID))
-            .expect("the whole id is the chip's text");
-        assert!(
-            id.rect[0] + id.rect[2] <= card_right(&els) + 0.5,
-            "the id stays inside the card: {:?}",
-            id.rect
-        );
-        for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
-            let els = event_card(privacy);
-            let shown: Vec<&str> = els
-                .iter()
-                .flat_map(|e| [e.text.as_deref(), e.label.as_deref(), e.help.as_deref()])
-                .flatten()
-                .collect();
-            assert!(!shown.is_empty(), "{privacy:?}: the card renders");
-            for s in &shown {
-                for part in [&TXID[..6], &TXID[TXID.len() - 6..], &TXID[20..30]] {
-                    assert!(!s.contains(part), "{privacy:?}: {s:?} shows {part}");
-                }
-            }
+            .find(|e| e.text.as_deref() == Some("€\u{a0}30.000,00"))
+            .expect("what it was worth");
+        assert!(worth.rect[0] + worth.rect[2] <= card_right(&els) + 0.5);
+        let els = event_card(Privacy::Normal, |tx| {
+            tx.conf = 0.0;
+            tx.tag = "Rent".into();
+        });
+        let shown = texts(&els);
+        for s in ["Status", "Pending", "Deposit", "Rent"] {
+            assert!(shown.contains(&s), "{s}: {shown:?}");
         }
     }
 }

@@ -443,7 +443,6 @@ pub struct Ev {
     pub counter: Option<String>,
     pub tag: Option<String>,
     pub status: Option<TxStatus>,
-    pub conf: Option<f64>,
     pub id: Option<String>,
     pub tx_id: Option<String>,
     pub count: usize,
@@ -452,6 +451,23 @@ pub struct Ev {
     /// Share the underlying events with the series, in navigation order.
     pub members: Vec<Arc<Ev>>,
     pub tooltip_rows: Box<[usize]>,
+}
+
+impl Ev {
+    /// What the dot's size stands for: the largest amount in it that came in or went out. A
+    /// move between own wallets or a swap leaves the holdings as they were, so its dot stays
+    /// small however much it moved.
+    pub fn weight(&self) -> f64 {
+        let own = |e: &Ev| match e.flow {
+            AFlow::Movement => 0.0,
+            _ => e.size,
+        };
+        if self.members.is_empty() {
+            own(self)
+        } else {
+            self.members.iter().map(|e| own(e)).fold(0.0, f64::max)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -751,7 +767,6 @@ pub fn build(s: &Snapshot, evs: &[Event]) -> Arc<Vec<Pt>> {
                 counter: Some(tx.counter.clone()).filter(|v| !v.is_empty()),
                 tag: Some(tx.tag.clone()).filter(|v| !v.is_empty()),
                 status: Some(model::tx_status(tx)),
-                conf: Some(tx.conf),
                 id: Some(
                     tx.explorer_id
                         .as_ref()
@@ -1032,7 +1047,6 @@ fn merged(group: &[&Pt]) -> Pt {
         counter: None,
         tag: None,
         status: None,
-        conf: None,
         id: None,
         tx_id: None,
         count: group.len(),
@@ -1143,6 +1157,14 @@ pub fn price_change(points: &[Pt]) -> Option<PriceChange> {
         to: last.price,
         value: value.iter().all(|v| v.is_finite()).then_some(value),
     })
+}
+
+/// The close at display point `i`, or the last one before it: a transaction's own point holds
+/// the rate it was booked at, not the market's close.
+pub fn close_at(display: &[Pt], i: usize) -> Option<f64> {
+    let close = |p: &Pt| p.l_price.filter(|v| v.is_finite() && *v > 0.0);
+    let i = i.min(display.len().checked_sub(1)?);
+    (display[..=i].iter().rev().find_map(close)).or_else(|| display[i..].iter().find_map(close))
 }
 
 /// A labelled close: its display index and price.
@@ -1292,7 +1314,8 @@ pub fn flows(moves: &[(f64, AFlow, f64)], w: Win) -> (FlowStep, Vec<Flow>) {
 
 /// Puts the dots on the drawn price line: each takes the line's value at its own moment, so it
 /// touches the line where the line is thinned or a day has no close.
-pub fn ride_price(markers: &mut [Pt], plot: &[Pt]) {
+/// Between two closes it runs as the line does: straight on the axis, `log` or not.
+pub fn ride_price(markers: &mut [Pt], plot: &[Pt], log: bool) {
     let line: Vec<(f64, f64)> = plot
         .iter()
         .filter_map(|p| Some((p.sort_ms, p.l_price.filter(|v| v.is_finite())?)))
@@ -1301,7 +1324,14 @@ pub fn ride_price(markers: &mut [Pt], plot: &[Pt]) {
         let t = marker_ms(m);
         let i = line.partition_point(|p| p.0 < t);
         let v = match (i.checked_sub(1).map(|i| line[i]), line.get(i).copied()) {
-            (Some(a), Some(b)) => a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0).max(1.0),
+            (Some(a), Some(b)) => {
+                let s = (t - a.0) / (b.0 - a.0).max(1.0);
+                if log {
+                    a.1 * (b.1 / a.1).powf(s)
+                } else {
+                    a.1 + (b.1 - a.1) * s
+                }
+            }
             (Some(p), None) | (None, Some(p)) => p.1,
             (None, None) => f64::NAN,
         };
