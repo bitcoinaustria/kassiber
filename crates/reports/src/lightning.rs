@@ -167,6 +167,54 @@ fn msat(n: i64) -> Value {
     Value::Int(n.into())
 }
 
+/// The calendar step of the series: about 10 to 45 steps over any range.
+#[derive(Clone, Copy)]
+enum Step {
+    Day,
+    Week,
+    Month,
+    Quarter,
+}
+
+impl Step {
+    /// The step for a range of `days` days.
+    fn over(days: i64) -> Self {
+        match days {
+            ..=45 => Self::Day,
+            46..=190 => Self::Week,
+            191..=1100 => Self::Month,
+            _ => Self::Quarter,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Day => "day",
+            Self::Week => "week",
+            Self::Month => "month",
+            Self::Quarter => "quarter",
+        }
+    }
+    /// The first day of the step that `day` (days since 1970) falls into;
+    /// weeks start on Monday, all in UTC.
+    fn first(self, day: i64) -> i64 {
+        let months = match self {
+            Self::Day => return day,
+            // 1970-01-01 was a Thursday.
+            Self::Week => return day - (day + 3).rem_euclid(7),
+            Self::Month => 1,
+            Self::Quarter => 3,
+        };
+        let text = kassiber_rates::time::epoch(day * DAY).unwrap_or_default();
+        let month: i64 = text.get(5..7).and_then(|m| m.parse().ok()).unwrap_or(1);
+        let first = format!(
+            "{}-{:02}-01",
+            text.get(..4).unwrap_or_default(),
+            (month - 1) / months * months + 1
+        );
+        seconds(&first).map_or(day, |at| at / DAY)
+    }
+}
+
 /// Fees of one channel, or of what no single channel explains.
 #[derive(Clone, Copy, Default)]
 struct Fees {
@@ -210,6 +258,9 @@ struct Record {
     closed: bool,
     txid: String,
     peer: Value,
+    /// What the sync saw: an open channel's `send`, `receive` and `active`,
+    /// the node's `onchain` balance.
+    now: Value,
 }
 
 /// The rows of the wallet's latest sync. A wallet moved to another backend
@@ -244,6 +295,7 @@ fn records(conn: &Connection, connection: &ConnectionRef) -> Result<Vec<Record>>
                 closed: word(row, "status") == "closed",
                 txid: word(row, "txid"),
                 peer: get(&raw, "peer").cloned().unwrap_or(Value::Null),
+                now: raw,
             }
         })
         .collect())
@@ -371,6 +423,70 @@ fn percent(value: i128, scale: i128) -> String {
     format!("{sign}{}.{:02}", hundredths / 100, hundredths % 100)
 }
 
+/// The fees over calendar steps, every step of the range included.
+fn series(from: i64, to: i64, days: &BTreeMap<i64, Fees>) -> Value {
+    // `to` is the first moment after the range.
+    let first = from.div_euclid(DAY);
+    let last = (to - 1).div_euclid(DAY).max(first);
+    let step = Step::over(last - first + 1);
+    let mut steps: BTreeMap<i64, Fees> = BTreeMap::new();
+    for day in first..=last {
+        let fees = steps.entry(step.first(day)).or_default();
+        if let Some(on) = days.get(&day) {
+            fees.add(on);
+        }
+    }
+    let rows = steps
+        .iter()
+        .map(|(day, fees)| {
+            let mut fields = vec![("start", iso(day * DAY))];
+            fields.extend(fees.fields());
+            dict(fields)
+        })
+        .collect();
+    dict([("step", s(step.name())), ("rows", Value::List(rows))])
+}
+
+/// The node at its last sync, whatever range the report covers. What can be
+/// sent and received counts the channels whose peer was connected, and is
+/// null where the node does not say it for every open channel.
+fn now(records: &[Record], states: &[&Record]) -> Value {
+    let open: Vec<&Record> = (states.iter().copied())
+        .filter(|state| !state.closed)
+        .collect();
+    let connected = |state: &Record| truthy(value(&state.now, "active"));
+    let total = |key: &str| {
+        let known = |state: &&Record| matches!(value(&state.now, key), Value::Int(_));
+        if !open.iter().all(known) {
+            return Value::Null;
+        }
+        msat(
+            open.iter()
+                .filter(|state| connected(state))
+                .map(|state| int(&state.now, key))
+                .sum(),
+        )
+    };
+    let node = records.iter().find(|r| r.kind == "node_funds");
+    dict([
+        (
+            "inChannelsMsat",
+            node.map_or(Value::Null, |node| msat(node.amount)),
+        ),
+        (
+            "onchainMsat",
+            node.map_or(Value::Null, |node| value(&node.now, "onchain").clone()),
+        ),
+        ("sendMsat", total("send")),
+        ("receiveMsat", total("receive")),
+        ("openChannels", Value::from(open.len())),
+        (
+            "connectedChannels",
+            Value::from(open.iter().filter(|state| connected(state)).count()),
+        ),
+    ])
+}
+
 pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
     let connection = resolve_connection(conn, args)?;
     let period = Period::new(args)?;
@@ -392,7 +508,7 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
     ]);
     let Some(synced_at) = synced.and_then(|r| r.at) else {
         // Never synced, or last synced by a build that stored none of this.
-        for key in ["period", "summary"] {
+        for key in ["period", "summary", "now", "series"] {
             kassiber_envelope::set(&mut payload, key, Value::Null);
         }
         kassiber_envelope::set(&mut payload, "channels", Value::List(Vec::new()));
@@ -410,6 +526,7 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         }
     }
     let mut fees: BTreeMap<&str, Fees> = BTreeMap::new();
+    let mut days: BTreeMap<i64, Fees> = BTreeMap::new();
     let mut siblings: BTreeMap<&str, i64> = BTreeMap::new();
     for record in records
         .iter()
@@ -438,13 +555,17 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         if at.is_some_and(|at| !period.contains(at)) {
             continue;
         }
-        let fees = fees.entry(slot).or_default();
+        let mut own = Fees::default();
         match record.kind.as_str() {
-            "forward_day" => fees.routing += cost,
-            "rebalance_day" => fees.rebalance += cost,
-            "channel_cost" if is_known => fees.onchain += cost,
-            "channel_cost" => fees.unknown += 1,
-            _ => {}
+            "forward_day" => own.routing = cost,
+            "rebalance_day" => own.rebalance = cost,
+            "channel_cost" if is_known => own.onchain = cost,
+            "channel_cost" => own.unknown = 1,
+            _ => continue,
+        }
+        fees.entry(slot).or_default().add(&own);
+        if let Some(at) = at {
+            days.entry(at.div_euclid(DAY)).or_default().add(&own);
         }
     }
     let mut total = Fees::default();
@@ -489,6 +610,10 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
             ),
             ("openedAt", state.at.map_or(Value::Null, iso)),
             ("closed", Value::Bool(state.closed)),
+            // What it could move at the last sync; null once it is closed.
+            ("sendMsat", value(&state.now, "send").clone()),
+            ("receiveMsat", value(&state.now, "receive").clone()),
+            ("connected", value(&state.now, "active").clone()),
         ];
         fields.extend(fees.fields());
         dict(fields)
@@ -507,6 +632,8 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
     for (key, value) in [
         ("period", dict([("start", iso(from)), ("end", iso(to))])),
         ("summary", dict(summary)),
+        ("now", now(&records, &states)),
+        ("series", series(from, to, &days)),
         ("channels", Value::List(channels)),
         ("unattributed", dict(other.fields())),
     ] {
@@ -643,6 +770,17 @@ pub fn render(report: &Value) -> String {
         "Own payments, not counted",
         sat(value(summary, "paymentFeesMsat")),
     );
+    let now = value(report, "now");
+    for (label, key) in [
+        ("In channels now", "inChannelsMsat"),
+        ("On chain now", "onchainMsat"),
+        ("Can send now", "sendMsat"),
+        ("Can receive now", "receiveMsat"),
+    ] {
+        if !matches!(value(now, key), Value::Null) {
+            row(label, sat(value(now, key)));
+        }
+    }
     let unknown = int(summary, "unknownOnchainFees");
     if unknown > 0 {
         lines.push(String::new());

@@ -437,7 +437,7 @@ pub(crate) fn refresh_failure_for_ai(snapshot: &Value) -> Value {
 /// operator pubkey and every channel and forward identifier (Tier 3 in
 /// docs/reference/lightning-opsec.md) stay out even if the full shape grows.
 pub fn node_snapshot_for_ai(payload: &Value) -> Value {
-    const NODE: [&str; 16] = [
+    const NODE: [&str; 15] = [
         "alias",
         "network",
         "implementationVersion",
@@ -453,9 +453,8 @@ pub fn node_snapshot_for_ai(payload: &Value) -> Value {
         "totalLocalBalanceSat",
         "totalRemoteBalanceSat",
         "totalCapacitySat",
-        "routing",
     ];
-    const CHANNEL: [&str; 15] = [
+    const CHANNEL: [&str; 13] = [
         "capacitySat",
         "localBalanceSat",
         "remoteBalanceSat",
@@ -467,8 +466,6 @@ pub fn node_snapshot_for_ai(payload: &Value) -> Value {
         "openedAt",
         "closedAt",
         "closeKind",
-        "forwardCount",
-        "earnedRoutingSat",
         "htlcCount",
         "lastActivityAt",
     ];
@@ -505,7 +502,6 @@ pub fn node_snapshot_for_ai(payload: &Value) -> Value {
         "totalCapacitySat",
         "channels",
         "closedChannels",
-        "routing",
         "forwards",
     ] {
         let value = match key {
@@ -1432,6 +1428,8 @@ pub fn read_for_ai(
                 ("syncedAt", field("syncedAt")?),
                 ("period", field("period")?),
                 ("summary", field("summary")?),
+                ("now", field("now")?),
+                ("series", field("series")?),
             ]))
         }
         "ui.connections.node.snapshot" => {

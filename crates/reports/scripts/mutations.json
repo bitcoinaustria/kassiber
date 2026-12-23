@@ -12599,5 +12599,45 @@
       "the_csv_has_one_line_per_channel_and_names_no_peer"
     ],
     "rule": "The CSV names no peer."
+  },
+  {
+    "id": "lightning-now-connected",
+    "file": "crates/reports/src/lightning.rs",
+    "find": ".filter(|state| connected(state))\n                .map(",
+    "replace": ".map(",
+    "expect_failing": [
+      "the_current_balances_are_the_latest_syncs_own"
+    ],
+    "rule": "Channels whose peer is away add nothing to what the node can send now."
+  },
+  {
+    "id": "lightning-now-unknown",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "if !open.iter().all(known) {",
+    "replace": "if open.is_empty() {",
+    "expect_failing": [
+      "the_current_balances_are_the_latest_syncs_own"
+    ],
+    "rule": "A total over channels the node says nothing about is unknown."
+  },
+  {
+    "id": "lightning-series-end",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "let last = (to - 1).div_euclid(DAY).max(first);",
+    "replace": "let last = to.div_euclid(DAY).max(first);",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "The last day of a range ends its series."
+  },
+  {
+    "id": "lightning-series-week",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "day - (day + 3).rem_euclid(7)",
+    "replace": "day - (day + 4).rem_euclid(7)",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "Weeks of the series start on Monday."
   }
 ]

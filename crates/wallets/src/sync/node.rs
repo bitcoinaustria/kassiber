@@ -736,13 +736,14 @@ pub(crate) fn sync_lnd(
         persist_lnd_channels(conn, profile, &wallet_id, &name, &channels, &now)?;
         // After every read the ledger needs: what the node will not say about
         // its on-chain costs leaves those costs unknown, not the sync failed.
-        let transactions = client.wallet_transactions(Some(&consent), deadline)?;
+        let (transactions, onchain) = client.onchain_wallet(Some(&consent), deadline)?;
         let earnings = kassiber_chain::lightning::lnd_earning_records(
             &history,
             &kassiber_chain::lightning::LndChannels {
                 open: &open,
                 closed: &closed,
                 transactions: transactions.as_deref(),
+                onchain: onchain.as_ref(),
             },
             &now,
         )?;

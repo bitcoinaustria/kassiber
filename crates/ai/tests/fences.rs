@@ -2422,6 +2422,8 @@ fn the_lightning_result_is_a_local_read_without_channels() {
         ("syncedAt", s("2026-12-23T10:00:00Z")),
         ("period", Value::Null),
         ("summary", dict([("resultMsat", Value::from(-5_200))])),
+        ("now", dict([("sendMsat", Value::from(31_000))])),
+        ("series", dict([("step", s("month"))])),
         (
             "channels",
             Value::List(vec![dict([
@@ -2436,10 +2438,9 @@ fn the_lightning_result_is_a_local_read_without_channels() {
     let result = run(&mut fake, &mut empty(), name, arguments, false);
     assert_eq!(fake.visits, 1);
     let output = model_output(&result);
-    assert!(
-        output.contains("-5200") && output.contains("syncedAt"),
-        "{output}"
-    );
+    for kept in ["-5200", "syncedAt", "31000", "month"] {
+        assert!(output.contains(kept), "{kept}: {output}");
+    }
     for dropped in ["secret", "800000x1x0", "77", "channels"] {
         assert!(!output.contains(dropped), "{dropped}: {output}");
     }

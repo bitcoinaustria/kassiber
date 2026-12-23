@@ -289,6 +289,29 @@ fn frozen_residuals(definition: &mut Value) {
             .contains("extension-authoring"));
         *description = "Read one compact Kassiber skill reference by allowlisted name when more workflow detail is needed.".into();
     }
+    if name == "connections_node_snapshot" {
+        // The snapshot no longer states what the node earned: the result
+        // does, from the book (docs/reference/lightning-opsec.md).
+        let restore = |now: &str, then: &str, value: &mut Value| {
+            let Value::Str(text) = value else {
+                panic!("a description");
+            };
+            let text_now = text.as_str().unwrap();
+            assert!(text_now.contains(now), "{text_now}");
+            *value = s(text_now.replace(now, then));
+        };
+        restore(
+            ", and fee policies. What the node earned is in ui.reports.lightning_profitability, without contacting it.",
+            ", fee policies, and routing window summary.",
+            at(definition, "description").unwrap(),
+        );
+        let window = at(definition, "inputSchema")
+            .and_then(|schema| at(schema, "properties"))
+            .and_then(|properties| at(properties, "window_days"))
+            .and_then(|window| at(window, "description"))
+            .unwrap();
+        restore("Forwards window", "Routing/forwards window", window);
+    }
     if name == "source_funds_cases_save" {
         let required = at(definition, "inputSchema")
             .and_then(|schema| at(schema, "required"))

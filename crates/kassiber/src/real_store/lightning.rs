@@ -379,8 +379,8 @@ pub(super) fn backend_test(
             ));
         }
     };
-    let node = snapshot.node;
-    let channels = snapshot.channels.len();
+    let node = snapshot;
+    let channels = node.channels.len();
     let alias = if node.alias.code_points().next().is_some() {
         py_str(&Value::Str(node.alias.clone()))
     } else {

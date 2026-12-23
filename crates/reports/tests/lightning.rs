@@ -309,11 +309,31 @@ fn a_node_result_is_fees_earned_less_what_the_channels_cost() {
     // A forward over a channel the node no longer lists is said so.
     assert_eq!(msat(v(&report, "unattributed"), "resultMsat"), 7_000);
 
+    // 101 days in weeks from Monday, the first one before the first record.
+    let series = v(&report, "series");
+    assert_eq!(text(series, "step"), "week");
+    let weeks: Vec<_> = list(v(series, "rows"))
+        .iter()
+        .map(|row| (&text(row, "start")[..10], msat(row, "resultMsat")))
+        .collect();
+    assert_eq!((weeks.len(), weeks[0]), (15, ("2025-12-29", -2_000_000)));
+    assert_eq!(
+        weeks.iter().filter(|(_, n)| *n != 0).collect::<Vec<_>>(),
+        [
+            &("2025-12-29", -2_000_000),
+            &("2026-01-05", 1_500),
+            &("2026-02-16", -500_000),
+            &("2026-03-02", 39_007_500),
+        ]
+    );
+
     // Both days count, whole: only the opening of `c` falls into this range.
     let report = run(conn, &[("start", "2026-02-20"), ("end", "2026-03-01")]);
     let summary = v(&report, "summary");
     assert_eq!(msat(summary, "resultMsat"), -500_000);
     assert_eq!(msat(summary, "averageFundsMsat"), 15_000_000_000);
+    assert_eq!(text(v(&report, "series"), "step"), "day");
+    assert_eq!(list(v(v(&report, "series"), "rows")).len(), 10);
     // Ten days say nothing about a year.
     assert_eq!(*v(summary, "yearlyRatePercent"), Value::Null);
 }
@@ -350,6 +370,77 @@ fn a_missing_fee_or_balance_is_missing_and_never_assumed() {
     .unwrap();
     let report = run(conn, &[]);
     assert_eq!(*v(v(&report, "summary"), "averageFundsMsat"), Value::Null);
+}
+
+/// What the node could move at its last sync: a channel whose peer was away
+/// counts as open but moves nothing, and one the node says nothing about
+/// leaves the totals unknown.
+#[test]
+fn the_current_balances_are_the_latest_syncs_own() {
+    let (_root, book) = node_book();
+    let conn = book.connection();
+    sample(conn);
+    stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    let say = |id: &str, raw: &str| {
+        let changed = conn
+            .execute(
+                "UPDATE lightning_node_records SET raw_json=?2
+                 WHERE record_type=?1 OR (record_type='channel_state' AND channel_id=?1)",
+                params![id, raw],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    };
+    say("a", r#"{"active": true, "receive": 3000, "send": 7000}"#);
+    let now = |key: &str| v(v(&run(conn, &[]), "now"), key).clone();
+    assert_eq!(now("sendMsat"), Value::Null);
+    say("c", r#"{"active": false, "receive": 50, "send": 60}"#);
+    say("node_funds", r#"{"onchain": 9000}"#);
+    let figures = [
+        "sendMsat",
+        "receiveMsat",
+        "onchainMsat",
+        "inChannelsMsat",
+        "openChannels",
+        "connectedChannels",
+    ]
+    .map(|key| now(key));
+    assert_eq!(figures, [7000, 3000, 9000, HELD, 2, 1].map(Value::from));
+}
+
+/// Steps follow the calendar and cover the whole range, empty ones included.
+#[test]
+fn long_ranges_are_told_in_months_and_quarters() {
+    let (_root, book) = node_book();
+    let conn = book.connection();
+    let row = |kind: &str, id: &str, day, fee| stored(conn, "lnd", kind, "", id, Some(day), 1, fee);
+    row("forward_day", "x", 31, 5_000);
+    row("node_funds", "", 400, 0);
+    let steps = |report: &Value| -> (String, Vec<(String, i64)>) {
+        let series = v(report, "series");
+        let rows = list(v(series, "rows"))
+            .iter()
+            .map(|r| {
+                (
+                    text(r, "start")[..10].to_owned(),
+                    msat(r, "routingIncomeMsat"),
+                )
+            })
+            .collect();
+        (text(series, "step").to_owned(), rows)
+    };
+    let (step, rows) = steps(&run(conn, &[]));
+    assert_eq!((step.as_str(), rows.len()), ("month", 13));
+    assert_eq!(rows[0], ("2026-02-01".into(), 5_000));
+    assert_eq!(rows[12], ("2027-02-01".into(), 0));
+    conn.execute(
+        "UPDATE lightning_node_records SET occurred_at='2030-01-02T00:00:00Z' WHERE record_type='node_funds'",
+        [],
+    )
+    .unwrap();
+    let (step, rows) = steps(&run(conn, &[]));
+    assert_eq!((step.as_str(), rows.len()), ("quarter", 17));
+    assert_eq!(rows[0], ("2026-01-01".into(), 5_000));
 }
 
 #[test]

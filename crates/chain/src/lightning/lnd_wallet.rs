@@ -80,22 +80,17 @@ impl LndReportClient {
         })
     }
 
-    /// `/v1/transactions`: the node wallet's own transactions, whose fees are
-    /// the only record of what its channels cost on chain. `None` when the
-    /// node does not answer (a macaroon without on-chain reads): costs are
-    /// then unknown, and the rest of the sync stands.
-    pub fn wallet_transactions(
+    /// The node's own on-chain wallet: its transactions
+    /// (`/v1/transactions`), whose fees are the only record of what its
+    /// channels cost on chain, and its balance (`/v1/balance/blockchain`).
+    /// `None` for what the node does not answer (a macaroon without on-chain
+    /// reads): that part is then unknown, and the rest of the sync stands.
+    pub fn onchain_wallet(
         &self,
         consent: Option<&Consent>,
         deadline: Instant,
-    ) -> Result<Option<Vec<Value>>> {
-        match self.read("/v1/transactions", None, consent, deadline) {
-            Ok(payload) => Ok(Some(
-                lnd_rows(&payload, "transactions")?
-                    .into_iter()
-                    .cloned()
-                    .collect(),
-            )),
+    ) -> Result<(Option<Vec<Value>>, Option<Value>)> {
+        let read = |path: &str| match self.read(path, None, consent, deadline) {
             Err(error)
                 if ["interaction_required", "network_egress_disabled"]
                     .contains(&error.code.as_str())
@@ -103,8 +98,18 @@ impl LndReportClient {
             {
                 Err(error)
             }
-            Err(_) => Ok(None),
-        }
+            answer => Ok(answer.ok()),
+        };
+        let transactions = match read("/v1/transactions")? {
+            Some(payload) => Some(
+                lnd_rows(&payload, "transactions")?
+                    .into_iter()
+                    .cloned()
+                    .collect(),
+            ),
+            None => None,
+        };
+        Ok((transactions, read("/v1/balance/blockchain")?))
     }
 
     /// `/v1/channels` and `/v1/channels/closed`: the rows behind the

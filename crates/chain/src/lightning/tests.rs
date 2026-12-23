@@ -7,48 +7,26 @@ use std::sync::{
 };
 use std::time::Duration;
 
-pub(super) fn projected(snapshot: ProfitabilitySnapshot) -> Value {
-    dict([
-        (
-            "channels",
-            Value::List(
-                snapshot
-                    .channels
-                    .into_iter()
-                    .map(|c| {
-                        dict([
-                            ("id", Value::Str(c.id)),
-                            ("peer_alias", Value::Str(c.peer_alias)),
-                            ("capacity_sat", Value::Int(c.capacity_sat)),
-                            (
-                                "earned_routing_sat",
-                                c.earned_routing_sat.map(Value::Int).unwrap_or(Value::Null),
-                            ),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        (
-            "routing",
-            snapshot
-                .routing
-                .map(|r| {
-                    dict([
-                        ("window_label", Value::from(r.window_label.as_str())),
-                        ("routing_revenue_sat", Value::Int(r.routing_revenue_sat)),
-                        ("payment_cost_sat", Value::Int(r.payment_cost_sat)),
-                        ("rebalance_cost_sat", Value::Int(r.rebalance_cost_sat)),
-                        ("onchain_cost_sat", Value::Int(r.onchain_cost_sat)),
-                        ("net_profit_sat", Value::Int(r.net_profit_sat)),
-                        ("forward_count", Value::Int(r.forward_count.into())),
-                        ("payment_count", Value::Int(r.payment_count.into())),
-                        ("rebalance_count", Value::Int(r.rebalance_count.into())),
-                    ])
-                })
-                .unwrap_or(Value::Null),
-        ),
-    ])
+/// A frozen snapshot without the earnings it used to carry: they are read from
+/// the synced book now (docs/reference/lightning-opsec.md#the-lightning-result).
+pub(super) fn without_earnings(snapshot: &Value) -> Value {
+    fn drop(value: &mut Value) {
+        match value {
+            Value::Dict(fields) => {
+                fields.retain(|(key, _)| {
+                    !["routing", "earnedRoutingSat", "forwardCount"]
+                        .iter()
+                        .any(|gone| *key == kassiber_pyjson::Key::from(*gone))
+                });
+                fields.iter_mut().for_each(|(_, value)| drop(value));
+            }
+            Value::List(rows) => rows.iter_mut().for_each(drop),
+            _ => {}
+        }
+    }
+    let mut snapshot = snapshot.clone();
+    drop(&mut snapshot);
+    snapshot
 }
 
 /// The 581 frozen LND vectors: snapshot, AI snapshot and projection, plus
@@ -132,17 +110,12 @@ fn check_vector(case: &Value, result: Result<NodeSnapshot>, requests: &[String])
         let snapshot = result.unwrap();
         assert_eq!(
             snapshot.to_dict(),
-            field(case, "snapshot").clone(),
+            without_earnings(field(case, "snapshot")),
             "{name}"
         );
         assert_eq!(
             snapshot.to_ai_dict(),
-            field(case, "ai_snapshot").clone(),
-            "{name}"
-        );
-        assert_eq!(
-            projected(snapshot.profitability()),
-            field(case, "expected").clone(),
+            without_earnings(field(case, "ai_snapshot")),
             "{name}"
         );
     }
@@ -316,7 +289,7 @@ fn lnd_checked_report_refuses_between_reads_and_before_return() {
         let client = LndReportClient::new(&config(node.base()), gate(), "test", action()).unwrap();
         let consent = Consent::explicit_trigger(client.request());
         let mut checks = 0;
-        let result = client.fetch_checked(Some(&consent), deadline(), || {
+        let result = client.snapshot_checked(Some(&consent), deadline(), || {
             checks += 1;
             if checks == stop {
                 Err(AppError::new("interaction_required", "scope changed"))
@@ -334,7 +307,7 @@ fn lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary() {
     let now = 2_000_000_000i64;
     let start = now - 30 * 86400;
     let replies = vec![
-        json!({"best_header_timestamp":now,"identity_pubkey":"operator-secret"}),
+        json!({"best_header_timestamp":now,"identity_pubkey":"02operator"}),
         json!({"confirmed_balance":"5"}),
         json!({"balance":"5"}),
         json!({}),
@@ -381,15 +354,6 @@ fn lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary() {
             deadline(),
         )
         .unwrap();
-    let routing = snapshot.routing.as_ref().unwrap();
-    assert_eq!(routing.routing_revenue_sat, 5.into());
-    assert_eq!(routing.payment_cost_sat, 4.into());
-    assert_eq!(routing.net_profit_sat, 1.into());
-    assert_eq!(routing.forward_count, 4);
-    assert_eq!(routing.payment_count, 3);
-    assert_eq!(routing.rebalance_cost_sat, 0.into());
-    assert_eq!(routing.rebalance_count, 0);
-    assert_eq!(routing.onchain_cost_sat, 0.into());
     assert_eq!(snapshot.channels.len(), 2);
     assert_eq!(
         snapshot.channels[0].peer_alias,
@@ -399,8 +363,6 @@ fn lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary() {
         snapshot.channels[0].capacity_sat,
         BigInt::from(9_007_199_254_740_993u64)
     );
-    assert_eq!(snapshot.channels[0].earned_routing_sat, Some(2.into()));
-    assert_eq!(snapshot.channels[1].earned_routing_sat, Some(1.into()));
     let safe = format!("{snapshot:?}");
     for forbidden in [
         "secret",
@@ -579,15 +541,9 @@ fn lnd_alias_lookup_errors_are_no_peer_name() {
     let none = BTreeMap::new();
     let known = BTreeMap::from([(PyStr::from("02ab"), PyStr::from("ACINQ"))]);
     let name = |private, aliases: &BTreeMap<PyStr, PyStr>| {
-        lnd_channel(
-            &row(private),
-            false,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            aliases,
-        )
-        .unwrap()
-        .peer_alias
+        lnd_channel(&row(private), false, &BTreeMap::new(), aliases)
+            .unwrap()
+            .peer_alias
     };
     assert_eq!(name(false, &none), "02ab".into());
     assert_eq!(name(true, &none), "private peer".into());
@@ -714,8 +670,12 @@ fn lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed() {
     let open = load(json!([
         {"channel_point": "remote:0", "chan_id": "139637976793088", "capacity": "5000000",
          "initiator": false, "private": true, "peer_alias": "Their name", "local_balance": "1000",
-         "commit_fee": "2811", "pending_htlcs": [{"incoming": false, "amount": "50"}]},
+         "commit_fee": "2811", "pending_htlcs": [{"incoming": false, "amount": "50"}],
+         "active": true, "remote_balance": "4990000",
+         "local_constraints": {"chan_reserve_sat": "1001"},
+         "remote_constraints": {"chan_reserve_sat": "50000"}},
     ]));
+    let balance = kassiber_pytext::loads(r#"{"total_balance": "250000"}"#).unwrap();
     let hash = id("ab");
     let part = |channel: &str, fee: &str| {
         json!({"status": "SUCCEEDED", "resolve_time_ns": "1800000000000000000", "route": {
@@ -745,6 +705,7 @@ fn lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed() {
             open: &open,
             closed: &closed,
             transactions,
+            onchain: transactions.map(|_| &balance),
         };
         lnd_earning_records(history, &channels, "2027-02-01T00:00:00Z").unwrap()
     };
@@ -775,6 +736,25 @@ fn lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed() {
             "rebalance_day  153x1x1 3 75000",
         ]
     );
+    let raw = |kind: &str, records: &[Value]| -> Vec<String> {
+        records
+            .iter()
+            .filter(|row| *field(row, "record_type") == Value::from(kind))
+            .map(|row| py_str(field(row, "raw_json")))
+            .collect()
+    };
+    // Nothing below the reserve can be sent, and a closed channel holds
+    // nothing any more.
+    assert_eq!(
+        raw("channel_state", &known),
+        [
+            r#"{"active": true, "receive": 4940000000, "send": 0}"#,
+            "{}",
+            "{}"
+        ]
+    );
+    assert_eq!(raw("node_funds", &known), [r#"{"onchain": 250000000}"#]);
+    assert_eq!(raw("node_funds", &records(None, &history)), ["{}"]);
     let stored = kassiber_pyjson::dumps(&Value::List(known), &Default::default()).unwrap();
     for private in ["route-secret", "Their name", hash.as_str()] {
         assert!(!stored.contains(private), "{private}");

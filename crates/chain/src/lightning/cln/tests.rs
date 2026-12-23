@@ -14,28 +14,38 @@ fn cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals() {
         let name = py_str(field(&case, "name"));
         let data = field(&case, "data");
         let mut calls = Vec::new();
-        let result = acquire(
-            |method| {
-                calls.push(dict([
-                    ("method", Value::from(method.name())),
-                    ("args", Value::Null),
-                ]));
-                let Value::List(failures) = field(&case, "failures") else {
-                    panic!("failures");
-                };
-                if failures
-                    .iter()
-                    .any(|v| matches!(v, Value::Str(s) if s.is(method.name())))
-                {
-                    return Err(AppError::new("sync_error", "synthetic failure"));
-                }
-                Ok(field(data, method.name()).clone())
-            },
-            u16::try_from(integer(field(&case, "window")).unwrap()).unwrap(),
-            u64::try_from(integer(field(&case, "now")).unwrap()).unwrap(),
-        );
-        assert_eq!(Value::List(calls), field(&case, "calls").clone(), "{name}");
+        let result = acquire(|method| {
+            calls.push(dict([
+                ("method", Value::from(method.name())),
+                ("args", Value::Null),
+            ]));
+            let Value::List(failures) = field(&case, "failures") else {
+                panic!("failures");
+            };
+            if failures
+                .iter()
+                .any(|v| matches!(v, Value::Str(s) if s.is(method.name())))
+            {
+                return Err(AppError::new("sync_error", "synthetic failure"));
+            }
+            Ok(field(data, method.name()).clone())
+        });
+        // The bookkeeper resources behind the earnings are read by the wallet
+        // sync only.
+        let Value::List(mut recorded) = field(&case, "calls").clone() else {
+            panic!("calls");
+        };
+        recorded.retain(|call| !py_str(field(call, "method")).starts_with("bkpr-"));
+        assert_eq!(calls, recorded, "{name}");
         if let Some(error) = get(&case, "error") {
+            // These pinned the summary over a window of days, which the
+            // snapshot no longer computes from the node's answers.
+            if ["income-", "payment-", "window-"]
+                .iter()
+                .any(|part| name.starts_with(part))
+            {
+                continue;
+            }
             assert_eq!(
                 result.unwrap_err().code,
                 py_str(field(error, "code")),
@@ -45,18 +55,24 @@ fn cln_report_python_vectors_pin_projection_requests_and_ancillary_refusals() {
             let snapshot = result.unwrap();
             assert_eq!(
                 snapshot.to_dict(),
-                field(&case, "snapshot").clone(),
+                super::super::tests::without_earnings(field(&case, "snapshot")),
                 "{name}"
             );
             assert_eq!(
                 snapshot.to_ai_dict(),
-                field(&case, "ai_snapshot").clone(),
+                super::super::tests::without_earnings(field(&case, "ai_snapshot")),
                 "{name}"
             );
-            let result = super::super::tests::projected(snapshot.profitability());
-            assert_eq!(result, field(&case, "expected").clone(), "{name}");
-            let encoded = kassiber_pyjson::dumps(&result, &Default::default()).unwrap();
-            assert!(!encoded.contains("DISCARDED_CLN_SECRET"), "{name}");
+            // The vectors also name the node itself with this marker.
+            let listed = (
+                &snapshot.channels,
+                &snapshot.closed_channels,
+                &snapshot.forwards,
+            );
+            assert!(
+                !format!("{listed:?}").contains("DISCARDED_CLN_SECRET"),
+                "{name}"
+            );
         }
     }
 }
@@ -141,18 +157,14 @@ fn cln_report_offline_unavailable_missing_revoked_and_optional_policy_refuse() {
         "backend_timeout",
     ] {
         let mut calls = 0;
-        let result = acquire(
-            |_| {
-                calls += 1;
-                if calls == 1 {
-                    Ok(dict([] as [(&str, Value); 0]))
-                } else {
-                    Err(AppError::new(code, "policy refusal"))
-                }
-            },
-            30,
-            0,
-        );
+        let result = acquire(|_| {
+            calls += 1;
+            if calls == 1 {
+                Ok(dict([] as [(&str, Value); 0]))
+            } else {
+                Err(AppError::new(code, "policy refusal"))
+            }
+        });
         assert_eq!(result.unwrap_err().code, code);
         assert_eq!(calls, 2);
     }
@@ -213,7 +225,7 @@ fn fake_cli(body: &str) -> (tempfile::TempDir, PathBuf) {
 #[test]
 #[cfg(unix)]
 fn cln_checked_report_refuses_between_resources_and_before_return() {
-    for stop in [1, 2, 6, 10] {
+    for stop in [1, 2, 6, 7] {
         let (_root, program) = fake_cli("echo '{}'");
         let gate =
             Gate::new(|| Offline::Online, Ledger::default()).with_cln_fixture(program.clone());
@@ -225,7 +237,7 @@ fn cln_checked_report_refuses_between_resources_and_before_return() {
         .unwrap();
         let proof = Consent::explicit_trigger(client.request());
         let mut checks = 0;
-        let result = client.fetch_checked(Some(&proof), deadline(), || {
+        let result = client.snapshot_checked(Some(&proof), deadline(), || {
             checks += 1;
             if checks == stop {
                 Err(AppError::new("interaction_required", "scope changed"))
@@ -257,9 +269,6 @@ fn cln_report_loopback_transport_pins_commands_optional_errors_and_discard() {
         ClnMethod::ListForwards,
         ClnMethod::ListPays,
         ClnMethod::ListInvoices,
-        ClnMethod::ListIncome,
-        ClnMethod::ListBalances,
-        ClnMethod::ListAccountEvents,
     ];
     // The fake `lightning-cli` answers each method from a file in the
     // "rpc file" directory and logs its arguments there.
@@ -289,22 +298,11 @@ fn cln_report_loopback_transport_pins_commands_optional_errors_and_discard() {
             Instant::now() + Duration::from_secs(10),
         )
         .unwrap();
-    // The client windows routing at the current time while the vectors pin
-    // the projection at a frozen instant: compare with the same projection
-    // of the same responses evaluated now.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let local = acquire(|method| Ok(field(data, method.name()).clone()), 30, now).unwrap();
-    let result = super::super::tests::projected(result);
-    assert_eq!(
-        result,
-        super::super::tests::projected(local.profitability())
-    );
+    let local = acquire(|method| Ok(field(data, method.name()).clone())).unwrap();
+    assert_eq!(result, local);
     let log = std::fs::read_to_string(replies.path().join("args.log")).unwrap();
     let hits: Vec<&str> = log.lines().collect();
-    assert_eq!(hits.len(), 9);
+    assert_eq!(hits.len(), 6);
     for (hit, method) in hits.iter().zip(methods) {
         let args: Vec<String> = serde_json::from_str(hit).unwrap();
         assert_eq!(
@@ -320,7 +318,7 @@ fn cln_report_loopback_transport_pins_commands_optional_errors_and_discard() {
         );
     }
     let records = gate.ledger().snapshot(0, 2000).records;
-    assert_eq!(records.len(), 9);
+    assert_eq!(records.len(), 6);
     assert!(records
         .iter()
         .all(|r| r.operation == kassiber_net::Operation::Process && r.scheme == "cln"));
@@ -399,18 +397,12 @@ fn cln_channel_alias_objects_are_short_ids_and_never_peer_names() {
     let mut open = channel("aa", "CHANNELD_NORMAL");
     open["short_channel_id"] = json!("133x2x0");
     let channels = json!({"channels": [open, channel("bb", "CHANNELD_AWAITING_LOCKIN")]});
-    let snapshot = acquire(
-        |method| {
-            Ok(match method {
-                ClnMethod::ListPeerChannels => {
-                    kassiber_pytext::loads(&channels.to_string()).unwrap()
-                }
-                _ => dict([] as [(&str, Value); 0]),
-            })
-        },
-        30,
-        1_800_000_000,
-    )
+    let snapshot = acquire(|method| {
+        Ok(match method {
+            ClnMethod::ListPeerChannels => kassiber_pytext::loads(&channels.to_string()).unwrap(),
+            _ => dict([] as [(&str, Value); 0]),
+        })
+    })
     .unwrap();
     let shown: Vec<_> = snapshot
         .channels

@@ -20,6 +20,8 @@ const PEER_CHANNEL: &[&str] = &[
     "amount_msat",
     "funding_msat",
     "to_us_msat",
+    "spendable_msat",
+    "receivable_msat",
     "our_amount_msat",
     "their_amount_msat",
     "opener",
@@ -503,17 +505,23 @@ fn income(row: &Value) -> Result<Option<Value>> {
     )))
 }
 
+/// One bookkeeper account's balance, over its currencies.
+fn account_total(account: &Value) -> Result<BigInt> {
+    let mut total = BigInt::from(0);
+    if let Value::List(entries) = field(account, "balances") {
+        for entry in entries.iter().filter(|e| matches!(e, Value::Dict(_))) {
+            total += msat(field(entry, "balance_msat"))?;
+        }
+    }
+    Ok(total)
+}
+
 /// `_balance_snapshot_records`: one row per bookkeeper account and day.
 fn balances(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Value>> {
     let day = synced_at.get(..10).unwrap_or(synced_at);
     let mut records = Vec::new();
     for account in &snapshot.balances {
-        let mut total = BigInt::from(0);
-        if let Value::List(entries) = field(account, "balances") {
-            for entry in entries.iter().filter(|e| matches!(e, Value::Dict(_))) {
-                total += msat(field(entry, "balance_msat"))?;
-            }
-        }
+        let total = account_total(account)?;
         let name = optional_value(stripped(field(account, "account")));
         records.push(record(
             "balance_snapshot",
@@ -777,6 +785,16 @@ fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Val
         };
         let peer = stripped(field(row, "peer_alias"))
             .filter(|_| field(row, "private") != &Value::Bool(true));
+        let liquidity = match (field(row, "spendable_msat"), field(row, "receivable_msat")) {
+            (Value::Null, _) | (_, Value::Null) => None,
+            _ if closed => None,
+            (send, receive) => Some(earnings::Liquidity {
+                send: msat(send)?,
+                receive: msat(receive)?,
+                active: *field(row, "peer_connected") == Value::Bool(true)
+                    && channel_state(first(row, &["state", "status"]), &Value::Null) == "active",
+            }),
+        };
         records.push(earnings::state(
             &channel,
             short_id(row),
@@ -785,9 +803,18 @@ fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Val
             closed,
             opened.get(&channel).and_then(|(at, _)| at.clone()),
             peer,
+            liquidity,
         )?);
     }
-    records.push(earnings::node_funds(synced_at, own)?);
+    // The bookkeeper's own `wallet` account: every coin of the node that is
+    // in no channel.
+    let mut onchain = None;
+    for account in &snapshot.balances {
+        if stripped(field(account, "account")).is_some_and(|name| name.is("wallet")) {
+            onchain = Some(account_total(account)?);
+        }
+    }
+    records.push(earnings::node_funds(synced_at, own, onchain)?);
     Ok(records)
 }
 
@@ -808,4 +835,69 @@ pub fn wallet_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<
     records.extend(channels(snapshot)?);
     records.extend(earning_records(snapshot, synced_at)?);
     Ok(records)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a node could move at the sync is its own answer, and stays with
+    /// the channel only while it is open; an older node that does not state it
+    /// leaves it out.
+    #[test]
+    fn a_channel_keeps_what_the_node_says_it_can_move_now() {
+        let rows = |text: &str| match kassiber_pytext::loads(text).unwrap() {
+            Value::List(rows) => rows,
+            _ => panic!("rows"),
+        };
+        let channel = |id: &str, state: &str, connected: bool, extra: &str| {
+            format!(
+                r#"{{"channel_id": "{id}", "state": "{state}", "peer_connected": {connected}, "private": true,
+                    "total_msat": 5000, "to_us_msat": 3000{extra}}}"#
+            )
+        };
+        let moves = r#", "spendable_msat": 2900, "receivable_msat": "1800msat""#;
+        let snapshot = WalletSnapshot {
+            node_id: "02".into(),
+            node_alias: "node".into(),
+            network: "regtest".into(),
+            channels: rows(&format!(
+                "[{},{},{},{}]",
+                channel("a", "CHANNELD_NORMAL", true, moves),
+                channel("b", "CHANNELD_NORMAL", false, moves),
+                channel("c", "ONCHAIN", true, moves),
+                channel("d", "CHANNELD_NORMAL", true, ""),
+            )),
+            forwards: Vec::new(),
+            pays: Vec::new(),
+            invoices: Vec::new(),
+            income: Vec::new(),
+            balances: rows(
+                r#"[{"account": "wallet", "balances": [{"balance_msat": 700}]},
+                    {"account": "a", "balances": [{"balance_msat": 3000}]}]"#,
+            ),
+            account_events: Vec::new(),
+            closed_channels: Vec::new(),
+            errors: Vec::new(),
+        };
+        let stored: Vec<_> = earning_records(&snapshot, "2027-02-01T00:00:00Z")
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let id = optional_text(field(row, "channel_id"));
+                let id = id.map(|id| py_str(&Value::Str(id))).unwrap_or_default();
+                format!("{id} {}", py_str(field(row, "raw_json")))
+            })
+            .collect();
+        assert_eq!(
+            stored,
+            [
+                r#"a {"active": true, "receive": 1800, "send": 2900}"#,
+                r#"b {"active": false, "receive": 1800, "send": 2900}"#,
+                "c {}",
+                "d {}",
+                r#" {"onchain": 700}"#,
+            ]
+        );
+    }
 }
