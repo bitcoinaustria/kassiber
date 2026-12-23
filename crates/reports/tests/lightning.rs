@@ -446,10 +446,11 @@ fn the_current_balances_are_the_latest_syncs_own() {
     assert_eq!(figures, [7000, 3000, 9000, HELD, 2, 1].map(Value::from));
 }
 
-/// A node lists a closing channel neither as open nor as closed until its
-/// close is settled: it is no longer usable, and not gone either.
+/// LND lists a closing channel neither as open nor as closed until its close is
+/// settled, Core Lightning says that it is closing: it is no longer usable, and
+/// not gone either.
 #[test]
-fn a_channel_the_last_sync_no_longer_lists_is_closing() {
+fn a_channel_is_closing_when_the_last_sync_says_so_or_no_longer_lists_it() {
     let (_root, book) = node_book();
     let conn = book.connection();
     sample(conn);
@@ -479,6 +480,15 @@ fn a_channel_the_last_sync_no_longer_lists_is_closing() {
         (msat(now, "openChannels"), msat(now, "sendMsat")),
         (1, 7000)
     );
+
+    conn.execute(
+        "UPDATE lightning_node_records SET status='closing' WHERE record_type='channel_state' AND channel_id='c'",
+        [],
+    )
+    .unwrap();
+    let report = run(conn, &[]);
+    assert_eq!(text(&list(v(&report, "channels"))[1], "state"), "closing");
+    assert_eq!(msat(v(&report, "now"), "openChannels"), 0);
 }
 
 /// The book knows nothing of days after the last sync, and says so instead
@@ -511,11 +521,22 @@ fn a_range_after_the_last_sync_has_no_result() {
     let period = v(&report, "period");
     assert_eq!(text(period, "end"), "2026-02-01T23:59:59Z");
     // Routing days a later, incomplete sync added wait for the next complete one.
+    // So do the fees of the payments it added.
     stored(conn, "lnd", "forward_day", "", "short-a", Some(101), 1, 900);
-    assert_eq!(
-        msat(v(&run(conn, &[]), "summary"), "routingIncomeMsat"),
-        40_009_000
-    );
+    ledger(conn, "node", "late", "lnd_pay", 101, -1, 70_000);
+    let summary = v(&run(conn, &[]), "summary").clone();
+    let figures = ["routingIncomeMsat", "paymentFeesMsat"].map(|key| msat(&summary, key));
+    assert_eq!(figures, [40_009_000, 300_000]);
+
+    // The day of a sync on the stroke of midnight is in the chart, as it is in the sum.
+    stored(conn, "lnd", "forward_day", "", "short-a", Some(100), 1, 800);
+    let report = run(conn, &[("start", "2026-04-09")]);
+    let days: Vec<_> = list(v(v(&report, "series"), "rows"))
+        .iter()
+        .map(|row| msat(row, "routingIncomeMsat"))
+        .collect();
+    assert_eq!(days, [0, 0, 800]);
+    assert_eq!(msat(v(&report, "summary"), "routingIncomeMsat"), 800);
 }
 
 /// A fee without a date was paid before a sync first saw it: later ranges

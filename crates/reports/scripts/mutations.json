@@ -12623,8 +12623,8 @@
   {
     "id": "lightning-series-end",
     "file": "crates/reports/src/lightning.rs",
-    "find": "let last = (to - 1).div_euclid(DAY).max(first);",
-    "replace": "let last = to.div_euclid(DAY).max(first);",
+    "find": "let end = if to == synced_at { to } else { to - 1 };",
+    "replace": "let end = to;",
     "expect_failing": [
       "a_node_result_is_fees_earned_less_what_the_channels_cost"
     ],
@@ -12646,7 +12646,7 @@
     "find": "_ if row.synced != last.synced => Self::Closing,",
     "replace": "_ if row.synced == \"never\" => Self::Closing,",
     "expect_failing": [
-      "a_channel_the_last_sync_no_longer_lists_is_closing"
+      "a_channel_is_closing_when_the_last_sync_says_so_or_no_longer_lists_it"
     ],
     "rule": "A channel the last sync did not list is not open."
   },
@@ -12699,5 +12699,35 @@
       "nodes_funded_together_share_the_fee"
     ],
     "rule": "A funding transaction's fee is counted once, however many nodes it funded."
+  },
+  {
+    "id": "lightning-closing-said",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "            \"closing\" => Self::Closing,\n",
+    "replace": "",
+    "expect_failing": [
+      "a_channel_is_closing_when_the_last_sync_says_so_or_no_longer_lists_it"
+    ],
+    "rule": "A channel its node calls closing is not open."
+  },
+  {
+    "id": "lightning-payments-cutoff",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "// As for the node's own fees: nothing past the last complete sync.\n        Some(at) => period.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY),",
+    "replace": "Some(at) => period.contains(at),",
+    "expect_failing": [
+      "a_range_after_the_last_sync_has_no_result"
+    ],
+    "rule": "Payment fees end with the last complete sync, like the result beside them."
+  },
+  {
+    "id": "lightning-series-midnight",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "series(from, end, &days)",
+    "replace": "series(from, to - 1, &days)",
+    "expect_failing": [
+      "a_range_after_the_last_sync_has_no_result"
+    ],
+    "rule": "The sync's own day is in the series whenever it is in the sum."
   }
 ]

@@ -831,6 +831,11 @@ fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Val
         }
         let state = channel_state(first(row, &["state", "status"]), &Value::Null);
         let closed = forgotten || CLOSED_STATES.contains(&state);
+        let status = match state {
+            _ if closed => "closed",
+            "pending_close" => "closing",
+            _ => "open",
+        };
         if !closed {
             own += msat(field(row, "to_us_msat"))?;
         }
@@ -859,7 +864,7 @@ fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Val
             .filter(|_| field(row, "private") != &Value::Bool(true));
         let liquidity = match (field(row, "spendable_msat"), field(row, "receivable_msat")) {
             (Value::Null, _) | (_, Value::Null) => None,
-            _ if closed => None,
+            _ if status != "open" => None,
             (send, receive) => Some(earnings::Liquidity {
                 send: msat(send)?,
                 receive: msat(receive)?,
@@ -871,7 +876,7 @@ fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Val
             short_id(row),
             msat(field(row, "total_msat"))?,
             opener,
-            closed,
+            status,
             opened.get(&channel).and_then(|(at, _)| at.clone()),
             peer,
             liquidity,
@@ -933,11 +938,12 @@ mod tests {
             node_alias: "node".into(),
             network: "regtest".into(),
             channels: rows(&format!(
-                "[{},{},{},{}]",
+                "[{},{},{},{},{}]",
                 channel("a", "CHANNELD_NORMAL", true, moves),
                 channel("b", "CHANNELD_NORMAL", false, moves),
                 channel("c", "ONCHAIN", true, moves),
                 channel("d", "CHANNELD_NORMAL", true, ""),
+                channel("e", "CLOSINGD_SIGEXCHANGE", true, moves),
             )),
             forwards: Vec::new(),
             pays: Vec::new(),
@@ -957,17 +963,20 @@ mod tests {
             .map(|row| {
                 let id = optional_text(field(row, "channel_id"));
                 let id = id.map(|id| py_str(&Value::Str(id))).unwrap_or_default();
-                format!("{id} {}", py_str(field(row, "raw_json")))
+                let status = optional_text(field(row, "status"));
+                let status = status.map(|s| py_str(&Value::Str(s))).unwrap_or_default();
+                format!("{id} {status} {}", py_str(field(row, "raw_json")))
             })
             .collect();
         assert_eq!(
             stored,
             [
-                r#"a {"active": true, "receive": 1800, "send": 2900}"#,
-                r#"b {"active": false, "receive": 1800, "send": 2900}"#,
-                "c {}",
-                "d {}",
-                r#" {"onchain": 700}"#,
+                r#"a open {"active": true, "receive": 1800, "send": 2900}"#,
+                r#"b open {"active": false, "receive": 1800, "send": 2900}"#,
+                "c closed {}",
+                "d open {}",
+                "e closing {}",
+                r#"  {"onchain": 700}"#,
             ]
         );
 
@@ -981,7 +990,7 @@ mod tests {
             earning_records(&snapshot, "2027-02-01T00:00:00Z")
                 .unwrap()
                 .len(),
-            5
+            6
         );
     }
 
