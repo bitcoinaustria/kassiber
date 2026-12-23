@@ -49,9 +49,10 @@ impl Frame {
     }
 
     /// The Price lens has one axis, on the right: the plot takes the balance axis' gutter.
-    pub fn through(mut self, lens: Lens) -> Frame {
+    /// In the full window it starts at the page's own margin, under the head's text.
+    pub fn through(mut self, lens: Lens, view: View) -> Frame {
         if lens == Lens::Price {
-            self.left -= 60.0;
+            self.left = if view == View::Expanded { 2.0 } else { 8.0 };
         }
         self
     }
@@ -325,7 +326,8 @@ pub fn plot(
         }
     }
     let xticks = x_ticks(c);
-    for (x, _) in &xticks {
+    // The full window stays calm: rows to read a value by, no cage.
+    for (x, _) in xticks.iter().filter(|_| c.view == View::Compact) {
         shape = shape.line([*x, f.top], [*x, f.bottom], 1.0, LineCap::Butt, grid);
     }
 
@@ -795,6 +797,8 @@ pub fn plot(
                     // (64 − 6 − 4 = 54 pt): `120 000` over `EUR`, centred on the value.
                     let label = if geo.pct {
                         pct_label(*t, pct_span)
+                    } else if c.view == View::Expanded {
+                        format::plain_number(*t, c.cur)
                     } else {
                         format::fiat_price(*t, c.cur)
                     };
@@ -814,6 +818,18 @@ pub fn plot(
                 }
             }
         }
+    }
+
+    if right_axis && !geo.pct && c.view == View::Expanded {
+        // One unit over the axis instead of one under every number.
+        labels.push(
+            text(c.cur.to_owned())
+                .key(format!("fiat-unit-{vk}"))
+                .font(tick_style)
+                .color(tick_ink)
+                .absolute(f.right + 10.0, f.top - if price_lens { 14.0 } else { 22.0 })
+                .inert(),
+        );
     }
 
     // The range's high and low, which the dots' counts keep clear of.
@@ -892,9 +908,6 @@ pub fn plot(
             } else {
                 s.chart.hover[v] = Some(i);
                 s.chart.cross_y[v] = cy;
-                if view == View::Expanded {
-                    s.chart.inspect_col = Some(i);
-                }
             }
         })
         .on_hover_change(move |s: &mut App, on, _tx: &mut Tx| {
@@ -1282,7 +1295,7 @@ fn thin_counts(labels: &[Option<CountLabel>], gap: f32, taken: &[CountLabel]) ->
 /// A dot's radius: its area grows with its share of the largest dot's volume.
 fn dot_radius(c: &Ctx, e: &super::data::Ev) -> f32 {
     let (amin, amax) = if c.view == View::Expanded {
-        (80.0, 620.0)
+        (50.0, 320.0)
     } else {
         (80.0, 480.0)
     };
@@ -1386,7 +1399,9 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
             }
         })
         .child(body);
-    if merged && show_count {
+    // On the price line and over a whole window of dots the counts were the loudest thing on the
+    // chart: there the hover card tells them.
+    if merged && show_count && c.view == View::Compact && c.geo.lens == Lens::Balance {
         // The count's SVG baseline sits at `cy - r - 4`; the web paints a 3 px stroke in the page
         // background under the digits (`paint-order: stroke`). Rune text has no stroke, so one
         // heavier, slightly blurred copy in the background colour stands in for it.

@@ -147,6 +147,10 @@ coming in and going out did, each day valued at its close. The view reads only
 the prices the book already stores. A book without any price keeps the
 balance.
 
+The full window leads with one figure, the price or the balance, and its change
+over the range. The range's other figures are a line under the plot, and a
+day's holdings, average cost and unrealized gain are in the hover card.
+
 The app talks only to its daemon. It resolves the binary from `--kassiber-bin`
 or `KASSIBER_BIN` when set, then the bundled sidecar, then, only in builds with
 the `tooling` feature (every debug build and `scripts/run.sh`), the checkout's

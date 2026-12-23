@@ -364,12 +364,6 @@ fn localized_notice(msg: &str) -> String {
     }
 }
 
-/// A relative time in the UI language (`just now`, `5m ago`, `vor 5 Min.` …), for the chart's
-/// "priced …" note.
-pub fn relative_time(ts: &str) -> Option<String> {
-    l10n::relative(ts, crate::format::now_secs())
-}
-
 /// The completeness copy and hint in the UI language (`portfolioCompletenessDetail`).
 pub fn completeness_text(s: &crate::model::Snapshot) -> Option<(String, String)> {
     l10n::completeness(s)

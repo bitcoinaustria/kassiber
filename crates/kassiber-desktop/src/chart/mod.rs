@@ -168,7 +168,6 @@ pub struct ChartUi {
     /// The hover card's offset from the pointer per view, re-placed as the pointer moves.
     pub tip_delta: [Live<[f32; 2]>; 2],
     pub expanded: bool,
-    pub inspect_col: Option<usize>,
     pub popup: Option<ChartPopup>,
     /// A press on the plot that may become a zoom, measure or pan drag.
     pub gesture: [Option<PlotGesture>; 2],
@@ -218,7 +217,6 @@ impl Default for ChartUi {
             tip_pos: Live::new([0.0, 0.0]),
             tip_delta: [Live::new([0.0, 0.0]), Live::new([0.0, 0.0])],
             expanded: false,
-            inspect_col: None,
             popup: None,
             gesture: [None; 2],
             measure: [None; 2],
@@ -273,7 +271,6 @@ impl ChartUi {
         self.brush = [None; 2];
         self.hover = [None; 2];
         self.hover_dot = [None; 2];
-        self.inspect_col = None;
         self.clear_plot_tools();
     }
     pub fn enable_log_time(&mut self, on: bool) {
@@ -1230,8 +1227,10 @@ pub(crate) fn card(
             .w_full()
             .h_full()
             .fill(tk.card)
-            .padding(tk.r(0.75))
-            .gap(tk.r(0.75))
+            .px(expanded::PAD_X)
+            .pt(expanded::PAD_TOP)
+            .pb(expanded::PAD_BOTTOM)
+            .gap(expanded::GAP)
     } else {
         // The Overview widget frame (`overview::grid::frame`) draws the card around it.
         col()
@@ -1246,13 +1245,20 @@ pub(crate) fn card(
     let mut card = card.instant_changes();
     if !has_data {
         return card
-            .child(header(app, tk, s, None, view, false))
+            .child(if expanded {
+                expanded::head(app, tk, s, None)
+            } else {
+                header(app, tk, s, None, false)
+            })
             .child(empty(tk, view));
     }
     let g = geo(&app.chart, s, view);
-    card = card
-        .child(header(app, tk, s, Some(&g), view, true))
-        .child(legend(app, tk, view, g.lens));
+    card = if expanded {
+        card.child(expanded::head(app, tk, s, Some(&g)))
+    } else {
+        card.child(header(app, tk, s, Some(&g), true))
+            .child(legend(app, tk, view, g.lens))
+    };
     let w_key = if expanded {
         "chart-plot-x"
     } else {
@@ -1267,18 +1273,16 @@ pub(crate) fn card(
             .layout_size("btc-activity-x")
             .map(|s| s[1])
             .unwrap_or(800.0);
-        // The plot takes what the header, legend and toolbar leave. They wrap (a German header
-        // takes a line more at 1100 pt), so measure them; before the first layout, assume
-        // 250 pt of chrome around the plot with a 60 pt brush (the navigator is lower).
-        let measured = ["chart-head-x", "chart-legend-x", "chart-toolbar-x"]
-            .map(|k| cx.layout_size(k).map(|s| s[1]));
-        match measured {
-            [Some(head), Some(legend), Some(tools)] => {
-                let chrome = 2.0 * tk.r(0.75) + 2.0 * tk.r(0.75) + head + legend + tools;
-                (win - chrome - brush_h).max(260.0)
-            }
-            _ => (win - 250.0 + 60.0 - brush::H).max(260.0),
-        }
+        // The plot takes what the head and the foot leave. They wrap in a narrow window, so
+        // measure them; before the first layout, assume their usual height.
+        let [head, foot] =
+            ["chart-head-x", "chart-foot-x"].map(|k| cx.layout_size(k).map(|s| s[1]));
+        let chrome = expanded::PAD_TOP
+            + expanded::PAD_BOTTOM
+            + expanded::GAP
+            + head.unwrap_or(104.0)
+            + foot.unwrap_or(76.0);
+        (win - chrome - brush_h).max(260.0)
     } else {
         crate::overview::chart_block_h(app, tk) - toolbar_h - brush_h
     };
@@ -1301,7 +1305,8 @@ pub(crate) fn card(
         );
     }
     let brush_on = g.navigable();
-    let frame = plot::Frame::new(w, plot_h, expanded, g.region.is_some(), brush_on).through(g.lens);
+    let frame =
+        plot::Frame::new(w, plot_h, expanded, g.region.is_some(), brush_on).through(g.lens, view);
     let hide = app.prefs.hide_sensitive();
     let cur = s.fiat_currency();
     let ctx = plot::Ctx {
@@ -1355,56 +1360,20 @@ pub(crate) fn card(
         block = block.child(brush::brush(app, cx, tk, &g, frame, view, backing));
     }
     let toolbar = toolbar::toolbar(app, tk, &g, view, layer);
-    let body =
-        if expanded {
+    let body = if expanded {
+        block.child(
             col()
+                .key("chart-foot-x")
                 .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .child(
-                    row()
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .children((g.lens == Lens::Balance).then(|| {
-                            rotated(tk, &t("overview:treasury.series.bitcoinBalance"), false)
-                        }))
-                        .child(block.grow(1.0))
-                        .child(rotated(
-                            tk,
-                            &tr("overview:treasury.btcPriceAxis", &[("currency", &cur)]),
-                            true,
-                        )),
-                )
-                .child(col().key("chart-toolbar-x").w_full().child(toolbar))
-        } else {
-            block.child(toolbar)
-        };
-    card.child(body)
-}
-
-/// A rotated axis title (the expanded dialog's 18 / 20 pt gutters).
-fn rotated(tk: &Tk, label: &str, right: bool) -> El {
-    let st = tk.t2xs(600.0);
-    let w = label.chars().count() as f32 * st.size * 0.6 + 8.0;
-    let angle = if right {
-        std::f32::consts::FRAC_PI_2
-    } else {
-        -std::f32::consts::FRAC_PI_2
-    };
-    col()
-        .w(if right { 20.0 } else { 18.0 })
-        .h_full()
-        .center()
-        .child(
-            row()
-                .w(w)
-                .h(14.0)
-                .justify_center()
-                .rotate(angle)
-                .inert()
-                .child(text(label.to_owned()).font(st).color(tk.muted_fg)),
+                .pt(tk.r(1.0))
+                .gap(tk.r(0.25))
+                .child(expanded::figures(app, tk, s, &g))
+                .child(toolbar),
         )
+    } else {
+        block.child(toolbar)
+    };
+    card.child(body)
 }
 
 fn empty(tk: &Tk, view: View) -> El {
@@ -1458,54 +1427,82 @@ fn empty(tk: &Tk, view: View) -> El {
         )
 }
 
-fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_data: bool) -> El {
-    let expanded = view == View::Expanded;
+/// What is wrong with the cost basis, if anything: the figures' readiness, in every header.
+fn basis_notices(tk: &Tk, s: &Snapshot, view: View, hide: bool) -> Vec<El> {
+    let small = tk.txs(400.0);
+    let mut out: Vec<El> = Vec::new();
+    if s.fiat.completeness.booked_basis_only {
+        out.push(
+            text(t("overview:widgets.tax.booked"))
+                .font(small)
+                .color(tk.muted_fg),
+        );
+    }
+    let detail = model::completeness_issue(s);
+    let detail_text = crate::overview::completeness_text(s);
+    if let Some(d) = &detail {
+        let (copy, hint) = detail_text.clone().unwrap_or_default();
+        let amber = tk.warn.solid;
+        if d.href.is_some() {
+            let key = format!("basis-label-{}-0", view as usize);
+            let amount = s
+                .fiat
+                .completeness
+                .basis_uncovered_msat
+                .is_some_and(|m| m > 0.0);
+            // A `Variant::Link` text action with the warning's amber on its icon, built on
+            // the link surface because the copy can quote an amount the privacy modes blur.
+            out.push(
+                crate::ui::button::surface(
+                    tk,
+                    row()
+                        .key(key)
+                        .gap(tk.r(0.25))
+                        .center_y()
+                        .role("button")
+                        .focusable(true),
+                    crate::ui::button::Variant::Link,
+                )
+                .on_press(move |a: &mut App| a.chart.popup = Some(ChartPopup::BasisGap(view, 0)))
+                .child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), amber))
+                .child(
+                    crate::ui::sensitive(copy.clone(), tk.txs(500.0), tk.muted_fg, hide && amount)
+                        .group_color(tk.fg),
+                ),
+            );
+        } else {
+            out.push(text(copy).font(tk.txs(600.0)).color(amber).help(hint));
+        }
+    }
+    out
+}
+
+/// The Overview card's header. The full window has its own (`expanded::head`).
+fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, has_data: bool) -> El {
+    let view = View::Compact;
     let hide = app.prefs.hide_sensitive();
     let as_of = g
         .and_then(|g| g.last_date.as_deref())
         .and_then(format::Day::parse)
         .map(|d| tr("overview:treasury.asOf", &[("date", &d.long_ui())]));
-    let mut title = row()
-        .gap(tk.r(if expanded { 0.5 } else { 0.375 }))
-        .center_y()
-        .min_h(if expanded { 0.0 } else { tk.r(1.25) });
     // On the Overview the name is the tile's caption (`overview::grid::frame::caption`).
-    title = if expanded {
-        title.child(
+    let mut title = row()
+        .gap(tk.r(0.375))
+        .center_y()
+        .min_h(tk.r(1.25))
+        .child(crate::ui::ic(&I::CHART_LINE, tk.r(0.875), tk.muted_fg))
+        .child(
             text(t("overview:treasury.title"))
-                .font(tk.tsm(600.0))
-                .color(tk.fg),
-        )
-    } else {
-        title
-            .child(crate::ui::ic(&I::CHART_LINE, tk.r(0.875), tk.muted_fg))
-            .child(
-                text(t("overview:treasury.title"))
-                    .font(tk.txs(600.0))
-                    .color(tk.muted_fg)
-                    .role("heading"),
-            )
-    };
+                .font(tk.txs(600.0))
+                .color(tk.muted_fg)
+                .role("heading"),
+        );
     if has_data {
         title = title.child(
             text(as_of.unwrap_or_else(|| t("overview:treasury.currentSnapshot")))
                 .font(tk.t2xs(400.0))
                 .color(tk.muted_fg),
         );
-    }
-    if expanded {
-        let m = s.market_rate.as_ref();
-        if let Some(when) = m
-            .and_then(|m| m.fetched_at.clone().or_else(|| m.timestamp.clone()))
-            .and_then(|w| crate::overview::relative_time(&w))
-        {
-            title = title.child(
-                text(tr("overview:treasury.priced", &[("time", &when)]))
-                    .font(tk.t2xs(400.0))
-                    .color(tk.muted_fg)
-                    .help(model::market_rate_detail(s)),
-            );
-        }
     }
     let mut left = col().min_w(220.0).grow(1.0).child(title);
     if let (true, Some(g)) = (has_data, g) {
@@ -1580,82 +1577,22 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
                 sum = sum.child(e);
             }
         }
-        sum = sum.child(
-            text(tc("overview:treasury.events", g.counts.visible, &[]))
-                .font(small)
-                .color(tk.muted_fg),
-        );
-        if expanded {
-            sum = sum.child(run(
-                &t("overview:treasury.in"),
-                format::btc(g.sums.received, 4, false),
-                tk.fg,
-            ));
-            sum = sum.child(run(
-                &t("overview:treasury.out"),
-                format::btc(g.sums.spent, 4, false),
-                tk.fg,
-            ));
-            if g.sums.movement > 0.0 && g.lens == Lens::Balance {
-                sum = sum.child(run(
-                    &t("overview:treasury.swap"),
-                    format::btc(g.sums.movement, 4, false),
-                    tk.fg,
-                ));
-            }
-        }
-        if s.fiat.completeness.booked_basis_only {
+        if g.lens == Lens::Balance {
             sum = sum.child(
-                text(t("overview:widgets.tax.booked"))
+                text(tc("overview:treasury.events", g.counts.visible, &[]))
                     .font(small)
                     .color(tk.muted_fg),
             );
         }
-        let detail = model::completeness_issue(s);
-        let detail_text = crate::overview::completeness_text(s);
-        if let Some(d) = &detail {
-            let (copy, hint) = detail_text.clone().unwrap_or_default();
-            let amber = tk.warn.solid;
-            if d.href.is_some() {
-                let key = format!("basis-label-{}-0", view as usize);
-                let amount = s
-                    .fiat
-                    .completeness
-                    .basis_uncovered_msat
-                    .is_some_and(|m| m > 0.0);
-                // A `Variant::Link` text action with the warning's amber on its icon, built on
-                // the link surface because the copy can quote an amount the privacy modes blur.
-                sum = sum.child(
-                    crate::ui::button::surface(
-                        tk,
-                        row()
-                            .key(key)
-                            .gap(tk.r(0.25))
-                            .center_y()
-                            .role("button")
-                            .focusable(true),
-                        crate::ui::button::Variant::Link,
-                    )
-                    .on_press(move |a: &mut App| {
-                        a.chart.popup = Some(ChartPopup::BasisGap(view, 0))
-                    })
-                    .child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), amber))
-                    .child(
-                        crate::ui::sensitive(
-                            copy.clone(),
-                            tk.txs(500.0),
-                            tk.muted_fg,
-                            hide && amount,
-                        )
-                        .group_color(tk.fg),
-                    ),
-                );
-            } else {
-                sum = sum.child(text(copy).font(tk.txs(600.0)).color(amber).help(hint));
-            }
-        }
+        let notices = basis_notices(tk, s, view, hide);
+        let quiet = notices.is_empty();
+        sum = sum.children(notices);
         let f = &s.fiat;
-        if f.eur_cost_basis != 0.0 && detail.is_none() && !f.completeness.market_rate_missing {
+        if g.lens == Lens::Balance
+            && f.eur_cost_basis != 0.0
+            && (quiet || model::completeness_issue(s).is_none())
+            && !f.completeness.market_rate_missing
+        {
             let gain = f.eur_unrealized;
             let pct = gain / f.eur_cost_basis.abs() * 100.0;
             let pct_text = format!("{:.2}", pct.abs());
@@ -1677,27 +1614,7 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
     }
     // Without any rate there is no price to look at.
     let lens = g.filter(|g| g.has_fiat).map(|_| lens_switch(app, tk, view));
-    let right = if expanded {
-        row()
-            .gap(tk.r(0.5))
-            .items_start()
-            .justify_end()
-            .min_w(0.0)
-            .children(lens)
-            .children(g.map(|g| expanded::inspector(app, tk, s, g)))
-            .child(
-                crate::ui::icon_button(
-                    tk,
-                    "chart-close",
-                    &I::X,
-                    &t("overview:treasury.closeChart"),
-                )
-                .on_press(|a: &mut App| {
-                    a.chart.expanded = false;
-                    a.chart.hover[1] = None;
-                }),
-            )
-    } else {
+    let right = {
         let actions = crate::overview::chart_actions(
             app,
             tk,
@@ -1709,7 +1626,6 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
             )
             .on_press(|a: &mut App| {
                 a.chart.expanded = true;
-                a.chart.inspect_col = None;
             }),
         );
         row()
@@ -1718,19 +1634,13 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
             .children(lens)
             .child(actions)
     };
-    let head = row()
+    row()
         .w_full()
         .gap(tk.r(0.5))
         .items_start()
         .justify_between()
         .child(left)
-        .child(right);
-    // The expanded plot's height subtracts this row's measured height.
-    if expanded {
-        head.key("chart-head-x")
-    } else {
-        head
-    }
+        .child(right)
 }
 
 /// The Price lens' figures: the price, how it moved over the range, and what that and the
@@ -1946,7 +1856,7 @@ pub fn scene_hover_at(a: &mut App, x: f32, y: f32) {
         g.region.is_some(),
         g.navigable(),
     )
-    .through(g.lens);
+    .through(g.lens, View::Compact);
     let cols: Vec<f32> = g
         .plot
         .iter()
@@ -1983,7 +1893,7 @@ pub fn scene_hover_event(a: &mut App, hidden: bool) {
             g.region.is_some(),
             g.navigable(),
         )
-        .through(g.lens)
+        .through(g.lens, View::Compact)
     };
     // The newest dot of a transaction with a long id.
     let Some(s) = a.snapshot() else { return };
@@ -2036,7 +1946,7 @@ fn scene_hover_view(a: &mut App, view: View, x: f32, y: f32) {
         ),
         View::Expanded => plot::Frame::new(1378.0, 610.0, true, g.region.is_some(), g.navigable()),
     }
-    .through(g.lens);
+    .through(g.lens, view);
     let cols: Vec<f32> = g
         .plot
         .iter()
@@ -2046,9 +1956,7 @@ fn scene_hover_view(a: &mut App, view: View, x: f32, y: f32) {
     a.chart.hover[v] = Some(interact::nearest(&cols, x));
     a.chart.cross_y[v] = Some(y.min(frame.bottom));
     a.chart.tip_pos.set([x, y]);
-    if view == View::Expanded {
-        a.chart.inspect_col = a.chart.hover[v];
-    }
+    if view == View::Expanded {}
 }
 
 /// SYNTHETIC: a book with no balance history and no activity (the chart's empty state).
@@ -2130,6 +2038,22 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("chart-price-expanded", |a| {
         scene_price(a, Period::Y4);
         a.chart.expanded = true;
+    }),
+    ("chart-expanded-balance", |a| {
+        a.chart.set_lens(Lens::Balance);
+        a.chart.set_period(Period::Y4);
+        a.chart.expanded = true;
+    }),
+    ("chart-expanded-balance-de", |a| {
+        a.chart.set_period(Period::Y4);
+        a.chart.expanded = true;
+        a.prefs.lang = crate::i18n::Lang::De;
+    }),
+    ("chart-expanded-hidden-de", |a| {
+        scene_price(a, Period::Y1);
+        a.chart.expanded = true;
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        a.prefs.lang = crate::i18n::Lang::De;
     }),
     ("chart-price-light-de", |a| {
         scene_price(a, Period::Y1);

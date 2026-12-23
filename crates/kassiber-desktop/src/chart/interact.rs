@@ -202,9 +202,6 @@ impl Handles {
         s.chart.set_zoom(self.view, self.chip, next);
         let v = self.view as usize;
         s.chart.hover[v] = x.and_then(|x| self.col_in(next, x));
-        if self.view == View::Expanded {
-            s.chart.inspect_col = s.chart.hover[v];
-        }
     }
 }
 
