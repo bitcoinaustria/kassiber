@@ -23,7 +23,7 @@ mod holdings_layouts;
 pub(crate) mod holdings_model;
 pub(crate) mod l10n;
 mod menu;
-mod recent;
+pub(crate) mod recent;
 pub use recent::{counterparty_el, counterparty_label};
 mod stats;
 mod welcome;
