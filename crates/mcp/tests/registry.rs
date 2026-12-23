@@ -88,7 +88,7 @@ fn rust_only(entry: &str) -> bool {
         || entry == "ui.wallets.checkpoints.check"
         || entry == "ui.rates.history.fetch"
         || entry == "ui.wallets.spend_cost"
-        || entry == "ui.wallets.addresses"
+        || kassiber_ai::consent::private_wallet_read(entry)
         || RUST_ONLY.iter().any(|(name, _)| *name == entry)
         || CHECKPOINT_TOOLS.iter().any(|(name, ..)| *name == entry)
         || source_funds_evidence_tool(entry)

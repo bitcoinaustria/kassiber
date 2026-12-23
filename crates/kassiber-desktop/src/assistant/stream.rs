@@ -25,8 +25,10 @@ pub fn make_id(prefix: &str) -> String {
 pub const NOTICE_PHASES: [&str; 2] = ["fast_mode_unavailable", "reasoning_effort_unavailable"];
 
 /// `AI_TOOL_ONCE_ONLY_CONSENT`.
-const ONCE_ONLY: [&str; 9] = [
+const ONCE_ONLY: [&str; 11] = [
     "ui.wallets.addresses",
+    "ui.transactions.signatures",
+    "ui.wallets.signers",
     "ui.wallets.groups.save",
     "ui.wallets.groups.dissolve",
     "ui.journals.quarantine.resolve",
@@ -673,6 +675,30 @@ mod tests {
                 assert!(summary.contains("cold") && summary.contains(&t(label)));
                 assert!(summary.contains("87") && summary.contains(&count.to_string()));
                 assert!(summary.to_lowercase().contains("provider"));
+            }
+        }
+        set_lang(previous);
+    }
+
+    #[test]
+    fn signer_approval_names_the_target_and_recipient_in_both_languages() {
+        use crate::i18n::{Lang, lang, set_lang};
+        let previous = lang();
+        for locale in [Lang::De, Lang::En] {
+            set_lang(locale);
+            for (name, field) in [
+                ("ui.transactions.signatures", "transaction"),
+                ("ui.wallets.signers", "wallet"),
+            ] {
+                let card = consent_request(&json!({
+                    "call_id": "signers", "name": name, "summary": "raw",
+                    "arguments_preview": {field: "target-7"}, "can_allow_session": true
+                }))
+                .unwrap();
+                assert!(!card.can_allow_session);
+                let summary = card.display_summary();
+                assert!(summary.contains("target-7"), "{summary}");
+                assert!(summary.to_lowercase().contains("provider"), "{summary}");
             }
         }
         set_lang(previous);

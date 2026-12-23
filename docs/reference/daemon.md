@@ -2307,9 +2307,10 @@ The desktop excludes this reply from its shared cache.
 
 ## Signature checks
 
-Four desktop-only, admin-class kinds report which keys signed a Bitcoin payment
-and hold the user's names for them. All require `expected_scope`, read only the
-active book and contact nothing.
+Four kinds report which keys signed a Bitcoin payment and hold the user's names
+for them. All require `expected_scope`, checked again in the snapshot that reads
+or writes, read only the active book and contact nothing. The two reads also have an [AI and MCP projection](ai.md) without
+fingerprints. Checking and renaming are desktop-only and admin-class.
 
 - `ui.transactions.signatures` takes an outgoing Bitcoin `row` and returns its
   wallet's rule (`required` of `total`, and `policy`, a hash of the network,
@@ -2331,7 +2332,7 @@ active book and contact nothing.
   on different inputs (`signature_mixed_keys`) saves nothing.
   Checking the same version again adds no entry.
 - `ui.wallets.signers` takes a `wallet` and returns its rule, `signers`
-  (master `fingerprint` and `name`), a `revision` and the checked `payments`
+  (master `fingerprint`, `name` and `number`, the key's place in the list), a `revision` and the checked `payments`
   by latest check.
 - `ui.wallets.signers.rename` takes `wallet`, `policy`, `revision` and all
   `names` by fingerprint. Names are distinct, at most 40 characters, or empty.
@@ -2346,7 +2347,7 @@ the names of its time; a key named only later shows its current name with
 `named_later`. A check proves which keys signed the
 stored transaction, not who held them, when they signed or in what order, and
 anyone who can write to the book can alter it. The kinds change no balance,
-journal, tax or ownership data and have no AI or MCP tool.
+journal, tax or ownership data.
 
 ## Raw transaction bytes
 

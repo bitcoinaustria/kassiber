@@ -111,8 +111,9 @@ fn public_descriptors_are_only_for_the_local_desktop() {
 }
 
 #[test]
-fn signer_names_and_signature_checks_are_only_for_the_local_desktop() {
-    for kind in kassiber_wallets::signature_checks::KINDS {
+fn only_the_local_desktop_names_signers_and_checks_signatures() {
+    use kassiber_wallets::signature_checks::{RENAME, VERIFY};
+    for kind in [RENAME, VERIFY] {
         assert!(desktop_allowlist().contains(kind), "{kind}");
         assert!(supported().contains(kind), "{kind}");
         assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind), "{kind}");
@@ -213,23 +214,28 @@ fn extension_pages_and_book_moves_are_local_desktop_only() {
 }
 
 #[test]
-fn address_ranges_use_only_the_gated_agent_projection() {
-    let kind = "ui.wallets.addresses";
-    assert!(desktop_allowlist().contains(kind));
-    assert!(supported().contains(kind));
-    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
-    let tool = kassiber_ai::get_tool(kind).unwrap();
-    assert!(tool.requires_consent() && !tool.egresses);
-    assert!(kassiber_ai::consent::explicit_confirmation(kind));
-    let mcp = kassiber_mcp::tools::entry_for(&"wallets_addresses".into()).unwrap();
-    assert_eq!(mcp.entry.name, kind);
-    assert!(mcp.read_only() && mcp.full_access_only);
-    assert!(kassiber_mcp::tools::allows(mcp, "read", "full"));
-    assert!(!kassiber_mcp::tools::allows(
-        mcp,
-        "accounting_decisions",
-        "restricted"
-    ));
+fn private_wallet_reads_use_only_the_gated_agent_projection() {
+    for (kind, name) in [
+        ("ui.wallets.addresses", "wallets_addresses"),
+        ("ui.transactions.signatures", "transactions_signatures"),
+        ("ui.wallets.signers", "wallets_signers"),
+    ] {
+        assert!(desktop_allowlist().contains(kind));
+        assert!(supported().contains(kind));
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+        let tool = kassiber_ai::get_tool(kind).unwrap();
+        assert!(tool.requires_consent() && !tool.egresses);
+        assert!(kassiber_ai::consent::explicit_confirmation(kind));
+        let mcp = kassiber_mcp::tools::entry_for(&name.into()).unwrap();
+        assert_eq!(mcp.entry.name, kind);
+        assert!(mcp.read_only() && mcp.full_access_only && mcp.requires_book_ids());
+        assert!(kassiber_mcp::tools::allows(mcp, "read", "full"));
+        assert!(!kassiber_mcp::tools::allows(
+            mcp,
+            "accounting_decisions",
+            "restricted"
+        ));
+    }
 }
 
 #[test]
