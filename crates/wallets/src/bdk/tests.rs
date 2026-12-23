@@ -545,6 +545,56 @@ fn bdk_behind_tip_refuses_but_disconnected_tip_rebuilds_before_histories() {
     assert_eq!(fake.calls[2].0, "blockchain.headers.subscribe");
     assert_eq!(fake.calls[3].0, "blockchain.block.headers");
 }
+/// The chain that split off in 2026 shares Bitcoin's genesis block and network
+/// name, so only its block at the split height gives it away.
+#[test]
+fn bdk_refuses_the_split_chain_before_reading_any_history() {
+    let a = action(None);
+    let mut fake = Fake::new(&a, 0, true, false);
+    fake.tip = split::HEIGHT;
+    let error = a.execute(&mut fake, 100).err().unwrap();
+    assert_eq!(error.code, "backend_chain_split");
+    assert_eq!(
+        fake.calls,
+        [
+            ("blockchain.headers.subscribe".to_owned(), json!([])),
+            ("blockchain.block.header".to_owned(), json!([split::HEIGHT])),
+        ]
+    );
+    // Bitcoin's own block passes, and is read once however often the tip is.
+    let mut fake = Fake::new(&a, 0, true, false);
+    let mut protocol = Protocol {
+        rpc: &mut fake,
+        txs: BTreeMap::new(),
+        txouts: BTreeMap::new(),
+        headers: BTreeMap::new(),
+        anchors: BTreeMap::new(),
+        verified_anchors: BTreeMap::new(),
+        check_split: true,
+    };
+    protocol.rpc.tip = split::HEIGHT;
+    protocol
+        .rpc
+        .overrides
+        .insert("blockchain.block.header".into(), json!(SPLIT_HEADER));
+    for _ in 0..2 {
+        assert_eq!(protocol.remote_height().unwrap(), split::HEIGHT);
+    }
+    let headers = |fake: &Fake| {
+        fake.calls
+            .iter()
+            .filter(|(m, _)| m == "blockchain.block.header")
+            .count()
+    };
+    assert_eq!(headers(protocol.rpc), 1);
+    // Below the split both chains are the same.
+    protocol.check_split = true;
+    protocol.rpc.tip = split::HEIGHT - 1;
+    protocol.remote_height().unwrap();
+    assert_eq!(headers(protocol.rpc), 1);
+}
+/// Bitcoin's header at the split height.
+const SPLIT_HEADER: &str = "006000208ace279314a28a2fbb9ed7260491672a4417c99d7f80000000000000000000003a968ebb07519923e332239f96bbf8e378514d4d577ba2f0ba6826d514f3c3311b85776a3d3502177afdc495";
 #[test]
 fn bdk_malformed_suffix_header_and_history_refuse_without_prepared_state() {
     let a = action(None);
@@ -1245,6 +1295,7 @@ fn bdk_chain_snapshot_recovers_agreement_and_preserves_a_later_behind_tip() {
         headers: BTreeMap::from([(2, old), (0, old)]),
         anchors: BTreeMap::new(),
         verified_anchors: BTreeMap::new(),
+        check_split: false,
     };
     let recovered = protocol.chain_snapshot(prior.clone()).unwrap();
     assert_eq!(recovered.height(), 12);
@@ -1346,6 +1397,7 @@ fn bdk_preflight_does_not_seed_the_scan_header_cache() {
         headers: BTreeMap::new(),
         anchors: BTreeMap::new(),
         verified_anchors: BTreeMap::new(),
+        check_split: false,
     };
     let old = protocol.rpc.header;
     protocol.headers.insert(

@@ -568,5 +568,35 @@
       "electrum_history_anchors_match_python_requests_and_checkpoints"
     ],
     "rule": "Unconfirmed UTXOs read no header."
+  },
+  {
+    "id": "split-esplora-tip",
+    "file": "crates/wallets/src/acquisition/cached.rs",
+    "find": "        require_bitcoin(first_tip)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "compatibility_routes_refuse_the_split_chain_before_histories"
+    ],
+    "rule": "A server on the other side of the 2026 chain split is refused before its history is used."
+  },
+  {
+    "id": "split-esplora-history",
+    "file": "crates/wallets/src/acquisition/cached.rs",
+    "find": "            require_bitcoin(highest)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "compatibility_routes_check_the_split_from_history_when_the_tip_is_unreadable"
+    ],
+    "rule": "A failed tip read does not skip the split check."
+  },
+  {
+    "id": "split-electrum-history",
+    "file": "crates/wallets/src/acquisition/cached.rs",
+    "find": "            client.require_bitcoin(&self.chain, &c.network, highest, deadline)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "compatibility_routes_check_the_split_from_history_when_the_tip_is_unreadable"
+    ],
+    "rule": "A failed tip read does not skip the split check."
   }
 ]

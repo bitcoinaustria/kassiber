@@ -125,6 +125,33 @@ genesis block (Liquid testnet, Elements regtest) skips the check, and so
 do callers that pass no `network`. The genesis table lives in
 `kassiber_chain::genesis`.
 
+### The 2026 chain split
+
+In August 2026, nodes enforcing BIP110 rejected Bitcoin's block 961632 and
+continued on their own chain, which later changed its proof of work. It kept
+Bitcoin's genesis block, the network name `main` and the address formats, so
+the genesis check passes on both. Some Bitcoin Knots releases follow it
+(29.5.1 pins its blocks as checkpoints). Its history would book coins that do
+not exist on Bitcoin, so Kassiber compares the server's block 961632 with
+Bitcoin's and refuses any other with `backend_chain_split`
+(`kassiber_chain::split`):
+
+- a mainnet Bitcoin wallet sync from Bitcoin Core RPC, Electrum or Esplora,
+  before any history is stored. The check runs on every sync, because a node
+  can change sides when it is upgraded;
+- a [holdings check](balance-checkpoints.md#checking-against-a-backend);
+- the Bitcoin Core connection test, which reports the node as unusable, and
+  the Electrum test when it knows the network is mainnet. **Find Bitcoin Core
+  on this computer** leaves such a node out.
+
+It costs one block hash or header per wallet sync, sent to the backend being
+synced. A server below that height is not checked: both chains share those
+blocks. An Esplora server that cannot return the block fails the sync, which
+can be retried. The Explorer API connection test only checks that the URL
+answers, and explicit lookups (**Ask this backend**, graph lookups, chain
+analysis) do not run the check. BTCPay and Lightning backends report through
+their own servers and are not checked either.
+
 ## Useful commands
 
 Inspect the merged backend view:

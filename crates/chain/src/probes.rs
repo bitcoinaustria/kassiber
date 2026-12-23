@@ -515,6 +515,14 @@ fn chain_check(
     };
     match found {
         Ok(Some(hash)) if hash == expected => {
+            if let Err(error) = split_check(client, chain, network, deadline) {
+                logs.push(if error.code == "backend_chain_split" {
+                    format!("Wrong network: {error}.")
+                } else {
+                    format!("Chain check failed: {error}")
+                });
+                return false;
+            }
             logs.push(format!(
                 "Chain check: the server follows {} ({network}).",
                 genesis::label(expected).unwrap_or(network)
@@ -540,6 +548,22 @@ fn chain_check(
             false
         }
     }
+}
+/// The chain that split from Bitcoin in 2026 shares its genesis block.
+fn split_check(
+    client: &mut ElectrumClient,
+    chain: &str,
+    network: &str,
+    deadline: std::time::Instant,
+) -> Result<()> {
+    if !split::applies(chain, network) {
+        return Ok(());
+    }
+    let tip = client.call("blockchain.headers.subscribe", Some(&json!([])), deadline)?;
+    let height = tip["height"].as_u64().ok_or_else(|| {
+        AppError::new("protocol_error", "The server returned an invalid chain tip")
+    })?;
+    client.require_bitcoin(chain, network, height, deadline)
 }
 fn py(value: &Value) -> String {
     kassiber_envelope::py_str(&details(value.clone()))
@@ -646,6 +670,11 @@ pub(crate) fn core_probe(
             "Bitcoin Core getblockchaininfo returned an unexpected payload",
         )
         .retryable(true));
+    }
+    if split::applies("bitcoin", chain["chain"].as_str().unwrap_or(""))
+        && chain["blocks"].as_u64().is_some_and(split::reached)
+    {
+        split::verify_core(call("getblockhash", Some(&json!([split::HEIGHT]))))?;
     }
     let network = call("getnetworkinfo", None)?;
     if !network.is_object() {
