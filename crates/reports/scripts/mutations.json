@@ -6392,6 +6392,26 @@
     "rule": "Inbound fiat fees increase acquisition cost."
   },
   {
+    "id": "cross-csv-cointracking-debit",
+    "file": "crates/reports/src/cross_check_csv.rs",
+    "find": "        amount = amount.sub(&fee_btc)?;",
+    "replace": "",
+    "expect_failing": [
+      "cross_check_vectors_pin_parsing_matching_totals_and_workbooks"
+    ],
+    "rule": "CoinTracking's send contains its fee; the comparison keeps the principal apart."
+  },
+  {
+    "id": "platform-csv-cointracking-debit",
+    "file": "crates/reports/src/platform_csv.rs",
+    "find": "if event == \"fee\" || target == \"cointracking\" {",
+    "replace": "if event == \"fee\" {",
+    "expect_failing": [
+      "platform_csv_base_bytes"
+    ],
+    "rule": "An export to CoinTracking states a send as the wallet debit."
+  },
+  {
     "id": "cross-csv-fee-standalone",
     "file": "crates/reports/src/cross_check_csv.rs",
     "find": "out_asset = bitcoin(&fee_asset);",

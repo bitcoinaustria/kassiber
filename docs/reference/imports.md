@@ -320,7 +320,7 @@ every export that writes the whole debit, as most wallet exports do.
   invalidates the journals, as in [re-importing a newer export](#re-importing-a-newer-export).
 
 CoinTracking and Blockpit define their own reading; their importers do not
-take the option.
+take the option ([fees in these exports](#fees-in-these-exports)).
 
 A generic row without `txid`, `id` or a valid payment hash is identified by its date, direction, asset, amount
 and fee, plus its occurrence among identical rows of the file (River's
@@ -424,6 +424,47 @@ never makes its rows an exchange's. To link an exchange account's movements,
 import that account's own export (or a generic file of only its rows into a
 bound `custom` wallet).
 
+### Fees in these exports
+
+The two tools state the same trade differently, and both say so in their help.
+
+| | CoinTracking | Blockpit |
+| --- | --- | --- |
+| A fee in a currency of the row | is already inside the amounts; the fee column only informs | is apart from the amounts |
+| Buying 1 BTC for EUR 500 plus a EUR 5 fee | Sell 505 EUR, Fee 5 EUR | Outgoing 500 EUR, Fee 5 EUR |
+| A sale that pays out EUR 101.40 after a EUR 0.25 fee | Buy 101.40 EUR, Fee 0.25 EUR | Incoming 101.65 EUR, Fee 0.25 EUR |
+| Sending 1 BTC with a 0.001 BTC fee | Withdrawal 1.001 BTC, Fee 0.001 BTC | Outgoing 1 BTC, Fee 0.001 BTC |
+| A fee in a third currency | moves a balance only through its own `Other Fee` row | moves the balance |
+
+Sources, read on 2026-12-23: CoinTracking,
+[Entering fees](https://cointracking.freshdesk.com/en/support/solutions/articles/29000007202-entering-fees)
+and [How fees are handled](https://cointracking.freshdesk.com/en/support/solutions/articles/29000039588-how-fees-are-handled-within-cointracking);
+Blockpit, [Trade](https://intercom.help/blockpit/en/articles/12137158-transaction-label-trade)
+and [filling in the template](https://intercom.help/blockpit/en/articles/18487966-transfer-an-unsupported-exchange-csv-file-into-the-blockpit-excel-template-guide)
+("outgoing, incoming and fee together must exactly match the movement on your
+account"). No real export has confirmed them yet.
+
+Kassiber reads each file by its own tool's rule. A CoinTracking send is stored
+as the wallet debit with `amount_includes_fee`, and a fee larger than its
+amount is refused. An `Other Fee` row and a trade that name the same fee
+(exchange, time, asset and quantity) book it once; without such a row the fee
+the trade names is kept. The [export](#moving-to-cointracking-or-blockpit) and
+the [comparison](#checking-cointracking-or-blockpit-against-the-book) follow
+the same rules. A Bitcoin receipt from which Blockpit takes a fee still books
+the amount before that fee.
+
+**CoinTracking imports from earlier builds** put the fee on top, so a purchase
+cost too much, a sale brought too little and a send left twice its fee.
+Import the complete export again:
+
+- sends take the right reading and trades against fiat the right value, both
+  counted in `updated`; process the journals afterwards. A price you set
+  yourself stays, and a send a custody review anchors is named in
+  `corrections_ignored`;
+- in a wallet that holds other crypto assets, receipts with a fee in the
+  received asset and doubled `Other Fee` rows need a clean start:
+  [undo the earlier run](#import-runs-and-rolling-one-back), then import again.
+
 ### Assets: Bitcoin by default, other crypto assets by choice
 
 Which rows import depends on the provider wallet's `asset_scope`
@@ -441,8 +482,8 @@ them) and its `swap_pairs` count.
 - **`crypto`**: every crypto asset imports, in the same 10^-11 unit as BTC.
   Amounts finer than 11 decimals are refused, never rounded.
   - Buys and sells against fiat carry the fiat leg as their exact execution
-    value, as for BTC. A fiat fee in the trade's currency is netted into that
-    value.
+    value, as for BTC, with a fiat fee in the trade's currency read as the
+    [tool defines it](#fees-in-these-exports).
   - Deposits, withdrawals, income, staking, mining, airdrops, forks, gifts
     and losses import as for BTC, unpriced until priced in review.
   - A crypto-to-crypto `Trade` becomes two unpriced `swap` legs (outbound
@@ -457,7 +498,8 @@ them) and its `swap_pairs` count.
   - A fee in either leg's own asset stays on that leg, as a BTC fee does on a
     BTC row. A fee in a third crypto asset becomes its own outbound `fee` row,
     a fee-only spend (amount 0, the quantity as its fee) that the tax engine
-    books under the country's fee rule rather than as a sale.
+    books under the country's fee rule rather than as a sale. In a
+    CoinTracking export an `Other Fee` row for the same fee books it instead.
   - A fiat fee on a crypto-to-crypto trade is refused, because there is no
     fiat leg for it to belong to.
 

@@ -1461,12 +1461,11 @@ mod tests {
             let before = conn.total_changes();
             let mut workbook_differs = false;
             let args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
-            let actual = match report(
-                conn,
-                &args,
-                case["csv"].as_str().unwrap().as_bytes(),
-                "export.csv",
-            ) {
+            let mut csv = case["csv"].as_str().unwrap().to_owned();
+            if case["tool"] == "cointracking" {
+                csv = cross_check_csv::cointracking_restated(&csv);
+            }
+            let actual = match report(conn, &args, csv.as_bytes(), "export.csv") {
                 Ok(report) => {
                     let lang = crate::report_design::Lang::En;
                     if let Some(error) = case.get("workbook_error") {

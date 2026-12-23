@@ -343,7 +343,11 @@ fn normalize(
         .map(abs)
         .transpose()?
         .map(|n| {
-            if inbound {
+            // CoinTracking states what was paid or paid out, fee included;
+            // Blockpit states the cash leg without its fee.
+            if ct {
+                Ok(n)
+            } else if inbound {
                 n.add(&fee_cash)
             } else {
                 let delta = n.sub(&fee_cash)?;
@@ -395,6 +399,18 @@ fn normalize(
         }
     }
     in_asset = in_asset.or(out_asset);
+    // CoinTracking's send is the wallet debit; the comparison keeps the
+    // principal and the fee apart, as for the book's own rows.
+    let mut amount = abs(amount)?;
+    if ct && !inbound && fee_btc.greater(&Number::zero())? {
+        if fee_btc.greater(&amount)? {
+            return Err(AppError::new(
+                "validation",
+                format!("{row_label}: the fee is larger than the amount that includes it"),
+            ));
+        }
+        amount = amount.sub(&fee_btc)?;
+    }
     Ok(Some(Tool {
         index,
         source: String::new(),
@@ -415,13 +431,48 @@ fn normalize(
         )?),
         direction: direction.into(),
         asset: in_asset.unwrap().into(),
-        amount: abs(amount)?.msat()?,
+        amount: amount.msat()?,
         fee: fee_btc.msat()?,
         kind,
         cash,
         error: value_error,
     }))
 }
+/// A frozen CoinTracking file, whose rows put a fee on top of the amount,
+/// restated as CoinTracking itself writes the same movement: a sell amount
+/// contains a fee in its currency
+/// (docs/reference/imports.md#fees-in-these-exports). The columns are Type,
+/// Buy Amount, Buy Currency, Sell Amount, Sell Currency, Fee, Fee Currency.
+#[cfg(test)]
+pub(super) fn cointracking_restated(text: &str) -> String {
+    // The digits as an integer and how many of them are decimals.
+    let number = |cell: &str| -> Option<(i128, usize)> {
+        let (whole, part) = cell.split_once('.').unwrap_or((cell, ""));
+        Some((format!("{whole}{part}").parse().ok()?, part.len()))
+    };
+    text.split_inclusive(['\r', '\n'])
+        .map(|line| {
+            let mut cells: Vec<String> = line.split(',').map(str::to_owned).collect();
+            if cells.len() > 7 && !cells[4].is_empty() && cells[4] == cells[6] {
+                if let (Some(sent), Some(fee)) = (number(&cells[3]), number(&cells[5])) {
+                    let places = sent.1.max(fee.1);
+                    let units = |(n, scale): (i128, usize)| n * 10i128.pow((places - scale) as u32);
+                    let total = units(sent) + units(fee);
+                    let sign = if total < 0 { "-" } else { "" };
+                    let digits = format!("{:0>1$}", total.abs(), places + 1);
+                    let (whole, part) = digits.split_at(digits.len() - places);
+                    cells[3] = if part.is_empty() {
+                        format!("{sign}{whole}")
+                    } else {
+                        format!("{sign}{whole}.{part}")
+                    };
+                }
+            }
+            cells.join(",")
+        })
+        .collect()
+}
+
 pub(super) fn tool_rows(
     bytes: &[u8],
     tool: &str,

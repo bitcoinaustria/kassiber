@@ -390,8 +390,55 @@ struct Parse<'a> {
     tally: Tally,
     /// How often each swap's economics occurred so far in the file.
     swaps: BTreeMap<String, usize>,
+    /// CoinTracking's `Other Fee` rows no trade has claimed yet.
+    other_fees: BTreeMap<OtherFee, usize>,
 }
+/// What ties an `Other Fee` row to the trade that names the same fee:
+/// the exchange, the moment, the asset and the exact quantity.
+type OtherFee = (String, String, String, i64);
+
+/// Whether the export's amounts already contain a fee in their own currency.
+///
+/// CoinTracking: "Fees in the same trade currency are already included in
+/// purchase/sale values", so a send or sale states the wallet debit, a
+/// receipt what arrived, and a cash leg what was paid or paid out. Its fee
+/// column only informs, and a fee in a third currency moves a balance only
+/// through its own `Other Fee` row.
+/// <https://cointracking.freshdesk.com/en/support/solutions/articles/29000007202-entering-fees>
+///
+/// Blockpit: "outgoing, incoming and fee together must exactly match the
+/// movement on your account": the fee comes on top of what went out and off
+/// what came in.
+/// <https://intercom.help/blockpit/en/articles/12137158-transaction-label-trade>
+fn fee_included(format: Format) -> bool {
+    format == Format::CoinTracking
+}
+
 impl Parse<'_> {
+    /// Whether an `Other Fee` row of the export already books this fee. Each
+    /// such row answers for one trade.
+    fn booked_as_other_fee(
+        &mut self,
+        c: &Columns,
+        code: &str,
+        fee: &PriceNumber,
+        index: usize,
+    ) -> Result<bool, AppError> {
+        if self.other_fees.is_empty() {
+            return Ok(false);
+        }
+        let Some(key) = other_fee(c, platform(self.format), code, fee, index)? else {
+            return Ok(false);
+        };
+        Ok(match self.other_fees.get_mut(&key) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                true
+            }
+            _ => false,
+        })
+    }
+
     fn crypto(&self) -> bool {
         self.target.is_some_and(|t| t.scope == Scope::Crypto)
     }
@@ -544,6 +591,54 @@ fn parse(
     parse_table(platform_csv::load(file)?, format, target)
 }
 
+/// The identity of a fee an `Other Fee` row can state too (`OtherFee`).
+fn other_fee(
+    c: &Columns,
+    provider: &Platform,
+    code: &str,
+    fee: &PriceNumber,
+    index: usize,
+) -> Result<Option<OtherFee>, AppError> {
+    let PriceNumber::Finite(fee) = fee else {
+        return Ok(None);
+    };
+    let Ok(units) = assets::exact_units(code, "fee", &fee.copy_abs()) else {
+        return Ok(None);
+    };
+    Ok(Some((
+        c.opt(provider.counterparty).unwrap_or_default(),
+        date(c.get(provider.date), index)?,
+        code.to_owned(),
+        units,
+    )))
+}
+
+/// The export's `Other Fee` rows, counted. A row this cannot read is left to
+/// the import, which names it.
+fn other_fees(rows: &[csv::Row], format: Format) -> BTreeMap<OtherFee, usize> {
+    let provider = platform(format);
+    let mut found = BTreeMap::new();
+    if !fee_included(format) {
+        return found;
+    }
+    for (index, row) in rows.iter().enumerate() {
+        let c = Columns::new(row);
+        if !type_key(c.get(provider.kind), provider).is_ok_and(|(_, key)| key == "other fee") {
+            continue;
+        }
+        let Some(code) = c.opt(provider.outgoing_asset).map(|v| asset(&v)) else {
+            continue;
+        };
+        let label = format!("{} row {}", provider.name, index + 1);
+        if let Ok(Some(amount)) = number(c.get(provider.outgoing_amount), "Sent Amount", &label) {
+            if let Ok(Some(key)) = other_fee(&c, provider, &code, &amount, index + 1) {
+                *found.entry(key).or_default() += 1;
+            }
+        }
+    }
+    found
+}
+
 /// Read the same captured rows for inspection and for a file import.
 pub(super) fn parse_table(
     (header, rows): (Vec<String>, Vec<csv::Row>),
@@ -575,6 +670,7 @@ pub(super) fn parse_table(
         target,
         tally: Tally::default(),
         swaps: BTreeMap::new(),
+        other_fees: other_fees(&rows, format),
     };
     let mut occurrences = BTreeMap::<String, usize>::new();
     let mut result = vec![];
@@ -699,6 +795,13 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
     let standalone =
         inbound.is_none() && outbound.is_none() && p.held(fee_code.as_deref()).is_some();
     let mut sent_raw = c.get(provider.outgoing_amount);
+    if standalone && fee_charged {
+        if let (Some(code), Some(fee)) = (p.held(fee_code.as_deref()), &fee) {
+            if p.booked_as_other_fee(&c, &code, fee, index)? {
+                return Ok(vec![]);
+            }
+        }
+    }
     // A fiat-only row's fee in another crypto asset (a deposit charging BNB)
     // is a fee-only spend, unpriced: the unrelated fiat movement is not its
     // proceeds. A Bitcoin fee keeps the reference's standalone spend below.
@@ -773,7 +876,13 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
             .unwrap_or(false)
         {
             match p.held(fee_code.as_deref()) {
-                Some(code) => third = Some((code, fee_raw.clone())),
+                Some(code) => {
+                    let booked = match &fee {
+                        Some(fee) => p.booked_as_other_fee(&c, &code, fee, index)?,
+                        None => false,
+                    };
+                    third = (!booked).then(|| (code, fee_raw.clone()));
+                }
                 None => {
                     let shown = fee_code
                         .clone()
@@ -860,6 +969,10 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
                 } else {
                     received.as_ref()
                 };
+                if let Some(paid) = cash.filter(|_| fee_included(format) && inbound.is_some()) {
+                    let code = fee_code.as_deref().unwrap_or_default();
+                    fee_within(&label, code, &abs(paid.clone())?, &fee)?;
+                }
                 if cash.is_none() {
                     return Err(fail(format!("{ledger}: a fiat fee ({}) needs a matching cash leg",fee_code.as_deref().unwrap()),"Put network fees in BTC (Fee Asset BTC or blank), or add the Sent/Received fiat amount this fee applies to."));
                 }
@@ -869,8 +982,19 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
     }
     exact(&label, &held, "amount", &parsed_amount)?;
     exact(&label, &held, "fee", &parsed_fee)?;
+    let included = fee_included(format);
+    let debit = included && direction == "outbound" && positive(&btc_fee)?;
+    if debit {
+        fee_within(&label, &held, &amount, &btc_fee)?;
+    }
     // Another asset arriving with a fee in itself stores what the wallet
     // gained (`assets::net_inbound`); a price then covers the net quantity.
+    // An export that states what arrived has nothing left to take off.
+    let btc_fee = if included && direction == "inbound" && !bitcoin {
+        zero()
+    } else {
+        btc_fee
+    };
     let (amount, btc_fee) = match (direction == "inbound")
         .then(|| assets::net_inbound(&held, &amount, &btc_fee, &label))
         .transpose()?
@@ -883,7 +1007,9 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
     let priced = cash.is_some() && fiat.is_some();
     let value = if let Some(cash) = cash.filter(|_| priced) {
         let base = abs(cash)?;
-        Some(if direction == "inbound" {
+        Some(if included {
+            base
+        } else if direction == "inbound" {
             arithmetic(&base, &fiat_fee, '+')?
         } else {
             nonnegative(arithmetic(&base, &fiat_fee, '-')?)?
@@ -891,9 +1017,15 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
     } else {
         None
     };
+    // A debit that contains its fee sold only what is left of it.
+    let priced_amount = if debit {
+        arithmetic(&amount, &btc_fee, '-')?
+    } else {
+        amount.clone()
+    };
     let rate = if let Some(value) = &value {
-        if truth(&amount) && positive(&amount)? {
-            Some(arithmetic(value, &amount, '/')?)
+        if truth(&priced_amount) && positive(&priced_amount)? {
+            Some(arithmetic(value, &priced_amount, '/')?)
         } else {
             None
         }
@@ -921,6 +1053,9 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
         rest: None,
         original: None,
     }];
+    if debit {
+        includes_fee(&mut rows[0]);
+    }
     if third
         .as_ref()
         .is_some_and(|(code, _)| exchange::bitcoin(Some(code)).is_some())
@@ -937,6 +1072,7 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
             }),
             tally: Tally::default(),
             swaps: BTreeMap::new(),
+            other_fees: BTreeMap::new(),
         };
         rows.extend(record(original, index, &mut narrow)?);
     } else if let Some((code, raw)) = third {
@@ -948,6 +1084,34 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
         rows.push(shared.unpriced(format, &external, "outbound", &code, (&amount, &fee), "fee"));
     }
     Ok(rows)
+}
+
+/// Marks a send whose amount is the wallet debit, and lets a re-import
+/// repair the copy an earlier build stored with the fee on top.
+fn includes_fee(row: &mut csv::Row) {
+    row.data["amount_includes_fee"] = json!("true");
+    row.data[super::FEE_INCLUSIVE_REPAIR] = json!(true);
+}
+
+/// Refuses an amount smaller than the fee it is said to contain.
+fn fee_within(
+    label: &str,
+    code: &str,
+    amount: &PriceNumber,
+    fee: &PriceNumber,
+) -> Result<(), AppError> {
+    let left = arithmetic(amount, fee, '-')?;
+    if positive(&left)? || !truth(&left) {
+        return Ok(());
+    }
+    Err(fail(
+        format!(
+            "{label} sends {} {code} with a larger fee of {}",
+            repr(amount),
+            repr(fee)
+        ),
+        "CoinTracking's amounts already include a fee in the same currency, so the fee cannot be larger. Check the row in CoinTracking, or review it with the Generic ledger template.",
+    ))
 }
 
 /// A third-asset fee's quantity, stored exactly or refused.
@@ -1041,6 +1205,11 @@ fn swap(
             third = Some((code, amount));
         }
     }
+    let included = fee_included(format);
+    let debit = included && positive(&out_fee)?;
+    if debit {
+        fee_within(&label, out, &sent, &out_fee)?;
+    }
     let shared = Shared::of(c, provider, index)?;
     let identity = json!({
         "date": shared.occurred,
@@ -1053,6 +1222,18 @@ fn swap(
     let occurrence = p.swaps.entry(digest.clone()).or_default();
     *occurrence += 1;
     let reference = format!("{}-swap:{digest}:{occurrence}", format.migration_kind());
+    // The swap's identity above names the fee as the export states it, so an
+    // earlier import of the same export keeps its reference.
+    if let Some((code, amount)) = &third {
+        if p.booked_as_other_fee(c, code, amount, index)? {
+            third = None;
+        }
+    }
+    let in_fee = if included && exchange::bitcoin(Some(into)).is_none() {
+        zero()
+    } else {
+        in_fee
+    };
     // The inbound leg stores what the wallet gained (`assets::net_inbound`).
     let (received, in_fee) = match assets::net_inbound(into, &received, &in_fee, &label)? {
         Some(net_amount) => (net_amount, zero()),
@@ -1072,6 +1253,9 @@ fn swap(
             "swap",
         );
         row.data["swap_ref"] = json!(reference);
+        if debit && suffix == "out" {
+            includes_fee(&mut row);
+        }
         rows.push(row);
     }
     if let Some((code, amount)) = third {
