@@ -2789,6 +2789,20 @@ See [tax countries](docs/reference/tax-countries.md) and
   and an acquisition (exchange Lightning links match platform rows only);
   describe `bark_txid_exact` deposits and splits in the AI reference.
 
+- [ ] Follow-ups to the
+  [Lightning result](docs/reference/lightning-opsec.md#the-lightning-result)
+  (2026-12-23):
+  - An HTLC still open when LND force-closed a channel counts as returned
+    even if the peer claimed it; LND's `resolutions` list tells the two apart.
+  - Core Lightning's `autoclean` removes old forwards: the ledger's routing
+    income for those days can shrink on a later sync, while the report keeps
+    the larger amount.
+  - A cooperative close fee-bumped by LND may charge the mining fee to the
+    side that did not pay it.
+  - LND's own on-chain wallet is counted in the node's balance but its
+    transactions are not booked.
+  - phoenixd and NWC wallets have no result or channel list.
+
 - [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
   (2026-12-02): the binding is set with `wallets update` and the daemon's
   `ui.wallets.update` only. The root rule puts new book functionality in
