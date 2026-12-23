@@ -725,8 +725,6 @@
       "note": "Demo book: sample connections. Nothing is contacted."
     },
     "checked": {
-      "reachable_one": "{{count}} reachable",
-      "reachable_other": "{{count}} reachable",
       "unreachable_one": "{{count}} unreachable",
       "unreachable_other": "{{count}} unreachable"
     },
@@ -759,8 +757,7 @@
       "foreign": "Someone else's server, sees addresses and IP",
       "unused": "Saved, not in use",
       "account": "Your account at the exchange",
-      "prices": "Sees your IP, no wallet data",
-      "manage": "Privacy settings"
+      "prices": "Sees your IP, no wallet data"
     },
     "route": {
       "tor": "Tor",

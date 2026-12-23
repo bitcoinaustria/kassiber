@@ -725,8 +725,6 @@
       "note": "Demo-Buch: Beispielverbindungen. Es wird nichts kontaktiert."
     },
     "checked": {
-      "reachable_one": "{{count}} erreichbar",
-      "reachable_other": "{{count}} erreichbar",
       "unreachable_one": "{{count}} nicht erreichbar",
       "unreachable_other": "{{count}} nicht erreichbar"
     },
@@ -759,8 +757,7 @@
       "foreign": "Fremder Server, sieht Adressen und IP",
       "unused": "Gespeichert, nicht in Verwendung",
       "account": "Dein Konto bei der Börse",
-      "prices": "Sieht deine IP, keine Wallet-Daten",
-      "manage": "Datenschutz-Einstellungen"
+      "prices": "Sieht deine IP, keine Wallet-Daten"
     },
     "route": {
       "tor": "Tor",

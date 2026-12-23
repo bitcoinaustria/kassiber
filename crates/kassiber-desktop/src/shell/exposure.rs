@@ -4,14 +4,11 @@
 //! Only facts, never a promise: that a server is the user's own does not say that nobody
 //! watches the line to it. So a server run by someone else is marked, and nothing is marked safe.
 
-use rune::El;
-
 use super::connections::exchange;
 use super::network::{demo, listed, offline};
 use crate::app::App;
 use crate::i18n::{t, tc};
 use crate::settings::model::{self, Backend, Net, Owner, Posture};
-use crate::theme::Tk;
 
 /// What the dropdown lists: the servers, and the price source while live prices are on.
 pub(super) fn list(app: &App) -> Vec<Backend> {
@@ -90,34 +87,6 @@ pub(super) fn fact(app: &App, b: &Backend) -> (String, bool) {
 pub(super) fn open(app: &mut App, section: &str) {
     app.shell.popup = None;
     crate::settings::open_section(app, section);
-}
-
-/// The way to the settings that decide all this.
-pub(super) fn manage(app: &App, tk: &Tk) -> Option<El> {
-    if demo(app) {
-        return None;
-    }
-    let label = t(&key("manage"));
-    Some(
-        rune::col().w_full().padding(super::menu_pad(tk)).child(
-            super::network::entry(tk, "sh-net-exposure-manage".into())
-                .min_h(tk.r(2.25))
-                .child(crate::ui::ic(
-                    &crate::icons::SLIDERS_HORIZONTAL,
-                    tk.r(1.0),
-                    tk.muted_fg,
-                ))
-                .child(
-                    rune::text(label.clone())
-                        .font(tk.tsm(400.0))
-                        .color(tk.muted_fg),
-                )
-                .role("button")
-                .label(label)
-                .focusable(true)
-                .on_press(|a: &mut App| open(a, "privacy")),
-        ),
-    )
 }
 
 #[cfg(test)]

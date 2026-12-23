@@ -188,16 +188,16 @@ in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
 override applies to installed-app CLI forwarding.
 
-The title bar's network button opens **Connections**: every saved server and the
-price source, with its kind, whose it is, and how the last check went. Up to
-five are listed one by one. More show as one line per kind (Bitcoin, Liquid,
-Lightning, BTCPay, exchanges, prices). A line has at most two dots, one per
-checked server; from three servers on, a single dot shows the worst state and a
-number counts the others ("+9"). A kind with an unreachable server comes first
-and says so.
+The title bar's network button opens **Connections**: a short list of the saved
+servers and the price source. Up to five are listed one by one. More show as one
+line per kind (Bitcoin, Liquid, Lightning, BTCPay, exchanges, prices) with the
+number of further servers ("+9"). A line has one dot, for what is most worth
+knowing: red for a server that did not answer the last check, amber for someone
+else's server, green for one that answered. Without a check, the user's own
+servers have none. A kind with an unreachable server comes first.
 
-Resting the pointer on a line opens a card to its left with each server's
-address, protocol, proxy, wallets and last error. The list itself does not move.
+Resting the pointer on a line opens a card to its left with everything else:
+whose each server is, its state, address, protocol, proxy, wallets and last error. The list itself does not move.
 A press opens a server's settings, on the line or in the card; on a kind's line
 it opens the card. From the keyboard, focusing a line opens its card, Left or
 Right moves between the two, and Up and Down move within the card. Where the

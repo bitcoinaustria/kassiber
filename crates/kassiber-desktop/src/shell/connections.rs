@@ -79,10 +79,10 @@ pub(super) fn exchange(kind: &str) -> bool {
 
 /// Up to this many connections are listed one by one.
 const FEW: usize = 5;
-/// Up to this many servers of a kind show a dot each. More share one dot and a count.
-const DOTS: usize = 2;
 /// Up to this many wallets are named in the card.
 const NAMED: usize = 4;
+/// The dropdown's width in rem while its card opens beside it.
+const LIST: f32 = 17.0;
 /// How long the pointer rests on a line before its card opens. Crossing the next line on the
 /// way to the card is shorter and keeps the card.
 const REST: Duration = Duration::from_millis(110);
@@ -158,11 +158,21 @@ fn small(tk: &Tk, words: String, ink: Color) -> El {
 fn card_width(tk: &Tk) -> f32 {
     tk.r(22.0)
 }
+/// The dropdown's width: a name and a dot need little, the card's content under a line more.
+pub(super) fn width(app: &App, tk: &Tk) -> f32 {
+    let window = app.shell.window_w;
+    if beside(app, tk) {
+        tk.r(LIST)
+    } else {
+        tk.r(25.0).min(window - tk.rem)
+    }
+}
 /// Whether the window has room for a card left of the dropdown. Without it (large text in a
-/// small window) a press opens the card's content under its line.
+/// small window) a press opens the card's content under its line. Before the first layout the
+/// window's width is unknown (0).
 fn beside(app: &App, tk: &Tk) -> bool {
     let window = app.shell.window_w;
-    window <= 0.0 || window >= tk.r(25.0 + 4.0) + card_width(tk)
+    window <= 0.0 || window >= tk.r(LIST + 4.0) + card_width(tk)
 }
 
 /// The dropdown's list, and the card of the line that is open.
@@ -222,113 +232,74 @@ impl Line {
         }
     }
 
-    /// What the line says beside or under its title, and whether that is a warning.
-    fn caption(&self, app: &App) -> (String, bool) {
-        let foreign = self.servers.iter().filter(|b| fact(app, b).1).count();
-        match self.servers.as_slice() {
-            [only] if !self.group => fact(app, only),
-            _ if foreign > 0 => (tc("chrome:network.exposure.among", foreign, &[]), true),
-            // The failure takes the names' place.
-            servers if servers.iter().any(|b| failed(app, b)) => (String::new(), false),
-            servers => {
-                let names: Vec<&str> = servers.iter().map(|b| b.name.as_str()).collect();
-                (names.join(", "), false)
+    /// The line's one dot: the state most worth knowing, so that a failure never hides. Someone
+    /// else's server is amber, as in the title bar. Nothing before a check of the user's own.
+    fn mark(&self, app: &App, tk: &Tk) -> Option<Color> {
+        let marks = self.servers.iter().filter_map(|b| {
+            let state = mark(app, tk, b).map(|(color, _)| color);
+            match probe(app, b) {
+                _ if failed(app, b) => Some((0, tk.alert.text)),
+                _ if fact(app, b).1 => Some((1, tk.warn.text)),
+                Some(Probe::Ok) => state.map(|color| (3, color)),
+                _ => state.map(|color| (2, color)),
             }
-        }
-    }
-
-    /// The dots at the line's end, the worst state first so that no failure hides, and how many
-    /// more servers the only dot of a long line stands for.
-    fn dots(&self, app: &App, tk: &Tk) -> (Vec<Color>, usize) {
-        let mut servers: Vec<&Backend> = self.servers.iter().collect();
-        servers.sort_by_key(|b| match probe(app, b) {
-            Some(Probe::Failed(_)) => 0,
-            Some(Probe::Ok) => 2,
-            _ => 1,
         });
-        let marks = servers.into_iter().filter_map(|b| mark(app, tk, b));
-        let mut dots: Vec<Color> = marks.map(|(color, _)| color).collect();
-        let all = dots.len();
-        if all > DOTS {
-            dots.truncate(1);
-        }
-        let more = all - dots.len();
-        (dots, more)
+        marks.min_by_key(|(rank, _)| *rank).map(|(_, color)| color)
     }
 
-    /// The states at the line's end: words only for what is not as it should be.
-    fn states(&self, app: &App, tk: &Tk) -> (Vec<El>, String) {
-        let marks: Vec<(Color, String)> = self
-            .servers
-            .iter()
-            .filter_map(|b| mark(app, tk, b))
-            .collect();
+    /// What the dot means, in words for a screen reader.
+    fn says(&self, app: &App, tk: &Tk) -> String {
+        let foreign = self.servers.iter().filter(|b| fact(app, b).1).count();
         let bad = self.servers.iter().filter(|b| failed(app, b)).count();
-        let words = match (bad, marks.first()) {
-            (0, Some((_, state))) if !self.group => state.clone(),
-            (0, _) => String::new(),
-            _ if !self.group => t("chrome:network.health.failed"),
-            (n, _) => tc("chrome:network.checked.unreachable", n, &[]),
-        };
-        let mut out = Vec::new();
-        let healthy = |b: &Backend| probe(app, b) == Some(&Probe::Ok);
-        if !words.is_empty() && !self.servers.iter().all(healthy) {
-            let ink = if bad > 0 { tk.alert.text } else { tk.muted_fg };
-            out.push(small(tk, words.clone(), ink));
-        }
-        if marks.len() == self.servers.len() {
-            let (dots, more) = self.dots(app, tk);
-            let dots = dots.into_iter().map(|color| light(tk, color));
-            let mut group = row().gap(tk.r(0.25)).center_y().children(dots);
-            if more > 0 {
-                let more = format!("+{}", crate::format::count(more));
-                group = group.child(small(tk, more, tk.muted_fg));
+        let mut parts = vec![self.title()];
+        match self.servers.as_slice() {
+            [only] => {
+                parts.push(fact(app, only).0);
+                parts.extend(mark(app, tk, only).map(|(_, state)| state));
             }
-            out.push(group);
-        } else if self.servers.len() > 1 {
-            let count = crate::format::count(self.servers.len());
-            out.push(small(tk, count, tk.muted_fg));
+            servers => {
+                parts.push(crate::format::count(servers.len()));
+                if foreign > 0 {
+                    parts.push(tc("chrome:network.exposure.among", foreign, &[]));
+                }
+                if bad > 0 {
+                    parts.push(tc("chrome:network.checked.unreachable", bad, &[]));
+                }
+            }
         }
-        (out, words)
+        parts.join(", ")
     }
 
     fn view(&self, app: &App, tk: &Tk, beside: bool) -> El {
         let (glyph, _, section) = self.kind.parts();
         let is_open = self.is_open(app);
-        let title = self.title();
-        let (caption, warns) = self.caption(app);
-        let (states, state) = self.states(app, tk);
-        let label: Vec<String> = [title.clone(), caption.clone(), state]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect();
-        let ink = if warns { tk.warn.text } else { tk.muted_fg };
-        let mut out = entry(tk, self.key.clone()).child(ic(glyph, tk.r(1.0), tk.muted_fg));
-        out = if self.group {
-            out.child(text(title).font(tk.tsm(500.0)).color(tk.fg).single_line())
-                .child(small(tk, caption, ink).truncate().w(0.0).grow(1.0))
-        } else {
-            out.child(
-                col()
-                    .w(0.0)
-                    .grow(1.0)
-                    .gap(tk.r(0.125))
-                    .child(
-                        revealed(title, Cut::Middle)
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg),
-                    )
-                    .child(small(tk, caption, ink).truncate()),
-            )
-        };
+        let mut out = entry(tk, self.key.clone())
+            .child(ic(glyph, tk.r(1.0), tk.muted_fg))
+            .child(
+                col().w(0.0).grow(1.0).child(
+                    revealed(self.title(), Cut::Middle)
+                        .font(tk.tsm(400.0))
+                        .color(tk.fg),
+                ),
+            );
+        let more = self.servers.len() - 1;
+        if more > 0 {
+            let more = format!("+{}", crate::format::count(more));
+            out = out.child(small(tk, more, tk.muted_fg));
+        }
+        out = out.children(self.mark(app, tk).map(|color| light(tk, color)));
         if is_open {
             out = out.fill(tk.muted.alpha(0.5));
         }
-        let chevron = if beside || !is_open {
-            &I::CHEVRON_RIGHT
-        } else {
-            &I::CHEVRON_DOWN
-        };
+        // Only a line that unfolds in place says so.
+        if !beside {
+            let chevron = if is_open {
+                &I::CHEVRON_DOWN
+            } else {
+                &I::CHEVRON_RIGHT
+            };
+            out = out.child(ic(chevron, tk.r(0.875), tk.muted_fg));
+        }
         let key = self.key.clone();
         let first = card_key(&self.servers[0]);
         // A press opens a server's settings; a kind has several, so it opens the card.
@@ -337,10 +308,8 @@ impl Line {
         let focused = key.clone();
         let pressed = key.clone();
         out = out
-            .children(states)
-            .child(ic(chevron, tk.r(0.875), tk.muted_fg))
             .role("button")
-            .label(label.join(", "))
+            .label(self.says(app, tk))
             .expanded(is_open)
             .focusable(true)
             .on_press(move |a: &mut App| {
@@ -570,37 +539,31 @@ mod tests {
         ];
         assert_eq!(shape(&app)[0], ("exchange", 2));
         let first = &lines(&app, super::super::exposure::list(&app))[0];
-        let (_, words) = first.states(&app, &Tk::new(true, 1.0));
-        assert_eq!(words, tc("chrome:network.checked.unreachable", 1, &[]));
+        let words = first.says(&app, &Tk::new(true, 1.0));
+        assert!(words.ends_with(&tc("chrome:network.checked.unreachable", 1, &[])));
     }
 
-    /// A line never shows more than two dots: a longer one shows its worst state and a count.
+    /// A line has one dot, whatever it stands for: a failure before someone else's server, that
+    /// before a server that answered, and none while there is nothing to say.
     #[test]
-    fn a_line_shows_two_dots_at_most_and_the_worst_state_first() {
-        let app = &mut with(&[]);
+    fn a_line_shows_one_dot_for_the_state_most_worth_knowing() {
         let tk = Tk::new(true, 1.0);
         let names: Vec<String> = (0..10).map(|n| format!("s{n}")).collect();
         let servers: Vec<_> = names
             .iter()
             .map(|n| (n.as_str(), "electrum", "bitcoin"))
             .collect();
-        let list = super::super::exposure::list(&with(&servers));
-        let line = |n: usize| Line {
-            key: String::new(),
-            kind: Kind::Bitcoin,
-            group: true,
-            servers: list[..n].to_vec(),
-        };
-        assert_eq!(line(10).dots(app, &tk), (vec![], 0));
+        let mut app = with(&servers);
+        let mut line = lines(&app, super::super::exposure::list(&app)).remove(0);
+        assert_eq!((line.servers.len(), line.mark(&app, &tk)), (10, None));
         app.shell.probes = names.iter().map(|n| (n.clone(), Probe::Ok)).collect();
-        let good = tk.good.text;
-        assert_eq!(line(1).dots(app, &tk), (vec![good], 0));
-        assert_eq!(line(2).dots(app, &tk), (vec![good, good], 0));
-        assert_eq!(line(3).dots(app, &tk), (vec![good], 2));
-        assert_eq!(line(10).dots(app, &tk), (vec![good], 9));
-        app.shell.probes[1].1 = Probe::Failed("no answer".into());
-        assert_eq!(line(2).dots(app, &tk), (vec![tk.alert.text, good], 0));
-        assert_eq!(line(10).dots(app, &tk), (vec![tk.alert.text], 9));
+        assert_eq!(line.mark(&app, &tk), Some(tk.good.text));
+        app.shell.probes[7].1 = Probe::Running;
+        assert_eq!(line.mark(&app, &tk), Some(tk.muted_fg));
+        line.servers[4].wallet_refs = vec!["b/p/w".into()];
+        assert_eq!(line.mark(&app, &tk), Some(tk.warn.text));
+        app.shell.probes[9].1 = Probe::Failed("no answer".into());
+        assert_eq!(line.mark(&app, &tk), Some(tk.alert.text));
     }
 
     /// The card opens for the open line alone, contacts nothing, and starts closed each time

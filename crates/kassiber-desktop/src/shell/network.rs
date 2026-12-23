@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{Popup, Probe, mount_popup};
 use crate::app::{App, Reply};
-use crate::i18n::{t, tc};
+use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button;
@@ -356,13 +356,7 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 fn panel(app: &App, tk: &Tk) -> El {
     let is_offline = offline(app);
     let in_demo = demo(app);
-    // Before the first layout the window width is unknown (0): take the full width then, as a
-    // headless snapshot's single frame does.
-    let width = if app.shell.window_w > 0.0 {
-        tk.r(25.0).min(app.shell.window_w - tk.rem)
-    } else {
-        tk.r(25.0)
-    };
+    let width = super::connections::width(app, tk);
     // The switch is the preference: drawing the combined state made it read "off" under
     // KASSIBER_NO_EGRESS, and a press then wrote the preference it already had.
     let online_switch = crate::ui::switch(
@@ -409,24 +403,17 @@ fn panel(app: &App, tk: &Tk) -> El {
             ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg)
         }
     });
-    // The glass header: the title, then a `gap-3` group of the switch (with its `text-xs
-    // font-medium` caption after it) and the check button.
-    // The demo's rows are samples: nothing to check.
-    let mut controls = row().gap(tk.r(0.75)).center_y().child(
-        row().gap(tk.r(0.5)).center_y().child(online_switch).child(
-            text(t("chrome:network.offlineMode.label"))
-                .font(tk.txs(500.0))
-                .color(tk.muted_fg),
-        ),
-    );
-    if !in_demo {
-        controls = controls.child(check);
-    }
-    let summary = checked_summary(app);
+    // The header: the title, the check button, and the switch at the end. The switch's name is
+    // in its label and tooltip. The demo's rows are samples: nothing to check.
+    let controls = row()
+        .gap(tk.r(0.5))
+        .center_y()
+        .children((!in_demo).then_some(check))
+        .child(online_switch.help(t("chrome:network.offlineMode.label")));
     let header = super::popover_header(
         tk,
         &t("chrome:network.outboundConnections"),
-        summary.as_deref(),
+        None,
         Some(controls),
     );
     let list = super::exposure::list(app);
@@ -496,23 +483,7 @@ fn panel(app: &App, tk: &Tk) -> El {
     if in_demo {
         out = out.child(note("chrome:network.sample.note").key("sh-net-sample-note"));
     }
-    out.children(super::exposure::manage(app, tk))
-}
-
-/// What the last check found, once there was one: `8 reachable · 1 failed`.
-fn checked_summary(app: &App) -> Option<String> {
-    let count = |wanted: fn(&Probe) -> bool| {
-        let probes = app.shell.probes.iter();
-        probes.filter(|(_, probe)| wanted(probe)).count()
-    };
-    let ok = count(|p| *p == Probe::Ok);
-    let failed = count(|p| matches!(p, Probe::Failed(_)));
-    let parts: Vec<String> = [("reachable", ok), ("unreachable", failed)]
-        .into_iter()
-        .filter(|(_, n)| *n > 0)
-        .map(|(name, n)| tc(&format!("chrome:network.checked.{name}"), n, &[]))
-        .collect();
-    (!parts.is_empty() && !offline(app)).then(|| parts.join(" · "))
+    out
 }
 
 /// One line of the dropdown's list.
@@ -520,7 +491,7 @@ pub(super) fn entry(tk: &Tk, key: String) -> El {
     row()
         .key(key)
         .w_full()
-        .min_h(tk.r(2.875))
+        .min_h(tk.r(2.25))
         .px(tk.r(0.625))
         .py(tk.r(0.3125))
         .gap(tk.r(0.625))
