@@ -703,6 +703,7 @@ link a wallet you already track.
 | `BTC-LN` | Payment ledger, or provenance when the node that receives the payments (LND, Core Lightning) is connected to the book; Kassiber then links BTCPay payments to it by payment hash. Plugin wallets behind `BTC-LN` (Boltz → Liquid, Breez, Blink, Strike, Nostr Wallet Connect, …) usually cannot be watched, so the ledger is the balance source. |
 | `BTC-LNURL` (LNURL, Lightning Address) | Same as `BTC-LN`, booked in the same Lightning ledger for the store. |
 | `BTC-ARK` (Bark plugin; `BARK` before plugin 0.10) | [Bark wallet](#bark-wallets-btc-ark) import with plugin 0.10 or later and a key that can view the wallet; payment ledger otherwise. |
+| `CASHU` (Cashu plugin, BTCNutServer; shown as `BTC-CASHU`) | [Payment ledger or provenance](#cashu-ecash), depending on where the store's ecash ends up. |
 | Other `BTC-…` plugin rails | Payment ledger, one per rail. |
 | Plugin rails in an unknown currency, altcoins, and Liquid assets (`ARKADE`, `XMR-CHAIN`, `USDT-CHAIN`, …) | Provenance or skipped; Kassiber books only payments it can confirm are bitcoin. |
 
@@ -732,6 +733,68 @@ payment rate during sync. Review the suggested link to classify income.
 - Pending payments are reported as `pending` and booked once they settle.
 - A ledger sync fails when BTCPay cannot be read, instead of booking from old
   records.
+
+#### Cashu ecash
+
+The Cashu plugin (BTCNutServer), which point-of-sale apps such as
+[Numo](https://github.com/cashubtc/Numo) use, names its payment method plain
+`CASHU` and records every payment in BTC. Kassiber's id for it is `BTC-CASHU`;
+`CASHU` is accepted wherever a payment method is named.
+
+The plugin's payment mode decides who holds the money. Inspection reads it
+once per store with Cashu enabled (`GET /api/v1/stores/{store}/cashu`,
+readable with the read-only key) and reports it as `cashu_mode`:
+
+| `cashu_mode` | Plugin mode | Default |
+| --- | --- | --- |
+| `held` | Trusted Mints Only | Payment ledger: the ecash stays in BTCPay's Cashu wallet. |
+| `lightning` | Hold When Trusted, Auto Convert | Payment ledger, unless the book tracks a Lightning wallet or the store's Bark wallet: then provenance, because converted ecash arrives there too. |
+| `unknown` | The plugin or the key does not say | As `lightning`. |
+
+BTCPay names no payment hash for converted ecash, so Kassiber cannot match
+such a payment to the Lightning receipt. When a wallet is linked to the
+store's Lightning, or its Bark wallet is imported, setup does not offer the
+ledger in the last two modes, and a ledger that already exists stops with
+`conflict` (`cashu_lightning_tracked`) unless the store is or was known to
+keep its ecash. Each such sync asks for the mode again. A ledger
+chosen by hand in the last two modes books beside a Lightning wallet that is
+tracked but not linked to the store.
+
+The mode says nothing about the past: a store that keeps its ecash now may
+have converted it before. Beside a tracked Lightning wallet, a ledger
+therefore books only from a date on, `cashu_held_since` in the wallet's
+configuration. It is the first sync that saw `held`. Earlier payments stay
+records and are counted in the sync's `ledger.held_before_cashu_date`. If you
+know since when the store keeps its ecash, state it:
+
+```sh
+kassiber wallets update --wallet "Kiosk" --config '{"cashu_held_since": "2026-01-01"}'
+```
+
+- Payments a ledger booked before a Lightning wallet was linked to the store
+  stop the next sync (`cashu_history_unproven`) until the date is stated or
+  they are excluded.
+- When a sync sees the store convert, it keeps what is booked and holds back
+  everything new (`ledger.cashu_mode`). Booking resumes from the first sync
+  that sees the store keep its ecash again. A change and return between two
+  syncs is not seen.
+- With Hold When Trusted and a tracked Lightning wallet, the ecash the store
+  keeps is not in any balance: BTCPay does not say which payments it kept.
+- Ecash exported from BTCPay's Cashu wallet is not reported to a read-only
+  key. Record it as a transfer or a spend.
+- The converted amount can be less than the payment by the mint's and
+  Lightning's fees.
+- The invoice record names the items of a Numo basket. Numo creates its
+  invoices in sats, so BTCPay states no fiat rate; for a sale of items the
+  rate Numo converted the price at is in the basket, and
+  [prices the receipt](imports.md#btcpay-receipt-pricing). A sale typed on the
+  keypad has no basket and takes the market rate.
+- Kassiber never becomes the ecash wallet. It reads no token or balance from
+  the plugin, asks no mint, and holds no Cashu seed; it only books what
+  BTCPay reports as paid.
+
+The behaviour above was read from the plugin's source (`70fdcfd`,
+2026-11-29), not recorded from a live server.
 
 #### Bark wallets (BTC-ARK)
 
