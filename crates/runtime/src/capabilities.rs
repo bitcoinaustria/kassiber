@@ -191,7 +191,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.btcpay.provenance.links ui.transactions.commercial_context
     ui.documents.list ui.journals.snapshot ui.journals.events.list ui.journals.verify
     ui.journals.quarantine ui.journals.transfers.list ui.transfers.suggest ui.transfers.dismissals.list
-    ui.transfers.list ui.transfers.pair_options ui.transfers.payouts.list
+    ui.transfers.list ui.transfers.pair_options ui.chain_analysis.follow.plan ui.transfers.payouts.list
     ui.transfers.components.list ui.transfers.components.get
     ui.transfers.components.plan ui.custody.coverage.snapshot
     ui.custody.lineage.snapshot ui.custody.gaps.list
@@ -221,7 +221,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.chain_analysis.watches.create ui.chain_analysis.watches.configure ui.chain_analysis.watches.delete ui.chain_analysis.watches.acknowledge ui.chain_analysis.watches.evaluate
     ui.chain_analysis.sources.authorize ui.chain_analysis.sources.revoke ui.chain_analysis.sources.run
     ui.chain_analysis.datasets.import ui.chain_analysis.datasets.import.start ui.chain_analysis.datasets.revoke ui.chain_analysis.datasets.discard ui.chain_analysis.datasets.discard.start
-    ui.chain_analysis.cases.save ui.chain_analysis.cases.delete ui.chain_analysis.labels.upsert ui.chain_analysis.labels.delete ui.chain_analysis.labels.import ui.chain_analysis.acquire.apply
+    ui.chain_analysis.cases.save ui.chain_analysis.cases.delete ui.chain_analysis.labels.upsert ui.chain_analysis.labels.delete ui.chain_analysis.labels.import ui.chain_analysis.acquire.apply ui.chain_analysis.follow.apply
     ui.transactions.export_csv ui.transactions.export_xlsx ui.diagnostics.replay_bundle.export
     ui.transactions.export_platform_csv
     ui.reports.capital_gains ui.reports.summary ui.reports.balance_sheet

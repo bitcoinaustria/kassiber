@@ -763,6 +763,24 @@ or to record a payment. For a proven way back you can also join both ends if
 you no longer have the wallet. The card names the difference that then
 counts as network fees and shows the effect before you confirm.
 
+**Follow the coins** looks up what happened to a sent Bitcoin payment
+afterwards, without a time limit. The card first names the server it would
+ask and says what that server learns. Only **Look it up** sends anything.
+Kassiber follows just the outputs that make up the payment, three spends
+deep, and six with **Look further**:
+
+| Finding | What the card offers |
+| --- | --- |
+| **All of it came back** | Join both ends. The fees on the way and the effect are shown first |
+| **Part of it came back** | Where the rest sits, and adding the missing wallet |
+| **The coins are still there** | Adding that wallet, with its address filled in, or recording a payment |
+| **Nothing came back** | Recording a payment, or looking further |
+
+It stops at payments to many people and at coinjoins, because from there the
+coins could be anybody's. Once other coins join on the way, an amount is only
+an upper limit and nothing can be joined. The way proves where coins went,
+not whose wallet held them, so Kassiber never books it by itself.
+
 A lane is hatched after the last row of an imported file. An empty stretch
 there means that nobody knows, not that nothing happened. Select it to
 import a newer file or to note that nothing has happened since. Live

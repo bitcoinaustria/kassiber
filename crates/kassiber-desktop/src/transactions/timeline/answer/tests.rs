@@ -12,7 +12,7 @@ fn moved(late: bool, received: &[(&str, &str, &str, i64)]) -> Value {
         "received":received.iter().copied().map(side).collect::<Vec<_>>(), "late":late})
 }
 
-fn rows(changed: &[(&str, Value)]) -> Value {
+pub(super) fn rows(changed: &[(&str, Value)]) -> Value {
     let whole = moved(
         false,
         &[("got", "Sparrow", "2024-09-12T17:05:00Z", 3400000)],
@@ -38,7 +38,7 @@ fn rows(changed: &[(&str, Value)]) -> Value {
     rows
 }
 
-fn asking() -> Runtime<App> {
+pub(super) fn asking() -> Runtime<App> {
     let mut rt = scene(1080., Lang::De);
     rt.update(|a, _| {
         a.reads.insert(
@@ -66,7 +66,7 @@ fn tick(rt: &mut Runtime<App>) {
 }
 
 /// Answers the latest request of `kind` and returns its arguments.
-fn respond(rt: &mut Runtime<App>, kind: &str, data: Result<Value, Value>) -> Value {
+pub(super) fn respond(rt: &mut Runtime<App>, kind: &str, data: Result<Value, Value>) -> Value {
     let mut args = Value::Null;
     rt.update(|a, _| {
         args = a
@@ -106,24 +106,24 @@ fn current(rt: &Runtime<App>) -> &str {
         .id
 }
 
-fn sent(rt: &Runtime<App>, kind: &str) -> usize {
+pub(super) fn sent(rt: &Runtime<App>, kind: &str) -> usize {
     rt.state.sent.iter().filter(|(k, _)| k == kind).count()
 }
 
 const UPDATE: &str = "ui.transactions.metadata.update";
 
-fn cases() -> Value {
+pub(super) fn cases() -> Value {
     json!({"workspace_id":"w","profile_id":"p","input_version":7,"fiat_currency":"EUR"})
 }
 
-fn plan(years: Value) -> Value {
+pub(super) fn plan(years: Value) -> Value {
     json!({"artifact":{"workspace_id":"w","profile_id":"p","base_input_version":7,
         "before":{"accounting_totals":[],"quarantines":[]},
         "after":{"accounting_totals":[],"quarantines":[]},
         "delta":{"years":years}}})
 }
 
-fn undo(rt: &mut Runtime<App>) {
+pub(super) fn undo(rt: &mut Runtime<App>) {
     let toast = rt
         .state
         .toasts

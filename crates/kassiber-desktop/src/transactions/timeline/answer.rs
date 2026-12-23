@@ -58,6 +58,8 @@ struct Question {
     row: Row,
     /// The proven way back, when the coins returned from an unknown wallet.
     detour: Option<Detour>,
+    /// What following the coins found.
+    trail: follow::Trail,
     step: Step,
     error: Option<String>,
     /// App clock when it opened, for the short pulse along the strip.
@@ -82,6 +84,10 @@ enum Step {
     /// The other side is one of the owner's wallets: linked or not yet added.
     Own,
     Income(Plan),
+    /// Where the coins went, asked from a server.
+    Follow,
+    /// All of them came back. Joining both ends.
+    Found(Plan),
 }
 
 struct Save {
@@ -340,6 +346,7 @@ fn arrive(a: &mut App) -> bool {
             wallet,
             row,
             detour,
+            trail: follow::Trail::default(),
             step: if missing { Step::Missing } else { Step::Ask },
             error: None,
             since: clock,
@@ -500,6 +507,7 @@ fn operations(q: &Question) -> Vec<Value> {
                 "reason":"Confirmed on the timeline"})
             })
             .collect(),
+        Step::Found(_) => q.trail.operation(&q.row.id).into_iter().collect(),
         Step::Bridge(_) => q.detour.as_ref().map_or(vec![], |d| {
             let mut ops = vec![
                 json!({"type":"custody_gap", "action":"create", "gap_id":d.gap,
@@ -557,7 +565,7 @@ fn save(a: &mut App, request: &str, args: Value, kind: &'static str, stage: Stag
 fn apply(a: &mut App) {
     let Some(q) = &a.txs.answers.open else { return };
     let (plan, kind, stage) = match &q.step {
-        Step::Match(plan) => (plan, "transfer", Stage::Link),
+        Step::Match(plan) | Step::Found(plan) => (plan, "transfer", Stage::Link),
         Step::Income(plan) => (plan, "income", Stage::Income),
         Step::Bridge(plan) => (plan, "transfer", Stage::Bridge),
         _ => return,
@@ -630,6 +638,7 @@ fn neutral(artifact: &Value) -> bool {
 pub(in crate::transactions) fn reply(a: &mut App, tag: &str, r: &Reply) {
     match tag {
         READ => planned(a, r),
+        follow::TAG => follow::reply(a, r),
         SAVE => saved(a, r),
         UNDO => undone(a, r),
         _ => {}
@@ -638,7 +647,8 @@ pub(in crate::transactions) fn reply(a: &mut App, tag: &str, r: &Reply) {
 
 fn planned(a: &mut App, r: &Reply) {
     let Some(q) = &a.txs.answers.open else { return };
-    let (Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan)) = &q.step else {
+    let (Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan) | Step::Found(plan)) = &q.step
+    else {
         return;
     };
     if !plan.ticket.as_ref().is_some_and(|ticket| ticket.answers(a)) {
@@ -651,7 +661,7 @@ fn planned(a: &mut App, r: &Reply) {
             q.error = Some(message);
             match &mut q.step {
                 // The suggestion stands. The full dialog can still explain it.
-                Step::Match(plan) => plan.ticket = None,
+                Step::Match(plan) | Step::Found(plan) => plan.ticket = None,
                 Step::Bridge(_) => q.step = Step::Missing,
                 step => *step = Step::Ask,
             }
@@ -671,7 +681,7 @@ fn planned(a: &mut App, r: &Reply) {
         });
         let ticket = a.send_ticket("ui.review.plan", args, READ);
         if let Some(Question {
-            step: Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan),
+            step: Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan) | Step::Found(plan),
             ..
         }) = &mut a.txs.answers.open
         {
@@ -692,7 +702,7 @@ fn planned(a: &mut App, r: &Reply) {
     // was the confirmation.
     let now = income && neutral(&artifact);
     if let Some(Question {
-        step: Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan),
+        step: Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan) | Step::Found(plan),
         ..
     }) = &mut a.txs.answers.open
     {
@@ -1052,6 +1062,9 @@ fn arrivals(a: &App, tk: &Tk, from: Named, to: Vec<Named>, colors: [Color; 2]) -
 }
 
 fn title(q: &Question) -> String {
+    if matches!(q.step, Step::Follow | Step::Found(_)) {
+        return follow::title(q);
+    }
     let incoming = q.row.flow == Flow::Incoming;
     let late = q.row.matched.as_ref().is_some_and(|m| m.late);
     t(match (&q.step, incoming) {
@@ -1128,6 +1141,8 @@ pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
         (Step::Match(plan), Some(m)) => matched(a, tk, body, q, plan, m),
         (Step::Missing, _) => missing(a, tk, body, q),
         (Step::Bridge(plan), _) => bridge(a, tk, body, q, plan),
+        (Step::Follow, _) => follow::card(a, tk, body, q),
+        (Step::Found(plan), _) => follow::link(a, tk, body, q, plan),
         (Step::Own, _) => own(tk, body.child(booked(a, tk, q))),
         (Step::Income(plan), _) if plan.artifact.is_some() && a.txs.answers.saving.is_none() => {
             income(tk, body.child(booked(a, tk, q)), plan)
@@ -1431,6 +1446,15 @@ fn missing(a: &App, tk: &Tk, body: El, q: &Question) -> El {
         connect,
         false,
     );
+    if q.detour.is_none() && follow::can(q) {
+        choice(
+            "follow",
+            "transactions:timeline.follow.start",
+            "transactions:timeline.follow.startHint",
+            follow::open,
+            false,
+        );
+    }
     if q.detour.is_some() {
         choice(
             "bridge",
@@ -1690,6 +1714,21 @@ fn ask(a: &App, tk: &Tk, body: El, q: &Question, incoming: bool) -> El {
     } else {
         el
     });
+    if follow::can(q) {
+        let el = option(
+            tk,
+            format!("history-answer-follow-{id}"),
+            "transactions:timeline.follow.start",
+            t("transactions:timeline.follow.startHint"),
+            false,
+            enabled,
+        );
+        list = list.child(if enabled {
+            el.on_press(follow::open)
+        } else {
+            el
+        });
+    }
     body.child(note(
         tk,
         t(if incoming {
@@ -1872,5 +1911,6 @@ pub(in crate::transactions) fn scene(a: &mut App) {
     }
 }
 
+pub(in crate::transactions) mod follow;
 #[cfg(test)]
 mod tests;

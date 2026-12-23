@@ -9,6 +9,8 @@ pub const KINDS: &[&str] = &[
     "ui.chain_analysis.cases.save",
     "ui.chain_analysis.datasets.discard",
     "ui.chain_analysis.datasets.revoke",
+    "ui.chain_analysis.follow.apply",
+    "ui.chain_analysis.follow.plan",
     "ui.chain_analysis.labels.delete",
     "ui.chain_analysis.labels.import",
     "ui.chain_analysis.labels.upsert",

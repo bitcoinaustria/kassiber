@@ -2917,6 +2917,10 @@ Remaining:
   and answer other unexplained payments one at a time, with undo.
 - [x] Show likely missing wallets, proven detours and the end of imported data
   on the timeline.
+- [x] Follow the coins of a sent payment through unknown wallets on request, and
+  say whether they came back, still sit there or moved on.
+- [ ] Follow a received payment backwards the same way, and let the assistant ask
+  for either behind its usual consent.
 - [ ] Pick the other side of an own transfer directly on the timeline instead of
   in the Link manually dialog.
 - [ ] Answer several alike payments at once from the timeline.
