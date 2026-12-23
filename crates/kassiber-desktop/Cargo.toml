@@ -15,10 +15,12 @@ description = "Kassiber's native desktop app, built with Rune"
 # (packaging/macos/build-app.sh), which also drops the scene table, so a release binary refuses
 # every headless argument.
 [features]
+ledger-proof = ["dep:kassiber-ledger-prover"]
 default = ["tooling"]
 tooling = ["rune/tooling"]
 
 [dependencies]
+kassiber-ledger-prover = { path = "../../dev/report-proof/prover", optional = true }
 kassiber-extension-sdk = { path = "../extension-sdk" }
 # Opt into native windowing, accessibility, editing, image decoding and the camera preview.
 # Keep CPU fallback, retained rendering and layer effects (including privacy blur). The graph's
@@ -47,6 +49,10 @@ bitcoin = "0.32"
 tokio = { version = "1", features = ["rt", "time"] }
 # Offline output descriptor QR encoding. Rune and the scanner only display or read images.
 qr_code = { version = "=2.0.0", default-features = false }
+# The check code of a transaction confirmation the desktop saves itself (src/check_image.rs is the
+# reports crate's). Only the byte comparison and QR encoder, never the experimental sum proofs.
+kassiber-verify = { path = "../kassiber-verify", default-features = false, features = ["qr", "ledger"] }
+getrandom = "=0.4.3"
 # Publish receipt PDFs and descriptor text without overwriting an existing file.
 tempfile = "3"
 

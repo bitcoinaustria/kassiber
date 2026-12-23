@@ -391,6 +391,7 @@ impl Target {
 
 pub struct DetailUi {
     pub open: Option<Box<Open>>,
+    pub confirmation_codes: Vec<crate::verify_qr::Pending>,
     /// The copy button showing its check, and until when.
     pub copied: Option<(String, f64)>,
     /// The panel's detail tabs, in the order they opened; `active_tab` is the one shown.
@@ -456,6 +457,7 @@ impl Default for DetailUi {
     fn default() -> Self {
         DetailUi {
             open: None,
+            confirmation_codes: Vec::new(),
             copied: None,
             tabs: vec![],
             active_tab: 0,

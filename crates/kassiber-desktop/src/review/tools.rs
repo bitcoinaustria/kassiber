@@ -189,8 +189,10 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         .filter("Excel", &["xlsx"]);
         tx.save_file(options, move |a: &mut App, result, _tx| {
             let (title, body, written) = match result {
-                Ok(Some(dest)) => match std::fs::copy(&path, &dest) {
-                    Ok(_) => (
+                Ok(Some(dest)) => match std::fs::copy(&path, &dest)
+                    .map(|_| crate::verify_qr::carry(a, std::path::Path::new(&path), &dest))
+                {
+                    Ok(()) => (
                         t("review:reconcile.tools.saved"),
                         tr(
                             "review:reconcile.tools.savedTo",

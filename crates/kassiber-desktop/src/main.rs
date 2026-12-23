@@ -31,6 +31,9 @@ mod book_name;
 mod model;
 mod native;
 mod nav;
+#[path = "../../reports/src/check_image.rs"]
+#[rustfmt::skip]
+mod check_image;
 #[path = "../../store/src/new_export.rs"]
 #[rustfmt::skip]
 mod new_export;
@@ -53,6 +56,7 @@ mod toastopen;
 mod transactions;
 mod txdetail;
 mod ui;
+mod verify_qr;
 mod wallets;
 
 use rune::{AppSpec, Cx, El, KeyEvent, Tx};
@@ -280,6 +284,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let before = app.toasts.len();
     app.toasts.retain(|t| t.until > clock);
     let mut changed = app.pump() || app.toasts.len() != before || held;
+    changed |= verify_qr::poll(app, tx);
     // A toast that stays until closed (`star`) has an infinite `until`: no wake for it.
     if let Some(next) = app
         .toasts

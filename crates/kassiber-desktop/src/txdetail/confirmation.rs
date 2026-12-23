@@ -33,6 +33,8 @@ pub(super) struct Preview {
     eur_available: bool,
     viewer: Viewer,
     pdf: Option<Rc<[u8]>>,
+    /// The public labels of its check code, which only a save makes.
+    labels: String,
     error: Option<&'static str>,
 }
 
@@ -105,6 +107,7 @@ fn request(a: &mut App, id: String, amounts: Amounts, zoom: Zoom) {
         eur_available: amounts != Amounts::Original,
         viewer: Viewer::new(1, ticket, zoom, None),
         pdf: None,
+        labels: String::new(),
         error: None,
     });
 }
@@ -161,6 +164,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         .filter(|_| viewer.pages() == Some(1))
         .and_then(decode_pdf);
     let Some(p) = preview_mut(a) else { return };
+    p.labels = r.data["verify_labels"].as_str().unwrap_or("|||").to_owned();
     p.eur_available = r.data["eur_available"] == true;
     p.error = pdf.is_none().then_some(
         if r.error_detail["code"] == "transaction_confirmation_unsplit_debit" {
@@ -206,17 +210,10 @@ fn save(a: &mut App, tx: &mut Tx) {
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("pdf")) =>
             {
-                match write_new(&path, bytes) {
-                    Ok(()) => {
-                        close(a);
-                        crate::toastopen::file_saved(a, &path, "txd-confirmation-saved");
-                        return;
-                    }
-                    Err(SaveError::NotSaved(std::io::ErrorKind::AlreadyExists)) => {
-                        "transactions:confirmation.exists"
-                    }
-                    Err(SaveError::DirectorySync) => "transactions:confirmation.syncFailed",
-                    Err(_) => "transactions:confirmation.writeFailed",
+                let (bytes, labels) = (bytes.clone(), p.labels.clone());
+                match write(a, &path, &bytes, &labels) {
+                    Ok(()) => return,
+                    Err(key) => key,
                 }
             }
             _ => "transactions:confirmation.writeFailed",
@@ -225,6 +222,25 @@ fn save(a: &mut App, tx: &mut Tx) {
             p.error = Some(error);
         }
     });
+}
+
+/// Writes the previewed bytes, then makes their check code: the preview itself has none.
+fn write(
+    a: &mut App,
+    path: &std::path::Path,
+    bytes: &[u8],
+    labels: &str,
+) -> Result<(), &'static str> {
+    write_new(path, bytes).map_err(|error| match error {
+        SaveError::NotSaved(std::io::ErrorKind::AlreadyExists) => {
+            "transactions:confirmation.exists"
+        }
+        SaveError::DirectorySync => "transactions:confirmation.syncFailed",
+        SaveError::NotSaved(_) => "transactions:confirmation.writeFailed",
+    })?;
+    close(a);
+    crate::verify_qr::issue(a, path, bytes, labels);
+    Ok(())
 }
 
 pub(super) fn mount(a: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
@@ -569,6 +585,56 @@ mod tests {
         let p = preview_mut(&mut a).unwrap();
         assert_eq!(p.error, Some("transactions:confirmation.unsplitDebit"));
         assert!(p.pdf.is_none() && !p.eur_available);
+    }
+
+    #[test]
+    fn only_a_save_makes_the_check_code_and_the_previewed_bytes_stay_exact() {
+        let issued = || crate::check_image::ISSUED.with(std::cell::Cell::get);
+        let mut a = setup();
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        open(&mut a, serial);
+        let tag = |(id, (tag, _, _)): (&String, &(&str, _, _))| (*tag == TAG).then(|| id.clone());
+        let id = a.pending.iter().find_map(tag).unwrap();
+        drop_answers(&mut a);
+        answer(
+            &mut a,
+            &id,
+            KIND,
+            json!({"pages":1,"language":"en","pdf_hex":"255044462d312e370a00ff",
+            "verify_labels":"|transaction-confirmation|1.2.3|abc1234",
+            "sheets":[{"page":1,"svg":r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842"><rect width="100" height="100"/></svg>"#}]}),
+        );
+        a.pump();
+        assert_eq!(issued(), 0, "the preview made a code");
+        let p = preview_mut(&mut a).unwrap();
+        let (bytes, labels) = (p.pdf.clone().unwrap(), p.labels.clone());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("confirmation.pdf");
+        write(&mut a, &path, &bytes, &labels).unwrap();
+        assert_eq!(a.detail.confirmation_codes.len(), 1);
+        assert!(
+            a.toasts
+                .iter()
+                .all(|t| t.key != Some("txd-confirmation-saved"))
+        );
+        a.detail.confirmation_codes.pop().unwrap().complete(&mut a);
+        let saved = a.toasts.last().unwrap();
+        assert_eq!(saved.key, Some("txd-confirmation-saved"));
+        assert!(saved.actions.iter().any(|action| action.id == "open"));
+        assert!(saved.actions.iter().any(|action| action.id == "code"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7\n\x00\xff");
+        let code = dir.path().join("confirmation.pdf.verify-qr.png");
+        assert!(std::fs::read(&code).unwrap().starts_with(b"\x89PNG"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(code.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+        // A refused name leaves the file, and starts no code.
+        assert!(write(&mut a, &path, b"%PDF-other", &labels).is_err());
+        assert!(a.detail.confirmation_codes.is_empty());
+        assert_eq!(dir.path().read_dir().unwrap().count(), 2);
     }
 
     #[test]

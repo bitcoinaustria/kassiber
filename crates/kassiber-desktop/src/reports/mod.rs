@@ -10,6 +10,7 @@
 //! Request tags are `"reports.<part>.…"`.
 
 pub mod books;
+mod compare;
 pub mod diag;
 pub mod ledger;
 pub mod report;
@@ -26,6 +27,7 @@ pub use crate::app::Scene;
 #[derive(Default)]
 pub struct Ui {
     pub report: report::Ui,
+    comparison: Option<compare::Job>,
     pub(crate) print: Option<report::print::Preview>,
     pub(crate) form_scroll: std::rc::Rc<std::cell::Cell<Option<f32>>>,
     pub(crate) return_to_export: Option<&'static str>,
@@ -60,6 +62,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 /// True when anything changed.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = report::poll(app, tx);
+    changed |= compare::poll(app, tx);
     changed |= ledger::poll(app, tx);
     changed |= report::print::poll(app, tx);
     changed |= diag::poll(app, tx);
@@ -70,6 +73,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 /// Leaving one of this area's pages (`crate::shell::on_leave`): the state its route component
 /// keeps in `useState` starts over.
 pub fn on_leave(app: &mut App, from: &str) {
+    app.reports.comparison = None;
     app.reports.print = None;
     app.reports.form_scroll.set(None);
     app.reports.return_to_export = None;

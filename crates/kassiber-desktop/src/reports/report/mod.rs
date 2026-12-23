@@ -222,6 +222,8 @@ pub struct Ui {
     pub audit: Audit,
     pub active: Option<Fmt>,
     pub export_is_draft: bool,
+    pub proving: bool,
+    pub include_calculation: bool,
     export_privacy: bool,
     export_contents: print::Contents,
     /// The year the running export belongs to (fixed at its start).
@@ -305,6 +307,7 @@ impl Ui {
         self.wallet_draft.clear();
         self.no_cover = false;
         self.include_identifiers = false;
+        self.include_calculation = false;
         self.hidden_by_preview = false;
         self.audit = Audit::default();
         // `summaryWalletIds` starts empty and its effect selects every wallet.
@@ -834,6 +837,28 @@ fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
     send_export(app, fmt, year, draft, kind, args);
 }
 
+// Both the inline preview and the file dialog reach this point only on save.
+fn add_requested_totals(ui: &mut Ui, kind: &str, draft: bool, args: &mut Value) {
+    if std::mem::take(&mut ui.include_calculation)
+        && !draft
+        && args["privacy_mode"] != true
+        && supports_totals(kind)
+        && ui
+            .blockers
+            .ready()
+            .is_some_and(|s| s["calculation_proof"] == true && s["ready"] == true)
+    {
+        args["calculation_proof"] = json!(true);
+    }
+}
+
+fn supports_totals(kind: &str) -> bool {
+    matches!(
+        kind,
+        "ui.reports.export_pdf" | "ui.reports.export_xlsx" | "ui.reports.export_csv"
+    )
+}
+
 fn form_request(app: &App, fmt: Fmt, year: i32, draft: bool) -> (&'static str, Value) {
     let austrian = app
         .reports
@@ -846,14 +871,23 @@ fn form_request(app: &App, fmt: Fmt, year: i32, draft: bool) -> (&'static str, V
     request(&app.reports.report, fmt, year, austrian, draft)
 }
 
-fn send_export(app: &mut App, fmt: Fmt, year: i32, draft: bool, kind: &'static str, args: Value) {
+fn send_export(
+    app: &mut App,
+    fmt: Fmt,
+    year: i32,
+    draft: bool,
+    kind: &'static str,
+    mut args: Value,
+) {
     let ui = &mut app.reports.report;
+    add_requested_totals(ui, kind, draft, &mut args);
     ui.status = None;
     ui.funds_pdf = None;
     ui.dialog_press = None;
     ui.dialog = None;
     ui.active = Some(fmt);
     ui.export_is_draft = draft;
+    ui.proving = args["calculation_proof"] == true;
     ui.export_privacy = args["privacy_mode"] == true;
     ui.export_contents = print::Contents::sent(&args);
     ui.export_year = year;
@@ -940,6 +974,9 @@ fn plural(n: usize, unit: &str) -> String {
 
 /// What a written export holds, as the notification says it.
 fn detail(p: &Value) -> String {
+    if p["calculation_proof"] == true {
+        return t("chrome:notifications.feedback.proofTitle");
+    }
     let f = p["format"].as_str().unwrap_or("");
     let n = |k: &str| p[k].as_u64().unwrap_or(0) as usize;
     let len = |k: &str| p[k].as_array().map(Vec::len).unwrap_or(0);
@@ -993,7 +1030,8 @@ fn on_export(app: &mut App, r: &Reply) {
             message.clone()
         };
         let lower = message.to_ascii_lowercase();
-        let can_export_draft = (!app.reports.report.export_is_draft
+        let can_export_draft = (!app.reports.report.proving
+            && !app.reports.report.export_is_draft
             && fmt != Fmt::AuditPackage
             && !matches!(fmt, Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv)
             && (matches!(
@@ -1171,8 +1209,9 @@ fn copy_dir(src: &Path, dest: &Path) -> Result<(), String> {
 }
 
 /// `save_exported_file_as`: copies the managed export to a destination outside the managed
-/// folder (a file keeps a `.pdf`/`.xlsx`/`.csv`/`.zip` name; a bundle folder copies whole).
-pub(crate) fn save_copy(app: &App, source: &Path, dest: &Path) -> Result<String, String> {
+/// folder (a file keeps a `.pdf`/`.xlsx`/`.csv`/`.zip` name; a bundle folder copies whole). The
+/// export's check code goes beside the copy.
+pub(crate) fn save_copy(app: &mut App, source: &Path, dest: &Path) -> Result<String, String> {
     let source = managed(app, source)?;
     let parent = dest
         .parent()
@@ -1194,6 +1233,7 @@ pub(crate) fn save_copy(app: &App, source: &Path, dest: &Path) -> Result<String,
     } else {
         copy_dir(&source, dest)?;
     }
+    crate::verify_qr::carry(app, &source, dest);
     Ok(dest.to_string_lossy().into_owned())
 }
 
@@ -1311,7 +1351,7 @@ pub fn finish(app: &mut App, w: Written, answer: Result<Option<String>, String>)
             actions: if kept {
                 crate::toastopen::for_path(&w.path, true)
                     .into_iter()
-                    .filter(|a| a.id == "reveal")
+                    .filter(|a| a.id != "open")
                     .collect()
             } else {
                 crate::toastopen::for_path(&saved, false)
@@ -1346,9 +1386,6 @@ pub fn finish(app: &mut App, w: Written, answer: Result<Option<String>, String>)
     } else {
         ToastTone::Success
     };
-    if shown && ui.status.as_ref().is_some_and(|s| s.pdf.is_some()) {
-        return;
-    }
     crate::toastopen::saved_toast(
         app,
         tone,
@@ -1988,6 +2025,39 @@ mod transient_tests {
         ui.summary_wallets.push("c".into());
         assert!(ui.valid_selection(Fmt::SummaryPdf));
         assert!(!ui.valid_selection(Fmt::WealthPdf));
+    }
+
+    #[test]
+    fn totals_are_added_once_on_full_saves_only() {
+        let mut ui = Ui {
+            blockers: Load::Ready(json!({"ready":true, "calculation_proof":true})),
+            include_identifiers: true,
+            ..Default::default()
+        };
+        for fmt in [
+            Fmt::Pdf,
+            Fmt::Xlsx,
+            Fmt::Csv,
+            Fmt::SummaryPdf,
+            Fmt::YearHandoff,
+        ] {
+            for draft in [false, true] {
+                ui.include_calculation = true;
+                let (kind, mut args) = request(&ui, fmt, 2025, false, draft);
+                assert!(args.get("calculation_proof").is_none());
+                add_requested_totals(&mut ui, kind, draft, &mut args);
+                assert_eq!(
+                    args["calculation_proof"] == true,
+                    !draft && matches!(fmt, Fmt::Pdf | Fmt::Xlsx | Fmt::Csv)
+                );
+                assert!(!ui.include_calculation);
+                ui.include_calculation = true;
+                let mut minimal = json!({"privacy_mode":true});
+                add_requested_totals(&mut ui, kind, draft, &mut minimal);
+                assert!(minimal.get("calculation_proof").is_none());
+                assert!(!ui.include_calculation);
+            }
+        }
     }
 
     #[test]

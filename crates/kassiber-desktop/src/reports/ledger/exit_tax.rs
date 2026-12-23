@@ -298,7 +298,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             match &r.error {
                 Some(e) => {
                     ui.active_export = None;
-                    ui.status = Some(ExportStatus {
+                    app.toast(
+                        ToastTone::Error,
+                        &t("overview:exitTax.exportFailed"),
+                        Some(e.clone()).filter(|s| !s.is_empty()),
+                        Some("exit-tax-export"),
+                    );
+                    app.reports.ledger.exit.status = Some(ExportStatus {
                         pdf: None,
                         tone: Tone::Error,
                         message: if e.is_empty() {
@@ -430,16 +436,31 @@ fn saved(
     } else {
         None
     };
-    let ui = &mut app.reports.ledger.exit;
-    ui.active_export = None;
-    ui.status = Some(match answer {
+    app.reports.ledger.exit.active_export = None;
+    app.reports.ledger.exit.status = Some(match answer {
         Ok(saved) => {
             let saved = saved.unwrap_or_else(|| export_path.clone());
             let kept = saved == export_path;
-            let actions = crate::toastopen::for_path(&saved, kept)
-                .into_iter()
-                .filter(|a| a.id == "reveal")
-                .collect();
+            let mut actions = crate::toastopen::for_path(&saved, kept);
+            let (tone, title) = if warning.is_some() {
+                (
+                    ToastTone::Warning,
+                    "chrome:notifications.result.reportExported.notesTitle",
+                )
+            } else {
+                (
+                    ToastTone::Success,
+                    "chrome:notifications.result.reportExported.title",
+                )
+            };
+            app.toast_with(
+                tone,
+                &t(title),
+                Some(basename(&saved).to_owned()),
+                Some("exit-tax-export"),
+                actions.clone(),
+            );
+            actions.retain(|a| a.id != "open");
             ExportStatus {
                 pdf,
                 tone: Tone::Success,
@@ -451,13 +472,21 @@ fn saved(
                 actions,
             }
         }
-        Err(message) => ExportStatus {
-            pdf: None,
-            tone: Tone::Error,
-            message,
-            path: Some(export_path),
-            actions: vec![],
-        },
+        Err(message) => {
+            app.toast(
+                ToastTone::Error,
+                &t("chrome:notifications.feedback.reportSaveFailed"),
+                Some(message.clone()),
+                Some("exit-tax-export"),
+            );
+            ExportStatus {
+                pdf: None,
+                tone: Tone::Error,
+                message,
+                path: Some(export_path),
+                actions: vec![],
+            }
+        }
     });
 }
 

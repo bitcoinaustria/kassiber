@@ -122,6 +122,7 @@ pub(super) fn dismiss(a: &mut App) {
     super::print::dismiss_inline(a);
     a.reports.report.popup = None;
     a.reports.report.dialog = None;
+    a.reports.report.include_calculation = false;
     a.reports.report.dialog_press = None;
 }
 
@@ -205,8 +206,8 @@ fn export_actions(app: &App, tk: &Tk, fmt: Fmt, title: &str, enabled: bool) -> E
     if enabled && !saved {
         export = export.on_press(move |a: &mut App| {
             if a.reports.report.dialog == Some(fmt) {
-                dismiss(a);
                 super::export(a, fmt);
+                dismiss(a);
             }
         });
     }
@@ -1673,6 +1674,7 @@ fn privacy_bar(app: &App, tk: &Tk) -> El {
             })
             .on_press(|a: &mut App| {
                 a.reports.report.hidden_by_preview = false;
+                a.reports.report.include_calculation = false;
                 a.reports.report.include_identifiers = !a.reports.report.include_identifiers
             }),
         )
@@ -1702,6 +1704,7 @@ fn disclosure_scope(app: &App, tk: &Tk, fmt: Fmt) -> El {
                 if active == i {
                     return;
                 }
+                a.reports.report.include_calculation = false;
                 if i == 1 {
                     if a.reports.report.include_identifiers {
                         super::print::limit_to_pdf(a);
@@ -1874,6 +1877,33 @@ fn mount_export(
         .children(has_period.then(|| period_picker(app, tk, &mut menus, r, year)))
         .children(format_picker(tk, fmt))
         .children(options);
+    if let Some(state) = ui.blockers.ready()
+        && state["calculation_proof"] == true
+    {
+        let (kind, args) = super::form_request(app, fmt, year, false);
+        let totals =
+            super::supports_totals(kind) && args["privacy_mode"] != true && state["ready"] == true;
+        if totals {
+            content = content.child(check_row(
+                tk,
+                "rep-include-calculation".into(),
+                &t("chrome:notifications.feedback.proofTitle"),
+                None,
+                ui.include_calculation,
+                |a| {
+                    a.reports.report.include_calculation = !a.reports.report.include_calculation;
+                },
+            ));
+        }
+        let hint = if totals && ui.include_calculation {
+            "chrome:notifications.feedback.proofScope"
+        } else if fmt.pdf_preview().is_some() {
+            "chrome:notifications.feedback.embedProof"
+        } else {
+            "chrome:notifications.feedback.companionProof"
+        };
+        content = content.child(text(t(hint)).font(tk.txs(400.)).color(tk.muted_fg).wrap());
+    }
     if !ui.valid_selection(fmt) {
         content = content.child(
             text(t(if ui.wallet_error {
@@ -2076,7 +2106,24 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             a.reports.report.hidden_by_preview = false;
         })
     });
-    let head = lc::card_head(tk, title.clone(), None, grant);
+    // The disclosure grant always has priority on a narrow panel.
+    let action = grant.unwrap_or_else(|| {
+        if app.reports.comparison.is_some() {
+            return lc::inline_status(tk, t("chrome:notifications.feedback.comparingPdf"));
+        }
+        w::button(
+            tk,
+            "rep-compare-pdf",
+            Variant::Ghost,
+            Size::Xs,
+            Some(&I::FILE_CHECK),
+            &t("chrome:notifications.feedback.comparePdf"),
+            true,
+        )
+        .help(t("chrome:notifications.feedback.comparePdfHelp"))
+        .on_press(crate::reports::compare::pick)
+    });
+    let head = lc::card_head(tk, title.clone(), None, Some(action));
     let mut reports = card(tk, "rep-files")
         .role("region")
         .label(title)

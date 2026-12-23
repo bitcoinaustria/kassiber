@@ -1018,6 +1018,18 @@ pub fn sync_card(app: &App, tk: &Tk, at: Option<[f32; 4]>) -> El {
     )
 }
 
+// The daemon prepares the file and its check code in one request. A preview
+// has a separate kind. Derive progress from outstanding writes so errors,
+// book changes and slow exports need no timer or extra lifecycle state.
+fn preparing_export(app: &App) -> bool {
+    !app.detail.confirmation_codes.is_empty()
+        || app.pending.values().any(|(_, kind, _)| {
+            kind.starts_with("ui.reports.export_")
+                || kind.starts_with("ui.source_funds.export_")
+                || kind.starts_with("ui.transactions.export_")
+        })
+}
+
 pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     // The region stays mounted while unlocked, as Radix's toast viewport does, so each glass toast
     // is itself what enters and leaves: its own fade carries its blur both ways.
@@ -1125,6 +1137,33 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .on_press(move |s: &mut App| s.toasts.retain(|x| x.id != id)),
         );
         stack = stack.child(glass(tk, r));
+    }
+    if preparing_export(app) {
+        let progress = row()
+            .key("sh-export-progress")
+            .w_full()
+            .padding(tk.r(0.75))
+            .gap(tk.r(0.5))
+            .center_y()
+            .role("status")
+            .child(crate::ui::loading(tk.r(1.0), tk.muted_fg))
+            .child(
+                text(t(
+                    if crate::check_image::proving()
+                        || (app.reports.report.active.is_some() && app.reports.report.proving)
+                    {
+                        "chrome:notifications.feedback.proofProgress"
+                    } else {
+                        "chrome:notifications.feedback.preparingExport"
+                    },
+                ))
+                .grow(1.)
+                .min_w(0.)
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .wrap(),
+            );
+        stack = stack.child(glass(tk, progress));
     }
     // The transfers page's note (its undo) keeps its own state on the page and joins the stack.
     if let Some(card) = crate::custody::page::toast_card(app, tk) {

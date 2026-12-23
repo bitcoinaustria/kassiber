@@ -140,7 +140,7 @@ pub struct Toast {
     pub repeat: u32,
     /// App-clock time it disappears.
     pub until: f64,
-    /// Up to two text actions (`toastopen`: Open / Show in Finder for a saved file).
+    /// Up to three actions for a saved file, including its optional check QR.
     pub actions: Vec<crate::toastopen::ToastAction>,
     /// The pointer is over it: `toastopen::poll` holds it.
     pub hovered: bool,
@@ -1939,6 +1939,7 @@ impl App {
     }
 
     fn on_reply(&mut self, tag: &str, r: &Reply, prepared: Option<Box<Prepared>>) {
+        crate::verify_qr::on_reply(self, &r.data);
         match tag {
             "app.overview" => {
                 let (next, chart) = match (&r.error, r.data.is_null(), prepared) {
@@ -2090,7 +2091,7 @@ impl App {
         self.toast_with(tone, title, body, key, vec![]);
     }
 
-    /// [`Self::toast`] with up to two actions; a toast with actions stays longer. A repeat of a
+    /// [`Self::toast`] with up to three actions. A toast with actions stays longer. A repeat of a
     /// toast that has actions takes the newest body and actions (they name the newest file).
     pub fn toast_with(
         &mut self,
@@ -2117,7 +2118,7 @@ impl App {
         if self.quiet_errors && tone == ToastTone::Error {
             return;
         }
-        actions.truncate(2);
+        actions.truncate(3);
         let life = if opts.sticky {
             f64::INFINITY
         } else if actions.is_empty() {

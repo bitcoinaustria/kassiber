@@ -2510,17 +2510,18 @@ pub fn finish(app: &mut App, w: &Written, answer: Result<Option<String>, String>
                 Some(dest) => (dest.as_str(), false),
                 None => (w.path.as_str(), true),
             };
-            if managed && !w.bundle && completed(app).is_some_and(|c| c.path == path) {
-                return;
-            }
-            crate::toastopen::saved_toast(
-                app,
+            // Reuse the receipt's managed-file checks and action targets.
+            let actions = if managed && let Some(c) = completed(app).filter(|c| c.path == path) {
+                c.actions.clone()
+            } else {
+                crate::toastopen::for_path(path, managed)
+            };
+            app.toast_with(
                 ToastTone::Success,
                 &title,
                 Some(file),
                 Some("sof-export"),
-                path,
-                managed,
+                actions,
             );
         }
     }
@@ -2546,7 +2547,7 @@ fn state_root(app: &App) -> Option<PathBuf> {
 
 /// `validated_report_export_target` + `save_exported_file_as`: the source must sit directly in
 /// the book's `exports/reports` folder; the copy lands outside it with a `.pdf` / `.zip` name.
-fn save_copy(app: &App, source: &Path, dest: &Path, bundle: bool) -> Result<String, String> {
+fn save_copy(app: &mut App, source: &Path, dest: &Path, bundle: bool) -> Result<String, String> {
     let root = state_root(app).ok_or("Managed report export folder could not be found.")?;
     let managed = std::fs::canonicalize(root.join("exports").join("reports"))
         .map_err(|e| format!("Managed report export folder could not be found: {e}"))?;
@@ -2574,6 +2575,7 @@ fn save_copy(app: &App, source: &Path, dest: &Path, bundle: bool) -> Result<Stri
         ));
     }
     std::fs::copy(&source, dest).map_err(|e| format!("Could not save report export: {e}"))?;
+    crate::verify_qr::carry(app, &source, dest);
     Ok(dest.to_string_lossy().into_owned())
 }
 
