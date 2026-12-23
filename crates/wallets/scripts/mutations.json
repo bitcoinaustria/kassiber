@@ -10719,5 +10719,35 @@
       "a_circular_payment_books_its_receive_side_once"
     ],
     "rule": "Only an invoice this node paid itself becomes the receive side of a rebalance."
+  },
+  {
+    "id": "lightning-known-fee-kept",
+    "file": "crates/wallets/src/sync/node.rs",
+    "find": "THEN MIN(fee_msat, excluded.fee_msat) ELSE fee_msat END",
+    "replace": "THEN excluded.fee_msat ELSE fee_msat END",
+    "expect_failing": [
+      "a_later_sync_never_forgets_a_fee_and_never_keeps_a_balance"
+    ],
+    "rule": "A share of a batch fee is not raised while the node hides a sibling."
+  },
+  {
+    "id": "lightning-known-status-kept",
+    "file": "crates/wallets/src/sync/node.rs",
+    "find": "status = CASE WHEN excluded.record_type = 'channel_cost' AND status = 'known'",
+    "replace": "status = CASE WHEN excluded.record_type = 'never' AND status = 'known'",
+    "expect_failing": [
+      "a_later_sync_never_forgets_a_fee_and_never_keeps_a_balance"
+    ],
+    "rule": "A known mining fee stays known when a later sync cannot read it."
+  },
+  {
+    "id": "lightning-open-funds-kept",
+    "file": "crates/wallets/src/sync/node.rs",
+    "find": "WHEN excluded.record_type = 'channel_funds' AND excluded.tag = 'open'",
+    "replace": "WHEN excluded.record_type = 'never' AND excluded.tag = 'open'",
+    "expect_failing": [
+      "a_later_sync_never_forgets_a_fee_and_never_keeps_a_balance"
+    ],
+    "rule": "What an open brought in is not rewritten by the closing summary."
   }
 ]

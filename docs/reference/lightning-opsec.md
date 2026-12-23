@@ -210,6 +210,11 @@ The last two hold the latest sync only. Each sync overwrites them, so the book
 never collects a history of channel balances, which would tell payments apart
 (Tier 2).
 
+A peer's alias is public gossip. LND adds it to its channel list when asked
+(`peer_alias_lookup`); for Core Lightning the sync looks up each public
+channel's peer in the gossip the node already holds (`listnodes <id>`). A
+private channel's peer is neither looked up nor named.
+
 No route, peer key, invoice or payment is among them. Of a payment's route
 only the first hop is read, which is the node's own channel. A day's sums
 never shrink: a smaller sum on a later sync means the node pruned part of that
@@ -223,7 +228,14 @@ fee, split evenly over the channels it opened; for the opener, what a closing
 transaction leaves out of the channel's capacity, and an anchor nobody swept;
 a sweep's inputs less its output. A fee that cannot be computed that way, or a
 macaroon that may not read on-chain transactions, leaves the cost `unknown`.
-It is never estimated and never counted as zero.
+So does a Core Lightning channel the node opened without a fee in its
+bookkeeper, because other coins funded it. It is never estimated and never
+counted as zero. A fee once known stays known when a later sync cannot read it.
+
+**When a read fails.** Core Lightning's result rows are written only by a sync
+that read channels, forwards, payments and the bookkeeper's income and events.
+Otherwise the rows of the last complete sync stand, and the report ends with
+that sync's day.
 
 ### The Lightning result
 
@@ -242,6 +254,11 @@ needs every mining fee to be known and 30 days of history.
 The report also states the node as the last sync left it (`now`): funds in
 channels and on-chain, and what it can send and receive. That is each side's
 balance less the reserve it must keep, over channels whose peer was connected.
+A channel the last sync no longer listed is `closing`: LND lists a channel
+neither as open nor as closed until its close is settled on chain. A range
+that begins after the last sync has no result, which is not a result of zero.
+A fee without a date counts in ranges that begin before the sync that first
+saw it.
 `series` splits the same fees into calendar steps in UTC: days up to 45 days,
 weeks up to 190, months up to three years, then quarters. The desktop's node
 page is drawn from this report alone and contacts no node.

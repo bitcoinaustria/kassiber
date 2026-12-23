@@ -57,6 +57,21 @@ fn integer(value: &Value) -> i64 {
 }
 
 /// `_upsert_lightning_record`: (inserted, changed).
+/// A channel's new state with the peer's name it had before, which a closed
+/// channel no longer carries. Nothing else of the old state is kept.
+fn with_peer(raw: String, before: &str) -> Result<String> {
+    let parse = |text: &str| kassiber_pytext::loads(text).unwrap_or(Value::Null);
+    let (mut now, before) = (parse(&raw), parse(before));
+    match get(&before, "peer") {
+        Some(peer) if get(&now, "peer").is_none() && matches!(now, Value::Dict(_)) => {
+            kassiber_envelope::set(&mut now, "peer", peer.clone());
+            kassiber_pyjson::dumps(&now, &Options::new().sort_keys(true))
+                .map_err(|_| AppError::new("internal_error", "Invalid Lightning record"))
+        }
+        _ => Ok(raw),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn upsert(
     conn: &Connection,
@@ -109,9 +124,8 @@ fn upsert(
         value if truthy(value) => kassiber_envelope::py_str(value),
         _ => "{}".into(),
     };
-    // A closed channel no longer names its peer: keep the name it had.
     let raw = match &existing {
-        Some((_, _, _, Some(before))) if kind == "channel_state" && raw == "{}" => before.clone(),
+        Some((_, _, _, Some(before))) if kind == "channel_state" => with_peer(raw, before)?,
         _ => raw,
     };
     conn.execute(
@@ -124,19 +138,34 @@ fn upsert(
         ON CONFLICT(profile_id, wallet_id, backend_name, record_type, external_id)
         DO UPDATE SET
             node_id = excluded.node_id,
-            occurred_at = excluded.occurred_at,
+            occurred_at = CASE WHEN excluded.record_type = 'channel_cost'
+                    AND status = 'known' AND excluded.status = 'unknown'
+                THEN occurred_at ELSE excluded.occurred_at END,
             account = excluded.account,
             peer_id = excluded.peer_id,
             channel_id = excluded.channel_id,
             direction = excluded.direction,
             -- A day's fees only grow. A smaller sum means the node has pruned
             -- part of that day, not that it earned less.
+            -- What an open brought in is best known while the channel is open:
+            -- its closing summary leaves out what was pushed to the peer.
             amount_msat = CASE WHEN excluded.record_type IN ('forward_day', 'rebalance_day')
-                THEN MAX(amount_msat, excluded.amount_msat) ELSE excluded.amount_msat END,
+                THEN MAX(amount_msat, excluded.amount_msat)
+                WHEN excluded.record_type = 'channel_funds' AND excluded.tag = 'open'
+                THEN amount_msat ELSE excluded.amount_msat END,
+            -- A mining fee once known stays known when a later sync cannot
+            -- read it. One transaction's fee is shared by all the channels it
+            -- opened or swept; while the node lists only some of them, their
+            -- shares come out too large, so the smallest is the right one.
             fee_msat = CASE WHEN excluded.record_type IN ('forward_day', 'rebalance_day')
-                THEN MAX(fee_msat, excluded.fee_msat) ELSE excluded.fee_msat END,
+                THEN MAX(fee_msat, excluded.fee_msat)
+                WHEN excluded.record_type = 'channel_cost' AND status = 'known'
+                THEN CASE WHEN excluded.status = 'known'
+                    THEN MIN(fee_msat, excluded.fee_msat) ELSE fee_msat END
+                ELSE excluded.fee_msat END,
             tag = excluded.tag,
-            status = excluded.status,
+            status = CASE WHEN excluded.record_type = 'channel_cost' AND status = 'known'
+                THEN status ELSE excluded.status END,
             currency = excluded.currency,
             payment_hash = excluded.payment_hash,
             txid = excluded.txid,
@@ -827,5 +856,81 @@ mod tests {
             .collect();
         let id = format!("cln:invoice:{}", "a".repeat(64));
         assert_eq!(shown, [[id.as_str(), "inbound", "0.002", "core_lightning"]]);
+    }
+
+    /// What an earlier sync knew is not lost to a later one that sees less:
+    /// a mining fee, its fair share of a batch, what was pushed to the peer at
+    /// the opening, and the peer's name. Balances of a closed channel are.
+    #[test]
+    fn a_later_sync_never_forgets_a_fee_and_never_keeps_a_balance() {
+        let conn = &Connection::open_in_memory().unwrap();
+        let schema: Json =
+            serde_json::from_str(include_str!("../../../store/fixtures/creation.json")).unwrap();
+        for sql in schema["statements"].as_array().unwrap() {
+            conn.execute_batch(sql.as_str().unwrap()).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO workspaces(id,label,created_at) VALUES('w','Home','2026');
+             INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,created_at)
+               VALUES('p','w','Main','EUR','generic','2026');
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+               VALUES('node','w','p','Node','lnd','{}','2026');",
+        )
+        .unwrap();
+        let profile = dict([("id", s("p")), ("workspace_id", s("w"))]);
+        let write = |kind: &str, tag: &str, status: &str, amount: i64, fee: i64, raw: &str| {
+            let record = dict([
+                ("record_type", s(kind)),
+                ("external_id", s("x")),
+                (
+                    "occurred_at",
+                    s(if status == "unknown" {
+                        ""
+                    } else {
+                        "2026-02-01T00:00:00Z"
+                    }),
+                ),
+                ("tag", s(tag)),
+                ("status", s(status)),
+                ("amount_msat", Value::Int(amount.into())),
+                ("fee_msat", Value::Int(fee.into())),
+                ("raw_json", s(raw)),
+            ]);
+            let at = "2026-03-01T00:00:00Z";
+            upsert(
+                conn,
+                &profile,
+                "node",
+                "lnd",
+                None,
+                &Value::Null,
+                &record,
+                at,
+            )
+            .unwrap();
+            conn.query_row(
+                "SELECT status||' '||amount_msat||' '||fee_msat||' '||substr(occurred_at,1,10)||' '||raw_json
+                 FROM lightning_node_records WHERE record_type=?",
+                [kind],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        let cost = |status: &str, fee: i64| write("channel_cost", "open", status, 0, fee, "{}");
+        assert_eq!(cost("unknown", 0), "unknown 0 0 1970-01-01 {}");
+        assert_eq!(cost("known", 1783), "known 0 1783 2026-02-01 {}");
+        assert_eq!(cost("known", 892), "known 0 892 2026-02-01 {}");
+        assert_eq!(cost("known", 1783), "known 0 892 2026-02-01 {}");
+        assert_eq!(cost("unknown", 0), "known 0 892 2026-02-01 {}");
+
+        let funds = |amount: i64| write("channel_funds", "open", "", amount, 0, "{}");
+        assert_eq!(funds(900), " 900 0 2026-02-01 {}");
+        assert_eq!(funds(1000), " 900 0 2026-02-01 {}");
+
+        let state = |status: &str, raw: &str| write("channel_state", "local", status, 7, 0, raw);
+        let open = r#"{"active": true, "peer": "ACINQ", "receive": 1, "send": 2}"#;
+        state("open", open);
+        let closed = state("closed", "{}");
+        assert_eq!(closed, r#"closed 7 0 2026-02-01 {"peer": "ACINQ"}"#);
     }
 }

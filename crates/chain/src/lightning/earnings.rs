@@ -274,6 +274,8 @@ impl<'a> LndChain<'a> {
     }
 }
 
+/// A transaction pays a channel's fee once, whatever the sync took it for:
+/// the tag is no part of the row's identity.
 pub(super) fn cost(
     tag: &'static str,
     channel: &PyStr,
@@ -283,7 +285,7 @@ pub(super) fn cost(
 ) -> Result<Value> {
     Row {
         kind: "channel_cost",
-        external_id: format!("{tag}:{txid}:{}", py_str(&Value::Str(channel.clone()))),
+        external_id: format!("{txid}:{}", py_str(&Value::Str(channel.clone()))),
         occurred_at: at,
         channel_id: Some(channel.clone()),
         status: if fee.is_some() { "known" } else { UNKNOWN },
@@ -401,8 +403,10 @@ pub fn lnd_earning_records(
     records.extend(lnd_wallet::rebalance_days(history)?.rows("rebalance_day")?);
 
     let chain = LndChain::new(channels.transactions);
+    // A canceled funding never became a channel.
+    let canceled = |row: &&Value| upper_text(field(row, "close_type")) == "FUNDING_CANCELED";
     let rows: Vec<(&Value, bool)> = (channels.open.iter().map(|row| (row, false)))
-        .chain(channels.closed.iter().map(|row| (row, true)))
+        .chain((channels.closed.iter().filter(|row| !canceled(row))).map(|row| (row, true)))
         .collect();
     // One funding transaction may open several of the node's channels.
     let mut funded: BTreeMap<String, Vec<PyStr>> = BTreeMap::new();
@@ -471,7 +475,9 @@ pub fn lnd_earning_records(
             left += fee.clone().unwrap_or_default();
             records.push(cost("close", &point, &closing, closed_at.clone(), fee)?);
         }
-        records.push(funds("close", &point, closed_at, -left)?);
+        if left != BigInt::from(0) {
+            records.push(funds("close", &point, closed_at, -left)?);
+        }
         for resolution in list(row, "resolutions") {
             let outpoint = field(resolution, "outpoint");
             let key = format!(

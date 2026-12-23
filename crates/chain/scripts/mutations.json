@@ -300,16 +300,6 @@
     "rule": "Either seconds or nanoseconds may establish that a payment falls inside the window."
   },
   {
-    "id": "chain-lnd-report-channel-rounding",
-    "file": "crates/chain/src/lightning.rs",
-    "find": "floor_div(fee(row, \"fee\")?, 1000)",
-    "replace": "fee(row, \"fee\")?",
-    "expect_failing": [
-      "lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary"
-    ],
-    "rule": "Per-channel routing earnings floor each forward independently before aggregation."
-  },
-  {
     "id": "chain-lnd-report-private-alias",
     "file": "crates/chain/src/lightning.rs",
     "find": "\"private peer\".into()",
@@ -1376,7 +1366,7 @@
     "id": "lnd-liquidity-reserve",
     "file": "crates/chain/src/lightning/earnings.rs",
     "find": "integer(field(row, balance))? - integer(reserve)?",
-    "replace": "integer(field(row, balance))? - integer(reserve)? * 0",
+    "replace": "integer(field(row, balance))? - integer(reserve)? * BigInt::from(0)",
     "expect_failing": [
       "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
     ],
@@ -1411,5 +1401,45 @@
       "a_channel_keeps_what_the_node_says_it_can_move_now"
     ],
     "rule": "Only the bookkeeper's wallet account is the on-chain balance."
+  },
+  {
+    "id": "cln-result-failed-read",
+    "file": "crates/chain/src/lightning/cln/wallet.rs",
+    "find": "if RESULT_READS.iter().any(failed) {",
+    "replace": "if RESULT_READS.iter().all(failed) {",
+    "expect_failing": [
+      "a_channel_keeps_what_the_node_says_it_can_move_now"
+    ],
+    "rule": "A failed read never becomes a zero in the result."
+  },
+  {
+    "id": "cln-unstated-opening",
+    "file": "crates/chain/src/lightning/cln/wallet.rs",
+    "find": "if !paid_open.contains(&(channel.clone(), txid.clone())) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "an_opening_the_bookkeeper_does_not_state_is_unknown"
+    ],
+    "rule": "An opening fee the bookkeeper does not state is unknown, not free."
+  },
+  {
+    "id": "channel-cost-identity",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "external_id: format!(\"{txid}:{}\",",
+    "replace": "external_id: format!(\"{tag}{txid}:{}\",",
+    "expect_failing": [
+      "an_opening_the_bookkeeper_does_not_state_is_unknown"
+    ],
+    "rule": "A transaction pays a channel once, whatever a sync took it for."
+  },
+  {
+    "id": "lnd-canceled-funding",
+    "file": "crates/chain/src/lightning/earnings.rs",
+    "find": "== \"FUNDING_CANCELED\"",
+    "replace": "== \"NEVER\"",
+    "expect_failing": [
+      "lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed"
+    ],
+    "rule": "A canceled funding never became a channel."
   }
 ]

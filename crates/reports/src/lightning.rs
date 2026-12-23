@@ -255,8 +255,11 @@ struct Record {
     fee: i64,
     tag: String,
     known: bool,
-    closed: bool,
+    status: String,
     txid: String,
+    /// The syncs that first and last wrote the row.
+    seen: Option<i64>,
+    synced: String,
     peer: Value,
     /// What the sync saw: an open channel's `send`, `receive` and `active`,
     /// the node's `onchain` balance.
@@ -269,7 +272,7 @@ fn records(conn: &Connection, connection: &ConnectionRef) -> Result<Vec<Record>>
     let (profile, wallet) = (py_str(&connection.profile_id), py_str(&connection.id));
     let found = rows(
         conn,
-        "SELECT record_type,channel_id,account,occurred_at,amount_msat,fee_msat,tag,status,txid,raw_json
+        "SELECT record_type,channel_id,account,occurred_at,amount_msat,fee_msat,tag,status,txid,raw_json,first_seen_at,updated_at
          FROM lightning_node_records
          WHERE profile_id=?1 AND wallet_id=?2 AND record_type IN
              ('forward_day','rebalance_day','channel_cost','channel_funds','channel_state','node_funds')
@@ -292,8 +295,10 @@ fn records(conn: &Connection, connection: &ConnectionRef) -> Result<Vec<Record>>
                 fee: int(row, "fee_msat"),
                 tag: word(row, "tag"),
                 known: word(row, "status") != "unknown",
-                closed: word(row, "status") == "closed",
+                status: word(row, "status"),
                 txid: word(row, "txid"),
+                seen: seconds(&word(row, "first_seen_at")),
+                synced: word(row, "updated_at"),
                 peer: get(&raw, "peer").cloned().unwrap_or(Value::Null),
                 now: raw,
             }
@@ -311,7 +316,8 @@ fn funded_elsewhere(
     let found = rows(
         conn,
         "SELECT SUM(fee) AS fee, MIN(occurred_at) AS at FROM transactions
-         WHERE profile_id=? AND external_id=? AND direction='outbound' AND fee>0",
+         WHERE profile_id=? AND external_id=? AND direction='outbound' AND fee>0
+           AND COALESCE(excluded,0)=0",
         params![py_str(&connection.profile_id), txid],
     )?;
     Ok(found
@@ -447,12 +453,39 @@ fn series(from: i64, to: i64, days: &BTreeMap<i64, Fees>) -> Value {
     dict([("step", s(step.name())), ("rows", Value::List(rows))])
 }
 
+/// A channel at the node's last sync. A node stops listing a channel as open
+/// when its close begins, and as closed only once that is settled on chain:
+/// a state the last sync did not write again belongs to a closing channel.
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Open,
+    Closing,
+    Closed,
+}
+
+impl State {
+    fn of(row: &Record, last: &Record) -> Self {
+        match row.status.as_str() {
+            "closed" => Self::Closed,
+            _ if row.synced != last.synced => Self::Closing,
+            _ => Self::Open,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Closing => "closing",
+            Self::Closed => "closed",
+        }
+    }
+}
+
 /// The node at its last sync, whatever range the report covers. What can be
 /// sent and received counts the channels whose peer was connected, and is
 /// null where the node does not say it for every open channel.
-fn now(records: &[Record], states: &[&Record]) -> Value {
+fn now(last: &Record, states: &[&Record]) -> Value {
     let open: Vec<&Record> = (states.iter().copied())
-        .filter(|state| !state.closed)
+        .filter(|state| State::of(state, last) == State::Open)
         .collect();
     let connected = |state: &Record| truthy(value(&state.now, "active"));
     let total = |key: &str| {
@@ -467,16 +500,9 @@ fn now(records: &[Record], states: &[&Record]) -> Value {
                 .sum(),
         )
     };
-    let node = records.iter().find(|r| r.kind == "node_funds");
     dict([
-        (
-            "inChannelsMsat",
-            node.map_or(Value::Null, |node| msat(node.amount)),
-        ),
-        (
-            "onchainMsat",
-            node.map_or(Value::Null, |node| value(&node.now, "onchain").clone()),
-        ),
+        ("inChannelsMsat", msat(last.amount)),
+        ("onchainMsat", value(&last.now, "onchain").clone()),
         ("sendMsat", total("send")),
         ("receiveMsat", total("receive")),
         ("openChannels", Value::from(open.len())),
@@ -491,7 +517,7 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
     let connection = resolve_connection(conn, args)?;
     let period = Period::new(args)?;
     let records = records(conn, &connection)?;
-    let synced = records.iter().find(|r| r.kind == "node_funds");
+    let last = records.iter().find(|r| r.kind == "node_funds");
     let mut payload = dict([
         (
             "connection",
@@ -501,12 +527,9 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
                 ("kind", s(connection.kind.as_str())),
             ]),
         ),
-        (
-            "syncedAt",
-            synced.and_then(|r| r.at).map_or(Value::Null, iso),
-        ),
+        ("syncedAt", last.and_then(|r| r.at).map_or(Value::Null, iso)),
     ]);
-    let Some(synced_at) = synced.and_then(|r| r.at) else {
+    let Some((last, synced_at)) = last.and_then(|r| Some((r, r.at?))) else {
         // Never synced, or last synced by a build that stored none of this.
         for key in ["period", "summary", "now", "series"] {
             kassiber_envelope::set(&mut payload, key, Value::Null);
@@ -552,7 +575,14 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         if let Some(at) = at.filter(|_| record.kind != "node_funds") {
             first = first.min(at);
         }
-        if at.is_some_and(|at| !period.contains(at)) {
+        let inside = match at {
+            // A sync that could not read everything still adds its routing
+            // days, but no costs: nothing past the last complete one counts.
+            Some(at) => period.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY),
+            // An undated fee was paid before a sync first saw it.
+            None => (period.first).is_none_or(|day| record.seen.is_none_or(|at| at >= day * DAY)),
+        };
+        if !inside {
             continue;
         }
         let mut own = Fees::default();
@@ -573,10 +603,15 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         total.add(fees);
     }
     // The first day is the day of the node's first record, not its start.
-    let from = period.first.map_or(first, |day| (day * DAY).max(first));
     let to = period
         .last
         .map_or(synced_at, |day| ((day + 1) * DAY).min(synced_at));
+    // A range before the node's first record is all zeros, and still a range.
+    let from = match period.first {
+        Some(day) if first < to => (day * DAY).max(first),
+        Some(day) => day * DAY,
+        None => first.min(to - 1),
+    };
     let mut summary = total.fields();
     summary.push((
         "paymentFeesMsat",
@@ -594,6 +629,10 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         .filter(|(_, time)| total.unknown == 0 && *time >= SHORTEST_RATE)
         .map(|(e, _)| percent(i128::from(total.result()) * YEAR * 100, e));
     summary.push(("yearlyRatePercent", rate.map_or(Value::Null, s)));
+    let moves = |state: &Record, key: &str| match State::of(state, last) {
+        State::Open => value(&state.now, key).clone(),
+        _ => Value::Null,
+    };
     let channel = |state: &Record, fees: Fees| {
         let mut fields = vec![
             ("id", s(state.channel.as_str())),
@@ -609,14 +648,27 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
                 },
             ),
             ("openedAt", state.at.map_or(Value::Null, iso)),
-            ("closed", Value::Bool(state.closed)),
-            // What it could move at the last sync; null once it is closed.
-            ("sendMsat", value(&state.now, "send").clone()),
-            ("receiveMsat", value(&state.now, "receive").clone()),
-            ("connected", value(&state.now, "active").clone()),
+            ("state", s(State::of(state, last).name())),
+            // What it could move at the last sync; null unless it is open.
+            ("sendMsat", moves(state, "send")),
+            ("receiveMsat", moves(state, "receive")),
+            ("connected", moves(state, "active")),
         ];
         fields.extend(fees.fields());
         dict(fields)
+    };
+    // Nothing is known of days after the last sync: that is no zero.
+    let known = period.first.is_none_or(|day| day * DAY <= synced_at);
+    let (covered, summary, series) = if known {
+        // `to` is the first moment after the range.
+        let end = if to == synced_at { to } else { to - 1 };
+        (
+            dict([("start", iso(from)), ("end", iso(end))]),
+            dict(summary),
+            series(from, to, &days),
+        )
+    } else {
+        (Value::Null, Value::Null, Value::Null)
     };
     let channels: Vec<Value> = states
         .iter()
@@ -630,10 +682,10 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         .collect();
     let other = fees.get("").copied().unwrap_or_default();
     for (key, value) in [
-        ("period", dict([("start", iso(from)), ("end", iso(to))])),
-        ("summary", dict(summary)),
-        ("now", now(&records, &states)),
-        ("series", series(from, to, &days)),
+        ("period", covered),
+        ("summary", summary),
+        ("now", now(last, &states)),
+        ("series", series),
         ("channels", Value::List(channels)),
         ("unattributed", dict(other.fields())),
     ] {
@@ -660,11 +712,10 @@ pub fn export_csv(conn: &Connection, args: &Value, path: &Path) -> Result<Value>
     let report = report(conn, args)?;
     let summary = value(&report, "summary");
     if matches!(summary, Value::Null) {
-        return Err(AppError::new(
-            "lightning_result_unavailable",
-            "This node has not been synced yet.",
-        )
-        .with_hint("Sync the wallet once, then export again."));
+        return Err(
+            AppError::new("lightning_result_unavailable", unavailable(&report))
+                .with_hint("Sync the wallet, then export again."),
+        );
     }
     const FEES: [&str; 4] = [
         "routingIncomeMsat",
@@ -696,7 +747,7 @@ pub fn export_csv(conn: &Connection, args: &Value, path: &Path) -> Result<Value>
         let about = [
             word(row, "openedBy"),
             word(row, "openedAt"),
-            if truthy(value(row, "closed")) {
+            if word(row, "state") == "closed" {
                 "yes"
             } else {
                 "no"
@@ -722,6 +773,21 @@ pub fn export_csv(conn: &Connection, args: &Value, path: &Path) -> Result<Value>
     ]))
 }
 
+/// Why the report states no result.
+fn unavailable(report: &Value) -> String {
+    let synced = word(report, "syncedAt");
+    match synced.get(..10) {
+        Some(day) => format!("Last synced on {day}, before this range: nothing is known of it yet."),
+        // Core Lightning keeps the fees in its bookkeeper; without it, or
+        // while another read fails, no sync is complete.
+        None if word(value(report, "connection"), "kind") == "coreln" => {
+            "No complete sync of this node yet. Its result needs Core Lightning's bookkeeper plugin."
+                .into()
+        }
+        None => "This node has not been synced yet.".into(),
+    }
+}
+
 /// The command line's reading of the report.
 pub fn render(report: &Value) -> String {
     let title = format!(
@@ -735,7 +801,7 @@ pub fn render(report: &Value) -> String {
     ];
     let summary = value(report, "summary");
     if matches!(summary, Value::Null) {
-        lines.push("Not synced yet. Sync this wallet once to see its result.".into());
+        lines.push(unavailable(report));
         return lines.join("\n");
     }
     let period = value(report, "period");
@@ -805,14 +871,9 @@ pub fn render(report: &Value) -> String {
     };
     if let Value::List(rows) = value(report, "channels") {
         for row in rows {
-            let state = if truthy(value(row, "closed")) {
-                "closed"
-            } else {
-                "open"
-            };
             channel(
                 word(row, "shortChannelId"),
-                state,
+                &word(row, "state"),
                 word(row, "openedBy"),
                 row,
             );

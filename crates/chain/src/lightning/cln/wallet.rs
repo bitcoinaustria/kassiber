@@ -77,6 +77,15 @@ const INCOME: &[&str] = &[
     "txid",
 ];
 const BALANCE_ACCOUNT: &[&str] = &["account", "peer_id", "balances", "account_closed"];
+/// The reads the Lightning result rests on. Without one of them its rows are
+/// left as the last complete sync wrote them: a missing answer is not a zero.
+const RESULT_READS: [ClnMethod; 5] = [
+    ClnMethod::ListPeerChannels,
+    ClnMethod::ListForwards,
+    ClnMethod::ListPays,
+    ClnMethod::ListIncome,
+    ClnMethod::ListAccountEvents,
+];
 /// `listclosedchannels`, which a node keeps after `listpeerchannels` forgot
 /// the channel. Its peer id is not read.
 const CLOSED_CHANNEL: &[&str] = &[
@@ -86,6 +95,7 @@ const CLOSED_CHANNEL: &[&str] = &[
     "opener",
     "private",
     "total_msat",
+    "funding_txid",
 ];
 const ACCOUNT_EVENT: &[&str] = &[
     "account",
@@ -217,6 +227,48 @@ impl ClnReportClient {
             }
             closed => closed.ok(),
         };
+        // Core Lightning lists a channel's peer by key only. Its name is in
+        // the gossip the node already holds; a private channel's peer stays
+        // unnamed, and an unanswered lookup leaves the short id.
+        let mut channels = sanitized(payloads[1].as_ref(), "channels", peer_channel);
+        let mut names: BTreeMap<PyStr, Option<PyStr>> = BTreeMap::new();
+        for row in &mut channels {
+            if ["private", "is_private"]
+                .iter()
+                .any(|key| truthy(field(row, key)))
+            {
+                continue;
+            }
+            let Some(id) = stripped(field(row, "peer_id")) else {
+                continue;
+            };
+            let name = match names.get(&id) {
+                Some(name) => name.clone(),
+                None => {
+                    let name = match id.as_str().and_then(ClnMethod::list_node).map(&mut read) {
+                        Some(Err(error))
+                            if [
+                                "interaction_required",
+                                "network_egress_disabled",
+                                "backend_timeout",
+                            ]
+                            .contains(&error.code.as_str()) =>
+                        {
+                            return Err(error)
+                        }
+                        Some(Ok(found)) => rows(&found, "nodes")
+                            .first()
+                            .and_then(|node| stripped(field(node, "alias"))),
+                        _ => None,
+                    };
+                    names.insert(id, name.clone());
+                    name
+                }
+            };
+            if let Some(name) = name {
+                kassiber_envelope::set(row, "peer_alias", Value::Str(name));
+            }
+        }
         check()?;
         self.gate
             .authorize(self.request.clone(), consent.cloned())
@@ -224,13 +276,13 @@ impl ClnReportClient {
         crate::remaining(deadline)?;
         // `listfunds` is read for the node dashboard; the wallet sync keeps
         // none of its rows.
-        let [_funds, channels, forwards, pays, invoices, income, balances, events] =
+        let [_funds, _channels, forwards, pays, invoices, income, balances, events] =
             <[Option<Value>; 8]>::try_from(payloads).expect("eight methods");
         Ok(WalletSnapshot {
             node_id,
             node_alias,
             network,
-            channels: sanitized(channels.as_ref(), "channels", peer_channel),
+            channels,
             forwards: sanitized(forwards.as_ref(), "forwards", |r| pick(r, FORWARD)),
             pays: sanitized(pays.as_ref(), "pays", |r| pick(r, PAY)),
             invoices: sanitized(invoices.as_ref(), "invoices", |r| pick(r, INVOICE)),
@@ -698,6 +750,11 @@ fn channels(snapshot: &WalletSnapshot) -> Result<Vec<Value>> {
 /// so nothing is derived here; `wallet` and `external` are the node's
 /// on-chain wallet, whose fees are no channel's cost.
 fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Value>> {
+    let failed =
+        |method: &ClnMethod| (snapshot.errors.iter()).any(|(name, _)| name == method.name());
+    if RESULT_READS.iter().any(failed) {
+        return Ok(Vec::new());
+    }
     let on_channel = |row: &Value| {
         stripped(field(row, "account")).filter(|a| !a.is("wallet") && !a.is("external"))
     };
@@ -738,6 +795,7 @@ fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Val
         }
     }
     let mut rebalances = earnings::Days::default();
+    let mut paid_open: BTreeSet<(PyStr, String)> = BTreeSet::new();
     for row in &snapshot.income {
         let (Some(account), Some(tag)) = (on_channel(row), stripped(field(row, "tag"))) else {
             continue;
@@ -755,6 +813,7 @@ fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Val
                 .get(&account)
                 .is_some_and(|(_, funding)| funding.as_ref() == Some(&txid));
             let tag = if open { "open" } else { "close" };
+            paid_open.insert((account.clone(), txid.clone()));
             records.push(earnings::cost(tag, &account, &txid, at(row)?, Some(paid))?);
         }
     }
@@ -770,11 +829,8 @@ fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Val
         if !listed.insert(channel.clone()) {
             continue;
         }
-        let closed = forgotten
-            || CLOSED_STATES.contains(&channel_state(
-                first(row, &["state", "status"]),
-                field(row, "peer_connected"),
-            ));
+        let state = channel_state(first(row, &["state", "status"]), &Value::Null);
+        let closed = forgotten || CLOSED_STATES.contains(&state);
         if !closed {
             own += msat(field(row, "to_us_msat"))?;
         }
@@ -783,6 +839,22 @@ fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Val
             Some(_) => Some(false),
             None => None,
         };
+        // The bookkeeper states the opening fee of every channel its own
+        // wallet funded. Without one the node opened it with other coins, or
+        // before it kept books: the fee was paid and is not known here.
+        if opener == Some(true) && (forgotten || state != "pending_open") {
+            let (at, txid) = opened.get(&channel).cloned().unwrap_or_default();
+            let txid = txid
+                .or_else(|| {
+                    stripped(field(row, "funding_txid"))?
+                        .as_str()
+                        .map(str::to_owned)
+                })
+                .unwrap_or_default();
+            if !paid_open.contains(&(channel.clone(), txid.clone())) {
+                records.push(earnings::cost("open", &channel, &txid, at, None)?);
+            }
+        }
         let peer = stripped(field(row, "peer_alias"))
             .filter(|_| field(row, "private") != &Value::Bool(true));
         let liquidity = match (field(row, "spendable_msat"), field(row, "receivable_msat")) {
@@ -791,8 +863,7 @@ fn earning_records(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Val
             (send, receive) => Some(earnings::Liquidity {
                 send: msat(send)?,
                 receive: msat(receive)?,
-                active: *field(row, "peer_connected") == Value::Bool(true)
-                    && channel_state(first(row, &["state", "status"]), &Value::Null) == "active",
+                active: *field(row, "peer_connected") == Value::Bool(true) && state == "active",
             }),
         };
         records.push(earnings::state(
@@ -857,7 +928,7 @@ mod tests {
             )
         };
         let moves = r#", "spendable_msat": 2900, "receivable_msat": "1800msat""#;
-        let snapshot = WalletSnapshot {
+        let mut snapshot = WalletSnapshot {
             node_id: "02".into(),
             node_alias: "node".into(),
             network: "regtest".into(),
@@ -899,5 +970,68 @@ mod tests {
                 r#" {"onchain": 700}"#,
             ]
         );
+
+        // A read the result rests on failed: the last complete one stands.
+        snapshot.errors = vec![("bkpr-listincome".into(), "timed out".into())];
+        assert!(earning_records(&snapshot, "2027-02-01T00:00:00Z")
+            .unwrap()
+            .is_empty());
+        snapshot.errors = vec![("bkpr-listbalances".into(), "timed out".into())];
+        assert_eq!(
+            earning_records(&snapshot, "2027-02-01T00:00:00Z")
+                .unwrap()
+                .len(),
+            5
+        );
+    }
+
+    /// The bookkeeper states the opening fee of the channels its own wallet
+    /// funded. One this node opened without such a fee was paid for from
+    /// elsewhere: unknown, not free. The row is the same whether or not the
+    /// account events told which transaction opened the channel.
+    #[test]
+    fn an_opening_the_bookkeeper_does_not_state_is_unknown() {
+        let rows = |text: &str| match kassiber_pytext::loads(text).unwrap() {
+            Value::List(rows) => rows,
+            _ => panic!("rows"),
+        };
+        let mut snapshot = WalletSnapshot {
+            node_id: "02".into(),
+            node_alias: "node".into(),
+            network: "regtest".into(),
+            channels: rows(
+                r#"[{"channel_id": "own", "state": "CHANNELD_NORMAL", "opener": "local", "funding_txid": "t1"},
+                    {"channel_id": "elsewhere", "state": "CHANNELD_NORMAL", "opener": "local", "funding_txid": "t2"},
+                    {"channel_id": "waiting", "state": "CHANNELD_AWAITING_LOCKIN", "opener": "local", "funding_txid": "t3"},
+                    {"channel_id": "theirs", "state": "CHANNELD_NORMAL", "opener": "remote", "funding_txid": "t4"}]"#,
+            ),
+            forwards: Vec::new(),
+            pays: Vec::new(),
+            invoices: Vec::new(),
+            income: rows(
+                r#"[{"account": "own", "tag": "onchain_fee", "txid": "t1", "debit_msat": 155000, "credit_msat": 0, "timestamp": 1800000000}]"#,
+            ),
+            balances: Vec::new(),
+            account_events: rows(
+                r#"[{"account": "own", "tag": "channel_open", "outpoint": "t1:0", "credit_msat": 9, "debit_msat": 0, "timestamp": 1800000000}]"#,
+            ),
+            closed_channels: Vec::new(),
+            errors: Vec::new(),
+        };
+        let costs = |snapshot: &WalletSnapshot| -> Vec<String> {
+            earning_records(snapshot, "2027-02-01T00:00:00Z")
+                .unwrap()
+                .iter()
+                .filter(|row| *field(row, "record_type") == s("channel_cost"))
+                .map(|row| {
+                    let of = |key: &str| py_str(field(row, key));
+                    format!("{} {} {}", of("external_id"), of("status"), of("fee_msat"))
+                })
+                .collect()
+        };
+        let expected = ["t1:own known 155000", "t2:elsewhere unknown 0"];
+        assert_eq!(costs(&snapshot), expected);
+        snapshot.account_events.clear();
+        assert_eq!(costs(&snapshot), expected);
     }
 }

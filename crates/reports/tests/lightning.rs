@@ -263,6 +263,13 @@ fn a_node_result_is_fees_earned_less_what_the_channels_cost() {
         500_000,
     );
     stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    // An import of the same transaction the owner excluded adds nothing.
+    ledger(conn, "node", "again", "withdrawal", 50, -1, 700_000);
+    conn.execute(
+        "UPDATE transactions SET external_id='tx-c', excluded=1 WHERE id='again'",
+        [],
+    )
+    .unwrap();
     // The backend the node was on before keeps its rows; they are not added.
     stored(
         conn,
@@ -404,8 +411,103 @@ fn the_current_balances_are_the_latest_syncs_own() {
         "openChannels",
         "connectedChannels",
     ]
-    .map(|key| now(key));
+    .map(now);
     assert_eq!(figures, [7000, 3000, 9000, HELD, 2, 1].map(Value::from));
+}
+
+/// A node lists a closing channel neither as open nor as closed until its
+/// close is settled: it is no longer usable, and not gone either.
+#[test]
+fn a_channel_the_last_sync_no_longer_lists_is_closing() {
+    let (_root, book) = node_book();
+    let conn = book.connection();
+    sample(conn);
+    stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    let raw = r#"{"active": true, "peer": "ACINQ", "receive": 3000, "send": 7000}"#;
+    conn.execute(
+        "UPDATE lightning_node_records SET raw_json=?1, updated_at=CASE WHEN channel_id='a' THEN 'before' ELSE updated_at END
+         WHERE record_type='channel_state'",
+        [raw],
+    )
+    .unwrap();
+    let report = run(conn, &[]);
+    let shown: Vec<_> = list(v(&report, "channels"))
+        .iter()
+        .map(|c| (text(c, "id"), text(c, "state"), v(c, "sendMsat").clone()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("a", "closing", Value::Null),
+            ("c", "open", Value::from(7000)),
+            ("b", "closed", Value::Null),
+        ]
+    );
+    let now = v(&report, "now");
+    assert_eq!(
+        (msat(now, "openChannels"), msat(now, "sendMsat")),
+        (1, 7000)
+    );
+}
+
+/// The book knows nothing of days after the last sync, and says so instead
+/// of a zero; the node's balances are still told.
+#[test]
+fn a_range_after_the_last_sync_has_no_result() {
+    let (root, book) = node_book();
+    let conn = book.connection();
+    sample(conn);
+    stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    // Day 100 is 2026-04-11.
+    let report = run(conn, &[("start", "2026-04-12")]);
+    for key in ["summary", "series", "period"] {
+        assert_eq!(*v(&report, key), Value::Null, "{key}");
+    }
+    assert_eq!(msat(v(&report, "now"), "inChannelsMsat"), HELD);
+    let file = root.path().join("later.csv");
+    let args = dict([
+        ("connection", s("Node")),
+        ("start", s("2026-04-12")),
+        ("file", s(file.to_str().unwrap())),
+    ]);
+    let refused =
+        kassiber_reports::execute(conn, "reports.export-lightning-profitability-csv", &args)
+            .unwrap_err();
+    assert_eq!(refused.code, "lightning_result_unavailable");
+    assert!(refused.message.contains("2026-04-11"), "{refused:?}");
+    // The last day of a range is the last one included.
+    let report = run(conn, &[("start", "2026-01-05"), ("end", "2026-02-01")]);
+    let period = v(&report, "period");
+    assert_eq!(text(period, "end"), "2026-02-01T23:59:59Z");
+    // Routing days a later, incomplete sync added wait for the next complete one.
+    stored(conn, "lnd", "forward_day", "", "short-a", Some(101), 1, 900);
+    assert_eq!(
+        msat(v(&run(conn, &[]), "summary"), "routingIncomeMsat"),
+        40_009_000
+    );
+}
+
+/// A fee without a date was paid before a sync first saw it: later ranges
+/// cannot contain it.
+#[test]
+fn an_undated_fee_counts_until_the_sync_that_found_it() {
+    let (_root, book) = node_book();
+    let conn = book.connection();
+    sample(conn);
+    stored(conn, "lnd", "channel_cost", "close", "a", None, 0, -1);
+    stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    conn.execute(
+        "UPDATE lightning_node_records SET first_seen_at=?1 WHERE status='unknown'",
+        [at(40)],
+    )
+    .unwrap();
+    let missing = |start: &str| {
+        let report = run(conn, &[("start", start)]);
+        msat(v(&report, "summary"), "unknownOnchainFees")
+    };
+    // Day 40 is 2026-02-10.
+    assert_eq!((missing("2026-02-10"), missing("2026-02-11")), (1, 0));
+    assert_eq!(msat(v(&run(conn, &[]), "summary"), "unknownOnchainFees"), 1);
 }
 
 /// Steps follow the calendar and cover the whole range, empty ones included.

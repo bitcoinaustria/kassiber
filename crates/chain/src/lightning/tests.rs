@@ -666,6 +666,13 @@ fn lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed() {
         {"channel_point": format!("{funding}:1"), "chan_id": "168225279115265", "capacity": "2000000",
          "closing_tx_hash": coop, "open_initiator": "INITIATOR_LOCAL", "close_type": "COOPERATIVE_CLOSE",
          "settled_balance": "1999301", "time_locked_balance": "0"},
+        // The peer's channel, closed with nothing on this side.
+        {"channel_point": "drained:0", "chan_id": "0", "capacity": "700000", "closing_tx_hash": id("0e"),
+         "open_initiator": "INITIATOR_REMOTE", "close_type": "COOPERATIVE_CLOSE",
+         "settled_balance": "0", "time_locked_balance": "0"},
+        {"channel_point": "never:0", "chan_id": "0", "capacity": "800000", "closing_tx_hash": "",
+         "open_initiator": "INITIATOR_LOCAL", "close_type": "FUNDING_CANCELED",
+         "settled_balance": "0", "time_locked_balance": "0"},
     ]));
     let open = load(json!([
         {"channel_point": "remote:0", "chan_id": "139637976793088", "capacity": "5000000",
@@ -727,6 +734,7 @@ fn lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed() {
             "channel_funds open :1 0 2000000",
             "channel_state local :0 0 1500000",
             "channel_state local :1 0 2000000",
+            "channel_state remote drained:0 0 700000",
             "channel_state remote remote:0 0 5000000",
             // Two fees, one of them under a satoshi, add up before rounding.
             "forward_day  127x1x0 2 2000",
@@ -749,6 +757,7 @@ fn lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed() {
         raw("channel_state", &known),
         [
             r#"{"active": true, "receive": 4940000000, "send": 0}"#,
+            "{}",
             "{}",
             "{}"
         ]

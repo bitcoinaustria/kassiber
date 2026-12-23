@@ -119,7 +119,14 @@ impl LndReportClient {
         consent: Option<&Consent>,
         deadline: Instant,
     ) -> Result<(Vec<Value>, Vec<Value>)> {
-        let open = self.read("/v1/channels", None, consent, deadline)?;
+        // LND names a channel's peer only when asked to; an older node
+        // ignores the question.
+        let open = self.read(
+            "/v1/channels?peer_alias_lookup=true",
+            None,
+            consent,
+            deadline,
+        )?;
         let closed = self.read("/v1/channels/closed", None, consent, deadline)?;
         let rows = |payload: &Value| match field(payload, "channels") {
             Value::List(rows) => rows
@@ -497,8 +504,12 @@ pub(super) fn own_balance(row: &Value) -> Result<BigInt> {
     let mut sat = integer(field(row, "local_balance"))?;
     if local_initiator(row) == Some(true) {
         sat += integer(field(row, "commit_fee"))?;
-        if upper_text(field(row, "commitment_type")).contains("ANCHORS")
-            || text(field(row, "commitment_type")).is("SIMPLE_TAPROOT")
+        // Every type since ANCHORS has them: script-enforced leases and all
+        // taproot channels too.
+        let kind = upper_text(field(row, "commitment_type"));
+        if ["ANCHORS", "LEASE", "TAPROOT"]
+            .iter()
+            .any(|with| kind.contains(with))
         {
             sat += 660;
         }

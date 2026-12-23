@@ -12639,5 +12639,55 @@
       "a_node_result_is_fees_earned_less_what_the_channels_cost"
     ],
     "rule": "Weeks of the series start on Monday."
+  },
+  {
+    "id": "lightning-closing-channel",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "_ if row.synced != last.synced => Self::Closing,",
+    "replace": "_ if row.synced == \"never\" => Self::Closing,",
+    "expect_failing": [
+      "a_channel_the_last_sync_no_longer_lists_is_closing"
+    ],
+    "rule": "A channel the last sync did not list is not open."
+  },
+  {
+    "id": "lightning-uncovered-range",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "let known = period.first.is_none_or(|day| day * DAY <= synced_at);",
+    "replace": "let known = true;",
+    "expect_failing": [
+      "a_range_after_the_last_sync_has_no_result"
+    ],
+    "rule": "Days after the last sync are unknown, not zero."
+  },
+  {
+    "id": "lightning-incomplete-days",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "period.contains(at) && at.div_euclid(DAY) <= synced_at.div_euclid(DAY)",
+    "replace": "period.contains(at)",
+    "expect_failing": [
+      "a_range_after_the_last_sync_has_no_result"
+    ],
+    "rule": "Routing days without their costs are left out."
+  },
+  {
+    "id": "lightning-undated-fee",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "record.seen.is_none_or(|at| at >= day * DAY)",
+    "replace": "record.seen.is_none_or(|_| true)",
+    "expect_failing": [
+      "an_undated_fee_counts_until_the_sync_that_found_it"
+    ],
+    "rule": "An undated fee was paid before a sync first saw it."
+  },
+  {
+    "id": "lightning-excluded-funding",
+    "file": "crates/reports/src/lightning.rs",
+    "find": "AND COALESCE(excluded,0)=0\",",
+    "replace": "\",",
+    "expect_failing": [
+      "a_node_result_is_fees_earned_less_what_the_channels_cost"
+    ],
+    "rule": "A transaction the owner excluded pays no opening fee."
   }
 ]
