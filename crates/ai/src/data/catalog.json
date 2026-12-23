@@ -10374,6 +10374,64 @@
    "reversible": false
   },
   {
+   "name": "ui.transactions.signatures",
+   "wire_name": "ui_transactions_signatures",
+   "description": "With full agent access and consent, read the saved checks of which keys signed one outgoing Bitcoin payment, newest first. A check proves which keys signed, not who held them, when or in what order. number is the key's place on the wallet's Signers card. versions means checks found different signers. unchecked means the stored transaction has no check yet, not that signatures are missing. source psbt was checked on an unsent proposal. Only the user can run a check, in the payment's details.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "transaction"
+    ],
+    "properties": {
+     "transaction": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Internal transaction id from a transaction read, not a txid."
+     },
+     "through": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "next from the previous page. Omit for the newest."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.transactions.signatures",
+   "summary_template": null,
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.signers",
+   "wire_name": "ui_wallets_signers",
+   "description": "With full agent access and consent, read one Bitcoin wallet's signing rule (required of total keys), the names the user gave its keys and the payments with a saved signature check, 10 per page. Payments without a check are not listed. Only the user can name keys or run checks.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallet"
+    ],
+    "properties": {
+     "wallet": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Exact wallet ID in the active book."
+     },
+     "through": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "next from the previous page. Omit for the newest."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.signers",
+   "summary_template": null,
+   "egresses": false,
+   "reversible": false
+  },
+  {
    "name": "ui.reports.plan_sale",
    "wire_name": "ui_reports_plan_sale",
    "description": "Estimate what one future sale of Bitcoin would cost in tax, before it happens. `best` raises the amount from all wallets together, in Austria with the least tax: one sale per entry in `legs`, the tax they add to the year and what the user keeps; it is null when the book holds less. `options` lists what each wallet that holds enough would cost on its own, cheapest first. `stack` says how much of the book sells tax-free. Use it for questions such as how much can be sold tax-free, which wallet to sell from, this year or next (`tax_next_year_eur_cents`), or what a sale at some price would cost. Each option is the book's own tax rules run over the processed journals plus that one sale. In Austria a `regime` or `election` of alt or neu means those holdings are designated for the sale; the user must set that choice on the transaction once it is booked. `sales` 2 means two separate sales: all of the Altbestand, then the rest. A large book lists its 12 best options; `options_omitted` counts the others. `tax_eur_cents` is null where Kassiber has no estimate (every country but Austria): give the gain and never work out a tax yourself. Fees are not included. Say it is an estimate and not tax advice. Local: it books nothing, stores nothing and contacts nothing. Kassiber cannot sell.",

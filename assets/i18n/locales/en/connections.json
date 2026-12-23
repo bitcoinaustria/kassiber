@@ -3066,7 +3066,8 @@
     "invalidName": "Give each signer a different name of up to 40 characters.",
     "failed": "The signers couldn't be updated. Reopen this wallet and try again.",
     "empty": "No payment checked yet. Open an outgoing payment to check its signatures.",
-    "checked": "Checked payments"
+    "checked": "Checked payments",
+    "share": "Share the signer names and which of them signed the checked payments with the AI provider? Wallet {{wallet}}"
   },
   "usb": {
     "tile": "USB, file or QR code",

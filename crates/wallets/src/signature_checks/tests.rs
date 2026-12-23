@@ -122,7 +122,10 @@ impl Bench {
             .unwrap();
     }
 
-    fn ask(&self, kind: &str, args: Value) -> Result<Value> {
+    fn ask(&self, kind: &str, mut args: Value) -> Result<Value> {
+        if args.get("expected_scope").is_none() {
+            args["expected_scope"] = json!({"profile_id": "p", "workspace_id": "ws"});
+        }
         execute(&self.conn, kind, &args)
     }
 
@@ -557,4 +560,42 @@ fn long_histories_page_by_entry() {
         .ask(SIGNERS, json!({"wallet": "w", "through": first["next"]}))
         .unwrap();
     assert_eq!(rest["payments"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_book_switch_before_the_snapshot_refuses_every_kind() {
+    let b = bench(Rule::Single);
+    b.sync(&b.finish([&[0], &[0]]));
+    b.verify().unwrap();
+    let policy = b.payment()["policy"].clone();
+    let saved = b.payment()["count"].clone();
+    for (kind, args) in [
+        (PAYMENT, json!({"row": "row"})),
+        (SIGNERS, json!({"wallet": "w"})),
+        (VERIFY, json!({"row": "row", "policy": policy})),
+        (
+            RENAME,
+            json!({"wallet": "w", "policy": policy, "revision": 0,
+                "names": {b.devices[0].fingerprint(): "Alice"}}),
+        ),
+    ] {
+        for (scope, code) in [
+            (
+                json!({"profile_id": "q", "workspace_id": "ws"}),
+                "stale_context",
+            ),
+            (json!({"profile_id": "p"}), "stale_context"),
+        ] {
+            let mut args = args.clone();
+            args["expected_scope"] = scope;
+            assert_eq!(b.ask(kind, args).unwrap_err().code, code, "{kind}");
+        }
+        assert_eq!(
+            execute(&b.conn, kind, &args).unwrap_err().code,
+            "validation"
+        );
+    }
+    let after = b.ask(SIGNERS, json!({"wallet": "w"})).unwrap();
+    assert_eq!(after["revision"], 0, "no name was saved");
+    assert_eq!(b.payment()["count"], saved);
 }

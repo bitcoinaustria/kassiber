@@ -407,7 +407,7 @@ and sensitive reads.
   chain-analysis acquisition), deletes without a restore, rollbacks, exports,
   policy changes and batch writes always ask.
 - `full_access` approves ordinary calls automatically, including network tools.
-  Sharing a wallet address range, saving or dissolving an account group,
+  Sharing a wallet address range or its signers, saving or dissolving an account group,
   confirming workbook wallet ownership, storing a private link and inspecting
   a managed document always require
   individual confirmation. Reading other books requires one decision per answer,
@@ -1283,7 +1283,7 @@ Output modes cover scripting:
   the encrypted database.
 
 For automation, `kassiber chat --yes "..."` approves mutating tool requests for
-that chat session without prompting. Custody review, sharing an address range,
+that chat session without prompting. Custody review, sharing an address range or signers,
 saving or dissolving an account group, workbook wallet ownership and saving
 a private workbook link each require a fresh interactive answer to the
 daemon-validated preview.
@@ -1748,7 +1748,7 @@ Each desktop chat sends its permission mode as `permission_mode` with every
 `ai.chat`. **Approval** asks before every change. **Auto** lets the daemon
 approve changes that can be undone and stay on this device, and asks before
 network access and anything permanent. **Full access** includes syncs and other network
-actions. It still asks before sharing an address range, saving or dissolving an
+actions. It still asks before sharing an address range or signers, saving or dissolving an
 account group, or confirming wallet ownership or private workbook links.
 New chats start in the mode set at Settings → Assistant → **New chats start in** (Auto unless changed). A saved chat reopens in the mode it
 last used, which the UI preferences keep by session id. Switching the mode in
@@ -1974,6 +1974,14 @@ matter across tool additions:
   wallet, observed output and unspent coin counts, and `balance_msat`.
   Unobserved addresses may already have been used. This read never reserves
   an address, starts a sync or exports a file.
+- `ui.transactions.signatures` and `ui.wallets.signers` share saved
+  [signature checks](daemon.md#signature-checks) under the same rules: full
+  agent access and confirmation of every call. The provider gets the names the
+  user gave a wallet's keys, the signing rule and which keys signed each
+  checked payment. A key without a name is told apart by its `number`, its
+  place on the wallet's **Signers** card. Fingerprints, the policy hash and
+  the `wtxid` are left out. A payment without a check is not evidence of a
+  missing signature. Only the user can run a check or name a key.
 - UTXO/privacy projections omit addresses, scripts, derivation details, wallet
   material and backend endpoints. Privacy Mirror and chain analysis share the
   same snapshot and opaque provider references; use `ui.chain_analysis.ai_context`

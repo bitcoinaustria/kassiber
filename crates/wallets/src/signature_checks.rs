@@ -64,11 +64,16 @@ pub fn execute(conn: &Connection, kind: &str, args: &Value) -> Result<Value> {
         _ => return Err(invalid()),
     };
     let fields = args.as_object().ok_or_else(invalid)?;
-    if fields.keys().any(|k| !allowed.contains(&k.as_str())) {
+    if !fields.contains_key("expected_scope")
+        || fields
+            .keys()
+            .any(|k| k != "expected_scope" && !allowed.contains(&k.as_str()))
+    {
         return Err(invalid());
     }
     if matches!(kind, PAYMENT | SIGNERS) {
         return kassiber_setup::networks::read_snapshot(conn, || {
+            same_book(conn, args)?;
             if kind == PAYMENT {
                 payment(conn, args)
             } else {
@@ -77,6 +82,7 @@ pub fn execute(conn: &Connection, kind: &str, args: &Value) -> Result<Value> {
         });
     }
     let tx = sql(kassiber_store::write_transaction(conn))?;
+    same_book(&tx, args)?;
     let result = if kind == VERIFY {
         verify(&tx, args)?
     } else {
@@ -84,6 +90,23 @@ pub fn execute(conn: &Connection, kind: &str, args: &Value) -> Result<Value> {
     };
     sql(tx.commit())?;
     Ok(result)
+}
+
+/// The caller's book, checked in the snapshot that reads or writes. Another
+/// process can switch the active book after the daemon's own check.
+fn same_book(conn: &Connection, args: &Value) -> Result<()> {
+    let context = kassiber_setup::context::snapshot(conn)?;
+    let matches = ["workspace_id", "profile_id"].iter().all(|key| {
+        get(&context, key).is_some_and(|id| args["expected_scope"][key] == py_str(id).as_str())
+    });
+    if matches {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            "stale_context",
+            "The active book changed before this signature request",
+        ))
+    }
 }
 
 fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
@@ -252,7 +275,7 @@ impl Roster {
         let keys: Vec<_> = names
             .iter()
             .map(|(fp, name)| {
-                let mut key = json!({"fingerprint": fp, "name": name});
+                let mut key = json!({"number": self.number(fp), "fingerprint": fp, "name": name});
                 if name.is_empty() && !self.names[fp].is_empty() {
                     key["name"] = json!(self.names[fp]);
                     key["named_later"] = json!(true);
@@ -261,6 +284,15 @@ impl Roster {
             })
             .collect();
         Ok(json!({"source": source, "txid": txid, "wtxid": wtxid, "time": time, "keys": keys}))
+    }
+
+    /// A key's place on the wallet's **Signers** card, from 1. Agents tell
+    /// unnamed keys apart by it, because they never see a fingerprint.
+    fn number(&self, fingerprint: &str) -> Option<usize> {
+        self.names
+            .keys()
+            .position(|key| key == fingerprint)
+            .map(|index| index + 1)
     }
 
     /// `first_save` warns before a write that keeps older builds from opening
@@ -588,7 +620,7 @@ fn page(conn: &Connection, roster: &Roster, through: i64) -> Result<Value> {
     out["signers"] = json!(roster
         .names
         .iter()
-        .map(|(fp, name)| json!({"fingerprint": fp, "name": name}))
+        .map(|(fp, name)| json!({"number": roster.number(fp), "fingerprint": fp, "name": name}))
         .collect::<Vec<_>>());
     out["payments"] = json!([]);
     out["next"] = Value::Null;
