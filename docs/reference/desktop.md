@@ -197,7 +197,8 @@ else's server, green for one that answered. Without a check, the user's own
 servers have none. A kind with an unreachable server comes first.
 
 Resting the pointer on a line opens a card to its left with everything else:
-whose each server is, its state, address, protocol, proxy, wallets and last error. The list itself does not move.
+whose each server is, its state, address, protocol, proxy, wallets (hidden by the
+privacy modes as elsewhere) and last error. The list itself does not move.
 A press opens a server's settings, on the line or in the card; on a kind's line
 it opens the card. From the keyboard, focusing a line opens its card, Left or
 Right moves between the two, and Up and Down move within the card. Where the

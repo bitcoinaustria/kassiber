@@ -84,8 +84,14 @@ pub(super) fn fact(app: &App, b: &Backend) -> (String, bool) {
     (t(&key(name)), exposed(b) && !offline(app))
 }
 
+/// Opens the settings of a kind of server. Lightning has its own page only with developer tools;
+/// without them the privacy page is the one that lists its servers.
 pub(super) fn open(app: &mut App, section: &str) {
     app.shell.popup = None;
+    let section = match section {
+        "lightning" if !app.prefs.developer_tools => "privacy",
+        section => section,
+    };
     crate::settings::open_section(app, section);
 }
 
@@ -123,6 +129,21 @@ mod tests {
             b[k] = v.clone();
         }
         b
+    }
+
+    /// A Lightning server's settings are on a page that lists it, with and without developer tools.
+    #[test]
+    fn a_lightning_server_opens_a_page_that_lists_it() {
+        for (tools, page) in [(true, "lightning"), (false, "privacy")] {
+            let mut app = with(json!([]));
+            app.onboarding.identity = Some(Default::default());
+            app.locked = false;
+            app.prefs.developer_tools = tools;
+            open(&mut app, "lightning");
+            assert!(app.shell.settings_open);
+            let page = crate::settings::section_for_slug(page).unwrap();
+            assert_eq!(app.shell.settings_section, page);
+        }
     }
 
     /// Only someone else's server that a wallet asks is worth a mark. The user's own, one behind

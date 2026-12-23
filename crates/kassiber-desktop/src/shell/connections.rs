@@ -18,6 +18,7 @@ use crate::settings::model::{Backend, Net, protocol_label};
 use crate::theme::Tk;
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::{dot, ic};
+use crate::wallets::checks::masked_name;
 
 /// The kinds of connection, in the order the dropdown lists them.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,7 +55,7 @@ impl Kind {
         match self {
             Self::Bitcoin => (&I::BITCOIN, "bitcoin", "bitcoin"),
             Self::Liquid => (&I::DROPLETS, "liquid", "liquid"),
-            Self::Lightning => (&I::ZAP, "lightning", "bitcoin"),
+            Self::Lightning => (&I::ZAP, "lightning", "lightning"),
             Self::BtcPay => (&I::RECEIPT, "btcpay", "bitcoin"),
             Self::Exchange => (&I::ARROW_LEFT_RIGHT, "exchange", "bitcoin"),
             Self::Prices => (&I::CHART_LINE, "prices", "market"),
@@ -385,7 +386,7 @@ fn card_key(b: &Backend) -> String {
 }
 
 /// The wallets that ask this server: those of the open book by their name alone, and only the
-/// first few of many.
+/// first few of many. The privacy mode hides them as it does elsewhere.
 fn wallets(app: &App, b: &Backend) -> Option<String> {
     let status = app.snapshot().and_then(|s| s.status.as_ref());
     let book = status
@@ -401,8 +402,10 @@ fn wallets(app: &App, b: &Backend) -> Option<String> {
         .wallet_refs
         .iter()
         .take(NAMED)
-        .map(|name| name.strip_prefix(&book).unwrap_or(name).to_owned())
+        .map(|name| name.strip_prefix(&book).unwrap_or(name))
+        .map(|name| masked_name(name, app.prefs.privacy))
         .collect();
+    names.dedup();
     let more = b.wallet_refs.len().saturating_sub(NAMED);
     if more > 0 {
         names.push(format!("+{}", crate::format::count(more)));
@@ -598,7 +601,8 @@ mod tests {
     /// Many wallets stay one short line.
     #[test]
     fn many_wallets_are_counted_not_listed() {
-        let app = with(&MANY[..1]);
+        use crate::theme::MASK;
+        let mut app = with(&MANY[..1]);
         let mut b = super::super::exposure::list(&app).remove(0);
         assert_eq!(wallets(&app, &b), None);
         b.wallet_refs = (0..9).map(|n| format!("x/y/w{n}")).collect();
@@ -606,6 +610,12 @@ mod tests {
             wallets(&app, &b).unwrap(),
             "x/y/w0, x/y/w1, x/y/w2, x/y/w3, +5"
         );
+        // Hidden names stay hidden here too, in the card's text and in its label.
+        app.prefs.privacy = crate::app::Privacy::HideAll;
+        assert_eq!(wallets(&app, &b).unwrap(), format!("{MASK}, +5"));
+        app.prefs.privacy = crate::app::Privacy::HideAmounts;
+        b.wallet_refs = vec!["x/y/Shop".into(), "x/y/Loan 2 BTC".into()];
+        assert_eq!(wallets(&app, &b).unwrap(), format!("x/y/Shop, {MASK}"));
         b.wallet_refs.clear();
         b.is_default = true;
         assert_eq!(wallets(&app, &b), Some(t("chrome:network.card.default")));
