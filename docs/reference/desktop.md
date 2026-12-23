@@ -191,8 +191,10 @@ override applies to installed-app CLI forwarding.
 The title bar's network button opens **Connections**: every saved server and the
 price source, with its kind, whose it is, and how the last check went. Up to
 five are listed one by one. More show as one line per kind (Bitcoin, Liquid,
-Lightning, BTCPay, exchanges, prices) with a dot for each checked server; a kind
-with an unreachable server comes first and says so.
+Lightning, BTCPay, exchanges, prices). A line has at most two dots, one per
+checked server; from three servers on, a single dot shows the worst state and a
+number counts the others ("+9"). A kind with an unreachable server comes first
+and says so.
 
 Resting the pointer on a line opens a card to its left with each server's
 address, protocol, proxy, wallets and last error. The list itself does not move.

@@ -79,8 +79,8 @@ pub(super) fn exchange(kind: &str) -> bool {
 
 /// Up to this many connections are listed one by one.
 const FEW: usize = 5;
-/// Up to this many servers of a kind show a dot each.
-const DOTS: usize = 6;
+/// Up to this many servers of a kind show a dot each. More share one dot and a count.
+const DOTS: usize = 2;
 /// Up to this many wallets are named in the card.
 const NAMED: usize = 4;
 /// How long the pointer rests on a line before its card opens. Crossing the next line on the
@@ -237,6 +237,25 @@ impl Line {
         }
     }
 
+    /// The dots at the line's end, the worst state first so that no failure hides, and how many
+    /// more servers the only dot of a long line stands for.
+    fn dots(&self, app: &App, tk: &Tk) -> (Vec<Color>, usize) {
+        let mut servers: Vec<&Backend> = self.servers.iter().collect();
+        servers.sort_by_key(|b| match probe(app, b) {
+            Some(Probe::Failed(_)) => 0,
+            Some(Probe::Ok) => 2,
+            _ => 1,
+        });
+        let marks = servers.into_iter().filter_map(|b| mark(app, tk, b));
+        let mut dots: Vec<Color> = marks.map(|(color, _)| color).collect();
+        let all = dots.len();
+        if all > DOTS {
+            dots.truncate(1);
+        }
+        let more = all - dots.len();
+        (dots, more)
+    }
+
     /// The states at the line's end: words only for what is not as it should be.
     fn states(&self, app: &App, tk: &Tk) -> (Vec<El>, String) {
         let marks: Vec<(Color, String)> = self
@@ -257,9 +276,15 @@ impl Line {
             let ink = if bad > 0 { tk.alert.text } else { tk.muted_fg };
             out.push(small(tk, words.clone(), ink));
         }
-        if marks.len() == self.servers.len() && marks.len() <= DOTS {
-            let dots = marks.into_iter().map(|(color, _)| light(tk, color));
-            out.push(row().gap(tk.r(0.25)).center_y().children(dots));
+        if marks.len() == self.servers.len() {
+            let (dots, more) = self.dots(app, tk);
+            let dots = dots.into_iter().map(|color| light(tk, color));
+            let mut group = row().gap(tk.r(0.25)).center_y().children(dots);
+            if more > 0 {
+                let more = format!("+{}", crate::format::count(more));
+                group = group.child(small(tk, more, tk.muted_fg));
+            }
+            out.push(group);
         } else if self.servers.len() > 1 {
             let count = crate::format::count(self.servers.len());
             out.push(small(tk, count, tk.muted_fg));
@@ -547,6 +572,35 @@ mod tests {
         let first = &lines(&app, super::super::exposure::list(&app))[0];
         let (_, words) = first.states(&app, &Tk::new(true, 1.0));
         assert_eq!(words, tc("chrome:network.checked.unreachable", 1, &[]));
+    }
+
+    /// A line never shows more than two dots: a longer one shows its worst state and a count.
+    #[test]
+    fn a_line_shows_two_dots_at_most_and_the_worst_state_first() {
+        let app = &mut with(&[]);
+        let tk = Tk::new(true, 1.0);
+        let names: Vec<String> = (0..10).map(|n| format!("s{n}")).collect();
+        let servers: Vec<_> = names
+            .iter()
+            .map(|n| (n.as_str(), "electrum", "bitcoin"))
+            .collect();
+        let list = super::super::exposure::list(&with(&servers));
+        let line = |n: usize| Line {
+            key: String::new(),
+            kind: Kind::Bitcoin,
+            group: true,
+            servers: list[..n].to_vec(),
+        };
+        assert_eq!(line(10).dots(app, &tk), (vec![], 0));
+        app.shell.probes = names.iter().map(|n| (n.clone(), Probe::Ok)).collect();
+        let good = tk.good.text;
+        assert_eq!(line(1).dots(app, &tk), (vec![good], 0));
+        assert_eq!(line(2).dots(app, &tk), (vec![good, good], 0));
+        assert_eq!(line(3).dots(app, &tk), (vec![good], 2));
+        assert_eq!(line(10).dots(app, &tk), (vec![good], 9));
+        app.shell.probes[1].1 = Probe::Failed("no answer".into());
+        assert_eq!(line(2).dots(app, &tk), (vec![tk.alert.text, good], 0));
+        assert_eq!(line(10).dots(app, &tk), (vec![tk.alert.text], 9));
     }
 
     /// The card opens for the open line alone, contacts nothing, and starts closed each time

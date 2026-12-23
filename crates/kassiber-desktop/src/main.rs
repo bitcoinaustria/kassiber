@@ -621,6 +621,33 @@ fn scene_network_many(a: &mut App) {
             "https://api.bitpanda.com",
         ),
         ("Bitvavo", "bitvavo", "bitcoin", "https://api.bitvavo.com"),
+        (
+            "Coinbase",
+            "coinbase",
+            "bitcoin",
+            "https://api.coinbase.com",
+        ),
+        ("Binance", "binance", "bitcoin", "https://api.binance.com"),
+        (
+            "Bitstamp",
+            "bitstamp",
+            "bitcoin",
+            "https://www.bitstamp.net",
+        ),
+        (
+            "Bitfinex",
+            "bitfinex",
+            "bitcoin",
+            "https://api.bitfinex.com",
+        ),
+        (
+            "Bitcoin.de",
+            "bitcoinde",
+            "bitcoin",
+            "https://api.bitcoin.de",
+        ),
+        ("Coinos", "coinos", "bitcoin", "https://coinos.io"),
+        ("Kraken GmbH", "kraken", "bitcoin", "https://api.kraken.com"),
     ];
     if let Some(list) = a.reads.get_mut("ui.backends.settings.list")
         && let Some(list) = list.data["backends"].as_array_mut()
