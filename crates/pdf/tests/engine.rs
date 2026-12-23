@@ -114,6 +114,7 @@ fn contents_and_running_title_link_across_page_rotations() {
         unreachable!()
     };
     meta.push(("kassiber_commit".into(), s("abc1234")));
+    meta.push(("index".into(), Value::Bool(true)));
     let Value::List(sections) = &mut fields
         .iter_mut()
         .find(|(k, _)| k == &"sections".into())

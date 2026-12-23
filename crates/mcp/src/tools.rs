@@ -297,7 +297,7 @@ impl McpTool {
 
     /// These reads must never follow a reassigned label or a mutable default.
     pub fn requires_book_ids(&self) -> bool {
-        self.entry.name == "ui.wallets.addresses"
+        kassiber_ai::consent::private_wallet_read(&self.entry.name)
     }
 }
 
@@ -443,7 +443,7 @@ fn definition(tool: &McpTool) -> Value {
     const GROUP_SETUP: &str = "If activates_group_schema is true, only the user can enable groups by saving the first one in Kassiber. Explain that this permanently prevents older Rust builds without group support from opening any book in this project database. Read fresh options afterwards.";
     let title = title(&tool.name);
     let description = match tool.entry.name.as_str() {
-        "ui.wallets.addresses" => s(format!("Requires a server pinned by workspace and profile IDs. Labels are rejected. {}", tool.entry.description)),
+        name if kassiber_ai::consent::private_wallet_read(name) => s(format!("Requires a server pinned by workspace and profile IDs. Labels are rejected. {}", tool.entry.description)),
         "ui.wallets.groups.activity" => s(tool.entry.description.replace("ui_wallets_groups_list", "wallets_groups_list")),
         "ui.wallets.groups.options" => s(format!("Read available accounts, current selection, revision and input_version. Omit group for creation. Review unavailable members with the user before removing them. {GROUP_SETUP}")),
         "ui.wallets.groups.save" => s(format!("With consent, create or replace a Bitcoin account group in the pinned book. Read wallets_groups_options for this selection first. Review the complete membership before saving. Omitted accounts leave the group. {GROUP_SETUP}")),

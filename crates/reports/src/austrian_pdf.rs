@@ -99,7 +99,7 @@ pub fn model(
 
 /// The sections Python's envelope lists for its own layout, kept so the
 /// envelope stays Python's.
-const SECTIONS: [&str; 9] = [
+const SECTIONS: [&str; 8] = [
     "steuerpflichtige_gesamtuebersicht",
     "steuerpflichtige_detailuebersicht",
     "steuerfreie_gesamtuebersicht",
@@ -108,7 +108,6 @@ const SECTIONS: [&str; 9] = [
     "erlaeuterungen",
     "transaktionsuebersicht",
     "steuerformulare",
-    "faq",
 ];
 
 pub(super) fn pdf_document(

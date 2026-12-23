@@ -700,11 +700,11 @@ fn execute_read_only_inner(
             Some(&agent_access_remediation()),
         );
     }
-    if entry.name == "ui.wallets.addresses" && !full_access(runtime.state) {
+    if crate::consent::private_wallet_read(&entry.name) && !full_access(runtime.state) {
         return tool_result_denied_with(
             "agent_access_restricted",
             Some(&PyStr::from(
-                "Sharing wallet addresses requires full agent access.",
+                "Sharing wallet addresses or signers requires full agent access.",
             )),
             Some(&agent_access_remediation()),
         );

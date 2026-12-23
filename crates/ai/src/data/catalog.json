@@ -10372,6 +10372,64 @@
    "summary_template": "Load missing prices from Kraken",
    "egresses": true,
    "reversible": false
+  },
+  {
+   "name": "ui.transactions.signatures",
+   "wire_name": "ui_transactions_signatures",
+   "description": "With full agent access and consent, read the saved checks of which keys signed one outgoing Bitcoin payment, newest first. A check proves which keys signed, not who held them, when or in what order. number is the key's place on the wallet's Signers card. versions means checks found different signers. unchecked means the stored transaction has no check yet, not that signatures are missing. source psbt was checked on an unsent proposal. Only the user can run a check, in the payment's details.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "transaction"
+    ],
+    "properties": {
+     "transaction": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Internal transaction id from a transaction read, not a txid."
+     },
+     "through": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "next from the previous page. Omit for the newest."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.transactions.signatures",
+   "summary_template": null,
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.signers",
+   "wire_name": "ui_wallets_signers",
+   "description": "With full agent access and consent, read one Bitcoin wallet's signing rule (required of total keys), the names the user gave its keys and the payments with a saved signature check, 10 per page. Payments without a check are not listed. Only the user can name keys or run checks.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallet"
+    ],
+    "properties": {
+     "wallet": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Exact wallet ID in the active book."
+     },
+     "through": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "next from the previous page. Omit for the newest."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.signers",
+   "summary_template": null,
+   "egresses": false,
+   "reversible": false
   }
  ],
  "aliases": {

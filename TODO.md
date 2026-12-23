@@ -2949,6 +2949,18 @@ Remaining:
 
 ## Desktop and handoffs
 
+- [ ] Reports from the command line show names by default; only the wealth
+  exports have `--privacy-mode`. Hide names in every report export unless
+  `--include-names` is given, as the desktop does. Done when the CLI, desktop
+  and assistant share one default.
+- [ ] The report preview scrolls only up to five pages; longer reports lay out
+  the whole document again for each page. Keep the finished layout for the
+  open preview and serve pages from it.
+- [ ] Saving a report lays it out again, so it can differ from its preview.
+  Save the previewed document, as the transaction confirmation does.
+- [ ] Transaction kinds (`deposit`, `withdrawal`, `buy`) and some wallet kinds
+  (`custom`, `address`) print as codes in German reports. Give them labels on
+  paper and in XLSX; CSV keeps the codes.
 - [x] Browse the filtered transaction timeline and inspect exchange rates,
   matched movements and possible routes in [Matches](docs/reference/desktop.md#matches-and-transfers).
 
