@@ -913,6 +913,13 @@ fn questions_are_unexplained_payments_and_an_answer_keeps_the_last_links() {
     note("first");
     note("second");
     assert!(!asked(&timeline_read(conn, &everything).unwrap()).is_empty());
+    // After an upgrade the stored links follow other rules until the next run.
+    let version = kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION;
+    let built = |by: i64| {
+        conn.execute_batch(&format!("UPDATE profiles SET required_journal_semantics_version={version},journal_semantics_version={by} WHERE id='p'")).unwrap();
+        !asked(&timeline_read(conn, &everything).unwrap()).is_empty()
+    };
+    assert!(!built(version - 1) && built(version) && built(0));
 
     // New observations make the stored links incomplete: ask nothing.
     conn.execute_batch("UPDATE profiles SET journal_input_version=journal_input_version+1 WHERE id='p';

@@ -319,12 +319,28 @@ fn declining_a_move_in_parts_declines_every_part_and_undo_restores_them() {
 
 #[test]
 fn a_decline_that_fails_halfway_leaves_no_part_declined() {
+    halfway(false);
+}
+
+#[test]
+fn a_decline_that_fails_halfway_waits_for_an_undo_under_way() {
+    halfway(true);
+}
+
+fn halfway(busy: bool) {
     let mut rt = in_parts();
+    if busy {
+        rt.update(|a, _| revert(a, vec![("ui.transfers.unpair", json!({"pair_id":"older"}))]));
+    }
     press(&mut rt, "history-gap-next");
     press(&mut rt, "history-answer-no-sent");
     respond(&mut rt, "ui.transfers.dismiss", Ok(json!({"id":"d1"})));
     let error = json!({"code":"internal_error","message":"disk full"});
     respond(&mut rt, "ui.transfers.dismiss", Err(error));
+    if busy {
+        assert_eq!(sent(&rt, "ui.transfers.dismissals.delete"), 0);
+        respond(&mut rt, "ui.transfers.unpair", Ok(json!({})));
+    }
     let args = respond(&mut rt, "ui.transfers.dismissals.delete", Ok(json!({})));
     assert_eq!(args["dismissal_id"], "d1");
     // The question is still open, and so is the answer.

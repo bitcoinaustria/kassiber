@@ -715,8 +715,13 @@ fn saved(a: &mut App, r: &Reply) {
     let scope = a.expected_scope();
     if r.error.is_some() {
         // The parts declined so far belong to an answer that was not given.
-        if s.stage == Stage::Decline && a.txs.answers.undoing.is_none() {
-            revert(a, std::mem::take(&mut s.undo));
+        if s.stage == Stage::Decline {
+            let undo = std::mem::take(&mut s.undo);
+            match &mut a.txs.answers.undoing {
+                // One undo at a time. This one follows.
+                Some((_, rest)) => rest.extend(undo),
+                None => revert(a, undo),
+            }
         }
         // Keep the question open. A stale plan is calculated again.
         let stale = is_stale(r);
