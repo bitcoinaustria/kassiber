@@ -307,7 +307,8 @@ fn records(conn: &Connection, connection: &ConnectionRef) -> Result<Vec<Record>>
 }
 
 /// A channel another wallet of the book funded: that wallet recorded the
-/// transaction's fee, which the node cannot see.
+/// transaction's fee, which the node cannot see. Every channel the transaction
+/// opened bears an equal share, whichever of the book's nodes it belongs to.
 fn funded_elsewhere(
     conn: &Connection,
     connection: &ConnectionRef,
@@ -315,15 +316,18 @@ fn funded_elsewhere(
 ) -> Result<Option<(i64, Option<i64>)>> {
     let found = rows(
         conn,
-        "SELECT SUM(fee) AS fee, MIN(occurred_at) AS at FROM transactions
-         WHERE profile_id=? AND external_id=? AND direction='outbound' AND fee>0
+        "SELECT SUM(fee) AS fee, MIN(occurred_at) AS at,
+             (SELECT COUNT(DISTINCT wallet_id||' '||channel_id) FROM lightning_node_records
+              WHERE profile_id=?1 AND record_type='channel_cost' AND tag='open' AND txid=?2) AS channels
+         FROM transactions
+         WHERE profile_id=?1 AND external_id=?2 AND direction='outbound' AND fee>0
            AND COALESCE(excluded,0)=0",
         params![py_str(&connection.profile_id), txid],
     )?;
-    Ok(found
-        .first()
-        .filter(|row| int(row, "fee") > 0)
-        .map(|row| (int(row, "fee"), seconds(&word(row, "at")))))
+    Ok(found.first().filter(|row| int(row, "fee") > 0).map(|row| {
+        let share = int(row, "fee") / int(row, "channels").max(1);
+        (share, seconds(&word(row, "at")))
+    }))
 }
 
 /// The node's own funds in channels over time, when its rows reproduce the
@@ -550,13 +554,6 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
     }
     let mut fees: BTreeMap<&str, Fees> = BTreeMap::new();
     let mut days: BTreeMap<i64, Fees> = BTreeMap::new();
-    let mut siblings: BTreeMap<&str, i64> = BTreeMap::new();
-    for record in records
-        .iter()
-        .filter(|r| r.kind == "channel_cost" && r.tag == "open")
-    {
-        *siblings.entry(&record.txid).or_default() += 1;
-    }
     let mut first = synced_at;
     for record in &records {
         let id = if record.channel.is_empty() {
@@ -569,7 +566,7 @@ pub fn report(conn: &Connection, args: &Value) -> Result<Value> {
         let (mut at, mut cost, mut is_known) = (record.at, record.fee, record.known);
         if record.kind == "channel_cost" && record.tag == "open" && !is_known {
             if let Some((fee, seen)) = funded_elsewhere(conn, &connection, &record.txid)? {
-                (at, cost, is_known) = (seen, fee / siblings[record.txid.as_str()], true);
+                (at, cost, is_known) = (seen, fee, true);
             }
         }
         if let Some(at) = at.filter(|_| record.kind != "node_funds") {

@@ -345,6 +345,37 @@ fn a_node_result_is_fees_earned_less_what_the_channels_cost() {
     assert_eq!(*v(summary, "yearlyRatePercent"), Value::Null);
 }
 
+/// One transaction of the hardware wallet opened a channel of this node and
+/// one of another node in the book: each bears half of its fee.
+#[test]
+fn nodes_funded_together_share_the_fee() {
+    let (_root, book) = node_book();
+    let conn = book.connection();
+    sample(conn);
+    stored(conn, "lnd", "channel_cost", "open", "c", None, 0, -1);
+    conn.execute_batch(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+           VALUES('other','w','p','Other','lnd','{}','2026-01-01T00:00:00Z');
+         INSERT INTO lightning_node_records(id,workspace_id,profile_id,wallet_id,backend_name,record_type,external_id,
+             occurred_at,channel_id,amount_msat,fee_msat,tag,status,txid,raw_json,first_seen_at,updated_at)
+           VALUES('d','w','p','other','lnd','channel_cost','d','1970-01-01T00:00:00Z','d',0,0,'open','unknown','tx-c','{}','x','x');",
+    )
+    .unwrap();
+    ledger(
+        conn,
+        "cold",
+        "tx-c",
+        "withdrawal",
+        50,
+        -5_000_000_000,
+        500_000,
+    );
+    stored(conn, "lnd", "node_funds", "", "", Some(100), HELD, 0);
+    let report = run(conn, &[]);
+    // 2,000 sat for `a`, which the node opened itself, and half of 500 sat.
+    assert_eq!(msat(v(&report, "summary"), "onchainFeesMsat"), 2_250_000);
+}
+
 #[test]
 fn a_missing_fee_or_balance_is_missing_and_never_assumed() {
     let (_root, book) = node_book();
