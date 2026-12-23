@@ -63,8 +63,10 @@ press that names its source: Kassiber never asks DefiLlama on its own.
   has a price within half a day, and goes when Kraken's arrive.
 - **Which coin a code means** stands in a table in the program
   (`crates/rates/data/coin_ids.csv`, about 700 codes). It holds a code only when no
-  other coin of that code comes near it in size. Its prices were compared with a
-  second source on 2026-12-23. Other codes stay with the owner.
+  other coin of that code comes near it in size, and for about 30 coins that
+  exchanges have delisted or renamed, by hand. Current prices were compared with
+  CoinGecko's on 2026-12-23; delisted coins have none to compare. Other codes stay
+  with the owner.
 
 DefiLlama learns the IP address and which coins are asked for. Every request
 covers a fixed span since 2017, so none tells when the book first held a coin.

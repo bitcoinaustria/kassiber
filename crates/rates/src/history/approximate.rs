@@ -18,8 +18,8 @@ const STEP: i64 = DAY / 2;
 const SPAN: i64 = 500;
 
 /// DefiLlama's name for the coin a code means. The table holds only codes that
-/// mean one coin: no other coin of that code comes near it in size, and its
-/// price was compared with a second source.
+/// mean one coin: no other coin of that code comes near it in size, or it is
+/// a delisted or renamed one entered by hand.
 fn coin_id(asset: &str) -> Option<&'static str> {
     include_str!("../../data/coin_ids.csv")
         .lines()
