@@ -258,6 +258,58 @@ fn to_import(record: &Value) -> Option<Value> {
     ]))
 }
 
+/// The receive side of a circular payment. Core Lightning's bookkeeper leaves
+/// a rebalance out of `bkpr-listincome` (`incomestmt.c`: "Skip events for
+/// rebalances"), so the paid invoice is its only record. Without this row the
+/// payment would book as a disposal of the whole amount; with it the recorded
+/// payment-hash rule pairs both sides and only the fee leaves the wallet. A
+/// sync that could not read the income adds none: a node old enough to list
+/// the invoice there would have it booked twice.
+fn circular_receipts(records: &[Value], unread: &[(String, String)]) -> Vec<Value> {
+    if unread.iter().any(|(method, _)| method == "bkpr-listincome") {
+        return Vec::new();
+    }
+    let hashes = |kind: &str| -> std::collections::BTreeSet<String> {
+        records
+            .iter()
+            .filter(|record| or_text(field(record, "record_type")) == kind)
+            .map(|record| or_text(field(record, "payment_hash")))
+            .filter(|hash| !hash.is_empty())
+            .collect()
+    };
+    let (paid, income) = (hashes("pay"), hashes("income"));
+    records
+        .iter()
+        .filter(|record| or_text(field(record, "record_type")) == "invoice")
+        .filter_map(|record| {
+            let hash = or_text(field(record, "payment_hash"));
+            let amount = integer(field(record, "amount_msat"));
+            if amount <= 0 || !paid.contains(&hash) || income.contains(&hash) {
+                return None;
+            }
+            let occurred = text_or(field(record, "occurred_at"), UNKNOWN_OCCURRED_AT);
+            Some(dict([
+                ("id", s(format!("cln:invoice:{hash}").as_str())),
+                ("occurred_at", occurred.clone()),
+                ("confirmed_at", occurred),
+                ("direction", s("inbound")),
+                ("asset", s("BTC")),
+                ("amount", btc(amount)),
+                ("fee", Value::Int(0.into())),
+                ("kind", s("cln_invoice")),
+                (
+                    "description",
+                    text_or(field(record, "status"), "Core Lightning invoice"),
+                ),
+                ("counterparty", Value::Null),
+                ("payment_hash", s(hash.as_str())),
+                ("payment_hash_source", s("core_lightning")),
+                ("raw_json", s("{}")),
+            ]))
+        })
+        .collect()
+}
+
 /// `_daily_routing_income_imports`: earned routing fees, one row per UTC day.
 fn routing_income(records: &[Value]) -> Vec<Value> {
     let mut days: std::collections::BTreeMap<String, i64> = Default::default();
@@ -427,6 +479,7 @@ pub(crate) fn sync_core_lightning(
         updated += i64::from(was_updated);
         imports.extend(to_import(record));
     }
+    imports.extend(circular_receipts(&records, &snapshot.errors));
     imports.extend(routing_income(&records));
     let imports = stamp_network(imports, &Value::Str(snapshot.network.clone()))?;
     let fetched = imports.len();
@@ -706,4 +759,46 @@ pub(crate) fn sync_lnd(
     })();
     consent.revoke();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A paid invoice becomes a receipt here only when this node paid it and
+    /// the bookkeeper's income does not already carry it.
+    #[test]
+    fn a_circular_payment_books_its_receive_side_once() {
+        let record = |kind: &str, hash: &str| {
+            dict([
+                ("record_type", s(kind)),
+                ("payment_hash", s(hash.repeat(64).as_str())),
+                ("occurred_at", s("2026-12-23T09:42:40Z")),
+                ("amount_msat", Value::Int(200_000_000.into())),
+                ("status", s("own rebalance")),
+            ])
+        };
+        let records = [
+            record("pay", "a"),
+            record("invoice", "a"),
+            record("pay", "b"),
+            record("invoice", "b"),
+            record("income", "b"),
+            record("invoice", "c"),
+            record("income", "c"),
+            record("pay", "d"),
+        ];
+        let failed = |method: &str| [(method.to_owned(), "timed out".to_owned())];
+        assert!(circular_receipts(&records, &failed("bkpr-listincome")).is_empty());
+        let receipts = circular_receipts(&records, &failed("listforwards"));
+        let shown: Vec<_> = receipts
+            .iter()
+            .map(|r| {
+                ["id", "direction", "amount", "payment_hash_source"]
+                    .map(|key| kassiber_envelope::py_str(field(r, key)))
+            })
+            .collect();
+        let id = format!("cln:invoice:{}", "a".repeat(64));
+        assert_eq!(shown, [[id.as_str(), "inbound", "0.002", "core_lightning"]]);
+    }
 }

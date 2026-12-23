@@ -517,13 +517,6 @@ fn balances(snapshot: &WalletSnapshot, synced_at: &str) -> Result<Vec<Value>> {
     Ok(records)
 }
 
-/// `_channel_short_id`.
-fn short_id(row: &Value) -> Option<PyStr> {
-    ["short_channel_id", "alias", "channel_id"]
-        .iter()
-        .find_map(|key| stripped(field(row, key)))
-}
-
 /// `_channel_record`: one channel-lifecycle txid, never a wallet transaction.
 fn channel_record(
     tag: &str,

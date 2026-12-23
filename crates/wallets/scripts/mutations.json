@@ -10699,5 +10699,35 @@
       "a_figure_converts_only_when_it_reads_one_way_and_states_its_unit"
     ],
     "rule": "A figure whose cell, number format and column label state no Bitcoin unit is not a Bitcoin amount."
+  },
+  {
+    "id": "cln-circular-receipt",
+    "file": "crates/wallets/src/sync/node.rs",
+    "find": "!paid.contains(&hash) || income.contains(&hash)",
+    "replace": "!paid.contains(&hash)",
+    "expect_failing": [
+      "a_circular_payment_books_its_receive_side_once"
+    ],
+    "rule": "An invoice the bookkeeper already lists as income is not booked a second time."
+  },
+  {
+    "id": "cln-circular-own-payment",
+    "file": "crates/wallets/src/sync/node.rs",
+    "find": "!paid.contains(&hash) || income.contains(&hash)",
+    "replace": "income.contains(&hash)",
+    "expect_failing": [
+      "a_circular_payment_books_its_receive_side_once"
+    ],
+    "rule": "Only an invoice this node paid itself becomes the receive side of a rebalance."
+  },
+  {
+    "id": "cln-circular-unread-income",
+    "file": "crates/wallets/src/sync/node.rs",
+    "find": "method == \"bkpr-listincome\"",
+    "replace": "method == \"none\"",
+    "expect_failing": [
+      "a_circular_payment_books_its_receive_side_once"
+    ],
+    "rule": "Without the bookkeeper's income no invoice is taken for a missing receipt."
   }
 ]
