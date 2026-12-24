@@ -248,6 +248,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.signers.rename",
     "ui.wallets.addresses",
     "ui.wallets.live_updates",
+    "ui.wallets.labels",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.remove",
@@ -526,6 +527,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.wallets.groups.activity"
             | "ui.wallets.groups.options"
             | "ui.wallets.addresses"
+            | "ui.wallets.labels"
     ) || kind.ends_with(".list")
         || kind.ends_with(".snapshot")
         || kind.ends_with(".summary")

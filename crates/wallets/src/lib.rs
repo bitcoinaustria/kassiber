@@ -54,6 +54,7 @@ pub mod identify;
 pub mod import_identity;
 mod interchange;
 pub mod key_exposure;
+pub mod labels;
 pub mod material;
 pub mod observer_apply;
 pub mod observer_state;

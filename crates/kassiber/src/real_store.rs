@@ -2173,6 +2173,13 @@ impl Book for RealBook {
             let data = kassiber_wallets::addresses::page(self.conn()?, &request)?;
             return kassiber_pytext::loads(&data.to_string()).map_err(|_| invalid());
         }
+        if operation == kassiber_wallets::labels::KIND {
+            let invalid = || AppError::new("validation", "Invalid wallet label request");
+            let raw = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
+            let request = serde_json::from_str(&raw).map_err(|_| invalid())?;
+            let data = kassiber_wallets::labels::read(self.conn()?, &request)?;
+            return kassiber_pytext::loads(&data.to_string()).map_err(|_| invalid());
+        }
         // Balance checkpoints (docs/reference/balance-checkpoints.md): the
         // CLI names its scope, the daemon uses the active book. Local only.
         if let Some((leaf, cli)) = operation
