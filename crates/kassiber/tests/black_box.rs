@@ -61,5 +61,7 @@ mod shell;
 mod transaction_dashboard;
 #[path = "black_box/transaction_graph.rs"]
 mod transaction_graph;
+#[path = "black_box/transfer_batch.rs"]
+mod transfer_batch;
 #[path = "black_box/wallet_completeness.rs"]
 mod wallet_completeness;

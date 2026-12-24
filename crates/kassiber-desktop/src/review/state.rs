@@ -17,6 +17,8 @@ use crate::reports::report::model::CoreReadiness;
 pub const PAGE: usize = 100;
 /// Decisions settle this long before the journals recalculate (`SETTLE_MS`).
 const SETTLE: f64 = 0.8;
+/// Exact matches in one step (`MAX_EXACT_PAIRS`).
+const MAX_BATCH: usize = 250;
 /// How long a decision can be undone from the list.
 const UNDO_SECS: f64 = 20.0;
 
@@ -108,14 +110,27 @@ impl Card {
 
 #[derive(Clone, Debug)]
 pub enum Decision {
-    Pair { id: String, keys: Vec<String> },
-    Dismiss { id: String, keys: Vec<String> },
+    Pair {
+        id: String,
+        keys: Vec<String>,
+    },
+    /// A linked batch, undone in one step.
+    Batch {
+        ids: Vec<Value>,
+        keys: Vec<String>,
+    },
+    Dismiss {
+        id: String,
+        keys: Vec<String>,
+    },
 }
 
 impl Decision {
     fn keys(&self) -> &[String] {
         match self {
-            Decision::Pair { keys, .. } | Decision::Dismiss { keys, .. } => keys,
+            Decision::Pair { keys, .. }
+            | Decision::Batch { keys, .. }
+            | Decision::Dismiss { keys, .. } => keys,
         }
     }
 }
@@ -240,6 +255,11 @@ pub enum PropKind {
         rate: bool,
         currency: Option<String>,
     },
+    /// Link exact matches, from the suggestions of Review or of Transfers.
+    Links {
+        matches: Vec<Value>,
+        from: &'static str,
+    },
 }
 
 /// A review proposal decided on a card (accept prices, entered prices).
@@ -248,17 +268,6 @@ pub struct Proposal {
     pub scope: Value,
     pub ops: Vec<Value>,
     pub phase: Phase,
-    token: u64,
-}
-
-/// The bulk pairing of exact matches.
-pub struct Bulk {
-    pub ops: Vec<Value>,
-    pub count: usize,
-    pub preview: Option<(Value, String)>,
-    /// cases / plan / apply in flight.
-    pub busy: bool,
-    pub applying: bool,
     token: u64,
 }
 
@@ -279,7 +288,6 @@ pub struct Review {
     /// opened with, its source).
     pub sheet_next: Option<(String, Vec<String>, crate::txdetail::ReviewSource)>,
     pub prop: Option<Proposal>,
-    pub bulk: Option<Bulk>,
     /// A queued journal refresh (app-clock due time).
     refresh_due: Option<f64>,
     pub refresh_pending: bool,
@@ -417,7 +425,11 @@ fn load_blockers(app: &mut App) {
 
 fn load_suggest(app: &mut App, run: Option<u64>) {
     if app
-        .send("ui.transfers.suggest", json!({}), "review.suggest")
+        .send(
+            "ui.transfers.suggest",
+            json!({ "batch": true }),
+            "review.suggest",
+        )
         .is_some()
     {
         let r = rv(app);
@@ -822,9 +834,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "review.prop.cases" | "review.prop.plan" | "review.prop.apply" => {
             super::dialogs::on_prop_reply(app, tag, r)
         }
-        "review.bulk.cases" | "review.bulk.plan" | "review.bulk.apply" => {
-            on_bulk_reply(app, tag, r)
-        }
         _ => {}
     }
 }
@@ -1199,6 +1208,7 @@ pub fn run_undo(app: &mut App) {
         current: u,
         undone: vec![],
     });
+    rv(app).tr.saving += 1;
     undo_next(app);
 }
 
@@ -1216,6 +1226,15 @@ fn undo_next(app: &mut App) {
                 app,
                 "ui.transfers.unpair",
                 json!({ "pair_id": id }),
+                "review.unpair",
+                mount,
+            );
+        }
+        Some(Decision::Batch { ids, .. }) => {
+            send_tok(
+                app,
+                "ui.transfers.unpair",
+                json!({ "pair_ids": ids }),
                 "review.unpair",
                 mount,
             );
@@ -1270,6 +1289,7 @@ fn finish_undo(app: &mut App, error: Option<String>) {
     let Some(run) = rv(app).tr.undo_run.take() else {
         return;
     };
+    rv(app).tr.saving -= 1;
     if let Some(e) = error {
         rv(app).tr.error = Some(e);
         let left: Vec<Decision> = run.current.decisions[run.undone.len()..].to_vec();
@@ -1287,169 +1307,85 @@ fn finish_undo(app: &mut App, error: Option<String>) {
     }
 }
 
-// ---- Bulk pairing of exact matches ------------------------------------------------------------------
+// ---- A batch of exact matches ------------------------------------------------------------------
 
-/// `prepareBulk`: capture the exact matches, then preview pairing them.
-pub fn prepare_bulk(app: &mut App) {
-    rv(app).tr.error = None;
-    let exact = model::bulk_pairable(&app.review.rv.tr.candidates());
+/// The matches one press may link: the core named them, and it checks them again.
+pub fn batch(candidates: &[Value]) -> Vec<&Value> {
+    let exact = candidates.iter().filter(|c| c["batch_kind"].is_string());
+    exact.take(MAX_BATCH).collect()
+}
+
+/// Previews linking every exact match on this page's list, up to a batch.
+pub fn link_exact(app: &mut App) {
+    let from = app.route.path();
+    let (from, candidates) = if from == "/review" {
+        ("/review", app.review.rv.tr.candidates())
+    } else {
+        ("/transfers", app.custody.sugg.candidates())
+    };
     let reason = t("review:inbox.transfers.bulk.reason");
-    let ops: Vec<Value> = exact
+    let matches: Vec<Value> = batch(&candidates).into_iter().cloned().collect();
+    let ops = matches
         .iter()
         .map(|c| {
-            let (kind, policy) = model::candidate_terms(c);
-            json!({ "type": "pair", "out_transaction_id": s(c, "out_id"), "in_transaction_id": s(c, "in_id"), "pair_kind": kind, "policy": policy, "reason": reason })
+            json!({ "type": "pair", "exact_match": true, "out_transaction_id": c["out_id"], "in_transaction_id": c["in_id"], "pair_kind": c["batch_kind"], "policy": "carrying-value", "reason": reason })
         })
         .collect();
     let scope = app.expected_scope();
-    let token = {
-        let r = rv(app);
-        r.token += 1;
-        r.token
+    start_proposal(app, PropKind::Links { matches, from }, scope, ops);
+}
+
+/// Each route of a batch with how many transfers take it and what they send.
+pub fn routes(batch: &[Value]) -> Vec<(String, String)> {
+    let mut routes = std::collections::BTreeMap::<_, (usize, i128)>::new();
+    for c in batch {
+        let sent = model::integer_text(&c["out_amount_msat"]).and_then(|n| n.parse().ok());
+        let route = routes
+            .entry((route_label(c), s(c, "out_asset")))
+            .or_default();
+        route.0 += 1;
+        route.1 += sent.unwrap_or(0i128);
+    }
+    let line = |((route, asset), (count, sent)): ((String, String), (usize, i128))| {
+        let amount = model::leg_amount(sent as f64, &asset);
+        let line = tc(
+            "review:inbox.transfers.bulk.line",
+            count,
+            &[("amount", &amount)],
+        );
+        (route, line)
     };
-    rv(app).bulk = Some(Bulk {
-        count: ops.len(),
-        ops,
-        preview: None,
-        busy: true,
-        applying: false,
-        token,
+    routes.into_iter().map(line).collect()
+}
+
+/// The batch is linked: its rows leave the list, with one Undo for all of them.
+pub fn batch_linked(app: &mut App, from: &str, applied: &Value) {
+    let results: Vec<&Value> = applied["operations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|op| &op["result"])
+        .collect();
+    let ids = results.iter().map(|r| r["pair_id"].clone()).collect();
+    let keys: Vec<String> = results
+        .iter()
+        .map(|r| model::strs(&r["transaction_ids"]).join("->"))
+        .collect();
+    let label = tc("review:inbox.transfers.pairedMany", keys.len(), &[]);
+    if from != "/review" {
+        crate::custody::suggestions::batch_linked(app, ids, keys, label);
+        return app.refresh_reads();
+    }
+    hide(app, &keys, true);
+    let deadline = app.clock + UNDO_SECS;
+    rv(app).tr.undo = Some(Undo {
+        label,
+        decisions: vec![Decision::Batch { ids, keys }],
+        deadline,
     });
-    if scope["workspace_id"].is_null() || scope["profile_id"].is_null() {
-        rv(app).bulk = None;
-        rv(app).tr.error = Some(t("review:inbox.transfers.bulk.none"));
-        return;
-    }
-    send_tok(
-        app,
-        "ui.review.cases",
-        json!({ "limit": 1, "expected_scope": scope }),
-        "review.bulk.cases",
-        token,
-    );
-}
-
-/// `pairAllExact`.
-pub fn pair_all_exact(app: &mut App) {
-    let Some(b) = rv(app).bulk.as_mut() else {
-        return;
-    };
-    let Some((artifact, key)) = b.preview.clone() else {
-        return;
-    };
-    b.busy = true;
-    b.applying = true;
-    let token = b.token;
-    rv(app).tr.error = None;
-    let scope =
-        json!({ "workspace_id": artifact["workspace_id"], "profile_id": artifact["profile_id"] });
-    send_tok(
-        app,
-        "ui.review.apply",
-        json!({ "artifact": artifact, "idempotency_key": key, "expected_scope": scope }),
-        "review.bulk.apply",
-        token,
-    );
-}
-
-pub fn close_bulk(app: &mut App) {
-    if app.review.rv.bulk.as_ref().is_some_and(|b| b.busy) {
-        return;
-    }
-    rv(app).bulk = None;
-}
-
-fn on_bulk_reply(app: &mut App, tag: &str, r: &Reply) {
-    let tag: &'static str = match tag {
-        "review.bulk.cases" => "review.bulk.cases",
-        "review.bulk.plan" => "review.bulk.plan",
-        _ => "review.bulk.apply",
-    };
-    let token = take_tok(app, tag);
-    if app.review.rv.bulk.as_ref().map(|b| b.token) != Some(token) {
-        return;
-    }
-    let fail = |app: &mut App, msg: String, close: bool| {
-        if close {
-            rv(app).bulk = None;
-        } else if let Some(b) = rv(app).bulk.as_mut() {
-            b.busy = false;
-            b.applying = false;
-        }
-        rv(app).tr.error = Some(msg);
-    };
-    let msg = |r: &Reply| {
-        r.error
-            .clone()
-            .filter(|e| !e.is_empty())
-            .unwrap_or_else(|| t("review:inbox.transfers.failed"))
-    };
-    match tag {
-        "review.bulk.cases" => {
-            if r.error.is_some() {
-                return fail(app, msg(r), true);
-            }
-            let scope = app.expected_scope();
-            let ops = app
-                .review
-                .rv
-                .bulk
-                .as_ref()
-                .map(|b| b.ops.clone())
-                .unwrap_or_default();
-            send_tok(
-                app,
-                "ui.review.plan",
-                json!({ "operations": ops, "expected_input_version": r.data["input_version"], "expected_scope": scope }),
-                "review.bulk.plan",
-                token,
-            );
-        }
-        "review.bulk.plan" => {
-            if r.error.is_some() {
-                return fail(app, msg(r), true);
-            }
-            if !model::artifact_ok(&r.data) {
-                return fail(app, t("review:inbox.transfers.bulk.none"), true);
-            }
-            if let Some(b) = rv(app).bulk.as_mut() {
-                b.preview = Some((r.data.clone(), model::uuid()));
-                b.busy = false;
-            }
-        }
-        _ => {
-            if r.error.is_some() {
-                // Keep the same artifact and idempotency key if the answer was lost.
-                return fail(app, msg(r), false);
-            }
-            let applied = r.data["operations"].as_array().cloned().unwrap_or_default();
-            rv(app).bulk = None;
-            let decisions: Vec<Decision> = applied
-                .iter()
-                .map(|op| {
-                    let res = &op["result"];
-                    let ids = model::strs(&res["transaction_ids"]);
-                    Decision::Pair {
-                        id: s(res, "pair_id"),
-                        keys: vec![format!(
-                            "{}->{}",
-                            ids.first().cloned().unwrap_or_default(),
-                            ids.get(1).cloned().unwrap_or_default()
-                        )],
-                    }
-                })
-                .collect();
-            let keys: Vec<String> = decisions.iter().flat_map(|d| d.keys().to_vec()).collect();
-            hide(app, &keys, true);
-            let deadline = app.clock + UNDO_SECS;
-            rv(app).tr.undo = Some(Undo {
-                label: tc("review:inbox.transfers.pairedMany", applied.len(), &[]),
-                decisions,
-                deadline,
-            });
-            request_refresh(app);
-        }
-    }
+    // The core stored the recalculated journals with the links.
+    app.refresh_reads();
+    refetch_all(app);
 }
 
 // ---- Quarantine actions ---------------------------------------------------------------------------
@@ -1666,5 +1602,34 @@ mod remount_tests {
         assert_eq!(undo.label, "new");
         assert!(matches!(&undo.decisions[..], [Decision::Dismiss { id, .. }] if id == "d-new"));
         assert_eq!(app.review.rv.tr.saving, 0);
+    }
+
+    /// One press links what the core named, at most a batch of it, and one request undoes it.
+    #[test]
+    fn a_batch_takes_only_the_named_matches_and_is_undone_at_once() {
+        let mut app = crate::app::tests::quiet_app();
+        app.route.0 = "/review".into();
+        let named = |i: usize| json!({ "out_id": format!("o{i}"), "in_id": format!("i{i}"), "batch_kind": "manual", "confidence": "exact" });
+        let mut list = vec![json!({ "out_id": "o", "in_id": "i", "confidence": "exact" })];
+        list.extend((0..MAX_BATCH + 1).map(named));
+        rv(&mut app).tr.live = Some(list);
+        link_exact(&mut app);
+        let ops = &app.review.rv.prop.as_ref().unwrap().ops;
+        assert_eq!(ops.len(), MAX_BATCH);
+        assert_eq!(ops[0]["out_transaction_id"], "o0");
+        assert!(ops.iter().all(|op| op["exact_match"] == true));
+
+        let result = |i: usize| json!({ "result": { "pair_id": format!("p{i}"), "transaction_ids": [format!("o{i}"), format!("i{i}")] } });
+        let applied = json!({ "operations": [result(0), result(1)] });
+        batch_linked(&mut app, "/review", &applied);
+        assert_eq!(app.review.rv.tr.candidates().len(), MAX_BATCH);
+        run_undo(&mut app);
+        assert_eq!(app.review.rv.tr.saving, 1, "the undo shows as saving");
+        let (kind, args) = app.sent.last().unwrap();
+        assert_eq!(kind, "ui.transfers.unpair");
+        assert_eq!(args["pair_ids"], json!(["p0", "p1"]));
+        on_reply(&mut app, "review.unpair", &reply(json!({})));
+        assert_eq!(app.review.rv.tr.saving, 0);
+        assert_eq!(app.review.rv.tr.candidates().len(), MAX_BATCH + 2);
     }
 }

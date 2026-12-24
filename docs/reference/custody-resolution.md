@@ -1229,6 +1229,20 @@ Supported operations:
 | `repair_legacy_pair` | `pair_id`, `expected_fingerprint`, `reason` | legacy fee-pair revision (below) |
 | `confirm_distinct_import_rows` | `transaction_id`, `expected_fingerprint`, `reason` | held ID-less import rows confirmed as distinct trades, see [identity compatibility](database-compatibility.md#id-less-csv-identity-compatibility) |
 
+#### A batch of exact matches
+
+A plan holds at most 50 operations. Up to 250 `pair` operations fit when every
+one carries `exact_match: true`, the `carrying-value` policy and the kind the
+matcher suggests, and nothing else is in the plan. Plan and apply each ask the
+matcher again on their own snapshot and refuse the whole batch with
+`review_case_changed` unless every pair is still exact, without a competing
+match and without an earlier unlink by the owner. The automatic pairing before
+a journal run decides by the same rule. The pairs are drafted first and then
+activated on one reading of the book, so a full batch takes seconds. `ui.transfers.unpair` takes the linked
+`pair_ids` and removes them in one step. The owner unlinked these pairs then,
+so no batch and no automatic run links them again. The assistant's and MCP's
+tools accept neither field.
+
 When a component's interpretation was wrong, supersede it and create the
 corrected component on the same anchors in one batch, or revise it. Leg and
 allocation ids are unique across the book and stay with the superseded

@@ -1642,12 +1642,13 @@ An exact match without competitors has Link, which links it with its default
 kind and policy, or a matching rule's; a likely match or one with competitors
 has Review…, which opens Link manually on its send with the alternatives as the
 choice. A menu holds Not my transfer, which sets it aside, and Choose another
-receipt. Exact candidates with carrying-value policy, no competing
-match and no ownership proof can be linked in groups of up to 50.
-`ui.review.plan` binds their exact transaction IDs, policies, input version and
-book to the confirmation; `ui.review.apply` refuses stale confirmations and
-applies the preview atomically. Taxable and ownership-graph candidates stay
-one at a time. A decision can be undone for 20 seconds
+receipt. **Link N exact matches** previews up to 250 of them in one step: the
+routes with their amounts, the transactions on hold and the tax by year, before
+and after. The core names the matches (`batch_kind` of `ui.transfers.suggest`
+with `batch: true`); Review and Transfers share the button's step and its
+preview. A match the owner unlinked before is never among them, nor is a
+taxable or competing one or an ownership proof; those are linked one at a time.
+The confirmation applies [exactly the preview](custody-resolution.md#a-batch-of-exact-matches). A decision can be undone for 20 seconds
 (`ui.transfers.unpair`, or `ui.transfers.dismissals.delete` for a dismissal).
 Once the owner stops deciding, the journals recalculate. That is local and
 makes no network request. The queued refresh survives navigation, including a

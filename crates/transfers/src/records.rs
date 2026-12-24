@@ -209,7 +209,7 @@ pub(super) fn payout_records(conn: &Connection, scope: &Scope<'_>) -> Result<Vec
     }
 }
 fn contexts(conn: &Connection, scope: &Scope<'_>) -> Result<BTreeMap<String, Value>> {
-    Ok(rows(conn, "SELECT t.id,t.external_id,t.asset,t.amount,t.occurred_at,w.label AS wallet,w.kind AS wallet_kind FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=?", [scope.profile_id])?.into_iter().map(|r| (text(&r,"id"),r)).collect())
+    Ok(rows(conn, &format!("SELECT t.id,t.external_id,t.asset,t.amount,t.occurred_at,w.label AS wallet,w.kind AS wallet_kind FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=?1 AND t.id IN ({})", component_store::ANCHORS), [scope.profile_id])?.into_iter().map(|r| (text(&r,"id"),r)).collect())
 }
 fn integer(v: &Value) -> f64 {
     match v {
