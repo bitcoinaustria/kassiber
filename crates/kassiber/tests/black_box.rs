@@ -27,6 +27,8 @@ mod ai_document;
 mod ai_tools;
 #[path = "black_box/audit_package.rs"]
 mod audit_package;
+#[path = "black_box/bank_payments.rs"]
+mod bank_payments;
 #[path = "black_box/bank_statements.rs"]
 mod bank_statements;
 #[path = "black_box/cli_proxy.rs"]
@@ -43,6 +45,8 @@ mod legacy_migrations;
 mod maintenance_run;
 #[path = "black_box/mcp.rs"]
 mod mcp;
+#[path = "black_box/missing_price.rs"]
+mod missing_price;
 #[path = "black_box/privacy_mirror.rs"]
 mod privacy_mirror;
 #[path = "black_box/projects.rs"]
@@ -61,5 +65,7 @@ mod shell;
 mod transaction_dashboard;
 #[path = "black_box/transaction_graph.rs"]
 mod transaction_graph;
+#[path = "black_box/transfer_batch.rs"]
+mod transfer_batch;
 #[path = "black_box/wallet_completeness.rs"]
 mod wallet_completeness;

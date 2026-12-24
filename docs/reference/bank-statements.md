@@ -116,6 +116,113 @@ the case and detailed layouts. The [Minimal PDF](source-of-funds-review.md#pdf-l
 shows only how many purchases have a matching bank entry. It omits individual
 lines even when the target transaction ID is included.
 
+## Compare a payment
+
+A trade between two people often leaves no export: the bank shows the money
+and the wallet shows the coins. This read puts the two next to each other.
+
+```sh
+kassiber source-funds bank-lines p2p --line LINE [--line ...] [--days 0..31]
+kassiber source-funds bank-lines p2p --amount -1000 --currency EUR --booking-date 2025-03-03
+```
+
+Money out is compared with Bitcoin receipts, money in with sends, `--days`
+either side of the booking (default 3). The daemon kind
+`ui.source_funds.bank_lines.p2p` takes 1 to 250 `payments`, each a `line_id`
+or an `amount`, `currency` and `booking_date`. Every payment gets one row:
+
+- `candidates`: how many movements could belong to it.
+- `rivals`: how many other payments could be meant instead. They have the same
+  signed amount within the window, or fit the same movement. A booked payment
+  counts too, unless both are bank lines: two lines are two payments.
+- `reason`, when nothing was compared: `payment_used` (an accepted or booked bank line),
+  `other_currency` (not the book's), or `too_many_movements` (over 200 in the
+  window; choose fewer days).
+- `movements`: wallet, date, amount without the network fee, the resulting
+  rate, the local market price at most a day before, and the premium. The
+  price rules are the ones of [Matches](desktop.md#matches-and-transfers). A
+  movement that fits carries the `operation` that would [book it](#book-a-trade).
+
+Name one payment alone to see the movements that do not fit, with `reasons`:
+
+| Reason | Meaning |
+| --- | --- |
+| `classified` | Someone already said what it was. Plain receipts and sends, and Lightning invoices and payments as LND, Core Lightning or Phoenix record them, are still open. |
+| `priced` | It carries a price from an import or of unknown origin. A cached market price or one typed by the owner does not count. A Phoenix export names a price for many of its payments, and those are not compared. |
+| `linked` | A transfer, swap, custody review, loan, source of funds or bank line explains it. |
+| `repeated` | Another movement has the same reference or payment hash. |
+| `unconfirmed` | No block holds it yet, so another one can still replace it. |
+| `private`, `platform`, `escrow`, `network` | A privacy boundary, an exchange account, a Bisq trade, or an unknown network. |
+| `unknown_amount` | The debit includes a network fee of unknown size. |
+| `extreme_price` | More than five times the market price, or less than a fifth. |
+| `rejected` | The owner said that this line and this movement do not belong together. |
+
+One payment is compared with one movement. Split and combined payments are not
+recognized. The comparison saves nothing, asks no server, and proves neither a trade
+nor an owner. Outputs name no counterparty and no bank text.
+
+## Book a trade
+
+Pass the `operation` of a movement unchanged to `review plan`, look at the
+effects, and confirm with `review apply`. Several trades fit into one plan.
+
+```json
+[{"type": "p2p_trade", "transaction_id": "...", "trade": {"payment": {"amount": "700.00", "...": "..."}, "rivals": 0, "candidates": 1, "alone": false}}]
+```
+
+Booking sets two things on the transaction, through the ordinary price edit:
+it is a purchase or a sale, and its price is the whole payment for the amount
+without the network fee. A sale of 0.0101 BTC with a network fee of 0.0001 BTC
+for 700 EUR has proceeds of 700 EUR for 0.01 BTC, whether the wallet reports
+the fee inside the debit or beside it. The date for tax stays the
+transaction's. The trade appears in [Matches](desktop.md#matches-and-transfers)
+under the provider `P2P`.
+
+- **Checked twice.** The preview and the write both compare the payment again.
+  If the amount, the fee, the price, another record, or the number of `rivals`
+  in the book or of fitting `candidates` changed, nothing is booked (`review_case_changed`). Times are not checked, because a
+  confirmation may still move them.
+- **Confirmed alone.** `alone` is true if another payment or another movement
+  could be meant, or if the trade `replaces` a price typed by the owner. Such a
+  trade is refused in a plan with others.
+- **One payment, one trade.** The price on the transaction is the only record
+  of a booking: `pricing_method` `p2p_payment`, with day, amount, currency and
+  bank line in `pricing_external_ref`. While it stands, its bank line is used
+  and the payment is a rival of every equal payment typed or dated differently.
+  A booking uses up its own bank line or, if that is not stored, one payment of
+  the same day, amount and currency: a payment that was typed first and imported
+  later, or a statement that was rolled back and imported again.
+- **Undo** is the undo of that edit in the transaction's history. A booked
+  price is one unit, so undoing one of its price fields undoes them all. The
+  payment is free again once its price is undone, replaced or deleted with the
+  transaction, also after a confirmation or a new link. Undoing an undo is
+  refused if the payment is booked for another transaction by then.
+- **After "Reset book data"** a used payment looks free until the wallets are
+  imported or synced again, because the booking returns with its transaction.
+  Compare payments only after that.
+
+## In the desktop
+
+Matches has a button "Trades from bank payments". It takes a statement file, the
+saved bank lines, or one typed payment, and lists only the payments that a
+movement fits. Nothing is ticked at first. Every row shows the counterparty,
+both dates and the wallet, in the list and in the approval. A trade that has to
+be confirmed alone has its own button instead of a tick.
+
+The daemon kind `ui.source_funds.bank_lines.p2p_statement` (`file_path` or
+nothing for the saved lines, `offset`, `days`) reads the file without importing
+it and without asking for the account. A page ends after 50 payments with a
+possible trade or 1,000 payments read, and `next_offset` continues. Payments of
+the other pages still count as rivals. Payments that a booking or an accepted
+purchase uses up are left out. A line that was imported before keeps its
+identity if all its fields and the account agree; without an account in the
+file, equal lines of two accounts stay open. If more than 10 movements fit a
+payment, the page shows their number instead of the rows. The answer names counterparties, so the kind is for the
+desktop only: there is no CLI command and no assistant or MCP tool, and the
+desktop keeps the answer out of its read cache. Hiding amounts, locking or
+leaving the page forgets file, payments and ticks; a refresh of the book keeps
+them.
+
 ## Privacy
 
 Outputs show bank free text (names, remittance, references, bank name) with
@@ -137,12 +244,13 @@ kassiber documents statement-imports
 kassiber documents rollback-statement --import IMPORT_ID [--confirm]
 kassiber source-funds bank-lines list [--direction out|in|all] [--document DOC]
 kassiber source-funds bank-lines suggest [--transaction TX]
+kassiber source-funds bank-lines p2p --line LINE [--line ...] | --amount A --currency C --booking-date D [--days N]
 kassiber source-funds bank-lines accept|reject --line LINE [--line ...] --transaction TX [--transaction ...]
 ```
 
 Daemon kinds of the same names (`ui.documents.import_statement`,
 `.statement_imports`, `.rollback_statement`, `ui.source_funds.bank_lines.list`,
-`.suggest`, `.accept`, `.reject`) take the same arguments through one parser
+`.suggest`, `.p2p`, `.accept`, `.reject`) take the same arguments through one parser
 (`Command::from_args`). On the desktop a statement found by
 [Smart Import](smart-import.md#statements-and-wallet-files) goes through the
 same import, bound to the bytes of the preview.

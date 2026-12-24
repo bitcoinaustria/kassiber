@@ -58,6 +58,10 @@ callers can re-render the same narrative outside the PDF. The export is
 portfolio-shaped and deliberately omits tax tables; Austrian tax PDFs remain
 the authoritative tax handoff.
 
+`ui.reports.export_austrian_e1kv_pdf` and its print preview take
+`include_snapshot` too. It adds today's holdings to the PDF, which otherwise
+covers the tax year alone; `sections` then lists `bestandsuebersicht`.
+
 In `ui.reports.balance_history` and `reports balance-history`, a holding of an
 asset other than Bitcoin has `market_value: null` until the book has a price
 for it in its own currency. The summary report then leaves that period's total
@@ -422,7 +426,9 @@ shows the newest and lists the others, with full ids, in
 `sharedExternalIdMatches`; a query that matches no row exactly may be a
 qualified `<txid>:<wallet id or label>`, `<txid>:in|out`, or both, which
 selects one row or fails with `ambiguous_reference`. It does not create a
-browser-side search index.
+browser-side search index. With `include_priced_amount: true` the row also
+carries `pricedAmountSat`, the quantity a typed price applies to
+([tax](tax.md#quarantines)).
 
 `ui.transactions.graph` is the read-only transaction-detail graph model. It
 returns one transaction's safe metadata, public input/output references, fee
@@ -1097,7 +1103,8 @@ supported watch-only Electrum files, existing native P2WSH policies
 in Caravan or Coldcard format, and the BBQR or BC-UR frames of such an
 export, one per line. A refused QR capture sets `details.reason`:
 `not_a_wallet`, `private_key`, `cosigner_key`, `mixed_frames`, `too_large`,
-`missing_frames` or `unreadable`. Plaintext BSMS records must match their
+`missing_frames` or `unreadable`. Any other export with a private key or
+recovery words sets `private_key` too. Plaintext BSMS records must match their
 first address and any explicit change branch. The result contains the
 network and one or more accounts with canonical public material, script,
 optional threshold, key origins and first addresses. The user selects

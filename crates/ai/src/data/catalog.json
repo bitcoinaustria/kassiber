@@ -6022,8 +6022,13 @@
           "classify_pair_residual",
           "shared_residual_classification",
           "undo_shared_residual",
-          "channel_close"
+          "channel_close",
+          "p2p_trade"
          ]
+        },
+        "trade": {
+         "type": "object",
+         "description": "p2p_trade only: the trade of the operation that ui_source_funds_bank_lines_p2p returned, unchanged, once the user said which movement the payment belongs to. It books a purchase or sale at the total paid. A trade with alone=true goes into a plan of its own."
         },
         "transaction_id": {
          "type": "string",
@@ -9125,6 +9130,39 @@
    "kind_class": "read_only",
    "daemon_kind": "ui.source_funds.bank_lines.suggest",
    "summary_template": "Read bank-statement match suggestions",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.source_funds.bank_lines.p2p",
+   "wire_name": "ui_source_funds_bank_lines_p2p",
+   "description": "For a trade between two people that left no export: compare bank payments with the Bitcoin receipts or sends around their date. Read only and local. Each row gives candidates (movements that fit), rivals (other payments that could be meant) and, when nothing can be compared, a reason. Name one payment alone to see why the other movements do not fit. A candidate is a question for the user and proves neither a trade nor an owner. After the user named the trade, pass its operation unchanged to ui_review_plan.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["payments"],
+    "properties": {
+     "payments": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 250,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "line_id": { "type": "string", "description": "A stored bank line, alone." },
+        "amount": { "type": "string", "description": "Signed decimal. Negative paid for a purchase." },
+        "currency": { "type": "string" },
+        "booking_date": { "type": "string", "description": "YYYY-MM-DD" }
+       }
+      }
+     },
+     "days": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Days either side of the booking, default 3." }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.source_funds.bank_lines.p2p",
+   "summary_template": "Compare bank payments with Bitcoin movements",
    "egresses": false,
    "reversible": false
   },

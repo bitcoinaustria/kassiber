@@ -269,6 +269,11 @@ fn smart_import_paths_stay_out_of_agent_tools() {
         ("ui.wallets.inbox_preview", "wallets_inbox_preview"),
         ("ui.wallets.inbox_plan", "wallets_inbox_plan"),
         ("ui.wallets.inbox_apply", "wallets_inbox_apply"),
+        // It names counterparties as well.
+        (
+            "ui.source_funds.bank_lines.p2p_statement",
+            "source_funds_bank_lines_p2p_statement",
+        ),
     ] {
         assert!(desktop_allowlist().contains(kind));
         assert!(supported().contains(kind));

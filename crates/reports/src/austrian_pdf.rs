@@ -123,7 +123,11 @@ pub(super) fn pdf_document(
     } else {
         Vec::new()
     };
-    let model = model(conn, workspace, profile, args, sources)?;
+    let mut model = model(conn, workspace, profile, args, sources)?;
+    // The return covers the tax year; the workbook and CSV always list today's holdings.
+    if !truthy(value(args, "include_snapshot")) {
+        kassiber_envelope::set(&mut model, "portfolio", Value::Null);
+    }
     let mut doc = report_design::austrian(&model);
     if privacy_mode(args) {
         doc.apply_privacy_mode_for(&wealth::wallet_custody_map(conn, &text(profile, "id"))?);
@@ -145,6 +149,7 @@ pub(super) fn prepare(
     let (bytes, pages) = report_design::pdf(&doc)?;
     let report = value(&model, "report");
     let year = value(report, "tax_year").clone();
+    let holdings = !matches!(value(&model, "portfolio"), Value::Null);
     Ok(Prepared {
         files: vec![File {
             name: "austrian-e1kv.pdf".into(),
@@ -165,7 +170,16 @@ pub(super) fn prepare(
             ("tax_year", year.clone()),
             ("form", value(report, "form").clone()),
             ("assumptions", value(report, "assumptions").clone()),
-            ("sections", Value::List(SECTIONS.map(s).to_vec())),
+            (
+                "sections",
+                Value::List(
+                    SECTIONS
+                        .into_iter()
+                        .filter(|id| *id != "bestandsuebersicht" || holdings)
+                        .map(s)
+                        .collect(),
+                ),
+            ),
             (
                 "transactions",
                 Value::Int(

@@ -87,6 +87,19 @@ pub fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         true,
         false,
     );
+    if !app.prefs.hide_sensitive() {
+        let l = t("connections:icon.title");
+        p.item(
+            menu_item(tk, "wd-menu-icon", &I::PALETTE, &l, false, true).on_press(|a: &mut App| {
+                close_menu(a);
+                crate::wallets::icon::open(a);
+            }),
+            "wd-menu-icon",
+            l,
+            true,
+            false,
+        );
+    }
     if has_descriptor {
         let l = t("connections:detail.reveal.menuItem");
         p.item(
@@ -222,6 +235,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     if app.wallets.detail.rollback.is_some() {
         rollback(app, tk, layer);
     }
+    crate::wallets::icon::mount(app, tk, layer, c);
     crate::settings::certtrust::mount(app, tk, layer, &super::CERT_HOST);
 }
 

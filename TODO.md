@@ -50,10 +50,11 @@ December 2026. Items that only fixed or compared Python were removed.
   Windows: locked, Bitcoin app closed, declined, pairing refused, in use by the
   vendor app, unplugged during a read, and plugged in between two searches.
   A COLDCARD was read on macOS with the same driver code.
-- [ ] Decide on Trezor (needs libusb, LGPL-2.1, linked statically on macOS and
-  Windows), Specter DIY (serial ports through an MPL-2.0 crate) and Jade (its
-  driver adds an HTTP client, and unlocking needs a PIN server with explicit
-  consent). They work with exports until then.
+- [ ] Read a Trezor (Model One, a touch model and a Safe 7, whose newer protocol
+  is not implemented), a Jade and a Specter DIY on physical devices on all three
+  systems. Only synthetic devices have answered this code so far.
+- [ ] Decide whether Kassiber should unlock a Jade itself. That needs a PIN
+  server on the network with explicit consent.
 
 ## Test purge follow-ups
 
@@ -2001,6 +2002,8 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 
 ## Accounting correctness and custody
 
+- [ ] Correct the currency or evidence of a manual price without sending its
+  displayed rate and total again.
 - [x] Add [local Verus checks](docs/reference/testing.md#local-verus-proofs)
   for Austrian fee rounding and cutoff, elapsed days, month lengths,
   withdrawal fee caps and shared payment ranges. Extend coverage to lot
@@ -2349,6 +2352,9 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 ## AI tool failure follow-ups
 
+- [ ] Let the assistant and MCP ask for current holdings in the Austrian PDF, as
+  the CLI and the desktop can. It changes the export tool's schema and with it
+  a recorded chat transcript.
 - [ ] Carry MCP tool-failure records from operator-broker child processes
   (paired desktop calls, `mcp serve --desktop`) to the desktop's log ring and
   to later calls on the same connection. Records are per-process RAM today
@@ -2560,6 +2566,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   hint, not proof: a hop through an untracked wallet also has two, so
   unpairing stays the owner's choice per pair. Done when such a pair is listed
   on its own with that hint, not only as evidence on a suspense.
+- [ ] Keep sales grouped under their one unpriced receipt while its price is entered but the journals are not rebuilt yet; the badge counts them one by one until then.
+- [ ] Group those sales also when the wallet holds priced coins and some of them are held as `basis_provenance_incomplete`.
+- [ ] Give the rule for one missing price (`review_cases/missing_price.rs`) its own mutation catalog entries.
+- [ ] Let the preview of a batch of exact matches open the single pairs, not only the routes and totals.
+- [ ] Link the exact matches of the automatic run in one step, as a reviewed batch does; it still activates pair by pair.
 - [ ] Decide whether receipts behind a custody basis barrier stay held: their
   own basis is their market value, but the pool timeline is cut at the
   barrier. Done when the policy is written down in the tax reference and the
@@ -2635,6 +2646,16 @@ See [tax countries](docs/reference/tax-countries.md) and
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report
   disclosure, CLI/daemon/desktop/assistant surfaces. See
   [bank statements](docs/reference/bank-statements.md).
+- [x] Compare a bank payment with the Bitcoin movements around its date, for
+  trades between two people without an export, and book it through a review or
+  from a statement in the desktop.
+- [ ] Trades from bank payments (desktop): 1,000 payments that fit nothing take
+  19 s against 8,000 receipts in a release build, again after every refresh.
+- [ ] The desktop shows error texts of the core in English, also in German.
+- [ ] Booked bank payments follow-ups: `bank-lines accept` still takes a booked
+  line as evidence for another purchase; and a sync that corrects the stored
+  amount recalculates the total from the rate, which changes a total that was
+  paid (the same for totals typed by hand).
 - [ ] Bank statements follow-ups: a desktop rollback action, and Windows-1252 decoding beyond the Latin-1
   fallback; the CAMT `EndToEndId` as line identity when `AcctSvcrRef` is
   absent (two such transfers on one day and amount refuse today as

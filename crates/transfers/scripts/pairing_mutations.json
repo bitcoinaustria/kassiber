@@ -202,8 +202,8 @@
   {
     "id": "pairing-bulk-confidence",
     "file": "crates/transfers/src/pairing/service.rs",
-    "find": "(confidence == \"exact\" && !candidate.exact())",
-    "replace": "false",
+    "find": "confidence == \"strong\" && uncontested(candidate)",
+    "replace": "uncontested(candidate)",
     "expect_failing": [
       "pairing_services_match_python_seeded_complete_database_rows_and_ordered_results"
     ],

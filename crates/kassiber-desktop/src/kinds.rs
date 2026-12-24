@@ -396,6 +396,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.documents.import_statement",
     "ui.source_funds.bank_lines.list",
     "ui.source_funds.bank_lines.suggest",
+    "ui.source_funds.bank_lines.p2p",
+    "ui.source_funds.bank_lines.p2p_statement",
     "ui.source_funds.bank_lines.accept",
     "ui.source_funds.bank_lines.reject",
     "ui.logs.snapshot",

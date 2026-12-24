@@ -170,7 +170,13 @@ fn python_catalog() -> Value {
         let Value::List(arguments) = field(command, "arguments") else {
             panic!("arguments")
         };
-        if kind == "update" {
+        if matches!(
+            kind.as_str(),
+            "reports.export-austrian-e1kv-pdf" | "reports.export-austrian"
+        ) {
+            // Rust only: current holdings on request.
+            arguments.push(kassiber_pytext::loads(r#"{"name":"include_snapshot","flags":["--include-snapshot"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Add current holdings to the PDF"}"#).unwrap());
+        } else if kind == "update" {
             let status = compact(arguments.last().expect("--status"));
             let once = status
                 .replace("\"status\"", "\"once\"")

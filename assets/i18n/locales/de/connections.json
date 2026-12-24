@@ -1057,7 +1057,7 @@
     },
     "frames": "Gescannte Frames",
     "cameraFallback": "Kamera {{index}}",
-    "scannedNote": "Wallet-Material gescannt. Prüfe das eingefügte Feld, nachdem du es übernommen hast.",
+    "scannedNote": "Wallet-Code gescannt. Vergleiche die Adressen vor dem Speichern.",
     "couldNotStart": "Die Kamera konnte nicht gestartet werden.",
     "couldNotSwitch": "Die Kamera konnte nicht gewechselt werden.",
     "useScannedText": "Gescannten Text verwenden",
@@ -1094,7 +1094,7 @@
     "frames": "Inhalt eines QR-Codes",
     "refused": {
       "not_a_wallet": "Dieser QR-Code enthält keine öffentliche Bitcoin-Wallet, die Kassiber lesen kann.",
-      "private_key": "Dieser QR-Code enthält einen privaten Schlüssel. Kassiber hat ihn nicht behalten. Exportiere stattdessen das öffentliche Konto.",
+      "private_key": "Das enthält einen privaten Schlüssel oder Wiederherstellungswörter. Kassiber hat es nicht behalten. Exportiere stattdessen das öffentliche Konto.",
       "cosigner_key": "Dieser QR-Code enthält einen einzelnen Schlüssel einer Multisig-Wallet. Exportiere die ganze Wallet aus der App, die sie erstellt hat.",
       "mixed_frames": "Diese Frames gehören zu verschiedenen QR-Codes. Beginne mit einem einzigen Export von vorne.",
       "too_large": "Dieser Export ist zu groß.",
@@ -3036,25 +3036,55 @@
     "prepare": {
       "ledger": "Entsperre deinen Ledger und öffne die Bitcoin-App, im Testnetzwerk „Bitcoin Test“. Schließe Ledger Live.",
       "coldcard": "Entsperre deine COLDCARD und schalte USB in ihren Einstellungen ein.",
-      "bitbox": "Schließe deine BitBox02 an und entsperre sie. Schließe die BitBoxApp."
+      "bitbox": "Schließe deine BitBox02 an und entsperre sie. Schließe die BitBoxApp.",
+      "jade": "Entsperre deinen Jade über USB mit der Blockstream-App und schließe sie dann. Kassiber entsperrt ihn nicht.",
+      "specter-diy": "Entsperre dein Specter DIY und schalte USB in den Einstellungen ein.",
+      "trezor": "Schließe deinen Trezor an und entsperre ihn. Schließe Trezor Suite."
     },
     "problem": {
       "notFound": "{{device}} nicht gefunden. Schließe das Gerät an, entsperre es und versuche es erneut.",
       "multiple": "Mehrere Geräte vom Typ {{device}} sind angeschlossen. Lass nur eines angeschlossen.",
+      "multipleJade": "Mehrere angeschlossene USB-Geräte könnten dein {{device}} sein. Trenne die anderen.",
       "busy": "{{device}} lässt sich nicht öffnen. Schließe andere Wallet-Apps und prüfe die USB-Berechtigungen.",
       "pending": "Auf {{device}} ist noch eine frühere Anfrage offen. Beantworte sie dort oder schließe das Gerät neu an und versuche es dann erneut.",
       "app": "Entsperre deinen {{device}} und öffne die Bitcoin-App, im Testnetzwerk „Bitcoin Test“.",
+      "locked": "{{device}} ist gesperrt. Entsperre das Gerät und versuche es erneut.",
+      "lockedJade": "{{device}} ist gesperrt. Entsperre das Gerät über USB mit der Blockstream-App und schließe sie, oder verwende einen Export.",
+      "lockedSpecter": "{{device}} antwortet nicht. Entsperre das Gerät und schalte USB in den Einstellungen ein.",
+      "passphrase": "Dieser {{device}} fragt am Computer nach der Passphrase. Kassiber nimmt nie eine entgegen. Verwende einen Export.",
+      "notSetUp": "Auf {{device}} ist noch keine Wallet eingerichtet. Richte zuerst das Gerät ein.",
       "refused": "Die Anfrage wurde auf {{device}} abgelehnt.",
       "network": "{{device}} oder dieses Buch verwendet ein anderes Bitcoin-Netzwerk. Prüfe beide und versuche es erneut.",
       "timeout": "{{device}} antwortet nicht. Schließe das Gerät neu an und versuche es erneut.",
+      "unsupported": "Kassiber kann dieses {{device}}-Modell nicht über USB lesen. Verwende einen Export.",
       "other": "Dieses Konto lässt sich nicht von {{device}} lesen. Prüfe den Adresstyp oder verwende einen Export."
     },
     "state": {
       "connected": "Verbunden",
+      "possible": "Dem USB-Chip nach möglicherweise dieses Gerät",
       "ready": "Bereit",
       "app": "Entsperren und Bitcoin-App öffnen",
       "busy": "Wird von einer anderen App verwendet",
       "multiple": "Lass nur ein Gerät dieses Typs angeschlossen und suche erneut."
     }
+  },
+  "icon": {
+    "title": "Wallet-Symbol",
+    "reset": "Standard verwenden",
+    "picture": "Bild",
+    "color": "Farbe",
+    "vault": "Tresor",
+    "everyday": "Alltag",
+    "savings": "Sparen",
+    "company": "Unternehmen",
+    "donations": "Spenden",
+    "multisig": "Multisig",
+    "hardware": "Hardware",
+    "amber": "Orange",
+    "mint": "Mint",
+    "blue": "Blau",
+    "violet": "Violett",
+    "rose": "Rosa",
+    "slate": "Grau"
   }
 }

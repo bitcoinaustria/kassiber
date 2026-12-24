@@ -79,6 +79,9 @@ pub struct Prefs {
     /// owner's choice over the web's 0.9.
     pub scale: f32,
     pub right_panel_open: bool,
+    /// The pictures chosen for wallets (`wallets::icon`).
+    pub wallet_icons:
+        std::sync::Arc<std::collections::BTreeMap<String, crate::wallets::icon::Choice>>,
     pub lang: crate::i18n::Lang,
 }
 
@@ -101,6 +104,7 @@ impl Default for Prefs {
             alpha_visible: true,
             scale: DEFAULT_SCALE,
             right_panel_open: false,
+            wallet_icons: Default::default(),
             lang: crate::i18n::Lang::En,
         }
     }
@@ -1491,6 +1495,8 @@ impl App {
                 tag,
                 "app.revision"
                     | "custody.economics.list"
+                    | "custody.payments.read"
+                    | "custody.payments.plan"
                     | "txs.timeline"
                     | "txs.timeline.paths"
                     | "shell.resolve"

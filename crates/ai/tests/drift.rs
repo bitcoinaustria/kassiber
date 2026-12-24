@@ -140,8 +140,9 @@ fn embedded_catalog_has_every_definition() {
     // ui.wallets.checkpoints.check, ui.wallets.spend_cost, ui.profiles.settings
     // and ui.source_funds.evidence.inspect.
     // Plus five Bitcoin account group tools, the address range read, the
-    // price history download, the two signature reads and ui.reports.plan_sale.
-    assert_eq!(tools().len(), 214);
+    // price history download, the two signature reads, ui.reports.plan_sale and
+    // the bank payment comparison.
+    assert_eq!(tools().len(), 215);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -153,8 +154,8 @@ fn embedded_catalog_has_every_definition() {
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
     // ui.wallets.spend_cost, ui.profiles.settings and ui.source_funds.evidence.inspect.
     // Plus group listing, activity, membership options, address ranges, signatures
-    // and planned sales.
-    assert_eq!(reads, 137);
+    // planned sales and the bank payment comparison.
+    assert_eq!(reads, 138);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)

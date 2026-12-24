@@ -124,6 +124,9 @@ fn capture(args: &[std::ffi::OsString]) -> Result<(String, String)> {
         .output()
         .map_err(os)?;
     if !output.status.success() {
+        // The tool's name only: its arguments may name an identity or a path.
+        let tool = Path::new(&args[0]).file_name().unwrap_or_default();
+        eprintln!("{} failed ({})", tool.to_string_lossy(), output.status);
         return Err(Error::Process);
     }
     Ok((
@@ -1139,17 +1142,7 @@ pub fn sign(args: &SignArgs) -> Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", stage.join("Applications")).map_err(os)?;
     let image = resolve(&args.output).join(INPUT_DMG);
-    run(&[
-        "/usr/bin/hdiutil".into(),
-        "create".into(),
-        "-volname".into(),
-        "Kassiber".into(),
-        "-srcfolder".into(),
-        arg(&stage),
-        "-format".into(),
-        "UDZO".into(),
-        arg(&image),
-    ])?;
+    create_image(&stage, &image)?;
     run(&[
         "/usr/bin/codesign".into(),
         "--sign".into(),
@@ -1166,6 +1159,35 @@ pub fn sign(args: &SignArgs) -> Result<()> {
     ]);
     println!("{}", dumps_indent(&printed, false));
     Ok(())
+}
+
+/// The compressed disk image of `stage`. On hosted runners a background scan
+/// can hold the new image, and `hdiutil create` then fails with "Resource
+/// busy" (actions/runner-images#7522), so try again; `-ov` replaces what a
+/// failed attempt left. No other signing step is repeated.
+fn create_image(stage: &Path, image: &Path) -> Result<()> {
+    const ATTEMPTS: u64 = 5;
+    for attempt in 1..=ATTEMPTS {
+        let created = run(&[
+            "/usr/bin/hdiutil".into(),
+            "create".into(),
+            "-volname".into(),
+            "Kassiber".into(),
+            "-srcfolder".into(),
+            arg(stage),
+            "-ov".into(),
+            "-format".into(),
+            "UDZO".into(),
+            arg(image),
+        ]);
+        match created {
+            Err(Error::Process) if attempt < ATTEMPTS => {
+                pause(Duration::from_secs(10 * attempt));
+            }
+            other => return other.map(drop),
+        }
+    }
+    unreachable!("the last attempt returns")
 }
 
 fn app_from_image(image: &Path, stage: &Path) -> Result<PathBuf> {
