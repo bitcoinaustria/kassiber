@@ -299,8 +299,45 @@ pub fn select_menu(
     current: &str,
     choose: impl Fn(&mut App, &str) + Clone + 'static,
 ) {
+    let more = None::<(String, fn(&mut App, &mut rune::Tx))>;
+    select_menu_groups(tk, layer, anchor, vec![options], current, more, choose);
+}
+
+/// A select's list in groups with a rule between them. `more` is a last row that changes the
+/// list instead of picking a value, so it keeps the list open.
+pub fn select_menu_groups(
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    anchor: &str,
+    groups: Vec<Vec<(String, String)>>,
+    current: &str,
+    more: Option<(String, impl Fn(&mut App, &mut rune::Tx) + 'static)>,
+    choose: impl Fn(&mut App, &str) + Clone + 'static,
+) {
     let mut p = crate::ui::popup::Popup::listbox(anchor, close_select);
-    for (index, (v, label)) in options.into_iter().enumerate() {
+    let rule = || {
+        rune::el()
+            .h(1.0)
+            .w_full()
+            .my(tk.r(0.25))
+            .fill(tk.border)
+            .a11y_hidden()
+    };
+    // Grouped lists are short by themselves: show them whole where the window allows it.
+    let max_h = if groups.len() > 1 { 30.0 } else { 22.0 };
+    let starts: Vec<usize> = groups
+        .iter()
+        .scan(0, |at, group| {
+            let start = *at;
+            *at += group.len();
+            Some(start)
+        })
+        .skip(1)
+        .collect();
+    for (index, (v, label)) in groups.into_iter().flatten().enumerate() {
+        if starts.contains(&index) {
+            p.add(rule());
+        }
         let checked = v == current;
         let pick = choose.clone();
         // The key reaches accessibility tools. Keep transaction IDs in the callback only.
@@ -348,11 +385,21 @@ pub fn select_menu(
             checked,
         );
     }
+    if let Some((label, press)) = more {
+        p.add(rule());
+        p.item(
+            option(tk, &label, false).on_press(press),
+            format!("{anchor}-more"),
+            label,
+            true,
+            false,
+        );
+    }
     let list = col()
         .min_w(tk.r(12.0))
         .padding(crate::shell::menu_pad(tk))
         .label(anchor.to_owned());
-    let p = p.max_h(tk.r(22.0));
+    let p = p.max_h(tk.r(max_h));
     p.mount(
         tk,
         layer,

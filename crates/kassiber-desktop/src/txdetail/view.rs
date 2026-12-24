@@ -903,10 +903,6 @@ fn body(
         .child(super::rail::attachments(app, tk, o))
         .child(super::rail::history(app, tk, o));
     let mut left = col().w_full().min_w(0.0).gap(tk.r(1.0));
-    // A row-menu action opens its review above the graph, in the first viewport.
-    if o.collateral_first {
-        left = left.children(super::collateral::view(app, tk, o, r));
-    }
     if let Some(b) = super::header::banner(app, tk, o, r) {
         left = left.child(b);
     }
@@ -1229,6 +1225,9 @@ mod tests {
     fn return_after_changing_a_label_confirms_instead_of_reopening_the_list() {
         let mut rt = editor_window();
         rt.click("txd-label");
+        rt.frame(1. / 60.);
+        // Showing every label keeps the list open.
+        rt.click("txd-label-more");
         rt.frame(1. / 60.);
         rt.click("txd-label-opt-Review");
         rt.frame(1. / 60.);

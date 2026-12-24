@@ -3,6 +3,7 @@
 use super::{
     Open, Tab,
     draft::{self, s},
+    loan::{self, Loan, hint},
 };
 use crate::app::{App, Reply, Ticket};
 use crate::custody::model::{msat_btc, msat_sats};
@@ -10,19 +11,25 @@ use crate::i18n::{t, tr};
 use crate::theme::Tk;
 use crate::transactions::model::Status;
 use crate::ui::button::{Size, Variant, button};
-use rune::{El, col, row, text};
+use rune::{El, row, text};
 use serde_json::{Value, json};
 
 #[derive(Default)]
 pub struct Review {
     pub ticket: Option<Ticket>,
     generation: Option<u64>,
-    requested: bool,
     data: Value,
     selected: Option<String>,
 }
 
-pub(crate) fn eligible(
+impl Review {
+    #[cfg(test)]
+    pub fn picked(&self) -> bool {
+        self.selected.is_some()
+    }
+}
+
+fn eligible(
     app: &App,
     kind: &str,
     internal: bool,
@@ -37,10 +44,9 @@ pub(crate) fn eligible(
         && !excluded
         && !paired
         && status != Some(Status::Failed)
-        && !matches!(
-            kind,
-            "Fee" | "Transfer" | "Swap" | "Channel open" | "LN payment" | "Buy" | "Sell"
-        )
+        // The other type names are display guesses (a held send can read "Transfer" or "Fee"),
+        // so they never refuse a booking. The review checks real links.
+        && kind != "Channel open"
 }
 
 fn active(app: &App) -> Option<&Open> {
@@ -54,16 +60,46 @@ fn active(app: &App) -> Option<&Open> {
         && app.detail.loans.is_some()
         && s(r, "asset") == "BTC"
         && !s(r, "id").is_empty()
-        && eligible(
-            app,
-            s(r, "type"),
-            r["internal"] == true,
-            r["excluded"] == true || o.draft.excluded,
-            !r["pair"].is_null(),
-            Status::normalize(s(r, "queueStatus"))
-                .or_else(|| Status::normalize(s(r, "reviewStatus"))),
-        ))
+        && bookable(app, o, r))
     .then_some(o)
+}
+
+fn bookable(app: &App, o: &Open, r: &Value) -> bool {
+    eligible(
+        app,
+        s(r, "type"),
+        r["internal"] == true,
+        r["excluded"] == true || o.draft.excluded,
+        !r["pair"].is_null(),
+        Status::normalize(s(r, "queueStatus")).or_else(|| Status::normalize(s(r, "reviewStatus"))),
+    )
+}
+
+/// Some payment is marked as posted collateral, so a receipt can be its return.
+fn posted(app: &App) -> bool {
+    app.detail
+        .loans
+        .iter()
+        .flatten()
+        .any(|m| s(m, "role") == "collateral_lock")
+}
+
+/// Why this Bitcoin movement cannot be booked as collateral.
+pub(super) fn unavailable(app: &App, o: &Open, r: &Value) -> Option<&'static str> {
+    if !bookable(app, o, r) {
+        return Some(if app.prefs.hide_sensitive() {
+            "transactions:collateral.blockedHidden"
+        } else if r["excluded"] == true || o.draft.excluded {
+            "transactions:collateral.blockedExcluded"
+        } else if r["internal"] == true || !r["pair"].is_null() {
+            "transactions:collateral.blockedLinked"
+        } else {
+            "transactions:collateral.blockedKind"
+        });
+    }
+    let incoming = draft::f(r, "amountSat").is_some_and(|v| v > 0.0);
+    app.detail.loans.as_ref()?;
+    (incoming && !posted(app)).then_some("transactions:collateral.blockedReturn")
 }
 
 fn clean(app: &App, o: &Open) -> bool {
@@ -74,19 +110,21 @@ fn clean(app: &App, o: &Open) -> bool {
         && app.detail.tag.text.is_empty()
 }
 
+/// The user picked collateral and has not booked it yet.
+fn wanted(app: &App, o: &Open) -> bool {
+    loan::pending(app, o) == Some(Loan::Collateral)
+}
+
 pub fn start(app: &mut App) {
     if let Some(o) = app.detail.open.as_mut() {
-        o.collateral_first = true;
+        o.loan_pick = Some(Loan::Collateral);
     }
     request(app);
 }
 
 fn request(app: &mut App) {
     if let Some(o) = app.detail.open.as_mut() {
-        o.collateral = Review {
-            requested: true,
-            ..Default::default()
-        };
+        o.collateral = Review::default();
     }
     poll(app);
 }
@@ -116,10 +154,13 @@ pub fn poll(app: &mut App) -> bool {
         .as_ref()
         .and_then(|r| draft::f(r, "amountSat"))
         .is_some_and(|v| v > 0.0);
-    if !booked
-        && !o.collateral.requested
-        && !(incoming && marks.iter().any(|m| s(m, "role") == "collateral_lock"))
-    {
+    // Unasked, only a receipt that may be a return is looked up.
+    let ask = if incoming {
+        posted(app)
+    } else {
+        wanted(app, o)
+    };
+    if !booked && !ask {
         return false;
     }
     let ticket = app.send_ticket(
@@ -131,7 +172,6 @@ pub fn poll(app: &mut App) -> bool {
         o.collateral = Review {
             ticket: Some(ticket),
             generation: Some(app.book_generation),
-            requested: o.collateral.requested,
             ..Default::default()
         };
     }
@@ -150,10 +190,15 @@ pub(super) fn on_reply(app: &mut App, r: &Reply) {
         return;
     }
     let valid = r.error.is_none() && r.data["transaction"] == o.id().unwrap_or_default();
+    let wanted = wanted(app, o);
     if let Some(o) = app.detail.open.as_mut() {
         o.collateral.ticket = None;
         if valid {
             o.collateral.data = r.data.clone();
+            // A picked booking with one possible outcome goes straight to its confirmation.
+            if wanted && let Some([only]) = r.data["choices"].as_array().map(Vec::as_slice) {
+                o.collateral.selected = only["plan_digest"].as_str().map(str::to_owned);
+            }
         }
     }
 }
@@ -195,14 +240,6 @@ fn date(v: &Value, key: &str) -> String {
     crate::format::Day::parse(s(v, key))
         .map(|d| d.long_ui())
         .unwrap_or_default()
-}
-
-fn hint(tk: &Tk, msg: String) -> El {
-    text(msg)
-        .font(tk.txs(400.0))
-        .color(tk.muted_fg)
-        .w_full()
-        .wrap()
 }
 
 fn path(app: &App, tk: &Tk, mut body: El, p: &Value) -> El {
@@ -248,13 +285,8 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
         return None;
     }
     let id = s(r, "id");
-    let mark = super::tabs::loan_of(app, id);
-    if mark
-        .as_ref()
-        .is_some_and(|m| !s(m, "role").starts_with("collateral_"))
-    {
-        return None;
-    }
+    let mark = super::tabs::loan_of(app, id).filter(|m| s(m, "role").starts_with("collateral_"));
+    let wanted = wanted(app, o);
     let serial = o.serial;
     let enabled = clean(app, o);
     let send = draft::f(r, "amountSat")? < 0.0;
@@ -265,36 +297,29 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let matching = choices.iter().find(|c| c["match"].is_string());
+    let matching = choices.iter().find(|v| v["match"].is_string());
     let selected = choices
         .iter()
         .find(|v| v["plan_digest"].as_str() == c.selected.as_deref() && c.selected.is_some());
-    if !ready || (mark.is_none() && !c.requested && selected.is_none() && matching.is_none()) {
-        let failed = !ready && c.ticket.is_none() && c.generation == Some(app.book_generation);
-        if !failed && (mark.is_some() || (!send && choices.is_empty() && !c.requested)) {
-            return None;
-        }
-        let label = if failed {
-            "transactions:collateral.retry"
-        } else if send {
-            "transactions:collateral.post"
-        } else {
-            "transactions:collateral.return"
-        };
-        return Some(
+    if !ready {
+        let failed = c.ticket.is_none() && c.generation == Some(app.book_generation);
+        return (failed && (wanted || mark.is_some())).then(|| {
             row().child(
                 button(
                     tk,
                     "txd-collateral",
                     Variant::Outline,
                     Size::Sm,
-                    Some(&crate::icons::LOCK_KEYHOLE),
-                    &t(label),
-                    enabled && c.ticket.is_none(),
+                    None,
+                    &t("transactions:collateral.retry"),
+                    enabled,
                 )
                 .on_press(request),
-            ),
-        );
+            )
+        });
+    }
+    if mark.is_none() && !wanted && selected.is_none() && matching.is_none() {
+        return None;
     }
     let title = if mark.is_some() {
         if send {
@@ -309,14 +334,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
     } else {
         "transactions:collateral.return"
     };
-    let mut body = col()
-        .key("txd-collateral-panel")
-        .w_full()
-        .gap(tk.r(0.5))
-        .padding(tk.r(0.75))
-        .radius(tk.r(0.625))
-        .border(1.0, tk.border)
-        .child(text(t(title)).font(tk.tsm(600.0)).color(tk.fg).wrap());
+    let mut body = loan::panel(tk, t(title));
     body = path(app, tk, body, &data["path"]);
     if mark.is_some() {
         if let Ok(remaining) = s(data, "remaining_msat").parse::<i128>()
@@ -373,7 +391,13 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
         return Some(body);
     }
     if choices.is_empty() {
-        return Some(body.child(hint(tk, t("transactions:collateral.none"))));
+        return Some(
+            body.child(hint(tk, t("transactions:collateral.none")))
+                .child(row().child(back(tk))),
+        );
+    }
+    if o.dirty().count > 0 {
+        body = body.child(hint(tk, t("transactions:collateral.saveFirst")));
     }
     let amount = msat_btc(s(data, "amount_msat").parse().ok()?);
     if let Some(choice) = selected {
@@ -405,39 +429,18 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
         }
         let digest = s(choice, "plan_digest").to_owned();
         body = body.child(
-            row()
-                .gap(tk.r(0.5))
-                .flex_wrap()
-                .child(
-                    button(
-                        tk,
-                        "txd-collateral-back",
-                        Variant::Ghost,
-                        Size::Sm,
-                        None,
-                        &t("transactions:collateral.cancel"),
-                        true,
-                    )
-                    .on_press(|a: &mut App| {
-                        if let Some(o) = a.detail.open.as_mut() {
-                            o.collateral.selected = None;
-                            o.collateral.requested = false;
-                            o.collateral_first = false;
-                        }
-                    }),
+            row().gap(tk.r(0.5)).flex_wrap().child(back(tk)).child(
+                button(
+                    tk,
+                    "txd-collateral-apply",
+                    Variant::Default,
+                    Size::Sm,
+                    None,
+                    &t("transactions:collateral.confirm"),
+                    enabled,
                 )
-                .child(
-                    button(
-                        tk,
-                        "txd-collateral-apply",
-                        Variant::Default,
-                        Size::Sm,
-                        None,
-                        &t("transactions:collateral.confirm"),
-                        enabled,
-                    )
-                    .on_press(move |a: &mut App| choose(a, serial, &digest, true)),
-                ),
+                .on_press(move |a: &mut App| choose(a, serial, &digest, true)),
+            ),
         );
     } else {
         if let Some(choice) = matching {
@@ -490,8 +493,36 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
                     ),
             );
         }
+        if wanted {
+            body = body.child(row().child(back(tk)));
+        }
     }
     Some(body)
+}
+
+/// Back to the list when there was one to choose from, else out of the pick.
+fn back(tk: &Tk) -> El {
+    button(
+        tk,
+        "txd-collateral-back",
+        Variant::Ghost,
+        Size::Sm,
+        None,
+        &t("transactions:collateral.cancel"),
+        true,
+    )
+    .on_press(|a: &mut App| {
+        let listed = a.detail.open.as_deref().is_some_and(|o| {
+            let c = &o.collateral;
+            c.selected.is_some()
+                && (!wanted(a, o) || c.data["choices"].as_array().is_some_and(|v| v.len() > 1))
+        });
+        if !listed {
+            loan::cancel(a);
+        } else if let Some(o) = a.detail.open.as_mut() {
+            o.collateral.selected = None;
+        }
+    })
 }
 
 fn describe(app: &App, choice: &Value) -> Option<String> {
@@ -565,7 +596,11 @@ mod tests {
         app.navigate("/transactions");
         let allowed = |kind, status| eligible(&app, kind, false, false, false, status);
         assert!(allowed("Send", None));
-        assert!(!allowed("LN payment", None));
+        for kind in ["LN payment", "Transfer", "Fee", "Buy", "Sell"] {
+            assert!(allowed(kind, None), "{kind}");
+        }
+        assert!(!allowed("Channel open", None));
+        assert!(!eligible(&app, "Send", true, false, false, None));
         assert!(!allowed("Send", Some(Status::Failed)));
         assert!(!eligible(&app, "Receive", false, false, true, None));
     }

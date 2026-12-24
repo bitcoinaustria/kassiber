@@ -2861,7 +2861,7 @@ pub(crate) mod tests {
         app.pump();
         // Read again under a new id (the write itself fails here: tests have no daemon).
         assert!(!app.pending.contains_key(&read));
-        let write = inject(&mut app, "ui.loans.mark", "txs.loan_mark");
+        let write = inject(&mut app, "ui.loans.mark", "txd.loan_mark");
         refuse(&mut app, &write, "stale_context");
         app.pump();
         assert!(
@@ -2870,7 +2870,7 @@ pub(crate) mod tests {
             app.toasts.iter().map(|t| &t.title).collect::<Vec<_>>()
         );
         // A real failure still shows.
-        let other = inject(&mut app, "ui.loans.mark", "txs.loan_mark");
+        let other = inject(&mut app, "ui.loans.mark", "txd.loan_mark");
         refuse(&mut app, &other, "validation");
         app.pump();
         assert!(app.toasts.iter().any(|t| t.tone == ToastTone::Error));

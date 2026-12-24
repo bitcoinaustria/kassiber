@@ -22,7 +22,9 @@ pub mod draft;
 pub(crate) mod exclusion;
 pub mod graph;
 pub mod header;
+mod label;
 pub mod linked;
+pub mod loan;
 pub mod rail;
 pub(crate) mod raw;
 pub mod scenes;
@@ -158,7 +160,12 @@ struct Rename {
 
 pub struct Open {
     pub collateral: collateral::Review,
-    pub collateral_first: bool,
+    /// The loan entry picked in the Label dropdown, until it is booked.
+    pub loan_pick: Option<loan::Loan>,
+    /// The label that takes the mark's place with `Loan::Off`.
+    pub loan_label: String,
+    /// The label list shows every label, until it closes.
+    pub labels_all: bool,
     /// `App::book_generation` this panel's record was read for (None before its first read): a
     /// book refresh since (an exclusion in the table, reprocessed journals) re-reads it. The
     /// first generation is 0 too, so 0 cannot also mean unread.
@@ -248,6 +255,7 @@ impl Open {
     fn set_select(&mut self, select: Option<Select>) {
         // The extra history read belongs to one opening of the exclusion popover.
         self.older_exclusion = None;
+        self.labels_all = false;
         self.select = select;
     }
 
@@ -267,7 +275,9 @@ impl Open {
         let empty = draft::baseline(&Value::Null);
         Open {
             collateral: Default::default(),
-            collateral_first: false,
+            loan_pick: None,
+            loan_label: String::new(),
+            labels_all: false,
             generation: None,
             serial: NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             query: query.to_owned(),
@@ -618,6 +628,7 @@ fn park_active(app: &mut App) {
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
         o.collateral = Default::default();
+        o.loan_pick = None;
         o.confirmation = None;
         o.split_text = app.detail.split_fields().map(str::to_owned);
         o.tag_text = std::mem::take(&mut app.detail.tag.text);
@@ -1017,6 +1028,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         if r.error.is_none() && asked == Some(app.book_generation) {
             app.detail.loans = r.data["marks"].as_array().cloned();
             app.detail.loans_generation = app.book_generation;
+            loan::settle(app);
         }
         return;
     }

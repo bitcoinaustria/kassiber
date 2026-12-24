@@ -953,7 +953,16 @@ confirmation without a network check. It cannot authorize a payment.
 
 In a narrow transaction panel, the tabs sit above the flow. **Details** starts
 with the graph. **Classify** puts the label and review status above tags and
-notes. **Pricing** selects the valuation source. The headline, unit prices and
+notes. The label list shows what fits the direction, in fixed groups. **Show
+all** lists the rest, and a label that is set always stays listed. Labels only
+help to filter. One that sounds like a tax treatment, such as a gift or an
+unlinked transfer, points to the tab that decides it.
+**Loan collateral** and **Borrowed BTC** do change the tax treatment, so each
+asks for a confirmation below the list instead of waiting for Save. The
+direction decides whether it means posted or returned, received or paid back.
+Picking another label removes the loan mark after the same confirmation.
+A linked transfer or swap cannot be a loan.
+**Pricing** selects the valuation source. The headline, unit prices and
 currency toggle use the transaction's asset. Bitcoin and L-BTC can show the
 current value at the book's Bitcoin rate. Other assets show their recorded
 value only. The signed percentage compares Bitcoin rates in the same currency
