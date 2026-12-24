@@ -1017,6 +1017,17 @@ Review count (`review`: `quarantine_attention` plus transfer candidates)
 counts what needs the user. An ownership-graph candidate is proposed for a
 held transaction that already counts as a root, so it counts once, there.
 
+A receipt without a price leaves every later sale from its wallet with
+`insufficient_lots`. Those sales wait on the receipt when it alone covers all
+of them: same wallet and asset, received before the first one, at least as
+large as their sum in msat including fees, and each one classified as `sell`.
+A second receipt, another hold on that wallet and asset, a pair, payout,
+custody component, loan, tax override or outdated stored journals keep every
+sale in `attention`. The sales keep their reason and still block what they
+blocked; entering the price and processing again decides what clears.
+`review cases`, the badge, `ui.journals.quarantine` and its groups all read
+this from one function (`review_cases::waiting_roots`).
+
 A `reviewed_residual_suspense` hold most often comes from a pair whose legs
 are not one movement: a pair review splits whatever the source sent beyond
 the destination and fee into a suspense leg. When the held transaction is one

@@ -43,6 +43,8 @@ mod legacy_migrations;
 mod maintenance_run;
 #[path = "black_box/mcp.rs"]
 mod mcp;
+#[path = "black_box/missing_price.rs"]
+mod missing_price;
 #[path = "black_box/privacy_mirror.rs"]
 mod privacy_mirror;
 #[path = "black_box/projects.rs"]
