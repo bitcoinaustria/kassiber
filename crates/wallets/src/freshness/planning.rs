@@ -453,6 +453,17 @@ impl Plan {
         })
     }
 
+    /// The plan syncs one wallet's on-chain history and nothing beside it.
+    pub(super) fn only_onchain_wallet(&self) -> bool {
+        self.request.wallets_sync
+            && !self.request.force_full
+            && self.request.journals == Some(false)
+            && matches!(self.captured.wallets.as_slice(), [wallets] if wallets.len() == 1)
+            && matches!(self.captured.specs.as_slice(), [specs]
+                if matches!(specs.as_slice(), [spec]
+                    if field(spec, "job_type") == &s("onchain_wallet_history")))
+    }
+
     pub fn supports_wallets_sync(&self) -> bool {
         self.wallet_sync_compatible
     }
@@ -1017,6 +1028,13 @@ impl Plan {
             return Err(fallback("freshness_journal_refresh"));
         }
         let proof = super::native::Consent::consume(consent, &self)?;
+        if proof.unattended {
+            for spec in self.captured.specs.iter_mut().flatten() {
+                let mut payload = field(spec, "payload").clone();
+                put(&mut payload, super::UNATTENDED, Value::Bool(true));
+                put(spec, "payload", payload);
+            }
+        }
         let mut prepared_fetches = std::collections::HashMap::new();
         // When `wallets_sync` is false, `direct_sync` can never run; reuse the
         // `Fetch` actions already prepared by `Plan::new` in `Native::discover`.

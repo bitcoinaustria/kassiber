@@ -34,6 +34,7 @@ pub mod compatibility_cache;
 pub mod composition;
 mod derive;
 mod lifecycle;
+pub mod live;
 pub mod lwk;
 mod network;
 pub mod psbt;

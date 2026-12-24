@@ -3363,6 +3363,12 @@ on the CLI, daemon and desktop.
   settings page (tip, fees, mempool, Core sync progress).
 - [ ] Teach the `wallets-backends` skill reference about `ui_backends_query`,
   `ui_wallets_checkpoints_check` and `ui_wallets_spend_cost`.
+- [x] Live updates: one switch per wallet that syncs it as soon as the user's
+  own Electrum server reports a change
+  ([external requests](docs/reference/privacy-and-security.md#external-requests-complete-list)).
+- [ ] Live updates for wallets with a second source (BTCPay), address lists and
+  Liquid: their scripts or requests go beyond the one descriptor source the
+  switch covers today.
 - [ ] Opt-in network watches ("tell me when this transaction confirms", "when
   fees drop below N") need an owner decision first: they are background
   requests, so each needs its own narrowly scoped switch under the egress

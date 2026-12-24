@@ -34,6 +34,7 @@ mod imports;
 pub mod input;
 mod journals;
 mod kind_order;
+mod live_updates;
 mod loans;
 pub mod mcp;
 mod metadata;
@@ -92,6 +93,13 @@ const MAINTAINED_READS: &[&str] = &[
     "ui.transfers.review_context",
     "ui.report.blockers",
 ];
+
+/// A request that only reads the book, without the refresh a report may bring.
+fn is_plain_read(kind: &str) -> bool {
+    kassiber_runtime::capabilities::daemon_capability(kind)
+        == Some(kassiber_runtime::capabilities::Capability::Read)
+        && !MAINTAINED_READS.contains(&kind)
+}
 
 /// The audit package's evidence surface; its PDF/package export stays unported.
 const EVIDENCE_SUMMARY: &str = "ui.audit.evidence.summary";
@@ -198,6 +206,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
+    live_updates::KIND,
     kassiber_wallets::message_proof::KIND,
     // Reading the Wasabi on this computer (docs/reference/imports.md).
     "ui.backends.wasabi.find",
@@ -407,6 +416,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push(kassiber_wallets::transaction_bytes::KIND);
     kinds.push(kassiber_wallets::labels::KIND);
     kinds.push(freshness::product::CHECKED_SYNC);
+    kinds.push(live_updates::KIND);
     kinds.push(kassiber_wallets::message_proof::KIND);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
@@ -651,6 +661,8 @@ pub(crate) struct Daemon {
     analysis: Arc<kassiber_wallets::analysis_index::runtime::Runtime>,
     /// The local-evidence worker (`daemon_chain_analysis_watches`).
     watch_worker: Option<watches::Thread>,
+    /// Standing connections of the wallets with live updates switched on.
+    live_updates: kassiber_wallets::live::Sessions,
     /// `get_log_ring()`: request lifecycle records, RAM only.
     log_ring: diagnostics::LogRing,
     /// The last `kassiber_ai::failures` record mirrored into `log_ring`.
@@ -694,6 +706,7 @@ impl Daemon {
             backup_sessions: Default::default(),
             analysis: Default::default(),
             watch_worker: None,
+            live_updates: Default::default(),
             log_ring: Default::default(),
             failure_cursor: kassiber_ai::failures::last_id(),
             egress_backends: None,
@@ -985,6 +998,10 @@ impl Daemon {
                 }
             };
             self.remember_egress_backends();
+            if !matches!(get(&request, "kind"), Some(Value::Str(kind)) if kind.as_str().is_some_and(is_plain_read))
+            {
+                self.recheck_live_updates();
+            }
             if let Some(response) = response {
                 if self.write(&response).is_err() {
                     return 1;
@@ -1098,6 +1115,7 @@ impl Daemon {
                     | kassiber_wallets::transaction_bytes::KIND
                     | kassiber_wallets::labels::KIND
                     | freshness::product::CHECKED_SYNC
+                    | live_updates::KIND
             ))
             && args
                 .as_ref()
@@ -1247,6 +1265,9 @@ impl Daemon {
             ));
         }
         self.freshness_before_request(&kind_text)?;
+        if kind_text == live_updates::KIND {
+            return live_updates::handle(self, args.as_ref(), &request_id);
+        }
         if kind_text == "ui.review.worklist" {
             // Python advertises the worklist but its direct dispatch has no
             // handler: only the AI projection reads it. Keep that refusal,
@@ -1648,6 +1669,7 @@ impl Daemon {
                     && kassiber_setup::offline::state_from_env() != Some(false)
                 {
                     self.interrupt_offline_reads();
+                    self.end_live_updates();
                     self.node.stop();
                 }
                 Ok((
@@ -1732,6 +1754,7 @@ impl Daemon {
                     // book after a switch succeeds.
                     self.agent_access.end_lease(true)?;
                     self.finish_connections(FinishRead::Cancel)?;
+                    self.end_live_updates();
                 }
                 if kind_text == connections::CANCEL {
                     let result = self.cancel_setup_read(args.as_ref())?;
@@ -2181,6 +2204,7 @@ impl Daemon {
     /// `daemon.lock`: close the book, release ownership, forget the
     /// passphrase.
     fn lock(&mut self) -> Result<(), AppError> {
+        self.end_live_updates();
         // Confirm broker revocation before claiming a locked desktop session;
         // still close the local book and wipe the passphrase even if broker
         // confirmation fails so the local desktop never stays unlocked.
@@ -2290,6 +2314,7 @@ impl Daemon {
     fn shutdown_resources(&mut self) {
         let _ = self.finish_connections(FinishRead::Cancel);
         self.previews.stop();
+        self.end_live_updates();
         let _ = self.stop_watch_worker(false);
         self.analysis.clear();
         let _ = self.agent_access.end_lease(false);

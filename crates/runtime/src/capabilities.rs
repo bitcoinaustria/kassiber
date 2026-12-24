@@ -308,6 +308,7 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.agent_access.pairing
     ui.transactions.signatures.verify ui.wallets.signers.rename
     ui.wallets.read_public_export ui.wallets.output_descriptor ui.transactions.raw
+    ui.wallets.live_updates
     ui.wallets.verify_message
     ui.wallets.labels
     wallets.reveal_descriptor backends.reveal_token daemon.shutdown

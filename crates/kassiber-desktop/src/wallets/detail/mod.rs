@@ -1502,6 +1502,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("certdelta-real-wallet", |a| {
         open_by_label(a, "Local TLS Watch")
     }),
+    // The live updates switch, offered for a wallet on the user's own server.
+    ("wallet-live-updates", |a| {
+        open_by_label(a, "Local TLS Watch");
+        crate::wallets::live::scene(a);
+        select_tab(a, Tab::Details);
+    }),
     ("certdelta-wallet-offer", |a| {
         cert_failure(a, crate::settings::certtrust::Problem::Untrusted)
     }),

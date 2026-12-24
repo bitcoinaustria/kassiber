@@ -592,6 +592,17 @@ usual local journal step. These single-wallet actions require a daemon
 that checks the wallet ID. Book-wide refreshes and exchange API syncs
 use separate commands without this single-wallet ID check.
 
+**Live updates** in a wallet's connection details syncs that wallet as soon
+as its server reports a change. The switch is off by default and shows only
+for a Bitcoin descriptor wallet that synced before, uses an Electrum server
+marked as yours in Settings, and has no second source such as BTCPay. It
+stays on for this computer: after an app start Kassiber connects again once
+the book is unlocked and online. A sync it starts never gets in the way: other
+actions end it, it comes back later, and one that fails changes nothing about
+the wallet or its reports. A finished one recalculates journals like a book
+refresh does, without pairing transfers. See
+[what the server learns](privacy-and-security.md#external-requests-complete-list).
+
 If the daemon stops, use **Refresh** on the wallet page to reconnect.
 Kassiber rechecks the book, wallet and offline setting before continuing.
 If you selected an older daemon, restart with the bundled daemon.
