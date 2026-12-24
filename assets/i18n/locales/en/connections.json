@@ -86,7 +86,7 @@
     "pricesAdded_other": "{{count}} prices",
     "kept": "Kassiber reads this file again when you refresh.",
     "refused": "Nothing was imported. The book or a file has changed.",
-    "lost": "The import was interrupted. This is what your book has.",
+    "lost": "Interrupted. This is what your book has.",
     "undoChanged": "Not undone: something was changed since.",
     "undoGone": "Undo is no longer available here.",
     "runs": "Import runs",

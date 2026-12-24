@@ -568,11 +568,9 @@ fn undo_takes_back_every_import_of_the_list() {
     deliver(&mut a, APPLY, done(&[2], "u2"));
     batch::undo(&mut a);
     deliver(&mut a, UNDO, json!({"removed":3}));
-    // Asked right behind an answer that ended the session: once more, with the same id.
-    reject(&mut a, UNDO, "daemon_exited");
     deliver(&mut a, UNDO, json!({"removed":3}));
     let ids: Vec<_> = sent(&a, UNDO).iter().map(|v| v["undo"].clone()).collect();
-    assert_eq!(ids, ["u2", "u1", "u1"]);
+    assert_eq!(ids, ["u2", "u1"]);
     assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
     // The answer named a wallet the Undo removed.
     assert!(st(&mut a).choices.is_empty());
@@ -593,27 +591,62 @@ fn a_refused_undo_changes_nothing_and_names_the_import_runs() {
     assert_eq!(list.notice, Some(batch::Notice::Changed(wallets())));
     assert_eq!((list.runs.len(), list.results.len()), (1, 2));
     assert!(!list.working());
-    // Any other refusal: the id is gone. The files are read again, not imported.
+    // Any other refusal: the daemon knows the id no more. The rows still say what is in the book.
     batch::undo(&mut a);
-    reject(&mut a, UNDO, "not_found");
+    reject(&mut a, UNDO, "validation");
     let list = st(&mut a);
     assert_eq!(list.notice, Some(batch::Notice::Gone(wallets())));
-    assert!(list.runs.is_empty() && list.results.is_empty());
-    assert_eq!(sent(&a, KIND).len(), 2);
-    assert_eq!(sent(&a, APPLY).len(), 1);
+    assert_eq!((list.runs.len(), list.results.len()), (0, 2));
+    assert_eq!((sent(&a, KIND).len(), sent(&a, APPLY).len()), (1, 1));
 }
 
-/// Hidden meanwhile, an Undo cut off or half done is not sent on by itself.
+/// A core that remembers only the last import: that one is undone, the one before stays as it is.
 #[test]
-fn an_undo_does_not_go_on_behind_privacy_mode() {
+fn an_undo_that_covers_only_the_last_import_leaves_the_others_as_they_are() {
+    let mut a = half();
+    deliver(&mut a, APPLY, done(&[1], "u1"));
+    let question = json!({"index":2,"need":"wallet","wallets":["w1"]});
+    deliver(&mut a, PLAN, plan(vec![], vec![question]));
+    batch::choose(&mut a, 2, |c| c.wallet = Some("w1".into()));
+    let item = planned(2, "cointracking_csv", "Bitstamp", Some("w1"));
+    deliver(&mut a, PLAN, plan(vec![item.clone()], vec![]));
+    deliver(&mut a, APPLY, done(&[2], "u2"));
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({"removed":3}));
+    reject(&mut a, UNDO, "validation");
+    deliver(&mut a, PLAN, plan(vec![item], vec![]));
+    assert_eq!(stopped(&mut a), ["hash-2"]);
+    let list = st(&mut a);
+    assert!(list.results.contains_key("hash-1") && !list.working());
+    assert_eq!(list.left(), 1);
+    assert!(matches!(list.notice, Some(batch::Notice::Gone(_))));
+    assert_eq!(sent(&a, APPLY).len(), 2);
+}
+
+/// A lost Undo is not sent again, and one half done does not go on behind privacy mode.
+#[test]
+fn an_undo_goes_on_only_in_view_and_never_twice() {
     let mut a = imported();
     batch::undo(&mut a);
-    a.prefs.privacy = Privacy::HideAmounts;
     reject(&mut a, UNDO, "daemon_exited");
+    assert_eq!(st(&mut a).notice, Some(batch::Notice::Lost));
+    assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
+    assert_eq!((sent(&a, KIND).len(), sent(&a, UNDO).len()), (2, 1));
+    let mut a = imported();
+    st(&mut a).runs.insert(
+        0,
+        batch::Run {
+            undo: "u0".into(),
+            files: vec![],
+        },
+    );
+    batch::undo(&mut a);
+    a.prefs.privacy = Privacy::HideAmounts;
+    deliver(&mut a, UNDO, json!({"removed":6}));
     a.prefs.privacy = Privacy::Normal;
     poll(&mut a);
     assert_eq!((sent(&a, UNDO).len(), sent(&a, APPLY).len()), (1, 1));
-    assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
+    assert!(!st(&mut a).working());
 }
 
 /// All of an import or nothing: a file its answer leaves out, as one without a new row, is done.

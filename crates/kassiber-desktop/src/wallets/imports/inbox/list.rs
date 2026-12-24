@@ -782,6 +782,8 @@ fn place(app: &App, tk: &Tk, item: &Item, entry: &Entry, quiet: bool) -> El {
 fn brings(entry: &Entry) -> String {
     if entry.prices() {
         tc("connections:inbox.pricesAdded", entry.counts.updated, &[])
+    } else if entry.counts.imported + entry.counts.updated == 0 && entry.held > 0 {
+        tc("connections:inbox.held", entry.held, &[])
     } else {
         counts(&entry.counts)
     }
@@ -816,8 +818,10 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
             entry = Some(*e);
             let value = if e.in_book > 0 {
                 tc("connections:inbox.inBook", e.in_book, &[])
-            } else {
+            } else if e.counts.skipped > 0 {
                 t("connections:inbox.known")
+            } else {
+                t("connections:inbox.nothing")
             };
             // A wallet nothing went into was never made.
             let to = (!e.new_wallet && !e.prices()).then(|| place(app, tk, item, e, true));
@@ -825,7 +829,7 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
         }
         Status::Done(Some(e)) => {
             entry = Some(*e);
-            aside = if e.held > 0 {
+            aside = if e.held > 0 && e.counts.imported + e.counts.updated > 0 {
                 Some(tc("connections:inbox.held", e.held, &[]))
             } else {
                 (e.in_book > 0).then(|| tc("connections:inbox.inBook", e.in_book, &[]))

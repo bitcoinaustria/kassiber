@@ -86,7 +86,7 @@
     "pricesAdded_other": "{{count}} Preise",
     "kept": "Kassiber liest diese Datei beim Aktualisieren wieder ein.",
     "refused": "Nichts wurde importiert. Das Buch oder eine Datei hat sich geändert.",
-    "lost": "Der Import wurde unterbrochen. Das ist der Stand deines Buchs.",
+    "lost": "Unterbrochen. Das ist der Stand deines Buchs.",
     "undoChanged": "Nicht rückgängig gemacht: Seitdem wurde etwas geändert.",
     "undoGone": "Rückgängig geht hier nicht mehr.",
     "runs": "Importläufe",

@@ -47,9 +47,9 @@ impl Entry {
         self.wallet_id.is_none() && !self.new_wallet
     }
 
-    /// The book has everything in it.
+    /// Nothing in it is new.
     pub(super) fn idle(&self) -> bool {
-        self.counts.imported + self.counts.updated == 0
+        self.counts.imported + self.counts.updated + self.held == 0
     }
 
     fn same_wallet(&self, other: &Self) -> bool {
@@ -155,7 +155,7 @@ pub(super) struct Renaming {
 pub(super) enum Notice {
     /// The import was refused as a whole.
     Refused,
-    /// No answer came: the list was read again and shows what the book has.
+    /// No answer came: the files are read again and show what the book has.
     Lost,
     /// The book changed since: nothing more was undone. The wallets with the import runs.
     Changed(BTreeSet<String>),
@@ -500,7 +500,7 @@ pub(super) fn undo(app: &mut App) {
     }
 }
 
-/// Undoes the newest import. Its id works once, so asking twice cannot undo more.
+/// Undoes the newest import.
 fn take_back(app: &mut App) {
     let scope = app.expected_scope();
     let Some(run) = app.wallets.imports.inbox.runs.last() else {
@@ -518,24 +518,30 @@ fn undone(app: &mut App, r: &Reply) {
     let visible = active(app);
     let st = &mut app.wallets.imports.inbox;
     st.applying = None;
-    if st.cut_off(r) && visible {
-        return take_back(app);
-    }
     let Some(run) = st.runs.pop() else { return };
-    if r.error.is_some() || r.kind != UNDO {
+    if lost(r, UNDO) {
+        // The daemon forgot every id with its session.
         st.undoing = false;
-        let wallets = st.wallets_of(&run.files);
-        if r.error_detail["details"]["cause"] == "changed_since" {
-            st.notice = Some(Notice::Changed(wallets));
-            st.runs.push(run);
-            return;
-        }
-        // Whether these files are still in the book, the next plan says.
-        st.notice = Some(Notice::Gone(wallets));
+        st.notice = Some(Notice::Lost);
         let mut files = run.files;
         files.extend(st.runs.drain(..).flat_map(|run| run.files));
         st.stop(files);
         return look_again(app);
+    }
+    if r.error.is_some() {
+        // Refused as a whole: these files are in the book as before.
+        st.undoing = false;
+        if r.error_detail["details"]["cause"] == "changed_since" {
+            st.notice = Some(Notice::Changed(st.wallets_of(&run.files)));
+            st.runs.push(run);
+        } else {
+            let mut files = run.files;
+            files.extend(st.runs.drain(..).flat_map(|run| run.files));
+            st.notice = Some(Notice::Gone(st.wallets_of(&files)));
+        }
+        renew(app);
+        request(app);
+        return;
     }
     st.stop(run.files);
     st.behind = maint::journal_step_needs_attention(&r.data["journals"]);
@@ -550,6 +556,15 @@ fn undone(app: &mut App, r: &Reply) {
     app.wallets.imports.inbox.undoing = false;
     renew(app);
     request(app);
+}
+
+/// Whether a write's answer never came: it may be in the book or not.
+fn lost(r: &Reply, kind: &str) -> bool {
+    let code = r.error_detail["code"].as_str();
+    match &r.error {
+        None => r.kind != kind,
+        Some(_) => code.is_some_and(|code| code.starts_with("daemon_")),
+    }
 }
 
 /// After an answer that leaves the book's state open: read the files again and show what the
@@ -715,11 +730,7 @@ fn applied(app: &mut App, r: &Reply) {
     let st = &mut app.wallets.imports.inbox;
     st.applying = None;
     if r.error.is_some() || r.kind != APPLY {
-        let lost = r.kind != APPLY && r.error.is_none()
-            || r.error_detail["code"]
-                .as_str()
-                .is_some_and(|code| code.starts_with("daemon_"));
-        let (notice, words) = if lost {
+        let (notice, words) = if lost(r, APPLY) {
             (Notice::Lost, "connections:inbox.lost")
         } else {
             (Notice::Refused, "connections:inbox.refused")
