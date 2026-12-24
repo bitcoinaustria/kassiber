@@ -284,6 +284,20 @@ pub const SCENES: &[crate::app::Scene] = &[
         super::tools::scene_load(a, "cointracking-export.csv", CT_SAMPLE.as_bytes());
         super::settle(a);
     }),
+    // The same export with a swap, compared with other crypto assets included.
+    ("review-reconcile-tools-assets-de", |a| {
+        a.prefs.lang = Lang::De;
+        reconcile(a, true);
+        let swap = "\"Trade\",\"2000\",\"USDT\",\"1\",\"ETH\",\"0.01\",\"BNB\",\"Spending\",\"\",\"\",\"01.03.2024 11:00:00\"\n\"Deposit\",\"50\",\"EUR\",\"\",\"\",\"\",\"\",\"Spending\",\"\",\"\",\"01.03.2024 09:00:00\"\n";
+        a.review.tools.other_assets = true;
+        super::tools::scene_load(
+            a,
+            "cointracking-export.csv",
+            format!("{CT_SAMPLE}{swap}").as_bytes(),
+        );
+        super::settle(a);
+        super::tools::scene_pick_tool_wallet(a);
+    }),
     // A file the tool cannot read (its columns are not CoinTracking's): the failed state.
     ("review-reconcile-tools-failed", |a| {
         reconcile(a, true);

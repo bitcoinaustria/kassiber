@@ -43,6 +43,7 @@ mod synthetic;
 pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
+pub use tax_platform::{platform_booked_fees, platform_comparison_legs, ComparisonLeg};
 mod twentyone;
 mod unclassified;
 pub use unclassified::{
