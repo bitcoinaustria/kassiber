@@ -752,17 +752,18 @@ pub(super) fn build(
         }
         let a = asset(&text(source, "asset"));
         let key = (text(source, "wallet"), a.id.clone());
-        let input = serde_json::json!({"direction":text(source,"direction"),"amount":int(source,"amount"),"fee":int(source,"fee"),"amount_includes_fee":truthy(value(source,"amount_includes_fee"))});
-        let amounts = kassiber_custody::components::review::boundary_amounts(&input)
-            .map_err(|e| AppError::new(e.code, e.message))?;
-        let amounts = kassiber_pytext::loads(&amounts.to_string()).unwrap();
-        let outbound =
-            kassiber_pytext::strip(&text(source, "direction")).to_lowercase() == "outbound";
-        let movement = number(&amounts, "wallet_movement_msat");
+        let direction = text(source, "direction");
+        let amounts = kassiber_pydecimal::RowAmounts::from_row(
+            &direction,
+            BigInt::from(int(source, "amount")),
+            BigInt::from(int(source, "fee")),
+            truthy(value(source, "amount_includes_fee")),
+        );
+        let outbound = kassiber_pydecimal::amounts::is_outbound(&direction);
         let delta = if outbound {
-            -movement.clone()
+            -amounts.wallet_movement.clone()
         } else {
-            movement.clone()
+            amounts.wallet_movement.clone()
         };
         if position < 0 {
             *observed_open.entry(key).or_default() += delta;
@@ -771,10 +772,10 @@ pub(super) fn build(
         act.count += 1;
         let flow = flows.entry(key).or_default();
         if outbound {
-            *flow.entry("outflow".into()).or_default() += number(&amounts, "principal_msat");
-            *flow.entry("fee".into()).or_default() += number(&amounts, "fee_msat");
+            *flow.entry("outflow".into()).or_default() += amounts.principal;
+            *flow.entry("fee".into()).or_default() += amounts.fee;
         } else {
-            *flow.entry("inflow".into()).or_default() += movement;
+            *flow.entry("inflow".into()).or_default() += amounts.wallet_movement;
         }
         let tx = text(source, "id");
         let empty = Facts::default();

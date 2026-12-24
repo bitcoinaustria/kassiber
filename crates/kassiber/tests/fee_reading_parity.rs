@@ -152,7 +152,10 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
                 country,
             ],
         );
-        kassiber(root, &["wallets", "create", "--label", "A", "--kind", "custom"]);
+        kassiber(
+            root,
+            &["wallets", "create", "--label", "A", "--kind", "custom"],
+        );
         kassiber(
             root,
             &[
@@ -293,7 +296,10 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
             ],
         );
         for (wallet, file) in [("a", &a_csv), ("b", &b_csv)] {
-            kassiber(root, &["wallets", "create", "--label", wallet, "--kind", "custom"]);
+            kassiber(
+                root,
+                &["wallets", "create", "--label", wallet, "--kind", "custom"],
+            );
             kassiber(
                 root,
                 &[
@@ -309,7 +315,10 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
             );
         }
         let suggest = kassiber(root, &["transfers", "suggest"]);
-        kassiber(root, &["transfers", "pair", "--tx-out", &txid, "--tx-in", &txid]);
+        kassiber(
+            root,
+            &["transfers", "pair", "--tx-out", &txid, "--tx-in", &txid],
+        );
         let listed = kassiber(root, &["transfers", "list"]);
         let mut out = serde_json::json!({
             "suggest": suggest,

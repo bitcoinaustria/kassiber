@@ -252,12 +252,13 @@ fn suggest(conn: &Connection, scope: &Scope<'_>, limit: i64) -> Result<Value> {
         }
         let tx = &matches[0];
         let amount = value(tx, "amount");
-        let mut principal = integer(&amount)?;
-        if lower(strip(text(tx, "direction"))) == "outbound"
-            && truthy(&value(tx, "amount_includes_fee"))
-        {
-            principal -= integer(&value(tx, "fee"))?;
-        }
+        let principal = kassiber_pydecimal::RowAmounts::from_row(
+            text(tx, "direction"),
+            integer(&amount)?,
+            integer(&value(tx, "fee"))?,
+            truthy(&value(tx, "amount_includes_fee")),
+        )
+        .principal;
         let exact = !matches!(value(record, "amount"), Value::Null)
             && integer(&value(record, "amount"))? == principal.abs();
         let (new, link) = upsert(

@@ -84,13 +84,19 @@ pub(super) fn matches(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<Move>>
             continue;
         };
         let fee = num(row, "fee").max(0);
-        let included = text(row, "direction") == "outbound" && num(row, "amount_includes_fee") == 1;
+        let principal = kassiber_pydecimal::RowAmounts::from_row(
+            text(row, "direction"),
+            num(row, "amount"),
+            fee,
+            num(row, "amount_includes_fee") == 1,
+        )
+        .principal;
         let payment = Payment {
             id: text(row, "id").into(),
             wallet: text(row, "wallet_id").into(),
             asset: text(row, "asset").into(),
             at,
-            amount: num(row, "amount") - if included { fee } else { 0 },
+            amount: principal,
             fee,
             unsure: false,
         };

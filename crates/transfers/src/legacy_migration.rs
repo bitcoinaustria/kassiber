@@ -533,13 +533,13 @@ fn payout_spec(row: &Value, source_hash: &str) -> RefreshResult<Value> {
     // `row_boundary_amounts(...).principal_msat` of the outbound.
     let amount = python_int_or_zero(&value(row, "out_tx_amount"))?;
     let fee = python_int_or_zero(&value(row, "out_fee"))?;
-    let principal = if kassiber_pytext::lower(kassiber_pytext::strip(&direction(row))) == "outbound"
-        && truthy(&value(row, "out_amount_includes_fee"))
-    {
-        amount - fee
-    } else {
-        amount
-    };
+    let principal = kassiber_pydecimal::RowAmounts::from_row(
+        &direction(row),
+        amount,
+        fee,
+        truthy(&value(row, "out_amount_includes_fee")),
+    )
+    .principal;
     let explicit = value(row, "out_amount");
     let reviewed = if empty(&explicit) {
         principal

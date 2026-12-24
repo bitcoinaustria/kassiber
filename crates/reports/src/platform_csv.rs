@@ -363,26 +363,25 @@ pub(super) fn table(
         } else {
             asset.code.clone()
         };
-        let input = serde_json::json!({"direction":text(source,"direction"),"amount":int(source,"amount"),"fee":int(source,"fee"),"amount_includes_fee":truthy(value(source,"amount_includes_fee"))});
-        let amounts = kassiber_custody::components::review::boundary_amounts(&input)
-            .map_err(|e| AppError::new(e.code, e.message))?;
-        let amount = |key: &str| {
-            amounts[key]
-                .as_i64()
-                .map(kassiber_pyjson::BigInt::from)
-                .unwrap_or_else(|| kassiber_pytext::parse_int(&amounts[key].to_string()).unwrap())
-        };
-        let outbound = kassiber_pytext::lower(kassiber_pytext::strip(&text(source, "direction")))
-            == "outbound";
+        let direction = text(source, "direction");
+        let amounts = kassiber_pydecimal::RowAmounts::from_row(
+            &direction,
+            i128::from(int(source, "amount")),
+            i128::from(int(source, "fee")),
+            truthy(value(source, "amount_includes_fee")),
+        );
+        let outbound = kassiber_pydecimal::amounts::is_outbound(&direction);
         // CoinTracking's amounts contain a fee in the same currency; Blockpit
         // takes it apart (docs/reference/imports.md#fees-in-these-exports).
-        let amount_text = asset.exact(&amount(if event == "fee" || target == "cointracking" {
-            "wallet_movement_msat"
-        } else {
-            "principal_msat"
-        }))?;
+        let amount_text = asset.exact(&kassiber_pyjson::BigInt::from(
+            if event == "fee" || target == "cointracking" {
+                amounts.wallet_movement
+            } else {
+                amounts.principal
+            },
+        ))?;
         let fee = if outbound && int(source, "fee") != 0 && event != "fee" {
-            asset.exact(&amount("fee_msat"))?
+            asset.exact(&kassiber_pyjson::BigInt::from(amounts.fee))?
         } else {
             String::new()
         };

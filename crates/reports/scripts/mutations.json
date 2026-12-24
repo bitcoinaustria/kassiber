@@ -6194,8 +6194,8 @@
   {
     "id": "cross-included-fee",
     "file": "crates/reports/src/cross_check.rs",
-    "find": "amount -= &fee;",
-    "replace": "amount += &fee;",
+    "find": "truthy(value(&r, \"amount_includes_fee\")),",
+    "replace": "false,",
     "expect_failing": [
       "cross_check_vectors_pin_parsing_matching_totals_and_workbooks"
     ],
@@ -7245,8 +7245,8 @@
   {
     "id": "handoff-b-fee-inclusion",
     "file": "crates/reports/src/year_handoff.rs",
-    "find": "\"amount_includes_fee\":truthy(value(source,\"amount_includes_fee\"))",
-    "replace": "\"amount_includes_fee\":false",
+    "find": "truthy(value(source, \"amount_includes_fee\")),",
+    "replace": "false,",
     "expect_failing": [
       "year_handoff_report_metadata_and_checks_match_python"
     ],
