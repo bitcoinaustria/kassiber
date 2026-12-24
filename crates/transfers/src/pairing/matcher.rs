@@ -39,6 +39,8 @@ pub(super) struct Row {
     pub asset: String,
     pub wallet_kind: String,
     pub amount: i128,
+    pub principal: i128,
+    pub fee: i128,
     pub scope: Option<(String, String, String, String)>,
     pub domain: Option<String>,
     pub seconds: Option<f64>,
@@ -149,18 +151,34 @@ impl Population {
                     .clone()
             };
             let when = st(&data, "occurred_at");
+            let direction = text(&data, "direction");
+            let raw_amount = n(&get(&data, "amount")
+                .filter(|v| truthy(v))
+                .cloned()
+                .unwrap_or(num(0)))?;
+            let raw_fee = n(&get(&data, "fee")
+                .filter(|v| truthy(v))
+                .cloned()
+                .unwrap_or(num(0)))
+            .unwrap_or(0)
+            .max(0);
+            let amounts = kassiber_pydecimal::RowAmounts::from_row(
+                &direction,
+                raw_amount,
+                raw_fee,
+                truthy(&value(&data, "amount_includes_fee")),
+            );
             let mut row = Row {
                 data: Value::Null,
                 raw,
                 id: text(&data, "id"),
                 wallet: st(&data, "wallet_id"),
-                direction: text(&data, "direction"),
+                direction,
                 asset: st(&data, "asset"),
                 wallet_kind: st(&data, "wallet_kind"),
-                amount: n(&get(&data, "amount")
-                    .filter(|v| truthy(v))
-                    .cloned()
-                    .unwrap_or(num(0)))?,
+                amount: raw_amount,
+                principal: amounts.principal,
+                fee: amounts.fee,
                 scope,
                 domain,
                 seconds: if kassiber_pytext::strip(&when) == "1970-01-01T00:00:00Z" {
@@ -240,10 +258,10 @@ fn threshold(amount: i128, pct: f64, floor: i64) -> Result<i128> {
     Ok((pct.trunc() as i128).max(i128::from(floor) * 1000))
 }
 pub(super) fn conserves(o: &Row, i: &Row) -> bool {
-    o.amount > 0
-        && i.amount > 0
-        && i.amount <= o.amount
-        && o.amount - i.amount <= threshold(o.amount, 0.01, 2500).unwrap_or(0)
+    o.principal > 0
+        && i.principal > 0
+        && i.principal <= o.principal
+        && o.principal - i.principal <= threshold(o.principal, 0.01, 2500).unwrap_or(0)
 }
 fn build(
     o: &Row,
@@ -253,16 +271,7 @@ fn build(
     kind: Option<&str>,
     e: Option<&Evidence>,
 ) -> Candidate {
-    let fee = if truthy(&value(&o.data, "amount_includes_fee")) {
-        0
-    } else {
-        n(&get(&o.data, "fee")
-            .filter(|v| truthy(v))
-            .cloned()
-            .unwrap_or(num(0)))
-        .unwrap_or(0)
-        .max(0)
-    };
+    let fee = o.fee;
     let oa = asset(&o.asset)
         .map(str::to_owned)
         .unwrap_or_else(|| kassiber_pytext::upper(&o.asset));
@@ -284,8 +293,8 @@ fn build(
         ("in_id", s(&i.id)),
         ("out_asset", s(&o.asset)),
         ("in_asset", s(&i.asset)),
-        ("out_amount_msat", num(o.amount)),
-        ("in_amount_msat", num(i.amount)),
+        ("out_amount_msat", num(o.principal)),
+        ("in_amount_msat", num(i.principal)),
         ("out_wallet_id", s(&o.wallet)),
         ("in_wallet_id", s(&i.wallet)),
         ("out_wallet_label", s(st(&o.data, "wallet_label"))),
@@ -296,7 +305,7 @@ fn build(
         ("in_occurred_at", s(st(&i.data, "occurred_at"))),
         ("confidence", s(if exact { "exact" } else { "strong" })),
         ("method", s(method)),
-        ("swap_fee_msat", num(o.amount - i.amount + fee)),
+        ("swap_fee_msat", num(o.principal - i.principal + fee)),
         ("swap_fee_kind", s("combined")),
         (
             "default_kind",
@@ -592,18 +601,18 @@ pub fn suggest(
             .filter(|&idx| {
                 !paired.contains(&rows[idx].id)
                     && !exact_ins.contains(&rows[idx].id)
-                    && rows[idx].amount > 0
+                    && rows[idx].principal > 0
                     && rows[idx].seconds.is_some()
             })
             .collect();
         entries.sort_by(|&a, &b| rows[a].seconds.partial_cmp(&rows[b].seconds).unwrap());
         for &oi in &outs {
             let o = &rows[oi];
-            if paired.contains(&o.id) || exact_outs.contains(&o.id) || o.amount <= 0 {
+            if paired.contains(&o.id) || exact_outs.contains(&o.id) || o.principal <= 0 {
                 continue;
             }
             let Some(t) = o.seconds else { continue };
-            let threshold = threshold(o.amount, options.fee_pct_max, options.fee_sats_min)?;
+            let threshold = threshold(o.principal, options.fee_pct_max, options.fee_sats_min)?;
             if options.time_window_seconds_overflow {
                 return Err(AppError::new(
                     "internal_error",
@@ -621,7 +630,7 @@ pub fn suggest(
                 if o.wallet == i.wallet || !compatible(&o.domain, &i.domain) {
                     continue;
                 }
-                let delta = o.amount - i.amount;
+                let delta = o.principal - i.principal;
                 if delta < 0 || delta > threshold {
                     continue;
                 }

@@ -243,8 +243,8 @@ fn whole(e: &Evidence, o: &Row, i: &Row) -> bool {
         && !e.route_conflict
         && !e.identity_conflict
         && !e.semantic_conflict
-        && e.send_amount == Some(o.amount)
-        && e.receive_amount == Some(i.amount)
+        && (e.send_amount == Some(o.amount) || e.send_amount == Some(o.principal))
+        && e.receive_amount == Some(i.principal)
         && conserves(o, i)
 }
 pub(super) fn pairs(
