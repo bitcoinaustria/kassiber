@@ -964,8 +964,7 @@
     if "proof" in c { page(header:none,footer:none,margin:0pt,{
       let edge = 51pt
       let width = 100% - 2*edge
-      // One pixel pitch for the two parts of the wordmark. No other artwork:
-      // this page gets printed.
+      // One pixel pitch for the two parts of the wordmark.
       let pixel = 2.4pt
       place(top + left,dx:edge,dy:150pt,block(width:width,{
         grid(columns:(auto,auto),column-gutter:7*pixel,
@@ -992,6 +991,8 @@
           text(size:8pt,font:mono,fill:muted,c.deposit)
         }
       }))
+      // Small and fading out inside the margins, because this page gets printed.
+      place(top + center,dy:372pt,pdf.artifact(image("horizon.png",width:420pt,scaling:"pixelated")))
       // KPDF1 reserves 120 pt at (51, 62) from the bottom left for this page.
       place(bottom + left,dx:edge + 120pt + 20pt,dy:-62pt,block(width:width - 140pt,height:120pt,align(horizon,{
         text(size:10.5pt,c.verify + " ")

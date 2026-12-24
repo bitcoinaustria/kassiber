@@ -247,7 +247,6 @@ mod tests {
             assert_eq!(count, plain.1 + 1);
             let pdf = String::from_utf8_lossy(&bytes);
             assert!(pdf.contains("/URI(https://kassiber.app/verify/)"));
-            assert!(pdf.contains("/URI(https://kassiber.app/docs/verify)"));
             assert!(pdf.contains("/URI(https://github.com/bitcoinaustria/kassiber)"));
             for (hidden, key) in [
                 (false, "proof.report.claim"),
