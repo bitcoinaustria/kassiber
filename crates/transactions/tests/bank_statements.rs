@@ -500,6 +500,7 @@ fn import_file(
 ) -> kassiber_transactions::bank_statements::Result<Value> {
     let request = ImportRequest {
         file: file.to_string_lossy().into_owned(),
+        expected_sha256: None,
         options,
         label: None,
         dry_run,

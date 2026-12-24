@@ -66,6 +66,7 @@ pub(super) fn handle(
                 "Select one public wallet export for this Bitcoin network",
             )
         };
+        let inbox = get(args, "inbox");
         let fields = 1 + usize::from(get(args, "script_type").is_some());
         if !matches!(args, Value::Dict(pairs) if pairs.len() == fields) {
             return Err(invalid().into());
@@ -84,13 +85,17 @@ pub(super) fn handle(
         let file = crate::imports::optional_string(args, "source_file")?;
         let input = crate::imports::optional_string(args, "wallet_material")?;
         let script = crate::imports::optional_string(args, "script_type")?;
-        let accounts = match (file, input) {
-            (Some(path), None)
+        let accounts = match (file, input, inbox) {
+            (None, None, Some(selection)) if fields == 1 => {
+                let source = kassiber_wallets::smart_import::reviewed_source(selection)?;
+                public_reader::read(&source.bytes, network)
+            }
+            (Some(path), None, None)
                 if fields == 1 && get(args, "source_file") == Some(&s(path.as_str())) =>
             {
                 public_reader::read_file(std::path::Path::new(&path), network)
             }
-            (None, Some(text)) => public_reader::read(text.as_bytes(), network),
+            (None, Some(text), None) => public_reader::read(text.as_bytes(), network),
             _ => Err(None),
         }
         .map_err(|refusal| match refusal {

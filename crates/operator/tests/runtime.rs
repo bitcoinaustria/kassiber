@@ -14,7 +14,13 @@ use kassiber_operator::Error;
 use kassiber_pyjson::{PyStr, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::{PoisonError, RwLock};
 use std::time::{Duration, Instant};
+
+/// A child that is just starting holds a copy of every open listener and lock
+/// until it executes its program. The test that starts one takes this for
+/// writing; a test that expects a closed listener or lock to be free reads it.
+static CHILD_STARTS: RwLock<()> = RwLock::new(());
 
 fn parse(text: &str) -> Value {
     kassiber_pytext::loads(text).unwrap()
@@ -160,6 +166,7 @@ fn missing_parents_get_default_modes_and_the_leaf_is_private() {
 
 #[test]
 fn owned_stale_socket_is_recovered() {
+    let _no_child = CHILD_STARTS.read().unwrap_or_else(PoisonError::into_inner);
     let dir = private_dir();
     let endpoint = dir.path().join(SOCKET_FILENAME);
     drop(kassiber_ipc::unix::bind_listener(&endpoint, 0o600, 1).unwrap());
@@ -228,9 +235,16 @@ fn managed_launch_reports_only_a_reaped_election_loser() {
     // A real detached child exercises the wait path. The launching process
     // stays alive to receive the outcome, as it does on desktop lock.
     for (exit, lost) in [(75, true), (1, false), (0, false)] {
-        kassiber_test_support::write_executable(&executable, format!("#!/bin/sh\nexit {exit}\n"))
+        let election = {
+            // Writing the file starts a child too.
+            let _child = CHILD_STARTS.write().unwrap_or_else(PoisonError::into_inner);
+            kassiber_test_support::write_executable(
+                &executable,
+                format!("#!/bin/sh\nexit {exit}\n"),
+            )
             .unwrap();
-        let election = host.launch_broker(true).unwrap();
+            host.launch_broker(true).unwrap()
+        };
         let outcome = election.recv_timeout(Duration::from_secs(5));
         if lost {
             outcome.unwrap();
@@ -245,6 +259,7 @@ fn managed_launch_reports_only_a_reaped_election_loser() {
 
 #[test]
 fn startup_lock_prevents_a_second_listener_from_touching_endpoint() {
+    let _no_child = CHILD_STARTS.read().unwrap_or_else(PoisonError::into_inner);
     let dir = private_dir();
     let mut server = listen(&overridden(dir.path())).unwrap();
     let error = listen(&overridden(dir.path())).err().unwrap();

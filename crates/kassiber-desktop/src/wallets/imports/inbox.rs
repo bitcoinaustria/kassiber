@@ -18,6 +18,7 @@ use crate::ui::{
 };
 
 mod batch;
+mod statement;
 
 const KIND: &str = "ui.wallets.inbox_preview";
 const TAG: &str = "wallets.inbox.preview";
@@ -36,7 +37,9 @@ pub(super) struct State {
     plan: Option<batch::Plan>,
     plan_scope: Option<serde_json::Value>,
     receipt: Option<batch::Receipt>,
+    /// An import the owner confirmed: its answer still counts after leaving.
     pub(super) applying: Option<Ticket>,
+    statement: Option<statement::Form>,
     failed: bool,
     hover: bool,
 }
@@ -200,10 +203,49 @@ impl Item {
             None
         }
     }
+
+    /// The digest of a file that opens its own review instead of the plan.
+    fn reviewed_apart(&self) -> Option<&str> {
+        (self.status == "needs_input" && (self.statement() || self.format == "wallet_export"))
+            .then_some(self.digest.as_deref()?)
+            .filter(|d| !d.is_empty())
+    }
+
+    fn statement(&self) -> bool {
+        matches!(self.format.as_str(), "bank_csv" | "camt053")
+    }
+}
+
+/// The previewed file for the daemon to read again. No path is shown or kept
+/// anywhere else.
+fn selection(app: &App, index: usize) -> Option<serde_json::Value> {
+    let inbox = &app.wallets.imports.inbox;
+    if !active(app) || app.prefs.hide_sensitive() || inbox.busy() {
+        return None;
+    }
+    let item = inbox.preview.as_ref()?.files.iter();
+    let digest = item
+        .filter(|i| i.index == index)
+        .find_map(Item::reviewed_apart)?;
+    Some(json!({"paths":inbox.paths,"index":index,"digest":digest}))
+}
+
+/// What a file that never joins the plan opens.
+fn review(app: &mut App, index: usize) {
+    let Some(selection) = selection(app, index) else {
+        return;
+    };
+    let inbox = &mut app.wallets.imports.inbox;
+    let files = inbox.preview.iter().flat_map(|p| &p.files);
+    if files.filter(|i| i.index == index).any(Item::statement) {
+        inbox.statement = Some(statement::Form::new(index));
+    } else {
+        crate::wallets::add::open_inbox_export(app, selection);
+    }
 }
 
 pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
-    if batch::reply(app, tag, r) {
+    if batch::reply(app, tag, r) || statement::reply(app, tag, r) {
         return;
     }
     if tag != TAG
@@ -227,11 +269,11 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         inbox.preview = Preview::deserialize(&r.data).ok();
     }
     inbox.failed = inbox.preview.is_none();
-    if !inbox
-        .preview
-        .as_ref()
-        .is_some_and(|p| p.files.iter().any(|f| f.binding().is_some()))
-    {
+    if !inbox.preview.as_ref().is_some_and(|p| {
+        p.files
+            .iter()
+            .any(|f| f.binding().or(f.reviewed_apart()).is_some())
+    }) {
         inbox.paths.clear();
     }
 }
@@ -243,6 +285,7 @@ fn source(app: &App, format: &str) -> Option<&'static crate::overview::add_conne
         !src.planned
             && match format {
                 "bip329" => src.id == "bip329",
+                "wallet_export" | "sparrow_wallet" => src.id == "descriptor",
                 "coinosv3_csv" => src.id == "coinos",
                 _ => meta(src.id).source_format == Some(format),
             }
@@ -274,6 +317,8 @@ fn reason(item: &Item) -> String {
             "connections:inbox.bank"
         }
         "review_evidence" => "connections:inbox.evidence",
+        "wallet_export" => "connections:inbox.walletExport",
+        "own_wallet_file" => "connections:inbox.sparrow",
         "map_columns" => "connections:inbox.columns",
         "choose_timezone" => "connections:inbox.timezone",
         "ambiguous" => "connections:inbox.ambiguous",
@@ -511,11 +556,28 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
     line = line.child(info);
     // Manual setup starts empty. A detected heading never grants access
     // to the original file or enables a connection.
-    if !done
+    if !done && !hidden && !inbox.busy() && item.reviewed_apart().is_some() {
+        let (index, action) = (item.index, t("connections:inbox.review"));
+        if inbox.statement.as_ref().is_none_or(|s| s.index != index) {
+            line = line.child(
+                button(
+                    tk,
+                    format!("imports-review-{index}"),
+                    Variant::Outline,
+                    Size::Sm,
+                    Some(&I::ARROW_RIGHT),
+                    &action,
+                    true,
+                )
+                .label(format!("{action} · {number}"))
+                .on_press(move |a: &mut App| review(a, index)),
+            );
+        }
+    } else if !done
         && !inbox.busy()
         && (item.status == "needs_input" || (!hidden && !item.overlaps.is_empty() && !proposed))
         && let Some(src) = src
-        && meta(src.id).source_format.is_some()
+        && (meta(src.id).source_format.is_some() || item.format == "sparrow_wallet")
     {
         let action = t("connections:inbox.setup");
         line = line.child(
@@ -538,6 +600,9 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
         .padding(tk.r(1.))
         .gap(tk.r(0.5))
         .child(line);
+    if !hidden && let Some(form) = inbox.statement.as_ref().filter(|s| s.index == item.index) {
+        card = card.child(form.view(tk, item.format == "bank_csv"));
+    }
     if !hidden
         && !done
         && item.suggested_source.is_none()
@@ -983,6 +1048,20 @@ fn complementary_exports(app: &mut App) {
     })).expect("synthetic complementary sources"));
 }
 
+/// The files that open their own review, with the statement's form open.
+pub(super) fn scene_reviews(app: &mut App) {
+    crate::wallets::scene_route(app, "/imports");
+    app.wallets.imports.inbox.paths = vec!["example".into()];
+    app.wallets.imports.inbox.preview = Some(serde_json::from_value(json!({
+        "files":[
+        {"index":1,"format":"bank_csv","status":"needs_input","reason":"review_evidence","rows":84,"digest":"example-1"},
+        {"index":2,"format":"wallet_export","status":"needs_input","reason":"wallet_export","digest":"example-2"},
+        {"index":3,"format":"sparrow_wallet","status":"needs_input","reason":"own_wallet_file"}
+        ],"truncated":false
+    })).expect("synthetic reviews"));
+    app.wallets.imports.inbox.statement = Some(statement::Form::new(1));
+}
+
 pub(super) fn scene_plan(app: &mut App) {
     scene_coverage(app);
     batch::scene(app);
@@ -1080,6 +1159,104 @@ mod tests {
             {"index":3,"format":"cointracking_csv","status":"needs_input","reason":"review_rows"},
             {"index":4,"format":"blockpit_csv","status":"blocked","reason":"withheld"}
         ],"truncated":false}),
+        );
+    }
+
+    fn reviews() -> App {
+        let mut a = start();
+        inspect(&mut a, &[PathBuf::from("private-path")]);
+        deliver(
+            &mut a,
+            KIND,
+            json!({"files":[
+            {"index":1,"format":"bank_csv","status":"needs_input","reason":"review_evidence","rows":2,"digest":"bank-hash"},
+            {"index":2,"format":"wallet_export","status":"needs_input","reason":"wallet_export","digest":"wallet-hash"},
+            {"index":3,"format":"sparrow_wallet","status":"needs_input","reason":"own_wallet_file"}
+        ],"truncated":false}),
+        );
+        a.sent.clear();
+        a
+    }
+
+    #[test]
+    fn a_statement_imports_once_by_its_reviewed_digest_and_only_when_confirmed() {
+        const IMPORT: &str = "ui.documents.import_statement";
+        let mut a = reviews();
+        // The bank panel was open before: its reads outlive leaving the page.
+        let reads = &mut a.provenance.sof.bank;
+        for q in [&mut reads.suggest, &mut reads.lines] {
+            q.current = "asked".into();
+            q.cache.insert("asked".into(), json!({}));
+        }
+        let stale = |a: &App| {
+            let reads = &a.provenance.sof.bank;
+            [&reads.suggest, &reads.lines].map(|q| q.stale.contains("asked"))
+        };
+        review(&mut a, 1);
+        assert!(a.sent.is_empty());
+        let form = a.wallets.imports.inbox.statement.as_mut().unwrap();
+        form.account = rune::TextEdit::new(" Giro ");
+        statement::submit(&mut a);
+        statement::submit(&mut a);
+        let scope = a.expected_scope();
+        assert_eq!(
+            a.sent,
+            vec![(
+                IMPORT.to_owned(),
+                json!({"inbox":{"paths":["private-path"],"index":1,"digest":"bank-hash"},"account":"Giro","expected_scope":scope})
+            )]
+        );
+        // A refusal keeps the form open for another try.
+        let id = pending(&a, IMPORT);
+        drop_answers(&mut a);
+        crate::app::tests::refuse(&mut a, &id, "validation");
+        a.pump();
+        assert!(a.wallets.imports.inbox.completed.is_empty());
+        assert!(a.wallets.imports.inbox.statement.is_some());
+        assert_eq!(stale(&a), [false, false]);
+        statement::submit(&mut a);
+        let id = pending(&a, IMPORT);
+        drop_answers(&mut a);
+        let done = json!({"lines_new":2,"lines_existing":0,"already_imported":false});
+        answer(&mut a, &id, IMPORT, done);
+        a.pump();
+        assert_eq!(a.wallets.imports.inbox.completed, vec![1]);
+        assert!(a.wallets.imports.inbox.statement.is_none());
+        assert_eq!(stale(&a), [true, true]);
+    }
+
+    #[test]
+    fn a_wallet_export_opens_the_descriptor_review_without_its_path() {
+        const READ: &str = "ui.wallets.read_public_export";
+        let mut a = reviews();
+        a.prefs.privacy = Privacy::HideAmounts;
+        review(&mut a, 2);
+        assert!(a.sent.is_empty());
+        a.prefs.privacy = Privacy::Normal;
+        review(&mut a, 2);
+        let (kind, args) = a.sent.last().unwrap();
+        assert_eq!(kind, READ);
+        assert_eq!(
+            args["inbox"],
+            json!({"paths":["private-path"],"index":2,"digest":"wallet-hash"})
+        );
+        assert!(a.ov.add_open && a.wallets.add.form.source_file.text.is_empty());
+        assert!(!a.wallets.add.form.sync_after);
+    }
+
+    #[test]
+    fn a_sparrow_wallet_file_opens_an_empty_descriptor_form_and_is_never_sent() {
+        let mut a = reviews();
+        review(&mut a, 3);
+        assert!(a.sent.is_empty() && !a.ov.add_open);
+        let src = source(&a, "sparrow_wallet").unwrap();
+        open_file_setup(&mut a, src.id);
+        assert_eq!(a.wallets.add.form_for, "descriptor");
+        assert!(a.wallets.add.form.wallet_material.text.is_empty());
+        assert!(
+            !a.sent
+                .iter()
+                .any(|(_, args)| args.to_string().contains("private-path"))
         );
     }
 

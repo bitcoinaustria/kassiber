@@ -20,6 +20,16 @@ fn items(v: &Value) -> &[Value] {
     crate::artifact_csv::list(v)
 }
 
+// Spreadsheet numbers cannot hold the full range of 11-place quantities.
+// Preserve the diagnostic report's exact asset strings for other tickers.
+fn quantity(asset: &str, raw: &Value) -> Cell {
+    match exact(raw) {
+        None => Cell::Empty,
+        Some(d) if matches!(asset, "BTC" | "L-BTC") => Cell::Btc(d),
+        Some(_) => Cell::Text(py_str(raw)),
+    }
+}
+
 /// The table id of an outcome sheet (`Only in tool` is `only_in_tool`).
 fn id(name: &str) -> &'static str {
     intern(name.to_lowercase().replace(' ', "_"))
@@ -88,10 +98,14 @@ pub fn cross_check(report: &Value, created: &str, lang: Lang) -> Document {
         .iter()
         .map(|total| {
             let income = text(total, "metric") == "income_value";
-            let figure = |key: &str| match exact(value(total, key)) {
-                None => Cell::Empty,
-                Some(d) if income => Cell::Fiat(d),
-                Some(d) => Cell::Btc(d),
+            let figure = |key: &str| {
+                if income {
+                    exact(value(total, key))
+                        .map(Cell::Fiat)
+                        .unwrap_or(Cell::Empty)
+                } else {
+                    quantity(&text(total, "asset"), value(total, key))
+                }
             };
             vec![
                 Cell::Text(text(total, "asset")),
@@ -266,7 +280,7 @@ pub fn cross_check(report: &Value, created: &str, lang: Lang) -> Document {
                             k => value(book, &k[5..]).clone(),
                         };
                         match column.kind {
-                            Kind::Btc => exact(&raw).map(Cell::Btc).unwrap_or(Cell::Empty),
+                            Kind::Btc => quantity(&py_str(&pick("asset", "asset")), &raw),
                             Kind::Fiat => exact(&raw).map(Cell::Fiat).unwrap_or(Cell::Empty),
                             _ if !truthy(&raw) => Cell::Text(String::new()),
                             _ => Cell::Text(py_str(&raw)),

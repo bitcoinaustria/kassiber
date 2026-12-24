@@ -42,6 +42,7 @@ fn book() -> (tempfile::TempDir, Book) {
     };
     let request = ImportRequest {
         file: file.to_string_lossy().into_owned(),
+        expected_sha256: None,
         options,
         label: None,
         dry_run: false,

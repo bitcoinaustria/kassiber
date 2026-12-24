@@ -392,6 +392,7 @@ fn cross_check_request(args: &Namespace) -> Value {
             "year",
             "tool_sources",
             "include_tool_wallets",
+            "include_other_assets",
             "xlsx",
         ]
         .map(|k| (k, args.get(k).cloned().unwrap_or(Value::Null))),
@@ -1137,6 +1138,7 @@ mod tests {
                 "--source",
                 "Exchange",
                 "--include-tool-wallets",
+                "--include-other-assets",
                 "--xlsx",
                 "out.xlsx",
                 "--workspace",
@@ -1161,6 +1163,7 @@ mod tests {
             "year",
             "tool_sources",
             "include_tool_wallets",
+            "include_other_assets",
             "xlsx",
         ] {
             assert_eq!(get(&payload, k), args.get(k));

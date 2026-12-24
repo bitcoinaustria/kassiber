@@ -153,7 +153,8 @@ book (`kassiber reports cross-check`). The renderer sends `tool`, `filename`
 and `source_bytes_base64` from the native picker, never a path; the daemon
 writes the bytes to a private temporary directory that is removed after the
 read. Optional `wallets`/`wallet`, integer `year`, `tool_sources` (a list) and
-`include_tool_wallets` narrow it. It is a read: stale journals and
+`include_tool_wallets` narrow it; `include_other_assets: true` also compares
+[other crypto assets](imports.md#other-crypto-assets-in-the-comparison). It is a read: stale journals and
 quarantines do not block it, and nothing is stored or sent anywhere.
 `ui.reports.export_cross_check` takes the same arguments and writes the
 comparison workbook into the managed exports directory.
@@ -1087,7 +1088,7 @@ three is an AI tool.
 
 `ui.wallets.read_public_export` is a local, desktop-only read requiring
 the unlocked book and matching `expected_scope`. Supply exactly one of
-`source_file` or `wallet_material`. For a bare extended key, resubmit
+`source_file`, `wallet_material` or a Smart Import `inbox` selection. For a bare extended key, resubmit
 the returned `bare_key` as text with an explicit `script_type`.
 The book selects the Bitcoin environment, with mainnet for an unbound
 book. Supported inputs include public Core descriptor lists, Sparrow
@@ -1554,8 +1555,12 @@ It does not open a database, move files, select a set or change credentials.
 
 [Smart Import](smart-import.md) has three native desktop operations.
 `ui.wallets.inbox_preview` accepts `paths`, a list of selected files and
-folders, and returns numbered `files` and `truncated`. Ready files include
-a SHA-256 `digest`. The two book operations require `expected_scope`, the
+folders, and returns numbered `files` and `truncated`. Ready files, bank
+statements and public wallet exports include a SHA-256 `digest`. The latter two
+open their own review: `ui.documents.import_statement` and
+`ui.wallets.read_public_export` accept `inbox` with the preview's `paths` and
+the file's `index` and `digest` instead of a path. The selection is read again
+and other bytes are refused with `import_preview_stale`. The two book operations require `expected_scope`, the
 same `paths` and `files` containing the reviewed `{index, digest}` pairs.
 `ui.wallets.inbox_plan` simulates the imports locally and returns the fresh
 scan, a `token`, proposed `items` with destinations, asset scope and counts,

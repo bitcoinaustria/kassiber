@@ -1559,7 +1559,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 }
 
 /// A source-funds write refreshes every case read (`refreshDaemonQueries`).
-fn invalidate(app: &mut App) {
+pub fn invalidate(app: &mut App) {
     let s = &mut app.provenance.sof;
     for q in [
         &mut s.preview,

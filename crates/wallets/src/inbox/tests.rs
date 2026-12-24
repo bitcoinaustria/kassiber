@@ -240,12 +240,162 @@ fn signing_material_is_never_an_import_candidate() {
     folder.put("secret", format!("{PUBLIC}\n{WORDS}"));
     let paths = std::slice::from_ref(&folder.0);
     let result = preview(paths);
-    assert_eq!(result["files"][0]["status"], "blocked");
+    // Only public keys: it opens its own review and never joins a plan.
+    assert_eq!(result["files"][0]["reason"], "wallet_export");
     assert_eq!(result["files"][1]["status"], "blocked");
     assert!(result["files"][1].get("digest").is_none());
     for marker in ["xpub", "abandon"] {
         assert!(!result.to_string().contains(marker));
     }
+}
+
+#[test]
+fn a_wallet_export_opens_its_review_once_and_never_with_private_keys() {
+    let folder = Folder::new();
+    let export = folder.put("a", format!("# Receive and change\n{PUBLIC}\n"));
+    folder.put(
+        "b",
+        json!({"descriptor":PUBLIC,"label":"private-label"}).to_string(),
+    );
+    folder.put("c", json!({"descriptor":PUBLIC,"seed":WORDS}).to_string());
+    folder.put("d", PUBLIC.replace("xpub", "xprv"));
+    folder.put("e", format!("{PUBLIC}\nnot a wallet line"));
+    let paths = std::slice::from_ref(&folder.0);
+    let result = preview(paths);
+    let files = &result["files"];
+    assert_eq!(files[0]["format"], "wallet_export", "{result}");
+    assert_eq!(files[0]["status"], "needs_input");
+    // The same accounts in another layout are the same wallet.
+    assert_eq!(files[1]["duplicate_of"], 1);
+    assert!(files[1].get("digest").is_none());
+    for i in 2..5 {
+        assert_eq!(files[i]["reason"], "private_material", "{i}");
+        assert!(files[i].get("digest").is_none());
+    }
+    for marker in ["xpub", "xprv", "abandon", "private-label"] {
+        assert!(!result.to_string().contains(marker));
+    }
+    let digest = files[0]["digest"].as_str().unwrap();
+    let source = reviewed_source(paths, 1, digest).ok().unwrap();
+    assert_eq!((source.format, &source.path), ("wallet_export", &export));
+    assert!(reviewed_source(paths, 2, digest).is_err());
+    fs::write(&export, format!("{PUBLIC}\n")).unwrap();
+    assert!(reviewed_source(paths, 1, digest).is_err());
+}
+
+#[test]
+fn an_empty_private_field_is_no_key_and_any_value_in_it_still_blocks() {
+    let export = |field: &str, value: &str| {
+        let text = format!(r#"{{"descriptor":"{PUBLIC}","{field}" : {value},"label":"x"}}"#);
+        detect::classify(text.as_bytes())
+    };
+    for field in ["xprv", "seed", "passphrase", "private_key", "mnemonic"] {
+        for empty in ["null", r#""""#] {
+            assert_eq!(export(field, empty).reason, "wallet_export", "{field}");
+        }
+        let words = format!(r#""{WORDS}""#);
+        for value in [
+            words.as_str(),
+            r#"" ""#,
+            r#""x""#,
+            "0",
+            "false",
+            "[]",
+            "{}",
+            // A later empty copy of the field does not take the value back.
+            r#""x","seed":null"#,
+            r#""" "x""#,
+        ] {
+            let item = export(field, value);
+            assert_eq!(item.reason, "private_material", "{field}: {value}");
+        }
+    }
+    // A CSV cell holding quoted JSON keeps its password.
+    let cell = CT.replace("private-comment", r#""{""password"":""hunter2""}""#);
+    assert_eq!(detect::classify(cell.as_bytes()).reason, "private_material");
+    let huge = json!({"descriptor":PUBLIC,"label":"x ".repeat(200_000)}).to_string();
+    assert_eq!(detect::classify(huge.as_bytes()).status, "blocked");
+}
+
+#[test]
+fn a_latin1_file_is_only_ever_a_screened_bank_statement() {
+    let latin1 = |text: &str| -> Vec<u8> { text.chars().map(|c| c as u8).collect() };
+    let statement = "Buchungstag;Betrag;Währung;Verwendungszweck\n01.02.2024;-50,00;EUR;Kauf\n";
+    let item = detect::classify(&latin1(statement));
+    assert_eq!((item.format, item.status), ("bank_csv", "needs_input"));
+    for text in [
+        statement.replace("Kauf", WORDS),
+        statement.replace("Kauf", "Passwort password: x"),
+        statement.replace("Kauf", "\0"),
+        STAMP.replace("private-account", "Börse"),
+        format!("# für mich\n{PUBLIC}"),
+    ] {
+        assert_eq!(detect::classify(&latin1(&text)).status, "blocked", "{text}");
+    }
+}
+
+#[test]
+fn an_export_for_another_test_network_never_hides_the_one_this_book_can_read() {
+    let mut key = bitcoin::base58::decode_check(&PUBLIC[5..116]).unwrap();
+    key[..4].copy_from_slice(&0x043587cfu32.to_be_bytes());
+    let policy = format!("wpkh({}/0/*)", bitcoin::base58::encode_check(&key));
+    let folder = Folder::new();
+    for (name, network) in [("a", "test"), ("b", "signet"), ("c", "signet")] {
+        let export = json!({"descriptor":policy,"network":network,"label":name});
+        folder.put(name, export.to_string());
+    }
+    let paths = std::slice::from_ref(&folder.0);
+    let result = preview(paths);
+    let files = &result["files"];
+    for i in [0, 1] {
+        assert_eq!(files[i]["status"], "needs_input", "{result}");
+        let digest = files[i]["digest"].as_str().unwrap();
+        assert!(reviewed_source(paths, i + 1, digest).is_ok());
+    }
+    assert_eq!(files[2]["duplicate_of"], 2);
+}
+
+#[test]
+fn a_statement_is_handed_over_as_reviewed_and_an_export_for_the_plan_never_is() {
+    let folder = Folder::new();
+    let statement = "Booking Date;Amount;Currency;Description\n2024-01-01;-50.00;EUR;example\n";
+    folder.put("bank.csv", statement);
+    folder.put("trades.csv", STAMP);
+    let paths = std::slice::from_ref(&folder.0);
+    let result = preview(paths);
+    let digest = |i: usize| result["files"][i]["digest"].as_str().unwrap();
+    let source = reviewed_source(paths, 1, digest(0)).ok().unwrap();
+    assert_eq!(source.format, "bank_csv");
+    assert_eq!(&source.bytes[..], statement.as_bytes());
+    assert_eq!(result["files"][1]["status"], "ready");
+    assert!(reviewed_source(paths, 2, digest(1)).is_err());
+}
+
+#[test]
+fn sparrows_own_wallet_files_only_lead_to_an_export() {
+    use bitcoin::base64::{engine::general_purpose::STANDARD, Engine};
+    let folder = Folder::new();
+    let old = json!({"policyType":"SINGLE","scriptType":"P2WPKH","keystores":[{"seed":WORDS}]});
+    for (name, bytes) in [
+        ("a", b"H2encrypt\n12345678SPRW1\n0123456789abcdef".to_vec()),
+        ("b.mv.db", b"H:2,block:2,blockSize:1000,format:3\0".to_vec()),
+        ("c", STANDARD.encode(b"SPRW10123456789abcdef").into_bytes()),
+        ("d.json", old.to_string().into_bytes()),
+        // Another program's database.
+        ("e.db", b"H:2,block:2,blockSize:1000,format:3\0".to_vec()),
+    ] {
+        folder.put(name, bytes);
+    }
+    let paths = std::slice::from_ref(&folder.0);
+    let result = preview(paths);
+    for i in 0..4 {
+        let row = &result["files"][i];
+        assert_eq!(row["format"], "sparrow_wallet", "{i}");
+        assert_eq!(row["reason"], "own_wallet_file");
+        assert!(row.get("digest").is_none());
+    }
+    assert_ne!(result["files"][4]["format"], "sparrow_wallet");
+    assert!(!result.to_string().contains("abandon"));
 }
 
 #[test]
