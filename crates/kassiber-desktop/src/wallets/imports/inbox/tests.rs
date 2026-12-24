@@ -412,6 +412,29 @@ fn an_answer_imports_its_file_at_once() {
     assert_eq!(sent(&a, APPLY)[0]["choices"], sent(&a, PLAN)[1]["choices"]);
 }
 
+/// Bisq's two exports ask for one time zone: one answer imports both.
+#[test]
+fn one_time_zone_answers_for_the_exports_that_go_together() {
+    let mut a = start();
+    drop_in(&mut a, &["/exports"]);
+    let files = [1, 2].map(|n| ready(n, "bisq_csv"));
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let questions = [1, 2].map(|n| json!({"index":n,"need":"timezone"}));
+    deliver(&mut a, PLAN, plan(vec![], questions.to_vec()));
+    batch::choose(&mut a, 2, |c| c.timezone = Some("Europe/Vienna".into()));
+    assert_eq!(
+        sent(&a, PLAN)[1]["choices"],
+        json!([{"index":1,"timezone":"Europe/Vienna"},{"index":2,"timezone":"Europe/Vienna"}])
+    );
+    let items = [1, 2].map(|n| {
+        let mut item = planned(n, "bisq_csv", "Bisq", None);
+        item["export_group"] = json!([1, 2]);
+        item
+    });
+    deliver(&mut a, PLAN, plan(items.to_vec(), vec![]));
+    assert_eq!(sent(&a, APPLY)[0]["selected"], json!([1, 2]));
+}
+
 /// A file that privacy mode kept out waits for Import: an answer or a drop is for its own file.
 #[test]
 fn a_go_for_one_file_leaves_the_waiting_ones() {

@@ -314,6 +314,18 @@ impl State {
         group.chain([index]).collect()
     }
 
+    /// The files that ask for the same time zone: a program's exports are written on one computer.
+    fn same_zone(&self, index: usize) -> BTreeSet<usize> {
+        let asks = |i: &&Item| matches!(self.status(i), Status::Needs(Need::Timezone, _));
+        let Some(item) = self.item(index).filter(asks) else {
+            return BTreeSet::new();
+        };
+        let rows = self.rows().into_iter().filter(asks);
+        rows.filter(|i| i.format == item.format)
+            .map(|i| i.index)
+            .collect()
+    }
+
     /// Those of them that share its wallet, so a choice is for all of them.
     fn together(&self, index: usize) -> BTreeSet<usize> {
         let entry = |i: usize| {
@@ -410,16 +422,17 @@ pub(super) fn choose(app: &mut App, index: usize, change: impl Fn(&mut Choice)) 
         return;
     };
     let answer = st.asks(item);
-    let key = item.key();
-    let linked = st.keys(st.together(index));
+    let mut linked = st.together(index);
+    linked.extend(st.same_zone(index));
+    let linked = st.keys(linked);
     let st = &mut app.wallets.imports.inbox;
     let before = st.choices.clone();
-    for key in linked {
-        change(st.choices.entry(key).or_default());
+    for key in &linked {
+        change(st.choices.entry(key.clone()).or_default());
     }
     if answer {
         st.hold();
-        st.stopped.remove(&key);
+        st.stopped.retain(|key| !linked.contains(key));
         st.go = Some(scope);
     } else if st.choices == before {
         return;
