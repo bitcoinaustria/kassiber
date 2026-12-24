@@ -72,11 +72,10 @@ fn price_in_review(c: &Connection, field: &str, figure: &str) {
     apply(c, &scope, request, NOW, &SystemSources).unwrap();
 }
 
-/// Proceeds and gain of the sale, in cents.
-fn booked(c: &Connection) -> (i64, i64) {
+/// Proceeds and gain of the sale, to the cent.
+fn booked(c: &Connection) -> (f64, f64) {
     c.query_row(
-        "SELECT CAST(round(proceeds*100) AS INTEGER), CAST(round(gain_loss*100) AS INTEGER)
-         FROM journal_entries WHERE transaction_id='sale' AND entry_type='disposal'",
+        "SELECT round(proceeds,2), round(gain_loss,2) FROM journal_entries WHERE transaction_id='sale' AND entry_type='disposal'",
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
@@ -89,7 +88,7 @@ fn typed_proceeds_and_rate_book_the_same_sale_under_either_fee_convention() {
         for (field, figure) in [("fiat_value", "650"), ("fiat_rate", "65000")] {
             let c = sale(amount, FEE, includes_fee);
             price_in_review(&c, field, figure);
-            assert_eq!(booked(&c), (650_00, 145_00), "{field} {includes_fee}");
+            assert_eq!(booked(&c), (650., 145.), "{field} {includes_fee}");
             let stored: (String, String) = c
                 .query_row(
                     "SELECT fiat_rate_exact, fiat_value_exact FROM transactions WHERE id='sale'",
@@ -109,8 +108,8 @@ fn typed_proceeds_and_rate_book_the_same_sale_under_either_fee_convention() {
 #[test]
 fn a_debit_with_an_unknown_fee_is_priced_as_a_whole() {
     for (field, figure, expected) in [
-        ("fiat_value", "650", (650_00, 145_00)),
-        ("fiat_rate", "65000", (656_50, 151_50)),
+        ("fiat_value", "650", (650., 145.)),
+        ("fiat_rate", "65000", (656.5, 151.5)),
     ] {
         let c = sale(SOLD + FEE, 0, true);
         price_in_review(&c, field, figure);
@@ -148,7 +147,7 @@ fn the_cli_price_override_prices_the_same_quantity() {
             .unwrap();
         assert_eq!((rate, held), (65_000., 0), "{figure}");
         if amount > 0 {
-            assert_eq!(booked(&c), (650_00, 145_00));
+            assert_eq!(booked(&c), (650., 145.));
         }
     }
 }
