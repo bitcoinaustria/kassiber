@@ -187,6 +187,8 @@ fn tables_match_python() {
         ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
         // A desktop-only read that can ask the wallet's own server.
         ("ui.transactions.raw", "wallets.reveal_descriptor"),
+        // The user's private names for addresses, for the desktop only.
+        ("ui.wallets.labels", "wallets.reveal_descriptor"),
         ("ui.wallets.sync_checked", "ui.wallets.sync"),
         (
             "ui.connections.exchange.create",
