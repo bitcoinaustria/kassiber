@@ -1495,6 +1495,8 @@ impl App {
                 tag,
                 "app.revision"
                     | "custody.economics.list"
+                    | "custody.payments.read"
+                    | "custody.payments.plan"
                     | "txs.timeline"
                     | "txs.timeline.paths"
                     | "shell.resolve"

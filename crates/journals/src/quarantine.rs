@@ -48,32 +48,6 @@ const CATEGORIES: [&str; 7] = [
     "unsupported",
     DOWNSTREAM,
 ];
-const GENERIC_OUTBOUND_KINDS: [&str; 8] = [
-    "",
-    "withdrawal",
-    "withdraw",
-    "send",
-    "sent",
-    "transfer",
-    "transfer_out",
-    "unknown",
-];
-/// `transaction_kinds.INBOUND_KIND_TO_RP2_TYPE` keys.
-const INBOUND_KINDS: [&str; 12] = [
-    "buy",
-    "airdrop",
-    "hardfork",
-    "hard_fork",
-    "income",
-    "interest",
-    "lending_interest",
-    "mining",
-    "mining_reward",
-    "routing_income",
-    "staking",
-    "wages",
-];
-
 #[derive(Clone, Copy)]
 struct Info {
     category: &'static str,
@@ -1169,11 +1143,7 @@ fn assumptions(
             .filter(|row| {
                 let kind = normalized_kind(row);
                 !held.contains(&py_str(&py(row.get("transaction_id"))))
-                    && if outbound {
-                        GENERIC_OUTBOUND_KINDS.contains(&kind.as_str())
-                    } else {
-                        !INBOUND_KINDS.contains(&kind.as_str())
-                    }
+                    && kassiber_transactions::kinds::unclassified(!outbound, &kind)
             })
             .collect();
         let mut total = BigInt::from(0);

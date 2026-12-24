@@ -47,7 +47,35 @@ fn args(ns: &Namespace) -> Value {
     dict(pairs)
 }
 
+/// The payments `bank-lines p2p` names: stored lines, or one by its facts.
+fn payments(ns: &Namespace) -> Value {
+    let mut named = match ns.get("line") {
+        Some(Value::List(ids)) => ids
+            .iter()
+            .map(|id| dict([("line_id", id.clone())]))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let given = |name| ns.get(name).filter(|value| **value != Value::Null);
+    let facts: Vec<_> = ["amount", "currency", "booking_date"]
+        .into_iter()
+        .filter_map(|name| given(name).map(|value| (name, value.clone())))
+        .collect();
+    if !facts.is_empty() {
+        named.push(dict(facts));
+    }
+    let mut args = dict([("payments", Value::List(named))]);
+    if let Some(days) = given("days") {
+        kassiber_envelope::set(&mut args, "days", days.clone());
+    }
+    args
+}
+
 pub fn execute(book: &mut dyn Book, kind: &str, ns: &Namespace) -> Result<Value, AppError> {
-    let command = Command::from_args(kind, &args(ns))?;
+    let args = match kind {
+        "ui.source_funds.bank_lines.p2p" => payments(ns),
+        _ => args(ns),
+    };
+    let command = Command::from_args(kind, &args)?;
     book.bank_statements(ns.get("workspace"), ns.get("profile"), &command)
 }

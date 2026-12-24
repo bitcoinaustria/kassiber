@@ -155,6 +155,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.documents.rollback_statement",
     "ui.source_funds.bank_lines.list",
     "ui.source_funds.bank_lines.suggest",
+    "ui.source_funds.bank_lines.p2p",
+    kassiber_transactions::bank_statements::P2P_STATEMENT,
     "ui.source_funds.bank_lines.accept",
     "ui.source_funds.bank_lines.reject",
     "ui.source_funds.evidence.inspect",
