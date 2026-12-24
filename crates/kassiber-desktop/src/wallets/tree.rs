@@ -286,6 +286,9 @@ impl FirstMatch {
 
 fn logo(a: &App, cx: &Cx<App>, tk: &Tk, c: &Conn) -> El {
     let size = tk.r(1.1);
+    if let Some(icon) = super::icon::badge(a, tk, c, size) {
+        return icon;
+    }
     let bytes = match c.asset_label() {
         "LN-BTC" => logos::LIGHTNING,
         "LBTC" => logos::LIQUID,

@@ -326,6 +326,7 @@ pub struct State {
     pub reveal: Option<RevealForm>,
     output: Option<Box<descriptor::Output>>,
     pub archive: Option<archive::ArchiveForm>,
+    pub icon: Option<super::icon::Choice>,
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
     pub rollback: Option<Rollback>,
@@ -961,6 +962,8 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             d.delete = None;
         } else if d.archive.is_some() {
             d.archive = None;
+        } else if d.icon.is_some() {
+            d.icon = None;
         } else if d.output.is_some() {
             d.output = None;
         } else if d.reveal.is_some() {
@@ -1517,6 +1520,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         );
     }),
     ("wallets-detail-spending", |a| open_by_label(a, SPENDING)),
+    ("wallets-detail-icon", |a| {
+        open_by_label(a, SPENDING);
+        super::icon::scene(a);
+    }),
     ("wallets-detail-spending-addresses", |a| {
         open_by_label(a, SPENDING);
         addresses::scene(a);

@@ -173,7 +173,7 @@ pub fn provider(c: &Conn) -> Option<&'static crate::overview::add_connection::So
 /// no frame (the owner removed the web's bordered muted tile), Core Lightning on its dark brand
 /// tile, with an optional status dot. A wallet from a known
 /// provider shows that provider's logo instead, with its rail as a small mark in the corner
-/// when it is Lightning or Liquid. Hidden from AT.
+/// when it is Lightning or Liquid. A picture the user chose replaces the logo. Hidden from AT.
 pub fn asset_badge(
     app: &App,
     cx: &Cx<App>,
@@ -228,22 +228,26 @@ pub fn asset_badge_at(
     } else {
         provider(c)
     };
-    let (img, fill) = match brand {
-        Some(src) => (
+    let icon = super::icon::badge(app, tk, c, side);
+    // A picture or a provider tile marks its rail in the corner where the rail is not plain
+    // bitcoin.
+    let marks_rail = icon.is_some() || brand.is_some();
+    let (img, fill) = match (icon, brand) {
+        (Some(icon), _) => (icon, None),
+        (None, Some(src)) => (
             crate::wallets::add::picker::art_at(app, scale, tk, src, art, side - 2.0, tk.r(1.0)),
             match src.frame {
                 crate::overview::add_connection::Frame::Fill(c) => Some(h(c)),
                 crate::overview::add_connection::Frame::Default => fill,
             },
         ),
-        None => (logos::fitted_at(app, scale, logo, art, side - 2.0), fill),
+        _ => (logos::fitted_at(app, scale, logo, art, side - 2.0), fill),
     };
-    // A provider tile marks its rail in the corner where the rail is not plain bitcoin.
-    let rail_mark = brand.and(match asset {
-        "LN-BTC" => Some(logos::LIGHTNING),
-        "LBTC" => Some(logos::LIQUID),
+    let rail_mark = match asset {
+        "LN-BTC" if marks_rail => Some(logos::LIGHTNING),
+        "LBTC" if marks_rail => Some(logos::LIQUID),
         _ => None,
-    });
+    };
     // No frame of its own: the logo stands alone; a brand tile (Lightning kinds, a provider's
     // own colour) keeps its fill so a light logo stays legible.
     let mut b = row()

@@ -32,6 +32,7 @@ pub mod conn;
 pub mod coverage;
 pub mod detail;
 pub mod groups;
+pub mod icon;
 pub mod imports;
 pub mod list;
 pub mod node;

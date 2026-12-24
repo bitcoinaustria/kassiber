@@ -1208,6 +1208,12 @@ original wallet before choosing **Save wallet**. A new unbound book defaults
 to mainnet. Select the correct book network before importing test-family
 keys. Checking an export is local. Sync after saving is opt-in.
 
+**More → Wallet icon** gives a wallet a picture and a color. It replaces the
+logo in the wallet list, in the sidebar and on the wallet's page. The choice
+stays on this device, in the desktop preferences: two numbers under a hash of
+the book and the wallet, without a name. Hiding amounts shows the usual logo
+again, and **Use default** removes the choice.
+
 For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
 show the checksummed public descriptor as text or QR, copy it for 30 seconds,
 or save it to a new `.txt` file. Large descriptors use rotating BBQr frames
