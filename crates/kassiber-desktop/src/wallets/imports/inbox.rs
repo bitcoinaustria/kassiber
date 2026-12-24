@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::{items, meta};
 use crate::app::{App, Reply, Ticket};
 use crate::i18n::t;
-use crate::wallets::add;
+use crate::wallets::{add, columns};
 
 mod batch;
 mod list;
@@ -382,6 +382,14 @@ fn open_file(app: &mut App, index: usize) {
     // Sparrow's own file is never opened: its descriptor is pasted.
     let path = own_path(st, item).filter(|_| format != "sparrow_wallet");
     let name = item.name.clone();
+    if matches!(st.status(item), batch::Status::Needs(Need::Columns, _)) {
+        let source = match (path, name, selection) {
+            (Some(path), ..) => columns::Source::File(path.clone()),
+            (None, Some(name), Some(selection)) => columns::Source::Inbox { name, selection },
+            _ => return,
+        };
+        return columns::open_row(app, source, key);
+    }
     let file = match (path, name, selection) {
         _ if format == "sparrow_wallet" => None,
         (Some(path), ..) => Some(add::InboxFile {

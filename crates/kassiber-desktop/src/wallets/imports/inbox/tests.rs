@@ -613,15 +613,6 @@ fn a_sparrow_wallet_file_opens_an_empty_descriptor_form_and_is_never_sent() {
 #[test]
 fn a_setup_opens_with_the_file_already_in_it() {
     let mut a = reviews();
-    open_file(&mut a, 4);
-    let picked = json!({"paths":["/private"],"index":4,"digest":"hash-4"});
-    assert_eq!(a.wallets.add.form_for, "generic-ledger");
-    assert_eq!(a.wallets.add.form.source_file.text, "otc.csv");
-    assert_eq!(
-        sent(&a, "ui.wallets.ledger_preview"),
-        vec![&json!({"inbox":picked})]
-    );
-    let mut a = reviews();
     open_file(&mut a, 5);
     assert_eq!(a.wallets.add.form_for, "bip329");
     assert_eq!(a.wallets.add.form.bip329_file.text, "labels.jsonl");
@@ -639,6 +630,33 @@ fn a_setup_opens_with_the_file_already_in_it() {
     st(&mut a).paths = vec!["/a/labels.jsonl".into(), "/b/labels.jsonl".into()];
     open_file(&mut a, 5);
     assert_eq!(a.wallets.add.form.bip329_file.text, "labels.jsonl");
+}
+
+/// An unknown table opens the column page with the file already read, and its import takes it off
+/// the list.
+#[test]
+fn an_unknown_table_opens_its_columns_and_leaves_the_list_once_imported() {
+    const MATCH: &str = "ui.wallets.table_match";
+    let mut a = reviews();
+    a.onboarding.identity = Some(Default::default());
+    open_file(&mut a, 4);
+    assert_eq!(a.route.path(), columns::ROUTE);
+    let picked = json!({"paths":["/private"],"index":4,"digest":"hash-4"});
+    assert_eq!(sent(&a, MATCH), vec![&json!({"inbox":picked})]);
+    assert!(!a.ov.add_open);
+    // Back undone: it still waits.
+    a.navigate("/imports");
+    assert!(st(&mut a).item(4).is_some() && !st(&mut a).completed.contains("hash-4"));
+    // Chosen directly, the daemon reads the path itself, whatever the size.
+    st(&mut a).paths = vec!["/private/otc.csv".into(), "/other".into()];
+    a.sent.clear();
+    open_file(&mut a, 4);
+    assert_eq!(
+        sent(&a, MATCH),
+        vec![&json!({"source_file":"/private/otc.csv"})]
+    );
+    finished(&mut a, "hash-4");
+    assert!(st(&mut a).completed.contains("hash-4"));
 }
 
 /// A file found in a folder has no path to sync from: its setup creates the wallet, imports the
