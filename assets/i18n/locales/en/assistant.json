@@ -634,7 +634,12 @@
       "p2pBuy": "Purchase",
       "p2pSell": "Sale",
       "p2pFee": "network fee {{fee}}",
-      "p2pReplaces": "Replaces your price {{price}}"
+      "p2pReplaces": "Replaces your price {{price}}",
+      "p2pRivals_one": "{{count}} other payment could be meant instead.",
+      "p2pRivals_other": "{{count}} other payments could be meant instead.",
+      "p2pCandidates_one": "{{count}} transaction fits this payment.",
+      "p2pCandidates_other": "{{count}} transactions fit this payment.",
+      "p2pListed": "Another payment of the same comparison could be meant instead."
     },
     "tax": {
       "title": "Tax change by year",

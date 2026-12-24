@@ -674,6 +674,26 @@ fn p2p_lines(trade: &Value) -> [String; 2] {
     ]
 }
 
+/// Why this trade may be another one.
+fn p2p_doubts(trade: &Value) -> Vec<String> {
+    let n = |key: &str| trade[key].as_u64().unwrap_or(0) as usize;
+    let mut doubts = Vec::new();
+    if n("rivals") > 0 {
+        doubts.push(tc("assistant:review.op.p2pRivals", n("rivals"), &[]));
+    }
+    if n("candidates") > 1 {
+        doubts.push(tc(
+            "assistant:review.op.p2pCandidates",
+            n("candidates"),
+            &[],
+        ));
+    }
+    if doubts.is_empty() && trade["alone"] == true && trade["replaces"].is_null() {
+        doubts.push(t("assistant:review.op.p2pListed"));
+    }
+    doubts
+}
+
 /// The price the owner typed that this trade replaces.
 fn p2p_replaced(trade: &Value) -> Option<String> {
     let old = trade["replaces"].as_object()?;
@@ -793,9 +813,9 @@ fn operation_view(
             for line in p2p_lines(&op["trade"]) {
                 li = li.child(crate::ui::sensitive(line, tk.txs(400.0), tk.fg, hide).wrap());
             }
-            if let Some(price) = p2p_replaced(&op["trade"]) {
-                li =
-                    li.child(crate::ui::sensitive(price, tk.tsm(500.0), tk.warn.text, hide).wrap());
+            let replaced = p2p_replaced(&op["trade"]);
+            for line in p2p_doubts(&op["trade"]).into_iter().chain(replaced) {
+                li = li.child(crate::ui::sensitive(line, tk.tsm(500.0), tk.warn.text, hide).wrap());
             }
             vec![]
         }
@@ -2013,6 +2033,16 @@ mod tests {
         );
         assert!(p2p_lines(&replacing)[0].starts_with(&t("assistant:review.op.p2pBuy")));
         assert!(p2p_replaced(&replacing).unwrap().contains("940 EUR"));
+        assert!(p2p_doubts(&replacing).is_empty());
+        let mut doubtful = trade("-1000.00", Value::Null);
+        assert_eq!(p2p_doubts(&doubtful), [t("assistant:review.op.p2pListed")]);
+        doubtful["rivals"] = json!(2);
+        doubtful["candidates"] = json!(3);
+        let doubts = p2p_doubts(&doubtful);
+        assert!(
+            doubts[0].contains('2') && doubts[1].contains('3'),
+            "{doubts:?}"
+        );
     }
 
     #[test]

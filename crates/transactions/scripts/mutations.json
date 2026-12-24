@@ -212,8 +212,8 @@
   {
     "id": "metadata-revert-field-selection",
     "file": "crates/transactions/src/metadata/history.rs",
-    "find": "fields.retain(|row| text(row, \"field\") == field);",
-    "replace": "fields.retain(|row| text(row, \"field\") != field);",
+    "find": "if !fields.iter().any(|row| text(row, \"field\") == field) {",
+    "replace": "if false {",
     "expect_failing": [
       "reverts_append_one_forward_event_and_repeating_is_a_noop"
     ],

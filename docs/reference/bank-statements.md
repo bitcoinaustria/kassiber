@@ -148,7 +148,7 @@ Name one payment alone to see the movements that do not fit, with `reasons`:
 | Reason | Meaning |
 | --- | --- |
 | `classified` | Someone already said what it was. Plain receipts and sends, and Lightning invoices and payments as LND, Core Lightning or Phoenix record them, are still open. |
-| `priced` | It carries a price from an import or of unknown origin. A cached market price or one typed by the owner does not count. |
+| `priced` | It carries a price from an import or of unknown origin. A cached market price or one typed by the owner does not count. A Phoenix export names a price for many of its payments, and those are not compared. |
 | `linked` | A transfer, swap, custody review, loan, source of funds or bank line explains it. |
 | `repeated` | Another movement has the same reference or payment hash. |
 | `unconfirmed` | No block holds it yet, so another one can still replace it. |
@@ -167,7 +167,7 @@ Pass the `operation` of a movement unchanged to `review plan`, look at the
 effects, and confirm with `review apply`. Several trades fit into one plan.
 
 ```json
-[{"type": "p2p_trade", "transaction_id": "...", "trade": {"payment": {"amount": "700.00", "...": "..."}, "alone": false}}]
+[{"type": "p2p_trade", "transaction_id": "...", "trade": {"payment": {"amount": "700.00", "...": "..."}, "rivals": 0, "candidates": 1, "alone": false}}]
 ```
 
 Booking sets two things on the transaction, through the ordinary price edit:
@@ -179,19 +179,27 @@ transaction's. The trade appears in [Matches](desktop.md#matches-and-transfers)
 under the provider `P2P`.
 
 - **Checked twice.** The preview and the write both compare the payment again.
-  If the amount, the fee, the price or another record changed, nothing is
-  booked (`review_case_changed`). Times are not checked, because a
+  If the amount, the fee, the price, another record, or the number of `rivals`
+  in the book or of fitting `candidates` changed, nothing is booked (`review_case_changed`). Times are not checked, because a
   confirmation may still move them.
 - **Confirmed alone.** `alone` is true if another payment or another movement
   could be meant, or if the trade `replaces` a price typed by the owner. Such a
   trade is refused in a plan with others.
 - **One payment, one trade.** The price on the transaction is the only record
-  of a booking (`pricing_method` `p2p_payment`, with the booking day and the
-  bank line in `pricing_external_ref`). While it stands, its bank line is used
+  of a booking: `pricing_method` `p2p_payment`, with day, amount, currency and
+  bank line in `pricing_external_ref`. While it stands, its bank line is used
   and the payment is a rival of every equal payment typed or dated differently.
-- **Undo** is the undo of that edit in the transaction's history. The payment
-  is free again once its price is undone, replaced or deleted with the
-  transaction, also after a confirmation, a reset or a new link.
+  A booking uses up its own bank line or, if that is not stored, one payment of
+  the same day, amount and currency: a payment that was typed first and imported
+  later, or a statement that was rolled back and imported again.
+- **Undo** is the undo of that edit in the transaction's history. A booked
+  price is one unit, so undoing one of its price fields undoes them all. The
+  payment is free again once its price is undone, replaced or deleted with the
+  transaction, also after a confirmation or a new link. Undoing an undo is
+  refused if the payment is booked for another transaction by then.
+- **After "Reset book data"** a used payment looks free until the wallets are
+  imported or synced again, because the booking returns with its transaction.
+  Compare payments only after that.
 
 ## In the desktop
 

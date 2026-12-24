@@ -1,5 +1,6 @@
 //! Append-only edit history, filtered browsing and forward-edit reverts.
 use super::*;
+use crate::bank_statements::p2p::{can_return, BOOKED};
 use kassiber_envelope::redaction::redact_secret_value;
 use kassiber_envelope::{py_str, truthy};
 use kassiber_store::rusqlite::{params_from_iter, types::Value as SqlValue};
@@ -264,8 +265,20 @@ pub(super) fn revert(
                     .with_details(dict([("field", s(field))])),
             );
         }
-        fields.retain(|row| text(row, "field") == field);
-        if fields.is_empty() {
+        // A payment is booked and freed with its whole price.
+        let is_price = |name: &str| FIELDS.iter().any(|f| f.0 == name && f.2 == "pricing");
+        let whole = is_price(field)
+            && fields.iter().any(|row| {
+                text(row, "field") == "pricing_method"
+                    && ["before_value", "after_value"]
+                        .map(|key| load(&value(row, key)))
+                        .contains(&s(BOOKED))
+            });
+        fields.retain(|row| {
+            let name = text(row, "field");
+            name == field || whole && is_price(name)
+        });
+        if !fields.iter().any(|row| text(row, "field") == field) {
             return Err(
                 AppError::new("validation", "history event did not change that field")
                     .with_details(dict([("event_id", s(event)), ("field", s(field))])),
@@ -273,7 +286,7 @@ pub(super) fn revert(
         }
     }
     let mut changes = Vec::new();
-    let mut updates = Vec::new();
+    let mut updates: Vec<(String, Value)> = Vec::new();
     let mut next_tags = None;
     let mut reverted = Vec::new();
     for row in &fields {
@@ -346,6 +359,10 @@ pub(super) fn revert(
     let reason = clean_reason(Some(
         reason.filter(|s| !s.is_empty()).unwrap_or(&default_reason),
     ))?;
+    let restored = |column: &str| {
+        let update = updates.iter().find(|(name, _)| name == column);
+        update.map_or_else(|| value(&tx, column), |(_, after)| after.clone())
+    };
     let changed = !changes.is_empty() && changes.iter().any(|(f, _, _)| *f != "pricing_fetched_at");
     if changed
         && updates.iter().any(|(column, _)| {
@@ -359,13 +376,11 @@ pub(super) fn revert(
         })
     {
         // History reverts bypass the ordinary pricing payload normalizer.
-        validate_transaction_price(text(&tx, "id"), &|field| {
-            updates
-                .iter()
-                .rev()
-                .find(|(column, _)| column == field)
-                .map_or_else(|| value(&tx, field), |(_, after)| after.clone())
-        })?;
+        validate_transaction_price(text(&tx, "id"), &restored)?;
+    }
+    if changed && updates.contains(&("pricing_method".into(), s(BOOKED))) {
+        let reference = py_str(&restored("pricing_external_ref"));
+        can_return(conn, scope, text(&tx, "id"), &reference)?;
     }
     let new_event = if changed {
         s(atomic(conn, || {

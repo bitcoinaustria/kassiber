@@ -53,6 +53,7 @@ fn book_with(rows: &[&str], fee_inside: bool) -> Sandbox {
 }
 
 const RECEIPT: &str = "aa01,2025-03-03T10:00:00Z,2025-03-03T10:20:00Z,inbound,BTC,0.02,0,";
+const NEAR: &str = "aa02,2025-03-03T18:00:00Z,2025-03-03T18:20:00Z,inbound,BTC,0.0202,0,";
 const SALE: &str = "cc01,2025-06-01T10:00:00Z,2025-06-01T10:30:00Z,outbound,BTC,0.01,0.0001,";
 
 fn tx(book: &Sandbox, external: &str) -> String {
@@ -129,21 +130,28 @@ fn trade(book: &Sandbox, payment: Value, external: &str) -> String {
     event.as_str().unwrap().to_owned()
 }
 
-fn undo(book: &Sandbox, external: &str, event: &str) {
+/// The answer of an undo of one edit, or of one field in it.
+fn revert(book: &Sandbox, external: &str, event: &str, field: Option<&str>) -> Value {
     let id = tx(book, external);
-    let done = book
-        .machine(&[
-            "metadata",
-            "records",
-            "history",
-            "revert",
-            "--transaction",
-            &id,
-            "--event",
-            event,
-        ])
-        .json();
+    let mut args = vec!["metadata", "records", "history", "revert"];
+    args.extend(["--transaction", &id, "--event", event]);
+    args.extend(field.iter().flat_map(|field| ["--field", field]));
+    book.machine(&args).json()
+}
+
+/// The event ID of an undo that worked.
+#[track_caller]
+fn undo(book: &Sandbox, external: &str, event: &str) -> String {
+    let done = revert(book, external, event, None);
     assert_eq!(done["data"]["updated"], true, "{done}");
+    done["data"]["history_event_id"].as_str().unwrap().into()
+}
+
+/// `reason candidates rivals` of one payment.
+fn seen(book: &Sandbox, payment: &Value) -> String {
+    let row = &compare(book, std::slice::from_ref(payment))["rows"][0];
+    let reason = row["reason"].as_str().unwrap_or("open");
+    format!("{reason} {} {}", row["candidates"], row["rivals"])
 }
 
 fn code(answer: &Value) -> &str {
@@ -256,8 +264,7 @@ fn a_statement_picked_in_the_desktop_is_read_and_its_trade_booked_without_an_imp
 
 #[test]
 fn one_payment_never_prices_two_trades() {
-    let near = "aa02,2025-03-03T18:00:00Z,2025-03-03T18:20:00Z,inbound,BTC,0.0202,0,";
-    let book = book(&[RECEIPT, near]);
+    let book = book(&[RECEIPT, NEAR]);
     let event = trade(&book, paid("-1000", "2025-03-03"), "aa01");
     // The bank dates the same payment one day later.
     let lines = import(
@@ -289,10 +296,136 @@ fn one_payment_never_prices_two_trades() {
 }
 
 #[test]
+fn a_booked_line_is_still_that_payment_after_its_statement_was_imported_again() {
+    let book = book(&[RECEIPT, NEAR]);
+    let statement = [("04.03", "-1.000,00", "A")];
+    let line = import(&book, &statement).remove(0);
+    trade(&book, line.clone(), "aa01");
+    assert_eq!(seen(&book, &line), "payment_used 0 0");
+    let imports = book.query_strings("SELECT id FROM bank_statement_imports");
+    let rollback = ["documents", "rollback-statement", "--import", &imports[0]];
+    let gone = book.machine(&[&rollback[..], &["--confirm"]].concat());
+    assert!(gone.json()["data"].is_object());
+    let again = import(&book, &statement).remove(0);
+    assert_ne!(line, again);
+    assert_eq!(seen(&book, &again), "payment_used 0 0");
+}
+
+#[test]
+fn a_booked_payment_uses_up_one_of_two_equal_lines_that_are_imported_later() {
+    let book = book(&[RECEIPT, NEAR]);
+    let payment = paid("-1000", "2025-03-03");
+    trade(&book, payment.clone(), "aa01");
+    let statement = [("03.03", "-1.000,00", "A"), ("03.03", "-1.000,00", "B")];
+    let lines = import(&book, &statement);
+    let mut both: Vec<_> = lines.iter().map(|line| seen(&book, line)).collect();
+    both.sort();
+    // The other one is still open, to be confirmed alone.
+    assert_eq!(both, ["open 1 1", "payment_used 0 1"]);
+    // Typed again, it is the booked one or the other line, each counted once.
+    assert_eq!(seen(&book, &payment), "open 1 2");
+}
+
+#[test]
+fn undoing_one_field_of_a_booked_price_undoes_the_price_and_frees_the_payment() {
+    let book = book(&[RECEIPT, NEAR]);
+    let line = import(&book, &[("03.03", "-1.000,00", "A")]).remove(0);
+    let prices = "SELECT CAST(count(coalesce(fiat_value,fiat_rate,fiat_value_exact,fiat_rate_exact,pricing_method,pricing_external_ref)) AS TEXT) FROM transactions";
+    for payment in [line, paid("-1000", "2025-03-05")] {
+        let free = seen(&book, &payment);
+        for field in [
+            "fiat_value",
+            "fiat_rate",
+            "pricing_method",
+            "pricing_external_ref",
+        ] {
+            let event = trade(&book, payment.clone(), "aa01");
+            assert_ne!(seen(&book, &payment), free);
+            // The kind is no part of the price.
+            for (undone, left) in [("kind", "1"), (field, "0")] {
+                let done = revert(&book, "aa01", &event, Some(undone));
+                assert_eq!(done["data"]["updated"], true, "{field}: {done}");
+                assert_eq!(book.query_strings(prices), [left], "{field}");
+            }
+            assert_eq!(seen(&book, &payment), free, "{field}");
+        }
+    }
+}
+
+#[test]
+fn an_undone_booking_comes_back_only_while_its_payment_is_free() {
+    let book = book(&[RECEIPT, NEAR]);
+    let payment = paid("-1000", "2025-03-03");
+    let event = trade(&book, payment.clone(), "aa01");
+    let undone = undo(&book, "aa01", &event);
+    let back = undo(&book, "aa01", &undone);
+    assert_eq!(seen(&book, &payment), "open 1 1");
+    undo(&book, "aa01", &back);
+    trade(&book, payment, "aa02");
+    for field in [None, Some("fiat_value")] {
+        let refused = revert(&book, "aa01", &undone, field);
+        assert_eq!(code(&refused), "conflict", "{refused}");
+    }
+    assert_eq!(
+        book.query_strings(
+            "SELECT external_id FROM transactions WHERE pricing_method='p2p_payment'"
+        ),
+        ["aa02"]
+    );
+}
+
+#[test]
+fn a_doubtful_trade_is_shown_again_when_its_doubts_changed() {
+    let other = "aa03,2025-03-02T10:00:00Z,2025-03-02T10:00:00Z,inbound,BTC,0.0201,0,";
+    let book = book(&[RECEIPT, NEAR, other]);
+    let compared = compare(&book, &[paid("-1000", "2025-03-04")]);
+    let old = operation(&book, &compared, 0, "aa02");
+    assert_eq!(old["trade"]["candidates"], 3);
+    trade(&book, paid("-1000", "2025-03-03"), "aa01");
+    assert_eq!(code(&plan(&book, &[old])), "review_case_changed");
+}
+
+#[test]
+fn a_booking_that_moved_to_another_copy_of_the_wallet_still_uses_the_payment() {
+    // Copies are recognized by real transaction IDs.
+    let id = |n: usize| format!("{n:064x}");
+    let receipt = |n: usize| {
+        format!(
+            "{},2025-01-0{n}T10:00:00Z,2025-01-0{n}T10:20:00Z,inbound,BTC,0.0{n},0,buy",
+            id(n)
+        )
+    };
+    let mut rows: Vec<_> = (1..=5).map(receipt).collect();
+    let sale = id(9);
+    let sent = SALE.replace("cc01", &sale);
+    let book = book(&[&rows[0], &rows[1], &rows[2], &sent]);
+    let payment = paid("700", "2025-06-01");
+    trade(&book, payment.clone(), &sale);
+    // The other copy knows more and counts the fee inside the amount.
+    rows.push(sent.replace(",0.01,", ",0.0101,"));
+    wallet(&book, "Copy");
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    csv(&book, "Copy", &rows, true);
+    let copy = "SELECT t.id FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.label='Copy' AND t.direction='outbound'";
+    let noted = daemon(
+        &book,
+        "ui.transactions.metadata.update",
+        json!({"transaction": book.query_strings(copy).remove(0), "note": "mine"}),
+    );
+    assert!(noted["data"].is_object(), "{noted}");
+    book.machine(&["journals", "process"]).json();
+    book.machine(&["wallets", "delete", "--wallet", "Own", "--cascade"])
+        .json();
+    // The rate moved over, the total did not: the amounts differ by the fee.
+    let left = "SELECT coalesce(pricing_method,'none')||' '||coalesce(fiat_value_exact,'no total') FROM transactions WHERE direction='outbound'";
+    assert_eq!(book.query_strings(left), ["p2p_payment no total"]);
+    assert_eq!(seen(&book, &payment), "open 0 1");
+}
+
+#[test]
 fn two_equal_payments_on_one_day_are_two_payments() {
-    let twin = "aa02,2025-03-03T18:00:00Z,2025-03-03T18:20:00Z,inbound,BTC,0.0202,0,";
     let shop = "bb01,2025-03-03T19:00:00Z,2025-03-03T19:00:00Z,inbound,BTC,0.021,0,buy";
-    let book = book(&[RECEIPT, twin, shop]);
+    let book = book(&[RECEIPT, NEAR, shop]);
     let lines = import(
         &book,
         &[
