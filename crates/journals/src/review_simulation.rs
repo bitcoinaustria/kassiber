@@ -423,14 +423,22 @@ fn term_operation(
                 ]),
                 sources,
             )?;
-            Ok(dict([
-                ("pair_id", value(&pair, "id")),
-                ("transaction_ids", ids),
-                ("kind", value(&pair, "kind")),
-                ("policy", value(&pair, "policy")),
-            ]))
+            Ok(pair_result(&pair))
         }
     }
+}
+
+fn pair_result(pair: &Value) -> Value {
+    let legs = ["out_transaction_id", "in_transaction_id"];
+    dict([
+        ("pair_id", value(pair, "id")),
+        (
+            "transaction_ids",
+            Value::List(legs.map(|leg| value(pair, leg)).to_vec()),
+        ),
+        ("kind", value(pair, "kind")),
+        ("policy", value(pair, "policy")),
+    ])
 }
 
 /// Held transactions whose own coarse price waits for the owner. A transfer's
@@ -641,6 +649,15 @@ pub(crate) fn apply(
     mut before: Before<'_>,
     mut rebuild: impl FnMut(&Connection) -> Result<Cases, Error>,
 ) -> Result<Value, Error> {
+    // The preview and the locked apply both ask the matcher on their own
+    // snapshot whether every exact match is still one.
+    if kassiber_transfers::review_operations::exact_batch(operations)? {
+        let pairs = kassiber_transfers::pairing::link_exact_batch(
+            conn, scope, operations, source, sources,
+        )?;
+        let result = |pair| dict([("type", s("pair")), ("result", pair_result(pair))]);
+        return Ok(Value::List(pairs.iter().map(result).collect()));
+    }
     let mut rebuilt: Option<Cases> = None;
     let unpaired = operations
         .iter()

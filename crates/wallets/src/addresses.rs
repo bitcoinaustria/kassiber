@@ -282,4 +282,4 @@ pub fn page(conn: &Connection, args: &Value) -> Result<Value> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

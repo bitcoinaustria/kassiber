@@ -4,8 +4,8 @@
 //! 20 s. A suggestion never pairs on its own: every pair is the owner's press, and the bulk step
 //! applies only the plan the core showed (bound to the book and its input version).
 //!
-//! - `model`: the candidate helpers (`transferModel.ts`, `suggestionReason.ts`, review artifacts).
-//! - `view`: the card, its rows, the bulk confirmation and the tax change by year.
+//! - `model`: the candidate helpers (`transferModel.ts`, `suggestionReason.ts`).
+//! - `view`: the card and its rows. The batch of exact ones is previewed by `review::dialogs`.
 
 pub mod model;
 mod view;
@@ -59,14 +59,27 @@ impl Filter {
 /// A pair or dismissal made here, and the candidates it took off the list.
 #[derive(Clone, Debug)]
 pub enum Decision {
-    Pair { id: String, keys: Vec<String> },
-    Dismiss { id: String, keys: Vec<String> },
+    Pair {
+        id: String,
+        keys: Vec<String>,
+    },
+    /// A linked batch, undone in one step.
+    Batch {
+        ids: Vec<Value>,
+        keys: Vec<String>,
+    },
+    Dismiss {
+        id: String,
+        keys: Vec<String>,
+    },
 }
 
 impl Decision {
     fn keys(&self) -> &[String] {
         match self {
-            Decision::Pair { keys, .. } | Decision::Dismiss { keys, .. } => keys,
+            Decision::Pair { keys, .. }
+            | Decision::Batch { keys, .. }
+            | Decision::Dismiss { keys, .. } => keys,
         }
     }
 }
@@ -97,18 +110,6 @@ struct DismissMany {
     keys: Vec<String>,
     sent: usize,
     done: Vec<Decision>,
-}
-
-/// The bulk step for exact matches (`confirmBulk` + `bulkPreview`).
-pub struct Bulk {
-    pub count: usize,
-    ops: Vec<Value>,
-    /// The core's plan and the idempotency key it is applied with.
-    pub preview: Option<(Value, String)>,
-    /// `cases`/`plan`/`apply` in flight.
-    pub busy: bool,
-    pub applying: bool,
-    token: u64,
 }
 
 /// An open popover or menu of the card.
@@ -146,7 +147,6 @@ pub struct State {
     epoch: u64,
     undo_run: Option<UndoRun>,
     many: Option<DismissMany>,
-    pub bulk: Option<Bulk>,
     token: u64,
     toks: HashMap<&'static str, VecDeque<u64>>,
     pub popup: Option<Popup>,
@@ -209,7 +209,8 @@ pub fn undo_showing(app: &App) -> bool {
 }
 
 fn load(app: &mut App, run: Option<u64>) {
-    let args = st(app).loaded_for.clone().unwrap_or_default().args();
+    let mut args = st(app).loaded_for.clone().unwrap_or_default().args();
+    args["batch"] = true.into();
     if app
         .send("ui.transfers.suggest", args, "custody.sugg.suggest")
         .is_some()
@@ -339,23 +340,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "custody.sugg.pair" | "custody.sugg.dismiss" => on_decision(app, r),
         "custody.sugg.dismiss_many" => on_dismiss_many(app, r),
         "custody.sugg.unpair" | "custody.sugg.undismiss" => on_undo_step(app, tag, r),
-        "custody.sugg.bulk.cases" | "custody.sugg.bulk.plan" | "custody.sugg.bulk.apply" => {
-            on_bulk(app, tag, r)
-        }
         _ => {}
     }
 }
 
 /// Escape closes this part's innermost overlay; true when it did.
 pub fn escape(app: &mut App) -> bool {
-    if st(app).popup.take().is_some() {
-        return true;
-    }
-    if app.custody.sugg.bulk.is_some() {
-        close_bulk(app);
-        return true;
-    }
-    false
+    st(app).popup.take().is_some()
 }
 
 /// The journals were recalculated or a mutation refreshed the book: read again (a run that
@@ -616,6 +607,7 @@ pub fn run_undo(app: &mut App) {
         current: u,
         undone: vec![],
     });
+    st(app).saving += 1;
     undo_next(app);
 }
 
@@ -634,6 +626,15 @@ fn undo_next(app: &mut App) {
                 app,
                 "ui.transfers.unpair",
                 json!({ "pair_id": id, "expected_scope": scope }),
+                "custody.sugg.unpair",
+                epoch,
+            );
+        }
+        Some(Decision::Batch { ids, .. }) => {
+            send_tok(
+                app,
+                "ui.transfers.unpair",
+                json!({ "pair_ids": ids, "expected_scope": scope }),
                 "custody.sugg.unpair",
                 epoch,
             );
@@ -676,6 +677,7 @@ fn finish_undo(app: &mut App, error: Option<String>) {
     let Some(run) = st(app).undo_run.take() else {
         return;
     };
+    st(app).saving -= 1;
     if let Some(e) = error {
         st(app).error = Some(e);
         let left: Vec<Decision> = run.current.decisions[run.undone.len()..].to_vec();
@@ -693,171 +695,16 @@ fn finish_undo(app: &mut App, error: Option<String>) {
     }
 }
 
-// ---- Bulk pairing of exact matches -------------------------------------------------------------
-
-/// `prepareBulk`: capture the exact matches, then ask the core for its plan of pairing them,
-/// bound to the book's input version.
-pub fn prepare_bulk(app: &mut App) {
-    st(app).error = None;
-    let exact = model::bulk_pairable(&app.custody.sugg.candidates());
-    let reason = t("review:inbox.transfers.bulk.reason");
-    let ops: Vec<Value> = exact
-        .iter()
-        .map(|c| {
-            let (k, p) = model::candidate_terms(c);
-            json!({ "type": "pair", "out_transaction_id": s(c, "out_id"), "in_transaction_id": s(c, "in_id"), "pair_kind": k, "policy": p, "reason": reason })
-        })
-        .collect();
-    let scope = app.expected_scope();
-    let s = st(app);
-    s.token += 1;
-    let token = s.token;
-    s.bulk = Some(Bulk {
-        count: ops.len(),
-        ops,
-        preview: None,
-        busy: true,
-        applying: false,
-        token,
+/// A batch from this list is linked: its rows leave, with one Undo for all of them.
+pub fn batch_linked(app: &mut App, ids: Vec<Value>, keys: Vec<String>, label: String) {
+    hide(app, &keys, true);
+    let deadline = app.clock + UNDO_SECS;
+    st(app).undo = Some(Undo {
+        decisions: vec![Decision::Batch { ids, keys }],
+        label,
+        deadline,
     });
-    if scope["workspace_id"].is_null() || scope["profile_id"].is_null() {
-        let s = st(app);
-        s.bulk = None;
-        s.error = Some(t("review:inbox.transfers.bulk.none"));
-        return;
-    }
-    send_tok(
-        app,
-        "ui.review.cases",
-        json!({ "limit": 1, "expected_scope": scope }),
-        "custody.sugg.bulk.cases",
-        token,
-    );
-}
-
-/// `pairAllExact`: applies exactly the plan shown, with its idempotency key.
-pub fn pair_all_exact(app: &mut App) {
-    let Some(b) = st(app).bulk.as_mut() else {
-        return;
-    };
-    let Some((artifact, key)) = b.preview.clone() else {
-        return;
-    };
-    b.busy = true;
-    b.applying = true;
-    let token = b.token;
-    st(app).error = None;
-    let scope =
-        json!({ "workspace_id": artifact["workspace_id"], "profile_id": artifact["profile_id"] });
-    send_tok(
-        app,
-        "ui.review.apply",
-        json!({ "artifact": artifact, "idempotency_key": key, "expected_scope": scope }),
-        "custody.sugg.bulk.apply",
-        token,
-    );
-}
-
-pub fn close_bulk(app: &mut App) {
-    if app.custody.sugg.bulk.as_ref().is_some_and(|b| b.busy) {
-        return;
-    }
-    st(app).bulk = None;
-}
-
-fn on_bulk(app: &mut App, tag: &str, r: &Reply) {
-    let tag: &'static str = match tag {
-        "custody.sugg.bulk.cases" => "custody.sugg.bulk.cases",
-        "custody.sugg.bulk.plan" => "custody.sugg.bulk.plan",
-        _ => "custody.sugg.bulk.apply",
-    };
-    let token = take_tok(app, tag);
-    if app.custody.sugg.bulk.as_ref().map(|b| b.token) != Some(token) {
-        return;
-    }
-    let fail = |app: &mut App, msg: String, close: bool| {
-        let s = st(app);
-        if close {
-            s.bulk = None;
-        } else if let Some(b) = s.bulk.as_mut() {
-            b.busy = false;
-            b.applying = false;
-        }
-        s.error = Some(msg);
-    };
-    match tag {
-        "custody.sugg.bulk.cases" => {
-            if r.error.is_some() {
-                return fail(app, failed_text(r), true);
-            }
-            let scope = app.expected_scope();
-            let ops = app
-                .custody
-                .sugg
-                .bulk
-                .as_ref()
-                .map(|b| b.ops.clone())
-                .unwrap_or_default();
-            send_tok(
-                app,
-                "ui.review.plan",
-                json!({ "operations": ops, "expected_input_version": r.data["input_version"], "expected_scope": scope }),
-                "custody.sugg.bulk.plan",
-                token,
-            );
-        }
-        "custody.sugg.bulk.plan" => {
-            if r.error.is_some() {
-                return fail(app, failed_text(r), true);
-            }
-            if !model::artifact_ok(&r.data) {
-                return fail(app, t("review:inbox.transfers.bulk.none"), true);
-            }
-            if let Some(b) = st(app).bulk.as_mut() {
-                b.preview = Some((r.data.clone(), model::uuid()));
-                b.busy = false;
-            }
-        }
-        _ => {
-            if r.error.is_some() {
-                // Keep the same artifact and idempotency key if the answer was lost.
-                return fail(app, failed_text(r), false);
-            }
-            let applied = r.data["operations"].as_array().cloned().unwrap_or_default();
-            st(app).bulk = None;
-            let decisions: Vec<Decision> = applied
-                .iter()
-                .map(|op| {
-                    let res = &op["result"];
-                    let ids: Vec<String> = res["transaction_ids"]
-                        .as_array()
-                        .map(|a| {
-                            a.iter()
-                                .map(|x| x.as_str().unwrap_or("").to_owned())
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    Decision::Pair {
-                        id: s(res, "pair_id"),
-                        keys: vec![format!(
-                            "{}->{}",
-                            ids.first().cloned().unwrap_or_default(),
-                            ids.get(1).cloned().unwrap_or_default()
-                        )],
-                    }
-                })
-                .collect();
-            let keys: Vec<String> = decisions.iter().flat_map(|d| d.keys().to_vec()).collect();
-            hide(app, &keys, true);
-            let deadline = app.clock + UNDO_SECS;
-            st(app).undo = Some(Undo {
-                label: tc("review:inbox.transfers.pairedMany", applied.len(), &[]),
-                decisions,
-                deadline,
-            });
-            on_decided(app);
-        }
-    }
+    on_decided(app);
 }
 
 /// Scenes: takes candidates off the list as a decision would, without sending anything.

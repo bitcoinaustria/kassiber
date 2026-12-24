@@ -10,7 +10,8 @@ pub use matcher::{
 };
 pub use service::{
     apply_rules, auto_pair_before_journals, auto_pair_before_journals_captured, bulk_pair,
-    recount_candidates, suggestions, AutomaticPairingError, PairingOptions, ProjectionGuards,
+    link_exact_batch, recount_candidates, suggestions, AutomaticPairingError, PairingOptions,
+    ProjectionGuards,
 };
 
 use super::*;

@@ -15,7 +15,11 @@ pub(super) fn execute(
         return Err(invalid("ui snapshot args must be an object")
             .with_details(dict([("type", s(type_name(args)))])));
     }
-    unknown(args, "ui.transactions.resolve", &["query"])?;
+    unknown(
+        args,
+        "ui.transactions.resolve",
+        &["query", "include_priced_amount"],
+    )?;
     let query = get(args, "query")
         .and_then(crate::sql::string)
         .map(strip)
@@ -96,6 +100,15 @@ pub(super) fn execute(
         let pairs = render::pairs(conn, std::slice::from_ref(&row), current)?;
         let pair = pairs.get(text(&row, "id"));
         let mut payload = render::row(conn, &row, pair)?;
+        if val(args, "include_priced_amount") == Value::Bool(true) {
+            let amounts = rows(
+                conn,
+                "SELECT direction,amount,fee,amount_includes_fee FROM transactions WHERE id=?",
+                [text(&row, "id")],
+            )?;
+            let priced = crate::metadata::priced_msat(&amounts[0]).map_or(Value::Null, render::sat);
+            set(&mut payload, "pricedAmountSat", priced);
+        }
         if let Some(pair) = pair {
             let focused = lower(text(&row, "id")) == lower(query);
             if focused {

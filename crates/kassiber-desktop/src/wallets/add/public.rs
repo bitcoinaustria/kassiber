@@ -167,15 +167,16 @@ pub(super) fn file(a: &mut App, path: Option<&Path>) {
     request(a, json!({"source_file":path}));
 }
 
-/// A key read from a connected device, checked like any other export.
-pub(super) fn from_device(a: &mut App, descriptor: String) {
+/// An export read by a connected device or the camera. It is checked like any other, and only
+/// what passes gets into the form.
+pub(super) fn from_reader(a: &mut App, export: String) {
     if !editable(a) {
         return;
     }
     let s = stm(a);
     s.form.script_type.clear();
     s.form.wallet_material = TextEdit::default();
-    request(a, json!({"wallet_material":descriptor}));
+    request(a, json!({"wallet_material":export}));
 }
 
 /// A file of a Smart Import preview, by its paths, index and digest.

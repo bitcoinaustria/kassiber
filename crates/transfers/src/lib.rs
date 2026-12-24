@@ -42,7 +42,7 @@ pub use component_store::authored_active_components;
 use kassiber_envelope::{dict, get, py_str, AppError};
 use kassiber_pyjson::Value;
 use kassiber_store::rusqlite::Connection;
-pub use records::pair_review_records;
+pub use records::{pair_review_records, LINKED_TRANSACTIONS};
 use sql::{rows, Result};
 pub use sql::{Scope, Sources, SystemSources};
 

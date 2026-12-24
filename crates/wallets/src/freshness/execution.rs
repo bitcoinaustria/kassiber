@@ -559,7 +559,7 @@ impl Queue<'_> {
         ] {
             put(&mut state, key, value);
         }
-        self.upsert(&state)?;
+        self.note(job, &state)?;
         self.job(&or_text(field(job, "id")))
     }
 }
@@ -806,6 +806,120 @@ mod tests {
                 BarkRead::write(conn, "test_import", progress.bark_read.as_ref(), || Ok(()));
             assert_eq!(guarded.is_err(), self.0 == "onchain_wallet:main");
             Ok(dict([("freshness_checkpoint", confirmed)]))
+        }
+    }
+
+    struct Answers(Option<&'static str>);
+    impl Handler for Answers {
+        fn supports(&self, _kind: &str) -> bool {
+            true
+        }
+        fn run(
+            &mut self,
+            conn: &mut Connection,
+            _job: &Value,
+            progress: &mut Progress<'_>,
+        ) -> std::result::Result<Value, Failure> {
+            progress.emit(conn, &dict([("phase", s("backend_fetch"))]))?;
+            match self.0 {
+                None => Ok(empty()),
+                Some(code) => Err(Failure::App(AppError::new(code, "No answer"))),
+            }
+        }
+    }
+
+    /// Cancelled, without an answer, told to slow down, or left behind by a
+    /// daemon that stopped: a sync nobody started leaves its source as it was.
+    /// The user's own sync still says what went wrong.
+    #[test]
+    fn only_a_sync_the_user_started_worsens_its_source() {
+        for (code, unattended) in [
+            Some("cancelled"),
+            Some("connection_failed"),
+            Some("rate_limited"),
+            Some("interrupted"),
+            None,
+        ]
+        .into_iter()
+        .flat_map(|code| [(code, true), (code, false)])
+        {
+            let mut conn = crate::publication::testbook::load(&empty());
+            conn.execute_batch(
+                "INSERT INTO chain_index_clock(id,revision) VALUES(1,0);
+                 INSERT INTO workspaces(id,label,created_at) VALUES('w','Shop','2025');
+                 INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','Book','2025');
+                 INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
+                 last_success_at,updated_at,status,state,checkpoint_json) VALUES('p','onchain_wallet:a',
+                 'onchain_wallet','A','2026-01-03T00:00:00Z','fixed','fresh','fresh','{}');",
+            )
+            .unwrap();
+            let mut sources = crate::publication::wallet::SystemSources::default();
+            let input = |unattended| {
+                dict([
+                    ("profile_id", s("p")),
+                    ("source_key", s("onchain_wallet:a")),
+                    ("source_type", s("onchain_wallet")),
+                    ("job_type", s("onchain_wallet_history")),
+                    ("source_label", s("A")),
+                    (
+                        "payload",
+                        dict([(super::super::UNATTENDED, Value::Bool(unattended))]),
+                    ),
+                ])
+            };
+            let state = |conn: &Connection| {
+                Queue::new(
+                    conn,
+                    &mut crate::publication::wallet::SystemSources::default(),
+                )
+                .state("p", "onchain_wallet:a")
+                .unwrap()
+                .unwrap()
+            };
+            let before = state(&conn);
+            let job = Queue::new(&conn, &mut sources)
+                .enqueue(&input(unattended))
+                .unwrap();
+            let id = or_text(field(&job, "id"));
+            if code == Some("interrupted") {
+                let mut queue = Queue::new(&conn, &mut sources);
+                queue.running(&job).unwrap();
+                assert_eq!(queue.recover(None).unwrap().is_empty(), unattended);
+            } else {
+                run_job(
+                    &mut conn,
+                    &id,
+                    &mut sources,
+                    &mut Answers(code),
+                    &mut |_| Ok(()),
+                    &retry_time,
+                    false,
+                )
+                .unwrap();
+            }
+            let after = state(&conn);
+            let case = format!("{code:?} unattended {unattended}");
+            match (code, unattended) {
+                (None, _) => assert_ne!(
+                    field(&after, "last_success_at"),
+                    field(&before, "last_success_at"),
+                    "{case}"
+                ),
+                (_, true) => assert_eq!(after, before, "{case}"),
+                (_, false) => {
+                    assert_eq!(
+                        field(&after, "blocking_reports"),
+                        &Value::Bool(true),
+                        "{case}"
+                    )
+                }
+            }
+            // What such a sync left in the queue does not stand in for the
+            // user's own.
+            let own = Queue::new(&conn, &mut sources)
+                .enqueue(&input(false))
+                .unwrap();
+            assert!(!super::super::unattended(&own), "{case}");
         }
     }
 

@@ -518,7 +518,8 @@
       "title": "Tax report",
       "everyYear": "Every year in the book",
       "noKennzahlen": "No crypto Kennzahlen before {{year}} · the bookkeeping handoff lists every row",
-      "e1kv": "E 1kv {{year}} with every row"
+      "e1kv": "E 1kv {{year}} with every row",
+      "holdingsDetail": "As of today, not part of the tax year"
     },
     "handoff": {
       "title": "Bookkeeping handoff",

@@ -3162,6 +3162,13 @@ impl Book for RealBook {
             ),
         ))))
     }
+    fn live_updates(&mut self) -> Result<kassiber_wallets::live::Offer<'_>, AppError> {
+        kassiber_wallets::live::offer(
+            self.conn()?,
+            &self.backends,
+            kassiber_net::Gate::new(live_offline_state, kassiber_net::Ledger::process()),
+        )
+    }
     fn chain_analysis_datasets(
         &mut self,
         operation: &str,

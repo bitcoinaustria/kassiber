@@ -73,6 +73,7 @@ pub(super) fn execute(
     options.candidate_type = option(args, "candidate_type");
     options.raw_pair_filters = Some(project(args, &["asset_pair", "route_pair"]));
     options.authored_source = Some(option(args, "authored_source").unwrap_or_else(|| "cli".into()));
+    options.batch = get(args, "batch").is_some_and(truthy);
     if operation == "transfers.suggest" {
         return pairing::suggestions(c, scope, &options);
     }
