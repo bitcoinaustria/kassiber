@@ -9,3 +9,7 @@ packaging/release/kassiber-release.pub -text
 crates/kassiber-verify/testdata/** -text
 crates/kassiber-verify/testdata/*.csv whitespace=cr-at-eol
 crates/kassiber-verify/testdata/*.kproof binary
+# The list of proof programs is signed, and all of these are built in or compared byte for byte.
+crates/kassiber-verify/data/** -text
+crates/kassiber-proof/schedules/** -text
+crates/kassiber-proof/tests/data/** -text
