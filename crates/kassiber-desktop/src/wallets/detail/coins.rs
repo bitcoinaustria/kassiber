@@ -842,7 +842,8 @@ fn table(
     let loc_w = shown_rows
         .iter()
         .map(|r| {
-            (chars(&location(r)) * 6.6).min(tk.r(18.0)).max(
+            let named = d.labels.coin(r).map_or(0.0, |l| chars(l) * 7.0 + 8.0);
+            (named + chars(&location(r)) * 6.6).min(tk.r(18.0)).max(
                 s(r, "address")
                     .map(|a| chars(&address::short(a)) * 6.5 + 22.0)
                     .unwrap_or(0.0),
@@ -943,6 +944,26 @@ fn table(
         let mempool = !confirmed(r);
         let mut loc = col().shrink().child(if hide {
             sensitive(location(r), tk.tsm(400.0), tk.fg, true)
+        } else if let Some(label) = d.labels.coin(r) {
+            // The user's name for it leads and gives way first; where it sits follows. An
+            // address label from the wallet's own export can be as long, so it may cut too.
+            let place = text(location(r)).font(tk.txs(400.0)).color(tk.muted_fg);
+            row()
+                .min_w(0.0)
+                .gap(tk.r(0.5))
+                .center_y()
+                .child(
+                    revealed(label, Cut::End)
+                        .key(format!("wd-utxo-label-{key}"))
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .shrink(),
+                )
+                .child(if chars(&location(r)) > 24.0 {
+                    place.truncate()
+                } else {
+                    place
+                })
         } else {
             revealed(location(r), location_cut(r))
                 .font(tk.tsm(400.0))
@@ -1028,7 +1049,7 @@ fn table(
             })
             .hover(tk.muted.alpha(0.35))
             .role("button")
-            .label(utxo_label(r, hide))
+            .label(utxo_label(r, d.labels.coin(r), hide))
             .focusable(true)
             .on_press(move |a: &mut App| super::actions::open_utxo_transaction(a, &rf2))
             .child(row().w(w_amount).px(tk.r(0.5)).child(amount_display(
@@ -1100,6 +1121,7 @@ fn table(
                 d.page_reads.is_empty(),
                 hide,
                 d.utxo_sort as u8,
+                d.labels.revision,
             ))
             .on_visible_rows(move |a: &mut App, range: std::ops::Range<usize>| {
                 if range.is_empty()
@@ -1163,7 +1185,7 @@ fn table(
 
 /// The row's accessible name: its cells' text (amount, location, address, date, status,
 /// outpoint), masked when values are hidden.
-fn utxo_label(r: &Value, hide: bool) -> String {
+fn utxo_label(r: &Value, label: Option<&str>, hide: bool) -> String {
     let mask = |v: String| {
         if hide {
             crate::theme::MASK.to_owned()
@@ -1171,7 +1193,9 @@ fn utxo_label(r: &Value, hide: bool) -> String {
             v
         }
     };
-    let mut parts = vec![mask(utxo_amount_text(r)), mask(location(r))];
+    let mut parts = vec![mask(utxo_amount_text(r))];
+    parts.extend(label.map(|l| mask(l.to_owned())));
+    parts.push(mask(location(r)));
     if let Some(a) = s(r, "address") {
         parts.push(mask(address::short(a)));
     }
@@ -1254,13 +1278,42 @@ mod tests {
     /// The groups are drawn only: the text to select and copy is the address itself, cut to fit.
     #[test]
     fn a_coin_shows_its_address_in_groups_and_keeps_the_original() {
-        let els = render(|| app(Privacy::Normal));
+        const LABEL: &str = "RentMarch2026ForTheOfficeInTheInnerCityPaidLateAndInTwoParts";
+        let els = render(|| {
+            let mut app = app(Privacy::Normal);
+            app.wallets.detail.labels.name(ADDRESS, LABEL);
+            app
+        });
         let shown = els
             .iter()
             .find(|e| e.text.as_deref() == Some(ADDRESS))
             .expect("the address");
         assert!(shown.rect[2] < 400.0);
         assert_eq!(shown.help, Some(address::grouped(ADDRESS)));
+        // The label beside it is the user's own text, not an address.
+        let label = els.iter().find(|e| e.text.as_deref() == Some(LABEL));
+        assert_eq!(label.unwrap().help.as_deref(), Some(LABEL));
+    }
+
+    #[test]
+    fn an_imported_label_names_the_coin_and_hides_with_it() {
+        fn labelled(privacy: Privacy) -> App {
+            let mut app = app(privacy);
+            app.wallets.detail.labels.name(ADDRESS, "Rent March");
+            app
+        }
+        let shows = |make: fn() -> App, needle: &str| {
+            render(make)
+                .iter()
+                .any(|e| format!("{e:?}").contains(needle))
+        };
+        let open = || labelled(Privacy::Normal);
+        assert!(shows(open, "Rent March") && shows(open, "Receive"));
+        for hidden in [(|| labelled(Privacy::HideAmounts)) as fn() -> App, || {
+            labelled(Privacy::HideAll)
+        }] {
+            assert!(!shows(hidden, "Rent March"));
+        }
     }
 
     /// Privacy modes: both stay masked, and no hover, name or text gives either away.
