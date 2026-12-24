@@ -123,8 +123,37 @@ pub(crate) struct Tally {
     /// BTC deposits and withdrawals on another network, where BTC is a token
     /// and not bitcoin (Binance's token rails): left out, never imported.
     other_network: i64,
+    /// Source rows the reader knowingly does not book, by reason: `cancelled`,
+    /// `unsupported_asset`, `fiat_only`, `zero` or `other`. Smart Import shows
+    /// them; the other importers report the counts above.
+    left_out: BTreeMap<&'static str, i64>,
 }
+
+/// Why a row whose status is not final is left out.
+pub(super) fn unsettled(status: &str) -> &'static str {
+    let status = kassiber_pytext::casefold(status);
+    if ["cancel", "expire", "fail", "reject", "refund"]
+        .iter()
+        .any(|word| status.contains(word))
+    {
+        "cancelled"
+    } else {
+        "other"
+    }
+}
+
 impl Tally {
+    /// Counts source rows the reader does not book.
+    pub(crate) fn leave(&mut self, reason: &'static str, rows: i64) {
+        if rows > 0 {
+            *self.left_out.entry(reason).or_default() += rows;
+        }
+    }
+
+    pub(crate) fn left_out(&self) -> &BTreeMap<&'static str, i64> {
+        &self.left_out
+    }
+
     /// Names a history the import did not read, in `next_step`.
     pub(crate) fn notice(&mut self, text: String) {
         self.notices.push(text);
@@ -138,6 +167,7 @@ impl Tally {
             return;
         }
         self.other_network += rows;
+        self.leave("other", rows);
         self.notices.push(format!(
             "Kassiber left out {rows} {provider} BTC deposit or withdrawal row(s) on another network, where BTC is a token of that chain and not bitcoin; they still moved BTC into or out of the account, so record them yourself (generic CSV/JSON import) and compare provider_balance"
         ));
@@ -301,12 +331,16 @@ pub(super) fn file_row(
     if let Some(bitcoin) = exchange::bitcoin(Some(code)) {
         return Ok(Some(bitcoin.into()));
     }
-    match tax_platform::ticker(code) {
+    let kept = match tax_platform::ticker(code) {
         tax_platform::Ticker::Crypto => {
             Ok(tally.admit(scope, code, Class::Crypto).then(|| code.into()))
         }
         _ => Err(not_crypto(code, row)),
+    };
+    if matches!(kept, Ok(None)) {
+        tally.leave("unsupported_asset", 1);
     }
+    kept
 }
 
 fn not_crypto(code: &str, row: &str) -> AppError {

@@ -233,6 +233,16 @@ fn parse(rows: &[csv::Row], mapper: &mut Mapper) -> Result<(), AppError> {
                     mapper.keeps(&line.coin, assets::class(&line.coin));
                 }
             }
+            // The event is counted once; it stands for every row of it.
+            let fiat = coins
+                .iter()
+                .all(|coin| assets::class(coin) == assets::Class::Fiat);
+            let reason = if fiat {
+                "fiat_only"
+            } else {
+                "unsupported_asset"
+            };
+            mapper.left_out(reason, group.len() - 1);
             continue;
         };
         if let Some(line) = group

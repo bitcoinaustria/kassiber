@@ -303,6 +303,7 @@ pub(super) fn dividend(
         return Err(decimal_error(DecimalError::InvalidOperation));
     }
     if !truth(&amount) {
+        tally.leave("zero", 1);
         return Ok(None);
     }
     let provided = c.opt(&["id", "tranId", "tran id"]);

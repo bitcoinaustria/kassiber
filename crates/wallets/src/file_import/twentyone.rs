@@ -14,7 +14,10 @@ const REQUIRED: &[&str] = &[
     "transaction_type",
 ];
 
-pub(super) fn parse(mut rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
+pub(super) fn parse(
+    mut rows: Vec<csv::Row>,
+    tally: &mut assets::Tally,
+) -> Result<Vec<csv::Row>, AppError> {
     rows.retain(|r| {
         r.rest.is_some()
             || r.data.as_object().unwrap().values().any(|v| {
@@ -24,7 +27,7 @@ pub(super) fn parse(mut rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> 
     });
     exchange::headers(&rows, REQUIRED, "21bitcoin")?;
     rows.into_iter()
-        .filter_map(|r| record(r).transpose())
+        .filter_map(|r| record(r, tally).transpose())
         .collect()
 }
 /// The row's UTC time; `day_only` says whether the export gave no clock.
@@ -123,7 +126,7 @@ fn kind(tag: &str, direction: &str) -> String {
         _ => tag.replace(' ', "_"),
     }
 }
-fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
+fn record(row: csv::Row, tally: &mut assets::Tally) -> Result<Option<csv::Row>, AppError> {
     let c = Columns::new(&row);
     let id = c.opt(&["id"]).ok_or_else(|| {
         AppError::new(
@@ -207,7 +210,11 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
                 kind,
             )
         }
-        _ => return Ok(None),
+        (false, false) => {
+            tally.leave("fiat_only", 1);
+            return Ok(None);
+        }
+        (true, true) => return Ok(None),
     };
     let btc_fee = if fee_currency.as_deref() == Some(&asset) {
         fee

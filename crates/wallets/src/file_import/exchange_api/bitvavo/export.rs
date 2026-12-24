@@ -67,7 +67,13 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
                 "Bitvavo CSV has a row with more fields than headers",
             ));
         }
-        events.extend(event(&columns)?);
+        match event(&columns)? {
+            Some(event) => events.push(event),
+            None => {
+                let status = columns.opt(&["Status"]).unwrap_or_default();
+                mapper.left_out(assets::unsettled(&status), 1);
+            }
+        }
     }
     let mapped = shared::map(
         &shared::unique(events)?,

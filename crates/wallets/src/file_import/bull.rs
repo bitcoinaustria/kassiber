@@ -35,7 +35,7 @@ pub(super) fn parse(
     let mut unread = BTreeMap::new();
     let mut out = vec![];
     for (line, row) in (2..).zip(rows) {
-        if let Some(record) = record(row, line, scope, &mut unread)? {
+        if let Some(record) = record(row, line, scope, &mut unread, tally)? {
             out.push(record);
         }
     }
@@ -47,6 +47,7 @@ fn record(
     line: usize,
     scope: Option<Scope>,
     unread: &mut BTreeMap<String, i64>,
+    tally: &mut Tally,
 ) -> Result<Option<csv::Row>, AppError> {
     let columns = Columns::new(&row);
     for key in ["ORDER_STATUS", "PAYIN_STATUS", "PAYOUT_STATUS"] {
@@ -54,6 +55,8 @@ fn record(
             .opt(&[key])
             .is_some_and(|v| river::column(&v) != "completed")
         {
+            let status = columns.opt(&[key]).unwrap_or_default();
+            tally.leave(assets::unsettled(&status), 1);
             return Ok(None);
         }
     }
@@ -89,6 +92,7 @@ fn record(
             .with_hint(assets::only_btc(PROVIDER)));
         }
         *unread.entry(coin).or_default() += 1;
+        tally.leave("unsupported_asset", 1);
         return Ok(None);
     }
     let payin = number(columns.get(&["PAYIN_AMOUNT"]))?;
@@ -119,6 +123,10 @@ fn record(
             payin_currency,
             "buy",
         ),
+        (None, None) => {
+            tally.leave("fiat_only", 1);
+            return Ok(None);
+        }
         _ => return Ok(None),
     };
     let Some(txid) = columns.opt(&["TRANSACTION_ID"]) else {

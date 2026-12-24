@@ -1,15 +1,18 @@
 //! Comparison hints for separate validated exports. A timestamp is never an ID.
 //! Only complete receipts from the same reader can reconcile repeated
 //! movements in one slot without individual review.
-use super::super::{csv, dec, integer_or_zero, normalize, repeat, string, Decimal, Format};
+use super::super::{
+    csv, dec, exchange_api, integer_or_zero, normalize, repeat, string, synthetic_csv_identity,
+    Decimal, Fields, Format,
+};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct Reference {
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Reference {
     source: String,
-    id: String,
+    pub(super) id: String,
     asset: String,
     direction: String,
     role: &'static str,
@@ -58,11 +61,20 @@ fn native_reference(format: &str, kind: &str, direction: &str, external: String)
     id.to_owned()
 }
 
-struct Terms {
-    source: String,
+impl Reference {
+    /// A chain transaction rather than a provider's record.
+    pub(super) fn chain(&self) -> bool {
+        self.source.is_empty()
+    }
+}
+
+/// What one stored or incoming movement says, in every reader's own words
+/// reduced to the same terms.
+pub(super) struct Terms {
+    pub source: String,
     account: String,
-    reference: String,
-    kind: String,
+    pub reference: String,
+    pub kind: String,
     amount: i64,
     fee: i64,
     inclusive: bool,
@@ -70,7 +82,146 @@ struct Terms {
     value: Option<Decimal>,
 }
 
-type Slot = (String, String, String);
+/// Time, asset and direction.
+pub(super) type Slot = (String, String, String);
+
+pub(super) fn slot(fields: &Fields) -> Slot {
+    (
+        string(fields, "occurred_at"),
+        string(fields, "asset"),
+        string(fields, "direction"),
+    )
+}
+
+impl Terms {
+    /// `format` names the reader (`bitstamp_csv`), or for a synced wallet its
+    /// kind in the same form. `None`: a value that is no number.
+    pub(super) fn of(format: &str, fields: &Fields) -> Option<Self> {
+        let fiat = string(fields, "fiat_value_exact");
+        let value = if fiat.is_empty() {
+            None
+        } else {
+            Some(dec(&fiat).ok()?)
+        };
+        let source = match format {
+            "cointracking_csv" | "blockpit_csv" => match string(fields, "counterparty")
+                .trim()
+                .to_lowercase()
+                .as_str()
+            {
+                "cointracking" | "blockpit" => String::new(),
+                name => name.to_owned(),
+            },
+            "bitcoinde_csv" => "bitcoin.de".into(),
+            "binance_history_csv" | "binance_supplemental_csv" => "binance".into(),
+            _ => format.trim_end_matches("_csv").into(),
+        };
+        let kind = string(fields, "kind");
+        let reference = match format {
+            "cointracking_csv" | "blockpit_csv" => {
+                string(fields, "pricing_external_ref").trim().to_owned()
+            }
+            _ => {
+                let external = string(fields, "external_id");
+                // An id made of the row's own content is no provider's id.
+                let made = exchange_api::derived_id(&external)
+                    || synthetic_csv_identity(&external, &string(fields, "raw_json")).is_some();
+                if made {
+                    String::new()
+                } else {
+                    native_reference(format, &kind, &string(fields, "direction"), external)
+                }
+            }
+        };
+        Some(Self {
+            source,
+            account: Format::from_source_format(format)
+                .map(|reader| repeat::account(reader, fields))
+                .unwrap_or_default(),
+            reference,
+            kind,
+            amount: integer_or_zero(fields.get("amount")),
+            fee: integer_or_zero(fields.get("fee")),
+            inclusive: integer_or_zero(fields.get("amount_includes_fee")) != 0,
+            // The book fills a missing currency with its own; without a value
+            // it says nothing.
+            currency: value
+                .as_ref()
+                .map(|_| string(fields, "fiat_currency"))
+                .unwrap_or_default(),
+            value,
+        })
+    }
+
+    /// The provider's own name for this leg. Two rows under it are one leg,
+    /// whatever else they say.
+    pub(super) fn identity(&self, slot: &Slot) -> Option<Reference> {
+        if self.reference.is_empty() {
+            return None;
+        }
+        // A transaction hash names the same movement in every source.
+        let chain = exchange_api::chain_hash(&self.reference);
+        if self.source.is_empty() && !chain {
+            return None;
+        }
+        Some(Reference {
+            source: if chain {
+                String::new()
+            } else {
+                self.source.clone()
+            },
+            id: if chain {
+                self.reference.to_lowercase()
+            } else {
+                self.reference.clone()
+            },
+            asset: slot.1.clone(),
+            direction: slot.2.clone(),
+            role: match (self.source.as_str(), self.kind.as_str()) {
+                _ if chain => "",
+                ("bitfinex", kind) => bitfinex_prefix(kind).unwrap_or_default(),
+                ("bitstamp" | "bitvavo", "fee") => "fee",
+                // Bitvavo uses the same transaction ID for the principal
+                // even if another export describes a buy as a swap.
+                ("bitstamp", "swap") => "swap",
+                _ => "",
+            },
+        })
+    }
+
+    /// Both describe the movement identically as far as both describe it.
+    pub(super) fn matches(&self, other: &Terms) -> bool {
+        let mut comparison = Comparison::default();
+        comparison.compare(Some(self), Some(other));
+        comparison.conflicts == 0
+    }
+
+    /// The same provider lists the two under different ids or accounts.
+    pub(super) fn separate(&self, other: &Terms) -> bool {
+        let differ = |a: &str, b: &str| !a.is_empty() && !b.is_empty() && a != b;
+        self.source == other.source
+            && !self.source.is_empty()
+            && (differ(&self.reference, &other.reference) || differ(&self.account, &other.account))
+    }
+
+    pub(super) fn same_amount(&self, other: &Terms) -> bool {
+        self.amount == other.amount
+    }
+
+    /// The same coins, whether an amount includes its fee or not and whatever
+    /// price or label each source gave them.
+    pub(super) fn same_quantity(&self, other: &Terms) -> bool {
+        let debit = |t: &Terms| t.amount + if t.inclusive { 0 } else { t.fee };
+        let principal = |t: &Terms| t.amount - if t.inclusive { t.fee } else { 0 };
+        if self.amount == 0 || other.amount == 0 {
+            // A fee-only row is its fee.
+            return debit(self) == debit(other);
+        }
+        self.amount == other.amount
+            || debit(self) == debit(other)
+            || principal(self) == principal(other)
+    }
+}
 
 #[derive(Default)]
 struct Comparison {
@@ -118,6 +269,12 @@ impl Comparison {
     }
 }
 
+/// Bounds on the comparison the preview shows. A plan checks every row it
+/// imports against the book by itself.
+const MAX_RECORDS: usize = 200_000;
+const MAX_COMPARISONS: usize = 400_000;
+const MAX_PAIRS: usize = 8_192;
+
 type Occurrences = BTreeMap<repeat::Proof, usize>;
 type Evidence = BTreeMap<String, Occurrences>;
 
@@ -135,85 +292,39 @@ pub(super) struct Index {
 }
 
 impl Index {
-    pub(super) fn limited(&self, deadline: Instant) -> bool {
-        self.rows >= 40_000 || Instant::now() >= deadline
+    fn limited(&self, deadline: Instant) -> bool {
+        self.rows >= MAX_RECORDS || Instant::now() >= deadline
     }
 
+    /// Normalizes an export's rows for the comparison. Refused with a fixed
+    /// reason when an amount is finer than the book stores.
     pub(super) fn inspect(
         &mut self,
         format: &str,
         rows: &[csv::Row],
         deadline: Instant,
-        mut checked: Option<&mut Vec<super::target::Checked>>,
-    ) -> Option<(Value, Observations)> {
-        let reader = Format::from_source_format(format)?;
+    ) -> Result<(Value, Observations), &'static str> {
+        let reader = Format::from_source_format(format).ok_or("other")?;
         let mut observations = Vec::new();
         let mut evidence = BTreeMap::<String, Occurrences>::new();
         for row in rows {
             if self.limited(deadline) {
-                return None;
+                return Err("limit");
             }
             self.rows += 1;
-            let record = normalize(row).ok()?;
+            let record = normalize(row).map_err(|_| "other")?;
             if !repeat::precise(&record) {
-                return None;
+                return Err("amount");
             }
             let fields = &record.fields;
-            let asset = string(fields, "asset");
-            let slot = (
-                string(fields, "occurred_at"),
-                asset,
-                string(fields, "direction"),
-            );
-            let fiat = string(fields, "fiat_value_exact");
-            let value = if fiat.is_empty() {
-                None
-            } else {
-                Some(dec(&fiat).ok()?)
-            };
-            let source = match format {
-                "cointracking_csv" | "blockpit_csv" => match string(fields, "counterparty")
-                    .trim()
-                    .to_lowercase()
-                    .as_str()
-                {
-                    "cointracking" | "blockpit" => String::new(),
-                    name => name.to_owned(),
-                },
-                "bitcoinde_csv" => "bitcoin.de".into(),
-                "binance_history_csv" => "binance".into(),
-                _ => format.trim_end_matches("_csv").into(),
-            };
-            let kind = string(fields, "kind");
-            let reference = match format {
-                "cointracking_csv" | "blockpit_csv" => row.data["pricing_external_ref"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
-                _ => native_reference(format, &kind, &slot.2, string(fields, "external_id")),
-            };
-            let terms = Terms {
-                source,
-                account: repeat::account(reader, fields),
-                reference,
-                kind,
-                amount: integer_or_zero(fields.get("amount")),
-                fee: integer_or_zero(fields.get("fee")),
-                inclusive: integer_or_zero(fields.get("amount_includes_fee")) != 0,
-                currency: string(fields, "fiat_currency"),
-                value,
-            };
-            let proof = repeat::proof(reader, fields);
-            if let Some(key) = proof {
+            let slot = slot(fields);
+            let terms = Terms::of(format, fields).ok_or("price")?;
+            if let Some(key) = repeat::proof(reader, fields) {
                 *evidence
                     .entry(slot.0.clone())
                     .or_default()
                     .entry(key)
                     .or_default() += 1;
-            }
-            if let Some(selected) = &mut checked {
-                selected.push(super::target::Checked { record, proof });
             }
             observations.push((slot, terms));
         }
@@ -222,15 +333,15 @@ impl Index {
         let days = observations
             .iter()
             .filter_map(|((at, _, _), _)| at.get(..10));
-        let first = days.clone().min()?;
-        let last = days.max()?;
+        let first = days.clone().min().ok_or("date")?;
+        let last = days.max().ok_or("date")?;
         let assets = observations
             .iter()
             .map(|((_, asset, _), _)| asset)
             .collect::<BTreeSet<_>>()
             .len();
         let coverage = json!({"first_date": first, "last_date": last, "asset_count": assets});
-        Some((coverage, Observations(observations, evidence)))
+        Ok((coverage, Observations(observations, evidence)))
     }
 
     pub(super) fn include(
@@ -243,21 +354,7 @@ impl Index {
             self.versions.insert(file, evidence);
         }
         for (slot, terms) in observations {
-            if !terms.source.is_empty() && !terms.reference.is_empty() {
-                let key = Reference {
-                    source: terms.source.clone(),
-                    id: terms.reference.clone(),
-                    asset: slot.1.clone(),
-                    direction: slot.2.clone(),
-                    role: match (terms.source.as_str(), terms.kind.as_str()) {
-                        ("bitfinex", kind) => bitfinex_prefix(kind).unwrap_or_default(),
-                        ("bitstamp" | "bitvavo", "fee") => "fee",
-                        // Bitvavo uses the same transaction ID for the principal
-                        // even if another export describes a buy as a swap.
-                        ("bitstamp", "swap") => "swap",
-                        _ => "",
-                    },
-                };
+            if let Some(key) = terms.identity(&slot) {
                 self.references
                     .entry(key)
                     .or_default()
@@ -282,49 +379,13 @@ impl Index {
             .collect()
     }
 
-    // A movement in a different wallet can be a prior migration. Matching
-    // dates alone never select a target, but they can require a closer look.
-    pub(super) fn book_conflicts(
-        &self,
-        conn: &super::super::Connection,
-        profile: &str,
-        targets: &BTreeMap<usize, String>,
-    ) -> Result<BTreeSet<usize>, kassiber_envelope::AppError> {
-        use crate::database_error;
-        let mut conflicts = self.shifted_references();
-        let mut statement = conn
-            .prepare(
-                "SELECT occurred_at,asset,direction,wallet_id FROM transactions
-             WHERE profile_id=?1 AND COALESCE(excluded,0)=0",
-            )
-            .map_err(database_error)?;
-        let mut rows = statement.query([profile]).map_err(database_error)?;
-        while let Some(row) = rows.next().map_err(database_error)? {
-            let at = (
-                row.get(0).map_err(database_error)?,
-                row.get(1).map_err(database_error)?,
-                row.get(2).map_err(database_error)?,
-            );
-            if let Some(group) = self.slots.get(&at) {
-                let owner: String = row.get(3).map_err(database_error)?;
-                conflicts.extend(
-                    group
-                        .keys()
-                        .filter(|i| targets.get(i) != Some(&owner))
-                        .copied(),
-                );
-            }
-        }
-        Ok(conflicts)
-    }
-
     pub(super) fn annotate(&self, files: &mut [Value], complete: bool) -> bool {
         let mut pairs = BTreeMap::<(usize, usize), Comparison>::new();
-        let mut budget = 40_000usize;
+        let mut budget = MAX_COMPARISONS;
         for group in self.slots.values() {
             for (&left, a) in group {
                 for (&right, b) in group.range((left + 1)..) {
-                    if budget == 0 || pairs.len() >= 2048 {
+                    if budget == 0 || pairs.len() >= MAX_PAIRS {
                         return false;
                     }
                     budget -= 1;

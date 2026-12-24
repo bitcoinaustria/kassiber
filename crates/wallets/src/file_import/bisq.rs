@@ -165,14 +165,14 @@ impl Book<'_> {
     }
 }
 
+/// `load` reads the trade history, and with `true` its companion, if any.
 pub(super) fn read(
     book: &Book<'_>,
-    file: &str,
-    companion: Option<&str>,
+    load: impl Fn(bool) -> Result<Option<Vec<csv::Row>>, AppError>,
 ) -> Result<Parsed, AppError> {
     let zone = load_zone(book.timezone)?;
-    let trades = csv::load(file)?;
-    let Some(companion) = companion.filter(|c| !c.is_empty()) else {
+    let trades = load(false)?.unwrap_or_default();
+    let Some(transactions) = load(true)? else {
         return Err(AppError::new(
             "validation",
             "A Bisq import needs the Funds > Transactions export as well",
@@ -181,7 +181,6 @@ pub(super) fn read(
             "Export Funds > Transactions to CSV in Bisq and pass it with --transactions next to the Portfolio > History export.",
         ));
     };
-    let transactions = csv::load(companion)?;
     parse(book, &zone, trades, transactions)
 }
 

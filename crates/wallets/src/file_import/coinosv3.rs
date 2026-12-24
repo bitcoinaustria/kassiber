@@ -442,8 +442,12 @@ fn record(row: &csv::Row, n: usize) -> Result<Read, AppError> {
 /// The rows to book from `file` and the rows left out, refusing the whole
 /// file on any row it cannot read.
 pub(super) fn read(file: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
-    let text = csv::read_text(file)?;
-    check_header(&text)?;
+    read_text(&csv::read_text(file)?)
+}
+
+/// [`read`] over a history that is already decoded.
+pub(super) fn read_text(text: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
+    check_header(text)?;
     let mut skipped = Skipped::default();
     let mut rows: Vec<csv::Row> = Vec::new();
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
@@ -455,7 +459,7 @@ pub(super) fn read(file: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
         data[MARK]["row"] = Json::Null;
         data
     };
-    for (index, row) in csv::rows(&text)?.iter().enumerate() {
+    for (index, row) in csv::rows(text)?.iter().enumerate() {
         let n = index + 1;
         let row = match record(row, n)? {
             Read::Book(row) => row,

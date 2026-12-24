@@ -682,7 +682,13 @@ pub(super) fn parse_table(
     let mut occurrences = BTreeMap::<String, usize>::new();
     let mut result = vec![];
     for (index, row) in rows.into_iter().enumerate() {
-        for mut row in record(row, index + 1, &mut parse)? {
+        let left_out = left_out(&row, provider);
+        let records = record(row, index + 1, &mut parse)?;
+        // A fee that its own `Other Fee` row books is not left out.
+        if records.is_empty() && !parse.other_fees.contains(&(index + 1)) {
+            parse.tally.leave(left_out, 1);
+        }
+        for mut row in records {
             // A swap leg carries its own identity (see `swap`).
             if row.data.get("swap_ref").is_none() {
                 let payload = dict([
@@ -703,6 +709,19 @@ pub(super) fn parse_table(
         }
     }
     Ok((result, parse.tally))
+}
+/// Why a row that books nothing is left out.
+fn left_out(row: &csv::Row, provider: &Platform) -> &'static str {
+    let c = Columns::new(row);
+    let fiat = [provider.incoming_asset, provider.outgoing_asset]
+        .into_iter()
+        .filter_map(|names| c.opt(names))
+        .all(|code| assets::class(&asset(&code)) == assets::Class::Fiat);
+    if fiat {
+        "fiat_only"
+    } else {
+        "unsupported_asset"
+    }
 }
 fn sha256(text: &str) -> String {
     Sha256::digest(text.as_bytes())

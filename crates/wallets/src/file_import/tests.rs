@@ -2183,7 +2183,7 @@ fn twentyone_legacy_fallback_preserves_scope_identity_and_unrelated_exclusions()
         "INSERT INTO transaction_tags(transaction_id,tag_id) SELECT id,'legacy' FROM transactions;",
     )
     .unwrap();
-    let rows = twentyone::parse(csv::rows(&first).unwrap()).unwrap();
+    let rows = twentyone::parse(csv::rows(&first).unwrap(), &mut Default::default()).unwrap();
     let mut record = normalize(&rows[0]).unwrap();
     let request = Request {
         profile_id: "p".into(),
@@ -2259,7 +2259,11 @@ fn python_pocket_import_vectors() {
 const POCKET_HEADER: &str = "type,date,reference,price.currency,price.amount,cost.currency,cost.amount,fee.currency,fee.amount,value.currency,value.amount\n";
 const POCKET_PAIR: &str = "exchange,2025-01-02,order,EUR,,EUR,100,EUR,1.2,BTC,0.002\nwithdrawal,2025-01-03,withdraw,EUR,,EUR,0,BTC,0.00001,BTC,0.00199\n";
 fn pocket(conn: &Connection, mode: &str) -> Py {
-    let rows = pocket::parse(csv::rows(&format!("{POCKET_HEADER}{POCKET_PAIR}")).unwrap()).unwrap();
+    let rows = pocket::parse(
+        csv::rows(&format!("{POCKET_HEADER}{POCKET_PAIR}")).unwrap(),
+        &mut Default::default(),
+    )
+    .unwrap();
     let records = rows
         .iter()
         .map(normalize)
@@ -2436,7 +2440,7 @@ fn pocket_reimport_matches_provider_identity_when_fee_changes() {
             .replace("0.002\n", "0.00201\n")
             .replace("0.00001,BTC", "0.00002,BTC")
     );
-    let rows = pocket::parse(csv::rows(&changed).unwrap()).unwrap();
+    let rows = pocket::parse(csv::rows(&changed).unwrap(), &mut Default::default()).unwrap();
     let records = rows
         .iter()
         .map(normalize)

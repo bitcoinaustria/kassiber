@@ -1199,6 +1199,7 @@ impl Daemon {
                 false,
             ));
         }
+        args = imports::resolve_inbox(&kind_text, args)?;
         if extensions::KINDS.contains(&kind_text.as_str()) {
             let payload = extensions::handle(&kind_text, args.as_ref())?;
             return Ok((

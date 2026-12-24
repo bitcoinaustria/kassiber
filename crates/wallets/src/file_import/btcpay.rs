@@ -240,12 +240,16 @@ pub(super) fn load(file: &str, json: bool) -> Result<Vec<csv::Row>, AppError> {
         };
         rows
     } else {
-        csv::load(file)?
-            .into_iter()
-            .map(|r| kassiber_pytext::loads(&r.data.to_string()).expect("CSV JSON projection"))
-            .collect()
+        return self::rows(csv::load(file)?);
     };
     rows.into_iter().map(record).collect()
+}
+
+/// The records of a CSV export that was already read.
+pub(super) fn rows(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
+    rows.into_iter()
+        .map(|r| record(kassiber_pytext::loads(&r.data.to_string()).expect("CSV JSON projection")))
+        .collect()
 }
 
 pub(super) fn metadata(
