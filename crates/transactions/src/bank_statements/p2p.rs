@@ -203,13 +203,13 @@ fn answer(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
         .collect::<Result<Vec<_>>>()?;
     let mut book = Book::load(conn, scope)?;
     let mut compared = Vec::new();
-    // How many of these payments each movement could belong to.
-    let mut fits = BTreeMap::<String, usize>::new();
-    for payment in &payments {
+    // Which of these payments each movement could belong to.
+    let mut fits = BTreeMap::<String, Vec<usize>>::new();
+    for (index, payment) in payments.iter().enumerate() {
         let found = movements(conn, scope, &mut book, payment, request.days)?;
         if let Ok(found) = &found {
             for movement in found.iter().filter(|m| m.reasons.is_empty()) {
-                *fits.entry(movement.id.clone()).or_default() += 1;
+                fits.entry(movement.id.clone()).or_default().push(index);
             }
         }
         compared.push(found);
@@ -222,9 +222,8 @@ fn answer(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
             Err(reason) => (s(reason), Vec::new()),
         };
         let candidates = found.iter().filter(|m| m.reasons.is_empty());
-        let contested = candidates.clone().map(|m| fits[&m.id] - 1).max();
-        let rivals =
-            resembling(conn, scope, &payments, index, request.days)?.max(contested.unwrap_or(0));
+        let contested = candidates.clone().flat_map(|m| fits[&m.id].iter().copied());
+        let rivals = rivals(conn, scope, &payments, index, contested, request.days)?;
         listed.push(dict([
             ("payment", payment.to_value()),
             ("reason", reason),
@@ -251,21 +250,21 @@ fn answer(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
     ]))
 }
 
-/// Other payments that look the same: in this request, or stored bank lines
-/// this request does not name.
-fn resembling(
+/// How many other payments could be meant instead: the ones in this request
+/// that want the same movement or look the same, and stored bank lines that
+/// look the same and that this request does not name.
+fn rivals(
     conn: &Connection,
     scope: &Scope<'_>,
     payments: &[Payment],
     index: usize,
+    contested: impl Iterator<Item = usize>,
     days: i64,
 ) -> Result<usize> {
     let own = &payments[index];
-    let listed = payments
-        .iter()
-        .enumerate()
-        .filter(|(i, other)| *i != index && own.resembles(other, days))
-        .count();
+    let alike = (0..payments.len()).filter(|i| own.resembles(&payments[*i], days));
+    // Each payment counts once, also when both apply. It resembles itself.
+    let listed = contested.chain(alike).collect::<BTreeSet<_>>().len() - 1;
     if !store::tables_present(conn)? {
         return Ok(listed);
     }
@@ -463,6 +462,8 @@ fn objections(tx: &Value, escrow: &BTreeSet<String>) -> Vec<&'static str> {
         // The same reference or payment hash on two rows: an own transfer, a
         // shared payout or a repeated payment.
         (row["repeated"] == 1, "repeated"),
+        // It may still be replaced by another one that pays someone else.
+        (interpretation::unconfirmed(&row), "unconfirmed"),
         (!text(tx, "privacy_boundary").is_empty(), "private"),
         (review::is_platform_row(&row), "platform"),
         (

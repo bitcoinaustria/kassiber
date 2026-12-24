@@ -149,6 +149,7 @@ Name one payment alone to see the movements that do not fit, with `reasons`:
 | `priced` | It carries a price from an import or of unknown origin. A cached market price or one typed by the owner does not count. |
 | `linked` | A transfer, swap, custody review, loan, source of funds or bank line explains it. |
 | `repeated` | Another movement has the same reference or payment hash. |
+| `unconfirmed` | No block holds it yet, so another one can still replace it. |
 | `private`, `platform`, `escrow`, `network` | A privacy boundary, an exchange account, a Bisq trade, or an unknown network. |
 | `unknown_amount` | The debit includes a network fee of unknown size. |
 | `extreme_price` | More than five times the market price, or less than a fifth. |

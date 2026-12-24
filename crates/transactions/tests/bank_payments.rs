@@ -209,6 +209,12 @@ fn a_movement_another_record_explains_stays_out_and_says_why() {
             "DELETE FROM transactions WHERE id='other'",
             "repeated",
         ),
+        // A fee bump can still replace it.
+        (
+            r#"UPDATE transactions SET raw_json='{"tx":{"status":{"confirmed":false}}}'"#,
+            r#"UPDATE transactions SET raw_json='{"tx":{"status":{"confirmed":true}}}'"#,
+            "unconfirmed",
+        ),
         (
             r#"UPDATE transactions SET external_id='PAYOUT';
              INSERT INTO provider_trade_holds(id,workspace_id,profile_id,provider,trade_id,trade_status,reason,state,txids_json,created_at,updated_at)
@@ -311,6 +317,10 @@ fn stored_lines_are_compared_once_and_count_as_rivals_of_a_typed_payment() {
     assert_eq!(rows(&ask(conn, PAID, 3).unwrap()), ["1/2"]);
     let both = ask(conn, &format!("{},{}", line(0), line(1)), 3).unwrap();
     assert_eq!(rows(&both), ["1/1", "1/1"]);
+    // One wants the same receipt, two others look the same: three rivals.
+    let other_amount = PAID.replace("-1000", "-990");
+    let mixed = ask(conn, &format!("{PAID},{other_amount}"), 3).unwrap();
+    assert_eq!(rows(&mixed), ["1/3", "1/1"]);
     assert!(!format!("{both:?}").contains("PRIVATE"));
 
     let first = std::slice::from_ref(&ids[0]);
