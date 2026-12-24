@@ -45,7 +45,9 @@ lockfiles live under dev/report-proof/guest and dev/report-proof/prover.
 Native release builds include the CPU prover. On Windows,
 `dev/report-proof/windows-source.sh` excludes the Unix-only actor client in
 `risc0-zkvm` 3.2.0 and fixes path escaping in the build script of
-`risc0-circuit-keccak` 4.2.0 (Apache-2.0).
+`risc0-circuit-keccak` 4.2.0 (Apache-2.0). The Windows prover uses Rayon
+(MIT or Apache-2.0) directly to set the stack size of RISC Zero's parallel
+workers, which the standard library cannot configure.
 WebAssembly only includes verification.
 The older Bellman experiment stays outside product builds.
 Bellman and bls12_381 (MIT or Apache-2.0) provide Groth16, constraint

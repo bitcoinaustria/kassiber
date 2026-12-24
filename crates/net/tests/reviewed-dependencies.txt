@@ -39,6 +39,7 @@ kassiber-test-support xlsx
 kassiber-verify guest ledger prove qr scan
 # Local-only calculation receipts. No default RISC Zero client or Bonsai.
 kassiber-ledger-prover
+rayon
 risc0-zkvm disable-dev-mode prove std
 risc0-binfmt
 risc0-zkos-v1compat

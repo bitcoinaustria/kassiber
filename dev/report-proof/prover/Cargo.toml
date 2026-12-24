@@ -9,10 +9,14 @@ edition = "2021"
 
 [features]
 default = ["cpu"]
-cpu = ["risc0-zkvm/prove"]
+cpu = ["risc0-zkvm/prove", "dep:rayon"]
 
 [dependencies]
 kassiber-verify = { path = "../../../crates/kassiber-verify", default-features = false, features = ["ledger", "qr"] }
 risc0-zkvm = { version = "=3.2.0", default-features = false, features = ["disable-dev-mode"] }
 risc0-binfmt = "=3.0.6"
 risc0-zkos-v1compat = "=2.2.3"
+
+[target.'cfg(windows)'.dependencies]
+# Use the same pool implementation as RISC Zero's parallel CPU kernels.
+rayon = { version = "=1.12.0", optional = true }

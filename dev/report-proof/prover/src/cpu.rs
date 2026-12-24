@@ -40,12 +40,24 @@ pub fn prove(user: &[u8], request: &[u8], manifest: &[u8], signature: &[u8]) -> 
     if !manifest.is_empty() || !signature.is_empty() {
         ledger::verify_release(id, manifest, signature)?;
     }
-    let prover = LocalProver::new("local");
-    let receipt = prover
-        .prove_with_opts(environment(request)?, &elf, &ProverOpts::succinct())
-        .map_err(|_| "ledger refused or local proof failed")?
-        .receipt;
-    ledger::pack(&receipt, id, manifest, signature)
+    let generate = || {
+        let receipt = LocalProver::new("local")
+            .prove_with_opts(environment(request)?, &elf, &ProverOpts::succinct())
+            .map_err(|_| "ledger refused or local proof failed")?
+            .receipt;
+        ledger::pack(&receipt, id, manifest, signature)
+    };
+    // RISC Zero calls large generated C++ functions from parallel iterators.
+    // Rust workers request their own stack independently of the PE default.
+    // Scope the larger stacks to this proof, even if the global pool is live.
+    #[cfg(windows)]
+    return rayon::ThreadPoolBuilder::new()
+        .stack_size(16 * 1024 * 1024)
+        .build()
+        .map_err(|_| "local proof workers unavailable")?
+        .install(generate);
+    #[cfg(not(windows))]
+    generate()
 }
 
 pub fn pdf(user: &[u8], request: &[u8], manifest: &[u8], signature: &[u8]) -> Result<Vec<u8>> {

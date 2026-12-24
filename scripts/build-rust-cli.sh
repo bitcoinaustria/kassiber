@@ -132,6 +132,11 @@ if [ "$platform" = windows ] && [ -z "${OPENSSL_SRC_PERL:-}" ]; then
 fi
 
 source dev/report-proof/release-flags.sh
+if [ "$platform" = windows ] && [ "${#proof_args[@]}" -ne 0 ]; then
+  # RISC Zero's C++ pool uses std::thread and inherits the executable's
+  # stack reserve. Match the 16 MiB used by the prover's Rayon workers.
+  rustflags+="$sep-Clink-arg=-STACK:16777216"
+fi
 build_env+=(CARGO_ENCODED_RUSTFLAGS="$rustflags")
 floor_args=()
 if [ "${#proof_args[@]}" -ne 0 ]; then
