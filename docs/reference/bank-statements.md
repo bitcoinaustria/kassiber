@@ -116,6 +116,48 @@ the case and detailed layouts. The [Minimal PDF](source-of-funds-review.md#pdf-l
 shows only how many purchases have a matching bank entry. It omits individual
 lines even when the target transaction ID is included.
 
+## Compare a payment
+
+A trade between two people often leaves no export: the bank shows the money
+and the wallet shows the coins. This read puts the two next to each other.
+
+```sh
+kassiber source-funds bank-lines p2p --line LINE [--line ...] [--days 0..31]
+kassiber source-funds bank-lines p2p --amount -1000 --currency EUR --booking-date 2025-03-03
+```
+
+Money out is compared with Bitcoin receipts, money in with sends, `--days`
+either side of the booking (default 3). The daemon kind
+`ui.source_funds.bank_lines.p2p` takes 1 to 250 `payments`, each a `line_id`
+or an `amount`, `currency` and `booking_date`. Every payment gets one row:
+
+- `candidates`: how many movements could belong to it.
+- `rivals`: how many other payments could be meant instead. They have the same
+  signed amount within the window, or fit the same movement.
+- `reason`, when nothing was compared: `payment_used` (an accepted bank line),
+  `other_currency` (not the book's), or `too_many_movements` (over 200 in the
+  window; choose fewer days).
+- `movements`: wallet, date, amount without the network fee, the resulting
+  rate, the local market price at most a day before, and the premium. The
+  price rules are the ones of [Matches](desktop.md#matches-and-transfers).
+
+Name one payment alone to see the movements that do not fit, with `reasons`:
+
+| Reason | Meaning |
+| --- | --- |
+| `classified` | Someone already said what it was. Plain receipts and sends, and Lightning invoices and payments as LND, Core Lightning or Phoenix record them, are still open. |
+| `priced` | It carries a price from an import or of unknown origin. A cached market price or one typed by the owner does not count. |
+| `linked` | A transfer, swap, custody review, loan, source of funds or bank line explains it. |
+| `repeated` | Another movement has the same reference or payment hash. |
+| `private`, `platform`, `escrow`, `network` | A privacy boundary, an exchange account, a Bisq trade, or an unknown network. |
+| `unknown_amount` | The debit includes a network fee of unknown size. |
+| `extreme_price` | More than five times the market price, or less than a fifth. |
+| `rejected` | The owner said that this line and this movement do not belong together. |
+
+One payment is compared with one movement. Split and combined payments are not
+recognized. The read saves nothing, asks no server, and proves neither a trade
+nor an owner. Outputs name no counterparty and no bank text.
+
 ## Privacy
 
 Outputs show bank free text (names, remittance, references, bank name) with
@@ -137,10 +179,11 @@ kassiber documents statement-imports
 kassiber documents rollback-statement --import IMPORT_ID [--confirm]
 kassiber source-funds bank-lines list [--direction out|in|all] [--document DOC]
 kassiber source-funds bank-lines suggest [--transaction TX]
+kassiber source-funds bank-lines p2p --line LINE [--line ...] | --amount A --currency C --booking-date D [--days N]
 kassiber source-funds bank-lines accept|reject --line LINE [--line ...] --transaction TX [--transaction ...]
 ```
 
 Daemon kinds of the same names (`ui.documents.import_statement`,
 `.statement_imports`, `.rollback_statement`, `ui.source_funds.bank_lines.list`,
-`.suggest`, `.accept`, `.reject`) take the same arguments through one parser
+`.suggest`, `.p2p`, `.accept`, `.reject`) take the same arguments through one parser
 (`Command::from_args`).

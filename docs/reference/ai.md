@@ -2424,8 +2424,10 @@ proposing individual references. Disclose the split and final fee only on
 request and review the exact amounts separately from the IDs. Keep the
 local investigation separate from the recipient PDF.
 
-Bank-statement evidence ([bank statements](bank-statements.md)) has one read
-and two consent-gated writes. `ui_source_funds_bank_lines_suggest` returns the
+Bank-statement evidence ([bank statements](bank-statements.md)) has two reads
+and two consent-gated writes. `ui_source_funds_bank_lines_p2p`
+[compares payments](bank-statements.md#compare-a-payment) with the Bitcoin
+movements around their date and saves nothing. `ui_source_funds_bank_lines_suggest` returns the
 exact match suggestions with their reasons and the unmatched purchases;
 every bank-statement result the assistant sees is projected first: IBANs
 stay masked, a counterparty name appears only when it names a curated

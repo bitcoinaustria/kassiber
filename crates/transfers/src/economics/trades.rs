@@ -77,7 +77,7 @@ pub(super) fn trade(
         "market_rate":market.map(fixed),"market_value":market_value.as_ref().map(fixed),
         "execution_rate":execution.as_ref().map(fixed),"effective_rate":effective.as_ref().map(fixed),
         "premium_pct":pct.as_ref().map(rounded),"effective_premium_pct":effective_pct.as_ref().map(rounded),
-        "execution_delta":execution_delta,"effective_delta":effective_delta,"benchmark":quote.map(|q|q.detail)});
+        "execution_delta":execution_delta,"effective_delta":effective_delta,"benchmark":quote.as_ref().map(prices::benchmark)});
     Ok(Some(Event {
         body,
         premium: effective_pct,
