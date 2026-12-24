@@ -2650,6 +2650,31 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [x] Let Smart Import ask instead of refusing: every recognized export joins the
   plan, known skipped rows are counted, and each undecided file names what it
   needs ([decisions](docs/reference/smart-import.md#decisions)).
+- [x] Let Smart Import decide repeats by itself: the same coins stay out, partly
+  matching rows are held for review, tax tools fill gaps account by account, and
+  one Undo takes back the whole drop
+  ([rules](docs/reference/smart-import.md#what-kassiber-decides)).
+- [ ] Tax tool first, exchange API later: a sync compares ids only, so it can
+  book the tool's trades again. Smart Import holds such rows from a file.
+- [ ] Hold a partly matching swap for review instead of asking, which needs a
+  pair that can wait for its legs to be included.
+- [ ] When the exchange's own data matches a tax tool's rows one to one, exclude
+  the tool's rows in the same transaction.
+- [ ] Read older years of an exchange known only from a date, only with an exact
+  opening balance.
+- [ ] Fill empty comments from a tax tool, without its tax marker tokens, and show
+  type differences in Reconcile without applying them.
+- [ ] Read Coinpanda's documented CSV. Koinly needs a real file first.
+- [ ] Keep a tax tool's lots and cost basis as evidence only.
+- [ ] Read Ledger Live exports with a filled `Account xpub` column.
+- [ ] Read UTF-16 exports with a byte order mark. Latin-1 needs an owner decision.
+- [ ] Read Kraken's `ledgers.csv` through the API's ledger mapping, once the ids are
+  known to match.
+- [ ] Read Coinbase's CSV (three lines above the header) and Binance's
+  `User ID,Time` layout.
+- [ ] Read Relai and Bison exports, which need real files first.
+- [ ] Recognize Sparrow, Electrum, BitBox and Trezor histories and open the
+  watch-only setup instead of importing their rows.
 - [ ] Make 50,000-row exports faster and lighter. A release build plans one in
   about 14 seconds and 1.6 GB, growing with the rows alone, and confirming
   plans it again before it stores it.

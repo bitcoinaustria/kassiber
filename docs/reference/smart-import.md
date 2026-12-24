@@ -9,11 +9,13 @@ Inspection reads the files locally. It never uploads them, runs OCR, calls
 an AI provider, fetches prices or starts a sync. It saves no attachment,
 wallet or transaction. **Clear preview** returns to the manual source catalog.
 
-## Review and confirm
+## What Kassiber decides
 
-Kassiber asks instead of refusing. What it can know it decides and shows.
-What it cannot know you answer for that file, and the rest of the selection
-goes on without it. Nothing is written before you confirm.
+Choosing the files is the go-ahead in the desktop: Kassiber imports what it
+can, leaves out what the book has, says what it did and offers one **Undo** for
+the whole drop. The command line shows the same plan first and waits for
+`--confirm`. Either way what Kassiber can know it decides. What it cannot know
+you answer for that file, and the rest goes on without it.
 
 1. The preview lists each file with its format, UTC date range and asset
    count. A date range describes the rows present. It cannot prove the export
@@ -29,34 +31,83 @@ goes on without it. Nothing is written before you confirm.
      unless the statements name different accounts or you give a file its own
      wallet name. The same name for the same provider means the same wallet.
    - `chosen`: you picked it.
+
+   A wallet of the provider without transactions, the only one, receives the
+   first export. All files of a tax tool go into its one wallet.
 3. Answer the files that need a decision, or leave them out. Every changed
    answer makes a new plan.
-4. Confirm. Files that depend on each other are confirmed together.
+4. Files that depend on each other are imported together.
+
+### Rows the book already has
+
+- **The same coins stay out.** That is a row with the same time, asset,
+  direction and quantity, or with the provider's own id and the same quantity,
+  whatever its price, label, date, id notation or fee convention. The book
+  keeps its own version. A file with nothing new makes no wallet and no import
+  run.
+- **What you excluded stays excluded**, in that wallet and in any other.
+- **Rows that agree only partly are held for review**: another amount at the
+  same moment, one of several equal rows, or a purchase of a tax export that
+  left one date and appeared on another. They are stored in their wallet,
+  excluded and tagged `import-review`, and count nothing in journals, holdings
+  or reports. Include one in its transaction to count it once. Leave it and it
+  stays out of every later import.
+- **A swap is never held.** Its two legs and its fee stay together: out if the
+  book has both assets, otherwise a question. Excluded legs cannot be paired,
+  and would count as a sale and a purchase once included.
+
+### Tax tools
+
+A CoinTracking or Blockpit export lists every account of the taxpayer. In an
+empty book it brings the whole history. In a book with other wallets it fills
+gaps, one account (`Exchange`, `Integration Name`) at a time. The exchanges'
+own exports in the same selection go first.
+
+- An account the book does not have comes in whole.
+- An account the book has stays out whole. One sign is enough: a wallet of that
+  name with transactions, a shared transaction id, an entry of the same asset
+  and direction at the same second, or one with the same amount within 26
+  hours. Two different exchanges are never taken for one account. The wallet
+  the file goes into does not count, another wallet of the same tool does.
+- A payment that only passed through a wallet, or that the export's own
+  withdrawal explains, is no such sign.
+- A purchase paid out straight to a wallet stays out and gives that payment its
+  price. The payment must have the exact amount, be the only one that fits, not
+  be earlier than the purchase by more than two hours, and have no price but an
+  estimate from the rates cache. The file must state the price in the book's
+  currency.
+
+An account the book has only in part stays out too. Compare the file under
+[Reconcile](imports.md#checking-cointracking-or-blockpit-against-the-book).
+
+If the tool came first and the exchange's own export comes later, each row that
+fits one of the tool's within 26 hours is held for review. A tool's wallet that
+read its file again by itself stops doing so once either happens
+(`sync_stopped`), because a refresh would read the file whole.
 
 ### Decisions
 
 | Need | What it means | Answer |
 | --- | --- | --- |
 | `wallet` | Several wallets fit, or the one that holds the records cannot take the file. | An existing wallet or `new`, with an optional name. |
-| `overlap` | Another file or wallet covers the file, or some rows only partly agree with it. | `import` or `skip`. |
-| `timezone` | The export states no time zone (Bisq). | An IANA zone. |
-| `columns` | A table Kassiber does not know, or two columns for one value. | Map the columns in the setup, which opens with the file. |
+| `overlap` | The export has another amount for a trade the wallet holds under the same id (`changed`, `changed_rows`, `reference`, `conflict`), or a partly matching row cannot be held (`partly_booked`): one leg of a swap, a row naming a CoinJoin the book has, or a row of a Bull Bitcoin or Wasabi wallet history. | `import` or `skip`. |
+| `timezone` | The export states no time zone (Bisq). Asked once: the trades of the first import prove it for the next. A chain transaction does not, since Bisq shows when it first saw one and the book when a block took it. | An IANA zone. |
+| `columns` | A table Kassiber does not know, two columns for one value, or numbers a spreadsheet rewrote with a decimal comma (`decimal_comma`). | Map the columns in the setup, which opens with the file. |
 | `rows` | A row cannot be read. `detail` gives its number and what is wrong with it. | Fix the export, or import it on its own. Nothing of the file is imported. |
 | `review` | The file has its own review (a statement, a wallet export, labels), misses its second export or has nothing to import. | Open its review. |
 
-`import` never counts coins twice. A row that is in the book stays out, also
-when its price, label or date differs, when the provider lists it under the
-same id, or when only one side states its fee inside the amount. Both legs of
-a swap stay out together. The book keeps its own version of a corrected row.
-Rows you excluded stay excluded. Only a movement with another amount or
-another id is added.
+`import` never counts coins twice either. It keeps the book's version of a
+corrected row, leaves out what a tax tool told, and counts a movement with
+another amount at once instead of holding it.
 
 ### What each file adds
 
 `imported`, `updated` and `skipped` are disjoint. A row that another wallet or
-file already has counts as skipped. `held` says how many of the imported rows
-are stored for review and count nothing yet, such as a Bisq trade still open
-or an exchange order without its transaction.
+file already has counts as skipped. `in_book` says how many of those another
+wallet has, and `in_book_wallets` names it. `held` says how many of the imported
+rows are stored for review and count nothing yet, such as a partly matching
+row, a Bisq trade still open or an exchange order without its transaction. An
+order you include stays included when you import the file again.
 
 `left_out` counts rows the reader knows and does not book:
 
@@ -91,11 +142,25 @@ import or changed effect rolls back the entire selection. The local journal
 step runs once after commit. If journal processing fails, the imports remain
 saved. Check journal status before reporting.
 
-Each file has its own [import run](imports.md#import-runs-and-rolling-one-back).
-Check those runs before retrying an interrupted confirmation. A rollback of
-one run can remove eligible new rows but cannot reverse all updates to
-earlier records. Exchange orders that only priced existing transactions have
-no run to roll back.
+### Undo
+
+One **Undo** takes back the last import whole, in one transaction: the new
+transactions and wallets, the runs, prices and labels given to earlier
+transactions, and the links the journals made. The book is then as it was,
+and the journals run again.
+
+It is refused, and changes nothing, once anything rests on that import: a note,
+a tag or another decision on one of its transactions, a link, an attachment or
+a checkpoint, a renamed wallet, another transaction in a new wallet, a later
+file import, or a later sync of a wallet it wrote to. Prices the rates cache
+filled in and rebuilt journals are no reason.
+
+Kassiber keeps what it needs for this in memory only, for the last import. It is
+gone after another import, a lock or a restart, and the command line has none.
+Each file still has its own
+[import run](imports.md#import-runs-and-rolling-one-back) to roll back. That
+removes the run's rows but does not reverse updates to earlier records, such as
+a price an order or a tax tool gave.
 
 ## Statements and wallet files
 
@@ -198,24 +263,20 @@ and list the reasons for differences.
 If one export covers every entry in an overlap group, the preview can
 suggest that file in `suggested_source`. It can also suggest complementary
 whole files in `suggested_sources` when they cover every entry without
-overlapping each other or splitting simultaneous legs. The plan takes the
-suggested files first and asks about the covered ones. A tie between readers,
-a conflict or an incomplete comparison prevents a suggestion. Suggestions
-never merge rows or decide ownership, custody, basis or tax treatment.
+overlapping each other or splitting simultaneous legs. The plan only takes the
+suggested files first. A tie between readers, a conflict or an incomplete
+comparison prevents a suggestion. Suggestions never merge rows or decide
+ownership, custody, basis or tax treatment.
 
 The plan does not rely on that comparison. It checks every row it would store
-against all wallets of the book and the files before it. Two rows are one
-movement when time, asset, direction, kind, amount, fee, price and known venue
-and references agree; the second one stays out by itself. A row that agrees
-only partly makes the file an `overlap` decision, and so does a purchase of a
-tax export that disappears on one date and appears on another. Two payments
-without IDs in one Ledger Live export stay separate even if an earlier export
-contained only one.
+against all wallets of the book and the files before it, as described under
+[rows the book already has](#rows-the-book-already-has). Two payments without
+IDs in one Ledger Live export stay separate even if an earlier export contained
+only one.
 
 A destination is `matched` by an active import of the same bytes, by complete
 matching records from the same reader, or by the provider's or the chain's own
-transaction IDs. A name, an amount or a tax export's exchange label alone
-never matches a wallet. If an exchange account's rows are in another wallet,
+transaction IDs. A name or an amount alone never matches a wallet. If an exchange account's rows are in another wallet,
 the import goes there, whichever wallet was named.
 
 ## Supported sources
@@ -231,7 +292,8 @@ reader for:
   dedicated import for the two together.
 - Wallets: Ledger Live, Phoenix, coinos, Bull Bitcoin's wallet history, BTCPay
   and Wasabi's history.
-- Tax tools: CoinTracking and Blockpit.
+- Tax tools: CoinTracking and Blockpit. CoinTracking's own transaction export,
+  whose three currency columns are all called `Cur.`, is read as well.
 - Orders that settle on chain: Bull Bitcoin, Coinfinity, Pocket Bitcoin and
   Binance's supplemental export. They prove a price, not a holding. An order
   that matches a transaction of the book prices it. Other orders are held for
@@ -259,8 +321,8 @@ arbitrary file safe.
 Try the [synthetic exports](../../crates/kassiber/tests/fixtures/smart_import)
 in a disposable EUR book. Blockpit covers the two purchases found separately
 in Bitstamp and CoinTracking. The other CoinTracking export contains swaps
-and a fee in a third asset. Check the two proposed wallets, then confirm
-both. A fresh plan for the same exports should add no transactions.
+and a fee in a third asset. A second import of the same files should add no
+transactions.
 
 ## Limits
 

@@ -434,10 +434,13 @@ pub(super) fn told(
            AND COALESCE(t.excluded,0)=0 ORDER BY t.occurred_at,t.id",
         [profile],
     )?;
+    // A wallet's own history is no exchange's: coins that only pass through it
+    // arrive at the exchange with the same amount.
+    let own = exchange(kind).or(Some("wallet"));
     let mut tool = Vec::new();
     let mut amounts = Lookup::default();
     for fields in &rows {
-        if apart(exchange(&string(fields, "counterparty")), exchange(kind)) {
+        if apart(exchange(&string(fields, "counterparty")), own) {
             continue;
         }
         if let Some(movement) = Movement::of(fields)? {

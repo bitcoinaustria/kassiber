@@ -2110,6 +2110,17 @@ fn clocks_an_hour_apart_never_book_an_account_twice() {
     let again = import(&desk, json!([path]), json!([]));
     assert_eq!(again["imported"], 0, "{again}");
     assert_eq!(balance(&desk), 5_000_000_000);
+    // Coins that passed through a wallet to an exchange the tool knows are
+    // told once by each, on both ends.
+    let desk = fresh_book();
+    let deposit = "2022-05-01T18:00:00Z,Kraken,Deposit,,,BTC,0.01,,,,";
+    let path = folder(&desk, &[&blockpit(&[deposit])]);
+    import(&desk, json!([path]), json!([]));
+    let through = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n2022-05-01T10:00:00Z,BTC,IN,0.01,0,\n2022-05-01T17:00:00Z,BTC,OUT,0.01,0,\n";
+    fs::write(path.join("1"), through).unwrap();
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["items"][0]["imported"], 2, "{receipt}");
+    assert_eq!(receipt["items"][0]["held"], Value::Null, "{receipt}");
     // A purchase at another exchange with the same amount is another one.
     let desk = fresh_book();
     let path = folder(&desk, &[&tool.replace("Bitstamp", "Coinbase")]);
@@ -2988,4 +2999,32 @@ fn overlapping_exports_give_the_same_holdings_in_any_order() {
             });
         }
     });
+}
+
+#[test]
+fn undo_also_takes_back_the_transfer_the_journals_linked() {
+    let desk = fresh_book();
+    let txid = "ab".repeat(32);
+    let path = folder(&desk, &[&btcpay(&txid, "0.002")]);
+    import(&desk, json!([path]), json!([]));
+    books(&desk);
+    let before = stored(&desk);
+    // The other end of that payment, from another wallet of the owner's.
+    let ledger = format!(
+        "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n2024-04-01T10:00:00Z,BTC,IN,0.01,0,{}\n2024-05-01T09:58:00Z,BTC,OUT,0.00201,0.00001,{txid}\n",
+        "cd".repeat(32)
+    );
+    fs::write(path.join("1"), ledger).unwrap();
+    let mut session = Session::new(&desk);
+    let receipt = session.import(json!([path]));
+    assert_eq!(receipt["imported"], 2, "{receipt}");
+    let linked: i64 = desk
+        .connection()
+        .query_row("SELECT count(*) FROM transaction_pairs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(linked, 1, "{receipt}");
+    let done = session.undo(&receipt["undo"]);
+    assert_eq!(done["data"]["removed"], 2, "{done}");
+    assert_restored(&desk, &before);
+    session.daemon.exit_cleanly();
 }

@@ -1560,7 +1560,7 @@ must be unique ignoring case, trimmed and 1–80 characters without control
 characters. This desktop-only action returns the updated catalog entry.
 It does not open a database, move files, select a set or change credentials.
 
-[Smart Import](smart-import.md) has three native desktop operations.
+[Smart Import](smart-import.md) has four native desktop operations.
 `ui.wallets.inbox_preview` accepts `paths`, a list of selected files and
 folders, and returns numbered `files` and `truncated`. Each file has its base
 `name`, which the CLI omits, and every readable one a SHA-256 `digest`. A file
@@ -1573,7 +1573,7 @@ with the preview's `paths` and the file's `index` and `digest` in place of
 their file argument. The selection is read again and other bytes are refused
 with `import_preview_stale`. Only direct desktop requests resolve `inbox`.
 
-The two book operations require `expected_scope`, the same `paths` and `files`
+Planning and importing require `expected_scope`, the same `paths` and `files`
 containing the reviewed `{index, digest}` pairs, ready or not. Both take
 optional `choices`, one object per file: `index` and any of `wallet` (an ID or
 `"new"`), `label`, `timezone` and `overlap` (`"import"` or `"skip"`).
@@ -1584,10 +1584,12 @@ scan, a `token` and
   import may go to. `formats` are the selected files' formats that already fed
   it.
 - `items`: per planned file its `format`, `label`, `wallet_id` (null for a new
-  wallet and for orders that only price existing transactions), `new_wallet`,
+  wallet and for orders that only price existing transactions), `new_wallet`
+  (false for a file with nothing new, whose label is the wallet that has it),
   `destination` (`matched`, `suggested`, `new` or `chosen`), `save_sync_path`,
   `crypto`, `imported`, `updated`, `skipped`, `left_out` (`{reason, count}`),
-  and where they apply `held` and `export_group`.
+  and where they apply `held`, `in_book` with `in_book_wallets` (labels),
+  `sync_stopped` and `export_group`.
 - `decisions`: per undecided file its `index`, `need`, `detail` (`reason` and
   for a row its number) and where known the `wallets` and `files` involved.
 - `review`: the same files as a plain list, and `truncated`.
@@ -1597,8 +1599,16 @@ See [what each answer means](smart-import.md#decisions).
 requires that token, a nonempty `selected` list of unique proposed indices
 and `confirm: true`. A refusal carries `details.cause`. The server recomputes the plan and verifies the active
 book and input revision under the write lock. It commits all selected
-imports together and returns per-file run IDs, counts and journal status.
-A successful apply closes the daemon session like a desktop file import.
+imports together and returns per-file `batch_id` and `wallet_id`, counts, journal
+status and `undo`, an opaque id or null if nothing changed. The session goes
+on, because it alone remembers how to take the import back.
+
+`ui.wallets.inbox_undo` takes `undo`, `expected_scope` and `confirm: true`. It
+[takes the last import back](smart-import.md#undo) in one transaction, runs the
+journal step and returns `removed` and `restored` transactions,
+`wallets_removed` and `journals`. A refusal is `inbox_undo_unavailable` with
+`details.cause`: `changed_since` when anything rests on the import, or `expired`
+when this process does not know the id (another import, a lock or a restart).
 None of these operations is a chat or MCP tool.
 
 `ui.reports.private_origins` requires `expected_scope` with the open workspace
@@ -2140,7 +2150,8 @@ sync. A sync the user starts takes its place and reports failures as always.
 
 Every user-triggered `ui.wallets.sync` or `ui.wallets.sync_checked`
 (unless `process_journals: false`),
-`ui.wallets.import_file`, `ui.wallets.inbox_apply`, `ui.wallets.document_import.import`,
+`ui.wallets.import_file`, `ui.wallets.inbox_apply`, `ui.wallets.inbox_undo`,
+`ui.wallets.document_import.import`,
 `ui.wallets.import_samourai` and confirmed BTCPay Bark conversion finishes
 with the local journal step. This runs exact
 automatic transfer pairing followed by a rebuild, recorded as the book's

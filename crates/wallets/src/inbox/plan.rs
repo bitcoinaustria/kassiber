@@ -430,10 +430,11 @@ impl Planner<'_> {
     /// all of them together, before the first is imported.
     fn plan_tool(&mut self, files: Vec<(usize, SelectedFile, String)>) -> Result<(), AppError> {
         let mut groups = BTreeMap::<Destination, (Accounts, Vec<_>)>::new();
+        let mut first = true;
         for (index, file, digest) in files {
             let choice = self.choices.get(&index).cloned().unwrap_or_default();
             match self.prepare(file, &digest, &choice) {
-                Ok(prepared) => {
+                Ok(mut prepared) => {
                     let (accounts, files) = match groups.entry(prepared.destination.clone()) {
                         std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                         std::collections::btree_map::Entry::Vacant(e) => {
@@ -441,11 +442,12 @@ impl Planner<'_> {
                         }
                     };
                     accounts.add(index, &prepared.read.reading.records)?;
-                    let mut file = prepared.file;
-                    if file.keep {
-                        file.reading = Some(prepared.read.reading);
+                    // Beyond the kept rows a file is read again in its turn.
+                    if !std::mem::take(&mut first) && !prepared.file.keep {
+                        prepared.read.reading.rows = vec![];
+                        prepared.read.reading.records = vec![];
                     }
-                    files.push((index, file, digest, choice));
+                    files.push((index, prepared, digest, choice));
                 }
                 Err(Hold::Fail(error)) => return Err(error),
                 Err(Hold::Ask(decision)) => {
@@ -453,14 +455,26 @@ impl Planner<'_> {
                 }
             }
         }
+        // One file still meets the book it was prepared for. The others are
+        // compared again with what the files before them brought.
+        let mut same_book = groups.len() == 1;
         for (destination, (accounts, files)) in groups {
             let own = self.wallet_id(&destination).unwrap_or_default();
             let known = accounts.known(self.conn, self.profile, &own)?;
-            for (index, file, digest, choice) in files {
-                let planned = self
-                    .prepare(file, &digest, &choice)
-                    .and_then(|prepared| self.finish(index, prepared, &choice, Some(&known)));
-                match planned {
+            for (index, mut prepared, digest, choice) in files {
+                if !std::mem::take(&mut same_book) {
+                    let mut file = prepared.file;
+                    file.reading = file.keep.then_some(prepared.read.reading);
+                    prepared = match self.prepare(file, &digest, &choice) {
+                        Ok(prepared) => prepared,
+                        Err(Hold::Fail(error)) => return Err(error),
+                        Err(Hold::Ask(decision)) => {
+                            self.decisions.insert(index, decision);
+                            continue;
+                        }
+                    };
+                }
+                match self.finish(index, prepared, &choice, Some(&known)) {
                     Ok(()) => {}
                     Err(Hold::Fail(error)) => return Err(error),
                     Err(Hold::Ask(decision)) => {
@@ -602,9 +616,7 @@ impl Planner<'_> {
             return Err(ask("partly_booked", self.known(holders), files));
         }
         elsewhere.retain(|at, _| out.contains_key(at));
-        for wallets in [&holders] {
-            links.extend(self.sources(wallets));
-        }
+        links.extend(self.sources(&holders));
         let nothing = !records.is_empty() && out.len() == records.len();
         if nothing {
             // No wallet and no run for a file that brings nothing.
