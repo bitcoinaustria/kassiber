@@ -32,6 +32,18 @@ December 2026. Items that only fixed or compared Python were removed.
   tax-country end-to-end modules, the Bitpanda importer tests and the AI tool
   schema budget test.
 
+## Wallet import by QR code
+
+- [ ] Open a camera on Linux and Windows too. The scanner has one on macOS only;
+  elsewhere animated codes are read from a text file with their frames.
+- [ ] Scan the animated account codes of physical devices. The decoder follows
+  the published BC-UR examples, hummingbird's and Keystone's own test data, and
+  has not met a real display yet.
+- [ ] Read the remaining record types if a device needs them: `output-descriptor`
+  and `account-descriptor` (BCR-2023-010, -019), Keystone's `crypto-multi-accounts`,
+  and the JSON with `bip44`, `bip49` and `bip84` accounts that Passport shows for
+  Sparrow. They are refused today.
+
 ## Hardware wallets over USB
 
 - [ ] Read a Ledger and a BitBox02 on physical devices on macOS, Linux and

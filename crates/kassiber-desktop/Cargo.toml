@@ -36,9 +36,8 @@ bytemuck = { version = "1.25", features = ["derive"] }
 # keep working. `zeroize` clears passphrase buffers.
 keyring-core = "1.0.0"
 zeroize = "1.8"
-# BBQR wallet-material scans (src/wallets/add/bbqr.rs): the `Z` encoding is raw DEFLATE, which the
-# web inflates with pako.
-miniz_oxide = "0.8.9"
+# Animated QR codes of public wallet exports (src/wallets/add/scanner.rs).
+kassiber-qr-frames = { path = "../qr-frames" }
 # Public account keys from a USB hardware wallet (src/wallets/add/usb). Never enable the discovery
 # service (automatic polling), `jade` (its PIN server support adds an HTTP client) or `specter`
 # (serial ports through an MPL crate).
@@ -68,6 +67,8 @@ windows-native-keyring-store = "1.0.0"
 zbus-secret-service-keyring-store = { version = "1.0.0", features = ["rt-tokio-crypto-rust"] }
 
 [dev-dependencies]
+# BC-UR test frames (src/wallets/add/scanner.rs).
+ur = "=0.5.2"
 # Test harnesses render headless frames and inspect the accessibility tree even without tooling.
 rune = { git = "https://github.com/anomalyco/rune", rev = "974a6c17c2a99c0d04e817ebe3fb7d29394bd37b", default-features = false, features = ["devtools"] }
 kassiber-test-support = { path = "../test-support" }

@@ -13,7 +13,6 @@
 //!   ledger import preview; `scanner`: the wallet-material scanner; `libs`: address list,
 //!   wallet material, Samourai, Wasabi and backend-row helpers.
 
-pub mod bbqr;
 pub mod bisq;
 pub mod btcpay;
 pub mod camera;
@@ -1507,6 +1506,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         // "B$2U0300" + Base32 of `wpkh([d34db33f/84h/0h/0h]xpub6C.../0/*)`, first of three frames.
         scanner::scene_feed(a, &["B$2U0300O5YGW2BIGZRDINDCGMZWMZRPHA2GQL3"]);
     }),
+    ("wallets-add-scanner-refused", |a| {
+        scene_scanner(a);
+        scanner::scene_feed(a, &["ur:crypto-seed/oeadgd"]);
+    }),
     ("wallets-add-scanner-scanned", |a| {
         scene_scanner(a);
         scanner::scene_feed(a, &["wpkh([d34db33f/84h/0h/0h]xpub6C.../0/*)"]);
@@ -2374,14 +2377,13 @@ mod tests {
         open(&mut rt.state, Some("descriptor"));
         rt.state.locked = false;
         scanner::open(&mut rt.state, "Scan descriptor".into());
+        let descriptor = "wpkh(xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz/0/*)";
+        let hex: String = descriptor.bytes().map(|b| format!("{b:02X}")).collect();
+        let (a, b) = hex.split_at(100);
+        let frames = [format!("B$HU0200{a}"), format!("B$HU0201{b}")];
+        scanner::scene_feed(&mut rt.state, &[&frames[0], &frames[1]]);
         {
             let sc = &mut rt.state.wallets.add.scanner;
-            sc.progress = Some(bbqr::Progress {
-                received: 2,
-                total: 2,
-                file_type: "U".into(),
-            });
-            sc.scanned = Some("wpkh(xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz/0/*)".into());
             sc.error = Some("Camera preview paused after capture.".into());
         }
         for _ in 0..3 {

@@ -1204,9 +1204,15 @@ other paths, for multisig and for Trezor, Jade, Passport and Specter DIY.
 Kassiber cannot sign, collect a PIN or a passphrase, or change the device.
 
 For an export, paste a public descriptor, a supported plaintext BSMS coordinator record or an
-account key, scan a QR code, or choose or drop a public file. A PNG or
-JPEG must contain a single QR code. Keep backups and recovery words out
-of the form. Anyone with an account key can follow the wallet's activity.
+account key, scan a QR code, or choose or drop a public file. Animated QR
+codes work in both common formats, BBQR and BC-UR (`ur:crypto-account`,
+`ur:crypto-hdkey`, `ur:crypto-output` and `ur:bytes`): hold the camera on the
+display until every frame is in. The camera scanner needs macOS. Elsewhere, put
+the text of all frames into one file, one frame per line, or use a PNG or JPEG
+with a single QR code. A transaction, a private key, one key of a multisig
+wallet, frames of two exports and exports over 64 KiB are refused with the
+reason. An account code usually offers several address types; select one as with
+a Bitcoin Core export. Keep backups and recovery words out of the form. Anyone with an account key can follow the wallet's activity.
 
 Choose the address type from the original wallet for a bare xpub or tpub.
 A Bitcoin Core export can contain several accounts. Select one and compare
