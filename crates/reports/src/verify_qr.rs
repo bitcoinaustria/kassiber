@@ -68,6 +68,8 @@ const NOTE: &str =
     "Unsigned comparison of the exact files. It does not prove origin, readiness or tax accuracy.";
 const PROVED: &str =
     "Kassiber Proof. It proves the calculation, not the entries behind it. Keep the original file: a printout or a converted copy loses the proof.";
+const PROVED_PATH: &str =
+    "Kassiber Proof. It proves the path in the blockchain, not the purchase at its start. Keep the original file: a printout or a converted copy loses the proof.";
 const MAX_DEPTH: usize = 64;
 
 /// The public report type of an export command, and whether its content
@@ -357,10 +359,16 @@ pub fn attach(conn: &Connection, command: &str, args: &Value, result: &mut Value
     };
     let mut outcome = outcome;
     if truthy(value(result, "proof")) && text(&outcome, "status") == "created" {
-        replace(&mut outcome, "proof", s("pdf"));
-        replace(&mut outcome, "note", s(PROVED));
+        proven_pdf(&mut outcome);
     }
     replace(result, "verify_qr", outcome);
+}
+
+/// Each kind of proof names what it does not show.
+fn proven_pdf(outcome: &mut Value) {
+    let path = text(outcome, "report_type") == "source-of-funds";
+    replace(outcome, "proof", s("pdf"));
+    replace(outcome, "note", s(if path { PROVED_PATH } else { PROVED }));
 }
 
 fn xlsx(args: &Value) -> bool {
@@ -472,6 +480,19 @@ pub(crate) fn beside_confirmation(target: &Path, pdf: &[u8], mode: Verification)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_proven_pdf_names_what_its_own_proof_leaves_open() {
+        for (kind, limit) in [
+            ("full-report", "not the entries behind it"),
+            ("source-of-funds", "not the purchase at its start"),
+        ] {
+            let mut answer = dict([("report_type", s(kind)), ("note", s(NOTE))]);
+            proven_pdf(&mut answer);
+            assert!(text(&answer, "note").contains(limit), "{kind}");
+            assert_eq!(text(&answer, "proof"), "pdf");
+        }
+    }
 
     #[test]
     fn fast_by_default_and_no_downgrade_on_proof_requests() {
