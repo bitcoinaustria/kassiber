@@ -237,6 +237,9 @@ the draft may contain mixed intermediate files: never sign its manifest until
 a successful full rerun completes and local verification passes. Once a
 `.sig` exists, notarization refuses mutations. A published release is immutable
 to these helpers: corrections require a new version/tag, not replacement.
+If finalization reports that the draft no longer carries its tag, set the
+release's `tag_name` back while it is still a draft, check that the asset
+digests are unchanged, and rerun `finalize-signed-release`.
 If publication succeeds but the subsequent Homebrew push fails, rerun
 `finalize-signed-release` with the same inputs. It re-verifies the complete
 published release, skips publication, and retries the tap update without

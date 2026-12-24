@@ -625,7 +625,11 @@ impl Plan {
                 specs
             };
             execution::begin(conn)?;
-            let recovered = Queue::new(conn, sources).recover(Some(&id))?;
+            // A sync the user did not start leaves the other wallets alone:
+            // recovering a job says that its wallet blocks reports.
+            let only = (specs.iter().find(|spec| super::unattended(spec)))
+                .map(|spec| or_text(field(spec, "source_key")));
+            let recovered = Queue::new(conn, sources).recover(Some(&id), only.as_deref())?;
             execution::commit(conn)?;
             execution::begin(conn)?;
             let mut enqueued = Vec::new();

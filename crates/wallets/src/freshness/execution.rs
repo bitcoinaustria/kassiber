@@ -884,7 +884,7 @@ mod tests {
             if code == Some("interrupted") {
                 let mut queue = Queue::new(&conn, &mut sources);
                 queue.running(&job).unwrap();
-                assert_eq!(queue.recover(None).unwrap().is_empty(), unattended);
+                assert_eq!(queue.recover(None, None).unwrap().is_empty(), unattended);
             } else {
                 run_job(
                     &mut conn,
