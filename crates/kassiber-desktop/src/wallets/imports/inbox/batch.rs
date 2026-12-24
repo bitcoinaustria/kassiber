@@ -278,6 +278,12 @@ impl State {
         }
     }
 
+    /// Files shown as not imported wait for Import: the go for another file is not theirs.
+    pub(super) fn hold(&mut self) {
+        let planned = self.planned().iter().map(|e| e.index).collect();
+        self.stopped.extend(self.keys(planned));
+    }
+
     /// `files` are not in the book: they stay in the list and wait for the user.
     fn stop(&mut self, files: Vec<String>) {
         for key in files {
@@ -412,6 +418,7 @@ pub(super) fn choose(app: &mut App, index: usize, change: impl Fn(&mut Choice)) 
         change(st.choices.entry(key).or_default());
     }
     if answer {
+        st.hold();
         st.stopped.remove(&key);
         st.go = Some(scope);
     } else if st.choices == before {

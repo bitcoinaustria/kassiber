@@ -4356,10 +4356,9 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .asset_ask
         .as_ref()
         .filter(|a| current.as_ref() == Some(&a.source))
+        && let Some(c) = &ask.cannot_keep
     {
-        if let Some(c) = &ask.cannot_keep {
-            form = form.child(crate::wallets::asset_choice::cannot_keep_view(tk, c));
-        }
+        form = form.child(crate::wallets::asset_choice::cannot_keep_view(tk, c));
     }
     if let Some(e) = &s.asset_error {
         let provider = super::exchange::provider_name(meta(src.id).exchange.unwrap_or(""));

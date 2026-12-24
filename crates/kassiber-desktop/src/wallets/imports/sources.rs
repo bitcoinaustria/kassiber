@@ -19,11 +19,18 @@ pub(super) fn available(app: &App) -> impl Iterator<Item = &'static Source> + us
     shown.filter(|s| !add::meta::history_only(s.id))
 }
 
+/// The entry that stands for `src` in the list: an exchange has one, for its key and its files.
+pub(super) fn entry_of(src: &'static Source) -> &'static Source {
+    let id = add::meta::listed_under(src.id);
+    let entry = id.and_then(|id| SOURCES.iter().find(|s| s.id == id));
+    entry.unwrap_or(src)
+}
+
 /// One entry for each source of `category`, the hardware wallets too. What works comes first.
 fn listed(app: &App, category: &str) -> Vec<&'static Source> {
     let sources = SOURCES
         .iter()
-        .filter(|s| !add::meta::history_only(s.id))
+        .filter(|s| !add::meta::history_only(s.id) && add::meta::listed_under(s.id).is_none())
         .chain(DEVICES);
     let mut all: Vec<_> = sources.filter(|s| s.category == category).collect();
     all.sort_by_key(|s| (s.planned, early(app, s)));
@@ -135,6 +142,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
         .map_or_else(|| tk.r(60.), |[w, _]| w);
     let gap = tk.r(0.5);
     let columns = (((width + gap) / (tk.r(15.) + gap)) as usize).clamp(1, 5);
+    let cell = (width - gap * (columns - 1) as f32) / columns as f32;
     let groups = CATEGORIES.iter().map(|category| {
         let mut entries: Vec<El> = listed(app, category.id)
             .into_iter()
@@ -149,7 +157,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
             grid = grid.child(
                 row().w_full().gap(gap).children(
                     (0..columns)
-                        .map(|_| entries.next().unwrap_or_else(col).w(0.).grow(1.))
+                        .map(|_| entries.next().unwrap_or_else(col).w(cell))
                         .collect::<Vec<_>>(),
                 ),
             );
@@ -172,4 +180,27 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
         .w_full()
         .gap(tk.r(1.25))
         .children(groups)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_source_has_one_entry_and_a_gate_where_it_needs_one() {
+        let mut app = crate::app::tests::quiet_app();
+        let groups = CATEGORIES.iter().flat_map(|c| listed(&app, c.id));
+        let ids: Vec<_> = groups.map(|s| s.id).collect();
+        for src in SOURCES.iter().chain(DEVICES) {
+            let entry = ids.iter().filter(|id| **id == src.id).count();
+            let own = !add::meta::history_only(src.id) && entry_of(src).id == src.id;
+            assert_eq!(entry, usize::from(own), "{}", src.id);
+        }
+        // An early source leads to its switch, a planned one nowhere, the others to their setup.
+        open(&mut app, "zeus");
+        open(&mut app, "lnd");
+        assert!(!app.ov.add_open);
+        open(&mut app, "bitstamp");
+        assert!(app.ov.add_open);
+    }
 }

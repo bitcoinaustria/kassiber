@@ -6,6 +6,7 @@ use std::rc::Rc;
 use rune::{Cx, El, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::Placement;
 
+use super::super::sources::entry_of;
 use super::batch::{self, Counts, Decision, Entry, LeftOut, Notice, Status};
 use super::{Item, Need, Preview, State, inspect, open_file, pick, source, statement};
 use crate::app::App;
@@ -13,7 +14,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::overview::add_connection::{Frame, Source};
 use crate::theme::Tk;
-use crate::ui::button::{self, Size, Variant, button};
+use crate::ui::button::{self, Size, Variant, button, button_trailing};
 use crate::ui::kit_menu::{self, Entry as MenuEntry, Item as MenuItem};
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::pixels::Strip;
@@ -156,7 +157,7 @@ fn provider(app: &App, item: &Item) -> Option<String> {
     match item.format.as_str() {
         "bank_csv" | "camt053" => Some(t("connections:inbox.statement")),
         "generic_ledger" | "unknown" | "document" => None,
-        format => source(app, format).map(|s| s.title()),
+        format => source(app, format).map(|s| entry_of(s).title()),
     }
 }
 
@@ -651,9 +652,13 @@ fn flow(tk: &Tk, value: (String, bool), to: Option<El>, link: Link, width: f32) 
     let Some(to) = to else {
         return row().w_full().child(from);
     };
+    let slot = (width - tk.r(2.3)) / 2.;
+    let length = slot - sent - tk.r(1.);
+    // Wider dots, not more of them, on a very wide page.
+    let pitch = (length / 201.).clamp(tk.r(0.1875), tk.r(0.25));
     let strip = |columns: i32, vertical| Strip {
         colors: [tk.sky.solid, tk.chart_btc],
-        pitch: tk.r(0.1875),
+        pitch,
         columns,
         dense: true,
         vertical,
@@ -676,8 +681,7 @@ fn flow(tk: &Tk, value: (String, bool), to: Option<El>, link: Link, width: f32) 
             .children(joint)
             .child(row().w_full().child(to));
     }
-    let slot = (width - tk.r(2.3)) / 2.;
-    let columns = Strip::columns(slot - sent - tk.r(1.), tk.r(0.1875), 1, 201);
+    let columns = Strip::columns(length, pitch, 1, 201);
     let joint = row()
         .w(0.)
         .grow(1.)
@@ -943,15 +947,14 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
         facts.push(fact("inBook", value));
     }
     if entry.held > 0 {
-        let label = tc("connections:inbox.held", entry.held, &[]);
-        facts.push(fact(
-            "review",
-            if st.done(item) {
-                review(tk, format!("inbox-held-{index}"), &label)
-            } else {
-                strong(tk, label)
-            },
-        ));
+        let n = crate::wallets::detail::count(entry.held as f64);
+        let value = if st.done(item) {
+            let label = tc("connections:inbox.held", entry.held, &[]);
+            review(tk, format!("inbox-held-{index}"), &n).label(label)
+        } else {
+            number(entry.held)
+        };
+        facts.push(fact("review", value));
     }
     if !entry.prices() && !st.done(item) && !st.working() {
         facts.push(fact(to, destination(app, tk, layer, item, entry)));
@@ -1001,10 +1004,19 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
 }
 
 fn review(tk: &Tk, key: String, label: &str) -> El {
-    button(tk, key, Variant::Link, Size::Sm, None, label, true)
-        .role("link")
-        .px(0.)
-        .on_press(|a: &mut App| a.navigate("/review"))
+    button_trailing(
+        tk,
+        key,
+        Variant::Link,
+        Size::Sm,
+        None,
+        label,
+        &I::ARROW_RIGHT,
+        true,
+    )
+    .role("link")
+    .px(0.)
+    .on_press(|a: &mut App| a.navigate("/review"))
 }
 
 /// From the user's go to its result, statements aside: those have their own dialog.
@@ -1068,12 +1080,13 @@ fn summary(app: &App, tk: &Tk) -> El {
             })),
     );
     line = line.child(row().grow(1.));
+    let mut actions = row().center_y().gap(tk.r(0.75));
     let idle = !st.working();
     if imported && st.total().imported > 0 {
-        line = line.child(transactions(st, tk));
+        actions = actions.child(transactions(st, tk));
     }
     if !st.runs.is_empty() {
-        line = line.child(
+        actions = actions.child(
             button(
                 tk,
                 "inbox-undo",
@@ -1092,7 +1105,7 @@ fn summary(app: &App, tk: &Tk) -> El {
         } else {
             "connections:inbox.importAgain"
         };
-        line = line.child(
+        actions = actions.child(
             button(
                 tk,
                 "inbox-import",
@@ -1105,7 +1118,7 @@ fn summary(app: &App, tk: &Tk) -> El {
             .on_press(batch::go),
         );
     }
-    line
+    line.child(actions)
 }
 
 /// The way to what was imported: the one wallet's transactions, or all.
@@ -1356,25 +1369,8 @@ fn status(app: &App, tk: &Tk) -> El {
         .child(text(t(key)).font(tk.tsm(400.)).color(tk.muted_fg))
 }
 
-/// A few sources whose files work, in place of a list of names.
-fn logos(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
-    const SHOWN: [&str; 6] = [
-        "bitstamp_csv",
-        "bitvavo_csv",
-        "cointracking_csv",
-        "blockpit_csv",
-        "ledgerlive_csv",
-        "bisq_csv",
-    ];
-    row().center_y().gap(tk.r(0.75)).a11y_hidden().children(
-        SHOWN
-            .iter()
-            .filter_map(|f| Some(tile(app, cx, tk, source(app, f)?, 1.7))),
-    )
-}
-
-/// The start of the page: the drop area is all there is.
-fn start(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
+/// The start of the page, above the sources.
+fn start(app: &App, tk: &Tk) -> El {
     let st = &app.wallets.imports.inbox;
     let words = col()
         .items_center()
@@ -1441,7 +1437,6 @@ fn start(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 .items_center()
                 .gap(tk.r(1.25))
                 .max_w(tk.r(34.))
-                .child(logos(app, cx, tk))
                 .child(words)
                 .child(actions),
         )
@@ -1467,7 +1462,6 @@ pub(in crate::wallets::imports) fn view(
     let body = col()
         .key("inbox-body")
         .w_full()
-        .grow(1.)
         .gap(tk.r(0.75))
         .children(problems(app, tk));
     if st.rows().is_empty() {
@@ -1475,7 +1469,7 @@ pub(in crate::wallets::imports) fn view(
         return body
             .children(empty.then(|| muted(tk, t("connections:inbox.empty")).role("status")))
             .children(foot(app, tk))
-            .child(start(app, cx, tk));
+            .child(start(app, tk));
     }
     statement::dialog(app, tk, layer);
     body.child(summary(app, tk))

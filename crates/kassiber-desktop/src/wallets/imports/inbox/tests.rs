@@ -361,6 +361,42 @@ fn an_answer_imports_its_file_at_once() {
     assert_eq!(sent(&a, APPLY)[0]["choices"], sent(&a, PLAN)[1]["choices"]);
 }
 
+/// A file that privacy mode kept out waits for Import: an answer or a drop is for its own file.
+#[test]
+fn a_go_for_one_file_leaves_the_waiting_ones() {
+    let waiting = || planned(1, "bitstamp_csv", "Bitstamp", Some("w1"));
+    let question = || json!({"index":2,"need":"wallet","wallets":["w1"]});
+    let start = || {
+        let mut a = start();
+        drop_in(&mut a, &["/one.csv", "/two.csv"]);
+        let files = json!([ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")]);
+        deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+        a.prefs.privacy = Privacy::HideAmounts;
+        deliver(&mut a, PLAN, plan(vec![waiting()], vec![question()]));
+        a.prefs.privacy = Privacy::Normal;
+        poll(&mut a);
+        deliver(&mut a, PLAN, plan(vec![waiting()], vec![question()]));
+        assert!(sent(&a, APPLY).is_empty());
+        a
+    };
+    let mut a = start();
+    batch::choose(&mut a, 2, |c| c.wallet = Some("w1".into()));
+    let two = planned(2, "cointracking_csv", "Bitstamp", Some("w1"));
+    deliver(&mut a, PLAN, plan(vec![waiting(), two], vec![]));
+    assert_eq!(sent(&a, APPLY)[0]["selected"], json!([2]));
+    let mut a = start();
+    drop_in(&mut a, &["/three.csv"]);
+    let files = json!([
+        ready(1, "bitstamp_csv"),
+        ready(2, "cointracking_csv"),
+        ready(3, "river_csv")
+    ]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let three = planned(3, "river_csv", "River", None);
+    deliver(&mut a, PLAN, plan(vec![waiting(), three], vec![question()]));
+    assert_eq!(sent(&a, APPLY)[0]["selected"], json!([3]));
+}
+
 #[test]
 fn undo_takes_back_the_import_and_nothing_goes_again_by_itself() {
     let mut a = imported();

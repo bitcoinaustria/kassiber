@@ -264,6 +264,7 @@ fn inspect(app: &mut App, paths: &[PathBuf]) {
         .filter(|i| whole || own_path(st, i).is_some_and(|p| paths.contains(p)))
         .map(Item::key)
         .collect();
+    st.hold();
     for key in again {
         st.stopped.remove(&key);
     }
@@ -299,9 +300,12 @@ fn again(app: &mut App) {
     }
 }
 
-/// Try again: a file was fixed or the read failed. The files not stopped go with it.
+/// Try again: a file was fixed or the read failed. That is the go for what was not planned yet.
 fn retry(app: &mut App) {
     let scope = app.expected_scope();
+    if !app.wallets.imports.inbox.working() {
+        app.wallets.imports.inbox.hold();
+    }
     again(app);
     let st = &mut app.wallets.imports.inbox;
     if st.ticket.is_some() && st.go.is_none() {
