@@ -247,6 +247,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.signers",
     "ui.wallets.signers.rename",
     "ui.wallets.addresses",
+    "ui.wallets.verify_message",
     "ui.wallets.labels",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.add",
@@ -562,7 +563,10 @@ const NOT_BOOK_BOUND: &[&str] = &[
 pub fn is_book_mutation(kind: &str) -> bool {
     !is_read(kind)
         // Explicit and ticket-bound. Never retry these private reads on a refresh.
-        && !matches!(kind, "ui.reports.private_origins" | "ui.transactions.raw")
+        && !matches!(
+            kind,
+            "ui.reports.private_origins" | "ui.transactions.raw" | "ui.wallets.verify_message"
+        )
         && !ALLOWED_WHILE_LOCKED.contains(&kind)
         && !NOT_BOOK_BOUND.iter().any(|p| kind.starts_with(p))
         && !kind.ends_with(".cancel")

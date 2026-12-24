@@ -146,6 +146,29 @@
     "removed": "Saving removes unavailable accounts from this group.",
     "noMatches": "No matching accounts."
   },
+  "message": {
+    "open": "Check signature",
+    "title": "Check a signed message",
+    "about": "Checked on this computer. Nothing is sent or saved.",
+    "address": "Bitcoin address",
+    "text": "Message",
+    "signature": "Signature",
+    "check": "Check",
+    "valid": {
+      "title": "The signature is valid",
+      "detail": "Whoever made it could use this address's key for this message. It does not show who that was, when, or who owns any coins."
+    },
+    "invalid": {
+      "title": "The signature does not fit",
+      "detail": "It was not made for exactly this address and message. Every character of the message counts, spaces and line breaks too."
+    },
+    "unsupported": {
+      "title": "Kassiber cannot check this signature",
+      "detail": "It checks addresses with a single key: BIP322 (simple) for SegWit and Taproot, and the older Bitcoin message format. The signature may still be good."
+    },
+    "wrongAddress": "This is not a Bitcoin address.",
+    "failed": "The signature could not be checked."
+  },
   "explorer": {
     "deposit": "Receive",
     "change": "Change",

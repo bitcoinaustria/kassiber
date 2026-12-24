@@ -1,6 +1,7 @@
 //! Private, bounded BDK address pages. The lists hold their own scroll positions and tickets.
 pub(super) mod export;
 pub(super) mod exposure;
+pub(super) mod message;
 use super::{App, El, I, Reply, Tab, TextEdit, Tk, Tx, Value, col, json, row, t, text, tr, ui};
 use crate::ui::oneline::{Cut, revealed};
 use crate::{app::Ticket, i18n::tc, ui::button::Variant};
@@ -19,6 +20,7 @@ pub(super) struct State {
     input: TextEdit,
     due: Option<Instant>,
     pub(super) export: Option<Box<export::State>>,
+    pub(super) message: Option<Box<message::State>>,
 }
 
 #[derive(Default)]
@@ -362,7 +364,19 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
     if target(s).is_none() {
         tools = tools.child(crate::ui::error_line(tk, t("connections:explorer.invalid")));
     }
-    let tools = exposure::tools(a, tk, tools.child(rune::el().grow(1.))).child(b);
+    let check = crate::ui::button::button(
+        tk,
+        "wa-message",
+        Variant::Ghost,
+        crate::ui::button::Size::Sm,
+        Some(&I::FILE_CHECK),
+        &t("connections:message.open"),
+        true,
+    )
+    .on_press(message::open);
+    let tools = exposure::tools(a, tk, tools.child(rune::el().grow(1.)))
+        .child(check)
+        .child(b);
     col()
         .w_full()
         .gap(tk.r(0.75))

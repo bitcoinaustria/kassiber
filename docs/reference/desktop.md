@@ -1258,6 +1258,14 @@ was ever used. Labels are names only and stay out of the CSV.
 An address beyond the scan horizon may already have been used. Browsing
 neither reserves addresses nor changes the sync range.
 
+**Check signature** in the same tab checks a message someone signed elsewhere.
+Enter any Bitcoin address, the message and the signature. Kassiber answers on
+this computer whether they fit, and saves nothing
+([what it covers](daemon.md#signed-messages)). A valid signature means that
+whoever made it could use the address's key for this message. It does not show
+who that was, when, or who owns coins, and it never changes ownership evidence
+or source-of-funds facts.
+
 Turn on **Key exposure** to check both branches against the wallet's
 [local report](key-exposure.md). The switch starts off and the desktop
 remembers it across wallets. Select a key icon to see the assessment and

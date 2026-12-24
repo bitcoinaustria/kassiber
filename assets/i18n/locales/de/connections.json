@@ -146,6 +146,29 @@
     "removed": "Beim Speichern entfernst du nicht verfügbare Konten aus der Gruppe.",
     "noMatches": "Keine passenden Konten."
   },
+  "message": {
+    "open": "Signatur prüfen",
+    "title": "Signierte Nachricht prüfen",
+    "about": "Die Prüfung läuft auf diesem Computer. Nichts wird gesendet oder gespeichert.",
+    "address": "Bitcoin-Adresse",
+    "text": "Nachricht",
+    "signature": "Signatur",
+    "check": "Prüfen",
+    "valid": {
+      "title": "Die Signatur ist gültig",
+      "detail": "Wer sie erstellt hat, konnte den Schlüssel dieser Adresse für diese Nachricht verwenden. Wer das war, wann es war und wem Coins gehören, zeigt sie nicht."
+    },
+    "invalid": {
+      "title": "Die Signatur passt nicht",
+      "detail": "Sie wurde nicht für genau diese Adresse und Nachricht erstellt. Jedes Zeichen der Nachricht zählt, auch Leerzeichen und Zeilenumbrüche."
+    },
+    "unsupported": {
+      "title": "Kassiber kann diese Signatur nicht prüfen",
+      "detail": "Geprüft werden Adressen mit einem einzelnen Schlüssel: BIP322 (Simple) für SegWit und Taproot sowie das ältere Bitcoin-Nachrichtenformat. Die Signatur kann trotzdem in Ordnung sein."
+    },
+    "wrongAddress": "Das ist keine Bitcoin-Adresse.",
+    "failed": "Die Signatur konnte nicht geprüft werden."
+  },
   "explorer": {
     "deposit": "Empfang",
     "change": "Wechselgeld",

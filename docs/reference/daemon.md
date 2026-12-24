@@ -2442,6 +2442,29 @@ stored transaction, not who held them, when they signed or in what order, and
 anyone who can write to the book can alter it. The kinds change no balance,
 journal, tax or ownership data.
 
+## Signed messages
+
+`ui.wallets.verify_message` (admin, desktop only) takes exactly `address`,
+`message` and `signature` and returns the `address` and a `result`. It opens no
+book, contacts nothing and stores nothing, so it neither needs `expected_scope`
+nor changes ownership evidence. The message counts byte for byte; only the
+address and the signature are trimmed.
+
+| `result` | Meaning |
+| --- | --- |
+| `valid` | the signature was made for this message with the key of this address |
+| `invalid` | it was not, or it is damaged |
+| `unsupported` | an address or kind of signature this check does not cover; it may be good |
+
+Covered are [BIP322](https://github.com/bitcoin/bips/blob/master/bip-0322.mediawiki)
+"simple" signatures for P2WPKH and key-path P2TR addresses, with or without the
+`smp` prefix, and the older Bitcoin signed message format for P2PKH, P2WPKH and
+P2SH-P2WPKH addresses with the header conventions of both BIP137 and Electrum.
+Multisig, script paths, timelocks and BIP322's "full" and "proof of funds"
+formats are `unsupported`: they need a script interpreter. An address that
+cannot be read is refused with `invalid_address`. Kassiber creates no request
+to sign and never signs.
+
 ## Raw transaction bytes
 
 `ui.transactions.raw` is an explicit desktop-only, admin-class read. It

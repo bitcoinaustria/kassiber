@@ -611,7 +611,10 @@ fn follow_generation(app: &mut App) -> bool {
 
 pub(super) fn export_open(app: &App) -> bool {
     let d = &app.wallets.detail;
-    d.output.is_some() || d.addresses.export.is_some() || addresses::exposure::modal(&d.addresses)
+    d.output.is_some()
+        || d.addresses.export.is_some()
+        || d.addresses.message.is_some()
+        || addresses::exposure::modal(&d.addresses)
 }
 
 pub(crate) fn exposure_target(a: &App, id: &str) -> bool {
@@ -918,6 +921,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         keys::TAG => keys::reply(app, r),
         addresses::exposure::TAG => addresses::exposure::reply(app, r),
         addresses::export::TAG => addresses::export::reply(app, r),
+        addresses::message::TAG => addresses::message::reply(app, r),
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
         "wallets.detail.archive" => archive::on_reply(app, r),
         history::TAG => history::reply(app, r),
@@ -1119,6 +1123,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     descriptor::dialog(app, tk, layer, c);
     addresses::exposure::mount(app, tk, layer);
     addresses::export::mount(app, tk, layer);
+    addresses::message::mount(app, tk, layer);
     archive::mount(app, tk, layer, c);
     keys::mount(app, tk, layer, c);
     super::sources::mount(app, tk, layer);
@@ -1576,6 +1581,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         open_by_label(a, SPENDING);
         addresses::scene(a);
         addresses::export::open(a);
+    }),
+    ("wallets-detail-spending-message-check", |a| {
+        open_as_descriptor(a);
+        addresses::message::scene(a);
     }),
     ("wallets-detail-spending-coins", |a| {
         with_tab(a, SPENDING, Tab::Coins)
