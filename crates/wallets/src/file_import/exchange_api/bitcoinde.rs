@@ -76,6 +76,7 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
         load: export::load,
     }],
     shared_ids: true,
+    provider_ids: true,
     same_second_tags: false,
     after_insert: None,
     before_insert: Some(bind),

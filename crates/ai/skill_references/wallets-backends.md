@@ -494,6 +494,21 @@ activity. The user can import the unchanged CSV with the CLI.
 kassiber wallets import-binance-history --wallet Binance --file /path/to/binance-transaction-history.csv
 ```
 
+Bitpanda transaction history export (custodial ledger):
+
+```bash
+kassiber wallets import-bitpanda --file /path/to/bitpanda-trades.csv
+```
+
+The export imports in full into the `Bitpanda` wallet, or `--wallet`, under
+the wallet's `asset_scope`. Buys, sells and both legs of a Bitpanda Swap keep
+their exact cash amount. A swap between BTC and another coin needs the
+`crypto` scope. A plain `transfer` (a move from Bitpanda Pro, a bonus or an
+older reward) is held as `exchange_movement_unclassified` until the user
+records what it was. A trade with a separate fee or withheld tax refuses the
+file by name. Never combine the CSV with Bitpanda's API history for one
+account, even across wallets: their IDs are not known to match.
+
 Bitvavo transaction-history export (custodial ledger):
 
 ```bash

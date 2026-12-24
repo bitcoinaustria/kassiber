@@ -1,3 +1,4 @@
+use super::super::exchange_api::bitpanda::export as bitpanda;
 use super::*;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -358,6 +359,16 @@ const SIGNATURES: &[(Format, &[&str])] = &[
         ],
     ),
     (
+        Format::Bitpanda,
+        &[
+            "transaction id",
+            "in/out",
+            "amount fiat",
+            "amount asset",
+            "asset class",
+        ],
+    ),
+    (
         Format::Bitvavo,
         &[
             "timezone",
@@ -499,6 +510,8 @@ fn table_hash(records: &[Vec<String>]) -> [u8; 32] {
 }
 
 fn delimited(text: &str) -> Candidate {
+    // Bitpanda writes the owner's name and email address above its header.
+    let text = bitpanda::table(text).unwrap_or(text);
     let mut records = Vec::new();
     let mut cells = 0;
     if let Err(error) = platform_csv::visit_inbox(text, MAX_COLUMNS, None, |row| {
@@ -573,15 +586,28 @@ fn delimiter(format: Format) -> char {
     }
 }
 
+/// The delimiter the provider's reader uses for this file.
+fn native_delimiter(format: Format, text: &str) -> char {
+    match format {
+        Format::Bitpanda => bitpanda::delimiter(text),
+        _ => delimiter(format),
+    }
+}
+
 /// Whether the provider's own reader splits this file into the same records.
 fn native(format: Format, text: &str, records: &[Vec<String>]) -> bool {
     let mut expected = records.iter();
-    platform_csv::visit_inbox(text, MAX_COLUMNS, Some(delimiter(format)), |row| {
-        if !row.is_empty() && expected.next() != Some(&row) {
-            return Err(workbook::too_large());
-        }
-        Ok(())
-    })
+    platform_csv::visit_inbox(
+        text,
+        MAX_COLUMNS,
+        Some(native_delimiter(format, text)),
+        |row| {
+            if !row.is_empty() && expected.next() != Some(&row) {
+                return Err(workbook::too_large());
+            }
+            Ok(())
+        },
+    )
     .is_ok()
         && expected.next().is_none()
         && !text.starts_with(['\r', '\n'])
