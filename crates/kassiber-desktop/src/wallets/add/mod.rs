@@ -25,7 +25,7 @@ pub mod picker;
 mod public;
 pub mod scanner;
 mod setup;
-mod submit;
+pub(super) mod submit;
 mod usb;
 mod wasabi_connect;
 
@@ -94,6 +94,8 @@ pub struct Form {
     pub gap_limit: TextEdit,
     pub target_wallet: String,
     pub source_file: TextEdit,
+    /// The Smart Import file this setup was opened with.
+    pub inbox: Option<InboxFile>,
     /// Bisq's Funds > Transactions export, read beside the trade history.
     pub companion_file: TextEdit,
     /// The IANA zone of the computer that wrote a local-time export (Bisq).
@@ -216,6 +218,7 @@ impl Form {
             gap_limit: te("40"),
             target_wallet: String::new(),
             source_file: te(""),
+            inbox: None,
             companion_file: te(""),
             source_timezone: te(&local_time_zone()),
             amount_includes_fee: None,
@@ -310,7 +313,7 @@ pub struct State {
     pub setup_error: Option<String>,
     /// An import refused for rows that look like rows the book has, waiting for an answer.
     pub refused: Option<submit::Refused>,
-    /// The asset preview of the source a new provider wallet imports, and the user's answer.
+    /// The asset preview of the source a new provider wallet imports.
     pub asset_ask: Option<crate::wallets::asset_choice::Ask>,
     /// The source of the asset preview in flight.
     pub asset_ask_pending: Option<crate::wallets::asset_choice::Source>,
@@ -575,14 +578,81 @@ pub fn open(app: &mut App, initial_source: Option<&str>) {
     open_dialog(app, initial_source, None);
 }
 
+/// A file Smart Import opens in a setup: what its field shows, and how the daemon finds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InboxFile {
+    /// Its name in the import list, told when it was imported.
+    pub key: String,
+    /// The path in the file field; only the file's name when it was found in a folder.
+    pub shown: String,
+    /// Sent as `inbox` in place of a path the page does not have. The daemon reads the
+    /// selection again and refuses other bytes.
+    pub selection: Option<Value>,
+}
+
+impl Form {
+    /// The Smart Import file, unless the user picked another one since.
+    fn inbox_file(&self) -> Option<&InboxFile> {
+        self.inbox.as_ref().filter(|f| {
+            f.shown.is_empty()
+                || [&self.source_file, &self.bip329_file]
+                    .iter()
+                    .any(|e| e.text == f.shown)
+        })
+    }
+
+    /// Names a file from a folder by its selection instead of a path.
+    fn inbox_args(&self, args: &mut Value) {
+        let Some(file) = self.inbox_file() else {
+            return;
+        };
+        let (Some(selection), Some(args)) = (&file.selection, args.as_object_mut()) else {
+            return;
+        };
+        for field in ["source_file", "file"] {
+            if args.get(field).and_then(Value::as_str) == Some(file.shown.as_str()) {
+                args.remove(field);
+                args.insert("inbox".into(), selection.clone());
+            }
+        }
+    }
+}
+
 /// Smart Import found a public wallet export: the setup's own review of that
 /// file, read again by the daemon. The path stays with the preview.
-pub(super) fn open_inbox_export(app: &mut App, selection: Value) {
+pub(super) fn open_inbox_export(app: &mut App, selection: Value, key: String) {
     if app.locked || app.prefs.hide_sensitive() || app.ov.add_open || submitting(app) {
         return;
     }
     open(app, Some("descriptor"));
     public::from_inbox(app, selection);
+    stm(app).form.inbox = Some(InboxFile {
+        key,
+        shown: String::new(),
+        selection: None,
+    });
+}
+
+/// The setup of `source_id` with a Smart Import file already chosen.
+pub(super) fn open_inbox_file(app: &mut App, source_id: &'static str, file: Option<InboxFile>) {
+    if app.locked || app.ov.add_open || submitting(app) {
+        return;
+    }
+    open(app, Some(source_id));
+    let kind = meta(source_id);
+    if kind.source_format == Some("wasabi_bundle") {
+        stm(app).form.wasabi_mode = "bundle-file";
+    }
+    let Some(file) = file else { return };
+    let (shown, selection) = (file.shown.clone(), file.selection.clone());
+    stm(app).form.inbox = Some(file);
+    if kind.setup == Some(SetupKind::Bip329) {
+        stm(app).form.bip329_file = TextEdit::new(&shown);
+    } else if kind.source_format == Some("generic_ledger") {
+        setup::load_ledger_file(app, shown, selection);
+    } else {
+        stm(app).form.source_file = TextEdit::new(&shown);
+    }
 }
 
 /// Whether [`open_addresses`] can take this address.
@@ -634,7 +704,9 @@ fn open_dialog(app: &mut App, initial_source: Option<&str>, preferred_core: Opti
         deferred,
         ..State::default()
     };
-    let resolved = initial_source.map(|s| if s == "xpub" { "descriptor" } else { s });
+    let resolved = initial_source
+        .map(|s| if s == "xpub" { "descriptor" } else { s })
+        .map(|s| meta::recognised_by(s).unwrap_or(s));
     let requested = resolved.and_then(source);
     let src = requested.unwrap_or(&crate::overview::catalog::SOURCES[0]);
     app.ov.add_category = Some(src.category);
@@ -835,6 +907,12 @@ fn setup_back(a: &mut App) {
         }
     }
     clear_api_setup(a);
+    // The list shows one entry for an exchange's key and files.
+    if !history_import(a)
+        && let Some(entry) = meta::listed_under(selected(a).id)
+    {
+        a.ov.add_selected = Some(entry);
+    }
     stm(a).step = Step::Source;
 }
 
@@ -1474,7 +1552,15 @@ pub const SCENES: &[crate::app::Scene] = &[
     // The key-or-file choice on the file side, and (SYNTHETIC: no save ran) the offer to add the
     // key to an existing CSV wallet of the same exchange.
     ("wallets-add-binance-file-choice", |a| {
-        scene_setup(a, "binance")
+        scene_setup(a, "binance-history")
+    }),
+    ("wallets-add-bitpanda", |a| scene_pick(a, "bitpanda")),
+    ("wallets-add-bitpanda-file-choice", |a| {
+        scene_setup(a, "bitpanda-csv")
+    }),
+    ("wallets-add-bitpanda-file-choice-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_setup(a, "bitpanda-csv");
     }),
     ("wallets-add-exchange-binance-attach", |a| {
         scene_setup(a, "binance-api");
@@ -1720,6 +1806,16 @@ mod tests {
             assert_eq!(current.exchange, provider);
             assert!(current.api_key.is_empty());
         }
+    }
+
+    #[test]
+    fn going_back_from_a_file_selects_the_exchanges_one_entry() {
+        let mut app = crate::app::tests::quiet_app();
+        open(&mut app, Some("bitpanda"));
+        choose_source_mode(&mut app, "bitpanda-csv");
+        setup_back(&mut app);
+        assert_eq!(st(&app).step, Step::Source);
+        assert_eq!(picker::choice(&app).map(|s| s.id), Some("bitpanda"));
     }
 
     #[test]

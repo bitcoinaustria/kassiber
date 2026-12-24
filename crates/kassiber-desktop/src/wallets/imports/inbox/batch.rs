@@ -1,583 +1,535 @@
-//! A plan is private screen state. The daemon selects destinations and
-//! computes effects. The only edit here is which whole files to include.
+//! The plan is private screen state. The daemon proposes destinations, says what it cannot
+//! decide and computes effects; the user picks which whole files to include and, per file, what
+//! [`Choice`] holds. Any change asks for a new plan, whose token binds the import.
 use super::*;
 use crate::app::ToastTone;
 use crate::shell::maint;
-use serde_json::Value;
-use std::collections::BTreeSet;
 
 const PLAN: &str = "ui.wallets.inbox_plan";
 const APPLY: &str = "ui.wallets.inbox_apply";
 const PLAN_TAG: &str = "wallets.inbox.plan";
 const APPLY_TAG: &str = "wallets.inbox.apply";
 
-#[derive(Deserialize)]
-struct Entry {
-    index: usize,
+#[derive(Clone, Deserialize)]
+pub(super) struct Entry {
+    pub index: usize,
     format: String,
-    label: String,
-    new_wallet: bool,
-    save_sync_path: bool,
-    crypto: bool,
+    pub label: String,
     #[serde(default)]
-    export_group: Vec<usize>,
+    pub wallet_id: Option<String>,
+    pub new_wallet: bool,
+    pub save_sync_path: bool,
+    #[serde(default)]
+    pub export_group: Vec<usize>,
+    #[serde(default)]
+    pub left_out: Vec<LeftOut>,
+    /// Imported rows that wait for review and count nothing yet.
+    #[serde(default)]
+    pub held: usize,
     #[serde(flatten)]
-    counts: Counts,
+    pub counts: Counts,
 }
 
-#[derive(Default, Deserialize)]
-struct Counts {
-    imported: usize,
-    updated: usize,
-    skipped: usize,
+impl Entry {
+    /// It only adds prices to transactions the book has.
+    pub(super) fn prices(&self) -> bool {
+        self.wallet_id.is_none() && !self.new_wallet
+    }
+
+    fn same_wallet(&self, other: &Self) -> bool {
+        self.wallet_id == other.wallet_id
+            && self.new_wallet == other.new_wallet
+            && self.label == other.label
+            && !self.prices()
+    }
 }
 
-impl Counts {
-    fn detail(&self) -> String {
-        let mut parts = Vec::new();
-        if self.imported > 0 || (self.updated == 0 && self.skipped == 0) {
-            parts.push(tc("connections:inbox.batch.new", self.imported, &[]));
+/// Rows the reader knowingly does not book.
+#[derive(Clone, Deserialize)]
+pub(super) struct LeftOut {
+    pub reason: String,
+    pub count: usize,
+}
+
+#[derive(Clone, Default, Deserialize)]
+pub(super) struct Counts {
+    pub imported: usize,
+    pub updated: usize,
+    pub skipped: usize,
+}
+
+#[derive(Clone, Deserialize)]
+pub(super) struct Wallet {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub format_match: bool,
+}
+
+#[derive(Clone, Deserialize)]
+pub(super) struct Decision {
+    pub index: usize,
+    need: String,
+    /// The likely wallets, best first.
+    #[serde(default)]
+    pub wallets: Vec<String>,
+    #[serde(default)]
+    pub detail: Detail,
+}
+
+#[derive(Clone, Default, Deserialize)]
+pub(super) struct Detail {
+    #[serde(default)]
+    pub row: Option<usize>,
+    #[serde(default)]
+    pub reason: String,
+}
+
+impl Decision {
+    fn need(&self) -> Need {
+        match self.need.as_str() {
+            "wallet" => Need::Wallet,
+            "timezone" => Need::Timezone,
+            "overlap" => Need::Overlap,
+            "columns" => Need::Columns,
+            "rows" => Need::Rows,
+            "review" => Need::Review,
+            _ => Need::Setup,
         }
-        if self.updated > 0 {
-            parts.push(tc("connections:inbox.batch.updated", self.updated, &[]));
-        }
-        if self.skipped > 0 {
-            parts.push(tc("connections:inbox.batch.skipped", self.skipped, &[]));
-        }
-        parts.join(" · ")
     }
 }
 
 #[derive(Deserialize)]
 pub(super) struct Plan {
     token: String,
-    items: Vec<Entry>,
+    pub items: Vec<Entry>,
+    /// Where a file may go. Absent: this core takes no choices.
+    #[serde(default)]
+    pub wallets: Option<Vec<Wallet>>,
+    #[serde(default)]
+    pub decisions: Vec<Decision>,
     #[serde(skip)]
-    selected: BTreeSet<usize>,
+    args: Value,
+    /// The files it was asked about.
     #[serde(skip)]
-    pub(super) page: usize,
-    #[serde(skip)]
-    scope: Value,
+    about: BTreeSet<usize>,
+}
+
+/// A plan on its way, and the exact request it answers.
+pub(super) struct Asked {
+    ticket: Ticket,
+    args: Value,
 }
 
 pub(super) struct Receipt {
-    counts: Counts,
-    warning: bool,
+    pub counts: Counts,
+    pub held: usize,
+    pub warning: bool,
+    /// The one wallet everything went to, for its own transactions.
+    pub wallet: Option<String>,
 }
 
-impl Receipt {
-    pub(super) fn view(&self, tk: &Tk) -> El {
-        let mut line = row()
-            .w_full()
-            .center_y()
-            .flex_wrap()
-            .gap(tk.r(0.5))
-            .role("status")
-            .child(tag(
-                tk,
-                tk.good.text,
-                Some(&I::CIRCLE_CHECK),
-                t("connections:inbox.batch.finished"),
-            ))
-            .child(
-                text(self.counts.detail())
-                    .font(tk.tsm(500.))
-                    .color(tk.fg)
-                    .wrap(),
-            );
-        if self.warning {
-            line = line.child(
-                text(t("connections:inbox.batch.journal"))
-                    .font(tk.tsm(500.))
-                    .color(tk.warn.text)
-                    .wrap(),
-            );
-        }
-        line
+/// What a row shows about its file.
+pub(super) enum Status<'a> {
+    Planned(&'a Entry),
+    Needs(Need, Option<&'a Decision>),
+    Waiting,
+    /// Nothing to do with it here.
+    Out,
+}
+
+impl Plan {
+    /// A plan that still says something about its files but can no longer be confirmed.
+    pub(super) fn current(&self) -> bool {
+        !self.args.is_null()
+    }
+
+    /// Stands for an answered plan in a snapshot.
+    pub(super) fn scene(&mut self, scope: Value) {
+        self.about = (1..=super::list::PAGE).collect();
+        self.args = json!({"expected_scope": scope});
+    }
+
+    /// Files were added: rows keep what they show until the new plan is here.
+    pub(super) fn keep(&mut self, old: Option<&Preview>, new: &Preview) {
+        let digest = |p: &Preview, i: usize| {
+            let item = p.files.iter().find(|f| f.index == i)?;
+            item.binding().map(str::to_owned)
+        };
+        let same = |i: usize| old.is_some_and(|old| digest(old, i) == digest(new, i));
+        self.items.retain(|e| same(e.index));
+        self.decisions.retain(|d| same(d.index));
+        self.about.retain(|i| same(*i));
+        self.args = Value::Null;
     }
 }
 
-fn candidates<'a>(preview: &'a Preview, completed: &'a [usize]) -> impl Iterator<Item = &'a Item> {
-    preview.files.iter().filter(|item| {
-        item.status == "ready" && item.binding().is_some() && !completed.contains(&item.index)
-    })
+impl State {
+    pub(super) fn status(&self, item: &Item) -> Status<'_> {
+        if !item.candidate() {
+            return Status::Out;
+        }
+        if let Some(plan) = &self.plan {
+            if let Some(entry) = plan.items.iter().find(|e| e.index == item.index) {
+                return Status::Planned(entry);
+            }
+            if let Some(d) = plan.decisions.iter().find(|d| d.index == item.index) {
+                return Status::Needs(d.need(), Some(d));
+            }
+        }
+        if let Some(need) = item.apart() {
+            return Status::Needs(need, None);
+        }
+        let waiting = item.binding().is_some()
+            && !self.failed
+            && !self
+                .plan
+                .as_ref()
+                .is_some_and(|p| p.about.contains(&item.index));
+        if waiting {
+            Status::Waiting
+        } else {
+            Status::Needs(Need::Setup, None)
+        }
+    }
+
+    pub(super) fn chosen(&self, item: &Item) -> Choice {
+        self.choices.get(&item.key()).cloned().unwrap_or_default()
+    }
+
+    /// The files the plan can import.
+    pub(super) fn planned(&self) -> Vec<&Entry> {
+        let items = self.plan.iter().flat_map(|p| &p.items);
+        items
+            .filter(|e| self.item(e.index).is_some_and(|i| !self.done(i)))
+            .collect()
+    }
+
+    /// Those the import takes.
+    pub(super) fn selected(&self) -> Vec<&Entry> {
+        let mut planned = self.planned();
+        planned.retain(|e| {
+            self.item(e.index)
+                .is_some_and(|i| !self.off.contains(&i.key()))
+        });
+        planned
+    }
+
+    /// The files confirmed together with this one: they fill one wallet, or one leaves out what
+    /// another brings.
+    fn linked(&self, index: usize) -> BTreeSet<usize> {
+        let items = self.plan.iter().flat_map(|p| &p.items);
+        let group = items
+            .filter(|e| e.index == index)
+            .flat_map(|e| e.export_group.iter().copied());
+        group.chain([index]).collect()
+    }
+
+    /// Those of them that share its wallet, so a choice is for all of them.
+    fn together(&self, index: usize) -> BTreeSet<usize> {
+        let entry = |i: usize| {
+            let mut items = self.plan.iter().flat_map(|p| &p.items);
+            items.find(|e| e.index == i)
+        };
+        let mut all = self.linked(index);
+        all.retain(|i| {
+            *i == index
+                || matches!((entry(index), entry(*i)), (Some(a), Some(b)) if a.same_wallet(b))
+        });
+        all
+    }
+
+    fn keys(&self, files: BTreeSet<usize>) -> Vec<String> {
+        let items = files.into_iter().filter_map(|i| self.item(i));
+        items.map(Item::key).collect()
+    }
 }
 
 fn args(app: &App) -> Option<Value> {
     let inbox = &app.wallets.imports.inbox;
-    let preview = inbox.preview.as_ref()?;
-    if !active(app)
-        || app.prefs.hide_sensitive()
-        || inbox.busy()
-        || preview.truncated
-        || inbox.paths.is_empty()
-    {
+    if !active(app) || app.prefs.hide_sensitive() || inbox.busy() || inbox.paths.is_empty() {
         return None;
     }
-    let files = candidates(preview, &inbox.completed)
-        .map(|item| json!({"index":item.index,"digest":item.digest}))
-        .collect::<Vec<_>>();
-    (!files.is_empty())
-        .then(|| json!({"paths":inbox.paths,"files":files,"expected_scope":app.expected_scope()}))
-}
-
-pub(super) fn action(app: &App, tk: &Tk, preview: &Preview) -> Option<El> {
-    let inbox = &app.wallets.imports.inbox;
-    if app.prefs.hide_sensitive()
-        || inbox.busy()
-        || preview.truncated
-        || !candidates(preview, &inbox.completed).any(|item| {
-            !item.alternative()
-                && (item.overlaps.is_empty()
-                    || item.suggested_source.is_some()
-                    || !item.suggested_sources.is_empty()
-                    || !item.export_group.is_empty())
-        })
-    {
+    let (mut files, mut choices) = (Vec::new(), Vec::new());
+    for item in inbox.rows() {
+        let Some(digest) = item.binding() else {
+            continue;
+        };
+        files.push(json!({"index":item.index,"digest":digest}));
+        let chosen = inbox.chosen(item);
+        if chosen == Choice::default() {
+            continue;
+        }
+        let mut choice = json!({"index":item.index});
+        for (key, value) in [
+            ("wallet", &chosen.wallet),
+            ("label", &chosen.label),
+            ("timezone", &chosen.timezone),
+        ] {
+            if let Some(value) = value {
+                choice[key] = json!(value);
+            }
+        }
+        if chosen.overlap {
+            choice["overlap"] = json!("import");
+        }
+        choices.push(choice);
+    }
+    files.sort_by_key(|f| f["index"].as_u64());
+    choices.sort_by_key(|c| c["index"].as_u64());
+    if files.is_empty() {
         return None;
     }
-    Some(
-        button(
-            tk,
-            "inbox-plan",
-            Variant::Default,
-            Size::Sm,
-            Some(&I::ARROW_RIGHT),
-            &t("connections:inbox.batch.plan"),
-            true,
-        )
-        .on_press(request),
-    )
+    let mut args = json!({"paths":inbox.paths,"files":files,"expected_scope":app.expected_scope()});
+    if !choices.is_empty() {
+        args["choices"] = json!(choices);
+    }
+    Some(args)
 }
 
-pub(super) fn request(app: &mut App) {
-    if app.wallets.imports.inbox.plan.is_some() {
+/// Asks for the plan when there is none for the list as it is now.
+pub(super) fn request(app: &mut App) -> bool {
+    let st = &app.wallets.imports.inbox;
+    if st.planning.is_some() || st.failed || st.plan.as_ref().is_some_and(Plan::current) {
+        return false;
+    }
+    let Some(args) = args(app) else { return false };
+    let ticket = app.send_ticket(PLAN, args.clone(), PLAN_TAG);
+    app.wallets.imports.inbox.planning = Some(Asked { ticket, args });
+    true
+}
+
+/// The plan on screen no longer holds; the rows keep showing it until the next one.
+pub(super) fn renew(app: &mut App) {
+    let st = &mut app.wallets.imports.inbox;
+    st.planning = None;
+    st.failed = false;
+    if let Some(plan) = &mut st.plan {
+        plan.args = Value::Null;
+    }
+}
+
+/// The plan is for another book.
+pub(super) fn moved(app: &App) -> bool {
+    let plan = app.wallets.imports.inbox.plan.as_ref();
+    plan.is_some_and(|p| p.current() && p.args["expected_scope"] != app.expected_scope())
+}
+
+/// Changes a file's choice (and that of the files in the same wallet) and asks again.
+pub(super) fn choose(app: &mut App, index: usize, change: impl Fn(&mut Choice)) {
+    let st = &app.wallets.imports.inbox;
+    if !active(app) || app.prefs.hide_sensitive() || st.busy() {
         return;
     }
-    let Some(args) = args(app) else { return };
-    app.wallets.imports.inbox.plan_scope = Some(args["expected_scope"].clone());
-    let ticket = app.send_ticket(PLAN, args, PLAN_TAG);
+    let Some(key) = st.item(index).map(Item::key) else {
+        return;
+    };
+    let linked = st.keys(st.together(index));
     let st = &mut app.wallets.imports.inbox;
-    st.failed = false;
-    st.receipt = None;
-    st.ticket = Some(ticket);
+    let before = st.choices.clone();
+    for key in linked {
+        change(st.choices.entry(key).or_default());
+    }
+    if st.choices == before {
+        return;
+    }
+    st.undo = Some(before);
+    st.changed = Some(key);
+    renew(app);
+    request(app);
 }
 
 pub(super) fn apply(app: &mut App) {
-    let Some(mut req) = args(app) else { return };
-    let Some(plan) = &app.wallets.imports.inbox.plan else {
-        return;
-    };
-    if plan.selected.is_empty()
-        || plan.scope != req["expected_scope"]
-        || plan.items.iter().any(|e| source(app, &e.format).is_none())
-    {
+    let st = &app.wallets.imports.inbox;
+    if !active(app) || app.prefs.hide_sensitive() || st.busy() || st.planning.is_some() {
         return;
     }
-    req["selected"] = json!(plan.selected);
+    let mut selected: Vec<_> = st.selected().iter().map(|e| e.index).collect();
+    selected.sort_unstable();
+    let Some(plan) = st.plan.as_ref().filter(|p| p.current()) else {
+        return;
+    };
+    if selected.is_empty() || moved(app) {
+        return;
+    }
+    let mut req = plan.args.clone();
+    req["selected"] = json!(selected);
     req["token"] = json!(plan.token);
     req["confirm"] = json!(true);
     let ticket = app.send_ticket(APPLY, req, APPLY_TAG);
+    // Consume on dispatch. A refusal or lost response always needs a new plan.
+    renew(app);
     let st = &mut app.wallets.imports.inbox;
-    // Consume on dispatch. A refusal or lost response always needs a new review.
-    st.plan = None;
+    st.receipt = None;
     st.applying = Some(ticket);
 }
 
-fn checked_plan(app: &App, r: &Reply) -> Option<Plan> {
-    if !active(app) || app.prefs.hide_sensitive() || r.kind != PLAN || r.error.is_some() {
+fn checked_plan(app: &App, r: &Reply, args: Value) -> Option<Plan> {
+    if r.kind != PLAN || r.error.is_some() || args["expected_scope"] != app.expected_scope() {
         return None;
     }
     let mut plan = Plan::deserialize(&r.data).ok()?;
-    let inbox = &app.wallets.imports.inbox;
-    let preview = inbox.preview.as_ref()?;
     if plan.token.is_empty() && !plan.items.is_empty() {
         return None;
     }
+    let inbox = &app.wallets.imports.inbox;
+    let sent: BTreeSet<_> = args["files"]
+        .as_array()?
+        .iter()
+        .filter_map(|f| usize::try_from(f["index"].as_u64()?).ok())
+        .collect();
+    let mut seen = BTreeSet::new();
     for entry in &plan.items {
-        let original = candidates(preview, &inbox.completed).find(|f| f.index == entry.index)?;
-        if entry.format != original.format
+        let original = inbox.item(entry.index)?;
+        if !sent.contains(&entry.index)
+            || !seen.insert(entry.index)
+            || entry.format != original.format
             || entry.label.trim().is_empty()
-            || entry.export_group != original.export_group
             || (!entry.export_group.is_empty() && !entry.export_group.contains(&entry.index))
-            || !plan.selected.insert(entry.index)
-            || source(app, &entry.format).is_none()
         {
             return None;
         }
-    }
-    for entry in &plan.items {
+        // Linked files are confirmed as one, whichever wallets they fill.
         for index in &entry.export_group {
             let other = plan.items.iter().find(|e| e.index == *index)?;
-            if other.export_group != entry.export_group
-                || other.format != entry.format
-                || other.label != entry.label
-                || other.crypto != entry.crypto
-                || other.new_wallet != entry.new_wallet
-                || other.save_sync_path
-            {
+            if other.export_group != entry.export_group || other.save_sync_path {
                 return None;
             }
         }
     }
-    plan.scope = inbox.plan_scope.clone()?;
-    if plan.scope != app.expected_scope() {
-        return None;
-    }
+    plan.args = args;
+    plan.about = sent;
     Some(plan)
 }
 
 pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) -> bool {
     let st = &app.wallets.imports.inbox;
     match tag {
-        PLAN_TAG if st.ticket.as_ref().is_some_and(|ticket| ticket.answers(app)) => {
-            let plan = checked_plan(app, r);
-            let st = &mut app.wallets.imports.inbox;
-            st.ticket = None;
-            st.plan_scope = None;
-            st.failed = plan.is_none() && !app.prefs.hide_sensitive();
-            st.plan = plan;
-        }
-        APPLY_TAG
-            if st
-                .applying
-                .as_ref()
-                .is_some_and(|ticket| ticket.answers(app)) =>
-        {
-            app.wallets.imports.inbox.applying = None;
-            if r.error.is_some() || r.kind != APPLY {
-                app.wallets.imports.inbox = State::default();
-                app.toast(
-                    ToastTone::Error,
-                    &t("connections:inbox.batch.failed"),
-                    None,
-                    Some("inbox-batch"),
-                );
+        PLAN_TAG if st.planning.as_ref().is_some_and(|p| p.ticket.answers(app)) => {
+            let Some(asked) = app.wallets.imports.inbox.planning.take() else {
+                return true;
+            };
+            // Hidden or covered meanwhile: `poll` asks again once the page is back.
+            if !active(app) || app.prefs.hide_sensitive() {
                 return true;
             }
-            if let Some(journals) = r.data.get("journals") {
-                maint::record_journal_step(app, journals);
+            if app.wallets.imports.inbox.cut_off(r) {
+                request(app);
+                return true;
             }
-            let receipt = Counts::deserialize(&r.data).ok().map(|counts| Receipt {
-                counts,
-                warning: maint::journal_step_needs_attention(&r.data["journals"]),
-            });
-            if app.wallets.imports.inbox.preview.is_some()
-                && let Some(items) = r.data["items"].as_array()
-            {
-                for item in items {
-                    if let Some(index) = item["index"].as_u64() {
-                        completed(app, index as usize);
-                    }
+            let plan = checked_plan(app, r, asked.args);
+            let st = &mut app.wallets.imports.inbox;
+            st.changed = None;
+            let undo = st.undo.take();
+            match (plan, undo) {
+                (Some(plan), _) => st.plan = Some(plan),
+                (None, Some(before)) => {
+                    st.choices = before;
+                    app.toast(
+                        ToastTone::Error,
+                        &t("connections:inbox.choiceRefused"),
+                        None,
+                        Some("inbox-choice"),
+                    );
+                    request(app);
                 }
-                let st = &mut app.wallets.imports.inbox;
-                st.receipt = receipt;
-                st.page = 0;
-            } else {
-                app.toast(
-                    ToastTone::Success,
-                    &t("connections:inbox.batch.finished"),
-                    None,
-                    Some("inbox-batch"),
-                );
+                (None, None) => st.failed = true,
             }
-            app.wallets.imports_done += 1;
-            app.refresh_reads_only();
         }
+        APPLY_TAG if st.applying.as_ref().is_some_and(|t| t.answers(app)) => applied(app, r),
         _ => return false,
     }
     true
 }
 
-pub(super) fn toggle(app: &mut App, index: Option<usize>) {
-    if !active(app) || app.prefs.hide_sensitive() {
-        return;
-    }
-    let Some(plan) = &mut app.wallets.imports.inbox.plan else {
-        return;
-    };
-    if let Some(i) = index {
-        let Some(entry) = plan.items.iter().find(|e| e.index == i) else {
-            return;
-        };
-        let removing = plan.selected.contains(&i);
-        // Keep the simulated counts valid when the files share a wallet.
-        for &index in std::iter::once(&i).chain(&entry.export_group) {
-            if removing {
-                plan.selected.remove(&index);
-            } else {
-                plan.selected.insert(index);
-            }
-        }
-    } else if plan.selected.len() == plan.items.len() {
-        plan.selected.clear();
-    } else {
-        plan.selected = plan.items.iter().map(|e| e.index).collect();
-    }
-}
-
-fn line(app: &App, cx: &Cx<App>, tk: &Tk, entry: &Entry, on: bool) -> El {
-    let index = entry.index;
-    let Some(src) = source(app, &entry.format) else {
-        return row();
-    };
-    let file = tr("connections:inbox.number", &[("index", &index.to_string())]);
-    let target = t(if entry.save_sync_path {
-        "connections:inbox.batch.createSync"
-    } else if entry.new_wallet {
-        "connections:inbox.batch.create"
-    } else {
-        "connections:inbox.batch.existing"
-    });
-    let assets = t(if entry.crypto {
-        "connections:inbox.batch.crypto"
-    } else {
-        "connections:inbox.batch.btc"
-    });
-    let effect = entry.counts.detail();
-    let file = if entry.export_group.is_empty() {
-        file
-    } else {
-        format!(
-            "{file} · {}",
-            tr(
-                "connections:inbox.linkedFiles",
-                &[("indices", &file_numbers(&entry.export_group))]
-            )
-        )
-    };
-    let label = format!(
-        "{file} · {} · {target} · {} · {assets} · {effect}",
-        src.title(),
-        entry.label
-    );
-    let destination = if entry.label == src.title() {
-        target
-    } else {
-        format!("{target} · {}", entry.label)
-    };
-    let pair = |a: String, b: String| {
-        col()
-            .w(tk.r(12.))
-            .min_w(0.)
-            .grow(1.)
-            .shrink()
-            .gap(tk.r(0.2))
-            .child(text(a).font(tk.tsm(600.)).color(tk.fg).wrap())
-            .child(text(b).font(tk.txs(400.)).color(tk.muted_fg).wrap())
-    };
-    row()
-        .key(format!("inbox-plan-file-{index}"))
-        .w_full()
-        .center_y()
-        .gap(tk.r(0.8))
-        .padding(tk.r(0.875))
-        .role("checkbox")
-        .checked(on)
-        .label(label)
-        .focusable(true)
-        .focus_highlight(tk.row_active)
-        .hover(tk.row_hover)
-        .cursor(rune::Cursor::Pointer)
-        .on_press(move |a: &mut App| toggle(a, Some(index)))
-        .child(crate::wallets::detail::ui::checkbox_box(tk, on, true).a11y_hidden())
-        .child(super::super::artwork(app, cx, tk, src).a11y_hidden())
-        .child(
-            row()
-                .grow(1.)
-                .min_w(0.)
-                .center_y()
-                .flex_wrap()
-                .gap(tk.r(0.75))
-                .opacity(if on { 1. } else { 0.6 })
-                .child(pair(src.title(), format!("{file} · {assets}")))
-                .child(
-                    text(destination)
-                        .font(tk.tsm(500.))
-                        .color(tk.fg)
-                        .wrap()
-                        .w(tk.r(12.))
-                        .grow(1.)
-                        .shrink(),
-                )
-                .child(
-                    row()
-                        .w(tk.r(17.))
-                        .min_w(0.)
-                        .grow(1.)
-                        .shrink()
-                        .justify_end()
-                        .child(
-                            text(effect)
-                                .font(tk.txs(500.))
-                                .color(tk.muted_fg)
-                                .wrap()
-                                .shrink(),
-                        ),
-                ),
-        )
-}
-
-pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
-    let st = &app.wallets.imports.inbox;
-    if st.applying.is_some() {
-        return Some(
-            text(t("connections:inbox.batch.running"))
-                .role("status")
-                .font(tk.tsm(500.))
-                .color(tk.fg),
-        );
-    }
-    let plan = st.plan.as_ref()?;
-    let mut body = col()
-        .key("inbox-plan-review")
-        .w_full()
-        .gap(tk.r(0.875))
-        .instant_changes()
-        .transition(rune::Transition::none());
-    let back = button(
-        tk,
-        "inbox-plan-back",
-        Variant::Ghost,
-        Size::Sm,
-        Some(&I::ARROW_LEFT),
-        &t("common:actions.back"),
-        true,
-    )
-    .on_press(|a: &mut App| {
-        dismiss(a);
-    });
-    let mut head = row()
-        .center_y()
-        .flex_wrap()
-        .gap(tk.r(0.5))
-        .w_full()
-        .child(back)
-        .child(
-            text(t("connections:inbox.batch.plan"))
-                .font(tk.tbase(600.))
-                .color(tk.fg)
-                .role("heading"),
-        );
-    if app.prefs.hide_sensitive() {
-        return Some(
-            body.child(head).child(
-                text(t("connections:inbox.batch.hidden"))
-                    .font(tk.tsm(400.))
-                    .color(tk.muted_fg),
-            ),
-        );
-    }
-    if plan.items.is_empty() {
-        return Some(
-            body.child(head).child(
-                text(t("connections:inbox.batch.empty"))
-                    .font(tk.tsm(400.))
-                    .color(tk.muted_fg)
-                    .wrap(),
-            ),
-        );
-    }
-    let selected = plan.selected.len();
-    let all = selected == plan.items.len();
-    let mut totals = Counts::default();
-    for e in plan
-        .items
-        .iter()
-        .filter(|e| plan.selected.contains(&e.index))
-    {
-        totals.imported += e.counts.imported;
-        totals.updated += e.counts.updated;
-        totals.skipped += e.counts.skipped;
-    }
-    head = head.child(row().grow(1.)).child(
-        button(
-            tk,
-            "inbox-plan-all",
-            Variant::Outline,
-            Size::Sm,
+fn applied(app: &mut App, r: &Reply) {
+    app.wallets.imports.inbox.applying = None;
+    if r.error.is_some() || r.kind != APPLY {
+        app.toast(
+            ToastTone::Error,
+            &t("connections:inbox.failed"),
             None,
-            &t(if all {
-                "connections:inbox.batch.none"
-            } else {
-                "connections:inbox.batch.all"
-            }),
-            true,
-        )
-        .on_press(|a: &mut App| toggle(a, None)),
-    );
-    let mut panel = crate::ui::surface(tk).w_full();
-    for (i, e) in plan
-        .items
-        .iter()
-        .skip(plan.page * PAGE)
-        .take(PAGE)
-        .enumerate()
-    {
-        if i > 0 {
-            panel = panel.child(row().w_full().h(1.).fill(tk.border));
+            Some("inbox-batch"),
+        );
+        // What the book holds now decides: read the files again for a new plan.
+        app.wallets.imports.inbox.plan = None;
+        if active(app) && !app.prefs.hide_sensitive() {
+            again(app);
+        } else {
+            app.wallets.imports.inbox.clear();
         }
-        panel = panel.child(line(app, cx, tk, e, plan.selected.contains(&e.index)));
+        return;
     }
-    body = body.child(head).child(panel);
-    if plan.items.len() > PAGE {
-        body = body.child(pager(tk, plan.page, plan.items.len(), true));
+    if let Some(journals) = r.data.get("journals") {
+        maint::record_journal_step(app, journals);
     }
-    let left = st
-        .preview
-        .as_ref()?
-        .files
+    let st = &mut app.wallets.imports.inbox;
+    let items = r.data["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let done: Vec<usize> = items
         .iter()
-        .filter(|item| {
-            item.candidate()
-                && !st.completed.contains(&item.index)
-                && !plan.selected.contains(&item.index)
-        })
-        .count();
-    let mut summary = col()
-        .gap(tk.r(0.25))
-        .grow(1.)
-        .min_w(0.)
-        .child(text(totals.detail()).font(tk.tsm(600.)).color(tk.fg).wrap());
-    if left > 0 {
-        summary = summary.child(
-            text(tc("connections:inbox.batch.left", left, &[]))
-                .font(tk.txs(400.))
-                .color(tk.muted_fg)
-                .wrap(),
+        .filter_map(|i| usize::try_from(i["index"].as_u64()?).ok())
+        .collect();
+    if st.preview.is_some() {
+        let entries = st.plan.iter().flat_map(|p| &p.items);
+        let labels: BTreeSet<_> = entries
+            .filter(|e| done.contains(&e.index))
+            .map(|e| (!e.prices()).then(|| e.label.clone()))
+            .collect();
+        let keys: Vec<_> = done
+            .iter()
+            .filter_map(|i| Some(st.item(*i)?.key()))
+            .collect();
+        keys.into_iter().for_each(|key| st.complete(key));
+        st.receipt = Counts::deserialize(&r.data).ok().map(|counts| Receipt {
+            counts,
+            held: items
+                .iter()
+                .filter_map(|i| usize::try_from(i["held"].as_u64()?).ok())
+                .sum(),
+            warning: maint::journal_step_needs_attention(&r.data["journals"]),
+            wallet: (labels.len() == 1)
+                .then(|| labels.into_iter().next())
+                .flatten()
+                .flatten(),
+        });
+    } else {
+        app.toast(
+            ToastTone::Success,
+            &t("connections:inbox.finished"),
+            None,
+            Some("inbox-batch"),
         );
     }
-    let mut confirm = button(
-        tk,
-        "inbox-plan-apply",
-        Variant::Default,
-        Size::Sm,
-        Some(&I::CHECK),
-        &tc("connections:inbox.batch.confirm", selected, &[]),
-        selected > 0,
-    );
-    if selected > 0 {
-        confirm = confirm.on_press(apply);
-    }
-    Some(
-        body.child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(tk.r(1.))
-                .child(summary)
-                .child(confirm),
-        ),
-    )
+    app.wallets.imports_done += 1;
+    app.refresh_reads_only();
+    request(app);
 }
 
-pub(super) fn scene(app: &mut App) {
+/// Ticks or unticks a file with its linked versions, or (`None`) every file.
+pub(super) fn toggle(app: &mut App, index: Option<usize>) {
+    let st = &app.wallets.imports.inbox;
+    if !active(app) || app.prefs.hide_sensitive() || st.applying.is_some() {
+        return;
+    }
+    let planned = st.planned();
+    let on = match index {
+        Some(i) => st.selected().iter().any(|e| e.index == i),
+        None => st.selected().len() == planned.len(),
+    };
+    let keys: Vec<String> = match index {
+        Some(i) if planned.iter().any(|e| e.index == i) => st.keys(st.linked(i)),
+        Some(_) => return,
+        None => planned
+            .iter()
+            .filter_map(|e| Some(st.item(e.index)?.key()))
+            .collect(),
+    };
     let st = &mut app.wallets.imports.inbox;
-    let mut plan: Plan = serde_json::from_value(json!({"token":"example","items":[
-        {"index":1,"format":"cointracking_csv","label":"CoinTracking","new_wallet":true,"save_sync_path":false,"crypto":false,"imported":362,"updated":0,"skipped":0},
-        {"index":3,"format":"bitstamp_csv","label":"Bitstamp","new_wallet":false,"save_sync_path":false,"crypto":false,"imported":123,"updated":4,"skipped":416},
-        {"index":4,"format":"bitvavo_csv","label":"Bitvavo","new_wallet":true,"save_sync_path":true,"crypto":true,"imported":107,"updated":0,"skipped":0}
-    ]})).expect("synthetic plan");
-    plan.selected = [1, 3, 4].into();
-    st.plan = Some(plan);
+    for key in keys {
+        if on {
+            st.off.insert(key);
+        } else {
+            st.off.remove(&key);
+        }
+    }
 }

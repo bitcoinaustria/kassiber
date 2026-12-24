@@ -196,6 +196,20 @@ fn failure_hint(source: &str) -> &'static str {
 /// `run_cli`: the CLI with this process's stdio, its exit code ours. On macOS this executable is
 /// the operator broker's Touch ID helper (`--operator-native-auth`, `secrets::operator`), so the
 /// CLI gets it as `KASSIBER_NATIVE_AUTH_HELPER`, as the bundle's `bin/kassiber` launcher does.
+fn forwarded(cmd: &Resolved, args: &[String]) -> Command {
+    let mut process = Command::new(&cmd.program);
+    // Not `cmd.cwd`, which is for the app's own helpers: relative paths in a terminal command
+    // name files in the folder it was typed in.
+    process.args(args);
+    if cfg!(target_os = "macos")
+        && let Ok(executable) = std::env::current_exe()
+    {
+        process.env("KASSIBER_NATIVE_AUTH_HELPER", executable);
+    }
+    process
+}
+
+/// Run the CLI for a terminal command and return its exit code.
 pub fn run_cli(args: Vec<String>) -> i32 {
     let cmd = match kassiber_command() {
         Ok(c) => c,
@@ -205,14 +219,7 @@ pub fn run_cli(args: Vec<String>) -> i32 {
             return 1;
         }
     };
-    let mut process = Command::new(&cmd.program);
-    process.args(&args).current_dir(&cmd.cwd);
-    if cfg!(target_os = "macos")
-        && let Ok(executable) = std::env::current_exe()
-    {
-        process.env("KASSIBER_NATIVE_AUTH_HELPER", executable);
-    }
-    match process.status() {
+    match forwarded(&cmd, &args).status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => {
             eprintln!("Could not start Kassiber CLI with {:?}: {e}", cmd.program);
@@ -254,6 +261,19 @@ mod tests {
             "C:/Program Files/Kassiber/kassiber.exe"
         )));
         assert!(!exe_stem_is_kassiber(Path::new("/x/kassiber-desktop")));
+    }
+
+    #[test]
+    fn a_forwarded_command_keeps_the_callers_folder() {
+        let cmd = Resolved {
+            program: "/bin/echo".into(),
+            cwd: std::env::temp_dir(),
+            source: "bundled_sidecar",
+        };
+        let args = v(&["reports", "export-pdf", "--file", "report.pdf"]);
+        let process = forwarded(&cmd, &args);
+        assert_eq!(process.get_current_dir(), None);
+        assert!(process.get_args().eq(args.iter().map(std::ffi::OsStr::new)));
     }
 
     #[test]

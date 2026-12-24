@@ -1125,6 +1125,7 @@ fn ledger_live_smart_import_preserves_equal_outputs_to_two_accounts() {
     }
 }
 
+const BITPANDA: &str = include_str!("fixtures/smart_providers/bitpanda.csv");
 const RIVER: &str = "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Tag\n2024-05-01 10:00:00,100,EUR,0.002,BTC,1,EUR,Buy\n2024-05-02 10:00:00,,,100,EUR,,,Cash Deposit\n";
 const STRIKE: &str = "Reference,Date & Time (UTC),Transaction Type,Amount EUR,Fee EUR,Amount BTC,Fee BTC,BTC Price,Destination,Description,Transaction Hash,Note\ns-buy,8/22/2024 9:40,Purchase,-101,1,0.001,,100000,,,,\ns-cash,8/23/2024 9:40,Deposit,50,,,,,,,,\n";
 const TWENTYONE: &str = "id,transaction_date,buy_asset,buy_amount,sell_asset,sell_amount,fee_asset,fee_amount,transaction_type,note\none,01.01.2022 01:02:03,BTC,0.002,EUR,100,EUR,1,trade,purchase\ntwo,02.01.2022 01:02:03,EUR,50,,,,,deposit,\n";
@@ -1178,6 +1179,15 @@ fn every_recognized_export_joins_the_plan_and_a_second_run_adds_nothing() {
     let cases: Vec<Case> = vec![
         ("strike_csv", STRIKE.into(), "Strike", "strike", 1, 0, &fiat),
         ("river_csv", RIVER.into(), "River", "river", 1, 0, &fiat),
+        (
+            "bitpanda_csv",
+            BITPANDA.into(),
+            "Bitpanda",
+            "bitpanda",
+            3,
+            0,
+            &fiat,
+        ),
         (
             "21bitcoin_csv",
             TWENTYONE.into(),

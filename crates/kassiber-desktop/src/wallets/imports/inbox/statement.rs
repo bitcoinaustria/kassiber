@@ -1,15 +1,16 @@
 //! A bank statement found in the preview: the account it is from and the same
-//! import as the bank statements panel (`provenance::sof::bank`).
+//! import as the bank statements panel (`provenance::sof::bank`), in a dialog of its own.
 use rune::{El, TextEdit, col, row, text};
 use serde_json::json;
 
-use super::{State, completed, selection};
+use super::{State, batch, selection};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::t;
 use crate::icons as I;
 use crate::provenance::sof::{self, bank, kit};
 use crate::theme::Tk;
-use crate::ui::button::{Size, Variant, button};
+use crate::ui::button::{Size, Variant, button_busy};
+use crate::wallets::detail::ui;
 
 const TAG: &str = "wallets.inbox.statement";
 
@@ -27,57 +28,83 @@ impl Form {
             error: None,
         }
     }
+}
 
-    /// `needs_account`: a CSV does not say which account it is from, CAMT.053 does.
-    pub(super) fn view(&self, tk: &Tk, needs_account: bool) -> El {
-        let note = |s: String| text(s).font(tk.txs(400.)).color(tk.muted_fg).wrap();
-        let mut form = col().w_full().max_w(tk.r(28.)).gap(tk.r(0.5));
-        if needs_account {
-            let label = t("sourceFunds:bank.accountLabel");
-            form = form
-                .child(kit::field(
-                    tk,
-                    &label,
-                    kit::input(
-                        tk,
-                        "inbox-statement-account",
-                        &self.account,
-                        &label,
-                        &t("sourceFunds:bank.accountPlaceholder"),
-                        |a| {
-                            let inbox = &mut a.wallets.imports.inbox;
-                            &mut inbox.statement.as_mut().expect("statement form").account
-                        },
-                        tk.r(2.),
-                    ),
-                ))
-                .child(note(t("sourceFunds:bank.accountHelp")));
-        }
-        form = form.child(note(t("connections:inbox.statementNote")));
-        if let Some(error) = &self.error {
-            form = form.child(
-                text(error.clone())
-                    .font(tk.tsm(400.))
-                    .color(tk.destructive)
-                    .role("alert")
-                    .wrap(),
-            );
-        }
-        form.child(
-            row().child(
-                button(
-                    tk,
-                    "inbox-statement-import",
-                    Variant::Default,
-                    Size::Sm,
-                    Some(&I::FILE_UP),
-                    &t("sourceFunds:bank.import"),
-                    true,
-                )
-                .on_press(submit),
-            ),
-        )
+fn close(app: &mut App) {
+    let st = &mut app.wallets.imports.inbox;
+    if st.applying.is_none() {
+        st.statement = None;
     }
+}
+
+pub(super) fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+    let st = &app.wallets.imports.inbox;
+    let Some(form) = &st.statement else { return };
+    let Some(item) = st.item(form.index).filter(|_| !app.prefs.hide_sensitive()) else {
+        return;
+    };
+    let title = t("connections:inbox.statement");
+    let mut body =
+        col()
+            .w_full()
+            .gap(tk.r(1.))
+            .child(ui::dialog_header(tk, &title, &super::list::name(item)));
+    // A CSV does not say which account it is from, CAMT.053 does.
+    if item.format == "bank_csv" {
+        let label = t("sourceFunds:bank.accountLabel");
+        body = body.child(kit::field(
+            tk,
+            &label,
+            kit::input(
+                tk,
+                "inbox-statement-account",
+                &form.account,
+                &label,
+                &t("sourceFunds:bank.accountPlaceholder"),
+                |a| {
+                    let st = &mut a.wallets.imports.inbox;
+                    let form = st.statement.get_or_insert_with(|| Form::new(0));
+                    &mut form.account
+                },
+                tk.r(2.),
+            ),
+        ));
+    }
+    body = body.child(ui::helper(tk, &t("connections:inbox.statementNote")));
+    if let Some(error) = &form.error {
+        body = body.child(
+            text(error.clone())
+                .font(tk.tsm(400.))
+                .color(tk.destructive)
+                .role("alert")
+                .wrap(),
+        );
+    }
+    let busy = st.applying.is_some();
+    let mut import = button_busy(
+        tk,
+        "inbox-statement-import",
+        Variant::Default,
+        Size::Sm,
+        busy,
+        Some(&I::FILE_UP),
+        &t("sourceFunds:bank.import"),
+        !busy,
+    );
+    if !busy {
+        import = import.on_press(submit);
+    }
+    body = body.child(row().w_full().justify_end().child(import));
+    ui::dialog(
+        app,
+        tk,
+        layer,
+        "inbox-statement",
+        tk.r(28.),
+        &title,
+        body,
+        close,
+    );
 }
 
 pub(super) fn submit(app: &mut App) {
@@ -123,9 +150,12 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) -> bool {
         }
         return true;
     }
-    if let Some(form) = inbox.statement.take() {
-        completed(app, form.index);
+    if let Some(form) = inbox.statement.take()
+        && let Some(key) = inbox.item(form.index).map(super::Item::key)
+    {
+        inbox.complete(key);
     }
+    batch::renew(app);
     // The bank statements panel keeps its reads while another page is open.
     sof::invalidate(app);
     app.toast(

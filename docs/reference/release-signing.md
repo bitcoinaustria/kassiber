@@ -138,7 +138,7 @@ release notes (`kassiber-release manifest announce`), between
 `text` code blocks inside a folded `<details>` section. The tool checks the
 signature with the policy key before writing and replaces an earlier block.
 The workflow writes to the release ID it verified (not a fresh tag lookup),
-skips the write when the notes already carry this block, so a rerun that only
+names the tag in every write because GitHub otherwise untags a draft, skips the write when the notes already carry this block, so a rerun that only
 retries the Homebrew push leaves the public release alone, and reads the
 published notes back and authenticates their block for that version
 (`kassiber-release manifest check-notes`), as the update check will.

@@ -11,16 +11,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const KIND: &str = "ui.wallets.live_updates";
 /// `{"wallets": [ids], "state": "live" | "connecting"}`: `live` asks for a
-/// sync of these wallets now.
+/// sync of these wallets now. A `message` says why an attempt failed.
 const EVENT: &str = "ui.wallets.live_updates.changed";
 
 fn report(output: &Output, event: Event) -> bool {
-    let (state, wallets) = match event {
-        Event::Changed(wallets) => ("live", wallets),
-        Event::Lost(wallets) => ("connecting", wallets),
+    let (state, wallets, why) = match event {
+        Event::Changed(wallets) => ("live", wallets, None),
+        Event::Lost(wallets, why) => ("connecting", wallets, why),
     };
     let wallets = wallets.iter().map(|id| s(id.as_str())).collect();
-    let data = dict([("wallets", Value::List(wallets)), ("state", s(state))]);
+    let mut data = vec![("wallets", Value::List(wallets)), ("state", s(state))];
+    data.extend(why.map(|why| ("message", s(why))));
+    let data = dict(data);
     output.event(EVENT, data).is_ok()
 }
 
@@ -45,7 +47,7 @@ impl Daemon {
 
     fn report_lost(&self, lost: BTreeSet<String>) {
         if !lost.is_empty() {
-            report(&self.output, Event::Lost(lost));
+            report(&self.output, Event::Lost(lost, None));
         }
     }
 }

@@ -225,6 +225,54 @@ fn a_revoked_consent_ends_a_wait_at_once() {
     });
 }
 
+/// An answer that comes after several slices of the wait arrives whole.
+#[test]
+fn a_late_answer_arrives_whole() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gate = gate(Offline::Online, Observer::Disabled);
+    let mut late = request("127.0.0.1");
+    late.endpoint = Endpoint::new("127.0.0.1", listener.local_addr().unwrap().port()).unwrap();
+    let mut connection = authorize(&gate, late)
+        .connect(Duration::from_secs(20))
+        .unwrap();
+    let answer = [7; 5000];
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        for part in answer.chunks(2500) {
+            thread::sleep(NOTICE * 2 + Duration::from_millis(20));
+            stream.write_all(part).unwrap();
+        }
+    });
+    let mut got = Vec::new();
+    connection.read_to_end(&mut got).unwrap();
+    assert_eq!(got, answer);
+    server.join().unwrap();
+}
+
+/// The wait that Windows uses: it ends in time, leaves the connection usable,
+/// and finds the answer and the end.
+#[test]
+fn a_patient_read_times_out_and_goes_on() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut server, _) = listener.accept().unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut bytes = [0; 8];
+    let started = Instant::now();
+    let error = receive_patiently(&mut stream, &mut bytes).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    server.write_all(b"late").unwrap();
+    assert_eq!(receive_patiently(&mut stream, &mut bytes).unwrap(), 4);
+    drop(server);
+    assert_eq!(receive_patiently(&mut stream, &mut bytes).unwrap(), 0);
+}
+
 /// Waiting in slices changes no timeout.
 #[test]
 fn a_silent_server_still_times_out_when_it_should() {

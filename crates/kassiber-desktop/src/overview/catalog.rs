@@ -962,8 +962,8 @@ pub static SOURCES: &[Source] = &[
         category: "exchanges",
         planned: false,
         dev_only: false,
-        path_label: Some("connections:catalog.paths.apiImport"),
-        format_label: Some(Label::Key("connections:catalog.formats.readOnlyApiKey")),
+        path_label: Some("connections:catalog.paths.custodialPlatform"),
+        format_label: Some(Label::Key("connections:catalog.formats.apiKeyOrFile")),
         details: "connections:catalog.sources.bitpanda.details",
         art: Art::File(
             include_bytes!(concat!(
@@ -978,14 +978,38 @@ pub static SOURCES: &[Source] = &[
         docs_href: Some("https://docs.public.bitpanda.com/api-key-generation"),
     },
     Source {
+        id: "bitpanda-csv",
+        title: Label::Key("connections:catalog.sources.bitpanda-csv.title"),
+        description: "connections:catalog.sources.bitpanda-csv.description",
+        category: "exchanges",
+        planned: false,
+        dev_only: false,
+        path_label: Some("connections:catalog.paths.custodialPlatform"),
+        format_label: Some(Label::Name("bitpanda_csv")),
+        details: "connections:catalog.sources.bitpanda-csv.details",
+        art: Art::File(
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../assets/logos/integrations/bitpanda.svg"
+            )),
+            "svg",
+            false,
+        ),
+        size: Size::Height(2.25),
+        frame: Frame::Fill("#103e36"),
+        docs_href: Some(
+            "https://support.bitpanda.com/hc/en-us/articles/360000122759-How-can-I-download-the-history-of-my-Bitpanda-account",
+        ),
+    },
+    Source {
         id: "bitvavo-api",
         title: Label::Name("Bitvavo"),
         description: "connections:catalog.sources.bitvavo-api.description",
         category: "exchanges",
         planned: false,
         dev_only: false,
-        path_label: Some("connections:catalog.paths.apiImport"),
-        format_label: Some(Label::Key("connections:catalog.formats.readOnlyApiKey")),
+        path_label: Some("connections:catalog.paths.custodialPlatform"),
+        format_label: Some(Label::Key("connections:catalog.formats.apiKeyOrFile")),
         details: "connections:catalog.sources.bitvavo-api.details",
         art: Art::Badge {
             fill: "#0051FF",
@@ -998,13 +1022,13 @@ pub static SOURCES: &[Source] = &[
     },
     Source {
         id: "bitstamp-api",
-        title: Label::Key("connections:catalog.sources.bitstamp-api.title"),
+        title: Label::Name("Bitstamp"),
         description: "connections:catalog.sources.bitstamp-api.description",
         category: "exchanges",
         planned: false,
         dev_only: false,
-        path_label: Some("connections:catalog.paths.apiImport"),
-        format_label: Some(Label::Key("connections:catalog.formats.readOnlyApiKey")),
+        path_label: Some("connections:catalog.paths.custodialPlatform"),
+        format_label: Some(Label::Key("connections:catalog.formats.apiKeyOrFile")),
         details: "connections:catalog.sources.bitstamp-api.details",
         art: Art::File(
             include_bytes!(concat!(
@@ -1047,8 +1071,8 @@ pub static SOURCES: &[Source] = &[
         category: "exchanges",
         planned: false,
         dev_only: false,
-        path_label: Some("connections:catalog.paths.apiImport"),
-        format_label: Some(Label::Key("connections:catalog.formats.readOnlyApiKey")),
+        path_label: Some("connections:catalog.paths.custodialPlatform"),
+        format_label: Some(Label::Key("connections:catalog.formats.apiKeyOrFile")),
         details: "connections:catalog.sources.bitfinex.details",
         art: Art::File(
             include_bytes!(concat!(
@@ -1091,8 +1115,8 @@ pub static SOURCES: &[Source] = &[
         category: "exchanges",
         planned: false,
         dev_only: false,
-        path_label: Some("connections:catalog.paths.apiImport"),
-        format_label: Some(Label::Key("connections:catalog.formats.readOnlyApiKey")),
+        path_label: Some("connections:catalog.paths.custodialPlatform"),
+        format_label: Some(Label::Key("connections:catalog.formats.apiKeyOrFile")),
         details: "connections:catalog.sources.bitcoinde-api.details",
         art: Art::File(
             include_bytes!(concat!(
@@ -1154,13 +1178,13 @@ pub static SOURCES: &[Source] = &[
     },
     Source {
         id: "binance-api",
-        title: Label::Key("connections:catalog.sources.binance-api.title"),
+        title: Label::Name("Binance"),
         description: "connections:catalog.sources.binance-api.description",
         category: "exchanges",
         planned: false,
         dev_only: false,
-        path_label: Some("connections:catalog.paths.apiImport"),
-        format_label: Some(Label::Key("connections:catalog.formats.readOnlyApiKey")),
+        path_label: Some("connections:catalog.paths.custodialPlatform"),
+        format_label: Some(Label::Key("connections:catalog.formats.apiKeyOrFile")),
         details: "connections:catalog.sources.binance-api.details",
         art: Art::File(
             include_bytes!(concat!(

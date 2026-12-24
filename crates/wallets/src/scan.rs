@@ -151,10 +151,18 @@ impl Cancellation {
     pub fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
-    pub(crate) fn check(&self, deadline: Instant) -> Result<()> {
+    fn going(&self) -> Result<()> {
         if self.0.load(Ordering::SeqCst) {
             return Err(AppError::new("cancelled", "Wallet discovery was cancelled"));
         }
+        Ok(())
+    }
+    /// Whatever a cancelled request ran into, it was cancelled.
+    pub(crate) fn reason(&self, error: AppError) -> AppError {
+        self.going().err().unwrap_or(error)
+    }
+    pub(crate) fn check(&self, deadline: Instant) -> Result<()> {
+        self.going()?;
         if Instant::now() >= deadline {
             return Err(kassiber_net::Error::InvalidTimeout.app_error());
         }

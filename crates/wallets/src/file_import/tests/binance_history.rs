@@ -551,3 +551,28 @@ fn binance_history_marks_fee_included_withdrawals_and_off_chain_rails() {
     );
     assert_eq!(marked(&conn), expected);
 }
+
+/// The desktop offers one "import a file" for Binance: the columns say which
+/// export it is. Any other file keeps the chosen format, so its own import
+/// names what is wrong with it.
+#[test]
+fn a_supplemental_export_chosen_as_the_history_is_recognised() {
+    let file = std::env::temp_dir().join(format!(
+        "kassiber-binance-recognised-{}-{:?}.csv",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let path = file.to_str().unwrap();
+    let history = format!("{HEADER}1,2025-01-31 10:00:00,Spot,Deposit,BTC,0.02,\n");
+    for (content, shown) in [
+        ("id,amount,asset,divTime\nd1,0.00002,BTC,1700086400000\n", "binance_supplemental_csv"),
+        ("Timestamp UTC,Base Asset Symbol,Quote Asset Amount + Symbol,Trading Fee (in Quote Asset),Base Asset Amount + Symbol\n2025-01-02 03:04:05,BTC,100 EUR,--,0.002 BTC\n", "binance_supplemental_csv"),
+        (history.as_str(), "binance_history_csv"),
+        ("a,b\n1,2\n", "binance_history_csv"),
+    ] {
+        std::fs::write(&file, content).unwrap();
+        assert_eq!(recognised("binance_history_csv", path), shown, "{content}");
+        assert_eq!(recognised("river_csv", path), "river_csv");
+    }
+    std::fs::remove_file(file).unwrap();
+}

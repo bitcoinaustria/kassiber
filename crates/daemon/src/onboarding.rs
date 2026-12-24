@@ -284,7 +284,16 @@ fn import_preview(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> 
     };
     let label = optional_string(args, "label")?.unwrap_or_default();
     let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
-    let mut preview = file_import::preview_assets(&file, format, &label)?;
+    // The file decides which of the provider's exports it is.
+    let shown =
+        file_import::Format::from_source_format(file_import::recognised(&source_format, &file))
+            .unwrap_or(format);
+    let mut preview = if shown == format {
+        file_import::preview_assets(&file, format, &label)?
+    } else {
+        file_import::preview_without_wallet(shown)
+    };
+    let format = shown;
     // The create and import after the answer refuse another file.
     let token = file_import::file_preview_token(&profile_id, format, &file)?;
     kassiber_envelope::set(&mut preview, "preview_token", s(token));
@@ -345,6 +354,8 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         )
         .with_hint("Choose a supported file format."));
     }
+    let chosen = source_format;
+    let source_format = file_import::recognised(&chosen, &file).to_owned();
     let format = file_import::Format::from_source_format(&source_format);
     let mode = || -> Result<Option<String>, AppError> {
         Ok(match optional_string(args, "mode")? {
@@ -367,10 +378,18 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         }
         "binance_supplemental_csv" => {
             let wallet = optional_string(args, "wallet")?;
-            (wallet, Some(mode()?.unwrap_or_else(|| "full".into())), None)
+            // Chosen as the Transaction History, it only adds to the book's entries.
+            let usual = if chosen == source_format {
+                "full"
+            } else {
+                "relevant"
+            };
+            (wallet, Some(mode()?.unwrap_or_else(|| usual.into())), None)
         }
-        "strike_csv" | "bisq_csv" | "bitvavo_csv" | "bitstamp_csv" | "bitfinex_csv"
-        | "bitcoinde_csv" => (optional_string(args, "wallet")?, Some("full".into()), None),
+        "strike_csv" | "bisq_csv" | "bitpanda_csv" | "bitvavo_csv" | "bitstamp_csv"
+        | "bitfinex_csv" | "bitcoinde_csv" => {
+            (optional_string(args, "wallet")?, Some("full".into()), None)
+        }
         _ => {
             let wallet = required("wallet", "Wallet")?;
             let column_map = match get(args, "column_map") {
