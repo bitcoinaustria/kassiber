@@ -308,15 +308,22 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
                 ],
             );
         }
-        let mut suggest = kassiber(root, &["transfers", "suggest"]);
-        strip_volatile(&mut suggest);
-        suggest
+        let suggest = kassiber(root, &["transfers", "suggest"]);
+        kassiber(root, &["transfers", "pair", "--tx-out", &txid, "--tx-in", &txid]);
+        let listed = kassiber(root, &["transfers", "list"]);
+        let mut out = serde_json::json!({
+            "suggest": suggest,
+            "listed": listed,
+        });
+        strip_volatile(&mut out);
+        out
     };
 
     let top_txf = run_transfer(false);
     let incl_txf = run_transfer(true);
-    assert_eq!(top_txf, incl_txf, "transfer suggestion parity");
-    assert_eq!(top_txf["counts"]["total"], 1);
-    assert_eq!(top_txf["candidates"][0]["out_amount"], 0.5);
-    assert_eq!(top_txf["candidates"][0]["swap_fee"], 0.01);
+    assert_eq!(top_txf, incl_txf, "transfer suggestion & list parity");
+    assert_eq!(top_txf["suggest"]["counts"]["total"], 1);
+    assert_eq!(top_txf["suggest"]["candidates"][0]["out_amount"], 0.5);
+    assert_eq!(top_txf["suggest"]["candidates"][0]["swap_fee"], 0.01);
+    assert_eq!(top_txf["listed"][0]["out"]["full_amount"], 0.5);
 }
