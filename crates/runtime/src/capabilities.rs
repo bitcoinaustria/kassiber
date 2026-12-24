@@ -58,7 +58,7 @@ const CLI_READ_PATHS: &str = "
     transfers.components.list transfers.components.show transfers.components.plan
     transfers.payouts.list transfers.suggest transfers.rules.list views.list
     btcpay.provenance.list btcpay.provenance.links btcpay.key-url documents.list
-    documents.statement-imports source-funds.bank-lines.list source-funds.bank-lines.suggest
+    documents.statement-imports source-funds.bank-lines.list source-funds.bank-lines.suggest source-funds.bank-lines.p2p
     source-funds.sources.list source-funds.links.list source-funds.cases.list
     source-funds.review-context source-funds.request-input
     source-funds.coverage source-funds.recipients.list reports.summary
@@ -186,7 +186,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.reports.psbt_privacy ui.reports.private_origins ui.reports.explain_capital_gain
     ui.source_funds.preview ui.source_funds.review_context ui.source_funds.request_input ui.source_funds.cases.list
     ui.source_funds.sources.list ui.source_funds.links.list
-    ui.documents.statement_imports ui.source_funds.bank_lines.list ui.source_funds.bank_lines.suggest
+    ui.documents.statement_imports ui.source_funds.bank_lines.list ui.source_funds.bank_lines.suggest ui.source_funds.bank_lines.p2p
     ui.source_funds.evidence.list ui.source_funds.evidence.inspect ui.source_funds.coverage
     ui.source_funds.recipients.list ui.btcpay.provenance.list
     ui.btcpay.provenance.links ui.transactions.commercial_context

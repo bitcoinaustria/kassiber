@@ -18,6 +18,11 @@ use std::path::{Path, PathBuf};
 /// before the daemon starts its workers, and are read-only once applied.
 const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "crates/transactions/src/bank_statements/p2p.rs",
+        "compare",
+        "read-only: payments, decisions, movements and cached prices share one snapshot",
+    ),
+    (
         "crates/journals/src/comparison.rs",
         "read_comparison",
         "read-only: compares finalized inputs in one snapshot, rolled back before returning",

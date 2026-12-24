@@ -635,9 +635,10 @@ fn rust_only_source_funds_evidence_tools_follow_the_grant() {
         .iter()
         .filter(|tool| source_funds_evidence_tool(tool.entry.name.as_str()))
         .collect();
-    assert_eq!(tools.len(), 4);
+    assert_eq!(tools.len(), 5);
     for tool in &tools {
         let read = tool.entry.name.ends_with(".suggest")
+            || tool.entry.name == "ui.source_funds.bank_lines.p2p"
             || tool.entry.name == "ui.source_funds.evidence.inspect";
         assert_eq!(
             tool.required.as_str(),

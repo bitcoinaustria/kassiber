@@ -657,6 +657,13 @@ and uncompared assets. Quote rows by their `kassiber.ref` / `tool.row`. The
 
 ## Source of funds (Mittelherkunftsnachweis)
 
+For a trade between two people that left no export, compare its bank payment
+with `ui.source_funds.bank_lines.p2p`: a stored `line_id`, or the signed
+`amount` (negative paid for a purchase), `currency` and `booking_date`. Never
+ask for bank text or an account number. Tell the user about every candidate
+and every rival payment, and ask which one it was. Never treat a single
+candidate as the answer.
+
 Target-anchored proof-of-source workflow: pick the outgoing target
 transaction (e.g. a planned exchange sale), link upstream funding evidence,
 review gates, then export a PDF rendered only from a saved immutable case

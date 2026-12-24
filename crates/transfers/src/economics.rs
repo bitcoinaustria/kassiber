@@ -55,38 +55,6 @@ pub(super) fn list(conn: &Connection, scope: &Scope<'_>, args: &Value) -> Result
     tx.rollback().map_err(error)?;
     result
 }
-fn escrow_ids(conn: &Connection, profile: &str) -> Result<BTreeSet<String>> {
-    let mut ids = BTreeSet::new();
-    for row in rows(
-        conn,
-        "SELECT json_extract(raw_json,'$.bisq_deposit_txid') AS deposit,
-        json_extract(raw_json,'$.bisq_payout_txid') AS payout FROM transactions
-        WHERE profile_id=? AND excluded=0 AND external_id LIKE 'bisq:%' AND json_valid(raw_json)",
-        [profile],
-    )? {
-        for k in ["deposit", "payout"] {
-            let txid = super::text(&row, k);
-            if !txid.is_empty() {
-                ids.insert(txid.to_ascii_lowercase());
-            }
-        }
-    }
-    use kassiber_store::optional;
-    if optional::present(conn, optional::PROVIDER_TRADE_HOLDS)
-        .map_err(|e| AppError::new(e.code, e.message).retryable(e.retryable))?
-    {
-        for row in rows(
-            conn,
-            "SELECT j.value AS txid FROM provider_trade_holds h JOIN json_each(h.txids_json) j
-            WHERE h.profile_id=? AND h.provider='bisq'",
-            [profile],
-        )? {
-            ids.insert(super::text(&row, "txid").to_ascii_lowercase());
-        }
-    }
-    Ok(ids)
-}
-
 fn quote_currency(s: &str) -> bool {
     kassiber_transactions::FIAT_CODES.contains(&s)
 }
@@ -251,7 +219,7 @@ fn read(
     if !paths_only && !quote_currency(&currency) {
         return Err(AppError::new("validation", "Invalid book currency"));
     }
-    let escrow = escrow_ids(conn, scope.profile_id)?;
+    let escrow = kassiber_transactions::escrow::bisq_transactions(conn, scope.profile_id)?;
     let links = links::load(conn, scope, fresh)?;
     let linked = links
         .iter()

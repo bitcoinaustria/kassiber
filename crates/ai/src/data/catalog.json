@@ -9129,6 +9129,39 @@
    "reversible": false
   },
   {
+   "name": "ui.source_funds.bank_lines.p2p",
+   "wire_name": "ui_source_funds_bank_lines_p2p",
+   "description": "For a trade between two people that left no export: compare bank payments with the Bitcoin receipts or sends around their date. Read only and local. Each row gives candidates (movements that fit), rivals (other payments that could be meant) and, when nothing can be compared, a reason. Name one payment alone to see why the other movements do not fit. A candidate is a question for the user and proves neither a trade nor an owner.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["payments"],
+    "properties": {
+     "payments": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 250,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "line_id": { "type": "string", "description": "A stored bank line, alone." },
+        "amount": { "type": "string", "description": "Signed decimal. Negative paid for a purchase." },
+        "currency": { "type": "string" },
+        "booking_date": { "type": "string", "description": "YYYY-MM-DD" }
+       }
+      }
+     },
+     "days": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Days either side of the booking, default 3." }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.source_funds.bank_lines.p2p",
+   "summary_template": "Compare bank payments with Bitcoin movements",
+   "egresses": false,
+   "reversible": false
+  },
+  {
    "name": "ui.source_funds.bank_lines.accept",
    "wire_name": "ui_source_funds_bank_lines_accept",
    "description": "After explicit consent, accept bank-statement lines as the fiat source of Bitcoin purchases: reuses or creates a reviewed fiat_purchase source per purchase and links it. Evidence only; grants no basis or ownership. Pass the line_ids and transaction_ids of a suggestion.",

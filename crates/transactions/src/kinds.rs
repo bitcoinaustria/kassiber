@@ -1,0 +1,43 @@
+//! What a transaction's kind already says about it.
+
+/// Outbound kinds that only say that coins left the wallet.
+const PLAIN_SENDS: &[&str] = &[
+    "",
+    "withdrawal",
+    "withdraw",
+    "send",
+    "sent",
+    "transfer",
+    "transfer_out",
+    "unknown",
+];
+/// Payments as LND, Core Lightning and Phoenix record them. The node knows
+/// that it paid, not what for.
+const LIGHTNING_PAYMENTS: &[&str] = &["lnd_pay", "cln_pay", "ln_pay", "lightning_sent"];
+/// `transaction_kinds.INBOUND_KIND_TO_RP2_TYPE` keys: kinds that name how
+/// the coins were acquired.
+const ACQUISITIONS: &[&str] = &[
+    "buy",
+    "airdrop",
+    "hardfork",
+    "hard_fork",
+    "income",
+    "interest",
+    "lending_interest",
+    "mining",
+    "mining_reward",
+    "routing_income",
+    "staking",
+    "wages",
+];
+
+/// Whether nobody has said yet what this movement was: a plain receipt or
+/// send, or a Lightning invoice or payment as the node recorded it. `kind`
+/// is trimmed and lower case.
+pub fn unclassified(inbound: bool, kind: &str) -> bool {
+    if inbound {
+        !ACQUISITIONS.contains(&kind)
+    } else {
+        PLAIN_SENDS.contains(&kind) || LIGHTNING_PAYMENTS.contains(&kind)
+    }
+}

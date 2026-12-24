@@ -9,6 +9,7 @@ mod csv;
 
 pub mod matching;
 pub mod money;
+pub mod p2p;
 pub mod store;
 
 use kassiber_envelope::{dict, s, AppError};
@@ -422,6 +423,7 @@ pub enum Command {
         confirm: bool,
     },
     Lines(store::LineFilter),
+    P2p(p2p::Request),
     Suggest {
         transaction: Option<String>,
     },
@@ -482,6 +484,7 @@ pub fn execute(
             store::rollback(conn, scope, attachments_root, import, *confirm)
         }
         Command::Lines(filter) => Ok(dict([("lines", store::list_lines(conn, scope, filter)?)])),
+        Command::P2p(request) => p2p::compare(conn, scope, request),
         Command::Suggest { transaction } => {
             matching::suggest_for_book(conn, scope, transaction.as_deref())
         }
@@ -604,6 +607,10 @@ pub const KINDS: &[(&str, &str)] = &[
         "source-funds.bank-lines.suggest",
     ),
     (
+        "ui.source_funds.bank_lines.p2p",
+        "source-funds.bank-lines.p2p",
+    ),
+    (
         "ui.source_funds.bank_lines.accept",
         "source-funds.bank-lines.accept",
     ),
@@ -689,6 +696,7 @@ impl Command {
             "ui.source_funds.bank_lines.suggest" => Command::Suggest {
                 transaction: text("transaction"),
             },
+            "ui.source_funds.bank_lines.p2p" => Command::P2p(p2p::Request::from_args(args)?),
             "ui.source_funds.bank_lines.accept" => Command::Accept {
                 lines: ids("line_ids")?,
                 transactions: ids("transaction_ids")?,
