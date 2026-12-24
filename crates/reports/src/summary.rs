@@ -333,7 +333,8 @@ pub fn report(
         } else {
             "t.asset"
         };
-        let query=format!("SELECT {select}COUNT(*) AS tx_count,SUM(CASE WHEN t.direction='inbound' THEN 1 ELSE 0 END) AS inbound_count,SUM(CASE WHEN t.direction='outbound' THEN 1 ELSE 0 END) AS outbound_count,SUM(CASE WHEN t.direction='inbound' THEN t.amount ELSE 0 END) AS inbound_amount,SUM(CASE WHEN t.direction='outbound' THEN t.amount ELSE 0 END) AS outbound_amount,SUM(t.fee) AS fee_amount,MIN(t.occurred_at) AS first_at,MAX(t.occurred_at) AS last_at FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE {tx_where} AND t.excluded=0 GROUP BY {group} ORDER BY {group}");
+        let outbound = kassiber_pydecimal::principal_msat_sql("t");
+        let query=format!("SELECT {select}COUNT(*) AS tx_count,SUM(CASE WHEN t.direction='inbound' THEN 1 ELSE 0 END) AS inbound_count,SUM(CASE WHEN t.direction='outbound' THEN 1 ELSE 0 END) AS outbound_count,SUM(CASE WHEN t.direction='inbound' THEN t.amount ELSE 0 END) AS inbound_amount,SUM(CASE WHEN t.direction='outbound' THEN {outbound} ELSE 0 END) AS outbound_amount,SUM(t.fee) AS fee_amount,MIN(t.occurred_at) AS first_at,MAX(t.occurred_at) AS last_at FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE {tx_where} AND t.excluded=0 GROUP BY {group} ORDER BY {group}");
         let mut result = Vec::new();
         for row in rows(conn, &query, params_from_iter(tx_args.iter()))? {
             let mut r = if wallet_flow {
