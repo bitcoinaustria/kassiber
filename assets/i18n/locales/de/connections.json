@@ -617,6 +617,13 @@
       "created": "Erstellt",
       "kassiberId": "Kassiber-ID"
     },
+    "live": {
+      "title": "Live-Aktualisierung",
+      "about": "Synchronisiert diese Wallet, sobald {{server}} eine Änderung meldet. Solange Kassiber entsperrt ist, sieht der Server die Verbindung und die beobachteten Adressen.",
+      "connected": "Verbunden. Änderungen werden automatisch synchronisiert.",
+      "connecting": "Verbindung wird aufgebaut …",
+      "offline": "Pausiert im Offline-Modus"
+    },
     "reveal": {
       "public": "Output-Descriptor",
       "copyPublic": "Output-Descriptor kopieren",

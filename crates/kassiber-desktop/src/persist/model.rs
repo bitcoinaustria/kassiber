@@ -89,6 +89,9 @@ pub struct UiPrefs {
     pub alpha_visible: bool,
     pub nav_collapsed: bool,
     pub wallet_key_exposure: bool,
+    /// Rune only (`walletLiveUpdates`): wallet id → the consent its live updates were switched on
+    /// for. Both are opaque.
+    pub live_updates: BTreeMap<String, String>,
     /// `assistantModelSelection`: (provider row name, model id).
     pub model_selection: Option<(String, String)>,
     /// Rune only (`assistantModelSelection.kind` / `.baseUrl`): the kind and endpoint of the
@@ -173,6 +176,7 @@ impl Default for UiPrefs {
             alpha_visible: true,
             nav_collapsed: false,
             wallet_key_exposure: false,
+            live_updates: BTreeMap::new(),
             model_selection: None,
             model_selection_row: None,
             model_favorites: vec![],
@@ -378,6 +382,15 @@ impl UiPrefs {
             alpha_visible: bool_or("preAlphaBannerVisible", d.alpha_visible),
             nav_collapsed: ui["navCollapsed"].as_bool() == Some(true),
             wallet_key_exposure: ui["walletKeyExposure"].as_bool() == Some(true),
+            live_updates: ui["walletLiveUpdates"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(id, _)| !id.is_empty() && id.chars().count() <= MAX_NAME)
+                .filter_map(|(id, v)| Some((id.clone(), v.as_str()?.to_owned())))
+                .filter(|(_, v)| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                .take(MAX_PROFILES)
+                .collect(),
             model_selection: pair(&ui["assistantModelSelection"]),
             model_selection_row: selection_row(&ui["assistantModelSelection"]),
             model_favorites: favorites,
@@ -523,6 +536,7 @@ impl UiPrefs {
         ui.insert("preAlphaBannerVisible".into(), self.alpha_visible.into());
         ui.insert("navCollapsed".into(), self.nav_collapsed.into());
         ui.insert("walletKeyExposure".into(), self.wallet_key_exposure.into());
+        ui.insert("walletLiveUpdates".into(), json!(self.live_updates));
         ui.insert(
             "assistantModelSelection".into(),
             self.model_selection.as_ref().map_or(Value::Null, |(p, m)| {
@@ -852,6 +866,7 @@ mod tests {
             alpha_visible: false,
             nav_collapsed: true,
             wallet_key_exposure: true,
+            live_updates: [("wallet-1".to_owned(), "a1".repeat(32))].into(),
             model_selection: Some(("ollama".into(), "qwen3.6:35b".into())),
             model_selection_row: Some(("local".into(), "http://localhost:11434/v1".into())),
             model_favorites: vec![("claude".into(), "default".into())],

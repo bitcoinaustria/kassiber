@@ -2018,6 +2018,27 @@ Their entire response, including `result`, uses the shared freshness UI
 projection. Private source checkpoints stay in SQLite and are omitted from
 cancel, pause, and resume results as well as status snapshots.
 
+`ui.wallets.live_updates` (admin, desktop only, requires `expected_scope`)
+serves the desktop's **Live updates** switches. Without arguments it lists
+locally which wallets of the book can have them, as rows of `wallet`,
+`binding`, `backend` and `state` (`off`, `connecting` or `live`): Bitcoin
+descriptor wallets that synced before, are not paused, have no second source
+and use an Electrum server marked as operated by the user. The opaque
+`binding` covers the wallet's keys, its server and its route. With `on`, a
+list of `wallet` and `binding`, the daemon's connections cover exactly the
+rows that still match, so `"on": []` ends them all. It holds one connection
+per server and ends it with the lock, a book, wallet or server change, and
+offline mode; the desktop names its wallets again afterwards.
+
+A `ui.wallets.live_updates.changed` event carries `wallets` and `state`.
+`live` means a sync is due, because the server reports a change or the
+connection just opened. `connecting` means the connection was lost and is
+tried again. The desktop then sends `ui.wallets.sync_checked` with the
+wallet's `live_binding` and `process_journals: false`. The daemon refuses a
+binding that no longer matches with `stale_context` before queueing work, uses
+a narrowly scoped grant for that one source and follows up with no graph
+lookup. A notice is never wallet data: the sync verifies everything.
+
 Every user-triggered `ui.wallets.sync` or `ui.wallets.sync_checked`
 (unless `process_journals: false`),
 `ui.wallets.import_file`, `ui.wallets.inbox_apply`, `ui.wallets.document_import.import`,

@@ -247,6 +247,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.signers",
     "ui.wallets.signers.rename",
     "ui.wallets.addresses",
+    "ui.wallets.live_updates",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.remove",

@@ -5,7 +5,7 @@ use bitcoin::{
 
 const KEY: &str = "tpubD6NzVbkrYhZ4YNMyR58196b7FMyx5eXHTt7rzpoicpbcr3t1iwGbvm2HNfVHDbmGx9XNVHv7NxJoqago4HyeuuQAeen37uT6K3juYEJzjF6";
 
-fn book(binding: Option<&str>) -> Connection {
+pub(crate) fn book(binding: Option<&str>) -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     let schema: Value =
         serde_json::from_str(include_str!("../../../store/fixtures/creation.json")).unwrap();

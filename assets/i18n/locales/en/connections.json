@@ -617,6 +617,13 @@
       "created": "Created",
       "kassiberId": "Kassiber ID"
     },
+    "live": {
+      "title": "Live updates",
+      "about": "Syncs this wallet as soon as {{server}} reports a change. While Kassiber is unlocked, the server sees that it is connected and which addresses it watches.",
+      "connected": "Connected. Changes sync by themselves.",
+      "connecting": "Connecting…",
+      "offline": "Paused while offline"
+    },
     "reveal": {
       "public": "Output descriptor",
       "copyPublic": "Copy output descriptor",

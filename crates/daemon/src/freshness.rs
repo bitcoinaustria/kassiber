@@ -382,6 +382,7 @@ impl Daemon {
                 "status"
                     | "ui.logs.snapshot"
                     | "ui.egress.snapshot"
+                    | crate::live_updates::KIND
                     | "ui.node.status"
                     | "ui.node.location"
                     | "ui.node.stop"
@@ -484,9 +485,24 @@ impl Daemon {
                 "Wallet sync requires its direct-sync reference path",
             ));
         }
+        // Refused before anything is queued: a job that fails would mark the
+        // wallet's source as failed although nothing is wrong with it.
+        let live = match get(args, "live_binding") {
+            Some(binding) => Some(crate::live_updates::granted(
+                book.as_mut(),
+                get(args, "expected_wallet_id"),
+                binding,
+            )?),
+            None => None,
+        };
         let consent = plan
             .as_ref()
-            .map(|plan| Arc::new(Consent::explicit_trigger(plan)));
+            .map(|plan| match &live {
+                None => Ok(Consent::explicit_trigger(plan)),
+                Some(binding) => Consent::live_update(plan, binding),
+            })
+            .transpose()?
+            .map(Arc::new);
         let cancel = Cancellation::default();
         if get(args, "revoke") == Some(&Value::Bool(true)) {
             if let Some(consent) = &consent {
@@ -503,7 +519,7 @@ impl Daemon {
             cancel.cancel();
         }
         let granted = get(args, "consent") != Some(&Value::Bool(false));
-        let automatic_graph = !journals && !kind.starts_with("test.");
+        let automatic_graph = !journals && live.is_none() && !kind.starts_with("test.");
         let kind = kind.to_owned();
         let output = self.output.clone();
         let progress_id = request_id.clone();

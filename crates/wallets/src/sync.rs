@@ -162,7 +162,7 @@ fn no_source(c: &Json) -> Result<bool> {
         || !crate::config::addresses(c.get("addresses"))?.is_empty()))
 }
 
-fn database_identity(conn: &Connection) -> Result<Option<Value>> {
+pub(crate) fn database_identity(conn: &Connection) -> Result<Option<Value>> {
     first(
         conn,
         "SELECT value FROM settings WHERE key='database_instance_id'",

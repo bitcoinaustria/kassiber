@@ -453,6 +453,17 @@ impl Plan {
         })
     }
 
+    /// The plan syncs one wallet's on-chain history and nothing beside it.
+    pub(super) fn only_onchain_wallet(&self) -> bool {
+        self.request.wallets_sync
+            && !self.request.force_full
+            && self.request.journals == Some(false)
+            && matches!(self.captured.wallets.as_slice(), [wallets] if wallets.len() == 1)
+            && matches!(self.captured.specs.as_slice(), [specs]
+                if matches!(specs.as_slice(), [spec]
+                    if field(spec, "job_type") == &s("onchain_wallet_history")))
+    }
+
     pub fn supports_wallets_sync(&self) -> bool {
         self.wallet_sync_compatible
     }

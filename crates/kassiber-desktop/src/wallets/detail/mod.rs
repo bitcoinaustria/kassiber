@@ -430,6 +430,7 @@ pub(super) fn sync_running_for(app: &App, wallet: &str) -> bool {
     app.wallets.detail.syncing
         || app.wallets.detail.reconnect.is_some()
         || app.busy.syncing
+        || crate::wallets::live::syncing(app)
         || crate::wallets::add::exchange::pending_for(app, wallet)
 }
 
@@ -1483,6 +1484,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     // self-signed TLS server); nothing is contacted until a script presses Refresh.
     ("certdelta-real-wallet", |a| {
         open_by_label(a, "Local TLS Watch")
+    }),
+    // The live updates switch, offered for a wallet on the user's own server.
+    ("wallet-live-updates", |a| {
+        open_by_label(a, "Local TLS Watch");
+        crate::wallets::live::scene(a);
+        select_tab(a, Tab::Details);
     }),
     ("certdelta-wallet-offer", |a| {
         cert_failure(a, crate::settings::certtrust::Problem::Untrusted)
