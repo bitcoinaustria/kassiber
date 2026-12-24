@@ -837,6 +837,9 @@ projections stay Python. Progress and remaining work for this slice:
 - [ ] Bitpanda CSV follow-ups, each waiting for a real export from 2025 or
   later: a `Fee` on a buy or sell, a sale with withheld tax (`Tax Fiat`), the
   staking rows, and whether its `Transaction ID`s match the API's.
+- [ ] Bitpanda CSV: an export that ends between the two rows of a move into
+  staking holds the plain `transfer` for review. A later export with both rows
+  skips the pair but leaves that held row; name it so it can be settled.
 - [x] One [exchange contract](docs/reference/exchange-contract.md) for every
   exchange: a registry of exchanges replaces per-name dispatch, and the asset
   scope is a filter over each exchange's events. Bitpanda, Kraken and
