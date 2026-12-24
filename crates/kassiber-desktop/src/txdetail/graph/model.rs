@@ -196,7 +196,7 @@ pub fn title(n: &Node) -> String {
     if n.wallet.as_deref().is_none_or(str::is_empty)
         && let Some(address) = n.address.as_deref().filter(|v| !v.is_empty())
     {
-        return super::address::short(address);
+        return crate::ui::address::short(address);
     }
     let raw = [&n.wallet, &n.outpoint, &n.label]
         .into_iter()
@@ -310,7 +310,7 @@ pub fn detail_reference(n: &Node, hide: bool) -> String {
     if hide {
         t("transactions:graph.hidden")
     } else if n.address.as_deref() == Some(&r) {
-        super::address::short(&r)
+        crate::ui::address::short(&r)
     } else {
         short(&r)
     }

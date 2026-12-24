@@ -51,7 +51,7 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>@@MIN_OS@@</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Kassiber uses the camera only when you choose to scan a wallet descriptor or BBQR export.</string>
+	<string>Kassiber uses the camera only when you choose to scan a public wallet export.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

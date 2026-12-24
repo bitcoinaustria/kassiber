@@ -13,7 +13,6 @@
 //!   ledger import preview; `scanner`: the wallet-material scanner; `libs`: address list,
 //!   wallet material, Samourai, Wasabi and backend-row helpers.
 
-pub mod bbqr;
 pub mod bisq;
 pub mod btcpay;
 pub mod camera;
@@ -60,6 +59,9 @@ pub struct Form {
     pub tax_year: TextEdit,
     pub backend: String,
     pub no_backend_selected: bool,
+    /// The server the form suggested itself. A better suggestion may replace
+    /// it, never one the user picked.
+    pub suggested_backend: String,
     pub birthday: TextEdit,
     pub core_url: TextEdit,
     /// "cookiefile" | "basic".
@@ -186,6 +188,7 @@ impl Form {
             tax_year: te(""),
             backend: String::new(),
             no_backend_selected: false,
+            suggested_backend: String::new(),
             birthday: te(""),
             core_url: te(CORE_DEFAULT_RPC_URLS[0].1),
             core_auth: "cookiefile",
@@ -1503,6 +1506,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         // "B$2U0300" + Base32 of `wpkh([d34db33f/84h/0h/0h]xpub6C.../0/*)`, first of three frames.
         scanner::scene_feed(a, &["B$2U0300O5YGW2BIGZRDINDCGMZWMZRPHA2GQL3"]);
     }),
+    ("wallets-add-scanner-refused", |a| {
+        scene_scanner(a);
+        scanner::scene_feed(a, &["ur:crypto-seed/oeadgd"]);
+    }),
     ("wallets-add-scanner-scanned", |a| {
         scene_scanner(a);
         scanner::scene_feed(a, &["wpkh([d34db33f/84h/0h/0h]xpub6C.../0/*)"]);
@@ -1736,6 +1743,66 @@ mod tests {
         assert_eq!(st(&a).form.backend, "kassiber-core");
         open(&mut a, Some("descriptor"));
         assert_eq!(st(&a).form.backend, "public");
+    }
+
+    #[test]
+    fn a_new_wallet_starts_on_the_server_the_other_wallets_use() {
+        let mut a = crate::app::tests::quiet_app();
+        let read = |a: &mut App, kind: &str, tag: &str, data: Value| {
+            let reply = Reply {
+                kind: kind.into(),
+                data,
+                error: None,
+                error_detail: Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            };
+            a.reads.insert(kind.into(), reply.clone());
+            submit::on_reply(a, tag, &reply);
+        };
+        let list = |a: &mut App, rows: &[(&str, bool)]| {
+            let rows: Vec<_> = rows
+                .iter()
+                .map(|(name, old)| json!({"backend":{"name":name},"deprecated":old}))
+                .collect();
+            read(
+                a,
+                "ui.wallets.list",
+                "wallets.add.wallets",
+                json!({ "wallets": rows }),
+            );
+        };
+        open(&mut a, Some("descriptor"));
+        let options = json!({"backends":[
+            {"name":"home","chain":"bitcoin","kind":"electrum","is_default":false},
+            {"name":"public","chain":"bitcoin","kind":"electrum","is_default":true},
+            {"name":"liquid","chain":"liquid","kind":"electrum","is_default":false}]});
+        read(
+            &mut a,
+            "ui.backends.options",
+            "wallets.add.backends",
+            options,
+        );
+        assert_eq!(st(&a).form.backend, "public");
+        stm(&mut a).form.sync_after = true;
+        // The wallets arrive later. Archived ones and Liquid servers do not count.
+        let home = [
+            ("home", false),
+            ("public", true),
+            ("public", true),
+            ("liquid", false),
+            ("liquid", false),
+        ];
+        list(&mut a, &home);
+        assert_eq!(st(&a).form.backend, "home");
+        assert!(!st(&a).form.sync_after);
+        // The user's choice stays, also when it is the suggested server or none.
+        for picked in ["public", "home", ""] {
+            submit::choose_backend(&mut a, picked);
+            list(&mut a, &[("public", false), ("public", false)]);
+            assert_eq!(st(&a).form.backend, picked);
+            list(&mut a, &home);
+            assert_eq!(st(&a).form.backend, picked);
+        }
     }
 
     #[test]
@@ -2310,14 +2377,13 @@ mod tests {
         open(&mut rt.state, Some("descriptor"));
         rt.state.locked = false;
         scanner::open(&mut rt.state, "Scan descriptor".into());
+        let descriptor = "wpkh(xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz/0/*)";
+        let hex: String = descriptor.bytes().map(|b| format!("{b:02X}")).collect();
+        let (a, b) = hex.split_at(100);
+        let frames = [format!("B$HU0200{a}"), format!("B$HU0201{b}")];
+        scanner::scene_feed(&mut rt.state, &[&frames[0], &frames[1]]);
         {
             let sc = &mut rt.state.wallets.add.scanner;
-            sc.progress = Some(bbqr::Progress {
-                received: 2,
-                total: 2,
-                file_type: "U".into(),
-            });
-            sc.scanned = Some("wpkh(xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz/0/*)".into());
             sc.error = Some("Camera preview paused after capture.".into());
         }
         for _ in 0..3 {

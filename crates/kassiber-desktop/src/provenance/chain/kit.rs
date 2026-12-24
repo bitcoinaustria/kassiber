@@ -414,12 +414,17 @@ pub fn fact(tk: &Tk, label: &str, value: &Value) -> Option<El> {
 
 /// A `Fact` with a value already formatted.
 pub fn fact_text(tk: &Tk, label: &str, value: String) -> El {
+    fact_value(tk, label, text(value))
+}
+
+/// A `Fact` whose value is a text element of its own.
+pub fn fact_value(tk: &Tk, label: &str, value: El) -> El {
     col()
         .min_w(0.0)
         .gap(4.0)
         .child(detail_key(tk, label))
         .child(
-            text(value)
+            value
                 .font(tk.txs(400.0).mono().lh(tk.r(1.21875)))
                 .color(tk.fg)
                 .wrap_anywhere()

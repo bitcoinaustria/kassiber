@@ -3,7 +3,7 @@
 use rune::{El, Tx, col, row, text};
 use serde_json::{Value, json};
 
-use super::kit::{self, fact, fact_text};
+use super::kit::{self, fact, fact_text, fact_value};
 use super::model::{self, Query, Sel};
 use super::{panels, st};
 use crate::app::App;
@@ -246,7 +246,13 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
                 fact(tk, &t("chainAnalysis:id"), &json!(n.id)),
                 fact(tk, &t("chainAnalysis:txid"), &json!(n.txid)),
                 fact(tk, &t("chainAnalysis:outpoint"), &json!(n.outpoint)),
-                fact(tk, &t("chainAnalysis:address"), &json!(n.address)),
+                n.address.as_deref().map(|address| {
+                    fact_value(
+                        tk,
+                        &t("chainAnalysis:address"),
+                        crate::ui::address::text(address),
+                    )
+                }),
                 fact(tk, &t("chainAnalysis:wallets"), &json!(n.wallet_ids)),
             ]);
         }

@@ -366,7 +366,7 @@ fn leg_card(c: &Ctx, r: &Row, w: f32) -> El {
             if c.hide {
                 hidden_label.clone()
             } else if n.address.as_deref() == Some(r.as_str()) {
-                super::address::short(&r)
+                crate::ui::address::short(&r)
             } else {
                 model::short(&r)
             }

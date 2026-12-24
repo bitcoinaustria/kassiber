@@ -226,7 +226,7 @@ fn path(app: &App, tk: &Tk, mut body: El, p: &Value) -> El {
                             .wrap(),
                     )
                     .child(
-                        text(draft::short_txid(address))
+                        text(crate::ui::address::short(address))
                             .font(tk.tsm(500.0))
                             .color(tk.fg),
                     )

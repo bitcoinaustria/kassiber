@@ -117,6 +117,8 @@ kassiber-tax-countries = { path = "../tax-countries" }
 # Imports pair the two legs of a provider-reported swap through reviewed
 # pair authoring (docs/plan/24-crypto-assets.md).
 kassiber-transfers = { path = "../transfers" }
+# Captured QR code frames in the sandboxed public export reader.
+kassiber-qr-frames = { path = "../qr-frames" }
 # The generic-ledger template workbook, through the shared renderer.
 kassiber-xlsx = { path = "../xlsx" }
 # Audited descriptor grammars, BIP32, script construction and confidential

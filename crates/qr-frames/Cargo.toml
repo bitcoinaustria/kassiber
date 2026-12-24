@@ -1,0 +1,18 @@
+[package]
+name = "kassiber-qr-frames"
+description = "Bounded decoding of public wallet exports shown as animated QR codes"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Key checks and xpub serialization for BC-UR account records.
+bitcoin = "0.32"
+# BBQR's `Z` encoding is raw DEFLATE.
+miniz_oxide = "0.8.9"
+# BC-UR: checksummed words, fountain-coded parts, and the CBOR they carry.
+minicbor = { version = "2", features = ["alloc"] }
+ur = "=0.5.2"
