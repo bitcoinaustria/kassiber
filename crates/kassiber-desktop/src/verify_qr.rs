@@ -49,6 +49,7 @@ pub fn carry(app: &mut App, source: &Path, dest: &Path) {
 
 /// Only the save action consumes a selection. Previews never receive it.
 pub fn choice(
+    app: &App,
     tk: &crate::theme::Tk,
     key: &'static str,
     enabled: bool,
@@ -56,7 +57,7 @@ pub fn choice(
 ) -> Option<rune::El> {
     crate::check_image::proving().then(|| {
         let label = t("chrome:notifications.feedback.includeProof");
-        rune::row()
+        let row = rune::row()
             .key(key)
             .center_y()
             .gap(tk.r(0.5))
@@ -64,13 +65,68 @@ pub fn choice(
             .checked(enabled)
             .label(label.clone())
             .focusable(true)
-            .on_press(toggle)
+            .on_press(move |app: &mut App| {
+                toggle(app);
+                look_for_release(app);
+            })
             .child(
                 crate::ui::switch(tk, &format!("{key}-switch"), enabled, &label)
                     .focusable(false)
                     .a11y_hidden(),
             )
-            .child(rune::text(label).font(tk.txs(400.)).color(tk.fg).wrap())
+            .child(rune::text(label).font(tk.txs(400.)).color(tk.fg).wrap());
+        let note = enabled.then(|| unsigned_note(app, tk, key)).flatten();
+        rune::col()
+            .gap(tk.r(0.25))
+            .child(row)
+            .children(note.map(|note| note.max_w(tk.r(26.))))
+    })
+}
+
+/// Notes whether this version's signed release is on this computer. It is looked for when a proof
+/// is chosen and after an update check, from local files only.
+pub fn look_for_release(app: &mut App) {
+    let version = app.daemon_ready.as_ref().map(|d| &d["version"]);
+    let found = version.and_then(Value::as_str).is_some_and(has_release);
+    app.shell.proof_unsigned = !found;
+}
+
+fn has_release(version: &str) -> bool {
+    #[cfg(feature = "ledger-proof")]
+    return kassiber_ledger_prover::has_release(version);
+    #[cfg(not(feature = "ledger-proof"))]
+    {
+        let _ = version;
+        false
+    }
+}
+
+/// Said before the export, beside the check that can change it: without a signed release, whoever
+/// checks the proof reads "Unsigned program".
+pub fn unsigned_note(app: &App, tk: &crate::theme::Tk, key: &str) -> Option<rune::El> {
+    use crate::ui::button::{Size, Variant, button};
+    app.shell.proof_unsigned.then(|| {
+        rune::col()
+            .items_start()
+            .gap(tk.r(0.25))
+            .child(
+                rune::text(t("chrome:notifications.feedback.proofNoRelease"))
+                    .font(tk.txs(400.))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            )
+            .child(
+                button(
+                    tk,
+                    format!("{key}-updates"),
+                    Variant::Link,
+                    Size::Xs,
+                    None,
+                    &t("chrome:nativeMenu.checkUpdates"),
+                    true,
+                )
+                .on_press(|app: &mut App| crate::native::update::run_manual(app)),
+            )
     })
 }
 
@@ -86,13 +142,18 @@ type SavedCode = (PathBuf, bool, Result<(), SaveError>);
 /// drops the handle, so completion cannot show a path in a different book.
 pub struct Pending {
     pub proving: bool,
+    pub started: std::time::Instant,
     dest: PathBuf,
     job: std::thread::JoinHandle<Option<SavedCode>>,
 }
 
 impl Pending {
     pub(crate) fn complete(self, app: &mut App) {
-        finish(app, &self.dest, self.job.join().ok().flatten());
+        let code = self.job.join().ok().flatten();
+        if self.proving && matches!(code, Some((_, _, Ok(()) | Err(SaveError::DirectorySync)))) {
+            crate::shell::proof::succeeded(app, self.started);
+        }
+        finish(app, &self.dest, code);
     }
 }
 
@@ -111,6 +172,7 @@ pub fn issue(app: &mut App, dest: &Path, bytes: &[u8], labels: &str, proving: bo
     match job {
         Ok(job) => app.detail.confirmation_codes.push(Pending {
             proving,
+            started: std::time::Instant::now(),
             dest: dest.to_owned(),
             job,
         }),
@@ -165,6 +227,15 @@ fn notify(app: &mut App, (path, earlier, result): SavedCode) {
         Ok(()) | Err(SaveError::DirectorySync) => {}
         Err(SaveError::NotSaved(_)) => missing(app),
     }
+}
+
+/// Whether an export's answer carries the proof it was asked for: inside the PDF, or in the
+/// check code saved beside the file. An export can succeed while that code fails.
+pub fn proof_made(data: &Value) -> bool {
+    let code = &data["verify_qr"];
+    data["proof_embedded"] == true
+        || data["calculation_proof"] == true
+        || (code["status"] == "created" && code["proof"].is_string())
 }
 
 /// Any export's answer: the export succeeded, its code did not.

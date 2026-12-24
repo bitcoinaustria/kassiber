@@ -321,6 +321,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= shell::wordmark::poll(app, tx);
     changed |= art::poll(app, tx);
     changed |= shell::progress::poll(app, tx);
+    changed |= shell::proof::poll(app, tx);
     changed |= shell::skip_link_poll(app, tx);
     changed |= shell::search::poll(app, tx);
     changed |= nav::poll(app, tx);
@@ -737,6 +738,7 @@ fn all_scenes() -> &'static [crate::app::Scene] {
         star::SCENES,
         osleaks::SCENES,
         art::SCENES,
+        shell::proof::SCENES,
         overflow::SCENES,
     ] {
         all.extend_from_slice(area);

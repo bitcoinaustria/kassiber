@@ -1,9 +1,9 @@
 //! An explicit local file picker. No book read, PDF viewer, daemon call or URL.
 //! The selected file and any labels stay out of logs and notification history.
-use crate::app::{App, ToastTone};
+use crate::app::App;
 use crate::i18n::t;
 use kassiber_verify::pdf::{compare_pdf, embedded_code};
-use rune::Tx;
+use rune::{El, Tx, col, text};
 use std::io::Read;
 use std::path::Path;
 
@@ -16,6 +16,7 @@ pub(super) enum Outcome {
     FileProof(FileProof),
     Verified(Option<String>),
     InvalidProof,
+    UncheckedTotals,
     Different,
     Missing,
     Unreadable,
@@ -26,20 +27,89 @@ pub(super) enum Outcome {
 pub(super) struct FileProof {
     approval: Option<String>,
     calculated: bool,
+    figures: Option<Box<Figures>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Figures {
+    amounts: [String; 3],
+    unit: String,
+}
+
+// The bundled backend owns the pinned renderer and spreadsheet readers.
+// Only an independent replay of these same bytes can authorize a figure.
+fn replay(receipt: &[u8], original: &[u8]) -> Option<Figures> {
+    if original.len() > 20 * 1024 * 1024 || receipt.len() > kassiber_verify::ledger::MAX_BYTES {
+        return None;
+    }
+    let input = [&(receipt.len() as u32).to_le_bytes()[..], receipt, original].concat();
+    let cmd = crate::native::cli::kassiber_command().ok()?;
+    let result = crate::native::update::run_cli_json(
+        &cmd.program,
+        &cmd.cwd,
+        &[std::ffi::OsStr::new("--verify-report-worker")],
+        None,
+        &[("KASSIBER_NO_EGRESS".into(), "1".into())],
+        std::time::Duration::from_secs(30),
+        Some(input),
+    )
+    .ok()?;
+    figures(&serde_json::from_slice(&result).ok()?, receipt.is_empty())
+}
+
+fn figures(checked: &serde_json::Value, embedded: bool) -> Option<Figures> {
+    if checked["file"] != true
+        || checked["pdf_render"] != embedded
+        || checked["decimal_places"] != 2
+        || checked["calculated_fields"]
+            != serde_json::json!(["realized_proceeds", "realized_cost_basis", "realized_gain"])
+    {
+        return None;
+    }
+    let unit = checked["source"]["unit_label"].as_str()?;
+    let amounts: [String; 3] = serde_json::from_value(checked["amounts"].clone()).ok()?;
+    if unit.len() != 3
+        || !unit.bytes().all(|c| c.is_ascii_uppercase())
+        || amounts.iter().any(|a| {
+            a.is_empty()
+                || a.len() > 128
+                || !a.bytes().all(|c| c.is_ascii_digit() || b".,-".contains(&c))
+        })
+    {
+        return None;
+    }
+    Some(Figures {
+        amounts,
+        unit: unit.to_owned(),
+    })
+}
+
+impl FileProof {
+    fn checked(mut self, receipt: &[u8], original: &[u8]) -> Outcome {
+        if self.calculated {
+            let Some(values) = replay(receipt, original) else {
+                return Outcome::UncheckedTotals;
+            };
+            self.figures = Some(Box::new(values));
+        }
+        Outcome::FileProof(self)
+    }
 }
 
 fn proof_status(data: &serde_json::Value) -> FileProof {
     let approval = data["release"]["version"].as_str().map(|version| {
         format!(
-            "Kassiber {version} · {}",
+            "Kassiber {version} · {}\nEd25519 · {}",
             data["release"]["commit"]
                 .as_str()
                 .and_then(|c| c.get(..7))
-                .unwrap_or("")
+                .unwrap_or(""),
+            data["release"]["key"].as_str().unwrap_or("")
         )
     });
     FileProof {
         approval,
+        figures: None,
         calculated: data["report"]["calculation"].is_object(),
     }
 }
@@ -49,10 +119,22 @@ pub(super) struct Companion {
     code: String,
     folder: bool,
     proof: Option<FileProof>,
+    receipt: Vec<u8>,
 }
 
 impl Companion {
     fn compare(self, path: &Path) -> Outcome {
+        if self.proof.as_ref().is_some_and(|p| p.calculated) {
+            if self.folder || self.receipt.is_empty() {
+                return Outcome::InvalidProof;
+            }
+            let bytes = match read(path, 16 * 1024 * 1024) {
+                Ok(bytes) => bytes,
+                Err(outcome) => return outcome,
+            };
+            // verify_file checks the receipt and file digest before parsing.
+            return self.proof.unwrap().checked(&self.receipt, &bytes);
+        }
         match kassiber_verify::local::compare_code(&self.code, path) {
             Ok(()) => self.proof.map_or(Outcome::Match, Outcome::FileProof),
             Err("export mismatch") => Outcome::Different,
@@ -123,38 +205,42 @@ fn companion(bytes: &[u8]) -> Outcome {
     Outcome::PickExport(Companion {
         code,
         folder: check.folder(),
+        receipt: raw,
         proof,
     })
 }
 
-fn compare(path: &Path) -> Outcome {
-    const LIMIT: u64 = 128 * 1024 * 1024;
-    let Ok(meta) = path.symlink_metadata() else {
-        return Outcome::Unreadable;
-    };
+fn read(path: &Path, limit: u64) -> Result<Vec<u8>, Outcome> {
+    let meta = path.symlink_metadata().map_err(|_| Outcome::Unreadable)?;
     if !meta.is_file() {
-        return Outcome::Unreadable;
+        return Err(Outcome::Unreadable);
     }
-    if meta.len() > LIMIT {
-        return Outcome::TooLarge;
+    if meta.len() > limit {
+        return Err(Outcome::TooLarge);
     }
-    let Ok(file) = std::fs::File::open(path) else {
-        return Outcome::Unreadable;
-    };
+    let file = std::fs::File::open(path).map_err(|_| Outcome::Unreadable)?;
     let mut bytes = Vec::new();
-    if file.take(LIMIT + 1).read_to_end(&mut bytes).is_err() {
-        return Outcome::Unreadable;
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Outcome::Unreadable)?;
+    if bytes.len() as u64 > limit {
+        return Err(Outcome::TooLarge);
     }
-    if bytes.len() as u64 > LIMIT {
-        return Outcome::TooLarge;
-    }
+    Ok(bytes)
+}
+
+fn compare(path: &Path) -> Outcome {
+    let bytes = match read(path, 128 * 1024 * 1024) {
+        Ok(bytes) => bytes,
+        Err(outcome) => return outcome,
+    };
     use kassiber_verify::{carried, ledger, ledger_pdf};
     if carried::is_export_pdf(&bytes) {
         return carried::verify_export_pdf(&bytes)
             .ok()
             .and_then(|v| serde_json::from_str(&v).ok())
             .map_or(Outcome::InvalidProof, |v| {
-                Outcome::FileProof(proof_status(&v))
+                proof_status(&v).checked(&[], &bytes)
             });
     }
     if bytes.starts_with(b"\x89PNG") {
@@ -177,17 +263,7 @@ fn compare(path: &Path) -> Outcome {
         else {
             return Outcome::InvalidProof;
         };
-        let release = &info["release"];
-        return Outcome::Verified(release["version"].as_str().map(|version| {
-            format!(
-                "Kassiber {version} · {}",
-                release["commit"]
-                    .as_str()
-                    .unwrap_or("")
-                    .get(..7)
-                    .unwrap_or("")
-            )
-        }));
+        return Outcome::Verified(proof_status(&info).approval);
     }
     let Ok(code) = embedded_code(&bytes) else {
         return Outcome::Missing;
@@ -213,8 +289,12 @@ pub(super) fn pick(app: &mut App, tx: &mut Tx) {
         ..Default::default()
     }
     .filter("PDF / PNG / KPROOF", &["pdf", "png", "kproof"]);
-    tx.open_file(options, |app: &mut App, answer, _tx| {
-        if app.locked || !super::report::owns(app.route.path()) || app.reports.comparison.is_some()
+    let scope = scope(app);
+    tx.open_file(options, move |app: &mut App, answer, _tx| {
+        if scope != self::scope(app)
+            || app.locked
+            || !super::report::owns(app.route.path())
+            || app.reports.comparison.is_some()
         {
             return;
         }
@@ -233,12 +313,14 @@ pub(super) fn pick(app: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    if app.locked {
+        let changed = app.reports.comparison.is_some() || app.reports.comparison_result.is_some();
+        clear(app);
+        return changed;
+    }
     let Some(job) = app.reports.comparison.take() else {
         return false;
     };
-    if app.locked {
-        return true;
-    }
     if !job.is_finished() {
         app.reports.comparison = Some(job);
         tx.wake_after(std::time::Duration::from_millis(32));
@@ -251,8 +333,10 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
                 title: t("chrome:notifications.feedback.chooseOriginal"),
                 ..Default::default()
             };
+            let scope = scope(app);
             let answer = move |app: &mut App, result: rune::FileDialogResult, _: &mut Tx| {
-                if app.locked
+                if scope != self::scope(app)
+                    || app.locked
                     || !super::report::owns(app.route.path())
                     || app.reports.comparison.is_some()
                 {
@@ -280,62 +364,128 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
+fn scope(app: &App) -> (u64, u64, Option<String>) {
+    (
+        app.session,
+        app.reports.report.visit,
+        app.reports.report.book.clone(),
+    )
+}
+
 fn notify(app: &mut App, outcome: Outcome) {
-    let (tone, key) = match &outcome {
+    app.reports.comparison_result = Some(outcome);
+}
+
+pub(super) fn clear(app: &mut App) {
+    app.reports.comparison = None;
+    app.reports.comparison_result = None;
+}
+
+pub(super) fn dialog(app: &App, tk: &crate::theme::Tk, layer: &mut Vec<El>) {
+    use super::books::kit;
+    let Some(outcome) = &app.reports.comparison_result else {
+        return;
+    };
+    if app.locked {
+        return;
+    }
+    let (heading, detail) = match outcome {
         Outcome::PickExport(..) => return,
-        Outcome::FileProof(..) => (ToastTone::Info, "chrome:notifications.feedback.exportProof"),
-        Outcome::Verified(Some(_)) => {
-            (ToastTone::Info, "chrome:notifications.feedback.proofSigned")
-        }
-        Outcome::Verified(None) => (ToastTone::Info, "chrome:notifications.feedback.proofLocal"),
-        Outcome::InvalidProof => (
-            ToastTone::Warning,
-            "chrome:notifications.feedback.proofInvalid",
-        ),
-        Outcome::Match => (ToastTone::Info, "chrome:notifications.feedback.pdfMatch"),
-        Outcome::Different => (
-            ToastTone::Warning,
-            "chrome:notifications.feedback.pdfDifferent",
-        ),
-        Outcome::Missing => (ToastTone::Info, "chrome:notifications.feedback.pdfMissing"),
-        Outcome::Unreadable => (
-            ToastTone::Warning,
-            "chrome:notifications.feedback.pdfUnreadable",
-        ),
-        Outcome::TooLarge => (
-            ToastTone::Warning,
-            "chrome:notifications.feedback.pdfTooLarge",
-        ),
-    };
-    let body = match outcome {
-        Outcome::FileProof(FileProof {
-            approval: release,
-            calculated,
-        }) => Some(format!(
-            "{} {} {}",
-            release.unwrap_or_else(|| t("chrome:notifications.feedback.proofUnsigned")),
-            t("chrome:notifications.feedback.exportLimits"),
-            if calculated {
-                t("chrome:notifications.feedback.exportTotals")
+        Outcome::FileProof(p) if p.figures.is_some() => (
+            if p.approval.is_some() {
+                "totalsSigned"
             } else {
-                String::new()
-            }
-        )),
-        Outcome::Match => Some(t("chrome:notifications.feedback.pdfLimits")),
-        Outcome::Verified(release) => Some(format!(
-            "{} {}",
-            release.unwrap_or_else(|| t("chrome:notifications.feedback.proofUnsigned")),
-            t("chrome:notifications.feedback.proofLimits")
-        )),
-        _ => None,
+                "totalsLocal"
+            },
+            "proofLimits",
+        ),
+        Outcome::FileProof(p) => (
+            if p.approval.is_some() {
+                "fileSigned"
+            } else {
+                "exportProof"
+            },
+            "exportLimits",
+        ),
+        Outcome::Verified(Some(_)) => ("proofSigned", "proofLimits"),
+        Outcome::Verified(None) => ("proofLocal", "proofLimits"),
+        Outcome::Match => ("pdfMatch", "pdfLimits"),
+        Outcome::UncheckedTotals => ("totalsFailed", "totalsRetry"),
+        Outcome::InvalidProof => ("proofInvalid", "checkOriginal"),
+        Outcome::Different => ("pdfDifferent", "checkOriginal"),
+        Outcome::Missing => ("pdfMissing", "checkOriginal"),
+        Outcome::Unreadable => ("pdfUnreadable", "checkOriginal"),
+        Outcome::TooLarge => ("pdfTooLarge", "checkOriginal"),
     };
-    app.toast(tone, &t(key), body, Some("compare-pdf"));
+    let label = |key: &str| t(&format!("chrome:notifications.feedback.{key}"));
+    let title = label(heading);
+    let description = label(detail);
+    let mut content =
+        col()
+            .w_full()
+            .gap(tk.r(0.75))
+            .child(kit::dialog_header(tk, &title, &description));
+    let line = |s: String| text(s).font(tk.tsm(500.)).color(tk.fg).wrap();
+    if let Outcome::FileProof(FileProof {
+        figures: Some(values),
+        ..
+    }) = outcome
+    {
+        if app.prefs.hide_sensitive() {
+            content = content.child(line(label("totalsHidden")));
+        } else {
+            for (key, amount) in ["checkedProceeds", "checkedBasis", "checkedGain"]
+                .into_iter()
+                .zip(&values.amounts)
+            {
+                content =
+                    content.child(line(format!("{}   {} {}", label(key), amount, values.unit)));
+            }
+            content = content.child(
+                text(label("unitOnly"))
+                    .font(tk.txs(400.))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            );
+        }
+    }
+    if let Outcome::FileProof(FileProof { approval, .. }) | Outcome::Verified(approval) = outcome {
+        content = content.child(line(
+            approval.clone().unwrap_or_else(|| label("proofUnsigned")),
+        ));
+    }
+    kit::dialog_scroll(
+        app,
+        tk,
+        layer,
+        "rep-proof-result",
+        &title,
+        &description,
+        tk.r(32.),
+        content,
+        clear,
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use kassiber_verify::export::ExportCheck;
+
+    #[test]
+    fn only_a_complete_replay_authorizes_displayed_totals() {
+        let mut v = serde_json::json!({"file":true,"pdf_render":true,"decimal_places":2,
+            "source":{"unit_label":"EUR"},"amounts":["49.38","37.04","12.35"],
+            "calculated_fields":["realized_proceeds","realized_cost_basis","realized_gain"]});
+        assert_eq!(figures(&v, true).unwrap().amounts[2], "12.35");
+        assert!(figures(&v, false).is_none());
+        v["pdf_render"] = false.into();
+        assert!(figures(&v, false).is_some());
+        v["calculated_fields"] = serde_json::json!([]);
+        assert!(figures(&v, false).is_none());
+        let status = proof_status(&serde_json::json!({"report":{"calculation":{}}}));
+        assert!(status.figures.is_none());
+    }
 
     fn select(image: &Path) -> Companion {
         let Outcome::PickExport(selected) = compare(image) else {
@@ -395,6 +545,7 @@ mod tests {
             select(&image).compare(&csv),
             Outcome::FileProof(FileProof {
                 approval: None,
+                figures: None,
                 calculated: false
             })
         );

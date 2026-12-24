@@ -2527,7 +2527,10 @@ pub fn finish(app: &mut App, w: &Written, answer: Result<Option<String>, String>
             app.toast_with(
                 ToastTone::Success,
                 &title,
-                Some(file),
+                Some(match crate::toastopen::share_note(&actions, path, true) {
+                    Some(note) => format!("{file}\n{note}"),
+                    None => file,
+                }),
                 Some("sof-export"),
                 actions,
             );

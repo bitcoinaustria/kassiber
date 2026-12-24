@@ -223,6 +223,9 @@ pub struct Ui {
     pub active: Option<Fmt>,
     pub export_is_draft: bool,
     pub proving: bool,
+    full_report: bool,
+    // Preserve the submitted scope after dismissing the format dialog.
+    export_full_report: bool,
     include_proof: bool,
     pub include_calculation: bool,
     export_privacy: bool,
@@ -310,6 +313,7 @@ impl Ui {
         self.include_identifiers = false;
         self.include_calculation = false;
         self.include_proof = false;
+        self.full_report = false;
         self.hidden_by_preview = false;
         self.audit = Audit::default();
         // `summaryWalletIds` starts empty and its effect selects every wallet.
@@ -376,6 +380,7 @@ fn step(app: &mut App) -> bool {
         .and_then(Value::as_str)
         .map(str::to_owned);
     if book.is_some() && app.reports.report.book.is_some() && book != app.reports.report.book {
+        super::compare::clear(app);
         let ui = std::mem::take(&mut app.reports.report);
         app.reports.report = Ui {
             active: ui.active,
@@ -890,6 +895,7 @@ fn send_export(
     ui.dialog = None;
     ui.active = Some(fmt);
     ui.export_is_draft = draft;
+    ui.export_full_report = supports_totals(kind);
     ui.proving = args["calculation_proof"] == true;
     ui.export_privacy = args["privacy_mode"] == true;
     ui.export_contents = print::Contents::sent(&args);
@@ -904,6 +910,11 @@ fn send_export(
 /// The export request for `fmt` over the page's `year`. Year-based exports send the year
 /// itself; the core cuts it with the book's tax calendar, as the page's own report does.
 fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'static str, Value) {
+    let full = if draft {
+        ui.export_full_report
+    } else {
+        ui.full_report
+    };
     let (kind, mut args) = match fmt {
         Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv => {
             let mut a = json!({
@@ -944,12 +955,16 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
             ("ui.reports.export_audit_package", a)
         }
         Fmt::YearHandoff => ("ui.reports.export_year_handoff", json!({"year": year})),
-        Fmt::Csv if austrian => ("ui.reports.export_austrian_e1kv_csv", json!({"year": year})),
-        Fmt::Xlsx if austrian => (
+        Fmt::Csv if austrian && !full => {
+            ("ui.reports.export_austrian_e1kv_csv", json!({"year": year}))
+        }
+        Fmt::Xlsx if austrian && !full => (
             "ui.reports.export_austrian_e1kv_xlsx",
             json!({"year": year}),
         ),
-        Fmt::Pdf if austrian => ("ui.reports.export_austrian_e1kv_pdf", json!({"year": year})),
+        Fmt::Pdf if austrian && !full => {
+            ("ui.reports.export_austrian_e1kv_pdf", json!({"year": year}))
+        }
         Fmt::Csv => ("ui.reports.export_csv", json!({})),
         Fmt::Xlsx => ("ui.reports.export_xlsx", json!({})),
         Fmt::Pdf => ("ui.reports.export_pdf", json!({})),
@@ -978,7 +993,7 @@ fn plural(n: usize, unit: &str) -> String {
 /// What a written export holds, as the notification says it.
 fn detail(p: &Value) -> String {
     if p["calculation_proof"] == true {
-        return t("chrome:notifications.feedback.proofTitle");
+        return t("chrome:notifications.feedback.totalsSaved");
     }
     let f = p["format"].as_str().unwrap_or("");
     let n = |k: &str| p[k].as_u64().unwrap_or(0) as usize;
@@ -2047,6 +2062,29 @@ mod transient_tests {
             assert_eq!(args["export_proof"] == true, proof);
             assert!(args.get("no_verify_qr").is_none());
             assert!(args.get("calculation_proof").is_none());
+        }
+    }
+
+    #[test]
+    fn all_years_requires_an_explicit_scope_change_for_annual_forms() {
+        let mut ui = Ui::default();
+        for fmt in [Fmt::Pdf, Fmt::Csv, Fmt::Xlsx] {
+            let (kind, args) = request(&ui, fmt, 2025, true, false);
+            assert!(!supports_totals(kind));
+            assert_eq!(args["year"], 2025);
+            ui.full_report = true;
+            let (kind, args) = request(&ui, fmt, 2025, true, false);
+            assert!(supports_totals(kind));
+            assert!(args.get("year").is_none());
+            assert_eq!(args["privacy_mode"], true);
+            ui.export_full_report = supports_totals(kind);
+            ui.full_report = false;
+            let (retry, draft) = request(&ui, fmt, 2025, true, true);
+            assert_eq!(retry, kind);
+            assert_eq!(draft["draft"], true);
+            assert!(draft.get("year").is_none());
+            ui.leave();
+            assert!(!ui.full_report);
         }
     }
 

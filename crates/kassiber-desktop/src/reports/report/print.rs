@@ -541,7 +541,7 @@ fn sync_dialog(app: &mut App) -> bool {
             if super::waiting_for_journals(app)
                 || ui.year.is_some_and(|year| data["year"] != year)
                 || busy(app, Form::Report(fmt, false))
-                || (fmt == Fmt::Pdf && austrian && data["e1kvApplies"] == false)
+                || (fmt == Fmt::Pdf && austrian && !ui.full_report && data["e1kvApplies"] == false)
             {
                 return None;
             }
@@ -739,6 +739,9 @@ fn toggle_option(app: &mut App, field: &str) {
     let (mut source, page, zoom) = (p.selection.clone(), p.viewer.page(), p.viewer.zoom);
     // Withdrawing permission also protects the next direct export. Never
     // propagate an opt-in or any other preview-only option back to the form.
+    if field == "privacy_mode" {
+        app.reports.report.include_calculation = false;
+    }
     if field == "privacy_mode" && options[field] == true && source.original[field] != true {
         match source.form {
             Form::Report(..) => {
@@ -2465,6 +2468,26 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Opt
         None
     } else {
         notice(app, tk, p)
+    };
+    let notice = if let Form::Report(fmt, false) = p.selection.form
+        && ready
+        && matches!(p.export, Export::Idle)
+        && !p.viewer.draft()
+    {
+        let (kind, _) = super::form_request(app, fmt, p.selection.year, false);
+        match super::files::proof_options(
+            app,
+            tk,
+            super::supports_totals(kind),
+            !p.shows_identifiers(),
+            true,
+            false,
+        ) {
+            Some(panel) => Some(col().w_full().children(notice).child(panel)),
+            None => notice,
+        }
+    } else {
+        notice
     };
     Some(p.viewer.view(
         app,

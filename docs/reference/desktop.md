@@ -195,9 +195,14 @@ packaged app saves a comparison code by default. Choose **Add a ZK file
 proof** to create a [local proof](calculation-proofs.md) for one save.
 For eligible full reports, **Include calculated ledger totals** also shares
 summaries and settings for all years and wallets. The progress notification remains until proof
-creation finishes. Verify checks the receipt and file. To compare the three
-realized summary figures automatically, use the separate
-[offline reader](calculation-proofs.md#checking-the-numbers-in-the-file).
+creation finishes and counts the real time. It can be expanded to show an
+animated black hole in the dawn light's inks. The falling digits are made up:
+the artwork reads no book, report or prover data and shows no progress. Its
+ending plays only after a proof was made. Reduced motion shows a still
+picture and no ending. Verify checks the receipt and the file, and compares the
+three realized summary figures with the report. The separate
+[offline reader](calculation-proofs.md#checking-the-numbers-in-the-file) does the
+same without the app.
 
 The disclosure control takes priority while an identifier grant is active.
 
@@ -387,7 +392,8 @@ Streaming text updates as chunks arrive. Waiting for the next chunk alone
 doesn't trigger redraws.
 An unfocused window limits ambient motion to 30 frames per second until input
 resumes. Hidden windows stop drawing these animations. The pixel progress bar keeps
-its deliberate 12 steps per second.
+its deliberate 12 steps per second. The proof artwork draws 20 frames per second
+without rebuilding the view, because the proof needs the processor.
 
 On Welcome, the options to create books, open existing books and try the
 demo sit under the wordmark. The language selector at the bottom uses the same

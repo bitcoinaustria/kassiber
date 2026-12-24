@@ -565,5 +565,12 @@ pub fn is_book_mutation(kind: &str) -> bool {
         && kind != "ui.profiles.switch"
 }
 
+/// Writes tracked by the export notification. Layout previews are separate reads.
+pub fn is_export(kind: &str) -> bool {
+    kind.starts_with("ui.reports.export_")
+        || kind.starts_with("ui.source_funds.export_")
+        || kind.starts_with("ui.transactions.export_")
+}
+
 #[cfg(test)]
 mod tests;

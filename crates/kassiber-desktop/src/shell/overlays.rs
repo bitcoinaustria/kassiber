@@ -1020,14 +1020,13 @@ pub fn sync_card(app: &App, tk: &Tk, at: Option<[f32; 4]>) -> El {
 
 // The daemon prepares the file and its check code in one request. A preview
 // has a separate kind. Derive progress from outstanding writes so errors,
-// book changes and slow exports need no timer or extra lifecycle state.
+// book changes and slow exports all follow the actual lifetime of a write.
 fn preparing_export(app: &App) -> bool {
     !app.detail.confirmation_codes.is_empty()
-        || app.pending.values().any(|(_, kind, _)| {
-            kind.starts_with("ui.reports.export_")
-                || kind.starts_with("ui.source_funds.export_")
-                || kind.starts_with("ui.transactions.export_")
-        })
+        || app
+            .pending
+            .values()
+            .any(|(_, kind, _)| crate::kinds::is_export(kind))
 }
 
 pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
@@ -1138,7 +1137,9 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         );
         stack = stack.child(glass(tk, r));
     }
-    if preparing_export(app) {
+    if let Some(proof) = super::proof::card(app, tk) {
+        stack = stack.child(glass(tk, proof));
+    } else if preparing_export(app) {
         let progress = row()
             .key("sh-export-progress")
             .w_full()
@@ -1148,16 +1149,12 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .role("status")
             .child(crate::ui::loading(tk.r(1.0), tk.muted_fg))
             .child(
-                text(t(if app.proving_export() {
-                    "chrome:notifications.feedback.proofProgress"
-                } else {
-                    "chrome:notifications.feedback.preparingExport"
-                }))
-                .grow(1.)
-                .min_w(0.)
-                .font(tk.tsm(500.))
-                .color(tk.fg)
-                .wrap(),
+                text(t("chrome:notifications.feedback.preparingExport"))
+                    .grow(1.)
+                    .min_w(0.)
+                    .font(tk.tsm(500.))
+                    .color(tk.fg)
+                    .wrap(),
             );
         stack = stack.child(glass(tk, progress));
     }

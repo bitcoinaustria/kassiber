@@ -320,6 +320,7 @@ pub(super) fn mount(a: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
         content = content.child(crate::ui::error_box(tk, t(key)));
     }
     content = content.children(crate::verify_qr::choice(
+        a,
         tk,
         "txd-confirmation-proof",
         p.proof,

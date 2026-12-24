@@ -459,7 +459,10 @@ fn saved(
             app.toast_with(
                 tone,
                 &t(title),
-                Some(basename(&saved).to_owned()),
+                Some(match crate::toastopen::share_note(&actions, &saved, true) {
+                    Some(note) => format!("{}\n{note}", basename(&saved)),
+                    None => basename(&saved).to_owned(),
+                }),
                 Some("exit-tax-export"),
                 actions.clone(),
             );
@@ -2125,7 +2128,7 @@ fn handoff(app: &App, tk: &Tk, facts: &Facts, layer: &mut Vec<El>) -> El {
         entry
     };
     card.children(if busy.is_none() {
-        crate::verify_qr::choice(tk, "et-proof", app.reports.ledger.exit.proof, |a| {
+        crate::verify_qr::choice(app, tk, "et-proof", app.reports.ledger.exit.proof, |a| {
             a.reports.ledger.exit.proof = !a.reports.ledger.exit.proof;
         })
         .map(|row| row.px(tk.r(EDGE)).py(tk.r(0.5)))

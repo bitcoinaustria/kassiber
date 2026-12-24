@@ -48,6 +48,8 @@ Native release builds include the CPU prover. On Windows,
 `risc0-circuit-keccak` 4.2.0 (Apache-2.0). The Windows prover uses Rayon
 (MIT or Apache-2.0) directly to set the stack size of RISC Zero's parallel
 workers, which the standard library cannot configure.
+The CPU prover reuses Kassiber’s read-only paths crate and its existing
+Serde JSON reader to load bounded, cached public release metadata offline.
 WebAssembly only includes verification.
 The older Bellman experiment stays outside product builds.
 Bellman and bls12_381 (MIT or Apache-2.0) provide Groth16, constraint

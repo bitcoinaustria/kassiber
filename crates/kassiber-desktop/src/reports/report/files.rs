@@ -104,6 +104,9 @@ fn file_row(
             .on_press(move |a: &mut App, tx: &mut rune::Tx| {
                 if let Some(fmt) = report {
                     a.reports.report.popup = None;
+                    a.reports.report.full_report = false;
+                    a.reports.report.include_proof = false;
+                    a.reports.report.include_calculation = false;
                     a.reports.report.dialog = Some(fmt);
                     a.reports.report.dialog_press = tx
                         .press_point()
@@ -122,6 +125,7 @@ pub(super) fn dismiss(a: &mut App) {
     super::print::dismiss_inline(a);
     a.reports.report.popup = None;
     a.reports.report.dialog = None;
+    a.reports.report.full_report = false;
     a.reports.report.include_calculation = false;
     a.reports.report.include_proof = false;
     a.reports.report.dialog_press = None;
@@ -144,7 +148,14 @@ fn format_picker(tk: &Tk, fmt: Fmt) -> Option<El> {
                 name.into(),
                 fmt == choice,
             )
-            .on_press(move |a: &mut App| a.reports.report.dialog = Some(choice))
+            .on_press(move |a: &mut App| {
+                let ui = &mut a.reports.report;
+                if ui.dialog != Some(choice) {
+                    ui.include_calculation = false;
+                    ui.include_proof = false;
+                    ui.dialog = Some(choice);
+                }
+            })
         })
         .collect();
     Some(field_row(
@@ -1792,6 +1803,76 @@ fn period_picker(app: &App, tk: &Tk, menus: &mut Vec<El>, r: &Report, year: i32)
     field_row(tk, label, trigger)
 }
 
+pub(super) fn proof_options(
+    app: &App,
+    tk: &Tk,
+    full: bool,
+    private: bool,
+    pdf: bool,
+    offers_full: bool,
+) -> Option<El> {
+    let ui = &app.reports.report;
+    let state = ui.blockers.ready()?;
+    if state["calculation_proof"] != true {
+        return None;
+    }
+    let totals = full && !private && state["ready"] == true;
+    let mut panel = col().w_full().gap(tk.r(0.25));
+    let hint = |key| text(t(key)).font(tk.txs(400.)).color(tk.muted_fg).wrap();
+    if totals {
+        panel = panel
+            .child(check_row(
+                tk,
+                "rep-include-calculation".into(),
+                &t("chrome:notifications.feedback.proofTitle"),
+                None,
+                ui.include_calculation,
+                |a| {
+                    let ui = &mut a.reports.report;
+                    ui.include_calculation = !ui.include_calculation;
+                    ui.include_proof = false;
+                    crate::verify_qr::look_for_release(a);
+                },
+            ))
+            .child(hint("chrome:notifications.feedback.proofScope"));
+    } else if full {
+        panel = panel.child(hint(if private {
+            "chrome:notifications.feedback.proofPrivate"
+        } else {
+            "chrome:notifications.feedback.proofNotReady"
+        }));
+    } else if offers_full {
+        panel = panel.child(hint("chrome:notifications.feedback.proofFull").key("rep-proof-full"));
+    }
+    if !totals || !ui.include_calculation {
+        panel = panel
+            .child(check_row(
+                tk,
+                "rep-include-proof".into(),
+                &t("chrome:notifications.feedback.includeProof"),
+                None,
+                ui.include_proof,
+                |a| {
+                    let ui = &mut a.reports.report;
+                    ui.include_proof = !ui.include_proof;
+                    ui.include_calculation = false;
+                    crate::verify_qr::look_for_release(a);
+                },
+            ))
+            .child(hint(if !ui.include_proof {
+                "chrome:notifications.feedback.withoutProof"
+            } else if pdf {
+                "chrome:notifications.feedback.embedProof"
+            } else {
+                "chrome:notifications.feedback.companionProof"
+            }));
+    }
+    if ui.include_proof || totals && ui.include_calculation {
+        panel = panel.children(crate::verify_qr::unsigned_note(app, tk, "rep-proof"));
+    }
+    Some(panel)
+}
+
 fn mount_export(
     app: &App,
     cx: &Cx<App>,
@@ -1808,7 +1889,7 @@ fn mount_export(
     let mut menus = Vec::new();
     let (title, detail, blocked, options) = match fmt {
         Fmt::Pdf | Fmt::Xlsx | Fmt::Csv => {
-            let at = r.region() == Region::At;
+            let at = r.region() == Region::At && !ui.full_report;
             let refused = at && !r.e1kv_applies();
             let detail = if !at {
                 t("reports:files.tax.everyYear")
@@ -1857,12 +1938,14 @@ fn mount_export(
     let pdf = fmt.pdf_preview().is_some() && !app.prefs.hide_sensitive();
     let inline = pdf && !(fmt == Fmt::Pdf && blocked);
     let has_period = matches!(fmt, Fmt::SummaryPdf | Fmt::YearHandoff)
-        || (fmt.report() == Fmt::Pdf && r.region() == Region::At);
-    let display = if fmt.report() == Fmt::Pdf && r.region() != Region::At {
+        || (fmt.report() == Fmt::Pdf && r.region() == Region::At && !ui.full_report);
+    let display = if fmt.report() == Fmt::Pdf && (r.region() != Region::At || ui.full_report) {
         "reports:files.allYears"
     } else {
         title
     };
+    // Austria's own form comes first there; its dialog can switch to the full report.
+    let offers_full = fmt.report() == Fmt::Pdf && r.region() == Region::At;
     let mut content = col()
         .w_full()
         .gap(tk.r(1.))
@@ -1875,50 +1958,37 @@ fn mount_export(
         } else {
             kit::dialog_header(tk, &t(display), &detail)
         })
+        .children(offers_full.then(|| {
+            check_row(
+                tk,
+                "rep-all-years".into(),
+                &t("chrome:notifications.feedback.fullScope"),
+                None,
+                ui.full_report,
+                |a| {
+                    super::print::dismiss_inline(a);
+                    let ui = &mut a.reports.report;
+                    ui.full_report = !ui.full_report;
+                    ui.include_calculation = false;
+                    ui.include_proof = false;
+                    ui.include_identifiers = false;
+                    ui.popup = None;
+                },
+            )
+        }))
         .children(has_period.then(|| period_picker(app, tk, &mut menus, r, year)))
         .children(format_picker(tk, fmt))
         .children(options);
-    if let Some(state) = ui.blockers.ready()
-        && state["calculation_proof"] == true
-    {
-        let (kind, args) = super::form_request(app, fmt, year, false);
-        let totals =
-            super::supports_totals(kind) && args["privacy_mode"] != true && state["ready"] == true;
-        content = content.child(check_row(
-            tk,
-            "rep-include-proof".into(),
-            &t("chrome:notifications.feedback.includeProof"),
-            None,
-            ui.include_proof,
-            |a| {
-                let ui = &mut a.reports.report;
-                ui.include_proof = !ui.include_proof;
-                ui.include_calculation = false;
-            },
-        ));
-        if totals && ui.include_proof {
-            content = content.child(check_row(
-                tk,
-                "rep-include-calculation".into(),
-                &t("chrome:notifications.feedback.proofTitle"),
-                None,
-                ui.include_calculation,
-                |a| {
-                    a.reports.report.include_calculation = !a.reports.report.include_calculation;
-                },
-            ));
-        }
-        let hint = if !ui.include_proof {
-            "chrome:notifications.feedback.withoutProof"
-        } else if totals && ui.include_calculation {
-            "chrome:notifications.feedback.proofScope"
-        } else if fmt.pdf_preview().is_some() {
-            "chrome:notifications.feedback.embedProof"
-        } else {
-            "chrome:notifications.feedback.companionProof"
-        };
-        content = content.child(text(t(hint)).font(tk.txs(400.)).color(tk.muted_fg).wrap());
-    }
+    let (kind, args) = super::form_request(app, fmt, year, false);
+    let private = args["privacy_mode"] == true && !super::print::single_names(app);
+    content = content.children(proof_options(
+        app,
+        tk,
+        super::supports_totals(kind),
+        private,
+        fmt.pdf_preview().is_some(),
+        offers_full,
+    ));
     if !ui.valid_selection(fmt) {
         content = content.child(
             text(t(if ui.wallet_error {
@@ -2118,14 +2188,13 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
         .help(t("reports:files.revoke"))
         .on_press(|a: &mut App| {
             a.reports.report.include_identifiers = false;
+            a.reports.report.include_calculation = false;
             a.reports.report.hidden_by_preview = false;
         })
     });
-    // The disclosure grant always has priority on a narrow panel.
-    let action = grant.unwrap_or_else(|| {
-        if app.reports.comparison.is_some() {
-            return lc::inline_status(tk, t("chrome:notifications.feedback.comparingPdf"));
-        }
+    let action = if app.reports.comparison.is_some() {
+        lc::inline_status(tk, t("chrome:notifications.feedback.comparingPdf"))
+    } else {
         w::button(
             tk,
             "rep-compare-pdf",
@@ -2137,12 +2206,13 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
         )
         .help(t("chrome:notifications.feedback.comparePdfHelp"))
         .on_press(crate::reports::compare::pick)
-    });
+    };
     let head = lc::card_head(tk, title.clone(), None, Some(action));
     let mut reports = card(tk, "rep-files")
         .role("region")
         .label(title)
-        .child(head);
+        .child(head)
+        .children(grant);
     match &ui.status {
         Some(s) if s.year == year => {
             reports = match &s.quarantine {
@@ -2256,6 +2326,56 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
         mount_export(app, cx, tk, layer, r, year, fmt);
     }
     reports.child(rule()).child(list)
+}
+
+#[cfg(test)]
+mod proof_tests {
+    use super::*;
+
+    /// Austria's own form says where the calculated totals are, and an unsigned version is named
+    /// before the export, next to the check that can change it.
+    #[test]
+    fn proof_options_say_what_is_missing_before_the_export() {
+        fn view(app: &App, _: &mut Cx<App>) -> El {
+            let full = app.reports.report.full_report;
+            col()
+                .size(400., 400.)
+                .children(proof_options(app, &app.tk(), full, false, true, true))
+        }
+        let desktop = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            ..rune::AppSpec::new("Kassiber", (400., 400.), crate::app::tests::quiet_app, view)
+        });
+        let mut rt = desktop.headless_runtime((400., 400.), rune::Env::new(true, 1.));
+        rt.update(|app, _| {
+            app.reports.report.blockers = crate::app::Load::Ready(
+                serde_json::json!({"ready":true, "calculation_proof":true}),
+            );
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("rep-proof-full").is_some());
+        assert!(rt.find("rep-proof-updates").is_none(), "nothing chosen yet");
+        rt.click("rep-include-proof");
+        rt.frame(1. / 60.);
+        assert!(rt.find("rep-proof-updates").is_some());
+
+        rt.update(|app, _| {
+            app.reports.report.full_report = true;
+            app.reports.report.include_proof = false;
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("rep-proof-full").is_none());
+        assert!(rt.find("rep-proof-updates").is_none());
+        rt.click("rep-include-calculation");
+        rt.frame(1. / 60.);
+        assert!(rt.find("rep-proof-updates").is_some());
+        // With the signed release at hand there is nothing to say.
+        rt.update(|app, _| app.shell.proof_unsigned = false);
+        rt.frame(1. / 60.);
+        assert!(rt.find("rep-proof-updates").is_none());
+    }
 }
 
 #[cfg(test)]

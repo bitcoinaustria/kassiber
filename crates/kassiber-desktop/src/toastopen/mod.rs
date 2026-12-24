@@ -218,6 +218,20 @@ pub fn for_path(path: &str, managed: bool) -> Vec<ToastAction> {
     actions(saved).into_iter().chain(code).collect()
 }
 
+/// What to pass on: a report PDF carries its own check page (`check_page`), any other export
+/// needs the check code saved beside it. None while no code belongs to the file.
+pub fn share_note(actions: &[ToastAction], path: &str, check_page: bool) -> Option<String> {
+    actions.iter().any(|a| a.id == "code").then(|| {
+        t(
+            if check_page && path.to_ascii_lowercase().ends_with(".pdf") {
+                "chrome:notifications.feedback.sharePdf"
+            } else {
+                "chrome:notifications.feedback.sharePair"
+            },
+        )
+    })
+}
+
 /// The success toast for a saved file, with its actions (none when the path is unknown).
 pub fn saved_toast(
     app: &mut App,
@@ -229,6 +243,11 @@ pub fn saved_toast(
     managed: bool,
 ) {
     let acts = for_path(path, managed);
+    let own = key == Some("report-export");
+    let body = [body, share_note(&acts, path, own)]
+        .into_iter()
+        .flatten()
+        .reduce(|body, note| format!("{body}\n{note}"));
     app.toast_with(tone, title, body, key, acts);
 }
 
@@ -718,6 +737,25 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn the_share_note_follows_the_file_and_its_code() {
+        let action = |id| ToastAction {
+            id,
+            label: String::new(),
+            name: String::new(),
+            run: Rc::new(|_| {}),
+            look: ActionLook::Link,
+        };
+        let with_code = [action("open"), action("code")];
+        let one = Some(t("chrome:notifications.feedback.sharePdf"));
+        let two = Some(t("chrome:notifications.feedback.sharePair"));
+        assert_eq!(share_note(&with_code, "/x/Exit.PDF", true), one);
+        assert_eq!(share_note(&with_code, "/x/exit.xlsx", true), two);
+        // A confirmation has no check page, so its PDF needs the code beside it.
+        assert_eq!(share_note(&with_code, "/x/payment.pdf", false), two);
+        assert_eq!(share_note(&[action("open")], "/x/exit.pdf", true), None);
     }
 
     #[test]

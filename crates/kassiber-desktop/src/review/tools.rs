@@ -490,7 +490,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(el().grow(1.0))
         .child(year_picker(app, tk, layer))
         .children(if export_enabled {
-            crate::verify_qr::choice(tk, "rc-tools-proof", s.proof, |a| {
+            crate::verify_qr::choice(app, tk, "rc-tools-proof", s.proof, |a| {
                 a.review.tools.proof = !a.review.tools.proof;
             })
         } else {

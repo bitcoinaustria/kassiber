@@ -181,7 +181,15 @@ pub fn run_cli_check(
     if once {
         args.push(OsStr::new("--once"));
     }
-    let body = run_cli_json(program, cwd, &args, preference, env, SIDECAR_UPDATE_TIMEOUT)?;
+    let body = run_cli_json(
+        program,
+        cwd,
+        &args,
+        preference,
+        env,
+        SIDECAR_UPDATE_TIMEOUT,
+        None,
+    )?;
     from_envelope(&body)
 }
 
@@ -196,6 +204,7 @@ pub fn run_cli_json(
     preference: Option<&std::path::Path>,
     env: &[(String, String)],
     deadline: Duration,
+    input: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, UpdateError> {
     let mut cmd = Command::new(program);
     if let Some(p) = preference {
@@ -207,14 +216,28 @@ pub fn run_cli_json(
     let mut child = cmd
         .args(args)
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| UpdateError::StartFailed)?;
+    let stdin = child.stdin.take();
+    let worker = input.is_some();
     let stdout = child.stdout.take().ok_or(UpdateError::ReadFailed)?;
     let (send, recv) = channel();
     std::thread::spawn(move || {
+        // The report worker consumes a bounded frame before producing output.
+        // Include writing the pipe in the same deadline as the response.
+        if let (Some(mut stdin), Some(bytes)) = (stdin, input)
+            && let Err(e) = std::io::Write::write_all(&mut stdin, &bytes)
+        {
+            let _ = send.send(Err(e));
+            return;
+        }
         let mut body = Vec::new();
         let r = stdout
             .take(MAX_SIDECAR_OUTPUT_BYTES as u64 + 1)
@@ -240,7 +263,10 @@ pub fn run_cli_json(
         let _ = child.wait();
         return Err(UpdateError::TooLarge);
     }
-    child.wait().map_err(|_| UpdateError::RunFailed)?;
+    let status = child.wait().map_err(|_| UpdateError::RunFailed)?;
+    if worker && !status.success() {
+        return Err(UpdateError::RunFailed);
+    }
     Ok(body)
 }
 
@@ -429,6 +455,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             let job = app.native.update.job.take().expect("job");
             changed = true;
             finish(app, &job, r);
+            crate::verify_qr::look_for_release(app);
         }
         Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => app.native.update.job = None,
         Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {
@@ -886,6 +913,26 @@ mod tests {
         write_executable(&fake, "#!/bin/sh\n[ \"$1 $2 $3\" = \"--format json update\" ] || exit 9\nprintf '%s' '{\"kind\":\"update\",\"data\":{\"current_version\":\"0.22.55\",\"latest_version\":\"0.22.56\",\"update_available\":true,\"prerelease\":false,\"release_url\":\"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56\"}}'\n").unwrap();
         let r = run_cli_check(&fake, &dir, None, &[], false).unwrap();
         assert_eq!(r.latest_version.as_deref(), Some("0.22.56"));
+        // The report reader must see EOF even for frames larger than the pipe.
+        // Never accept a plausible response from a failed worker.
+        let worker = dir.join("proof-reader");
+        write_executable(&worker, "#!/bin/sh\nwc -c\nexit \"$1\"\n").unwrap();
+        let run = |status| {
+            run_cli_json(
+                &worker,
+                &dir,
+                &[OsStr::new(status)],
+                None,
+                &[],
+                SIDECAR_UPDATE_TIMEOUT,
+                Some(vec![0; 300_000]),
+            )
+        };
+        assert_eq!(
+            String::from_utf8(run("0").unwrap()).unwrap().trim(),
+            "300000"
+        );
+        assert!(run("1").is_err());
         let big = dir.join("big");
         write_executable(&big, "#!/bin/sh\nhead -c 300000 /dev/zero\n").unwrap();
         crate::i18n::set_lang(crate::i18n::Lang::En);

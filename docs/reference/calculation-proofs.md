@@ -51,13 +51,21 @@ method and pool scope. All amounts stay exact.
 The guest receives the file bytes and private ledger as separate inputs.
 It computes the file code and the ledger results independently. Someone
 can prove a calculation alongside a file containing different numbers.
-The website shows the proven totals for manual comparison. The desktop
-and the lightweight receipt checker also stop at the receipt and file.
+The website shows the proven totals for manual comparison. The lightweight
+receipt checker stops at the receipt and file. The packaged desktop and
+the native report reader also check three figures against the actual report.
 
 ### Checking the numbers in the file
 
-Run the offline `kassiber-proof` reader on the original export. It needs
-neither a book nor a prover. For a full report with calculated totals,
+In the packaged app, open **Reports → Verify** and choose the PDF, or
+choose the original QR image followed by the workbook or ZIP. The result
+stays open until dismissed. It lists the three checked amounts unless
+privacy mode hides them. A missing or incompatible reader cannot produce a
+successful totals result. The signed program status, version, short commit
+and Ed25519 fingerprint come from the verified release metadata.
+
+Alternatively run the offline `kassiber-proof` reader on the original export.
+It needs neither a book nor a prover. For a full report with calculated totals,
 it independently sums the proven rows and requires the following three
 figures to match to two decimal places, with ties rounded to even.
 
@@ -174,15 +182,24 @@ The Windows packaging scripts apply the compatibility change described in
 
 Report and transaction exports default to a quick QR comparison. No prover
 runs during previews or ordinary saves. To include a local zero-knowledge
-proof of the file, select **Add a ZK file proof** for that save or pass
+proof of the file, select **File proof only** for that save or pass
 `--export-proof` on the CLI. This can take minutes. For `reports cross-check`,
 a proof requires `--xlsx`. The CLI's `--no-verify-qr` omits both comparison
 codes and conflicts with either proof flag. Check the returned `verify_qr`
 status. A failed companion can leave a completed file without its proof.
 
-Select **Include calculated ledger totals** as well or use
+During proof generation the desktop notification shows elapsed time. Expand
+it to see an optional animation or collapse it while the export continues.
+The animation uses no book data and stays still with Reduce Motion enabled.
+It shows activity only. The prover does not estimate time remaining.
+
+Select **Prove three calculated totals** directly or use
 `--calculation-proof` on its own to include the file proof and disclose
 summary rows and settings for all years and wallets of the active book. The full PDF, XLSX and CSV ZIP support this option.
+For annual forms, first switch to **Full report · all years and wallets**.
+An annual form retains its original scope by default. Allow identifiers
+explicitly for the full report. Selecting a proof never grants this permission.
+The proof option applies to one save, including a save from full-screen preview.
 Choose a new filename. Filtered requests, drafts, blockers, stale journals,
 quarantines and empty summaries are refused. For this option the host takes
 a short snapshot before proving and checks the private request and input
@@ -202,17 +219,83 @@ platforms. They do not enable CUDA. The pinned RISC Zero circuits use the
 CPU for segment and recursion proofs even on Apple Silicon, where compiling
 the library requires the Metal toolchain.
 
-On a shared test machine a synthetic five-page full PDF with two
-transactions took 219 seconds to prove. The XLSX took 177 seconds and
-the CSV ZIP 174 seconds, all with calculated totals. The summary PDF
-without totals took 55 seconds. Native checking including startup took
-40 to 177 ms across these four files.
+### Local CPU measurements
 
-In a second run with other builds sharing the CPU, the same five-page
-report took 0.31 seconds with the default QR comparison, 84 seconds with
-`--export-proof` and 303 seconds with `--calculation-proof`. The independent
-reader reproduced and checked each proof-bearing PDF in about 0.11 seconds.
-These are individual measurements. Larger books can take much longer. Limits are 16 MiB for all private input
+The final Linux build exported full reports from a disposable two-transaction
+book using 24 Rayon threads. Each run included actual file generation,
+proving, publication and the exporter's checks. A socket filter and DNS
+monitor observed no network requests. Desktop worker times start with
+the receipt and report bytes and exclude the file picker, QR scan and UI.
+
+| Format | CLI export with calculation | Offline reader | Desktop worker |
+| --- | ---: | ---: | ---: |
+| Five-page PDF | 108.34 s | 147 ms | 153 ms |
+| XLSX | 102.38 s | 33 ms | 46 ms |
+| CSV ZIP | 91.98 s | 46 ms | 43 ms |
+
+The default PDF export with QR comparison took 0.195 s. A separate set
+of PDF runs used automatic thread selection (48 logical CPUs) under
+lighter background load. The three completed exports took 58.8, 75.0
+and 80.0 seconds with a proof, versus 0.14, 0.14 and 0.18 seconds with
+QR comparison. The desktop worker took 117, 173 and 128 ms respectively.
+One earlier process received SIGTERM before completing and is excluded.
+These measurements do not predict times on a laptop or a larger book.
+
+#### Comparing the prover alone
+
+A two-transaction test book and the same 26,492-byte XLSX were used to
+compare the previous guest (`2b18c92c`) with the optimized one (`d4a8ba81`).
+The host was a shared Linux Threadripper 3960X, running RISC Zero 3.2.0
+in release mode with a segment limit of 2^20 cycles. Both versions ran
+real succinct proofs and packed the same 224,300-byte receipt format.
+The times exclude workbook creation and the subsequent independent check.
+
+| Rayon threads | Previous guest | Optimized guest | Optimized file and totals check |
+| --- | ---: | ---: | ---: |
+| 12 | 206.1 s | 163.3 s | 26 ms |
+| 24 | 222.0 s | 96.6 s | 34 ms |
+
+These are single observations with other builds sharing the CPU. The
+24-thread runs used the same host binary. The 12-thread host builds had
+different dependency graphs. CPU time spent in user space fell from
+about 36 to 21–22 minutes per proof across all cores in both pairs.
+Avoid using these observations to choose a thread count on another machine.
+
+Divisions by powers of ten and exact integer quotients now avoid scaling
+to a wide dividend. Guest execution fell from about 1,063,500 to 443,500
+cycles for this XLSX. Including paging and segment padding, the prover
+processed 1,048,576 cycles in one segment instead of 1,572,864 in two.
+File hashing and proof compression still take time.
+
+The XLSX pairs isolate the guest change. A second comparison used the
+same five-page, 183,002-byte PDF with both optimizations enabled. When
+there is room, the exporter adds up to three spaces to the end of the
+private ledger JSON so the file starts at a four-byte boundary. This
+avoids an extra copy in the guest SHA implementation. It leaves the
+report bytes, public journal and verifier unchanged. The exporter never
+pads the empty ledger used for file-only proofs.
+
+With 24 threads, the previous guest and original framing took 190.2 s.
+The new guest and aligned input took 146.1 s. The CPU load varied
+substantially. Summed user CPU time fell from 45.8 to 22.0 minutes.
+Guest execution went from 1,483,203 cycles to 863,182 after the decimal
+change and 588,612 after alignment. Padded cycles halved from 2,097,152
+to 1,048,576. The native reader reproduced both PDFs and checked all
+three amounts in 189 ms and 165 ms respectively.
+
+Calculation-only executions produced byte-identical public journals on
+14 policy examples and two larger synthetic ledgers. The nine-row fixture
+went from 5.60 million to 1.59 million guest cycles and the 19-row fixture
+from 14.47 million to 4.05 million. These figures measure execution only.
+To repeat the latter measurement with the guest and checker built above,
+run this from the repository root with jq installed.
+
+```bash
+jq -ce '.cases[] | select(.name == "generic-seed-2") | .request' \
+  tax-engine/core/tests/data/ledger_fixtures.json | "$checker" measure "$KASSIBER_LEDGER_ELF"
+```
+
+Larger books can take much longer. Limits are 16 MiB for all private input
 including framing, 128 Mi cycles per session, a 256 KiB journal and a 1 MiB
 proof bundle. The experimental protocol needs independent review before
 institutional use.
@@ -231,9 +314,16 @@ Old manifests with no program entry cannot authorize a calculation.
 For a signed result, distribute the signed manifest and its .sig beside a
 portable backend executable, named `kassiber-<version>-manifest.txt` and
 `kassiber-<version>-manifest.txt.sig`. Both files travel in the proof.
-Absence of both yields the explicit development status. Partial or invalid
-metadata fails verification. Do not modify a sealed macOS bundle or a read-only
-AppImage. Such installations can generate proofs without a signed release claim.
+If both files are absent, an explicit proof export can instead use the
+same version's manifest already stored by a previous update check. This
+works with sealed macOS bundles and read-only AppImages. An update check that
+finds a newer release keeps the installed version's manifest beside the newer
+one. The program never initiates an update check for this purpose. With neither
+source available, the proof carries the explicit unsigned development status.
+The desktop says so when a proof is chosen, next to a button for a one-off
+update check. A partial
+portable pair, mismatched signed version or invalid selected signature
+blocks generation. The proof must always match the authorized program ID.
 Verification never checks for updates. Revocation,
 new key pins and new proof formats require an updated verifier.
 

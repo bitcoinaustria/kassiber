@@ -30,6 +30,7 @@ pub use crate::app::Scene;
 pub struct Ui {
     pub report: report::Ui,
     comparison: Option<compare::Job>,
+    comparison_result: Option<compare::Outcome>,
     pub(crate) print: Option<report::print::Preview>,
     pub(crate) form_scroll: std::rc::Rc<std::cell::Cell<Option<f32>>>,
     pub(crate) return_to_export: Option<&'static str>,
@@ -51,7 +52,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let path = app.route.path();
     if report::owns(path) {
-        report::view(app, cx, tk, layer)
+        let page = report::view(app, cx, tk, layer);
+        compare::dialog(app, tk, layer);
+        page
     } else if ledger::owns(path) {
         ledger::view(app, cx, tk, layer)
     } else if diag::owns(path) {
@@ -77,7 +80,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 /// Leaving one of this area's pages (`crate::shell::on_leave`): the state its route component
 /// keeps in `useState` starts over.
 pub fn on_leave(app: &mut App, from: &str) {
-    app.reports.comparison = None;
+    compare::clear(app);
     app.reports.print = None;
     app.reports.form_scroll.set(None);
     app.reports.return_to_export = None;
@@ -116,6 +119,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 
 /// Key presses before the shell sees them; true when handled.
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if app.reports.comparison_result.is_some() {
+        if matches!(ev.key, rune::Key::Escape) {
+            compare::clear(app);
+            return true;
+        }
+        return false;
+    }
     if app.reports.print.is_some() {
         return report::print::on_key(app, ev);
     }

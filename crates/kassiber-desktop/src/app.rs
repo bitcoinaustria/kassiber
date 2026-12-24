@@ -1089,9 +1089,19 @@ impl App {
         }
     }
 
-    pub(crate) fn proving_export(&self) -> bool {
-        self.meta.values().any(|m| m.proving)
-            || self.detail.confirmation_codes.iter().any(|job| job.proving)
+    pub(crate) fn proving_export(&self) -> Option<Instant> {
+        self.pending
+            .iter()
+            .filter(|(id, _)| self.meta.get(*id).is_some_and(|m| m.proving))
+            .map(|(_, (_, _, started))| *started)
+            .chain(
+                self.detail
+                    .confirmation_codes
+                    .iter()
+                    .filter(|job| job.proving)
+                    .map(|job| job.started),
+            )
+            .min()
     }
 
     fn register(&mut self, id: &str, kind: &str, tag: &'static str, args: &Value) {
@@ -1111,7 +1121,8 @@ impl App {
         self.meta.insert(
             id.to_owned(),
             Meta {
-                proving: args["export_proof"] == true || args["calculation_proof"] == true,
+                proving: kinds::is_export(kind)
+                    && (args["export_proof"] == true || args["calculation_proof"] == true),
                 pgen: 0,
                 session: self.session,
                 streaming: kinds::is_streaming(kind),
@@ -1314,6 +1325,13 @@ impl App {
                 }
                 self.pending.remove(&request_id);
                 self.meta.remove(&request_id);
+                if meta.proving
+                    && meta.session == self.session
+                    && rec_kind == kind
+                    && crate::verify_qr::proof_made(&envelope["data"])
+                {
+                    crate::shell::proof::succeeded(self, sent);
+                }
                 if rec_kind == "error" && envelope["error"]["code"] == "internal_error" {
                     attach_stderr_tail(&mut envelope, self.daemon.stderr_tail(pgen));
                 }
@@ -1740,6 +1758,7 @@ impl App {
     fn reset_book_state_with(&mut self, retire_async: bool) {
         // A scene's sample-connections preview belongs to the book it was set on.
         self.demo.preview = false;
+        self.shell.proof = Default::default();
         let ids: Vec<String> = self
             .pending
             .iter()

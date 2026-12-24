@@ -1924,7 +1924,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .children(if e.format == Format::Labels || e.busy {
                 None
             } else {
-                crate::verify_qr::choice(tk, "txs-export-proof", e.proof, |a| {
+                crate::verify_qr::choice(app, tk, "txs-export-proof", e.proof, |a| {
                     a.txs.export.proof = !a.txs.export.proof;
                 })
                 .map(|row| row.px(tk.r(1.25)))
