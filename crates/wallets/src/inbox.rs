@@ -21,6 +21,8 @@ pub mod batch;
 mod claims;
 #[path = "inbox/detect.rs"]
 mod detect;
+#[path = "inbox/gaps.rs"]
+mod gaps;
 #[path = "inbox/issues.rs"]
 mod issues;
 #[path = "inbox/overlap.rs"]
@@ -103,6 +105,15 @@ impl Candidate {
         self.rows = Some(count);
         self
     }
+}
+
+/// Why Smart Import stores a row for review: it agrees only partly with one
+/// the book has. Excluded and tagged like every other held row, so it counts
+/// nothing until the user takes it.
+pub(super) const PARTLY_BOOKED: &str = "partly_booked";
+
+pub(super) fn review_tags() -> Vec<(String, String)> {
+    vec![("import-review".into(), "Import review".into())]
 }
 
 /// What a provider's reader is handed: the screened text, and for a tax tool
@@ -272,6 +283,8 @@ pub(super) struct SelectedFile {
     companion: Option<String>,
     /// Read rows, by position, that the book or an earlier file already has.
     repeats: std::collections::BTreeSet<usize>,
+    /// Read rows, by position, that are stored for review.
+    held: std::collections::BTreeSet<usize>,
     /// The export as it was last read, so that a request reads and normalizes
     /// a file once.
     reading: Option<Reading>,
@@ -330,23 +343,26 @@ impl SelectedFile {
     pub(super) fn load(&self, target: tax_platform::Target<'_>) -> Result<Load, AppError> {
         // Bull Bitcoin's wallet history is routed by what the book holds
         // before it is normalized.
-        let kept = self.reading.as_ref().filter(|reading| {
-            (reading.scope == target.scope || !self.format.scoped())
-                && self.format != Format::BullWallet
-        });
-        let Some(reading) = kept else {
-            let Reading {
-                rows,
-                tally,
-                voided,
-                ..
-            } = self.read(Some(target))?;
+        if self.format == Format::BullWallet {
+            let reading = self.read(Some(target))?;
             return Ok(Load {
-                rows,
-                tally,
-                voided,
+                rows: reading.rows,
+                tally: reading.tally,
+                voided: reading.voided,
                 records: None,
             });
+        }
+        let kept = self
+            .reading
+            .as_ref()
+            .filter(|reading| reading.scope == target.scope || !self.format.scoped());
+        let fresh;
+        let reading = match kept {
+            Some(reading) => reading,
+            None => {
+                fresh = self.read(Some(target))?.normalized()?;
+                &fresh
+            }
         };
         let kept = |at: &usize| !self.repeats.contains(at);
         let rows = (0..).zip(&reading.rows).filter(|(at, _)| kept(at));
@@ -357,6 +373,17 @@ impl SelectedFile {
             tally: reading.tally.clone(),
             voided: reading.voided.clone(),
         })
+    }
+
+    /// Marks the rows the plan holds. `records` are the file's rows without
+    /// its repeats, in order.
+    pub(super) fn hold(&self, records: &mut [Record]) {
+        let kept = (0..).filter(|at| !self.repeats.contains(at));
+        for (at, record) in kept.zip(records) {
+            if self.held.contains(&at) {
+                record.hold = Some(PARTLY_BOOKED);
+            }
+        }
     }
 
     pub(super) fn without_repeats(&self, rows: Vec<csv::Row>) -> Vec<csv::Row> {
@@ -706,6 +733,7 @@ impl Scan {
                     crypto: item.crypto,
                     companion: None,
                     repeats: Default::default(),
+                    held: Default::default(),
                     reading: item.reading.filter(|_| keep),
                     keep,
                 },

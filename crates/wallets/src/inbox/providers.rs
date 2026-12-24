@@ -310,7 +310,7 @@ fn a_bitpanda_history_is_recognized_below_its_owner_lines() {
         wallet: "test",
     };
     let captured = Scan::run(&paths, true).batch.unwrap().remove(&1).unwrap();
-    let (rows, tally, _) = captured.read(Some(target)).unwrap().scoped();
+    let super::Reading { rows, tally, .. } = captured.read(Some(target)).unwrap();
     let native = Format::Bitpanda
         .load_for(paths[0].to_str().unwrap(), target)
         .unwrap();

@@ -2,7 +2,7 @@
 //! copy of the book, the confirmation on the book itself.
 use super::super::{self as import, database_error, Connection, Py};
 use super::batch::stale;
-use super::{assets::Scope, Format, SelectedFile};
+use super::{assets::Scope, Format, Record, SelectedFile};
 use kassiber_custody::codec::to_json;
 use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_store::rusqlite::OptionalExtension;
@@ -38,6 +38,60 @@ pub(super) enum Destination {
     Book,
 }
 
+/// A payment of the book and the purchase that prices it.
+pub(super) struct Price {
+    transaction: String,
+    /// Time, asset and amount find a payment that another file of the plan
+    /// brings, under the id it gets then.
+    key: (String, String, i64),
+    record: Record,
+}
+
+impl Price {
+    pub(super) fn new(
+        conn: &Connection,
+        transaction: String,
+        record: Record,
+    ) -> Result<Self, AppError> {
+        let key = conn
+            .query_row(
+                "SELECT occurred_at,asset,amount FROM transactions WHERE id=?",
+                [&transaction],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(database_error)?;
+        Ok(Self {
+            transaction,
+            key,
+            record,
+        })
+    }
+
+    fn give(&self, conn: &Connection, profile: &str) -> Result<bool, AppError> {
+        let (at, asset, amount) = &self.key;
+        let ids: Vec<String> = conn
+            .prepare(
+                "SELECT id FROM transactions WHERE profile_id=?1 AND id=?2 UNION ALL
+                 SELECT id FROM transactions WHERE profile_id=?1 AND occurred_at=?3 AND asset=?4
+                   AND amount=?5 AND direction='inbound' AND COALESCE(excluded,0)=0
+                   AND NOT EXISTS (SELECT 1 FROM transactions WHERE profile_id=?1 AND id=?2)
+                 LIMIT 2",
+            )
+            .and_then(|mut found| {
+                found
+                    .query_map((profile, &self.transaction, at, asset, amount), |r| {
+                        r.get(0)
+                    })?
+                    .collect()
+            })
+            .map_err(database_error)?;
+        let [id] = &ids[..] else {
+            return Err(stale("plan_changed"));
+        };
+        import::exchange::price_stored(conn, profile, &self.record, id)
+    }
+}
+
 /// One planned import, repeated as it is at confirmation.
 pub(super) struct Step {
     pub(super) index: usize,
@@ -51,6 +105,13 @@ pub(super) struct Step {
     pub(super) decided: bool,
     /// Matching book rows take the exchange's prices first.
     pub(super) enrich: bool,
+    /// Every row stays out, so no wallet and no import run is made for it.
+    pub(super) nothing: bool,
+    /// How many rows other wallets have, and the labels of those.
+    pub(super) in_book: (usize, Vec<String>),
+    pub(super) prices: Vec<Price>,
+    /// Tax tool wallets whose saved file must not be read whole again.
+    pub(super) stop_sync: Vec<String>,
     pub(super) left_out: BTreeMap<&'static str, i64>,
     pub(super) save_sync_path: bool,
     /// Steps whose rows this one relies on, by file.
@@ -70,7 +131,7 @@ fn count(outcome: &Py, key: &str) -> u64 {
         .unwrap_or_default()
 }
 
-fn wallet_label(conn: &Connection, id: &str) -> Result<String, AppError> {
+pub(super) fn wallet_label(conn: &Connection, id: &str) -> Result<String, AppError> {
     conn.query_row("SELECT label FROM wallets WHERE id=?", [id], |r| r.get(0))
         .map_err(database_error)
 }
@@ -87,7 +148,7 @@ impl Step {
             mode: self.file.format.evidence().then(|| "full".to_owned()),
             companion: None,
             timezone: self.timezone.clone(),
-            changed_rows: self.decided.then_some(import::ChangedRows::Skip),
+            changed_rows: Some(import::ChangedRows::Skip),
             amount_includes_fee: None,
         })
     }
@@ -158,6 +219,24 @@ impl Step {
     ) -> Result<Effect, AppError> {
         let (_, profile) = scope;
         let format = self.file.format;
+        let mut priced = 0;
+        for price in &self.prices {
+            priced += u64::from(price.give(conn, profile)?);
+        }
+        if priced > 0 {
+            crate::invalidate_journals(conn, profile)?;
+        }
+        for id in &self.stop_sync {
+            conn.execute(
+                "UPDATE wallets SET config_json=json_remove(config_json,'$.source_file','$.source_format')
+                 WHERE id=?",
+                [id],
+            )
+            .map_err(database_error)?;
+        }
+        if self.nothing {
+            return self.stays_out(conn, created, priced);
+        }
         let wallet = self.wallet(conn, scope, created)?;
         let mut enriched = 0;
         let mut matched = 0;
@@ -193,8 +272,9 @@ impl Step {
                 )),
             );
         }
-        // The book keeps its own value where the export has another one.
-        if !self.decided && get(&outcome, "corrections_ignored").is_some() {
+        // The book keeps its own date, label or price where the export has
+        // another one. Other coins are for the user to decide.
+        if !self.decided && corrects_quantities(&outcome) {
             return Err(AppError::new(
                 "import_changed_rows",
                 "The export changes stored rows",
@@ -244,7 +324,11 @@ impl Step {
             &wallet_label(conn, &wallet)?,
             Some(&wallet),
             Scope::of_wallet(conn, &wallet)? == Scope::Crypto,
-            [count(&outcome, "imported"), updated + enriched, skipped],
+            [
+                count(&outcome, "imported"),
+                updated + enriched + priced,
+                skipped,
+            ],
         );
         item["left_out"] = listed_reasons(&left_out);
         if held > 0 {
@@ -267,10 +351,40 @@ impl Step {
         })
     }
 
+    /// A file that brings no row of its own: the wallet that has them, and
+    /// the prices it still gave.
+    fn stays_out(
+        &self,
+        conn: &Connection,
+        created: &BTreeMap<String, String>,
+        priced: u64,
+    ) -> Result<Effect, AppError> {
+        let wallet = match &self.destination {
+            Destination::Existing(id) => Some(id.clone()),
+            Destination::New(label) => created.get(label).cloned(),
+            Destination::Book => None,
+        };
+        let (label, crypto) = match &wallet {
+            Some(id) => (
+                wallet_label(conn, id)?,
+                Scope::of_wallet(conn, id)? == Scope::Crypto,
+            ),
+            None => (provider(self.file.format).0.to_owned(), false),
+        };
+        let rows = self.file.repeats.len() as u64;
+        let mut item = self.item(&label, wallet.as_deref(), crypto, [0, priced, rows]);
+        item["new_wallet"] = json!(false);
+        Ok(Effect {
+            item,
+            wallet,
+            batch: None,
+        })
+    }
+
     fn item(&self, label: &str, wallet: Option<&str>, crypto: bool, rows: [u64; 3]) -> Value {
         let [imported, updated, skipped] = rows;
         let new = matches!(self.destination, Destination::New(_));
-        json!({
+        let mut item = json!({
             "index": self.index,
             "format": self.file.format.name(),
             "label": label,
@@ -283,8 +397,28 @@ impl Step {
             "updated": updated,
             "skipped": skipped,
             "left_out": listed_reasons(&self.left_out),
-        })
+        });
+        let (in_book, wallets) = &self.in_book;
+        if *in_book > 0 {
+            item["in_book"] = json!(in_book);
+            item["in_book_wallets"] = json!(wallets);
+        }
+        if !self.stop_sync.is_empty() {
+            item["sync_stopped"] = json!(true);
+        }
+        item
     }
+}
+
+/// Whether the export has other quantities for a stored row.
+fn corrects_quantities(outcome: &Py) -> bool {
+    let corrections = get(outcome, "corrections_ignored").map(to_json);
+    let field = |entry: &Value| {
+        ["amount", "fee", "amount_includes_fee"]
+            .iter()
+            .any(|name| entry["field"] == *name)
+    };
+    (corrections.as_ref().and_then(Value::as_array)).is_some_and(|all| all.iter().any(field))
 }
 
 pub(super) const REDIRECTED: &str = "inbox_redirected";

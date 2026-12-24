@@ -732,7 +732,9 @@ pub(super) fn envelope(outcome: &mut Py, skipped: &Skipped) {
         Some(Py::List(items)) => items
             .iter()
             .filter_map(|item| match kassiber_envelope::get(item, "review") {
-                Some(Py::Str(reason)) => reason.as_str().map(str::to_owned),
+                Some(Py::Str(reason)) => (reason.as_str())
+                    .filter(|reason| *reason != inbox::PARTLY_BOOKED)
+                    .map(str::to_owned),
                 _ => None,
             })
             .collect(),

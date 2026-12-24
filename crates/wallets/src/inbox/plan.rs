@@ -1,11 +1,14 @@
 //! Decides where each file goes and what it still adds. Each accepted file is
 //! imported on the private copy before the next one is looked at, so later
-//! files are compared with the book as it will be. What Kassiber cannot know
-//! becomes a [`Decision`] and leaves the copy untouched.
+//! files are compared with the book as it will be. Rows that move coins the
+//! book has stay out, and rows that agree with it only partly are held for
+//! review. What Kassiber cannot know becomes a [`Decision`] and leaves the
+//! copy untouched.
 use super::super::{self as import, database_error, string, Connection};
 use super::batch::Choice;
-use super::claims::Claims;
-use super::step::{provider, Destination, Step, REDIRECTED};
+use super::claims::{names_shared, whole_swaps, Claims};
+use super::gaps::{self, Accounts, Known};
+use super::step::{provider, Destination, Price, Step, REDIRECTED};
 use super::{assets::Scope, issues, target, Format, Normal, Reading, SelectedFile};
 use kassiber_custody::codec::to_json;
 use kassiber_envelope::{get, AppError};
@@ -85,7 +88,7 @@ impl From<AppError> for Hold {
     }
 }
 
-/// Files another file of the selection already covers completely.
+/// Files that together hold everything one file has.
 fn covered_by(row: &Value, index: usize, planned: &BTreeSet<usize>) -> Option<BTreeSet<usize>> {
     let single = row["suggested_source"].as_u64().map(|n| vec![n]);
     let sources = single.or_else(|| {
@@ -149,6 +152,19 @@ struct Read {
     found: target::Evidence,
 }
 
+/// One export with the wallet it goes to.
+struct Prepared {
+    file: SelectedFile,
+    read: Read,
+    destination: Destination,
+    how: &'static str,
+}
+
+/// The record of the row at one position.
+fn record_at(records: &[Normal], at: usize) -> Option<&Normal> {
+    (records.binary_search_by_key(&at, |row| row.at).ok()).map(|found| &records[found])
+}
+
 impl Planner<'_> {
     fn is_new(&self, wallet: &str) -> bool {
         self.created.values().any(|id| id == wallet)
@@ -189,7 +205,19 @@ impl Planner<'_> {
     fn candidates(&self, file: &SelectedFile, records: &[Normal]) -> Result<Vec<String>, AppError> {
         let (_, kind) = provider(file.format);
         let mut found = Vec::new();
-        for wallet in wallets(self.conn, self.profile)? {
+        let open = wallets(self.conn, self.profile)?;
+        if file.format.migration() {
+            // One taxpayer, one tool: all its files share a wallet, and only
+            // two that it already fed leave a question.
+            let fed = |wallet: &Wallet| wallet.formats.contains(file.format.name());
+            let own = || open.iter().filter(|wallet| wallet.kind == kind);
+            let mut fits: Vec<_> = own().filter(|wallet| fed(wallet)).collect();
+            if fits.is_empty() {
+                fits.extend(own().next());
+            }
+            return Ok(fits.into_iter().map(|wallet| wallet.id.clone()).collect());
+        }
+        for wallet in open {
             let fits = wallet.formats.contains(file.format.name())
                 || wallet.kind == kind
                     && kind != "custom"
@@ -314,6 +342,28 @@ impl Planner<'_> {
         }
     }
 
+    /// The tax tool wallets among these that read a file again by themselves.
+    fn synced(&self, wallets: BTreeSet<String>) -> Result<Vec<String>, AppError> {
+        let mut found = Vec::new();
+        for id in wallets {
+            let saved: bool = self
+                .conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM wallets WHERE id=?
+                       AND kind IN ('cointracking','blockpit') AND json_valid(config_json)
+                       AND COALESCE(json_extract(config_json,'$.source_file'),'')<>'')",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .map_err(database_error)?;
+            // A wallet of this very plan keeps no path once files are linked.
+            if saved && !self.is_new(&id) {
+                found.push(id);
+            }
+        }
+        Ok(found)
+    }
+
     fn wallet_id(&self, destination: &Destination) -> Option<String> {
         match destination {
             Destination::Existing(id) => Some(id.clone()),
@@ -322,13 +372,13 @@ impl Planner<'_> {
         }
     }
 
-    /// Checks one file against the book and the files before it, and runs its
-    /// import on the private copy.
-    fn plan(&mut self, index: usize, mut file: SelectedFile, digest: &str) -> Result<(), Hold> {
-        let choice = self.choices.get(&index).cloned().unwrap_or_default();
-        if file.format.evidence() {
-            return self.plan_evidence(index, file, digest, &choice);
-        }
+    /// Reads one file and finds its wallet.
+    fn prepare(
+        &self,
+        mut file: SelectedFile,
+        digest: &str,
+        choice: &Choice,
+    ) -> Result<Prepared, Hold> {
         let own = if file.crypto {
             Scope::Crypto
         } else {
@@ -336,7 +386,7 @@ impl Planner<'_> {
         };
         let mut read = self.read(&mut file, digest, own)?;
         let (destination, how) =
-            self.destination(&file, &read.reading.records, &read.found, &choice)?;
+            self.destination(&file, &read.reading.records, &read.found, choice)?;
         // A wallet that keeps only bitcoin takes the bitcoin of the export.
         if let Destination::Existing(id) = &destination {
             let scope = Scope::of_wallet(self.conn, id)?;
@@ -354,6 +404,85 @@ impl Planner<'_> {
                 return Err(Decision::new("wallet", "asset_scope").into());
             }
         }
+        Ok(Prepared {
+            file,
+            read,
+            destination,
+            how,
+        })
+    }
+
+    /// Checks one file against the book and the files before it, and runs its
+    /// import on the private copy.
+    fn plan(&mut self, index: usize, file: SelectedFile, digest: &str) -> Result<(), Hold> {
+        let choice = self.choices.get(&index).cloned().unwrap_or_default();
+        if file.format.evidence() {
+            return self.plan_evidence(index, file, digest, &choice);
+        }
+        let prepared = self.prepare(file, digest, &choice)?;
+        self.finish(index, prepared, &choice, None)
+    }
+
+    /// All files of one tax tool. Which accounts the book has is decided from
+    /// all of them together, before the first is imported.
+    fn plan_tool(&mut self, files: Vec<(usize, SelectedFile, String)>) -> Result<(), AppError> {
+        let mut groups = BTreeMap::<Destination, (Accounts, Vec<_>)>::new();
+        for (index, file, digest) in files {
+            let choice = self.choices.get(&index).cloned().unwrap_or_default();
+            match self.prepare(file, &digest, &choice) {
+                Ok(prepared) => {
+                    let (accounts, files) = match groups.entry(prepared.destination.clone()) {
+                        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(e) => {
+                            e.insert((Accounts::new(self.conn, self.profile)?, vec![]))
+                        }
+                    };
+                    accounts.add(index, &prepared.read.reading.records)?;
+                    let mut file = prepared.file;
+                    if file.keep {
+                        file.reading = Some(prepared.read.reading);
+                    }
+                    files.push((index, file, digest, choice));
+                }
+                Err(Hold::Fail(error)) => return Err(error),
+                Err(Hold::Ask(decision)) => {
+                    self.decisions.insert(index, decision);
+                }
+            }
+        }
+        for (destination, (accounts, files)) in groups {
+            let own = self.wallet_id(&destination).unwrap_or_default();
+            let known = accounts.known(self.conn, self.profile, &own)?;
+            for (index, file, digest, choice) in files {
+                let planned = self
+                    .prepare(file, &digest, &choice)
+                    .and_then(|prepared| self.finish(index, prepared, &choice, Some(&known)));
+                match planned {
+                    Ok(()) => {}
+                    Err(Hold::Fail(error)) => return Err(error),
+                    Err(Hold::Ask(decision)) => {
+                        self.decisions.insert(index, decision);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(
+        &mut self,
+        index: usize,
+        prepared: Prepared,
+        choice: &Choice,
+        known: Option<&Known>,
+    ) -> Result<(), Hold> {
+        let Prepared {
+            mut file,
+            read: Read { reading, found },
+            mut destination,
+            mut how,
+        } = prepared;
+        let records = &reading.records;
         let decided = choice.overlap == Some(true);
         let wallet = self.wallet_id(&destination).unwrap_or_default();
         let ask = |reason, wallets: Vec<String>, files: BTreeSet<usize>| -> Hold {
@@ -363,57 +492,130 @@ impl Planner<'_> {
                 .into()
         };
         let mut links = BTreeSet::new();
-        for conflict in &read.found.conflicts {
+        // The rows that stay out, with the wallet that has them, and the rows
+        // that are only stored for review.
+        let (mut out, mut holders) = match known {
+            Some(known) => known.held(records),
+            None => Default::default(),
+        };
+        let mut elsewhere = out.clone();
+        let mut held = BTreeSet::new();
+        for conflict in &found.conflicts {
+            let at = conflict.at;
             let here = conflict.wallets.is_empty() || conflict.wallets.contains(&wallet);
             // What the user excluded in one wallet does not come back in
-            // another without a word.
+            // another.
             let excluded = conflict.reason == "excluded";
-            if !here && !excluded {
+            if out.contains_key(&at) || !here && !excluded {
                 continue;
             }
-            if !decided {
-                let holders: BTreeSet<_> = if conflict.wallets.is_empty() {
-                    [wallet.clone()].into()
-                } else {
-                    conflict.wallets.clone()
-                };
-                let files = self.sources(&holders);
-                return Err(ask(conflict.reason, self.known(holders), files));
+            let holder = || {
+                let holder = conflict.wallets.first().cloned();
+                holder.unwrap_or_else(|| wallet.clone())
+            };
+            // The importer leaves a row it finds in its own wallet alone.
+            let stored = conflict.reason == "changed" && (conflict.same_coins || decided);
+            if excluded && here || stored {
+                continue;
             }
-            if conflict.same_coins || !here {
-                file.repeats.insert(conflict.at);
+            if excluded || conflict.same_coins {
+                links.extend(self.sources(&conflict.wallets));
+                out.insert(at, holder());
+            } else if decided {
+                continue;
+            } else if matches!(conflict.reason, "changed" | "reference") {
+                let wallets: BTreeSet<_> = [holder()].into();
+                let files = self.sources(&wallets);
+                return Err(ask(conflict.reason, self.known(wallets), files));
+            } else {
+                held.insert(at);
             }
         }
         if !wallet.is_empty() {
-            let moved = target::redated(self.conn, &wallet, file.format, &read.reading.records)?;
-            if !moved.is_empty() && !decided {
-                let files = self.sources(&[wallet.clone()].into());
-                return Err(ask("dates", self.known([wallet]), files));
+            for at in target::redated(self.conn, &wallet, file.format, records)? {
+                if out.contains_key(&at) {
+                    continue;
+                }
+                if decided {
+                    out.insert(at, wallet.clone());
+                } else {
+                    held.insert(at);
+                }
             }
-            file.repeats.extend(moved);
         }
-        let repeats = self.claims.repeats(
-            &wallet,
-            file.format,
-            &read.reading.rows,
-            &read.reading.records,
-            decided,
-        );
-        if !repeats.undecided.is_empty() {
-            return Err(ask(
-                "partly_booked",
-                self.known(repeats.undecided),
-                repeats.files,
-            ));
-        }
-        if repeats.rows.len() == read.reading.records.len() && !decided {
-            return Err(ask("covered", self.known(repeats.holders), repeats.files));
-        }
+        let repeats = self.claims.repeats(&wallet, file.format, records, decided);
         links.extend(repeats.files);
-        file.repeats.extend(repeats.rows);
+        for (at, holder) in repeats.rows {
+            if holder != wallet {
+                elsewhere.entry(at).or_insert_with(|| holder.clone());
+                holders.insert(holder.clone());
+            }
+            out.entry(at).or_insert(holder);
+        }
+        held.extend(repeats.partly);
+        // A tax tool told this account's movements first, by its own clock.
+        let mut told = BTreeSet::new();
+        if !file.format.migration() && !decided {
+            let (_, kind) = provider(file.format);
+            for (at, holder) in gaps::told(self.conn, self.profile, kind, records)? {
+                if !out.contains_key(&at) {
+                    held.insert(at);
+                    links.extend(self.sources(&[holder.clone()].into()));
+                }
+                told.insert(holder);
+            }
+        }
+        held.retain(|at| !out.contains_key(at));
+        whole_swaps(&reading.rows, records, &mut out, &mut held);
+        // Bull Bitcoin's and Wasabi's readers route rows by what the book
+        // holds, so a position names no stored row there.
+        let mut unsafe_to_hold = matches!(file.format, Format::BullWallet | Format::Wasabi);
+        for &at in &held {
+            if let Some(row) = record_at(records, at).filter(|_| !unsafe_to_hold) {
+                unsafe_to_hold = names_shared(self.conn, self.profile, row)?;
+            }
+        }
+        if unsafe_to_hold && !held.is_empty() {
+            let files = self.sources(&holders);
+            return Err(ask("partly_booked", self.known(holders), files));
+        }
+        elsewhere.retain(|at, _| out.contains_key(at));
+        for wallets in [&holders] {
+            links.extend(self.sources(wallets));
+        }
+        let nothing = !records.is_empty() && out.len() == records.len();
+        if nothing {
+            // No wallet and no run for a file that brings nothing.
+            let mut votes = BTreeMap::<&String, usize>::new();
+            for holder in out.values().filter(|holder| !holder.is_empty()) {
+                *votes.entry(holder).or_default() += 1;
+            }
+            if let Some((holder, _)) = votes.into_iter().max_by_key(|(_, rows)| *rows) {
+                destination = self.existing(holder);
+                how = "matched";
+            }
+        }
+        let mut prices = Vec::new();
+        for (at, id) in known.map(|known| known.prices(index)).unwrap_or_default() {
+            if let Some(row) = record_at(records, at).filter(|_| out.contains_key(&at)) {
+                links.extend(self.file_of(&id)?);
+                prices.push(Price::new(self.conn, id, row.record.clone())?);
+            }
+        }
+        // A later refresh of the tool's file would read it whole.
+        if known.is_some() && !elsewhere.is_empty() {
+            told.insert(wallet.clone());
+        }
+        let labels = holders
+            .iter()
+            .map(|id| super::step::wallet_label(self.conn, id))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        file.repeats = out.into_keys().collect();
+        file.held = held;
         let save_sync_path = matches!(destination, Destination::New(_))
             && file.native
             && file.repeats.is_empty()
+            && file.held.is_empty()
             && !decided
             && super::repeatable(file.directly_selected, &file.bytes)
             && file.format != Format::Wasabi;
@@ -425,12 +627,16 @@ impl Planner<'_> {
             timezone: None,
             decided,
             enrich: false,
-            left_out: read.reading.left_out.clone(),
+            nothing,
+            in_book: (elsewhere.len(), labels.into_iter().collect()),
+            stop_sync: self.synced(told)?,
+            prices,
+            left_out: reading.left_out.clone(),
             save_sync_path,
             links,
             file,
         };
-        step.file.reading = Some(read.reading);
+        step.file.reading = Some(reading);
         self.accept(step)
     }
 
@@ -487,6 +693,10 @@ impl Planner<'_> {
             timezone: None,
             decided: choice.overlap == Some(true),
             enrich: matched > 0,
+            nothing: false,
+            in_book: Default::default(),
+            stop_sync: vec![],
+            prices: vec![],
             left_out: reading.left_out.clone(),
             save_sync_path: false,
             links,
@@ -542,6 +752,10 @@ impl Planner<'_> {
                 timezone: choice.timezone,
                 decided: choice.overlap == Some(true),
                 enrich: false,
+                nothing: false,
+                in_book: Default::default(),
+                stop_sync: vec![],
+                prices: vec![],
                 left_out: BTreeMap::new(),
                 save_sync_path: false,
                 links,
@@ -627,19 +841,16 @@ impl Planner<'_> {
                 }
             }
         };
-        // Exchange evidence is stored for review and holds no coins.
+        // What is stored for review holds no coins.
         if let (Some(wallet), Some(reading), false) = (
             &effect.wallet,
             &step.file.reading,
-            step.file.format.evidence(),
+            step.file.format.evidence() || step.nothing,
         ) {
-            self.claims.extend(
-                wallet,
-                step.index,
-                step.file.format,
-                &reading.records,
-                &step.file.repeats,
-            );
+            let mut apart = step.file.repeats.clone();
+            apart.extend(&step.file.held);
+            let records = &reading.records;
+            (self.claims).extend(wallet, step.index, step.file.format, records, &apart);
         }
         if !step.file.keep {
             step.file.reading = None;
@@ -778,41 +989,57 @@ pub(super) fn draft(
         }
     }
     let planned: BTreeSet<usize> = ready.keys().copied().collect();
-    let covering: BTreeMap<usize, BTreeSet<usize>> = planned
+    let sources: BTreeSet<usize> = planned
         .iter()
-        .filter_map(|&index| {
-            let sources = covered_by(&files[index - 1], index, &planned)?;
-            Some((index, sources))
-        })
+        .filter_map(|&index| covered_by(&files[index - 1], index, &planned))
+        .flatten()
         .collect();
-    let sources: BTreeSet<usize> = covering.values().flatten().copied().collect();
     let mut bisq = Vec::new();
+    let mut tools = BTreeMap::<&'static str, Vec<_>>::new();
+    let mut evidence = Vec::new();
     let mut order: Vec<_> = ready.into_iter().collect();
-    // Exports that cover others first. Evidence completes what the others
-    // brought.
-    order.sort_by_key(|(index, file)| (file.format.evidence(), !sources.contains(index), *index));
+    // Exports that cover others first.
+    order.sort_by_key(|(index, _)| (!sources.contains(index), *index));
+    let digest = |index: usize| {
+        let digest = files[index - 1]["digest"].as_str();
+        digest.unwrap_or_default().to_owned()
+    };
+    // The accounts' own exports, then the tax tools that fill what is missing,
+    // then the orders that complete what the others brought.
+    let mut accounts = Vec::new();
     for (index, file) in order {
-        if file.format == Format::Bisq {
+        let format = file.format;
+        if format == Format::Bisq {
             bisq.push((index, file));
-            continue;
+        } else if format.migration() {
+            let tool = tools.entry(format.name()).or_default();
+            tool.push((index, file, digest(index)));
+        } else if format.evidence() {
+            evidence.push((index, file));
+        } else {
+            accounts.push((index, file));
         }
-        let decided = choices.get(&index).and_then(|choice| choice.overlap) == Some(true);
-        if let Some(sources) = covering.get(&index).filter(|_| !decided) {
-            let decision = Decision::new("overlap", "covered").files(sources.iter().copied());
+    }
+    let one = |planner: &mut Planner<'_>, index: usize, file| match planner.plan(
+        index,
+        file,
+        &digest(index),
+    ) {
+        Ok(()) => Ok(()),
+        Err(Hold::Fail(error)) => Err(error),
+        Err(Hold::Ask(decision)) => {
             planner.decisions.insert(index, decision);
-            continue;
+            Ok(())
         }
-        let digest = files[index - 1]["digest"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        match planner.plan(index, file, &digest) {
-            Ok(()) => {}
-            Err(Hold::Fail(error)) => return Err(error),
-            Err(Hold::Ask(decision)) => {
-                planner.decisions.insert(index, decision);
-            }
-        }
+    };
+    for (index, file) in accounts {
+        one(&mut planner, index, file)?;
+    }
+    for files in tools.into_values() {
+        planner.plan_tool(files)?;
+    }
+    for (index, file) in evidence {
+        one(&mut planner, index, file)?;
     }
     if !bisq.is_empty() {
         planner.plan_bisq(bisq)?;

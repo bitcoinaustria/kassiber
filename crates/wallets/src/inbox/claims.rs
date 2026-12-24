@@ -2,13 +2,16 @@
 //! same coins are never booked twice. The planner adds every file it accepts,
 //! and the next file is checked against those rows too.
 //!
-//! An exact repeat is left out by itself. Rows that only partly agree are the
-//! user's to decide; if they take the file, a row that moves the same coins
-//! still stays out and only a different movement is imported.
-use super::super::{csv, query_fields, string, text, Connection, Format};
+//! A row that moves the same coins as a stored one stays out by itself. One
+//! that agrees with it only partly is stored for review and counts nothing
+//! until the user takes it.
+use super::super::{
+    csv, database_error, exchange_api, query_fields, string, text, Connection, Format,
+};
 use super::overlap::{slot, Reference, Slot, Terms};
 use super::Normal;
 use kassiber_envelope::AppError;
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 struct Leg {
@@ -17,8 +20,6 @@ struct Leg {
     file: Option<usize>,
     slot: Slot,
     terms: Terms,
-    /// A wallet whose keys show the chain's own record of the movement.
-    observed: bool,
 }
 
 #[derive(Default)]
@@ -31,13 +32,11 @@ pub(super) struct Claims {
 /// What a file repeats of the rest of the book.
 #[derive(Default)]
 pub(super) struct Repeats {
-    /// Positions of rows that must not be stored again.
-    pub rows: BTreeSet<usize>,
-    /// Wallets holding a row that agrees only partly, when the user has not
-    /// decided yet.
-    pub undecided: BTreeSet<String>,
-    /// Wallets holding the repeated rows.
-    pub holders: BTreeSet<String>,
+    /// Positions of rows that must not be stored again, and the wallet
+    /// holding each.
+    pub rows: BTreeMap<usize, String>,
+    /// Positions of rows that agree only partly with a stored one.
+    pub partly: BTreeSet<usize>,
     /// Files of this plan whose rows this file relies on.
     pub files: BTreeSet<usize>,
 }
@@ -63,18 +62,14 @@ impl Claims {
                 format = format!("{}_csv", string(&fields, "wallet_kind"));
             }
             let wallet = string(&fields, "wallet_id");
-            let observed = matches!(
-                string(&fields, "wallet_kind").as_str(),
-                "descriptor" | "silent-payment" | "xpub"
-            );
             if let Some(terms) = Terms::of(&format, &fields) {
-                claims.add(&wallet, None, slot(&fields), terms, observed);
+                claims.add(&wallet, None, slot(&fields), terms);
             }
         }
         Ok(claims)
     }
 
-    fn add(&mut self, wallet: &str, file: Option<usize>, slot: Slot, terms: Terms, observed: bool) {
+    fn add(&mut self, wallet: &str, file: Option<usize>, slot: Slot, terms: Terms) {
         let at = self.legs.len();
         if let Some(identity) = terms.identity(&slot) {
             self.identities.entry(identity).or_default().push(at);
@@ -85,7 +80,6 @@ impl Claims {
             file,
             slot,
             terms,
-            observed,
         });
     }
 
@@ -100,7 +94,7 @@ impl Claims {
     ) {
         for row in records.iter().filter(|row| !repeats.contains(&row.at)) {
             if let Some(terms) = Terms::read(format, row) {
-                self.add(wallet, Some(file), slot(&row.record.fields), terms, false);
+                self.add(wallet, Some(file), slot(&row.record.fields), terms);
             }
         }
     }
@@ -132,64 +126,42 @@ impl Claims {
     }
 
     /// Compares a file bound for `destination` with every other wallet, and
-    /// its provider ids with the destination's own.
+    /// its provider ids with the destination's own. A tax tool's file is
+    /// compared with the other wallets account by account (`gaps`), so here
+    /// only with its own.
     /// `decided`: the user chose to take the file although parts of it are in
     /// the book.
     pub(super) fn repeats(
         &self,
         destination: &str,
         format: Format,
-        rows: &[csv::Row],
         records: &[Normal],
         decided: bool,
     ) -> Repeats {
         let mut found = Repeats::default();
-        let incoming: Vec<(usize, Slot, Terms)> = records
+        let incoming: Vec<(&Normal, Slot, Terms)> = records
             .iter()
-            .filter_map(|row| {
-                let terms = Terms::read(format, row)?;
-                Some((row.at, slot(&row.record.fields), terms))
-            })
+            .filter_map(|row| Some((row, slot(&row.record.fields), Terms::read(format, row)?)))
             .collect();
         let elsewhere = |legs: Option<&Vec<usize>>| -> Vec<usize> {
             let mut legs = legs.cloned().unwrap_or_default();
-            legs.retain(|&leg| self.legs[leg].wallet != destination);
+            legs.retain(|&leg| !format.migration() && self.legs[leg].wallet != destination);
             legs
         };
-        // A tax tool's row that a watched wallet shows by its transaction, or
-        // by time and amount, is set aside for review when it is stored
-        // (`tax_platform::reconcile`), so it is not asked about here.
-        let reconciled = |slot: &Slot, terms: &Terms| {
-            let same = |legs: Option<&Vec<usize>>, by_id: bool| {
-                legs.into_iter().flatten().any(|&leg| {
-                    let leg = &self.legs[leg];
-                    leg.observed && (by_id || leg.terms.same_amount(terms))
-                })
-            };
-            let chain = terms.identity(slot).filter(|id| id.chain());
-            format.migration()
-                && (same(self.slots.get(slot), false)
-                    || chain.is_some_and(|id| same(self.identities.get(&id), true)))
-        };
-        let incoming: Vec<_> = incoming
-            .into_iter()
-            .filter(|(_, slot, terms)| !reconciled(slot, terms))
-            .collect();
         // The leg each repeated row stands for. One leg answers for one row.
         let mut taken = BTreeMap::<usize, usize>::new();
         let mut spent = BTreeSet::<usize>::new();
-        for (at, slot, terms) in &incoming {
+        for (row, slot, terms) in &incoming {
             let hit = elsewhere(self.slots.get(slot))
                 .into_iter()
                 .find(|leg| !spent.contains(leg) && self.legs[*leg].terms.matches(terms));
             if let Some(leg) = hit {
                 spent.insert(leg);
-                taken.insert(*at, leg);
+                taken.insert(row.at, leg);
             }
         }
-        let mut open = Vec::new();
-        for (at, slot, terms) in &incoming {
-            if taken.contains_key(at) {
+        for (row, slot, terms) in &incoming {
+            if taken.contains_key(&row.at) {
                 continue;
             }
             // The provider's own id names one leg even under another date.
@@ -204,57 +176,108 @@ impl Claims {
             let Some(&holder) = named.iter().chain(&same_time).next() else {
                 continue;
             };
-            open.push(holder);
-            if !decided {
-                continue;
-            }
-            let hit = named.or_else(|| {
+            let same = |leg: &usize| self.legs[*leg].terms.same_quantity(terms);
+            let hit = named.filter(|leg| decided || same(leg)).or_else(|| {
                 same_time
                     .into_iter()
-                    .find(|leg| !spent.contains(leg) && self.legs[*leg].terms.same_quantity(terms))
+                    .find(|leg| !spent.contains(leg) && same(leg))
             });
             if let Some(leg) = hit {
                 spent.insert(leg);
-                taken.insert(*at, leg);
-            }
-        }
-        // Half a swap is a sale or purchase that never happened: its legs
-        // stay out together, once the user has decided.
-        let mut swaps = BTreeMap::<String, Vec<usize>>::new();
-        for &Normal { at, .. } in records {
-            let reference = text(&rows[at].data, "swap_ref");
-            if !reference.is_empty() {
-                swaps.entry(reference).or_default().push(at);
-            }
-        }
-        for legs in swaps.into_values() {
-            let Some(&held) = legs.iter().find_map(|at| taken.get(at)) else {
-                continue;
-            };
-            if legs.iter().all(|at| taken.contains_key(at)) {
+                taken.insert(row.at, leg);
                 continue;
             }
-            open.push(held);
-            if decided {
-                for at in legs {
-                    taken.entry(at).or_insert(held);
-                }
+            found.files.extend(self.legs[holder].file);
+            if !decided {
+                found.partly.insert(row.at);
             }
         }
-        for &leg in taken.values().chain(&open) {
-            found.files.extend(self.legs[leg].file);
-        }
-        if !decided {
-            found.undecided = open
-                .into_iter()
-                .map(|leg| self.legs[leg].wallet.clone())
-                .collect();
-        }
-        found.holders = taken
-            .values()
-            .map(|&leg| self.legs[leg].wallet.clone())
-            .collect();
-        found.rows = taken.into_keys().collect();
         found
+            .files
+            .extend(taken.values().filter_map(|&leg| self.legs[leg].file));
+        found.rows = taken
+            .into_iter()
+            .map(|(at, leg)| (at, self.legs[leg].wallet.clone()))
+            .collect();
+        found
+    }
+}
+
+/// Whether holding the row would touch what the book counts. An excluded row
+/// that names a shared transaction, such as a CoinJoin, keeps the wallet's
+/// own record of it from being recognized (`excluded_receipt_txids`).
+pub(super) fn names_shared(
+    conn: &Connection,
+    profile: &str,
+    row: &Normal,
+) -> Result<bool, AppError> {
+    let fields = &row.record.fields;
+    let id = |key: &str| json!(string(fields, key));
+    let observed = json!({
+        "asset": id("asset"), "external_id": id("external_id"),
+        "external_id_kind": id("external_id_kind"), "payment_hash": id("payment_hash"),
+        "raw_json": id("raw_json"),
+    });
+    for id in kassiber_custody::interpretation::observation_ids(&observed) {
+        let shared = exchange_api::chain_hash(&id)
+            && conn
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM transactions WHERE profile_id=?1
+                       AND external_id IN (?2,upper(?2)) AND COALESCE(excluded,0)=0
+                       AND (privacy_boundary IS NOT NULL
+                         OR direction='outbound' AND amount=0 AND fee=0))",
+                )
+                .and_then(|mut found| found.query_row([profile, &id], |r| r.get(0)))
+                .map_err(database_error)?;
+        if shared {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Half a swap is a sale or purchase that never happened: its legs and its
+/// fee stay together. All of it is held if one leg is, else all of it stays
+/// out if one leg does.
+pub(super) fn whole_swaps(
+    rows: &[csv::Row],
+    records: &[Normal],
+    out: &mut BTreeMap<usize, String>,
+    held: &mut BTreeSet<usize>,
+) {
+    let mut swaps = BTreeMap::<String, Vec<usize>>::new();
+    // A fee in a third asset is a row of its own, named after its swap.
+    let mut stems = BTreeMap::<String, String>::new();
+    for Normal { at, record, .. } in records {
+        let reference = text(&rows[*at].data, "swap_ref");
+        if reference.is_empty() {
+            continue;
+        }
+        let id = string(&record.fields, "external_id");
+        let stem = id.strip_suffix(":in").or(id.strip_suffix(":out"));
+        for stem in [stem.unwrap_or(&id), &reference] {
+            stems.insert(stem.to_owned(), reference.clone());
+        }
+        swaps.entry(reference).or_default().push(*at);
+    }
+    for Normal { at, record, .. } in records {
+        if string(&record.fields, "kind") != "fee" || swaps.is_empty() {
+            continue;
+        }
+        let id = string(&record.fields, "external_id");
+        let swap = (id.rfind(":fee")).and_then(|end| stems.get(&id[..end]));
+        if let Some(legs) = swap.and_then(|swap| swaps.get_mut(swap)) {
+            legs.push(*at);
+        }
+    }
+    for legs in swaps.into_values() {
+        if legs.iter().any(|at| held.contains(at)) {
+            out.retain(|at, _| !legs.contains(at));
+            held.extend(legs);
+        } else if let Some(holder) = legs.iter().find_map(|at| out.get(at)).cloned() {
+            for at in legs {
+                out.entry(at).or_insert_with(|| holder.clone());
+            }
+        }
     }
 }

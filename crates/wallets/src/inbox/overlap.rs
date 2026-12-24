@@ -218,10 +218,6 @@ impl Terms {
             && (differ(&self.reference, &other.reference) || differ(&self.account, &other.account))
     }
 
-    pub(super) fn same_amount(&self, other: &Terms) -> bool {
-        self.amount == other.amount
-    }
-
     /// The same coins, whether an amount includes its fee or not and whatever
     /// price or label each source gave them.
     pub(super) fn same_quantity(&self, other: &Terms) -> bool {

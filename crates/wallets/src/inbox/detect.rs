@@ -555,6 +555,38 @@ fn names(header: &[String]) -> BTreeSet<String> {
     header.iter().map(|h| river::column(h)).collect()
 }
 
+/// CoinTracking's transaction export names all three currency columns
+/// "Cur.". Each follows the amount it belongs to, and gets the name its
+/// import template and the reader use.
+fn cointracking_names(header: &mut [String]) -> bool {
+    let is = |cell: &String, name: &str| river::column(cell) == name;
+    let columns = ["buy", "sell", "fee"].map(|name| {
+        let at = header.iter().position(|cell| is(cell, name))?;
+        (header.get(at + 1))
+            .is_some_and(|cell| is(cell, "cur."))
+            .then_some(at)
+    });
+    let currencies = header.iter().filter(|cell| is(cell, "cur.")).count();
+    let [Some(buy), Some(sell), Some(fee)] = columns else {
+        return false;
+    };
+    if currencies != 3 || !header.iter().any(|cell| is(cell, "type")) {
+        return false;
+    }
+    for (at, amount, currency) in [
+        (buy, "Buy Amount", "Buy Currency"),
+        (sell, "Sell Amount", "Sell Currency"),
+        (fee, "Fee", "Fee Currency"),
+    ] {
+        header[at] = amount.into();
+        header[at + 1] = currency.into();
+    }
+    if let Some(group) = header.iter_mut().find(|cell| is(cell, "group")) {
+        *group = "Trade-Group".into();
+    }
+    true
+}
+
 /// Writes checked records in the dialect a provider's reader expects, for a
 /// file whose own dialect that reader would not split the same way.
 pub(super) fn written(format: Format, records: &[Vec<String>]) -> String {
@@ -616,6 +648,9 @@ fn native(format: Format, text: &str, records: &[Vec<String>]) -> bool {
 fn table(text: Option<&str>, mut records: Vec<Vec<String>>) -> Candidate {
     let total = records.len();
     records.retain(|r| r.iter().any(|cell| !cell.trim().is_empty()));
+    // Its other reader does not know those names, so no path is saved for it.
+    let mut trimmed = (records.iter_mut().take(MAX_TITLE_ROWS))
+        .fold(false, |renamed, row| cointracking_names(row) || renamed);
     // A title or note above the table is no part of it.
     if let Some(start) = records
         .iter()
@@ -688,7 +723,6 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>) -> Candidate {
         return Candidate::issue(format, 0, None, "empty");
     }
     // A missing or extra cell may have shifted every value after it.
-    let mut trimmed = false;
     for (index, row) in records.iter_mut().enumerate().skip(1) {
         if row.len() > width && row[width..].iter().all(|cell| cell.trim().is_empty()) {
             row.truncate(width);

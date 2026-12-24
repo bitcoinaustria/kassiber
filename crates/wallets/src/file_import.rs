@@ -684,8 +684,9 @@ struct Record {
     /// True only for rows normalized inside BTCPay on-chain wallet sync
     /// (`import_records` with a `btcpay:` label).
     btcpay_sync: bool,
-    /// A coinos v3 row held for review: stored excluded and tagged with
-    /// this reason (`coinosv3::SPENT_ELSEWHERE`), set only by that import.
+    /// A row held for review: stored excluded and tagged with this reason,
+    /// set only by the coinos v3 import (`coinosv3::SPENT_ELSEWHERE`) and by
+    /// Smart Import (`inbox::PARTLY_BOOKED`).
     hold: Option<&'static str>,
     /// The ledger row that books this provider movement back, set only by
     /// the Kraken API sync (`exchange_api::reversed`); the marker of any
@@ -2616,11 +2617,14 @@ fn run(
             .map(|row| normalize_labeled(row, "", generic))
             .collect::<Result<Vec<_>, _>>()?
     };
+    if let Some(file) = reviewed {
+        file.hold(&mut records);
+    }
     fee_convention::settle(request.format, &mut records)?;
     own_hash_sources(request.format, &mut records);
     if request.format == Format::CoinosV3 {
         for (record, row) in records.iter_mut().zip(&rows) {
-            record.hold = coinosv3::hold(&row.data);
+            record.hold = coinosv3::hold(&row.data).or(record.hold);
             coinosv3::stamp(record)?;
         }
     }
@@ -3639,13 +3643,11 @@ fn insert_settled_records(
                 bull_review_tag(conn, (profile, workspace), &id, reason, ids)?;
             }
             if let Some(reason) = r.hold {
-                tag_transaction(
-                    conn,
-                    (profile, workspace),
-                    &id,
-                    &coinosv3::tags(reason),
-                    ids,
-                )?;
+                let tags = match reason {
+                    inbox::PARTLY_BOOKED => inbox::review_tags(),
+                    reason => coinosv3::tags(reason).to_vec(),
+                };
+                tag_transaction(conn, (profile, workspace), &id, &tags, ids)?;
             }
             let review = review.or(r.hold);
             if booked_back {

@@ -235,25 +235,32 @@ fn folder_approval_covers_only_selected_sources_and_reopens_without_duplicates()
     );
     let before = desk.tables();
     let (plan, mut args) = folder_plan(&desk, &path);
-    assert_eq!(args["selected"], json!([2, 4, 5]), "{plan}");
-    assert_eq!(plan["review"], json!([1, 3]));
-    for row in plan["items"].as_array().unwrap() {
-        assert_eq!(row["new_wallet"], true);
-        assert_eq!(row["crypto"], row["index"] != 2);
-        assert_eq!(row["imported"], 2);
+    assert_eq!(args["selected"], json!([1, 2, 3, 4, 5]), "{plan}");
+    assert_eq!(plan["review"], json!([]));
+    // The exchange's own export comes first, each tax tool adds what is still
+    // missing, and the second one has nothing left to add.
+    for (row, [imported, in_book]) in
+        (plan["items"].as_array().unwrap().iter()).zip([[1, 0], [1, 1], [0, 1], [2, 0], [2, 0]])
+    {
+        assert_eq!(row["imported"], imported, "{plan}");
+        assert_eq!(row["in_book"].as_i64().unwrap_or(0), in_book, "{plan}");
+        assert_eq!(row["new_wallet"], imported > 0);
+        assert_eq!(row["crypto"], row["index"].as_u64() > Some(3));
     }
     assert_eq!(desk.tables(), before);
-    args["selected"] = json!([2, 4]);
+    args["selected"] = json!([1, 2, 3, 4]);
     let receipt = apply_folder(&desk, &args);
     assert_eq!(receipt["kind"], APPLY, "{receipt}");
     let data = &receipt["data"];
     assert_eq!(data["imported"], 4);
     assert_ne!(data["journals"]["status"], "failed", "{receipt}");
     let items = data["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2);
-    for (row, expected) in items.iter().zip([2, 4]) {
-        assert_eq!(row["index"], expected);
-        assert_eq!(row["imported"], 2);
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[2]["batch_id"], Value::Null, "{receipt}");
+    for (at, expected) in [(0, 1), (1, 1), (3, 2)] {
+        let row = &items[at];
+        assert_eq!(row["index"], at + 1);
+        assert_eq!(row["imported"], expected);
         let count: i64 = desk
             .connection()
             .query_row(
@@ -262,12 +269,12 @@ fn folder_approval_covers_only_selected_sources_and_reopens_without_duplicates()
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(count, 2);
+        assert_eq!(count, expected);
     }
     let after = desk.tables();
-    assert_eq!(after["wallets"].len(), 2);
+    assert_eq!(after["wallets"].len(), 3);
     assert_eq!(after["transactions"].len(), 4);
-    assert_eq!(after["import_batches"].len(), 2);
+    assert_eq!(after["import_batches"].len(), 3);
     assert_eq!(apply_folder(&desk, &args)["kind"], "error");
     assert_eq!(desk.tables(), after);
 
@@ -278,24 +285,14 @@ fn folder_approval_covers_only_selected_sources_and_reopens_without_duplicates()
         if row["index"] != 5 {
             assert_eq!(row["new_wallet"], false, "{next}");
             assert_eq!(row["imported"], 0, "{next}");
-            assert_eq!(
-                row["updated"].as_u64().unwrap() + row["skipped"].as_u64().unwrap(),
-                2,
-                "{next}"
-            );
+            assert_eq!(row["updated"], 0, "{next}");
         }
     }
     let receipt = apply_folder(&desk, &args);
     assert_eq!(receipt["data"]["imported"], 2, "{receipt}");
-    assert_eq!(
-        receipt["data"]["updated"].as_u64().unwrap() + receipt["data"]["skipped"].as_u64().unwrap(),
-        4
-    );
-    for row in receipt["data"]["items"].as_array().unwrap() {
-        assert!(row["batch_id"].is_string());
-    }
+    assert_eq!(receipt["data"]["skipped"], 6, "{receipt}");
     let after = desk.tables();
-    assert_eq!(after["wallets"].len(), 3);
+    assert_eq!(after["wallets"].len(), 4);
     assert_eq!(after["transactions"].len(), 6);
     desk.change("UPDATE wallets SET config_json=json_set(config_json,'$.deprecated',1) WHERE kind='ledgerlive'");
     let (plan, _) = folder_plan(&desk, &path);
@@ -318,11 +315,11 @@ fn folder_conflicts_stay_out_of_bulk_selection_and_stale_or_invalid_requests_do_
     let before = desk.tables();
     let (plan, args) = folder_plan(&desk, &path);
     // The first export goes in. The second tells the same purchase at another
-    // price, so it waits for an answer.
-    assert_eq!(plan["review"], json!([2]), "{plan}");
-    assert_eq!(plan["decisions"][0]["need"], "overlap");
-    assert_eq!(plan["decisions"][0]["files"], json!([1]));
-    assert_eq!(args["selected"], json!([1, 3, 4]));
+    // price, so only its other one does.
+    assert_eq!(plan["review"], json!([]), "{plan}");
+    assert_eq!(plan["items"][1]["imported"], 1, "{plan}");
+    assert_eq!(plan["items"][1]["in_book"], 1, "{plan}");
+    assert_eq!(args["selected"], json!([1, 2, 3, 4]));
     for (key, value) in [
         ("confirm", json!(false)),
         ("token", json!("tampered")),
@@ -358,33 +355,30 @@ fn bitvavo_and_blockpit_compare_the_original_reference_within_the_venue() {
         BLOCKPIT.lines().next().unwrap()
     );
     let path = folder(&desk, &[native, &export]);
-    let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(args["selected"], json!([1]), "{plan}");
-    assert_eq!(plan["review"], json!([2]));
-
     let shifted = export.replace("09:00", "09:01");
-    fs::write(path.join("2"), &shifted).unwrap();
-    let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([2]), "{plan}");
-    assert_eq!(args["selected"], json!([1]));
-    // Taken anyway, the one purchase both files name is still booked once.
-    let taken = json!([{"index":2,"overlap":"import"}]);
-    let (plan, _) = chosen_plan(&desk, json!([path]), taken);
-    assert_eq!(plan["items"][1]["imported"], 0, "{plan}");
-    assert_eq!(plan["items"][1]["skipped"], 1);
-
-    for different in [
-        shifted.replace("Bitvavo", "Kraken"),
-        shifted.replace("sample-btc", "other:sample-btc"),
-    ] {
-        fs::write(path.join("2"), different).unwrap();
-        let (plan, args) = folder_plan(&desk, &path);
-        assert_eq!(args["selected"], json!([1, 2]), "{plan}");
+    // The purchase both files name is booked once, whatever the clocks say.
+    for told in [export, shifted.clone()] {
+        fs::write(path.join("2"), told).unwrap();
+        let (plan, _) = folder_plan(&desk, &path);
+        assert_eq!(plan["decisions"], json!([]), "{plan}");
+        assert_eq!(plan["items"][1]["imported"], 0, "{plan}");
+        assert_eq!(plan["items"][1]["skipped"], 1);
+        assert_eq!(plan["items"][1]["in_book"], 1);
     }
+
+    // Another exchange's purchase is another one, even with that id.
+    fs::write(path.join("2"), shifted.replace("Bitvavo", "Kraken")).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["items"][1]["imported"], 1, "{plan}");
+    // An account of an unknown name with the same amount that day is taken
+    // for the same one: the file stays out and names the wallet.
+    fs::write(path.join("2"), shifted.replace("Bitvavo", "Mine")).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["items"][1]["in_book_wallets"], json!(["Bitvavo"]));
 }
 
 #[test]
-fn bitvavo_buy_and_swap_with_a_shifted_principal_require_review() {
+fn bitvavo_buy_and_swap_with_a_shifted_principal_count_once() {
     let desk = fresh_book();
     let header = BLOCKPIT.lines().next().unwrap();
     let buy =
@@ -392,16 +386,13 @@ fn bitvavo_buy_and_swap_with_a_shifted_principal_require_review() {
     let swap =
         format!("{header}\n2024-01-02T09:01:00Z,Bitvavo,Trade,ETH,0.2,BTC,0.01,,,,sample-btc\n");
     let path = folder(&desk, &[&buy, &swap]);
-    let (plan, mut args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([2]), "{plan}");
-    assert_eq!(args["selected"], json!([1]));
-    args["selected"] = json!([2]);
-    assert_eq!(apply_folder(&desk, &args)["kind"], "error");
     // One bitcoin leg under one trade id: the whole swap stays out with it.
-    let taken = json!([{"index":2,"overlap":"import"}]);
-    let (plan, _) = chosen_plan(&desk, json!([path]), taken);
+    let (plan, mut args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([]), "{plan}");
     assert_eq!(plan["items"][1]["imported"], 0, "{plan}");
     assert_eq!(plan["items"][1]["skipped"], 2);
+    args["selected"] = json!([2]);
+    assert_eq!(apply_folder(&desk, &args)["kind"], "error");
 
     // The same reference on the other side of a swap is a different leg.
     fs::write(
@@ -430,29 +421,33 @@ fn bitfinex_trade_and_movement_numbers_are_independent() {
         export.replace("Trade,EUR,2000", "Deposit,,"),
     )
     .unwrap();
-    let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([2]), "{plan}");
-    assert_eq!(args["selected"], json!([1]));
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["items"][1]["imported"], 0, "{plan}");
+    assert_eq!(plan["items"][1]["in_book"], 1, "{plan}");
 }
 
 #[test]
-fn folder_leaves_reused_provider_references_with_different_times_for_review() {
+fn a_provider_reference_with_another_time_is_the_same_movement() {
     let desk = fresh_book();
-    let path = folder(
-        &desk,
-        &[BITSTAMP, &BITSTAMP.replace("2024-01-02", "2024-01-03")],
-    );
-    let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([2]));
-    assert_eq!(args["selected"], json!([1]));
-
+    let moved = BITSTAMP.replace("2024-01-02", "2024-01-03");
+    let path = folder(&desk, &[BITSTAMP, &moved]);
     // Another buy in the same time slot must not hide the reused ID.
     let another = BITSTAMP.replace("2,Main", "3,Main");
     let multiple = format!("{BITSTAMP}{}\n", another.lines().nth(1).unwrap());
-    fs::write(path.join("1"), multiple).unwrap();
-    let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([2]));
-    assert_eq!(args["selected"], json!([1]));
+    for first in [BITSTAMP, &multiple] {
+        fs::write(path.join("1"), first).unwrap();
+        let (plan, _) = folder_plan(&desk, &path);
+        assert_eq!(plan["review"], json!([]), "{plan}");
+        assert_eq!(plan["items"][1]["imported"], 0, "{plan}");
+    }
+    // With another amount it is a question: one wallet cannot hold both.
+    let more = moved
+        .replace("0.02000000", "0.03000000")
+        .replace("600.00", "900.00");
+    fs::write(path.join("2"), more).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([2]), "{plan}");
+    assert_eq!(plan["decisions"][0]["detail"]["reason"], "changed");
 }
 
 #[test]
@@ -709,15 +704,12 @@ fn only_delimited_exports_become_repeat_sync_sources() {
             assert_eq!(result["data"]["imported"], 0, "{result}");
             assert_eq!(wallet_config(), config);
             if !repeatable {
-                let before = desk.tables();
+                // A purchase that only moved is stored for review.
                 fs::write(&copy, trade_workbook(&csv.replace("2023-", "2025-"))).unwrap();
-                let (changed, args) = folder_plan(&desk, &copy);
-                assert_eq!(changed["files"][0]["status"], "ready", "{changed}");
-                assert_eq!(changed["review"], json!([1]), "{changed}");
-                assert_eq!(changed["decisions"][0]["need"], "overlap");
-                assert_eq!(changed["decisions"][0]["detail"]["reason"], "dates");
-                assert_eq!(args["selected"], json!([]));
-                assert_eq!(desk.tables(), before);
+                let (changed, _) = folder_plan(&desk, &copy);
+                assert_eq!(changed["review"], json!([]), "{changed}");
+                assert_eq!(changed["items"][0]["imported"], 1, "{changed}");
+                assert_eq!(changed["items"][0]["held"], 1, "{changed}");
                 // Keeping the earlier trade proves this is a second purchase.
                 let new = csv.lines().last().unwrap().replace("2023-", "2025-");
                 fs::write(&copy, trade_workbook(&format!("{csv}{new}\n"))).unwrap();
@@ -792,16 +784,20 @@ fn cli_plan_requires_explicit_confirmation_and_the_same_selection() {
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
     check_private(&result);
     let planned = &result["data"];
-    assert_eq!(planned["review"], json!([1, 3]));
-    assert_eq!(planned["items"][0]["label"], "Blockpit");
-    assert_eq!(planned["items"][1]["label"], "Ledger Live");
+    assert_eq!(planned["review"], json!([]));
+    let labels: Vec<_> = (planned["items"].as_array().unwrap().iter())
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["Bitstamp", "Blockpit", "Blockpit", "Ledger Live"]);
     assert!(planned["items"]
         .as_array()
         .unwrap()
         .iter()
         .all(|item| item["save_sync_path"] == false));
     let token = planned["token"].as_str().unwrap();
-    let chosen = ["--token", token, "--select", "2", "--select", "4"];
+    let chosen = [
+        "--token", token, "--select", "1", "--select", "2", "--select", "3", "--select", "4",
+    ];
     assert!(!command("inbox-apply", &chosen).status.success());
     assert_eq!(before, desk.tables());
     let mut args = chosen.to_vec();
@@ -815,7 +811,7 @@ fn cli_plan_requires_explicit_confirmation_and_the_same_selection() {
         .connection()
         .query_row(
             "SELECT count(*),sum(amount),sum(CAST(fiat_value_exact AS INTEGER))
-         FROM transactions WHERE wallet_id IN (SELECT id FROM wallets WHERE kind='blockpit')
+         FROM transactions WHERE wallet_id IN (SELECT id FROM wallets WHERE kind<>'ledgerlive')
          AND asset='BTC' AND direction='inbound' AND fiat_currency='EUR' AND fee=0",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -847,9 +843,10 @@ fn existing_wallet_needs_matching_provider_ids_and_consistent_movements() {
     let plan = inspect(&other);
     assert_eq!(plan["items"][0]["destination"], "suggested", "{plan}");
     assert_eq!(plan["items"][0]["label"], "Bitstamp");
+    // Another price for a trade the book has: the book keeps its own.
     let plan = inspect(&repriced);
-    assert_eq!(plan["review"], json!([1]), "{plan}");
-    assert_eq!(plan["decisions"][0]["need"], "overlap");
+    assert_eq!(plan["review"], json!([]), "{plan}");
+    assert_eq!(plan["items"][0]["imported"], 0, "{plan}");
     let more = format!("{BITSTAMP}{}\n", other.lines().nth(1).unwrap());
     let plan = inspect(&more);
     assert_eq!(plan["items"][0]["new_wallet"], false, "{plan}");
@@ -960,22 +957,18 @@ fn complementary_exports_cannot_cover_a_different_account() {
 }
 
 #[test]
-fn ambiguous_tax_tool_purchases_in_one_export_stay_out_of_bulk_import() {
+fn an_ambiguous_or_moved_tax_tool_purchase_is_held() {
     let (header, row) = COINTRACKING.split_once('\n').unwrap();
     let a = format!("{header}\n{row}{}", row.replace("02-01T", "01-01T"));
     let b = format!("{header}\n{row}{row}{}", row.replace("02-01T", "03-01T"));
     let desk = fresh_book();
     let path = folder(&desk, &[&a, &b]);
-    let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([2]), "{plan}");
-    assert_eq!(args["selected"], json!([1]));
-    // The purchase that left one date and appeared on another is one purchase.
-    let taken = json!([{"index":2,"overlap":"import"}]);
-    let receipt = import(&desk, json!([path]), taken);
-    assert_eq!(receipt["items"][1]["imported"], 1, "{receipt}");
-    // Two equal purchases at one instant are ambiguous: the second is stored
-    // for review and counts nothing yet.
-    assert_eq!(receipt["items"][1]["held"], 1, "{receipt}");
+    let receipt = import(&desk, json!([path]), json!([]));
+    // The purchase that left one date and appeared on another may be one
+    // purchase, and two equal ones at one instant are ambiguous. Both are
+    // stored for review and count nothing yet.
+    assert_eq!(receipt["items"][1]["imported"], 2, "{receipt}");
+    assert_eq!(receipt["items"][1]["held"], 2, "{receipt}");
     assert_eq!(counted(&desk).0, 2);
 }
 
@@ -1023,7 +1016,7 @@ fn returning_idless_windows_keep_repeated_movements_and_skip_only_the_shared_occ
 }
 
 #[test]
-fn alternate_decimal_spelling_matches_but_a_second_changed_purchase_stops_the_plan() {
+fn alternate_spellings_names_and_prices_of_a_purchase_count_once() {
     for original in [COINTRACKING, BLOCKPIT] {
         let desk = fresh_book();
         let (_, row) = COINTRACKING.split_once('\n').unwrap();
@@ -1046,15 +1039,15 @@ fn alternate_decimal_spelling_matches_but_a_second_changed_purchase_stops_the_pl
         let (plan, args) = folder_plan(&desk, &path);
         assert_eq!(plan["items"][0]["imported"], 0, "{plan}");
         assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 0);
-        let before = desk.tables();
+        let before = counted(&desk);
         for change in [
             first.replacen(",Cash,", ",Elsewhere,", 1),
             first.replacen(",200,", ",510,", 1),
         ] {
             fs::write(path.join("1"), &change).unwrap();
-
-            assert_eq!(folder_plan(&desk, &path).0["review"], json!([1]));
-            assert_eq!(desk.tables(), before);
+            let receipt = import(&desk, json!([path]), json!([]));
+            assert_eq!(receipt["imported"], 0, "{receipt}");
+            assert_eq!(counted(&desk), before);
         }
     }
 }
@@ -1079,19 +1072,20 @@ fn the_same_movement_in_another_binance_account_is_not_an_export_version() {
 }
 
 #[test]
-fn a_later_version_cannot_hide_a_changed_leg_or_an_excluded_match() {
+fn a_later_version_keeps_the_stored_price_and_every_exclusion() {
     let desk = fresh_book();
     let original = stamp_history(&[1, 2, 3]);
     let changed = stamp_history(&[2, 3, 4]).replacen("0.00,EUR,912", "1.00,EUR,912", 1);
     let path = folder(&desk, &[&original, &changed]);
-    let (plan, _) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([2]), "{plan}");
-    fs::rename(path.join("2"), desk.base_path().join("later")).unwrap();
-    let (_, args) = folder_plan(&desk, &path);
-    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 3);
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["imported"], 4, "{receipt}");
+    assert_eq!(counted(&desk).0, 4);
+    // What the user excluded stays out by itself, and only it.
     desk.change("UPDATE transactions SET excluded=1");
-    fs::write(path.join("1"), stamp_history(&[3, 4])).unwrap();
-    assert_eq!(folder_plan(&desk, &path).0["review"], json!([1]));
+    fs::write(path.join("1"), stamp_history(&[3, 4, 5])).unwrap();
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert_eq!(counted(&desk).0, 1);
 }
 
 #[test]
@@ -1569,7 +1563,7 @@ fn a_bitcoin_wallet_takes_the_bitcoin_of_a_mixed_export() {
 }
 
 #[test]
-fn repeats_in_another_wallet_count_once_and_conflicts_wait_for_an_answer() {
+fn repeats_in_another_wallet_count_once_and_other_amounts_are_held() {
     let desk = fresh_book();
     // The tax tool has the exchange's purchase and one of its own. The
     // exchange has a second purchase the tax tool lacks.
@@ -1607,9 +1601,8 @@ fn repeats_in_another_wallet_count_once_and_conflicts_wait_for_an_answer() {
     fs::write(path.join("1"), &other).unwrap();
     fs::rename(path.join("2"), desk.base_path().join("done")).unwrap();
     let (plan, _) = folder_plan(&desk, &path);
-    assert_eq!(plan["decisions"][0]["need"], "overlap", "{plan}");
-    let holder = wallet_ids(&plan)["Blockpit"].clone();
-    assert_eq!(plan["decisions"][0]["wallets"], json!([holder]));
+    assert_eq!(plan["decisions"], json!([]), "{plan}");
+    assert_eq!(plan["items"][0]["in_book_wallets"], json!(["Blockpit"]));
     let answer = |text: &str| json!([{"index":1,"overlap":text}]);
     let (plan, _) = chosen_plan(&desk, json!([path]), answer("skip"));
     assert_eq!(
@@ -1620,15 +1613,14 @@ fn repeats_in_another_wallet_count_once_and_conflicts_wait_for_an_answer() {
     assert_eq!(plan["items"][0]["imported"], 0, "{plan}");
     assert_eq!(plan["items"][0]["skipped"], 1);
 
-    // Another amount at that moment is another movement, if the user says so.
-    fs::write(path.join("1"), COINTRACKING.replace("0.01,", "0.03,")).unwrap();
+    // Another amount at that moment, from an export of a wallet, is stored
+    // for review, and is another movement at once if the user says so.
+    let ledger = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n2023-02-01T10:00:00Z,BTC,IN,0.03,0,\n";
+    fs::write(path.join("1"), ledger).unwrap();
     let (plan, _) = folder_plan(&desk, &path);
-    assert_eq!(
-        plan["decisions"][0]["detail"]["reason"], "partly_booked",
-        "{plan}"
-    );
+    assert_eq!(plan["items"][0]["held"], 1, "{plan}");
     let receipt = import(&desk, json!([path]), answer("import"));
-    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert_eq!(receipt["items"][0]["held"], Value::Null, "{receipt}");
     assert_eq!(counted(&desk), (4, 8_000_000_000));
 }
 
@@ -1636,14 +1628,8 @@ fn repeats_in_another_wallet_count_once_and_conflicts_wait_for_an_answer() {
 fn a_covered_or_changed_export_can_be_taken_without_booking_anything_twice() {
     let desk = fresh_book();
     let path = folder(&desk, &[BITSTAMP, BLOCKPIT]);
-    let (plan, _) = folder_plan(&desk, &path);
-    assert_eq!(
-        plan["decisions"][0]["detail"]["reason"], "covered",
-        "{plan}"
-    );
-    assert_eq!(plan["decisions"][0]["files"], json!([2]));
     let taken = json!([{"index":1,"overlap":"import"}]);
-    let receipt = import(&desk, json!([path]), taken.clone());
+    let receipt = import(&desk, json!([path]), json!([]));
     assert_eq!(receipt["imported"], 2, "{receipt}");
     assert_eq!(counted(&desk), (2, 3_000_000_000));
 
@@ -1654,8 +1640,13 @@ fn a_covered_or_changed_export_can_be_taken_without_booking_anything_twice() {
     let corrected =
         stamp_history(&[1, 2, 3]).replacen("0.02000000,BTC,600.00", "0.02500000,BTC,750.00", 1);
     fs::write(path.join("1"), corrected).unwrap();
+    // Another amount for a stored trade is the one thing left to ask: the
+    // wallet cannot hold both, and neither is known to be right.
     let (plan, _) = folder_plan(&desk, &path);
-    assert_eq!(plan["decisions"][0]["need"], "overlap", "{plan}");
+    assert_eq!(
+        plan["decisions"][0]["detail"]["reason"], "changed",
+        "{plan}"
+    );
     let receipt = import(&desk, json!([path]), taken.clone());
     assert_eq!(receipt["imported"], 1, "{receipt}");
     assert_eq!(counted(&desk), (3, 6_000_000_000));
@@ -1668,13 +1659,11 @@ fn a_covered_or_changed_export_can_be_taken_without_booking_anything_twice() {
     // Not even in another wallet.
     fs::write(path.join("1"), stamp_history(&[1, 2])).unwrap();
     let other = |overlap: Value| json!([{"index":1,"wallet":"new","overlap":overlap}]);
-    let (plan, _) = chosen_plan(&desk, json!([path]), other(Value::Null));
-    assert_eq!(
-        plan["decisions"][0]["detail"]["reason"], "excluded",
-        "{plan}"
-    );
-    let (plan, _) = chosen_plan(&desk, json!([path]), other(json!("import")));
-    assert_eq!(plan["items"][0]["imported"], 0, "{plan}");
+    for overlap in [Value::Null, json!("import")] {
+        let (plan, _) = chosen_plan(&desk, json!([path]), other(overlap));
+        assert_eq!(plan["items"][0]["imported"], 0, "{plan}");
+        assert_eq!(plan["decisions"], json!([]), "{plan}");
+    }
 }
 
 #[test]
@@ -1975,4 +1964,434 @@ fn a_statement_from_a_folder_imports_only_as_reviewed_and_never_as_transactions(
     assert_eq!(lines["data"]["lines"].as_array().unwrap().len(), 1);
     let rows = ask(&desk, "ui.transactions.list", &json!({}));
     assert!(!rows.to_string().contains("395"));
+}
+
+fn add_wallet(desk: &Desk, id: &str, label: &str, kind: &str) {
+    desk.change(&format!(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+         VALUES('{id}','w','p','{label}','{kind}','{{}}','2025')"
+    ));
+}
+
+/// A Blockpit export of these rows.
+fn blockpit(rows: &[&str]) -> String {
+    let header = BLOCKPIT.lines().next().unwrap();
+    format!("{header}\n{}\n", rows.join("\n"))
+}
+
+/// An unpriced payment into or out of a wallet of the owner's.
+fn moved(desk: &Desk, id: &str, wallet: &str, way: &str, at: &str, amount: i64) {
+    let kind = if way == "inbound" {
+        "deposit"
+    } else {
+        "withdrawal"
+    };
+    desk.change(&format!(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,fee,kind,raw_json,created_at)
+         VALUES('{id}','w','p','{wallet}','{id}','{id}','{at}','{way}','BTC',{amount},0,'{kind}','{{}}','2025')"
+    ));
+}
+
+fn received(desk: &Desk, id: &str, wallet: &str, at: &str, amount: i64) {
+    moved(desk, id, wallet, "inbound", at, amount);
+}
+
+/// The counted BTC of the whole book in msat.
+fn balance(desk: &Desk) -> i64 {
+    desk.connection()
+        .query_row(
+            "SELECT COALESCE(sum(CASE direction WHEN 'inbound' THEN amount ELSE -amount END),0)
+             FROM transactions WHERE excluded=0 AND asset='BTC'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+const SHARED: &str = "2024-01-02T10:00:00Z,Bitstamp,Trade,EUR,600,BTC,0.02,,,,2";
+const BUY: &str = "2022-05-01T10:00:00Z,Kraken,Trade,EUR,350,BTC,0.01,,,,";
+const SEND: &str = "2022-05-01T18:00:00Z,Kraken,Withdrawal,BTC,0.01,,,,,,";
+
+#[test]
+fn a_tax_tool_fills_the_accounts_the_book_does_not_have() {
+    let desk = fresh_book();
+    let tool = blockpit(&[SHARED, BUY, SEND]);
+    let more = BITSTAMP.lines().last().unwrap();
+    let native = format!(
+        "{BITSTAMP}{}\n",
+        more.replace("2,Main", "3,Main")
+            .replace("2024-01-02", "2024-02-02")
+    );
+    add_wallet(&desk, "cold", "Cold", "address");
+    received(&desk, "in", "cold", "2022-05-01T18:20:00Z", 1_000_000_000);
+    // The exchange's own export goes first, whatever its number is. The
+    // payment Kraken sent on is no second purchase.
+    let path = folder(&desk, &[&tool, &native]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["decisions"], json!([]), "{plan}");
+    let item = &plan["items"][0];
+    assert_eq!(item["label"], "Blockpit", "{plan}");
+    assert_eq!(
+        (&item["imported"], &item["skipped"]),
+        (&json!(2), &json!(1))
+    );
+    assert_eq!(item["in_book"], 1, "{plan}");
+    assert_eq!(item["in_book_wallets"], json!(["Bitstamp"]));
+    assert_eq!(item["save_sync_path"], false);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 4);
+    let tool_rows = || {
+        desk.connection()
+            .query_row(
+                "SELECT count(*), sum(counterparty='Kraken') FROM transactions t
+                 JOIN wallets w ON w.id=t.wallet_id WHERE w.kind='blockpit'",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(tool_rows(), (2, 2));
+
+    // Again, and with a newer row, nothing enters twice.
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["items"][0]["imported"], 0, "{plan}");
+    let later = "2022-06-01T10:00:00Z,Kraken,Trade,EUR,300,BTC,0.011,,,,";
+    fs::write(path.join("1"), blockpit(&[SHARED, BUY, SEND, later])).unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["items"][0]["imported"], 1, "{plan}");
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+    assert_eq!(tool_rows(), (3, 3));
+}
+
+#[test]
+fn clocks_an_hour_apart_never_book_an_account_twice() {
+    // One hour off and without an id, so only the amount and the day agree.
+    let shifted = SHARED.replace("T10:", "T11:").replace(",,,,2", ",,,,");
+    let tool = blockpit(&[&shifted, BUY]);
+    let desk = fresh_book();
+    let path = folder(&desk, &[BITSTAMP, &tool]);
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["items"][1]["in_book"], 1, "{receipt}");
+    assert_eq!(balance(&desk), 3_000_000_000);
+
+    // The tool first and the exchange's own export later: the row that fits
+    // is stored for review, and the one the tool lacks counts.
+    let desk = fresh_book();
+    let path = folder(&desk, &[&tool]);
+    import(&desk, json!([path]), json!([]));
+    let own = BITSTAMP.lines().last().unwrap();
+    let own = own.replace("2,Main", "3,Main").replace("01-02T", "02-02T");
+    fs::write(path.join("1"), format!("{BITSTAMP}{own}\n")).unwrap();
+    let receipt = import(&desk, json!([path]), json!([]));
+    let item = &receipt["items"][0];
+    assert_eq!((&item["imported"], &item["held"]), (&json!(2), &json!(1)));
+    assert_eq!(balance(&desk), 5_000_000_000);
+    // Nor does the same drop again bring it back.
+    let again = import(&desk, json!([path]), json!([]));
+    assert_eq!(again["imported"], 0, "{again}");
+    assert_eq!(balance(&desk), 5_000_000_000);
+    // A purchase at another exchange with the same amount is another one.
+    let desk = fresh_book();
+    let path = folder(&desk, &[&tool.replace("Bitstamp", "Coinbase")]);
+    import(&desk, json!([path]), json!([]));
+    fs::write(path.join("1"), BITSTAMP).unwrap();
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["items"][0]["held"], Value::Null, "{receipt}");
+}
+
+#[test]
+fn a_second_wallet_of_one_tax_tool_never_doubles_the_first() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[&blockpit(&[BUY, SEND])]);
+    import(&desk, json!([path]), json!([]));
+    add_wallet(&desk, "second", "Second", "blockpit");
+    desk.change("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,imported_at) VALUES('b','w','p','second','blockpit_csv','2025')");
+    let own: String = desk
+        .connection()
+        .query_row("SELECT id FROM wallets WHERE label='Blockpit'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let counted = balance(&desk);
+    // New rows and old ones, into the wallet that has none of them.
+    let newer = blockpit(&[
+        BUY,
+        SEND,
+        "2023-06-01T10:00:00Z,Relai,Trade,EUR,300,BTC,0.011,,,,",
+    ]);
+    fs::write(path.join("1"), &newer).unwrap();
+    for wallet in ["second", "new"] {
+        let choice = json!([{"index":1,"wallet":wallet}]);
+        let (plan, _) = chosen_plan(&desk, json!([path]), choice);
+        let item = &plan["items"][0];
+        assert_eq!(item["imported"], 1, "{plan}");
+        assert_eq!((&item["in_book"], &item["skipped"]), (&json!(2), &json!(2)));
+        assert_eq!(item["in_book_wallets"], json!(["Blockpit"]));
+    }
+    let choice = json!([{"index":1,"wallet":"second"}]);
+    import(&desk, json!([path]), choice);
+    assert_eq!(balance(&desk), counted + 1_100_000_000);
+    // Several wallets the tool feeds are the one thing it still asks about.
+    let other = blockpit(&["2025-06-01T10:00:00Z,Relai,Trade,EUR,300,BTC,0.012,,,,"]);
+    fs::write(path.join("1"), other).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(
+        plan["decisions"][0]["detail"]["reason"], "several",
+        "{plan}"
+    );
+    assert!(plan["decisions"][0]["wallets"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(own)));
+
+    // A wallet that keeps only bitcoin takes the bitcoin of a later export.
+    let desk = fresh_book();
+    let path = folder(&desk, &[&blockpit(&[BUY])]);
+    import(&desk, json!([path]), json!([]));
+    let coins = "2022-07-01T10:00:00Z,Kraken,Trade,EUR,300,ETH,0.2,,,,";
+    fs::write(path.join("1"), blockpit(&[BUY, coins, SEND])).unwrap();
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["items"][0]["new_wallet"], false, "{receipt}");
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert_eq!(balance(&desk), 0);
+}
+
+#[test]
+fn a_transfer_that_recurs_every_year_is_no_changed_one() {
+    let desk = fresh_book();
+    let year = |year: &str| SEND.replace("2022", year);
+    let first = blockpit(&[BUY, &year("2022")]);
+    let later = blockpit(&[
+        "2023-04-01T10:00:00Z,Kraken,Trade,EUR,300,BTC,0.012,,,,",
+        &year("2023"),
+        "2023-07-01T10:00:00Z,Kraken,Trade,EUR,300,BTC,0.013,,,,",
+    ]);
+    let path = folder(&desk, &[&first, &later]);
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["imported"], 5, "{receipt}");
+    assert_eq!(counted(&desk).0, 5, "{receipt}");
+}
+
+#[test]
+fn a_payment_passed_on_the_same_day_does_not_hide_the_exchange_it_came_from() {
+    let desk = fresh_book();
+    add_wallet(&desk, "cold", "Cold", "address");
+    received(&desk, "in", "cold", "2022-05-01T18:20:00Z", 1_000_000_000);
+    let sent = "2022-05-01T20:00:00Z";
+    moved(&desk, "out", "cold", "outbound", sent, 1_000_000_000);
+    let later = "2022-06-01T10:00:00Z,Kraken,Trade,EUR,300,BTC,0.011,,,,";
+    let path = folder(&desk, &[&blockpit(&[BUY, SEND, later])]);
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["imported"], 3, "{receipt}");
+}
+
+#[test]
+fn an_exchanges_own_export_wins_over_a_tool_that_leaves_its_account_out() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[&BITSTAMP.replace("2024-", "2023-")]);
+    import(&desk, json!([path]), json!([]));
+    // The tool's file covers the exchange's new one completely.
+    let row = |id: &str| SHARED.replace(",,,,2", &format!(",,,,{id}"));
+    let own = BITSTAMP.replace("2,Main", "7,Main");
+    fs::write(path.join("1"), own).unwrap();
+    fs::write(path.join("2"), blockpit(&[&row("7"), BUY])).unwrap();
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["items"][0]["imported"], 1, "{receipt}");
+    assert_eq!(receipt["items"][1]["imported"], 1, "{receipt}");
+    assert_eq!(balance(&desk), 5_000_000_000);
+}
+
+#[test]
+fn an_account_the_book_has_stays_out_whole() {
+    for (label, kind, at) in [
+        // By name, although no entry matches.
+        ("Kraken Spot", "custom", "2020-01-01T00:00:00Z"),
+        // By one entry, an hour apart, in a wallet of any name.
+        ("Alt", "custom", "2022-05-01T11:00:00Z"),
+    ] {
+        let desk = fresh_book();
+        add_wallet(&desk, "own", label, kind);
+        received(&desk, "a", "own", at, 1_000_000_000);
+        desk.change("UPDATE transactions SET kind='buy'");
+        let second = BUY.replace("05-01", "07-01").replace("0.01,", "0.03,");
+        let path = folder(&desk, &[&blockpit(&[BUY, &second])]);
+        let (plan, _) = folder_plan(&desk, &path);
+        let item = &plan["items"][0];
+        assert_eq!(
+            (&item["imported"], &item["in_book"]),
+            (&json!(0), &json!(2))
+        );
+        assert_eq!(item["in_book_wallets"], json!([label]), "{plan}");
+        assert_eq!(item["new_wallet"], false);
+        assert_eq!(plan["decisions"], json!([]));
+        // Nothing to add makes no wallet and no import run.
+        let before = desk.tables();
+        import(&desk, json!([path]), json!([]));
+        let after = desk.tables();
+        for table in ["wallets", "transactions", "import_batches"] {
+            assert_eq!(before[table], after[table]);
+        }
+    }
+}
+
+#[test]
+fn a_tax_tool_prices_the_payment_its_purchase_became() {
+    let desk = fresh_book();
+    add_wallet(&desk, "cold", "Cold", "address");
+    received(&desk, "in", "cold", "2022-05-01T18:20:00Z", 1_000_000_000);
+    // Paid out at once: the export knows no withdrawal.
+    let path = folder(&desk, &[&blockpit(&[&BUY.replace("Kraken", "Relai")])]);
+    let (plan, args) = folder_plan(&desk, &path);
+    let item = &plan["items"][0];
+    assert_eq!(
+        (&item["label"], &item["updated"], &item["imported"]),
+        (&json!("Cold"), &json!(1), &json!(0)),
+        "{plan}"
+    );
+    let done = apply_folder(&desk, &args);
+    assert_eq!(done["data"]["updated"], 1, "{done}");
+    let stored: (String, String, String, String) = desk
+        .connection()
+        .query_row(
+            "SELECT fiat_value_exact,pricing_provider,counterparty,kind FROM transactions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    let expected = ["350", "Relai", "Relai", "deposit"].map(str::to_owned);
+    assert_eq!([stored.0, stored.1, stored.2, stored.3], expected);
+    assert_eq!(desk.tables()["wallets"].len(), 1);
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["items"][0]["updated"], 0, "{plan}");
+
+    // Two purchases that fit one payment, one that fits two, or one made
+    // after the payment, price none.
+    for (rows, payments, hour) in [(2, 1, 18), (1, 2, 18), (1, 1, 6)] {
+        let desk = fresh_book();
+        add_wallet(&desk, "cold", "Cold", "address");
+        for n in 0..payments {
+            let at = format!("2022-05-01T{hour:02}:2{n}:00Z");
+            received(&desk, &format!("in{n}"), "cold", &at, 1_000_000_000);
+        }
+        let buys = [BUY.to_owned(), BUY.replace("T10", "T11")];
+        let buys: Vec<_> = buys.iter().take(rows).map(String::as_str).collect();
+        let path = folder(&desk, &[&blockpit(&buys)]);
+        let (plan, _) = folder_plan(&desk, &path);
+        assert_eq!(plan["items"][0]["updated"], 0, "{plan}");
+        assert_eq!(plan["items"][0]["imported"], 0, "{plan}");
+    }
+}
+
+#[test]
+fn a_tax_tool_has_one_wallet_and_never_asks_for_it() {
+    for export in [BLOCKPIT, COINTRACKING] {
+        // Other purchases, under their own reference. The same purchase on
+        // another date is a changed one.
+        let years = |a: &str, b: &str| {
+            let moved = export.replace("2023-", a).replace("2024-", b);
+            moved
+                .replace(",200,", &format!(",{},", &a[..4]))
+                .replace(",600,", &format!(",{},", &b[..4]))
+                .replace(",,,,2\n", &format!(",,,,{b}2\n"))
+        };
+        let rows = export.lines().count() - 1;
+        let desk = fresh_book();
+        // A wallet that only shares the name cannot hold the export.
+        add_wallet(&desk, "x", "Blockpit", "custom");
+        // Two years without a shared entry.
+        let first = export.to_owned();
+        let path = folder(&desk, &[&first, &years("2025-", "2026-")]);
+        let (plan, args) = folder_plan(&desk, &path);
+        assert_eq!(plan["decisions"], json!([]), "{plan}");
+        assert_eq!(plan["items"][0]["export_group"], json!([1, 2]), "{plan}");
+        assert_eq!(plan["items"][0]["label"], plan["items"][1]["label"]);
+        let done = apply_folder(&desk, &args);
+        assert_eq!(done["data"]["imported"], 2 * rows, "{done}");
+        assert_eq!(desk.tables()["wallets"].len(), 2);
+
+        // Later years find it, alone or together.
+        fs::write(path.join("1"), years("2027-", "2028-")).unwrap();
+        fs::write(path.join("2"), years("2029-", "2030-")).unwrap();
+        let (plan, args) = folder_plan(&desk, &path);
+        assert_eq!(plan["decisions"], json!([]), "{plan}");
+        assert_eq!(plan["items"][0]["new_wallet"], false, "{plan}");
+        let done = apply_folder(&desk, &args);
+        assert_eq!(done["data"]["imported"], 2 * rows, "{done}");
+        assert_eq!(desk.tables()["wallets"].len(), 2);
+    }
+}
+
+#[test]
+fn a_tool_wallet_stops_reading_its_file_whole_once_rows_stay_out() {
+    let saved = |desk: &Desk| -> bool {
+        desk.connection()
+            .query_row(
+                "SELECT json_extract(config_json,'$.source_file') IS NOT NULL FROM wallets
+                 WHERE kind='blockpit'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    // Its rows stay out for the exchange's wallet, or the exchange's own
+    // export arrives later: either way a refresh would book both.
+    for native_first in [true, false] {
+        let desk = fresh_book();
+        let tool = desk.base_path().join("tool.csv");
+        fs::write(&tool, blockpit(&[BUY])).unwrap();
+        import(&desk, json!([tool]), json!([]));
+        assert!(saved(&desk));
+        let own = desk.base_path().join("own.csv");
+        fs::write(&own, BITSTAMP).unwrap();
+        fs::write(&tool, blockpit(&[SHARED, BUY])).unwrap();
+        let order = if native_first {
+            [&own, &tool]
+        } else {
+            [&tool, &own]
+        };
+        import(&desk, json!([order[0]]), json!([]));
+        let receipt = import(&desk, json!([order[1]]), json!([]));
+        assert_eq!(receipt["items"][0]["sync_stopped"], true, "{receipt}");
+        assert!(!saved(&desk));
+        assert_eq!(balance(&desk), 3_000_000_000);
+    }
+}
+
+#[test]
+fn cointrackings_own_export_with_three_equal_headings_is_read() {
+    let desk = fresh_book();
+    let own = "\"Type\",\"Buy\",\"Cur.\",\"Sell\",\"Cur.\",\"Fee\",\"Cur.\",\"Exchange\",\"Group\",\"Comment\",\"Date\"\n\"Trade\",\"0.01000000\",\"BTC\",\"200.00\",\"EUR\",\"1.00\",\"EUR\",\"Kraken\",\"\",\"\",\"01.02.2023 10:00\"\n";
+    let path = desk.base_path().join("tool.csv");
+    fs::write(&path, own).unwrap();
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(
+        receipt["items"][0]["format"], "cointracking_csv",
+        "{receipt}"
+    );
+    assert_eq!(receipt["items"][0]["save_sync_path"], false);
+    let row: (i64, String, String) = desk
+        .connection()
+        .query_row(
+            "SELECT amount,fiat_value_exact,fiat_currency FROM transactions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, (1_000_000_000, "200.00".into(), "EUR".into()));
+}
+
+#[test]
+fn a_wallet_waiting_for_its_first_export_receives_it() {
+    let desk = fresh_book();
+    add_wallet(&desk, "own", "Sparplan", "21bitcoin");
+    let path = folder(&desk, &[TWENTYONE]);
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["items"][0]["label"], "Sparplan", "{receipt}");
+    assert_eq!(receipt["imported"], 1);
+    assert_eq!(desk.tables()["wallets"].len(), 1);
+    // A second one leaves the choice to the owner.
+    add_wallet(&desk, "b", "Zweitkonto", "21bitcoin");
+    let newer = TWENTYONE.replace("one,01.01", "six,06.01");
+    fs::write(path.join("1"), newer).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["decisions"][0]["need"], "wallet", "{plan}");
 }

@@ -18,7 +18,8 @@ pub(super) struct Conflict {
     pub at: usize,
     pub wallets: BTreeSet<String>,
     pub reason: &'static str,
-    /// It moves the coins of a stored row the file does not otherwise repeat.
+    /// It moves the coins of a stored row the file does not otherwise repeat,
+    /// only told differently.
     pub same_coins: bool,
 }
 
@@ -266,16 +267,25 @@ pub(super) fn evidence(
                 same_coins,
             });
         };
-        if swaps.conflicts(format, f) {
-            conflict(BTreeSet::new(), "reference", true);
-            continue;
-        }
-        if let Some(exchange) = exchange {
+        let reference = swaps.conflicts(format, f);
+        if reference {
+            // Looked at below: the trade is in the book, told differently.
+        } else if let Some(exchange) = exchange {
             let holders = exchange_api::holding(conn, profile, exchange, "", record)?;
             for id in &holders {
                 let stored = lookup(conn, id, record, &fingerprint(id, record))?;
-                if !stored.is_some_and(|stored| compatible(&stored, row, format)) {
-                    conflict([id.clone()].into(), "changed", false);
+                if !(stored.as_ref()).is_some_and(|stored| compatible(stored, row, format)) {
+                    // Another account under the same number is no other
+                    // telling of one movement.
+                    let same = stored.is_some_and(|stored| {
+                        let account = repeat::account(format, &stored);
+                        let one =
+                            account.is_empty() || row.account.is_empty() || account == row.account;
+                        let stored = Terms::of(format.name(), &stored);
+                        one && (stored.zip(Terms::read(format, row)))
+                            .is_some_and(|(stored, row)| stored.same_quantity(&row))
+                    });
+                    conflict([id.clone()].into(), "changed", same);
                 }
             }
             if !holders.is_empty() {
@@ -297,6 +307,11 @@ pub(super) fn evidence(
                 e.insert(Prior::from_rows(rows, format, &receipts))
             }
         };
+        if reference {
+            let same = prior.same_coins(format, row, &receipts);
+            conflict(BTreeSet::new(), "reference", same);
+            continue;
+        }
         let Some(occupied) = prior.slots.get(&Prior::slot(f)) else {
             continue;
         };
@@ -346,7 +361,9 @@ pub(super) fn same_bytes(
 /// The purchases of a tax tool's export that look like a stored purchase
 /// moved to another date: `wallet` holds one the export no longer has, and
 /// the export has one with the same details the wallet never had. Whole
-/// histories and subsets of them do neither.
+/// histories and subsets of them do neither. A transfer can recur with every
+/// detail but its date, such as one withdrawal a year, so for transfers only
+/// dates within the export's own range count as gone.
 pub(super) fn redated(
     conn: &Connection,
     wallet: &str,
@@ -356,15 +373,30 @@ pub(super) fn redated(
     if !format.migration() {
         return Ok(BTreeSet::new());
     }
-    type Dates = (BTreeMap<String, usize>, BTreeSet<String>);
+    #[derive(Default)]
+    struct Dates {
+        incoming: BTreeMap<String, usize>,
+        stored: BTreeSet<String>,
+        transfer: bool,
+    }
     let mut purchases = BTreeMap::<repeat::Proof, Dates>::new();
+    let mut range: Option<(String, String)> = None;
     for Normal { at, record, .. } in records {
         let fields = &record.fields;
+        let date = string(fields, "occurred_at");
+        range = Some(match range {
+            None => (date.clone(), date.clone()),
+            Some((first, last)) => (first.min(date.clone()), last.max(date.clone())),
+        });
         if let Some(key) = repeat::without_date(format, &string(fields, "raw_json")) {
-            let dates = &mut purchases.entry(key).or_default().0;
-            dates.entry(string(fields, "occurred_at")).or_insert(*at);
+            let dates = purchases.entry(key).or_default();
+            dates.incoming.entry(date).or_insert(*at);
+            dates.transfer = ["", "deposit", "withdrawal"].contains(&&*string(fields, "kind"));
         }
     }
+    let Some((first, last)) = range else {
+        return Ok(BTreeSet::new());
+    };
     for row in query_fields(
         conn,
         "SELECT t.occurred_at, t.raw_json FROM transactions t
@@ -373,17 +405,23 @@ pub(super) fn redated(
          WHERE t.wallet_id=?1 AND b.source_format=?2 AND t.raw_json IS NOT NULL",
         params![wallet, format.name()],
     )? {
-        if let Some((_, stored)) = repeat::without_date(format, &string(&row, "raw_json"))
+        if let Some(dates) = repeat::without_date(format, &string(&row, "raw_json"))
             .and_then(|key| purchases.get_mut(&key))
         {
-            stored.insert(string(&row, "occurred_at"));
+            dates.stored.insert(string(&row, "occurred_at"));
         }
     }
     let mut moved = BTreeSet::new();
-    for (incoming, stored) in purchases.into_values() {
+    for Dates {
+        incoming,
+        stored,
+        transfer,
+    } in purchases.into_values()
+    {
         let gone = stored
             .iter()
             .filter(|at| !incoming.contains_key(*at))
+            .filter(|at| !transfer || (&first..=&last).contains(at))
             .count();
         moved.extend(
             incoming
