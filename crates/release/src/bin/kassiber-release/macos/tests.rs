@@ -557,6 +557,18 @@ fn profile_contract() {
 }
 
 #[test]
+fn signed_entitlements_match_the_verified_set_and_allow_the_camera() {
+    let signed = parse_plist(ENTITLEMENTS_PLIST.as_bytes()).unwrap();
+    assert_eq!(signed, app_entitlements());
+    // Without it the hardened runtime refuses the QR scanner's camera without asking.
+    let camera = signed
+        .as_dictionary()
+        .unwrap()
+        .get("com.apple.security.device.camera");
+    assert_eq!(camera, Some(&plist::Value::Boolean(true)));
+}
+
+#[test]
 fn sha1_vectors() {
     assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
     assert_eq!(

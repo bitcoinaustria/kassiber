@@ -27,12 +27,13 @@ that trust root requires a reviewed code change in the release tool
    **Developer ID distribution provisioning profile**,
    authorizing the selected certificate and app Keychain group. No additional
    portal capabilities were needed for the validated production profile;
-   the helper sets the narrow Keychain entitlements during signing.
+   the helper sets the narrow Keychain and camera entitlements during signing.
    The helper requires this profile;
    certificate-only signing would leave Data-Protection-Keychain / operator
    Touch ID unavailable. Only the outer app gets the exact app identifier,
-   team identifier and app-local Keychain group; sidecars/libraries get no
-   entitlements. No debug, library-validation or executable-memory exemptions
+   team identifier, app-local Keychain group and camera entitlement (the QR
+   scanner; without it macOS refuses the camera without asking);
+   sidecars/libraries get no entitlements. No debug, library-validation or executable-memory exemptions
    are inherited from previews. The profile is embedded as public authorization
    material; it does not contain the private signing key. Profile expiry also
    matters for future launches, so record and renew it separately.

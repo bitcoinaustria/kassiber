@@ -50,7 +50,8 @@ const MACHO: [[u8; 4]; 8] = [
     [0xca, 0xfe, 0xba, 0xbf],
     [0xbf, 0xba, 0xfe, 0xca],
 ];
-/// `plistlib.dumps(APP_ENTITLEMENTS)`, byte for byte.
+/// What the outer app is signed with; `app_entitlements` is the same set. Under the hardened
+/// runtime macOS refuses the camera without asking unless the camera entitlement is here.
 pub const ENTITLEMENTS_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
@@ -59,6 +60,8 @@ pub const ENTITLEMENTS_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 \t<string>6Q4R2C3GJK.at.bitcoinaustria.kassiber</string>
 \t<key>com.apple.developer.team-identifier</key>
 \t<string>6Q4R2C3GJK</string>
+\t<key>com.apple.security.device.camera</key>
+\t<true/>
 \t<key>keychain-access-groups</key>
 \t<array>
 \t\t<string>6Q4R2C3GJK.at.bitcoinaustria.kassiber</string>
@@ -98,6 +101,10 @@ fn app_entitlements() -> plist::Value {
     map.insert(
         "com.apple.developer.team-identifier".into(),
         plist::Value::String(TEAM.into()),
+    );
+    map.insert(
+        "com.apple.security.device.camera".into(),
+        plist::Value::Boolean(true),
     );
     map.insert(
         "keychain-access-groups".into(),
