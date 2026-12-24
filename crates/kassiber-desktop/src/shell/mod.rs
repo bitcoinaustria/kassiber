@@ -434,9 +434,11 @@ pub fn page_title(path: &str) -> &'static str {
     intern(t(key))
 }
 
-/// Matches and its transfer tools share a sidebar entry but have distinct headings.
+/// Matches and its tools share a sidebar entry but have distinct headings.
 fn current_page_title(app: &App) -> String {
-    if crate::custody::owns(app.route.path()) && app.route.0 != crate::custody::route::HOME {
+    if app.route.0 == crate::custody::route::PAYMENTS {
+        t("review:payments.title")
+    } else if crate::custody::owns(app.route.path()) && app.route.0 != crate::custody::route::HOME {
         t("review:transfersPage.title")
     } else {
         page_title(app.route.path()).to_owned()

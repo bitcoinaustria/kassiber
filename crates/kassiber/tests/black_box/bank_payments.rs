@@ -239,6 +239,74 @@ fn a_booked_purchase_and_sale_set_basis_and_proceeds_without_the_network_fee() {
 }
 
 #[test]
+fn a_statement_picked_in_the_desktop_is_read_and_its_trade_booked_without_an_import() {
+    let book = book(&[RECEIPT]);
+    let file = book.path("picked.csv");
+    std::fs::write(
+        &file,
+        "Buchungsdatum;Empfänger;Betrag;Währung\n03.03.2025;Alice;-1.000,00;EUR\n",
+    )
+    .unwrap();
+    let kind = "ui.source_funds.bank_lines.p2p_statement";
+    let read = || daemon(&book, kind, json!({"file_path": file}))["data"].clone();
+    let listed = read();
+    assert_eq!(listed["rows"][0]["counterparty_name"], "Alice", "{listed}");
+    let operation = operation(&book, &listed, 0, "aa01");
+    apply(&book, &plan(&book, &[operation]));
+    assert_eq!(
+        book.query_strings("SELECT kind_override||' '||fiat_value_exact FROM transactions"),
+        ["buy 1000.00"]
+    );
+    assert_eq!(read()["rows"], json!([]));
+    let tables = "SELECT name FROM sqlite_master WHERE name LIKE 'bank_statement%'";
+    assert!(book.query_strings(tables).is_empty());
+}
+
+#[test]
+fn a_booked_payment_leaves_its_file_and_an_equal_one_stays() {
+    let book = book(&[RECEIPT, NEAR]);
+    let file = book.path("picked.csv");
+    let head = "Buchungsdatum;Empfänger;Betrag;Währung";
+    let line = "03.03.2025;Alice;-1.000,00;EUR";
+    let kind = "ui.source_funds.bank_lines.p2p_statement";
+    let read = || daemon(&book, kind, json!({"file_path": file}))["data"].clone();
+    std::fs::write(&file, format!("{head}\n{line}\n")).unwrap();
+    let one = read();
+    assert_eq!(one["rows"][0]["candidates"], 2);
+    let booked = plan(&book, &[operation(&book, &one, 0, "aa01")]);
+    assert_eq!(apply(&book, &booked)["data"]["status"], "verified");
+    assert_eq!(read()["rows"], json!([]));
+    // Two equal payments: one of them is the booked one.
+    std::fs::write(&file, format!("{head}\n{line}\n{line}\n")).unwrap();
+    let two = read();
+    assert_eq!(
+        (&two["total"], two["rows"].as_array().unwrap().len()),
+        (&json!(1), 1)
+    );
+    let other = operation(&book, &two, 0, "aa02");
+    assert_eq!(other["trade"]["alone"], true);
+    // Imported later, the file and the saved lines still know that.
+    let args = [
+        "documents",
+        "import-statement",
+        "--file",
+        file.to_str().unwrap(),
+    ];
+    book.machine(&[&args[..], &["--account", "Giro"]].concat());
+    assert_eq!(
+        book.query_strings("SELECT id FROM bank_statement_lines")
+            .len(),
+        2
+    );
+    for source in [json!({"file_path": file}), json!({})] {
+        let left = daemon(&book, kind, source)["data"].clone();
+        assert_eq!(left["total"], 1, "{left}");
+        let other = operation(&book, &left, 0, "aa02");
+        assert_eq!(other["trade"]["alone"], true);
+    }
+}
+
+#[test]
 fn one_payment_never_prices_two_trades() {
     let book = book(&[RECEIPT, NEAR]);
     let event = trade(&book, paid("-1000", "2025-03-03"), "aa01");

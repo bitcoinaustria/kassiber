@@ -4,14 +4,14 @@
 use kassiber_envelope::{dict, get, s, type_name, AppError};
 use kassiber_pyjson::{Key, Value};
 use kassiber_runtime::store::Book;
-use kassiber_transactions::bank_statements::{Command, KINDS};
+use kassiber_transactions::bank_statements::{Command, KINDS, P2P_STATEMENT};
 
 pub fn handles(kind: &str) -> bool {
-    KINDS.iter().any(|(k, _)| *k == kind)
+    kinds().any(|k| k == kind)
 }
 
 pub fn kinds() -> impl Iterator<Item = &'static str> {
-    KINDS.iter().map(|(kind, _)| *kind)
+    KINDS.iter().map(|(kind, _)| *kind).chain([P2P_STATEMENT])
 }
 
 /// A statement picked in Smart Import: `inbox` names it by the preview's

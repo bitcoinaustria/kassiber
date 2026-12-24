@@ -5,7 +5,7 @@ use kassiber_envelope::{get, py_str};
 use kassiber_pyjson::Value;
 use kassiber_store::{optional, rusqlite::Connection, Book};
 use kassiber_transactions::{
-    bank_statements::{execute, matching, store, Command},
+    bank_statements::{execute, matching, store, Command, P2P_STATEMENT},
     kinds::unclassified,
     Scope,
 };
@@ -383,4 +383,179 @@ fn a_payment_that_cannot_be_compared_says_why_without_stopping_the_others() {
         .unwrap();
     let huge = PAID.replace("-1000", "-999999999999999.99");
     assert_eq!(rows(&ask(conn, &huge, 3).unwrap()), ["0/0"]);
+}
+
+/// The desktop's answer for a statement file, or for the saved lines.
+fn statement(conn: &Connection, file: Option<&Path>, offset: usize) -> Value {
+    let args = kassiber_envelope::dict([
+        (
+            "file_path",
+            file.map_or(Value::Null, |f| Value::from(f.to_str().unwrap())),
+        ),
+        ("offset", offset.into()),
+    ]);
+    let command = Command::from_args(P2P_STATEMENT, &args).unwrap();
+    execute(conn, &SCOPE, Path::new("unused"), &command).unwrap()
+}
+
+/// `counterparty rivals alone` of every listed payment.
+fn listed(answer: &Value) -> Vec<String> {
+    list(answer, "rows")
+        .iter()
+        .map(|row| {
+            let trade = &list(row, "movements")[0];
+            let trade = get(get(trade, "operation").unwrap(), "trade").unwrap();
+            [
+                text(row, "counterparty_name"),
+                text(row, "rivals"),
+                text(trade, "alone"),
+            ]
+            .join(" ")
+        })
+        .collect()
+}
+
+const HEAD: &str = "Buchungsdatum;Empfänger;Verwendungszweck;Bankreferenz;Betrag;Währung\n";
+
+#[test]
+fn a_statement_file_lists_only_payments_a_movement_fits_and_saves_nothing() {
+    let (dir, book) = book(&[("receipt", "deposit", 2_000_000_000)]);
+    let conn = book.connection();
+    let file = dir.path().join("statement.csv");
+    let write = |lines: &str| std::fs::write(&file, format!("{HEAD}{lines}")).unwrap();
+    // No account is asked for. Rent has the right date but no such price, and
+    // a line in another currency is only counted.
+    write(
+        "03.03.2025;Alice;Trade;A;-1.000,00;EUR
+03.03.2025;Landlord;Rent;B;-90,00;EUR
+03.03.2025;Shop;Dollars;C;-1.000,00;USD
+01.05.2025;Bob;Later;D;-1.000,00;EUR
+",
+    );
+    let alone = statement(conn, Some(&file), 0);
+    assert_eq!(listed(&alone), ["Alice 0 False"]);
+    assert_eq!(text(&alone, "total"), "4");
+    assert_eq!(text(&alone, "next_offset"), "None");
+    let skipped = get(&alone, "skipped").unwrap();
+    assert_eq!(text(skipped, "other_currency"), "1");
+    assert!(!store::tables_present(conn).unwrap());
+    // The counterparty is for the owner's screen only.
+    let for_ai = kassiber_transactions::bank_statements::ai_projection(&alone);
+    assert!(!format!("{for_ai:?}").contains("Alice"));
+    // Another payment of the same money, or one that wants the same receipt.
+    write(
+        "03.03.2025;Alice;Trade;A;-1.000,00;EUR
+04.03.2025;Carol;Trade;B;-1.000,00;EUR
+03.03.2025;Dave;Trade;C;-990,00;EUR
+",
+    );
+    let rivals = statement(conn, Some(&file), 0);
+    assert_eq!(
+        listed(&rivals),
+        ["Carol 2 True", "Alice 2 True", "Dave 2 True"]
+    );
+}
+
+#[test]
+fn a_file_line_that_was_imported_before_is_the_same_payment() {
+    let (dir, book) = book(&[("receipt", "deposit", 2_000_000_000)]);
+    let conn = book.connection();
+    let file = dir.path().join("statement.csv");
+    std::fs::write(
+        &file,
+        format!("{HEAD}03.03.2025;Alice;Trade;A;-1.000,00;EUR\n"),
+    )
+    .unwrap();
+    let import = kassiber_envelope::dict([
+        ("file_path", Value::from(file.to_str().unwrap())),
+        ("account", "Giro".into()),
+    ]);
+    let command = Command::from_args("ui.documents.import_statement", &import).unwrap();
+    execute(conn, &SCOPE, &dir.path().join("attachments"), &command).unwrap();
+    for source in [Some(file.as_path()), None] {
+        assert_eq!(
+            listed(&statement(conn, source, 0)),
+            ["Alice 0 False"],
+            "{source:?}"
+        );
+    }
+    let id: String = conn
+        .query_row("SELECT id FROM bank_statement_lines", [], |r| r.get(0))
+        .unwrap();
+    matching::reject(conn, &SCOPE, &[id], &["receipt".into()]).unwrap();
+    assert!(listed(&statement(conn, Some(&file), 0)).is_empty());
+}
+
+#[test]
+fn equal_lines_of_two_accounts_are_told_apart_only_by_a_file_that_names_its_account() {
+    let (dir, book) = book(&[("receipt", "deposit", 2_000_000_000)]);
+    let conn = book.connection();
+    let file = dir.path().join("statement.xml");
+    // The name contains an account number.
+    let write = |account: &str| {
+        let own = match account {
+            "" => String::new(),
+            iban => format!("<Acct><Id><IBAN>{iban}</IBAN></Id></Acct>"),
+        };
+        let line = r#"<Ntry><Amt Ccy="EUR">1000.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2025-03-03</Dt></BookgDt><NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Alice AT611904300234573201</Nm></Cdtr></RltdPties></TxDtls></NtryDtls></Ntry>"#;
+        let name = "urn:iso:std:iso:20022:tech:xsd:camt.053.001.02";
+        std::fs::write(&file, format!(r#"<Document xmlns="{name}"><BkToCstmrStmt><Stmt>{own}{line}</Stmt></BkToCstmrStmt></Document>"#)).unwrap();
+    };
+    let accounts = ["AT611904300234573201", "DE89370400440532013000"];
+    for account in accounts {
+        write(account);
+        let import = kassiber_envelope::dict([("file_path", Value::from(file.to_str().unwrap()))]);
+        let command = Command::from_args("ui.documents.import_statement", &import).unwrap();
+        execute(conn, &SCOPE, &dir.path().join("attachments"), &command).unwrap();
+    }
+    let line = |answer: &Value| text(get(&list(answer, "rows")[0], "payment").unwrap(), "line_id");
+    for account in accounts {
+        write(account);
+        let sql = "SELECT id FROM bank_statement_lines WHERE account_id=?";
+        let id: String = conn.query_row(sql, [account], |r| r.get(0)).unwrap();
+        assert_eq!(line(&statement(conn, Some(&file), 0)), id);
+    }
+    write("");
+    let open = statement(conn, Some(&file), 0);
+    assert_eq!(line(&open), "None");
+    assert!(!format!("{open:?}").contains(accounts[0]));
+}
+
+#[test]
+fn a_long_statement_goes_on_after_a_page_and_knows_rivals_of_the_next_one() {
+    let ids: Vec<_> = (0..60).map(|i| format!("t{i}")).collect();
+    let movements: Vec<_> = ids
+        .iter()
+        .map(|id| (id.as_str(), "deposit", 2_000_000_000))
+        .collect();
+    let (dir, book) = book(&movements);
+    let conn = book.connection();
+    // One receipt every ten days, and one payment for each.
+    conn.execute_batch(
+        "UPDATE transactions SET occurred_at=strftime('%Y-%m-%dT10:00:00Z','2025-03-03','-'||(10*substr(id,2))||' days')",
+    )
+    .unwrap();
+    let day = |i: i64| -> String {
+        conn.query_row(
+            "SELECT strftime('%d.%m.%Y','2025-03-03','-'||?||' days')",
+            [i],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let mut lines: String = (0..60)
+        .map(|i| format!("{};P{i};Trade;R{i};-1.000,00;EUR\n", day(10 * i)))
+        .collect();
+    // Two days before the last payment of the first page.
+    lines += &format!("{};Twin;Trade;T;-1.000,00;EUR\n", day(492));
+    let file = dir.path().join("statement.csv");
+    std::fs::write(&file, format!("{HEAD}{lines}")).unwrap();
+    let first = statement(conn, Some(&file), 0);
+    assert_eq!(list(&first, "rows").len(), 50);
+    assert_eq!(listed(&first)[49], "P49 1 True");
+    assert_eq!(text(&first, "next_offset"), "50");
+    let second = statement(conn, Some(&file), 50);
+    assert_eq!(listed(&second)[..2], ["Twin 1 True", "P50 0 False"]);
+    assert_eq!(list(&second, "rows").len(), 11);
+    assert_eq!(text(&second, "next_offset"), "None");
 }
