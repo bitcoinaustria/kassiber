@@ -14,6 +14,7 @@ use std::collections::{BTreeSet, HashMap};
 
 mod book;
 mod columns;
+mod phrase;
 mod plan;
 mod read;
 mod rows;
@@ -111,6 +112,7 @@ struct Matched {
 }
 
 fn matched(path: &str, plan: &Plan, memory: &Memory) -> Result<Matched, AppError> {
+    phrase::screen(path)?;
     let table = read::table(path, plan, memory)?;
     let stored = memory.plan(&table.key);
     let columns = Columns::of(&table, plan, stored.as_ref(), memory)?;

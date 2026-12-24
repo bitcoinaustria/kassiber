@@ -5,6 +5,23 @@ use super::*;
 /// `OrderDate` is `order date`.
 pub(super) fn split(raw: &str) -> Vec<String> {
     let mut spaced = String::new();
+    // `mBTC` is one word, not `m` and `BTC`. A unit is spelled as its code,
+    // and one that is not known keeps a mark ([`odd_unit`]).
+    let raw = &raw
+        .split_inclusive(|c: char| !c.is_alphanumeric())
+        .map(|part| {
+            let word = part.trim_end_matches(|c: char| !c.is_alphanumeric());
+            match values::ticker(word) {
+                Some(code) if values::bitcoin(&code) && word.len() > 3 => {
+                    format!(" {} {}", code.to_lowercase(), &part[word.len()..])
+                }
+                None if values::odd_unit(word) => {
+                    format!(" {ODD}{} {}", word.to_lowercase(), &part[word.len()..])
+                }
+                _ => part.to_owned(),
+            }
+        })
+        .collect::<String>();
     let mut lower = false;
     for c in raw.chars() {
         if lower && c.is_uppercase() {
@@ -35,6 +52,19 @@ pub(super) fn split(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// Marks a word that counts bitcoin in an unknown way.
+const ODD: &str = "odd";
+/// Whether a header counts bitcoin in a way Kassiber does not know: a word
+/// like `nBTC`, or a known unit with a factor beside it (`Tsd. Sats`).
+pub(super) fn odd_unit(words: &[String]) -> bool {
+    let factor = "k|m|u|n|tsd|thousand|tausend|mio|million|millionen|milli|micro|mikro|kilo|mega|\
+        x10|x100|x1000|10|100|1000|1000000";
+    words.iter().any(|w| w.starts_with(ODD) && w.len() > 5)
+        || words
+            .iter()
+            .any(|w| values::ticker(w).is_some_and(|code| values::bitcoin(&code)))
+            && words.iter().any(|w| factor.split('|').any(|f| f == w))
+}
 /// Header phrases, best first. `*` stands for the rest of a compound word
 /// (`*gebuehr*`); every other word must match whole. `=in` is a whole header.
 const HEADERS: &[(Field, u8, &str)] = &[
@@ -89,7 +119,7 @@ const HEADERS: &[(Field, u8, &str)] = &[
     (
         Field::Amount,
         65,
-        "btc|bitcoin|sats|sat|satoshi|satoshis|lbtc|xbt",
+        "btc|bitcoin|sats|sat|satoshi|satoshis|lbtc|xbt|mbtc|bits|ksats|msat|odd*",
     ),
     (
         Field::Received,
@@ -252,6 +282,9 @@ pub(super) fn quiet(words: &[String]) -> bool {
 }
 /// The coin or currency a header names (`Betrag BTC`, `Fee (EUR)`).
 pub(super) fn unit(words: &[String]) -> Option<String> {
+    if odd_unit(words) {
+        return None;
+    }
     words.iter().rev().find_map(|w| values::ticker(w))
 }
 /// Whether a header says its totals leave the fee out or have it in them.
@@ -371,14 +404,39 @@ pub(super) fn label(raw: &str) -> Label {
         .unwrap_or(Label::Unknown)
 }
 
-/// A row the provider says never happened.
-pub(super) fn void(status: &str) -> bool {
-    const VOID: &str = "cancel*|fail*|reject*|expired|pending|declined|storn*|abgebrochen|\
-        abgelehnt|fehlgeschlagen|ausstehend|offen|open|abgelaufen|unfilled|revers*";
-    any(VOID, &split(status))
+/// What a status says about its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum State {
+    /// It happened.
+    Final,
+    /// It did not, or not yet.
+    Not,
+    Unknown,
+}
+/// Every word must say so: `not completed` and `completed, refunded` do not.
+const FINAL: &str = "completed|complete|confirmed|done|executed|filled|success|successful|\
+    successfully|succeeded|settled|closed|ok|paid|finished|final|finalized|processed|credited|\
+    abgeschlossen|ausgefuehrt|bestaetigt|erfolgreich|erledigt|gebucht|verbucht|bezahlt|\
+    durchgefuehrt|fertig|gutgeschrieben";
+const NOT_FINAL: &str = "cancel*|fail*|reject*|expire*|pending|declined|storn*|abgebrochen|\
+    abgelehnt|fehlgeschlagen|ausstehend|offen|open|abgelaufen|unfilled|revers*|refund*|error|\
+    fehler*|processing|bearbeitung|progress|await*|wait*|warten*|wartend|hold|held|queued|\
+    scheduled|geplant|submitted|draft|entwurf|chargeback|disput*|unpaid|unbezahlt|void|voided|\
+    deleted|geloescht|erstatt*|zurueck*|rueck*|unconfirmed|unbestaetigt|incomplete|\
+    unvollstaendig|not|nicht|no|kein*|abort*|denied|invalid|ungueltig|blocked|gesperrt";
+pub(super) fn state(status: &str) -> State {
+    let words = split(status);
+    let last = |word: &String| FINAL.split('|').any(|known| known == word);
+    if any(NOT_FINAL, &words) {
+        State::Not
+    } else if !words.is_empty() && words.iter().all(last) {
+        State::Final
+    } else {
+        State::Unknown
+    }
 }
 pub(super) fn status_header(words: &[String]) -> bool {
-    any("status|state|zustand", words)
+    any("*status*|state|zustand", words)
 }
 /// A closing line (`Summe`, `Total`) is no transaction.
 pub(super) fn sum_line(cell: &str) -> bool {

@@ -377,6 +377,254 @@ fn key_material_is_refused() {
 }
 
 #[test]
+fn a_phrase_of_few_words_is_refused_by_its_checksum() {
+    let refused = |text: &str| {
+        on_disk(text.as_bytes(), |path| {
+            answer(path, &Plan::default(), None, &euro())
+        })
+        .is_err()
+    };
+    let column = |header: &str, words: &[&str], more: &str| {
+        let rows: String = words
+            .iter()
+            .map(|word| format!("2025-01-02,Kauf,0.01,{word}\n"))
+            .collect();
+        format!("Date,Type,Amount BTC,{header}\n{rows}{more}")
+    };
+    let valid = [vec!["abandon"; 11], vec!["about"]].concat();
+    assert!(refused(&column("Info", &valid, "")));
+    // Under a header, or before labels, that are on the list themselves.
+    assert!(refused(&column("Phrase", &valid, "")));
+    assert!(refused(&column(
+        "Info",
+        &valid,
+        "2025-01-02,Kauf,0.01,Deposit\n"
+    )));
+    // Twice, one word per column, and over a block of cells.
+    assert!(refused(&column("Info", &valid.repeat(2), "")));
+    let across = format!(
+        "Date,Type,Amount BTC{}\n2025-01-02,Kauf,0.01,{}\n",
+        ",x".repeat(12),
+        valid.join(",")
+    );
+    assert!(refused(&across));
+    let block: String = valid
+        .chunks(4)
+        .map(|words| format!("2025-01-02,Kauf,0.01,{}\n", words.join(",")))
+        .collect();
+    assert!(refused(&format!("Date,Type,Amount BTC,x,x,x,x\n{block}")));
+    // Without a valid checksum it is a column that repeats a word.
+    assert!(!refused(&column("Info", &["abandon"; 12], "")));
+    // Row types meet a checksum by chance all the time; they are no phrase.
+    let kinds = [
+        "Deposit", "Sell", "Receive", "Sell", "Sell", "Deposit", "Receive",
+    ];
+    let types: String = (0..200)
+        .map(|at| format!("2025-01-02,{},0.01\n", kinds[at * at % 7]))
+        .collect();
+    assert!(!refused(&format!("Date,Type,Amount BTC\n{types}")));
+}
+
+fn units(header: &str, figures: [&str; 2]) -> Json {
+    suggest(&format!(
+        "Date,Type,{header}\n2025-01-02 10:00,Deposit,{}\n2025-01-03 10:00,Withdrawal,{}\n",
+        figures[0], figures[1]
+    ))
+}
+
+#[test]
+fn a_unit_in_the_header_is_converted_exactly() {
+    for (header, figures, unit, amounts) in [
+        (
+            "Amount (mBTC)",
+            ["1.5", "0.5"],
+            "mBTC",
+            ["0.0015", "0.0005"],
+        ),
+        ("Amount mBTC", ["150000", "50000"], "mBTC", ["150", "50"]),
+        ("mBTC", ["1.5", "0.5"], "mBTC", ["0.0015", "0.0005"]),
+        (
+            "Menge (µBTC)",
+            ["1500", "20"],
+            "bits",
+            ["0.0015", "0.00002"],
+        ),
+        ("Amount uBTC", ["1500", "20"], "bits", ["0.0015", "0.00002"]),
+        (
+            "Amount in bits",
+            ["1500", "20.5"],
+            "bits",
+            ["0.0015", "0.0000205"],
+        ),
+        ("kSats", ["150", "2.5"], "kSats", ["0.0015", "0.000025"]),
+        (
+            "amount_msat",
+            ["150000", "1"],
+            "msat",
+            ["0.0000015", "0.00000000001"],
+        ),
+        (
+            "Amount (msat)",
+            ["150000", "50000"],
+            "msat",
+            ["0.0000015", "0.0000005"],
+        ),
+        (
+            "Betrag (Satoshi)",
+            ["150000", "50000"],
+            "SATS",
+            ["0.0015", "0.0005"],
+        ),
+    ] {
+        let found = units(header, figures);
+        assert_eq!(found["columns"][2]["unit"], unit, "{header}");
+        assert_eq!(booked(&found, "amount"), amounts, "{header}");
+        // The plan carries the unit, and says the same when it comes back.
+        let text = format!(
+            "Date,Type,{header}\n2025-01-02 10:00,Deposit,{}\n2025-01-03 10:00,Withdrawal,{}\n",
+            figures[0], figures[1]
+        );
+        let again = ask(&text, found["plan"].clone(), &euro());
+        assert_eq!(found["booked"], again["booked"], "{header}");
+    }
+    // Finer than a millisatoshi is no amount the book can hold.
+    let fine = units("Amount msat", ["1.5", "2"]);
+    assert_eq!(booked(&fine, "reason"), ["amount", "-"]);
+}
+
+#[test]
+fn a_unit_kassiber_does_not_know_is_asked_with_the_others_beside_it() {
+    for header in [
+        "Amount WBTC",
+        "nBTC Amount",
+        "Betrag in Tsd. Sats",
+        "Amount (k sats)",
+        "Amount MSats",
+        "Sats x1000",
+    ] {
+        let open = units(header, ["1.5", "0.5"]);
+        assert_eq!(questions(&open), ["unit"], "{header}");
+        assert_eq!(open["counts"]["ready"], 0, "{header}");
+        assert_eq!(open["questions"][0]["suggestion"], Json::Null, "{header}");
+        let options = open["questions"][0]["options"].as_array().unwrap();
+        for unit in ["BTC", "SATS", "mBTC", "bits", "kSats", "msat", "1M sats"] {
+            assert!(options.contains(&json!(unit)), "{header} {unit}");
+        }
+    }
+    let text = "Date,Type,Amount MSats\n2025-01-02,Deposit,1.5\n";
+    assert_eq!(booked(&with_unit(text, 2, "1M sats"), "amount"), ["0.015"]);
+    assert_eq!(booked(&with_unit(text, 2, "mBTC"), "amount"), ["0.0015"]);
+}
+
+#[test]
+fn a_unit_beside_or_inside_the_cell_counts_for_its_row() {
+    let found = suggest("Date,Type,Amount,Unit\n2025-01-02,Deposit,1500000,sats\n2025-01-03,Withdrawal,0.5,BTC\n2025-01-04,Deposit,7,mBTC\n2025-01-04,Deposit,7000,msat\n");
+    assert_eq!(
+        booked(&found, "amount"),
+        ["0.015", "0.5", "0.007", "0.00000007"]
+    );
+    let known = "2025-01-02,Deposit,7 mBTC\n2025-01-03,Withdrawal,150 kSats\n".repeat(5);
+    let cells = suggest(&format!(
+        "Date,Type,Amount\n{known}2025-01-04,Deposit,2 xBTC\n"
+    ));
+    assert_eq!(booked(&cells, "amount")[..2], ["0.007", "0.0015"]);
+    assert_eq!(booked(&cells, "status")[10], "error");
+}
+
+#[test]
+fn a_fee_and_a_price_keep_their_own_unit() {
+    let fee = "Date,Type,Amount BTC,Fee (mBTC)\n2025-01-03,Withdrawal,0.05,0.2\n";
+    let sent = answered(fee, "amount_includes_fee", json!(false));
+    assert_eq!(booked(&sent, "fee"), ["0.0002"]);
+    let unknown = suggest("Date,Type,Amount BTC,Fee nBTC\n2025-01-03,Withdrawal,0.05,0.2\n");
+    assert_eq!(unknown["questions"][0]["kind"], "unit");
+    assert_eq!(unknown["questions"][0]["column"], 3);
+    // A fee without a unit is counted like the amount.
+    let same = "Date,Type,Amount mBTC,Fee\n2025-01-03,Withdrawal,50,0.2\n";
+    let same = answered(same, "amount_includes_fee", json!(false));
+    assert_eq!(booked(&same, "fee"), ["0.0002"]);
+    // 60 EUR for a thousandth of a coin.
+    let price = "Date,Type,Amount mBTC,Price EUR per mBTC\n2025-01-02,Buy,10,60\n";
+    let mut plan = suggest(price)["plan"].clone();
+    plan["columns"][3] = json!({"index": 3, "field": "price", "unit": "EUR"});
+    assert_eq!(booked(&ask(price, plan, &euro()), "total"), ["600.00"]);
+}
+
+#[test]
+fn a_row_that_is_not_final_is_never_booked_and_an_unknown_status_is_asked() {
+    let file = |header: &str, states: &[&str]| -> String {
+        let rows: String = states
+            .iter()
+            .enumerate()
+            .map(|(at, state)| format!("2025-01-{:02},Deposit,0.{},{state}\n", at + 1, at + 1))
+            .collect();
+        format!("Date,Type,Amount BTC,{header}\n{rows}")
+    };
+    let not_final = [
+        "In Bearbeitung",
+        "Processing",
+        "Pending",
+        "Refunded",
+        "Error",
+        "Awaiting payment",
+        "Reversed",
+        "Expired",
+        "offen",
+        "Fehlgeschlagen",
+        "Not completed",
+        "Unconfirmed",
+        "Completed (refunded)",
+        "Storniert",
+        "On hold",
+        "Nicht ausgeführt",
+    ];
+    for state in not_final {
+        let found = suggest(&file("Status", &["Completed", state]));
+        assert_eq!(booked(&found, "status"), ["ready", "skipped"], "{state}");
+    }
+    for state in [
+        "Completed",
+        "Successfully completed",
+        "Ausgeführt",
+        "bestätigt",
+        "Filled",
+    ] {
+        assert_eq!(
+            suggest(&file("Order Status", &[state]))["counts"]["ready"],
+            1,
+            "{state}"
+        );
+    }
+    // Anything else, a blank and a number included, waits for the user.
+    for state in ["Partially filled", "Teilweise", "", "1"] {
+        let text = file("Status", &["Completed", state]);
+        let open = suggest(&text);
+        assert_eq!(booked(&open, "status"), ["ready", "open"], "{state:?}");
+        assert_eq!(open["questions"][0]["value"], state);
+        assert_eq!(open["questions"][0]["options"], json!(["final", "skip"]));
+        let final_ = answered(&text, "kinds", json!({state: "final"}));
+        assert_eq!(final_["counts"]["ready"], 2, "{state:?}");
+        let skipped = answered(&text, "kinds", json!({state: "skip"}));
+        assert_eq!(skipped["counts"]["skipped"], 1, "{state:?}");
+        // The plan sent back asks again.
+        assert_eq!(
+            ask(&text, open["plan"].clone(), &euro())["counts"]["open"],
+            1
+        );
+    }
+    // Under another name, and as a note, it still says so.
+    let other = suggest(&file("Ergebnis", &["Completed", "Pending"]));
+    assert_eq!(booked(&other, "status"), ["ready", "skipped"]);
+    let text = file("Status", &["Completed", "Pending"]);
+    let mut plan = suggest(&text)["plan"].clone();
+    plan["columns"][3]["field"] = json!("note");
+    assert_eq!(
+        booked(&ask(&text, plan, &euro()), "status"),
+        ["ready", "skipped"]
+    );
+}
+
+#[test]
 fn a_plan_keeps_one_column_per_field_and_refuses_what_it_does_not_know() {
     let plan = Plan::parse(&json!({"columns": [
         {"index": 1, "field": "amount", "unit": "BTC"},

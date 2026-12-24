@@ -51,7 +51,7 @@ pub(super) struct Columns {
     pub signed: bool,
     /// So are some totals: money went the other way than the coins.
     pub signed_total: bool,
-    pub status: Option<usize>,
+    pub status: Vec<usize>,
     /// Whether a total in money has the fee in it; `None` asks.
     pub total_has_fee: Option<bool>,
 }
@@ -100,7 +100,8 @@ fn score(field: Field, words: &[String], shape: &Shape, unit: Option<&str>) -> (
         Some(unit) if field.coins() && values::fiat(unit) => return (0, false),
         Some(unit) if field.money() && values::bitcoin(unit) => {
             // `Price BTC` is the price of a bitcoin, not one in bitcoin.
-            if field == Field::Total || named == 0 {
+            // A price for another unit is no price per coin.
+            if field == Field::Total || named == 0 || values::per_coin(unit) != Some("1") {
                 return (0, false);
             }
         }
@@ -140,6 +141,10 @@ fn score(field: Field, words: &[String], shape: &Shape, unit: Option<&str>) -> (
 fn unit_hint(at: usize, words: &[Vec<String>], shapes: &[Shape]) -> Option<String> {
     if let Some(unit) = words::unit(&words[at]) {
         return Some(unit);
+    }
+    // An unknown count of bitcoin is still bitcoin.
+    if words::odd_unit(&words[at]) {
+        return Some("BTC".into());
     }
     let codes = |at: usize| shapes.get(at).filter(|s| s.mostly(s.codes));
     // `0.01, BTC, 600`: the ticker belongs to the figure before it.
@@ -306,9 +311,21 @@ impl Columns {
                 }
             })
             .collect::<Vec<_>>();
-        let status = list.iter().position(|c| {
-            c.field == Field::Ignore && words::status_header(&c.words) && c.shape.numbers == 0
-        });
+        // Also a status the user keeps as the note, or one under a name of
+        // its own whose every word is one.
+        let states = |c: &Column| {
+            let known = |text: &String| words::state(text) != words::State::Unknown;
+            !c.shape.labels.is_empty() && c.shape.labels.iter().all(known)
+        };
+        let status = (0..list.len())
+            .filter(|at| {
+                let c: &Column = &list[*at];
+                matches!(c.field, Field::Ignore | Field::Note | Field::Counterparty)
+                    && c.shape.filled > 0
+                    && c.shape.dates + c.shape.clocks + c.shape.txids == 0
+                    && (words::status_header(&c.words) || states(c))
+            })
+            .collect();
         let mut columns = Self {
             list,
             headers: table.headers.clone(),
@@ -553,6 +570,14 @@ impl Columns {
                     .is_none_or(|(_, f)| f.bytes().all(|b| b == b'0'))
         });
         let most = numbers.iter().map(Number::rough).fold(0., f64::max);
+        if stated.is_none() && words::odd_unit(&self.list[at].words) {
+            return Unit::Open(values::COIN_UNITS.map(String::from).to_vec(), None);
+        }
+        // A rarer unit is written on purpose.
+        let plain = |code: &str| matches!(code, "BTC" | "LBTC" | "SATS");
+        if let Some(unit) = stated.as_ref().filter(|unit| !plain(unit)) {
+            return Unit::Is(unit.clone());
+        }
         let ask = |likely: &str| {
             let mut choices = vec!["BTC".to_owned(), "SATS".to_owned()];
             if codes.contains("LBTC") || stated.as_deref() == Some("LBTC") {
@@ -575,8 +600,8 @@ impl Columns {
                 stated.map_or(Unit::Row(None), Unit::Is)
             };
         }
-        // Rows that say SATS or BTC themselves need no further word.
-        if codes.contains("SATS") && stated.is_none() {
+        // Rows that name their unit themselves need no further word.
+        if codes.iter().any(|c| values::per_coin(c) != Some("1")) && stated.is_none() {
             return Unit::Row(None);
         }
         let symbols = numbers.iter().all(|n| n.unit.is_some());
@@ -611,8 +636,7 @@ impl Columns {
             return;
         };
         let scale = match &self.list[amount].unit {
-            Unit::Is(unit) if unit == "SATS" => 1e-8,
-            Unit::Is(_) => 1.,
+            Unit::Is(unit) => values::share(unit),
             _ => return,
         };
         let price = |figure: f64| (2_000. ..2_000_000.).contains(&figure);
@@ -664,8 +688,10 @@ impl Columns {
                 .ok()
                 .filter(|n| *n > 0.)
         };
-        let sats = |unit: &Unit| matches!(unit, Unit::Is(unit) if unit == "SATS");
-        let scale = amount.map_or(1., |at| if sats(&self.list[at].unit) { 1e-8 } else { 1. });
+        let scale = amount.map_or(1., |at| match &self.list[at].unit {
+            Unit::Is(unit) => values::share(unit),
+            _ => 1.,
+        });
         let rows: Vec<_> = table
             .lines()
             .filter_map(|line| {
@@ -688,7 +714,9 @@ impl Columns {
                 fee_money &= total.is_some_and(|total| share(*fee, total));
                 fee_coins &= coins.is_some_and(|coins| share(*fee * scale, coins));
             }
-            self.list[at].unit = if self.at(Field::FeeAsset).is_some() {
+            self.list[at].unit = if named.is_none() && words::odd_unit(&self.list[at].words) {
+                Unit::Open(values::COIN_UNITS.map(String::from).to_vec(), None)
+            } else if self.at(Field::FeeAsset).is_some() {
                 Unit::Row(named)
             } else if let Some(unit) = named {
                 Unit::Is(unit)
@@ -844,6 +872,10 @@ impl Columns {
                         .collect(),
                     _ => vec![],
                 };
+                if matches!(&column.unit, Unit::Open(open, _) if open.len() == values::COIN_UNITS.len()) {
+                    choices.retain(|c| !values::bitcoin(c));
+                    choices.splice(0..0, values::COIN_UNITS.map(String::from));
+                }
                 if let Some(unit) = &unit {
                     choices.retain(|c| c != unit);
                     choices.insert(0, unit.clone());

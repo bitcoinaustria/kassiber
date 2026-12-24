@@ -4,9 +4,9 @@
 //! shape; this module only decides which cell is which.
 use super::*;
 use columns::Unit;
-use plan::{incoming, NoType, TYPES};
+use plan::{incoming, NoType, FINAL, TYPES};
 use read::Line;
-use words::Label;
+use words::{Label, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Status {
@@ -24,6 +24,8 @@ pub(super) struct Row {
     pub status: Status,
     pub reason: Option<&'static str>,
     label: String,
+    /// The status a question is about.
+    status_text: Option<String>,
     date: Option<String>,
     kind: Option<&'static str>,
     direction: Option<&'static str>,
@@ -137,7 +139,7 @@ pub(super) fn common_unit(rows: &[Row], field: Field) -> Option<String> {
 pub(super) fn sample(rows: &[Row], limit: usize) -> Vec<&Row> {
     let kind = |row: &Row| {
         let label = if row.reason == Some("label") {
-            ledger::key(&row.label)
+            format!("{:?}{}", row.status_text, ledger::key(&row.label))
         } else {
             String::new()
         };
@@ -168,9 +170,12 @@ enum Stop {
 }
 
 /// A quantity of one side: its digits, and the code its figures are in.
+/// Bitcoin comes in coins or in sats, whatever the file counts in.
 struct Leg {
     text: String,
     code: String,
+    /// What the file counts in.
+    unit: String,
     negative: bool,
 }
 impl Leg {
@@ -287,6 +292,7 @@ impl Reader<'_> {
             status: Status::Open,
             reason: None,
             label: String::new(),
+            status_text: None,
             date: None,
             kind: None,
             direction: None,
@@ -411,19 +417,14 @@ impl Reader<'_> {
             return Ok(None);
         }
         let negative = number.negative();
-        let code = match (&number.unit, &self.columns.list[at].unit, named) {
+        // The row's own word counts for what the coin is; for how it is
+        // counted the cell's comes first, then a counting unit of the row,
+        // then the column's.
+        let liquid = named.as_deref() == Some("LBTC");
+        let counted = |code: &String| values::per_coin(code).is_none_or(|per| per != "1");
+        let unit = match (&number.unit, &self.columns.list[at].unit, named) {
             (Some(unit), ..) => unit.clone(),
-            // The row's own word counts for what the coin is, the column's
-            // for how it is counted.
-            (_, _, Some(code)) if !values::bitcoin(&code) || code == "SATS" => code,
-            (_, Unit::Is(unit), Some(code)) if code == "LBTC" && unit == "SATS" => {
-                return Ok(Some(Leg {
-                    text: coins(&text, "SATS").unwrap_or(text),
-                    code,
-                    negative,
-                }))
-            }
-            (_, Unit::Is(unit), Some(code)) if code == "LBTC" && unit == "BTC" => code,
+            (_, _, Some(code)) if counted(&code) => code,
             (_, Unit::Is(unit), _) => unit.clone(),
             (_, Unit::Open(options, likely), _) => {
                 let open = (options.clone(), likely.clone());
@@ -440,9 +441,24 @@ impl Reader<'_> {
             (_, Unit::Row(Some(unit)), None) => unit.clone(),
             _ => return Err(Stop::Fail("asset")),
         };
+        if !values::bitcoin(&unit) {
+            return Ok(Some(Leg {
+                text,
+                code: unit.clone(),
+                unit,
+                negative,
+            }));
+        }
+        let code = if liquid || unit == "LBTC" {
+            "LBTC"
+        } else {
+            "BTC"
+        };
+        let (text, code) = in_coins(text, &unit, code).ok_or(Stop::Fail("amount"))?;
         Ok(Some(Leg {
             text,
             code,
+            unit,
             negative,
         }))
     }
@@ -560,8 +576,10 @@ impl Reader<'_> {
             });
         }
         let key = ledger::key(label);
-        if let Some((_, kind)) = given.kinds.get(&key) {
-            return kind.map(Some).ok_or(Stop::Skip("label"));
+        match given.kinds.get(&key) {
+            // An answer about a status of the same name.
+            Some((_, Some(FINAL))) | None => (),
+            Some((_, kind)) => return kind.map(Some).ok_or(Stop::Skip("label")),
         }
         let mut likely = None;
         let found = match (words::label(label), way) {
@@ -656,8 +674,13 @@ impl Reader<'_> {
             if leg.text.is_empty() {
                 return Ok(None);
             }
+            // `per mBTC` in the header is a price for that unit.
+            let per = words::unit(&self.columns.list[at].words)
+                .as_deref()
+                .and_then(values::per_coin)
+                .unwrap_or("1");
             let total = coins(&leg.text, &leg.code)
-                .and_then(|amount| multiply(&text, &amount))
+                .and_then(|amount| multiply(&multiply(&text, &amount)?, per))
                 .ok_or(Stop::Fail("amount"))?;
             return Ok(Some((total, code, true)));
         }
@@ -675,12 +698,18 @@ impl Reader<'_> {
         if !dated && first.is_some_and(|c| words::sum_line(c)) {
             return Err(Stop::Skip("other"));
         }
-        if self
-            .columns
-            .status
-            .is_some_and(|at| words::void(line.get(Some(at))))
-        {
-            return Err(Stop::Skip("other"));
+        let mut unknown = None;
+        for &at in &self.columns.status {
+            let status = line.get(Some(at));
+            match words::state(status) {
+                State::Final => (),
+                State::Not => return Err(Stop::Skip("other")),
+                State::Unknown => match self.columns.given.kinds.get(&ledger::key(status)) {
+                    Some((_, Some(FINAL))) => (),
+                    Some((_, None)) => return Err(Stop::Skip("label")),
+                    _ => unknown = Some((at, status)),
+                },
+            }
         }
         row.label = line.get(self.at(Field::Type)).to_owned();
         let sided = self.at(Field::Amount).is_none();
@@ -714,8 +743,22 @@ impl Reader<'_> {
         if other.as_ref().is_some_and(|o| !values::fiat(&o.code)) {
             return Err(Stop::Skip("unsupported_asset"));
         }
+        if let Some((at, status)) = unknown {
+            row.status_text = Some(ledger::key(status));
+            asks.push((
+                "label",
+                Question {
+                    id: format!("status:{}", ledger::key(status)),
+                    value: Some(status.to_owned()),
+                    column: Some(at),
+                    options: vec![json!(FINAL), json!("skip")],
+                    ways: BTreeSet::from([None]),
+                    ..Question::new("label")
+                },
+            ));
+        }
         // Shown even while a question holds the row back.
-        row.unit = Some(leg.code.clone());
+        row.unit = Some(leg.unit.clone());
         row.asset = Some(if leg.code == "LBTC" { "LBTC" } else { "BTC" }.into());
         if !leg.text.is_empty() && !asks.iter().any(|(_, q)| q.kind == "unit") {
             row.amount = coins(&leg.text, &leg.code);
@@ -897,7 +940,7 @@ impl Reader<'_> {
                 values::ticker(cell).ok_or(Stop::Fail("fee"))?
             }
             (_, Unit::Row(Some(unit))) => unit.clone(),
-            (_, Unit::Coins) => leg.code.clone(),
+            (_, Unit::Coins) => leg.unit.clone(),
             (_, Unit::Open(options, likely)) => {
                 asks.push((
                     "fee",
@@ -915,7 +958,12 @@ impl Reader<'_> {
                 None => return Ok(None),
             },
         };
-        if !values::bitcoin(&code) && !values::fiat(&code) {
+        if values::bitcoin(&code) {
+            return in_coins(text, &code, "BTC")
+                .map(Some)
+                .ok_or(Stop::Fail("fee"));
+        }
+        if !values::fiat(&code) {
             return Err(Stop::Fail("fee"));
         }
         Ok(Some((text, code)))
@@ -939,6 +987,24 @@ fn parse(text: &str) -> Option<PriceNumber> {
 }
 fn plain(text: &str) -> Option<String> {
     parse(text).map(|n| ledger::fixed(&n))
+}
+/// A quantity counted in `unit` as the ledger takes it: coins and sats as
+/// they are, any other unit in coins. `None` for one finer than a
+/// millisatoshi, which the book cannot hold.
+fn in_coins(text: String, unit: &str, coin: &str) -> Option<(String, String)> {
+    // Still open: a question holds the row back.
+    if values::per_coin(unit) == Some("1") || text.is_empty() {
+        return Some((text, coin.to_owned()));
+    }
+    let whole = arithmetic(&parse(&text)?, &parse(values::per_coin(unit)?)?, '/').ok()?;
+    let PriceNumber::Finite(quantity) = &whole else {
+        return None;
+    };
+    assets::exact_units("BTC", "amount", quantity).ok()?;
+    if unit == "SATS" && coin == "BTC" {
+        return Some((text, unit.to_owned()));
+    }
+    Some((ledger::fixed(&whole), coin.to_owned()))
 }
 /// A quantity in whole coins.
 fn coins(text: &str, code: &str) -> Option<String> {

@@ -16,6 +16,7 @@ pub struct Plan {
     pub(super) header_row: Option<usize>,
     pub(super) columns: Vec<(usize, Field, Option<String>)>,
     /// Row labels by their normalized text: a ledger Type, or `None` to skip.
+    /// A status is answered here as well, by [`FINAL`] or `None`.
     pub(super) kinds: BTreeMap<String, (String, Option<&'static str>)>,
     pub(super) date_order: Option<Order>,
     pub(super) decimal: Option<char>,
@@ -24,6 +25,8 @@ pub struct Plan {
     pub(super) amount_includes_fee: Option<bool>,
 }
 
+/// The answer that a status means the row happened.
+pub(super) const FINAL: &str = "final";
 /// The ledger Types a label can be given.
 pub(super) const TYPES: [(&str, bool); 18] = [
     ("Buy", true),
@@ -99,6 +102,7 @@ impl Plan {
                         let kind =
                             match kind.as_str().ok_or_else(|| invalid(key))? {
                                 "skip" => None,
+                                FINAL => Some(FINAL),
                                 kind => Some(ledger_type(kind).ok_or_else(|| {
                                     invalid("kinds needs a ledger Type or \"skip\"")
                                 })?),

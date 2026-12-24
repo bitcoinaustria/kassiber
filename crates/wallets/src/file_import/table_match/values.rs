@@ -160,20 +160,84 @@ pub(super) fn number(raw: &str) -> Option<Number> {
     })
 }
 
+/// The units bitcoin is counted in: the code, how many make one coin, and
+/// the ways it is written in lower case.
+const UNITS: [(&str, &str, &str); 8] = [
+    ("BTC", "1", "btc|xbt|xxbt|bitcoin|bitcoins|₿"),
+    ("LBTC", "1", "lbtc|l-btc|liquid bitcoin"),
+    ("SATS", "100000000", "sat|sats|satoshi|satoshis"),
+    ("mBTC", "1000", "mbtc|millibtc|millibitcoin|millibitcoins"),
+    (
+        "bits",
+        "1000000",
+        "bits|ubtc|µbtc|μbtc|microbtc|microbitcoin|microbitcoins",
+    ),
+    ("kSats", "100000", "ksat|ksats|kilosat|kilosats"),
+    (
+        "msat",
+        "100000000000",
+        "msat|msats|millisat|millisats|millisatoshi|millisatoshis",
+    ),
+    ("1M sats", "100", "1m sats|megasat|megasats"),
+];
+/// Every unit a question can offer.
+pub(super) const COIN_UNITS: [&str; 7] =
+    ["BTC", "SATS", "mBTC", "bits", "kSats", "msat", "1M sats"];
+
+fn coin_unit(raw: &str) -> Option<&'static str> {
+    // `MSats` are a million of them, `msats` a thousandth of one: only the
+    // spelling tells, so this one is not known but asked.
+    if odd_case(raw) {
+        return None;
+    }
+    let lower = raw.trim().to_lowercase();
+    UNITS
+        .iter()
+        .find(|(_, _, names)| names.split('|').any(|name| name == lower))
+        .map(|(code, ..)| *code)
+}
+fn odd_case(raw: &str) -> bool {
+    raw.starts_with('M') && raw.to_lowercase().starts_with("msat") && raw.contains('a')
+}
+/// How many of `code` make one coin, for a unit bitcoin is counted in.
+pub(super) fn per_coin(code: &str) -> Option<&'static str> {
+    UNITS
+        .iter()
+        .find(|(known, ..)| *known == code)
+        .map(|(_, per, _)| *per)
+}
+/// The share of a coin one `code` is, only for telling readings apart.
+pub(super) fn share(code: &str) -> f64 {
+    per_coin(code)
+        .and_then(|per| per.parse::<f64>().ok())
+        .map_or(1., |per| 1. / per)
+}
+/// A word that counts bitcoin in a way Kassiber does not know (`nBTC`,
+/// `WBTC`, `MSats`). `amountBTC` is two words, not a unit.
+pub(super) fn odd_unit(raw: &str) -> bool {
+    let lower = raw.to_lowercase();
+    coin_unit(raw).is_none()
+        && ["btc", "xbt", "sat", "sats", "bitcoin"].iter().any(|unit| {
+            lower
+                .strip_suffix(unit)
+                .is_some_and(|before| (1..=2).contains(&before.chars().count()))
+        })
+}
+/// A unit bitcoin is counted in.
 pub(super) fn bitcoin(code: &str) -> bool {
-    matches!(code, "BTC" | "SATS" | "LBTC")
+    per_coin(code).is_some()
 }
 pub(super) fn fiat(code: &str) -> bool {
     tax_platform::FIAT.contains(&code)
 }
-/// The code of a coin or currency, in the ledger's spelling: `BTC`, `SATS`,
-/// `LBTC`, a fiat code, or another coin's own ticker.
+/// The code of a coin or currency: a unit of bitcoin ([`UNITS`]), a fiat
+/// code, or another coin's own ticker.
 pub(super) fn ticker(raw: &str) -> Option<String> {
+    if let Some(code) = coin_unit(raw) {
+        return Some(code.to_owned());
+    }
     let upper = raw.trim().to_uppercase();
     let code = match upper.as_str() {
-        "BTC" | "XBT" | "XXBT" | "BITCOIN" | "BITCOINS" | "₿" => "BTC",
-        "SAT" | "SATS" | "SATOSHI" | "SATOSHIS" => "SATS",
-        "LBTC" | "L-BTC" | "LIQUID BITCOIN" => "LBTC",
         "ZEUR" | "€" | "EURO" => "EUR",
         "ZUSD" | "$" => "USD",
         "ZGBP" | "£" => "GBP",
@@ -184,7 +248,7 @@ pub(super) fn ticker(raw: &str) -> Option<String> {
         "BCH", "XMR", "LINK", "MATIC", "TRX", "AVAX", "DAI", "XLM", "ATOM", "EURC", "SHIB", "ETC",
         "UNI", "PEPE", "TON",
     ];
-    (bitcoin(code) || fiat(code) || known.contains(&code)).then(|| code.to_owned())
+    (fiat(code) || known.contains(&code)).then(|| code.to_owned())
 }
 /// A cell that could name a coin this module does not know.
 pub(super) fn code_shaped(raw: &str) -> bool {
