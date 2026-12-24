@@ -17,14 +17,14 @@ KASSIBER_LEDGER_ELF=$(native_path "$guest_dir/$(basename "$KASSIBER_LEDGER_ELF")
 export KASSIBER_LEDGER_ELF
 proof_args=(--features ledger-proof)
 if command -v cygpath >/dev/null 2>&1; then
-  # The CPU prover is portable, but its unused actor client imports UnixStream.
-  # Use a private, checksum-verified source override, never edit Cargo's cache.
+  # Apply the Windows compatibility fixes without editing Cargo's cache.
   mkdir -p "$ROOT/target"
   win_src="$(mktemp -d "$ROOT/target/prover-win.XXXXXXXX")"
   trap 'rm -rf "$win_src"' EXIT
   cargo fetch --locked --target x86_64-pc-windows-msvc --manifest-path dev/report-proof/prover/Cargo.toml
   bash dev/report-proof/windows-source.sh "$win_src"
-  proof_args+=(--config "paths=[\"$(cygpath -am "$win_src/risc0-zkvm-3.2.0")\"]")
+  win_root=$(cygpath -am "$win_src")
+  proof_args+=(--config "paths=[\"$win_root/risc0-zkvm-3.2.0\",\"$win_root/risc0-circuit-keccak-4.2.0\"]")
   # Include the MSVC runtime, including the C++ standard library. Only pass
   # this to target crates, never to the host's procedural macros.
   rustflags+="$sep-Ctarget-feature=+crt-static"

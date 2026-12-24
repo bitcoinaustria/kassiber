@@ -42,8 +42,10 @@ The export and ledger proofs use RISC Zero zkVM, binfmt and zkos-v1compat
 receipt encoding and ssh-key (Apache-2.0 or MIT) for offline SSH signatures.
 The standard library provides no zkVM or SSH verifier. The guest and prover
 lockfiles live under dev/report-proof/guest and dev/report-proof/prover.
-Native release builds include the CPU prover. Windows builds exclude RISC
-Zero 3.2.0's Unix-only actor client using `dev/report-proof/windows-source.sh`.
+Native release builds include the CPU prover. On Windows,
+`dev/report-proof/windows-source.sh` excludes the Unix-only actor client in
+`risc0-zkvm` 3.2.0 and fixes path escaping in the build script of
+`risc0-circuit-keccak` 4.2.0 (Apache-2.0).
 WebAssembly only includes verification.
 The older Bellman experiment stays outside product builds.
 Bellman and bls12_381 (MIT or Apache-2.0) provide Groth16, constraint
