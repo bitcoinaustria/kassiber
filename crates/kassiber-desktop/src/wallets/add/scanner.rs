@@ -1,16 +1,19 @@
 //! components/kb/WalletMaterialScannerDialog.tsx: the "Scan <source>" dialog the wallet-export
-//! form opens from its Scan button (Auto / Single QR / BBQR modes, a status badge, the square
+//! form opens from its Scan button (Auto / Single QR / Animated modes, a status badge, the square
 //! camera preview with its framing overlay and status chip, a camera picker when there are
-//! several, BBQR progress, the scanned note, the error box, Cancel / Use scanned text).
+//! several, frame progress, the scanned note, the error box, Cancel / Use scanned text).
 //!
 //! The camera (`camera`) starts when the dialog opens, which is the user's press on Scan, as
 //! the web's does; each decoded QR text goes through the web's own rules (`bbqr::process`):
-//! a plain QR is the material in Auto / Single, BBQR frames collect until the set decodes. A
-//! scan stops the camera on its last frame, dimmed. Headless runs and platforms without
-//! capture show the web's "no camera" state ("Camera not found.").
+//! a plain QR is the material in Auto / Single, BBQR frames collect until the set decodes.
+//! BC-UR codes, single or animated, go through `kassiber-qr-frames` the same way. A scan stops
+//! the camera on its last frame, dimmed. Headless runs and platforms without capture show the
+//! web's "no camera" state ("Camera not found.").
 
 use crate::gpu::Frost;
 use rune::{Color, Cx, El, Key, KeyEvent, Shadow, Tx, col, el, row, text};
+
+use kassiber_qr_frames::{Refusal, ur};
 
 use super::bbqr::{self, Collector, Progress, ScanMode, ScanResult};
 use super::camera::{self, Camera, Device, Event, Inbox};
@@ -26,16 +29,16 @@ pub enum Mode {
     #[default]
     Auto,
     Single,
-    Bbqr,
+    Animated,
 }
 
 impl Mode {
-    const ALL: [Mode; 3] = [Mode::Auto, Mode::Single, Mode::Bbqr];
+    const ALL: [Mode; 3] = [Mode::Auto, Mode::Single, Mode::Animated];
     fn key(self) -> &'static str {
         match self {
             Mode::Auto => "auto",
             Mode::Single => "single",
-            Mode::Bbqr => "bbqr",
+            Mode::Animated => "animated",
         }
     }
     /// `scanModeLabel`.
@@ -46,7 +49,7 @@ impl Mode {
         match self {
             Mode::Auto => ScanMode::Auto,
             Mode::Single => ScanMode::Single,
-            Mode::Bbqr => ScanMode::Bbqr,
+            Mode::Animated => ScanMode::Bbqr,
         }
     }
 }
@@ -75,8 +78,8 @@ fn message(raw: &str) -> String {
     let k = |key: &str| t(&format!("connections:scanner.messages.{key}"));
     match raw {
         "Empty QR frame ignored." => k("emptyFrame"),
-        "Waiting for a BBQR frame." => k("waitingBbqr"),
-        "BBQR frame seen; switch to Auto or BBQR to collect it." => k("bbqrInSingle"),
+        "Waiting for a BBQR frame." => k("waitingFrames"),
+        "BBQR frame seen; switch to Auto or BBQR to collect it." => k("framesInSingle"),
         "Could not decode BBQR HEX payload." => k("hex"),
         "Could not decode BBQR Base32 payload." => k("base32"),
         "Could not decode BBQR Base32 padding bits." => k("base32Padding"),
@@ -119,14 +122,14 @@ impl Status {
             Status::Starting => t("connections:scanner.status.startingCamera"),
             Status::Looking(Mode::Auto) => t("connections:scanner.status.lookingWallet"),
             Status::Looking(Mode::Single) => t("connections:scanner.status.lookingSingle"),
-            Status::Looking(Mode::Bbqr) => t("connections:scanner.status.lookingBbqr"),
+            Status::Looking(Mode::Animated) => t("connections:scanner.status.lookingAnimated"),
             Status::Scanned => t("connections:scanner.status.walletScanned"),
             Status::Frames(r, total) => tr(
-                "connections:scanner.status.bbqrFrames",
+                "connections:scanner.status.frames",
                 &[("received", &n(r)), ("total", &n(total))],
             ),
             Status::Complete(r, total) => tr(
-                "connections:scanner.status.bbqrComplete",
+                "connections:scanner.status.complete",
                 &[("received", &n(r)), ("total", &n(total))],
             ),
             Status::Note(m) => message(m),
@@ -149,6 +152,7 @@ pub struct State {
     pub(super) scanned: Option<String>,
     pub(super) progress: Option<Progress>,
     collector: Collector,
+    ur: ur::Collector,
     /// `lastScannedRef`: the same text twice in a row is one scan.
     last: Option<String>,
     devices: Vec<Device>,
@@ -224,6 +228,7 @@ fn set_mode(app: &mut App, mode: Mode) {
     let s = &mut app.wallets.add.scanner;
     s.mode = mode;
     s.collector = Collector::default();
+    s.ur = ur::Collector::default();
     s.progress = None;
     s.last = None;
     s.status = Status::Looking(mode);
@@ -291,6 +296,9 @@ fn on_scan(app: &mut App, raw: &str) {
         return;
     }
     s.last = Some(text.to_owned());
+    if s.ur.progress().is_some() || ur::is_ur(text) {
+        return on_ur(s, text);
+    }
     match bbqr::process(text, s.mode.scan(), &s.collector) {
         ScanResult::Single(ref material) | ScanResult::Complete { ref material, .. }
             if material.len() > 1024 * 1024
@@ -336,6 +344,55 @@ fn on_scan(app: &mut App, raw: &str) {
     }
 }
 
+/// A BC-UR code, or any code while a BC-UR animation is being collected.
+fn on_ur(s: &mut State, text: &str) {
+    if s.mode == Mode::Single && ur::is_animated(text) {
+        s.status = Status::Note("BBQR frame seen; switch to Auto or BBQR to collect it.");
+        return;
+    }
+    let read = if s.collector.frames.is_empty() {
+        s.ur.push(text).and_then(|text| match text {
+            Some(text) if super::libs::wallet_material::private_fields(&text) => {
+                Err(Refusal::PrivateKey)
+            }
+            text => Ok(text),
+        })
+    } else {
+        Err(Refusal::Mixed)
+    };
+    let progress = s.ur.progress().map(|(received, total)| Progress {
+        received: received as u32,
+        total: total as u32,
+    });
+    match read {
+        Ok(None) => {
+            if let Some(p) = &progress {
+                s.status = Status::Frames(p.received, p.total);
+            }
+            s.progress = progress;
+            s.error = None;
+        }
+        Ok(Some(material)) => {
+            s.camera = None;
+            s.scanned = Some(material);
+            s.status = match &progress {
+                Some(p) => Status::Complete(p.received, p.total),
+                None => Status::Scanned,
+            };
+            s.progress = progress;
+            s.error = None;
+        }
+        // Start over: the next frame may be the right wallet.
+        Err(refusal) => {
+            s.ur = ur::Collector::default();
+            s.collector = Collector::default();
+            s.progress = None;
+            s.error = Some(super::public::refusal(refusal, crate::i18n::lang()));
+            s.status = Status::Failed;
+        }
+    }
+}
+
 /// Headless scenes: feed decoded QR texts as if the camera had read them.
 pub fn scene_feed(app: &mut App, texts: &[&str]) {
     let s = &mut app.wallets.add.scanner;
@@ -370,7 +427,7 @@ fn preview_label(s: &State) -> String {
         t("connections:scanner.preview.startingCamera")
     } else if let Some(p) = &s.progress {
         tr(
-            "connections:scanner.preview.bbqrProgress",
+            "connections:scanner.preview.progress",
             &[
                 ("received", &p.received.to_string()),
                 ("total", &p.total.to_string()),
@@ -378,7 +435,7 @@ fn preview_label(s: &State) -> String {
         )
     } else {
         t(match s.mode {
-            Mode::Bbqr => "connections:scanner.preview.collectingBbqr",
+            Mode::Animated => "connections:scanner.preview.collectingFrames",
             Mode::Single => "connections:scanner.preview.scanningQr",
             Mode::Auto => "connections:scanner.preview.scanningWallet",
         })
@@ -585,7 +642,7 @@ fn content_and_mount(
         .child(modes)
         .child(row().w_full().justify_center().child(preview));
     if let Some(p) = &s.progress {
-        // `space-y-2 rounded-md border bg-background p-3 text-xs`: the type, n / total, the bar.
+        // `space-y-2 rounded-md border bg-background p-3 text-xs`: n / total and the bar.
         let pct = if p.total > 0 {
             (p.received as f32 / p.total as f32).min(1.0)
         } else {
@@ -602,22 +659,16 @@ fn content_and_mount(
                 .border_layout()
                 .fill(tk.background)
                 .role("progressbar")
-                .label(tr(
-                    "connections:scanner.bbqrType",
-                    &[("type", &p.file_type)],
-                ))
+                .label(t("connections:scanner.frames"))
                 .child(
                     row()
                         .w_full()
                         .justify_between()
                         .gap(tk.r(0.75))
                         .child(
-                            text(tr(
-                                "connections:scanner.bbqrType",
-                                &[("type", &p.file_type)],
-                            ))
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg),
+                            text(t("connections:scanner.frames"))
+                                .font(tk.txs(400.0))
+                                .color(tk.muted_fg),
                         )
                         .child(
                             text(format!("{} / {}", p.received, p.total))
@@ -890,4 +941,96 @@ fn mount(
         1440.0
     };
     layer.push(crate::shell::centered(surface, win_w, width, top));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &str = "wpkh([4ba43603/84h/0h/0h]xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/<0;1>/*)";
+
+    /// A text as `ur:bytes` frames.
+    fn frames(text: &str) -> Vec<String> {
+        let bytes = text.as_bytes();
+        // CBOR byte string with a two-byte length.
+        let mut cbor = vec![0x59, (bytes.len() >> 8) as u8, bytes.len() as u8];
+        cbor.extend(bytes);
+        let mut encoder = ::ur::Encoder::new(&cbor, 60, "bytes").unwrap();
+        (0..encoder.fragment_count())
+            .map(|_| encoder.next_part().unwrap().to_uppercase())
+            .collect()
+    }
+
+    fn scanning() -> App {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        super::super::open(&mut a, Some("descriptor"));
+        open(&mut a, String::new());
+        assert!(is_open(&a));
+        a
+    }
+
+    fn feed(a: &mut App, texts: &[String]) {
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        scene_feed(a, &texts);
+    }
+
+    #[test]
+    fn an_animated_code_counts_up_and_lands_in_the_form() {
+        let mut a = scanning();
+        let mut frames = frames(KEY);
+        frames.reverse();
+        let (last, first) = frames.split_last().unwrap();
+        feed(&mut a, first);
+        let s = &a.wallets.add.scanner;
+        let total = frames.len() as u32;
+        assert!(total > 2 && s.scanned.is_none());
+        assert_eq!(s.status, Status::Frames(total - 1, total));
+        feed(&mut a, std::slice::from_ref(last));
+        assert_eq!(a.wallets.add.scanner.scanned.as_deref(), Some(KEY));
+        assert!(a.wallets.add.scanner.camera.is_none());
+        use_scanned(&mut a);
+        assert_eq!(a.wallets.add.form.wallet_material.text, KEY);
+        assert!(!is_open(&a));
+    }
+
+    #[test]
+    fn mixed_and_private_codes_are_named_and_not_kept() {
+        let refused = |a: &App, why: Refusal| {
+            let s = &a.wallets.add.scanner;
+            let text = super::super::public::refusal(why, crate::i18n::lang());
+            assert_eq!(s.error, Some(text));
+            assert!(s.scanned.is_none() && s.progress.is_none() && s.ur.progress().is_none());
+        };
+        let mut a = scanning();
+        feed(
+            &mut a,
+            &[frames(KEY).remove(0), frames("another export").remove(0)],
+        );
+        refused(&a, Refusal::Mixed);
+        // The right animation still works after the refusal.
+        feed(&mut a, &frames(KEY));
+        assert!(a.wallets.add.scanner.scanned.is_some());
+
+        let mut a = scanning();
+        feed(&mut a, &["B$HU020061".into(), frames(KEY).remove(0)]);
+        refused(&a, Refusal::Mixed);
+
+        let mut a = scanning();
+        feed(&mut a, &["ur:crypto-seed/1-2/oeadgd".into()]);
+        refused(&a, Refusal::PrivateKey);
+        let private = format!("wpkh(xprv{}/0/*)", "9".repeat(107));
+        feed(&mut a, &frames(&private));
+        refused(&a, Refusal::PrivateKey);
+    }
+
+    #[test]
+    fn closing_the_dialog_forgets_a_half_read_animation() {
+        let mut a = scanning();
+        feed(&mut a, &frames(KEY)[..1]);
+        assert!(a.wallets.add.scanner.ur.progress().is_some());
+        close(&mut a);
+        assert!(a.wallets.add.scanner.ur.progress().is_none());
+        assert!(a.wallets.add.scanner.camera.is_none());
+    }
 }

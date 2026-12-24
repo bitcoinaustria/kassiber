@@ -3,8 +3,9 @@
 use super::{Step, libs::wallet_material, scanner, selected, st, stm, submitting};
 use crate::{
     app::{App, Reply},
-    i18n::t_in,
+    i18n::{Lang, t_in},
 };
+use kassiber_qr_frames::Refusal;
 use rune::{TextEdit, Tx};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -136,6 +137,14 @@ pub(super) fn refuse(a: &mut App) {
     stm(a).setup_error = Some(t_in("connections:walletImport.invalid", a.prefs.lang));
 }
 
+/// Why a captured QR code or its frames were refused.
+pub(super) fn refusal(why: Refusal, lang: Lang) -> String {
+    t_in(
+        &format!("connections:walletImport.refused.{}", why.code()),
+        lang,
+    )
+}
+
 pub(super) fn file(a: &mut App, path: Option<&Path>) {
     if !editable(a) {
         return;
@@ -235,7 +244,11 @@ pub(super) fn answer(a: &mut App, r: &Reply) {
             return;
         }
     }
-    refuse(a);
+    let why = r.error_detail["details"]["reason"].as_str();
+    match why.and_then(Refusal::from_code) {
+        Some(why) => stm(a).setup_error = Some(refusal(why, a.prefs.lang)),
+        None => refuse(a),
+    }
 }
 
 #[cfg(test)]
@@ -350,6 +363,31 @@ mod tests {
             st(&a).setup_error.as_deref(),
             Some(t_in("connections:walletImport.invalid", crate::i18n::Lang::De).as_str())
         );
+    }
+
+    #[test]
+    fn a_refused_qr_capture_says_why() {
+        let mut a = start();
+        for (reason, key) in [
+            ("missing_frames", "walletImport.refused.missing_frames"),
+            ("something new", "walletImport.invalid"),
+        ] {
+            file(&mut a, Some(Path::new("/synthetic")));
+            let id = request_id(&a);
+            a.deliver_as(
+                "wallets.add.public",
+                &id,
+                Reply {
+                    kind: "ui.wallets.read_public_export".into(),
+                    data: Value::Null,
+                    error: Some("refused".into()),
+                    error_detail: json!({"code":"validation","details":{"reason":reason}}),
+                    elapsed: std::time::Duration::ZERO,
+                },
+            );
+            let expected = t_in(&format!("connections:{key}"), a.prefs.lang);
+            assert_eq!(st(&a).setup_error, Some(expected));
+        }
     }
 
     #[test]

@@ -1503,6 +1503,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         // "B$2U0300" + Base32 of `wpkh([d34db33f/84h/0h/0h]xpub6C.../0/*)`, first of three frames.
         scanner::scene_feed(a, &["B$2U0300O5YGW2BIGZRDINDCGMZWMZRPHA2GQL3"]);
     }),
+    ("wallets-add-scanner-refused", |a| {
+        scene_scanner(a);
+        scanner::scene_feed(a, &["ur:crypto-seed/oeadgd"]);
+    }),
     ("wallets-add-scanner-scanned", |a| {
         scene_scanner(a);
         scanner::scene_feed(a, &["wpkh([d34db33f/84h/0h/0h]xpub6C.../0/*)"]);
@@ -2315,7 +2319,6 @@ mod tests {
             sc.progress = Some(bbqr::Progress {
                 received: 2,
                 total: 2,
-                file_type: "U".into(),
             });
             sc.scanned = Some("wpkh(xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz/0/*)".into());
             sc.error = Some("Camera preview paused after capture.".into());

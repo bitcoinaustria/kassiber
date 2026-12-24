@@ -32,6 +32,13 @@ December 2026. Items that only fixed or compared Python were removed.
   tax-country end-to-end modules, the Bitpanda importer tests and the AI tool
   schema budget test.
 
+## Wallet import by QR code
+
+- [ ] Open a camera on Linux and Windows too. The scanner has one on macOS only;
+  elsewhere animated codes are read from a text file with their frames.
+- [ ] Scan the animated account codes of physical devices. The decoder follows
+  the published BC-UR examples and has not met a real display yet.
+
 ## Hardware wallets over USB
 
 - [ ] Read a Ledger and a BitBox02 on physical devices on macOS, Linux and

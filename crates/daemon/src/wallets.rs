@@ -91,9 +91,12 @@ pub(super) fn handle(
                 public_reader::read_file(std::path::Path::new(&path), network)
             }
             (None, Some(text)) => public_reader::read(text.as_bytes(), network),
-            _ => None,
+            _ => Err(None),
         }
-        .ok_or_else(invalid)?;
+        .map_err(|refusal| match refusal {
+            Some(why) => invalid().with_details(dict([("reason", s(why.code()))])),
+            None => invalid(),
+        })?;
         let payload = kassiber_wallets::review_public(accounts, network, script.as_deref())?;
         return Ok((
             Some(with_request_id(success(kind, payload), request_id)),

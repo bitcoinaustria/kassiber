@@ -1,16 +1,14 @@
 //! lib/bbqrWalletMaterial.ts: what one scanned QR frame means for the wallet-material scanner.
 //! A plain QR is the material itself (Auto / Single QR); a BBQR frame (`B$` + encoding + file
-//! type + base-36 total and index) joins a collection that decodes once every part is in (HEX,
-//! Base32, or Base32 + raw DEFLATE with a 1 KB window), and only text, JSON or a recognised
-//! wallet export is accepted. The messages are the web's, untranslated as there.
+//! type + base-36 total and index) joins a collection that `kassiber-qr-frames` decodes once
+//! every part is in, and only text, JSON or a recognised wallet export is accepted. The messages
+//! are the web's, untranslated as there.
 
 use std::collections::BTreeMap;
 
-use super::libs::wallet_material::{Kind, detect};
+use kassiber_qr_frames::bbqr::{decode as decode_bytes, parse as parse_frame};
 
-const BBQR_PREFIX: &str = "B$";
-const BBQR_HEADER_LENGTH: usize = 8;
-const BASE32_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+use super::libs::wallet_material::{Kind, detect};
 
 /// `QrScanMode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,7 +33,6 @@ pub struct Collector {
 pub struct Progress {
     pub received: u32,
     pub total: u32,
-    pub file_type: String,
 }
 
 /// `WalletMaterialScanResult`.
@@ -55,124 +52,12 @@ pub enum ScanResult {
     Error(String),
 }
 
-struct Frame {
-    total: u32,
-    index: u32,
-    encoding: char,
-    file_type: char,
-    payload: String,
-}
-
-fn base36_pair(v: &str) -> Option<u32> {
-    (v.len() == 2
-        && v.bytes()
-            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()))
-    .then(|| u32::from_str_radix(v, 36).ok())
-    .flatten()
-}
-
-/// `isBbqrFrame`.
-#[allow(dead_code)]
-pub fn is_bbqr_frame(value: &str) -> bool {
-    value.trim().to_uppercase().starts_with(BBQR_PREFIX)
-}
-
-fn parse_frame(value: &str) -> Option<Frame> {
-    let t = value.trim().to_uppercase();
-    if !t.starts_with(BBQR_PREFIX)
-        || t.chars().count() < BBQR_HEADER_LENGTH
-        || !t.is_char_boundary(BBQR_HEADER_LENGTH)
-    {
-        return None;
-    }
-    let total = base36_pair(t.get(4..6)?)?;
-    let index = base36_pair(t.get(6..8)?)?;
-    if total < 1 || index >= total {
-        return None;
-    }
-    let mut c = t.chars();
-    let encoding = c.nth(2)?;
-    let file_type = c.next()?;
-    Some(Frame {
-        total,
-        index,
-        encoding,
-        file_type,
-        payload: t[BBQR_HEADER_LENGTH..].to_owned(),
-    })
-}
-
 fn progress_for(state: &Collector) -> Progress {
     let received = state.frames.len() as u32;
     Progress {
         received,
         total: state.total.unwrap_or(received),
-        file_type: state
-            .file_type
-            .map(String::from)
-            .unwrap_or_else(|| "?".into()),
     }
-}
-
-fn decode_hex(v: &str) -> Result<Vec<u8>, String> {
-    let err = || "Could not decode BBQR HEX payload.".to_owned();
-    if !v.len().is_multiple_of(2)
-        || !v
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
-    {
-        return Err(err());
-    }
-    (0..v.len() / 2)
-        .map(|i| u8::from_str_radix(&v[i * 2..i * 2 + 2], 16).map_err(|_| err()))
-        .collect()
-}
-
-fn decode_base32(v: &str) -> Result<Vec<u8>, String> {
-    let err = || "Could not decode BBQR Base32 payload.".to_owned();
-    let mut out = Vec::with_capacity(v.len() * 5 / 8);
-    let (mut buffer, mut bits) = (0u32, 0u32);
-    for ch in v.bytes() {
-        let n = BASE32_ALPHABET
-            .iter()
-            .position(|&a| a == ch)
-            .ok_or_else(err)? as u32;
-        buffer = ((buffer << 5) | n) & 0xffff;
-        bits += 5;
-        while bits >= 8 {
-            bits -= 8;
-            out.push(((buffer >> bits) & 0xff) as u8);
-        }
-    }
-    if bits > 0 && buffer & ((1 << bits) - 1) != 0 {
-        return Err("Could not decode BBQR Base32 padding bits.".into());
-    }
-    Ok(out)
-}
-
-/// `decodeBbqrBytes`: the frames joined in index order, then decoded per the first's encoding.
-fn decode_bytes(parts: &[&str]) -> Result<(char, Vec<u8>), String> {
-    let mut frames = Vec::with_capacity(parts.len());
-    for p in parts {
-        frames.push(parse_frame(p).ok_or("Could not decode malformed BBQR frames.")?);
-    }
-    let first = frames
-        .first()
-        .ok_or("The scanned BBQR payload was empty.")?;
-    let (encoding, file_type) = (first.encoding, first.file_type);
-    frames.sort_by_key(|f| f.index);
-    let payload: String = frames.iter().map(|f| f.payload.as_str()).collect();
-    let raw = match encoding {
-        'H' => decode_hex(&payload)?,
-        '2' => decode_base32(&payload)?,
-        'Z' => miniz_oxide::inflate::decompress_to_vec_with_limit(
-            &decode_base32(&payload)?,
-            1024 * 1024,
-        )
-        .map_err(|_| "invalid stored block lengths".to_owned())?,
-        other => return Err(format!("BBQR encoding {other} is not supported.")),
-    };
-    Ok((file_type, raw))
 }
 
 /// `decodeBbqrMaterial`: UTF-8 text of type U (text) or J (JSON), or B when it reads as a
@@ -250,6 +135,8 @@ pub fn process(value: &str, mode: ScanMode, current: &Collector) -> ScanResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BASE32_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
     fn b32(bytes: &[u8]) -> String {
         let mut out = String::new();
@@ -330,8 +217,7 @@ mod tests {
                     progress,
                     Progress {
                         received: 3,
-                        total: 3,
-                        file_type: "U".into()
+                        total: 3
                     }
                 );
             }
