@@ -1262,7 +1262,8 @@ fn descriptor_fields(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> V
         let epoch = st(app).preview_gen;
         out.push(xs(tk, t("connections:walletImport.choose"), tk.muted_fg));
         for (i, account) in st(app).import.accounts.iter().enumerate() {
-            let label = format!("{} · {}", account.script, account.addresses[0].address);
+            let address = crate::ui::address::grouped(&account.addresses[0].address);
+            let label = format!("{} · {address}", account.script);
             out.push(
                 row()
                     .key(format!("wallet-account-{i}"))

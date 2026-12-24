@@ -4,7 +4,7 @@ use crate::wallets::add::libs::address_list::looks_like_bitcoin_address;
 use rune::{El, TextEdit};
 use std::ops::Range;
 
-pub const GROUP: usize = 4;
+const GROUP: usize = 4;
 
 fn plain(value: &str) -> bool {
     value.len() <= 150 && value.bytes().all(|c| c.is_ascii_alphanumeric())
