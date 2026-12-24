@@ -1182,19 +1182,33 @@ none starts a sync.
 
 To import an existing Bitcoin wallet, open **Add wallet** and select
 **Hardware wallet** or the wallet export option. Kassiber reads a Ledger,
-BitBox02 or COLDCARD over USB. Every device in the catalog also works with an
+Trezor, BitBox02, COLDCARD, Jade or Specter DIY over USB. Every device in the catalog also works with an
 export.
 
 **Find USB devices** searches once and lists what is connected. A Ledger also
-says whether its Bitcoin app is ready. Choose the device, its address type and
+says whether its Bitcoin app is ready. No other device is opened by the search. A
+Jade's USB chip is also used by other hardware, so the list only calls it possible. Choose the device, its address type and
 account number, then **Read from device** and confirm on the device if it asks.
 A BitBox02 shows a pairing code to compare first. Close other wallet apps, since
 only one can use a device. **Stop reading**, Back or Escape keep the form. The
 key then goes through the same review as an export, and nothing is saved before
 **Save wallet**. The path is the standard one for the address type
 (`m/84'`, `m/49'`, `m/44'` or `m/86'`) in the book's network. Use an export for
-other paths, for multisig and for Trezor, Jade, Passport and Specter DIY.
-Kassiber cannot sign, collect a PIN or a passphrase, or change the device.
+other paths, for multisig and for Passport.
+Kassiber cannot sign, collect a PIN or a passphrase, or change the device. That
+has these effects:
+
+- **Jade** has to be unlocked over USB in another app first. Unlocking one needs
+  Blockstream's PIN server on the network, and Kassiber has no code for that
+  request. A locked Jade is refused without a further message to it.
+- **Trezor** takes its PIN and passphrase on its own screen. A Model One, which
+  wants them typed on the computer, has to be unlocked first and needs an export
+  when its passphrase is on. A Safe 7 speaks a newer protocol and needs an
+  export too.
+- **Specter DIY** answers only while it is unlocked with USB turned on in its
+  settings.
+
+On Linux the vendor's udev rules, or access to serial ports, may be missing.
 
 For an export, paste a public descriptor, a supported plaintext BSMS coordinator record or an
 account key, scan a QR code, or choose or drop a public file. A PNG or

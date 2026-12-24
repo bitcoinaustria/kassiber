@@ -66,9 +66,9 @@ fn opening_a_device_form_reads_nothing_and_exports_stay_available() {
         ("coldcard", true),
         ("ledger", true),
         ("bitbox", true),
-        ("specter-diy", false),
-        ("trezor", false),
-        ("jade", false),
+        ("specter-diy", true),
+        ("trezor", true),
+        ("jade", true),
         ("foundation-passport", false),
     ] {
         let a = form(device);

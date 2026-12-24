@@ -64,6 +64,7 @@ pub fn found(a: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
             _ if !one => ("connections:usb.state.multiple", tk.warn.text),
             Now::Ready => ("connections:usb.state.ready", tk.good.text),
             Now::Connected => ("connections:usb.state.connected", tk.muted_fg),
+            Now::Possible => ("connections:usb.state.possible", tk.muted_fg),
             Now::App => ("connections:usb.state.app", tk.warn.text),
             Now::Busy => ("connections:usb.state.busy", tk.warn.text),
         };

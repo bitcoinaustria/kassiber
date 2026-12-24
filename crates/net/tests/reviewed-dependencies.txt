@@ -178,6 +178,11 @@ qr_code
 # Public account keys over USB HID. Its HTTP client (jade), serial ports (specter)
 # and polling service stay off. The app never calls its TCP device simulators.
 async-hwi bitbox coldcard ledger
+# The same for Jade and Specter DIY over a local serial port, and for Trezor over
+# its USB interface. minicbor encodes Jade's messages. None has a network client.
+serialport
+nusb
+minicbor alloc
 # Offline, sandboxed public Bitcoin export reader.
 image png jpeg
 quircs

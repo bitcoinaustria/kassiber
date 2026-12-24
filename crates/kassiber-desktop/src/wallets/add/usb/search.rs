@@ -1,7 +1,7 @@
 //! One local search, only on the user's request. A Ledger answers without a
 //! prompt whether its Bitcoin app is ready, so the user learns it before
 //! waiting for a read. No key is kept or shown.
-use super::{Device, Problem, device, hid};
+use super::{Device, Problem, device, hid, serial, trezor};
 use async_hwi::{HWI, bitbox, ledger};
 use std::{sync::mpsc, time::Duration};
 
@@ -12,6 +12,8 @@ const ANSWER: Duration = Duration::from_secs(3);
 pub enum State {
     /// The model cannot tell more without a prompt.
     Connected,
+    /// A serial chip that Jades use, and other hardware too.
+    Possible,
     Ready,
     App,
     Busy,
@@ -37,14 +39,16 @@ pub fn devices() -> Vec<Found> {
                     .count(),
                 Device::Coldcard => hid::coldcards()?.1.len(),
                 Device::Ledger => ledger::Ledger::enumerate(list.as_ref()?).count(),
+                Device::Jade | Device::Specter => serial::ports(model).len(),
+                Device::Trezor => trezor::devices().len(),
             };
             (count > 0).then(|| Found {
                 model,
                 count,
-                state: if model == Device::Ledger && count == 1 {
-                    ledger_state()
-                } else {
-                    State::Connected
+                state: match model {
+                    Device::Ledger if count == 1 => ledger_state(),
+                    Device::Jade => State::Possible,
+                    _ => State::Connected,
                 },
             })
         })

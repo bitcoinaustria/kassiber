@@ -1,7 +1,7 @@
 //! Local USB access for one public account key at a time. Nothing runs without
 //! a user action: no polling, no simulator, no host PIN or passphrase entry,
 //! no signing. The library's discovery service stays unused.
-use super::{Problem, hid};
+use super::{Problem, hid, serial, trezor};
 use async_hwi::{HWI, bitbox, coldcard, ledger};
 use bitcoin::{
     Network, NetworkKind,
@@ -21,10 +21,20 @@ use std::{
 pub enum Device {
     BitBox,
     Coldcard,
+    Jade,
     Ledger,
+    Specter,
+    Trezor,
 }
 
-pub const DEVICES: &[Device] = &[Device::BitBox, Device::Coldcard, Device::Ledger];
+pub const DEVICES: &[Device] = &[
+    Device::BitBox,
+    Device::Coldcard,
+    Device::Jade,
+    Device::Ledger,
+    Device::Specter,
+    Device::Trezor,
+];
 
 impl Device {
     /// Its id in the source catalog.
@@ -32,14 +42,20 @@ impl Device {
         match self {
             Self::BitBox => "bitbox",
             Self::Coldcard => "coldcard",
+            Self::Jade => "jade",
             Self::Ledger => "ledger",
+            Self::Specter => "specter-diy",
+            Self::Trezor => "trezor",
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             Self::BitBox => "BitBox02",
             Self::Coldcard => "COLDCARD",
+            Self::Jade => "Jade",
             Self::Ledger => "Ledger",
+            Self::Specter => "Specter DIY",
+            Self::Trezor => "Trezor",
         }
     }
     pub fn of(source: &str) -> Option<Self> {
@@ -94,9 +110,27 @@ impl Account {
         format!("{}'/{coin}'/{}'", self.purpose, self.index)
     }
 
+    pub(super) fn mainnet(&self) -> bool {
+        self.network == Network::Bitcoin
+    }
+
+    /// The path as the numbers devices take.
+    pub(super) fn steps(&self) -> [u32; 3] {
+        let hardened = 1 << 31;
+        [
+            self.purpose + hardened,
+            u32::from(!self.mainnet()) + hardened,
+            self.index + hardened,
+        ]
+    }
+
     /// The key as the descriptor the import review checks. A key of another
     /// account is refused, whatever the device called it.
-    fn descriptor(&self, fingerprint: Fingerprint, mut key: Xpub) -> Result<String, Problem> {
+    pub(super) fn descriptor(
+        &self,
+        fingerprint: Fingerprint,
+        mut key: Xpub,
+    ) -> Result<String, Problem> {
         if key.depth != 3 || key.child_number != (ChildNumber::Hardened { index: self.index }) {
             return Err(Problem::Other);
         }
@@ -110,6 +144,38 @@ impl Account {
             "p2tr" => format!("tr({key})"),
             _ => return Err(Problem::Other),
         })
+    }
+}
+
+/// How long a blocking read may go on: until its deadline, or until its job is
+/// dropped.
+pub(super) struct Wait<'a> {
+    live: &'a AtomicBool,
+    end: Instant,
+}
+
+impl<'a> Wait<'a> {
+    pub fn new(live: &'a AtomicBool, limit: Duration) -> Self {
+        let end = Instant::now() + limit;
+        Self { live, end }
+    }
+
+    /// The same job with less time, for an answer that needs no confirmation.
+    pub fn shorter(&self, limit: Duration) -> Self {
+        Self {
+            live: self.live,
+            end: self.end.min(Instant::now() + limit),
+        }
+    }
+
+    pub fn check(&self) -> Result<(), Problem> {
+        if !self.live.load(Ordering::Acquire) {
+            Err(Problem::Other)
+        } else if Instant::now() >= self.end {
+            Err(Problem::Timeout)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -143,16 +209,19 @@ impl Job {
         let live = Arc::new(AtomicBool::new(true));
         let active = live.clone();
         std::thread::spawn(move || {
-            let result = runtime().and_then(|rt| {
-                rt.block_on(async {
-                    tokio::time::timeout(
-                        LIMIT - Duration::from_secs(1),
-                        read(model, &account, &send, &active),
-                    )
-                    .await
-                    .unwrap_or(Err(Problem::Timeout))
-                })
-            });
+            let limit = LIMIT - Duration::from_secs(1);
+            let wait = Wait::new(&active, limit);
+            let result = match model {
+                Device::Jade | Device::Specter => serial::read(model, &account, &wait),
+                Device::Trezor => trezor::read(&account, &wait),
+                Device::BitBox | Device::Coldcard | Device::Ledger => runtime().and_then(|rt| {
+                    rt.block_on(async {
+                        tokio::time::timeout(limit, read(model, &account, &send, &active))
+                            .await
+                            .unwrap_or(Err(Problem::Timeout))
+                    })
+                }),
+            };
             let _ = send.send(Event::Done(result));
         });
         Self {
@@ -220,6 +289,7 @@ pub(super) fn open_ledger() -> Result<ledger::Ledger<ledger::TransportHID>, Prob
     ledger::Ledger::connect(&api, info).map_err(|_| Problem::Busy)
 }
 
+/// The devices `async-hwi` speaks to over HID.
 async fn read(
     model: Device,
     account: &Account,
@@ -249,6 +319,7 @@ async fn read(
                 bitbox::BitBox02::from(pairing.wait_confirm().await?).with_network(account.network),
             )
         }
+        Device::Jade | Device::Specter | Device::Trezor => return Err(Problem::Other),
     };
     let fingerprint = device.get_master_fingerprint().await?;
     if !live.load(Ordering::Acquire) {
@@ -296,6 +367,8 @@ mod tests {
         ] {
             let account = Account::new(script, environment, " 2 ").unwrap();
             assert_eq!(account.path(), path);
+            let steps: DerivationPath = account.path().parse().unwrap();
+            assert_eq!(account.steps().to_vec(), steps.to_u32_vec());
             let text = account.descriptor(fp, key).unwrap();
             assert!(text.starts_with(start), "{text}");
             assert!(text.contains("/<0;1>/*)"));

@@ -5,6 +5,8 @@ mod device;
 mod hid;
 mod problem;
 mod search;
+mod serial;
+mod trezor;
 mod view;
 
 pub use device::{DEVICES, Device};
@@ -251,6 +253,7 @@ pub(super) fn scene_found(a: &mut App) {
     };
     stm(a).usb.search = Search::Done(vec![
         found(Device::Coldcard, Now::Connected),
+        found(Device::Jade, Now::Possible),
         found(Device::Ledger, Now::App),
     ]);
 }

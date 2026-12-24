@@ -3002,13 +3002,21 @@
     "prepare": {
       "ledger": "Unlock your Ledger and open the Bitcoin app, or Bitcoin Test for a test network. Close Ledger Live.",
       "coldcard": "Unlock your COLDCARD and turn on USB in its settings.",
-      "bitbox": "Connect and unlock your BitBox02. Close the BitBoxApp."
+      "bitbox": "Connect and unlock your BitBox02. Close the BitBoxApp.",
+      "jade": "Unlock your Jade over USB with the Blockstream app, then close the app. Kassiber does not unlock it.",
+      "specter-diy": "Unlock your Specter DIY and turn on USB in its settings.",
+      "trezor": "Connect and unlock your Trezor. Close Trezor Suite."
     },
     "problem": {
       "notFound": "{{device}} not found. Connect it, unlock it and try again.",
       "multiple": "More than one {{device}} is connected. Leave only one connected.",
       "busy": "Could not open {{device}}. Close other wallet apps and check the USB permissions.",
       "app": "Unlock your {{device}} and open the Bitcoin app. Use Bitcoin Test for a test network.",
+      "locked": "{{device}} is locked. Unlock it and try again.",
+      "lockedJade": "{{device}} is locked. Unlock it over USB with the Blockstream app and close the app, or use an export.",
+      "lockedSpecter": "{{device}} does not answer. Unlock it and turn on USB in its settings.",
+      "passphrase": "This {{device}} asks for its passphrase on the computer. Kassiber never takes one. Use an export.",
+      "notSetUp": "{{device}} has no wallet yet. Set it up first.",
       "refused": "The request was declined on your {{device}}.",
       "network": "{{device}} or this book uses another Bitcoin network. Check both and try again.",
       "timeout": "No answer from {{device}}. Reconnect it and try again.",
@@ -3016,6 +3024,7 @@
     },
     "state": {
       "connected": "Connected",
+      "possible": "Possibly this device, by its USB chip",
       "ready": "Ready",
       "app": "Unlock it and open the Bitcoin app",
       "busy": "In use by another app",

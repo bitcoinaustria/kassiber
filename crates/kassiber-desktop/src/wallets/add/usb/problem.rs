@@ -12,6 +12,10 @@ pub enum Problem {
     Busy,
     /// Ledger only: locked, or the Bitcoin app is not open. It answers both alike.
     App,
+    Locked,
+    /// Trezor Model One only: it takes the passphrase from the computer.
+    Passphrase,
+    NotSetUp,
     Refused,
     Network,
     Timeout,
@@ -25,6 +29,11 @@ impl Problem {
             Self::Multiple => "multiple",
             Self::Busy => "busy",
             Self::App => "app",
+            Self::Locked if model == Device::Jade => "lockedJade",
+            Self::Locked if model == Device::Specter => "lockedSpecter",
+            Self::Locked => "locked",
+            Self::Passphrase => "passphrase",
+            Self::NotSetUp => "notSetUp",
             Self::Refused => "refused",
             Self::Network => "network",
             Self::Timeout => "timeout",
@@ -110,7 +119,8 @@ mod tests {
         use Problem::*;
         for &model in super::super::DEVICES {
             for p in [
-                NotFound, Multiple, Busy, App, Refused, Network, Timeout, Other,
+                NotFound, Multiple, Busy, App, Locked, Passphrase, NotSetUp, Refused, Network,
+                Timeout, Other,
             ] {
                 assert!(!p.text(model).contains("usb.problem"), "{p:?}");
             }
