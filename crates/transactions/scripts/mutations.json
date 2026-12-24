@@ -1182,7 +1182,7 @@
   {
     "id": "desktop-sort-amount",
     "file": "crates/transactions/src/desktop.rs",
-    "find": "Some(\"amount\") => sql::AMOUNT",
+    "find": "Some(\"amount\") => &sql::AMOUNT",
     "replace": "Some(\"amount\") => \"t.amount\"",
     "expect_failing": [
       "desktop_pages_preserve_all_orders_nulls_totals_and_bound_cursors"
@@ -1192,7 +1192,7 @@
   {
     "id": "desktop-sort-fiat",
     "file": "crates/transactions/src/desktop.rs",
-    "find": "Some(\"fiat-value\") => sql::FIAT_VALUE",
+    "find": "Some(\"fiat-value\") => &sql::FIAT_VALUE",
     "replace": "Some(\"fiat-value\") => \"t.fiat_value\"",
     "expect_failing": [
       "desktop_pages_preserve_all_orders_nulls_totals_and_bound_cursors"

@@ -68,7 +68,7 @@ impl Projection {
 }
 
 const FROM: &str = "FROM transactions t JOIN wallets w ON w.id=t.wallet_id LEFT JOIN journal_quarantines jq ON jq.transaction_id=t.id";
-const COLUMNS: &str = "t.id,t.external_id,t.occurred_at,t.confirmed_at,t.created_at AS _created_at,w.label AS wallet,w.kind AS wallet_kind,w.config_json AS wallet_config_json,t.direction,t.asset,t.amount,t.fee,t.fiat_currency,t.fiat_value,t.fiat_rate,t.pricing_source_kind,t.pricing_quality,t.pricing_external_ref,t.pricing_provider,t.pricing_pair,t.pricing_timestamp,t.pricing_fetched_at,t.pricing_granularity,t.pricing_method,t.review_status,t.taxability_override,t.at_regime_override,t.at_category_override,t.kind_override,COALESCE(t.kind,'') AS kind,COALESCE(t.description,'') AS description,COALESCE(t.counterparty,'') AS counterparty,COALESCE(t.note,'') AS note,t.excluded,jq.reason AS quarantine_reason";
+const COLUMNS: &str = "t.id,t.external_id,t.occurred_at,t.confirmed_at,t.created_at AS _created_at,w.label AS wallet,w.kind AS wallet_kind,w.config_json AS wallet_config_json,t.direction,t.asset,t.amount,t.fee,t.amount_includes_fee,t.fiat_currency,t.fiat_value,t.fiat_rate,t.pricing_source_kind,t.pricing_quality,t.pricing_external_ref,t.pricing_provider,t.pricing_pair,t.pricing_timestamp,t.pricing_fetched_at,t.pricing_granularity,t.pricing_method,t.review_status,t.taxability_override,t.at_regime_override,t.at_category_override,t.kind_override,COALESCE(t.kind,'') AS kind,COALESCE(t.description,'') AS description,COALESCE(t.counterparty,'') AS counterparty,COALESCE(t.note,'') AS note,t.excluded,jq.reason AS quarantine_reason";
 const SWAPS: &str = "'chain-swap','peg-in','peg-out','reverse-submarine-swap','submarine-swap','swap','swap-refund'";
 const LAYERS: &str =
     "'chain-swap','peg-in','peg-out','reverse-submarine-swap','submarine-swap','swap-refund'";
@@ -892,11 +892,11 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     let fees = flag(args, &["with_fees", "withFees"])?;
     let quick = normalized(args,"quick",&["external_flow","review_queue","no_explorer_id","missing_price","failed_import"],"quick must be one of: external_flow, review_queue, no_explorer_id, missing_price, failed_import",|t|lower(t).replace('-',"_"))?.unwrap_or_default();
     let sort = get(args, "sort").cloned().unwrap_or(s("occurred-at"));
-    let column = match crate::sql::string(&sort) {
+    let column: &str = match crate::sql::string(&sort) {
         Some("occurred-at") => "t.occurred_at",
-        Some("amount") => sql::AMOUNT,
+        Some("amount") => &sql::AMOUNT,
         Some("fee") => sql::FEE,
-        Some("fiat-value") => sql::FIAT_VALUE,
+        Some("fiat-value") => &sql::FIAT_VALUE,
         _ => {
             return Err(
                 invalid("sort must be one of: occurred-at, amount, fiat-value, fee")

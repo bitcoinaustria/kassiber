@@ -49,7 +49,12 @@ const MISSING_PRICE: &str = "(t.fiat_rate IS NULL OR t.fiat_rate<=0)
  AND (t.fiat_value IS NULL OR t.fiat_value<=0)
  AND (t.fiat_value_exact IS NULL OR CAST(t.fiat_value_exact AS REAL)<=0)";
 const FROM: &str = "FROM transactions t JOIN wallets w ON w.id=t.wallet_id LEFT JOIN journal_quarantines jq ON jq.transaction_id=t.id";
-const COLUMNS: &str = "t.id,COALESCE(t.external_id,'') AS external_id,t.occurred_at,t.confirmed_at,t.created_at AS _created_at,w.label AS wallet,t.direction,t.asset,t.amount,t.fee,t.fiat_rate,t.fiat_value,t.fiat_rate_exact,t.fiat_value_exact,t.fiat_price_source,t.pricing_source_kind,t.pricing_provider,t.pricing_pair,t.pricing_timestamp,t.pricing_fetched_at,t.pricing_granularity,t.pricing_method,t.pricing_external_ref,t.pricing_quality,COALESCE(t.kind,'') AS kind,COALESCE(t.description,'') AS description,COALESCE(t.note,'') AS note,t.excluded";
+fn columns_sql() -> String {
+    format!(
+        "t.id,COALESCE(t.external_id,'') AS external_id,t.occurred_at,t.confirmed_at,t.created_at AS _created_at,w.label AS wallet,t.direction,t.asset,{} AS amount,t.fee,t.fiat_rate,t.fiat_value,t.fiat_rate_exact,t.fiat_value_exact,t.fiat_price_source,t.pricing_source_kind,t.pricing_provider,t.pricing_pair,t.pricing_timestamp,t.pricing_fetched_at,t.pricing_granularity,t.pricing_method,t.pricing_external_ref,t.pricing_quality,COALESCE(t.kind,'') AS kind,COALESCE(t.description,'') AS description,COALESCE(t.note,'') AS note,t.excluded",
+        kassiber_pydecimal::principal_msat_sql("t")
+    )
+}
 
 fn projection(relation: Option<&str>) -> String {
     let moves = "EXISTS(SELECT 1 FROM journal_custody_decisions decision WHERE decision.profile_id=t.profile_id AND (decision.source_transaction_id=t.id OR decision.target_transaction_id=t.id))";
@@ -132,10 +137,11 @@ pub fn list(conn: &Connection, scope: &Scope<'_>, options: &Options) -> Result<V
             "--direction must be inbound or outbound",
         ));
     }
+    let principal = kassiber_pydecimal::principal_msat_sql("t");
     let sort = options.sort.as_deref().unwrap_or("occurred-at");
     let column = match sort {
         "occurred-at" => "t.occurred_at",
-        "amount" => "t.amount",
+        "amount" => principal.as_str(),
         "fee" => "t.fee",
         "fiat-value" => "COALESCE(t.fiat_value, 0)",
         _ => {
@@ -319,13 +325,14 @@ pub fn list(conn: &Connection, scope: &Scope<'_>, options: &Options) -> Result<V
         }
     }
     args.push(SqlValue::Integer(limit + 1));
+    let columns = columns_sql();
     let mut page = rows(
         conn,
         &format!(
             // Select narrow identities before loading the wide presentation.
             // Without a matching sort index, SQLite's top-N sorter otherwise
             // copies pricing/description fields for every candidate row.
-            "WITH page AS MATERIALIZED (SELECT t.rowid AS row_id {FROM} WHERE {} ORDER BY {ordering} LIMIT ?) SELECT {COLUMNS} FROM page JOIN transactions t ON t.rowid=page.row_id JOIN wallets w ON w.id=t.wallet_id ORDER BY {ordering}",
+            "WITH page AS MATERIALIZED (SELECT t.rowid AS row_id {FROM} WHERE {} ORDER BY {ordering} LIMIT ?) SELECT {columns} FROM page JOIN transactions t ON t.rowid=page.row_id JOIN wallets w ON w.id=t.wallet_id ORDER BY {ordering}",
             conditions.join(" AND ")
         ),
         params_from_iter(args),

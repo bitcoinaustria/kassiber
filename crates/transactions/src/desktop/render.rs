@@ -277,7 +277,14 @@ fn present(row: &Value, pair: Option<&Value>, tags: Vec<Value>) -> Value {
     } else {
         -1
     };
-    let mut amount = sign * num(row, "amount");
+    let amounts = kassiber_pydecimal::RowAmounts::from_row(
+        text(row, "direction"),
+        i128::from(num(row, "amount")),
+        i128::from(fee),
+        truthy(&val(row, "amount_includes_fee")),
+    );
+    let principal = i64::try_from(amounts.principal).unwrap_or_else(|_| num(row, "amount"));
+    let mut amount = sign * principal;
     let mut eur = match positive(&val(row, "fiat_value")) {
         Value::Float(n) => Value::Float(sign as f64 * n.abs()),
         _ => Value::Null,
@@ -380,7 +387,7 @@ fn present(row: &Value, pair: Option<&Value>, tags: Vec<Value>) -> Value {
         display.retain(|t| t != label);
         display.insert(0, label.into());
     } else {
-        if text(row, "direction") == "outbound" && num(row, "amount") == 0 && fee > 0 {
+        if text(row, "direction") == "outbound" && principal == 0 && fee > 0 {
             amount = -fee;
             let calculated = fiat(fee, &rate);
             if calculated != Value::Null {
