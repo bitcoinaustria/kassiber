@@ -1043,3 +1043,87 @@ fn ledger_live_smart_import_preserves_equal_outputs_to_two_accounts() {
         }
     }
 }
+
+const POLICY: &str = "wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";
+
+/// The preview's numbered row as the daemon takes it back, and what it must not say.
+fn picked(desk: &Desk, paths: &Value, index: usize) -> Value {
+    let preview = ask(desk, PREVIEW, &json!({"paths":paths}));
+    for marker in ["marker", "xpub", "-395"] {
+        assert!(!preview.to_string().contains(marker), "{preview}");
+    }
+    let row = &preview["data"]["files"][index - 1];
+    assert_eq!(row["status"], "needs_input", "{preview}");
+    json!({"paths":paths,"index":index,"digest":row["digest"]})
+}
+
+#[test]
+fn a_public_wallet_export_opens_the_same_review_as_the_wallet_setup() {
+    const READ: &str = "ui.wallets.read_public_export";
+    let desk = fresh_book();
+    let before = desk.tables();
+    let scope = json!({"workspace_id":"w","profile_id":"p"});
+    let folder = desk.base_path().join("path-marker");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("export");
+    fs::write(&file, POLICY).unwrap();
+    let selection = picked(&desk, &json!([folder]), 1);
+    let args = json!({"inbox":selection,"expected_scope":scope});
+    let review = ask(&desk, READ, &args);
+    let direct = ask(
+        &desk,
+        READ,
+        &json!({"source_file":file,"expected_scope":scope}),
+    );
+    assert_eq!(review["kind"], READ, "{review}");
+    assert_eq!(review["data"], direct["data"]);
+    assert!(!review.to_string().contains("marker"));
+    for bad in [
+        json!({"inbox":selection}),
+        json!({"inbox":selection,"source_file":file,"expected_scope":scope}),
+        json!({"inbox":{"paths":[folder],"index":1},"expected_scope":scope}),
+    ] {
+        assert_eq!(ask(&desk, READ, &bad)["kind"], "error");
+    }
+    // The same place now holds a seed: refused, and nothing of it repeated.
+    fs::write(&file, format!("{POLICY}\nseed: marker")).unwrap();
+    let stale = ask(&desk, READ, &args);
+    assert_eq!(stale["error"]["code"], "import_preview_stale");
+    assert!(!stale.to_string().contains("marker"));
+    assert_eq!(before, desk.tables());
+}
+
+#[test]
+fn a_statement_from_a_folder_imports_only_as_reviewed_and_never_as_transactions() {
+    const IMPORT: &str = "ui.documents.import_statement";
+    let desk = fresh_book();
+    let before = desk.tables();
+    let folder = desk.base_path().join("path-marker");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("statement.csv");
+    // Latin-1, as many banks export it.
+    let csv = "Buchungstag;Betrag;Währung;Verwendungszweck\n03.04.2025;-395,00;EUR;text-marker\n";
+    let csv: Vec<u8> = csv.chars().map(|c| c as u8).collect();
+    fs::write(&file, &csv).unwrap();
+    let selection = picked(&desk, &json!([folder]), 1);
+    let args = json!({"inbox":selection,"account":"Giro"});
+    // Changed after the review, or a second source beside it: nothing is written.
+    fs::write(&file, [&csv[..], b"\n"].concat()).unwrap();
+    let stale = ask(&desk, IMPORT, &args);
+    assert_eq!(stale["error"]["code"], "import_preview_stale", "{stale}");
+    fs::write(&file, &csv).unwrap();
+    let mut both = args.clone();
+    both["file_path"] = json!(file);
+    assert_eq!(ask(&desk, IMPORT, &both)["error"]["code"], "validation");
+    assert_eq!(before, desk.tables());
+    let done = ask(&desk, IMPORT, &args);
+    assert_eq!(done["data"]["lines_new"], 1, "{done}");
+    assert!(!done.to_string().contains("path-marker"));
+    let again = ask(&desk, IMPORT, &args);
+    assert_eq!(again["data"]["already_imported"], true);
+    assert_eq!(fs::read(&file).unwrap(), csv);
+    let lines = ask(&desk, "ui.source_funds.bank_lines.list", &json!({}));
+    assert_eq!(lines["data"]["lines"].as_array().unwrap().len(), 1);
+    let rows = ask(&desk, "ui.transactions.list", &json!({}));
+    assert!(!rows.to_string().contains("395"));
+}
