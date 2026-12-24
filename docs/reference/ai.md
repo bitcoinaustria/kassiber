@@ -2619,6 +2619,30 @@ turn's book scope. MCP grants the reads at `read` and edits at `operator`
 once the project supports groups. External agents cannot enable the
 optional table. See [MCP grants](mcp.md).
 
+### Investigate current review cases
+
+Ask the assistant to group unresolved review cases by wallet and explain
+what evidence is missing. `ui_review_cases` with `{"investigation":{}}`
+builds the current cases locally, even before the first journal run.
+This option works with restricted and full access, through the MCP
+`review_cases` read and [manually in the CLI](custody-resolution.md#investigate-current-review-cases).
+The [offline benchmark](investigation-benchmark.md) covers a book where
+stored groups are unavailable and two similar receipts have different origins.
+
+Each finding describes one wallet, asset, direction and reason. A finding
+can include unrelated transactions. Inspect its members, split exceptions
+and check the transaction context before asking about common evidence.
+In chat, use `ui_review_request_input` for selected cases only. The existing
+plan, approval and receipt workflow governs any later accounting changes.
+
+At the turn budget, the visible review checkpoint includes the filters,
+the last page's finding IDs and the continuation cursor. Keep going can
+use those references after a restart if the conversation was saved.
+Each read checks the active book and access again. On
+`review_cursor_stale`, drop the cursor and finding ID and start again.
+Applying a review clears that turn's investigation references. No new
+background job or separate investigation history is created.
+
 ### Balance checkpoints
 
 Three Rust-only tools expose [balance checkpoints](balance-checkpoints.md),

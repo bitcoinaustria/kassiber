@@ -1492,10 +1492,11 @@ pub(crate) static PARSERS: [Parser; 459] = [
         Action { kind: ActionKind::Store, option_strings: &["--cursor"], dest: Some("cursor"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("next_cursor returned by the preceding page"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--investigate"], dest: Some("investigate"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Group live review cases using a JSON object with optional asset, direction, reason, from_date, through_date and finding_id"), metavar: Some("JSON"), choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--limit", 1), ("--cursor", 2), ("--workspace", 3), ("--profile", 4)],
+        options: &[("-h", 0), ("--help", 0), ("--limit", 1), ("--cursor", 2), ("--workspace", 3), ("--profile", 4), ("--investigate", 5)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
         defaults: &[],
     },
     Parser {

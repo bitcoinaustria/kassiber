@@ -5927,6 +5927,19 @@
      "cursor": {
       "type": "string",
       "description": "Unchanged next_cursor from the preceding page; expired cursors require a fresh first page."
+     },
+     "investigation": {
+      "type": "object",
+      "description": "Pass {} to group live review roots by wallet, reason, asset and direction, largest first. Optional inclusive dates use the recorded calendar day. Repeat filters with a finding_id to inspect its individual cases before requesting owner input. Keep all filters unchanged when paging. A group never proves common ownership or treatment.",
+      "additionalProperties": false,
+      "properties": {
+       "asset": { "type": "string", "minLength": 1, "maxLength": 128 },
+       "direction": { "type": "string", "enum": ["inbound", "outbound"] },
+       "reason": { "type": "string", "minLength": 1, "maxLength": 128 },
+       "from_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+       "through_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+       "finding_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
      }
     }
    },

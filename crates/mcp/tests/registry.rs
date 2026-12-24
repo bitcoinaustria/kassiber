@@ -402,6 +402,16 @@ fn frozen_residuals(definition: &mut Value) {
         properties
     };
     match name.as_str() {
+        "review_cases" => {
+            // Live investigation filters were added after Python froze.
+            assert_eq!(
+                field(field(properties, "investigation"), "additionalProperties"),
+                &Value::Bool(false)
+            );
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(k, _)| *k != Key::from("investigation"));
+            }
+        }
         "transfers_list" => {
             // Economics is an opt-in page on the existing local read.
             assert_eq!(field(field(properties, "economics"), "type"), &s("boolean"));

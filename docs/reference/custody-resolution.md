@@ -1017,6 +1017,20 @@ Review count (`review`: `quarantine_attention` plus transfer candidates)
 counts what needs the user. An ownership-graph candidate is proposed for a
 held transaction that already counts as a root, so it counts once, there.
 
+One missing acquisition price can explain many later sales. Review asks
+for that price once when a single unpriced receipt covers **all** held
+sales in the same wallet and asset, including fees. This uses exact
+wallet movements in msat. The receipt must be a buy, deposit or receive.
+Each later disposal needs an explicit `sell` classification and only an
+`insufficient_lots` hold. Unclassified movements and withdrawals stay
+open for review. Competing receipts, other holds in the
+same wallet and asset, custody links, ambiguous timing or even a one-msat
+shortfall keep the sales in attention. Live cases and AI investigations
+use a fresh build. Stored pages, groups and badges apply the rule only
+to current journals. The sales remain visible under `waiting` with their
+original reasons. Entering a price and processing again determines what
+actually clears. Grouping alone changes no booking or report gate.
+
 A `reviewed_residual_suspense` hold most often comes from a pair whose legs
 are not one movement: a pair review splits whatever the source sent beyond
 the destination and fee into a suspense leg. When the held transaction is one
@@ -1196,7 +1210,7 @@ or a previous session answer. Every proposal needs a new terminal answer;
 non-interactive chat denies it. The explicit `review plan/apply` CLI remains
 available for externally reviewed, portable artifacts.
 
-The shared `core/review_workflow.py` module exposes four operations:
+The shared Rust review workflow exposes four operations:
 
 | Operation | Contract |
 | --- | --- |
@@ -1204,6 +1218,31 @@ The shared `core/review_workflow.py` module exposes four operations:
 | `review plan` / `ui.review.plan` | Apply typed operations to an isolated in-memory book snapshot and rebuild with the canonical custody journal. Return a portable artifact containing scope, input version, operations, before/after effects (including per-year tax figures), the tax `delta` and a digest. No live-book writes or network calls. The book is copied twice; the effects before and after are rebuilt on the two copies at once, and the operations wait for the cases before only when they read them. The desktop's `preview: true` runs a plan on a daemon worker that a newer preview cancels ([daemon](daemon.md)). |
 | `review apply` / `ui.review.apply` | Revalidate scope, version and effects under one writer transaction, apply the exact operations, rebuild/store journals and append a durable receipt. Any failure rolls back the whole batch. |
 | `review receipt` / `ui.review.receipt` | Retrieve the historical execution and verification result by receipt ID or idempotency key in the active book. |
+
+### Investigate current review cases
+
+To see which unresolved cases might share a question, use the manual read
+with AI disabled or pass the same JSON as `investigation` to `ui.review.cases`.
+
+```sh
+kassiber --machine review cases --investigate '{}' --limit 10
+kassiber --machine review cases --investigate '{"asset":"BTC","direction":"inbound","from_date":"2025-01-01"}'
+```
+
+The filters `asset`, `direction` and `reason` match exactly. `from_date` and
+`through_date` are inclusive YYYY-MM-DD bounds on the date as recorded.
+Findings count current review roots only, grouped by wallet, asset,
+direction and reason, largest first. The exact integer strings sum stored
+amounts and fees separately in units of 10⁻¹¹ of the asset. Do not treat
+these as a balance or sum fees into the amount. Coverage reports excluded
+waiting rows separately, including coalesced shared cases.
+
+Repeat the filters with a returned `finding_id` inside the JSON to page
+through its cases. For either list pass `--cursor` the unchanged
+`next_cursor` until null. The default limit is 20 and the maximum is 100.
+Changing book, input version, filters or matching membership invalidates
+the references. Reread from the first page. Findings remain unresolved
+and grant no authority to make decisions.
 
 One batch carries every write that changes journal meaning, so a single
 approval covers a whole repair and applies atomically. Each operation runs

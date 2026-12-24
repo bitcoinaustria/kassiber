@@ -1796,6 +1796,14 @@ before using a remote provider.
 
 ## AI provider configuration
 
+The optional [review investigation](ai.md#investigate-current-review-cases)
+shares wallet IDs, reason codes, assets, directions, date ranges, counts,
+exact amounts and fees. Inspecting a group also shares its case and
+transaction IDs and individual dates and amounts. Both agent access modes
+use the same fields. The grouped read omits notes, imported text, wallet
+configuration, bank details, custody links and raw graphs. A saved chat
+can include the visible checkpoint with filters, IDs and cursor.
+
 The local [Bitcoin account group tools](ai.md#bitcoin-account-groups) can
 show an assistant or authorized MCP client which accounts the user grouped,
 their labels, IDs, network, observed balances, coin counts and freshness.
