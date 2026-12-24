@@ -269,6 +269,11 @@ fn scene_questions(app: &mut App) {
         {"id": "fee", "kind": "fee_included", "count": 6, "options": [false, true]},
     ]);
     a["counts"] = json!({"rows": 41, "ready": 0, "open": 38, "skipped": 3});
+    for row in a["booked"].as_array_mut().into_iter().flatten() {
+        row["status"] = json!("open");
+        row["reason"] = json!("date");
+        row["date"] = Value::Null;
+    }
     show(app, "otc-trades.csv", a);
 }
 

@@ -173,7 +173,11 @@ fn ask(
             mount(tk, layer, &anchor, entries);
         }
         let id = q.id.clone();
-        let b = pill(tk, anchor, None, &label, true).label(format!("{words} {label}"));
+        let mut b = pill(tk, anchor, None, &label, true).label(format!("{words} {label}"));
+        if holds.is_none() && q.suggestion.is_some() {
+            // The suggestion beside it is the one that stands out.
+            b = b.fill(rune::Color::TRANSPARENT);
+        }
         answers = answers.child(trigger(b, Kind::Menu, open, move |a: &mut App| {
             toggle(a, Menu::Question(id.clone()))
         }));
