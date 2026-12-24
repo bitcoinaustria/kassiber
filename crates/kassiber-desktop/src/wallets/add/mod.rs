@@ -29,6 +29,9 @@ mod submit;
 mod usb;
 mod wasabi_connect;
 
+pub(in crate::wallets) use setup::b64;
+pub(in crate::wallets) use submit::existing_wallets;
+
 use crate::gpu::Frost;
 use std::collections::HashMap;
 
@@ -1489,9 +1492,6 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-add-ledger-preview", |a| {
         scene_ledger(a, "ledger.csv")
-    }),
-    ("wallets-add-ledger-preview-unrecognized", |a| {
-        scene_ledger(a, "unknown.csv")
     }),
     ("wallets-add-ledger-preview-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;

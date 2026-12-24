@@ -423,6 +423,9 @@ pub fn page_title(path: &str) -> &'static str {
         .find(|(p, _)| *p == path)
         .map(|(_, k)| *k)
         .or_else(|| {
+            (path == crate::wallets::columns::ROUTE).then_some("chrome:routeMeta.imports.title")
+        })
+        .or_else(|| {
             path.starts_with("/connections/")
                 .then_some("chrome:routeMeta.walletDetail.title")
         })
