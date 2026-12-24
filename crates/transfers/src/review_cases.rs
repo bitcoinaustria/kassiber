@@ -511,6 +511,39 @@ pub fn inspect_with_error<E: From<AppError>>(
     args: &Value,
     build: impl FnOnce(&Connection, &Value) -> std::result::Result<Vec<Value>, E>,
 ) -> std::result::Result<Value, E> {
+    inspect_core(conn, scope, args, build, false)
+}
+
+/// Planning only. Resolve the whole group on the caller's private book
+/// snapshot. No page boundary can silently turn into a selection boundary.
+pub fn finding_members<E: From<AppError>>(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    query: &Value,
+    build: impl FnOnce(&Connection, &Value) -> std::result::Result<Vec<Value>, E>,
+) -> std::result::Result<BTreeSet<PyStr>, E> {
+    if get(query, "finding_id").is_none() {
+        return Err(validation("Select one current investigation finding").into());
+    }
+    let args = dict([("investigation", query.clone())]);
+    let Value::List(ids) = inspect_core(conn, scope, &args, build, true)? else {
+        return Err(validation("Expected an investigation finding").into());
+    };
+    ids.into_iter()
+        .map(|id| match id {
+            Value::Str(id) => Ok(id),
+            _ => Err(validation("Expected an investigation member").into()),
+        })
+        .collect()
+}
+
+fn inspect_core<E: From<AppError>>(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    args: &Value,
+    build: impl FnOnce(&Connection, &Value) -> std::result::Result<Vec<Value>, E>,
+    members_only: bool,
+) -> std::result::Result<Value, E> {
     // Transaction's Drop also rolls back an owned read when a build unwinds.
     let read = if conn.is_autocommit() {
         Some(conn.unchecked_transaction().map_err(sql::error)?)
@@ -626,7 +659,12 @@ pub fn inspect_with_error<E: From<AppError>>(
                 return Err(validation("Review evidence is missing from the active book").into());
             }
             return Ok(investigation::inspect(
-                conn, &profile, query, cursor, limit, &held, &waiting,
+                conn,
+                &profile,
+                query,
+                (!members_only).then_some((cursor, limit)),
+                &held,
+                &waiting,
             )?);
         }
         let pairs = pair_records(conn, scope)?;

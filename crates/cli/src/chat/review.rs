@@ -65,7 +65,23 @@ fn validated_preview(data: &Value) -> Option<&Value> {
             Some(artifact @ Value::Dict(_)) if artifact == proposed => {
                 let operations_ok = match get(artifact, "operations") {
                     Some(Value::List(operations)) => {
-                        (1..=50).contains(&operations.len())
+                        let exact = (1..=250).contains(&operations.len())
+                            && operations.iter().all(|op| {
+                                get(op, "type") == Some(&kassiber_envelope::s("pair"))
+                                    && get(op, "exact_match") == Some(&Value::Bool(true))
+                                    && get(op, "policy")
+                                        == Some(&kassiber_envelope::s("carrying-value"))
+                                    && [
+                                        "pair_kind",
+                                        "reason",
+                                        "out_transaction_id",
+                                        "in_transaction_id",
+                                    ]
+                                    .iter()
+                                    .all(|k| text(get(op, k)))
+                                    && matches!(op,Value::Dict(fields) if fields.len()==7)
+                            });
+                        exact || (1..=50).contains(&operations.len())
                             && operations.iter().all(|op| {
                                 matches!(op, Value::Dict(_))
                                     && matches!(get(op, "type"), Some(Value::Str(kind))

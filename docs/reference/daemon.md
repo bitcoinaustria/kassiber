@@ -715,6 +715,12 @@ pair authoring and writes nothing; whether a leg is free is still decided when
 the pair is planned. It is not an AI tool: the assistant reads a refusal from
 its review plan.
 
+`ui.review.plan` accepts explicit operations or a single
+[batch selector](custody-resolution.md#review-operations). An exact transfer
+or coarse-price batch can be scoped to a current investigation finding with
+optional exceptions. The returned artifact always identifies each chosen
+transaction. `ui.review.apply` rechecks eligibility while holding the writer lock.
+
 `ui.review.plan` answers on the request loop like any other kind. A desktop
 dry run sends it with `preview: true`: the daemon checks the arguments, the
 book's input version and the operations' shape, copies the book in memory

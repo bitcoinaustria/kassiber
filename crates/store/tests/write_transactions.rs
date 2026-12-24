@@ -229,7 +229,7 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/transfers/src/review_cases.rs",
-        "inspect_with_error",
+        "inspect_core",
         "read-only snapshot",
     ),
     (

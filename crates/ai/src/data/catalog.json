@@ -6003,7 +6003,7 @@
   {
    "name": "ui.review.plan",
    "wire_name": "ui_review_plan",
-   "description": "THE what-if path: preview a batch of journal changes on an in-memory copy, never persisted, no consent needed. Answers \"what does this change do to my taxes?\": before/after carry per-year realized gain/loss, income and, for Austrian EUR books, Kennzahlen and indicative tax (withheld while report blockers remain); delta lists only changed years (after minus before). Batch every write the user agreed to (prices, exclusions, pair/unpair/dismiss_pair/undismiss_pair, custody components incl. supersede+recreate, custody_gap actions, kind_override) so one consented ui.review.apply applies them atomically. Use the cases input_version. Inspect evidence first; give audit reasons. Exclude only when the user establishes the row is outside accounting, never to clear missing evidence. Propose unpair (pair_id, expected_fingerprint) only for pairs the user confirmed, one by one, are not one movement; different txids are a hint, not proof. Returns the exact artifact for consent.",
+   "description": "THE what-if path: preview a batch of journal changes on an in-memory copy, never persisted, no consent needed. Answers \"what does this change do to my taxes?\": before/after carry per-year realized gain/loss, income and, for Austrian EUR books, Kennzahlen and indicative tax (withheld while report blockers remain); delta lists only changed years (after minus before). Batch every write the user agreed to (prices, exclusions, pair/unpair/dismiss_pair/undismiss_pair, custody components incl. supersede+recreate, custody_gap actions, kind_override) so one consented ui.review.apply applies them atomically. Use the cases input_version. For a large book use operations [{\"type\":\"pair_exact\",\"limit\":100}] to expand the current eligible transfers locally without copying rows. Up to 50 ordinary operations, or a separate batch of up to 250 exact_match pairs. Use smaller batches if the tool size limit requires it. Inspect evidence first; give audit reasons. Exclude only when the user establishes the row is outside accounting, never to clear missing evidence. Propose unpair (pair_id, expected_fingerprint) only for pairs the user confirmed, one by one, are not one movement; different txids are a hint, not proof. Returns the exact artifact for consent.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -6015,7 +6015,7 @@
      "operations": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 50,
+      "maxItems": 250,
       "items": {
        "type": "object",
        "additionalProperties": false,
@@ -6030,6 +6030,7 @@
           "exclude",
           "custody_component",
           "unpair",
+          "pair_exact",
           "pair",
           "dismiss_pair",
           "undismiss_pair",
@@ -6041,6 +6042,26 @@
           "undo_shared_residual",
           "channel_close"
          ]
+        },
+        "limit": { "type":"integer", "minimum":1, "maximum":250, "description":"Only for pair_exact. Use it alone in a plan. The preview binds the selected IDs and terms." },
+        "investigation": {
+         "type": "object",
+         "description": "Use one operation only. Repeat the ui_review_cases investigation filters plus finding_id to select the entire live group across pages. pair_exact requires limit and matches either leg, using only eligible pairs. accept_coarse_prices requires reason and prior owner agreement on those approximate prices. No transaction_ids. Refresh stale findings. Never drop the filter to retry.",
+         "additionalProperties": false,
+         "required": ["finding_id"],
+         "properties": {
+          "asset": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "direction": { "type": "string", "enum": ["inbound", "outbound"] },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "from_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "through_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "finding_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+         }
+        },
+        "except_transaction_ids": {
+         "type": "array", "minItems": 1, "maxItems": 250, "uniqueItems": true,
+         "items": { "type": "string", "minLength": 1, "maxLength": 300 },
+         "description": "Only with investigation. Omit these transaction IDs from the selected finding."
         },
         "transaction_id": {
          "type": "string",
@@ -6069,7 +6090,7 @@
           "type": "string",
           "minLength": 1
          },
-         "description": "accept_coarse_prices only: cases with reason pricing_review_required whose coarse price the user accepted as it stands. Omit to accept every such case; the plan names them. A plan for chat holds about 1000 ids; name batches for larger books. Propose it only after the user said the approximate prices are acceptable."
+         "description": "accept_coarse_prices only: cases with reason pricing_review_required whose coarse price the user accepted as it stands. Without transaction_ids or investigation the plan names every such case in the book. A plan for chat holds about 1000 ids; name batches for larger books. Propose it only after the user said the approximate prices are acceptable."
         },
         "pair_id": {
          "type": "string",
@@ -6098,6 +6119,10 @@
          "type": "string",
          "minLength": 1,
          "description": "pair/dismiss_pair/undismiss_pair: inbound leg."
+        },
+        "exact_match": {
+         "type": "boolean",
+         "description": "Set true on every pair in a dedicated exact transfer batch. Use only disjoint exact suggestions without competitors or ownership graph evidence. Supply the suggested pair_kind and carrying-value policy. The core rechecks all matches before writing."
         },
         "pair_kind": {
          "type": "string",
@@ -6441,7 +6466,7 @@
        "operations": {
         "type": "array",
         "minItems": 1,
-        "maxItems": 50,
+        "maxItems": 250,
         "items": {
          "type": "object"
         }
