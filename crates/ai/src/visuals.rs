@@ -579,12 +579,30 @@ fn overview_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built 
             number_value(value)
         }
     };
+    // As on the Overview page: a partial basis gives no cost basis and no gains.
+    // Only booked holdings beside unconfirmed ones do.
+    let booked = |value: Value| {
+        if basis_complete || kassiber_envelope::truthy(field(completeness, "bookedBasisOnly")) {
+            value
+        } else {
+            Value::Null
+        }
+    };
     let stats = vec![
         ("portfolio_value", unless_missing(field(fiat, "eurBalance"))),
         ("btc_balance", number_value(field(balance, "totalBtc"))),
-        ("cost_basis", number_value(field(fiat, "eurCostBasis"))),
-        ("unrealized", unless_missing(field(fiat, "eurUnrealized"))),
-        ("realized_ytd", number_value(field(fiat, "eurRealizedYTD"))),
+        (
+            "cost_basis",
+            booked(number_value(field(fiat, "eurCostBasis"))),
+        ),
+        (
+            "unrealized",
+            booked(unless_missing(field(fiat, "eurUnrealized"))),
+        ),
+        (
+            "realized_ytd",
+            booked(number_value(field(fiat, "eurRealizedYTD"))),
+        ),
         ("btc_price", unless_missing(field(price, "rate"))),
         ("price_at", field(price, "timestamp").clone()),
         ("basis_complete", Value::Bool(basis_complete)),
@@ -2120,6 +2138,35 @@ mod tests {
         let stats = &extras.iter().find(|(key, _)| *key == "stats").unwrap().1;
         assert_eq!(field(stats, "basis_complete"), &Value::Bool(false));
         assert_eq!(number(field(stats, "unrealized")), Some(20.0));
+    }
+
+    #[test]
+    fn overview_shows_no_gains_or_cost_on_a_partial_cost_basis() {
+        let payload = dict([(
+            "fiat",
+            dict([
+                (
+                    "completeness",
+                    dict([
+                        ("costBasisComplete", Value::Bool(false)),
+                        ("missingPriceCount", 2.into()),
+                    ]),
+                ),
+                ("eurBalance", Value::Float(100.0)),
+                ("eurUnrealized", Value::Float(20.0)),
+                ("eurRealizedYTD", Value::Float(5.0)),
+                ("eurCostBasis", Value::Float(80.0)),
+            ]),
+        )]);
+        let (_, rows, caveats, extras) = overview_visual(&Value::Null, &payload, "EUR");
+        assert_eq!(caveats, vec![caveat("missing_prices", Some(2))]);
+        let stats = &extras.iter().find(|(key, _)| *key == "stats").unwrap().1;
+        assert_eq!(number(field(stats, "portfolio_value")), Some(100.0));
+        for metric in ["cost_basis", "unrealized", "realized_ytd"] {
+            assert_eq!(field(stats, metric), &Value::Null);
+            let row = rows.iter().find(|r| field(r, "metric") == &s(metric));
+            assert_eq!(field(row.unwrap(), "value"), &Value::Null);
+        }
     }
 
     #[test]
