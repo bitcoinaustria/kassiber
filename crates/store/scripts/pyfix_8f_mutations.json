@@ -245,8 +245,8 @@
   {
     "id": "reports-cross-check-nonfinite-value",
     "file": "crates/reports/src/cross_check_csv.rs",
-    "find": "            Ok(_) => value_error = \"Comparison values must be finite\".into(),",
-    "replace": "            Ok(_) => {}",
+    "find": "        Ok(_) => (None, \"Comparison values must be finite\".into()),",
+    "replace": "        Ok(_) => (None, String::new()),",
     "expect_failing": [
       "cross_check_vectors_pin_parsing_matching_totals_and_workbooks"
     ],

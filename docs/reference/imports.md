@@ -705,8 +705,8 @@ most), and every row carries its `pair`. A wallet only one side has is one
 `kassiber_only` or `tool_only` pair rather than a list of missing rows. `--year` uses the book's calendar; `--wallet` and `--source` are
 repeatable filters. With every wallet in scope, wallets imported from the same
 tool are skipped, since they would only match themselves
-(`--include-tool-wallets` keeps them). Only BTC and L-BTC rows are compared;
-other assets are counted. `--xlsx <path>` writes the comparison as a workbook
+(`--include-tool-wallets` keeps them). By default only BTC and L-BTC rows are
+compared and other assets are counted. `--xlsx <path>` writes the comparison as a workbook
 with Summary, Differences, Only in tool, Only in Kassiber, Excluded in
 Kassiber, Matched and Not comparable sheets.
 
@@ -714,6 +714,28 @@ The desktop **Reconcile** screen's **CoinTracking & Blockpit** mode runs the sam
 file picked there. It recognizes which tool wrote the file from its header,
 lists the wallet pairs, and shows each transaction with the tool's and
 Kassiber's side next to each other.
+
+### Other crypto assets in the comparison
+
+`--include-other-assets` (on the desktop **Include other crypto assets**)
+compares every crypto ticker. The rows are read as an import into a wallet with
+`asset_scope=crypto` reads them, with the same
+[fee conventions](#fees-in-these-exports). It affects this comparison and its
+workbook only, never a wallet's import scope.
+
+- A swap counts as two rows and a fee paid in a third asset as one more. Each
+  keeps the file's row number, source and id.
+- Quantities compare exactly, to 11 decimals; BTC and L-BTC keep their
+  tolerance of under one satoshi. A row with a finer amount is listed as
+  unreadable. The workbook writes these quantities as text to keep every digit.
+- Values come from a payment in the book currency, else from the file's own
+  value columns, as in the Bitcoin comparison. A trade paid in another currency
+  without either is reported as a currency difference, and income without a
+  value leaves the income total open.
+- Tickers are compared as text. A match says nothing about the token's network,
+  ownership or tax treatment.
+- CoinTracking's site numbers some codes (`SOL2`, `DOT2`, `UNI2`). If an export
+  writes them, those rows do not match `SOL`, `DOT` or `UNI` in the book.
 
 ## Generic ledger import
 

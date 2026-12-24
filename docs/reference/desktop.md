@@ -1197,6 +1197,10 @@ says whether its Bitcoin app is ready. Choose the device, its address type and
 account number, then **Read from device** and confirm on the device if it asks.
 A BitBox02 shows a pairing code to compare first. Close other wallet apps, since
 only one can use a device. **Stop reading**, Back or Escape keep the form. The
+device itself may still show the request. Answer it there or reconnect the
+device before the next read of that model. A read uses the device of that model
+connected at that moment, so compare the fingerprint and the first addresses in
+the review. With two devices of one model connected, only an export works. The
 key then goes through the same review as an export, and nothing is saved before
 **Save wallet**. The path is the standard one for the address type
 (`m/84'`, `m/49'`, `m/44'` or `m/86'`) in the book's network. Use an export for

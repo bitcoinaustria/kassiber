@@ -51,11 +51,16 @@ pub fn devices() -> Vec<Found> {
         .collect()
 }
 
-// A blocking device read cannot be cancelled, so it gets its own thread. Only
-// the Bitcoin app answers this command. The result is dropped.
+// A blocking device read cannot be cancelled, so it gets its own thread, which
+// keeps the session until the Ledger answers. Only the Bitcoin app answers this
+// command. The result is dropped.
 fn ledger_state() -> State {
     let (send, rx) = mpsc::channel();
     std::thread::spawn(move || {
+        // An earlier request is still open: the Ledger is there, no more is known.
+        let Some(_open) = device::Session::begin(Device::Ledger, Duration::ZERO) else {
+            return;
+        };
         let answer = device::runtime().and_then(|rt| {
             rt.block_on(async {
                 device::open_ledger()?.get_master_fingerprint().await?;
