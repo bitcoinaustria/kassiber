@@ -7,7 +7,7 @@ use super::{State, completed, selection};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::t;
 use crate::icons as I;
-use crate::provenance::sof::{bank, kit};
+use crate::provenance::sof::{self, bank, kit};
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
 
@@ -74,13 +74,13 @@ impl Form {
                     &t("sourceFunds:bank.import"),
                     true,
                 )
-                .on_press(import),
+                .on_press(submit),
             ),
         )
     }
 }
 
-pub(super) fn import(app: &mut App) {
+pub(super) fn submit(app: &mut App) {
     let Some(form) = &app.wallets.imports.inbox.statement else {
         return;
     };
@@ -126,6 +126,8 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) -> bool {
     if let Some(form) = inbox.statement.take() {
         completed(app, form.index);
     }
+    // The bank statements panel keeps its reads while another page is open.
+    sof::invalidate(app);
     app.toast(
         ToastTone::Success,
         &t("sourceFunds:bank.title"),

@@ -57,8 +57,8 @@ it changed since the preview.
   is from.
 - A **public wallet export** (a descriptor, an account key or another format the
   [wallet setup](daemon.md) reads) opens the setup's review with the first
-  addresses. Two files with the same accounts count as one. A file that also
-  holds a seed or private key stays blocked.
+  addresses. Two files with the same accounts for the same networks count as
+  one. A file that also holds a seed or private key stays blocked.
 - **Sparrow's own wallet file** is recognized by its header or field names and
   never opened, since it can hold a seed. Export the output descriptor in
   Sparrow and paste it into the form.

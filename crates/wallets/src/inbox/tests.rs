@@ -284,6 +284,27 @@ fn a_wallet_export_opens_its_review_once_and_never_with_private_keys() {
 }
 
 #[test]
+fn an_export_for_another_test_network_never_hides_the_one_this_book_can_read() {
+    let mut key = bitcoin::base58::decode_check(&PUBLIC[5..116]).unwrap();
+    key[..4].copy_from_slice(&0x043587cfu32.to_be_bytes());
+    let policy = format!("wpkh({}/0/*)", bitcoin::base58::encode_check(&key));
+    let folder = Folder::new();
+    for (name, network) in [("a", "test"), ("b", "signet"), ("c", "signet")] {
+        let export = json!({"descriptor":policy,"network":network,"label":name});
+        folder.put(name, export.to_string());
+    }
+    let paths = std::slice::from_ref(&folder.0);
+    let result = preview(paths);
+    let files = &result["files"];
+    for i in [0, 1] {
+        assert_eq!(files[i]["status"], "needs_input", "{result}");
+        let digest = files[i]["digest"].as_str().unwrap();
+        assert!(reviewed_source(paths, i + 1, digest).is_ok());
+    }
+    assert_eq!(files[2]["duplicate_of"], 2);
+}
+
+#[test]
 fn a_statement_is_handed_over_as_reviewed_and_an_export_for_the_plan_never_is() {
     let folder = Folder::new();
     let statement = "Booking Date;Amount;Currency;Description\n2024-01-01;-50.00;EUR;example\n";

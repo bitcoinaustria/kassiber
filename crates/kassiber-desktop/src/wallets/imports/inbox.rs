@@ -1182,12 +1182,22 @@ mod tests {
     fn a_statement_imports_once_by_its_reviewed_digest_and_only_when_confirmed() {
         const IMPORT: &str = "ui.documents.import_statement";
         let mut a = reviews();
+        // The bank panel was open before: its reads outlive leaving the page.
+        let reads = &mut a.provenance.sof.bank;
+        for q in [&mut reads.suggest, &mut reads.lines] {
+            q.current = "asked".into();
+            q.cache.insert("asked".into(), json!({}));
+        }
+        let stale = |a: &App| {
+            let reads = &a.provenance.sof.bank;
+            [&reads.suggest, &reads.lines].map(|q| q.stale.contains("asked"))
+        };
         review(&mut a, 1);
         assert!(a.sent.is_empty());
         let form = a.wallets.imports.inbox.statement.as_mut().unwrap();
         form.account = rune::TextEdit::new(" Giro ");
-        statement::import(&mut a);
-        statement::import(&mut a);
+        statement::submit(&mut a);
+        statement::submit(&mut a);
         let scope = a.expected_scope();
         assert_eq!(
             a.sent,
@@ -1203,7 +1213,8 @@ mod tests {
         a.pump();
         assert!(a.wallets.imports.inbox.completed.is_empty());
         assert!(a.wallets.imports.inbox.statement.is_some());
-        statement::import(&mut a);
+        assert_eq!(stale(&a), [false, false]);
+        statement::submit(&mut a);
         let id = pending(&a, IMPORT);
         drop_answers(&mut a);
         let done = json!({"lines_new":2,"lines_existing":0,"already_imported":false});
@@ -1211,6 +1222,7 @@ mod tests {
         a.pump();
         assert_eq!(a.wallets.imports.inbox.completed, vec![1]);
         assert!(a.wallets.imports.inbox.statement.is_none());
+        assert_eq!(stale(&a), [true, true]);
     }
 
     #[test]
