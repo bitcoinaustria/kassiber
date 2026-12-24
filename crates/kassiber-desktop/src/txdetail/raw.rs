@@ -368,6 +368,7 @@ fn body(tk: &Tk, p: &Preview, serial: u64) -> El {
         .color(tk.fg)
         .wrap_anywhere()
         .w_full()
+        .label(t("transactions:raw.title"))
         .a11y_exclude(0..end - start)
         .no_wrap_ranges((0..end - start).step_by(2).map(|at| at..at + 2));
     for (i, field) in p.fields.iter().enumerate().skip(first) {
