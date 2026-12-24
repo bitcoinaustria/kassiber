@@ -32,7 +32,26 @@ pub(super) fn column(key: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-fn clean_decimal(raw: &str) -> Option<String> {
+/// Whether every comma only groups thousands. `0,01` and `12,50` are a decimal
+/// comma, and a lone `1,234` can be either unless the column holds whole
+/// numbers. Without its comma the first would be a hundred times the amount.
+fn grouped(text: &str, integers: bool) -> bool {
+    let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    let (whole, cents) = match text.split_once('.') {
+        Some((whole, cents)) => (whole, Some(cents)),
+        None => (text, None),
+    };
+    let mut groups = whole.trim_start_matches(['+', '-']).split(',');
+    let first = groups.next().unwrap_or_default();
+    let groups: Vec<_> = groups.collect();
+    (1..=3).contains(&first.len())
+        && digits(first)
+        && !first.starts_with('0')
+        && groups.iter().all(|part| part.len() == 3 && digits(part))
+        && cents.is_none_or(digits)
+        && (integers || cents.is_some() || groups.len() > 1)
+}
+fn clean_decimal(raw: &str, integers: bool) -> Result<Option<String>, AppError> {
     let mut text = kassiber_pytext::strip(raw).to_owned();
     let negative = text.starts_with('(') && text.ends_with(')');
     if negative {
@@ -43,19 +62,40 @@ fn clean_decimal(raw: &str) -> Option<String> {
     ] {
         text = text.replace(symbol, "");
     }
-    text = text.replace([',', ' '], "");
+    text = text.replace(' ', "");
     text = kassiber_pytext::strip(&text).into();
+    if text.contains(',') {
+        if !grouped(&text, integers) {
+            return Err(AppError::new(
+                "validation",
+                "An amount uses a decimal comma, or a comma that could be one",
+            )
+            .with_hint(
+                "Import the file as the provider exports it. Saving it in a spreadsheet can change its numbers.",
+            ));
+        }
+        text = text.replace(',', "");
+    }
     if text.is_empty() {
-        return None;
+        return Ok(None);
     }
     if negative && !text.starts_with('-') {
         text.insert(0, '-');
     }
-    Some(text)
+    Ok(Some(text))
 }
 pub(super) fn number(raw: Option<String>) -> Result<Option<PriceNumber>, AppError> {
+    parse_number(raw, false)
+}
+/// A column of whole satoshis, where a comma can only group thousands.
+pub(super) fn satoshis(raw: Option<String>) -> Result<Option<PriceNumber>, AppError> {
+    parse_number(raw, true)
+}
+fn parse_number(raw: Option<String>, integers: bool) -> Result<Option<PriceNumber>, AppError> {
     raw.as_deref()
-        .and_then(clean_decimal)
+        .map(|raw| clean_decimal(raw, integers))
+        .transpose()?
+        .flatten()
         .map(|s| PriceNumber::parse(&s))
         .transpose()
 }
@@ -453,4 +493,49 @@ pub(super) fn metadata(
             .1 = Py::Bool(true);
     }
     Ok(())
+}
+
+#[test]
+fn a_decimal_comma_is_refused_and_never_dropped() {
+    let read = |raw: &str| number(Some(raw.into())).map(|n| n.map(|n| repr(&n)));
+    for (raw, value) in [
+        ("0.01", "0.01"),
+        ("$1,234.50", "1234.50"),
+        ("(1,234,567)", "-1234567"),
+        ("-1 234.5 EUR", "-1234.5"),
+    ] {
+        assert_eq!(read(raw).unwrap().as_deref(), Some(value), "{raw}");
+    }
+    assert!(read(" ").unwrap().is_none());
+    let sats = satoshis(Some("1,234".into())).unwrap().unwrap();
+    assert_eq!(repr(&sats), "1234");
+    assert!(satoshis(Some("0,01".into())).is_err());
+    // Without its comma the first of these is one bitcoin.
+    for raw in [
+        "0,01", "-0,01", "0,010", "12,50", "1.234,50", "1,234", "1,23,456", "1,2345", ",5", "$0,01",
+    ] {
+        assert!(read(raw).is_err(), "{raw}");
+    }
+}
+
+/// Every reader that shares [`number`] refuses the file, whatever the cell.
+#[test]
+fn no_reader_turns_a_cent_of_a_bitcoin_into_one() {
+    let rows = |text: &str| csv::rows(text).unwrap();
+    let river = "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Tag\n2024-05-01 10:00:00,100,EUR,AMOUNT,BTC,1,EUR,Buy\n";
+    let strike = "Reference,Date & Time (UTC),Transaction Type,Amount EUR,Fee EUR,Amount BTC,Fee BTC,BTC Price,Destination,Description,Transaction Hash,Note\ns,8/22/2024 9:40,Purchase,-101,1,AMOUNT,,10000,,,,\n";
+    let twentyone = "id,transaction_date,buy_asset,buy_amount,sell_asset,sell_amount,fee_asset,fee_amount,transaction_type,note\none,01.01.2022 01:02:03,BTC,AMOUNT,EUR,100,EUR,1,trade,purchase\n";
+    type Read = fn(Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError>;
+    for (text, read) in [
+        (river, parse as Read),
+        (strike, super::strike::parse),
+        (twentyone, super::twentyone::parse),
+    ] {
+        assert_eq!(
+            read(rows(&text.replace("AMOUNT", "0.01"))).unwrap().len(),
+            1
+        );
+        let error = read(rows(&text.replace("AMOUNT", "\"0,01\""))).unwrap_err();
+        assert!(error.message.contains("decimal comma"), "{}", error.message);
+    }
 }
