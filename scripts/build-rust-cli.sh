@@ -22,8 +22,6 @@ Builds `cargo build --release --locked -p kassiber --bin kassiber --target TRIPL
 without the test-harness feature, strips symbols, and copies the executable to
 DIR/kassiber (DIR/kassiber.exe on Windows). Linux targets must stay at or below
 the glibc floor (default 2.35, the Ubuntu 22.04 AppImage baseline).
-Set KASSIBER_LEDGER_ELF to the checked calculation program to include the
-local prover. The prerelease and release channels require this input.
 EOF
 }
 
@@ -105,6 +103,7 @@ build_env=(
   SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"
   KASSIBER_BUILD_CHANNEL="$channel"
   KASSIBER_BUILD_COMMIT="$commit"
+  CARGO_ENCODED_RUSTFLAGS="$rustflags"
 )
 unset_env=()
 if [ "$platform" = macos ]; then
@@ -131,26 +130,12 @@ if [ "$platform" = windows ] && [ -z "${OPENSSL_SRC_PERL:-}" ]; then
   fi
 fi
 
-source dev/report-proof/release-flags.sh
-if [ "$platform" = windows ] && [ "${#proof_args[@]}" -ne 0 ]; then
-  # RISC Zero's C++ pool uses std::thread and inherits the executable's
-  # stack reserve. Match the 16 MiB used by the prover's Rayon workers.
-  rustflags+="$sep-Clink-arg=-STACK:16777216"
-fi
-build_env+=(CARGO_ENCODED_RUSTFLAGS="$rustflags")
-floor_args=()
-if [ "${#proof_args[@]}" -ne 0 ]; then
-  # Build the independent reader alongside the CLI for the packaged smoke.
-  proof_args+=(-p kassiber-reports --bin kassiber-proof)
-  floor_args=(--with-libstdcxx)
-fi
 echo "Building kassiber $version ($channel, commit $short_commit) for $target"
 # Production binary: no test-harness feature, so no fake store, test kinds,
 # probe mode or egress observer. Symbols are stripped; panic messages keep
 # their file and line.
 env ${unset_env[@]+"${unset_env[@]}"} "${build_env[@]}" \
-  cargo build --release --locked -p kassiber --bin kassiber --target "$target" \
-    ${proof_args[@]+"${proof_args[@]}"}
+  cargo build --release --locked -p kassiber --bin kassiber --target "$target"
 
 target_dir="${CARGO_TARGET_DIR:-$ROOT/target}"
 if command -v cygpath >/dev/null 2>&1; then
@@ -172,7 +157,7 @@ case "$platform" in
       echo "$binary is not a $expected_machine ELF executable." >&2
       exit 1
     }
-    "$ROOT/scripts/check-linux-glibc-floor.sh" ${floor_args[@]+"${floor_args[@]}"} "$binary" "$glibc_floor"
+    "$ROOT/scripts/check-linux-glibc-floor.sh" "$binary" "$glibc_floor"
     ;;
   macos)
     # Stripping invalidates the linker's ad-hoc signature, which arm64 needs to

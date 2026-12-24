@@ -24,10 +24,10 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: scripts/check-packaged-cli-no-egress.sh --cli PATH --scratch DIR [--proof-reader PATH]
+Usage: scripts/check-packaged-cli-no-egress.sh --cli PATH --scratch DIR [--proof]
 
   --cli PATH      The packaged kassiber executable to check.
-  --proof-reader PATH  Also exercise local proof generation and verification.
+  --proof         Also make and check a Kassiber Proof with the program beside it.
   --scratch DIR   An empty or missing directory for disposable books and the
                   compiled watchers.
 
@@ -36,12 +36,12 @@ EOF
 }
 
 cli=""
-proof_reader=""
+proof=0
 scratch=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --cli) cli="${2:-}"; shift 2 ;;
-    --proof-reader) proof_reader="${2:?expected the local proof reader}"; shift 2 ;;
+    --proof) proof=1; shift ;;
     --scratch) scratch="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
@@ -415,21 +415,24 @@ if seed_book_with_backends && kassiber status; then
 fi
 assert_no_resolver_calls "status with saved backends"
 
-if [ -n "$proof_reader" ]; then
-  proof_reader="$(cd "$(dirname "$proof_reader")" && pwd -P)/$(basename "$proof_reader")"
-  new_case offline-export-proof
-  csv="$case_dir/transactions.csv"
+if [ "$proof" -eq 1 ]; then
+  new_case report-with-a-proof
+  csv="$case_dir/taxable.csv"
+  printf '%s\n' 'date,txid,direction,asset,amount,fee,fiat_rate,description' \
+    '2026-01-01T10:00:00Z,buy,inbound,BTC,0.10000000,0,80000,Acquisition' \
+    '2026-02-01T10:00:00Z,sell,outbound,BTC,0.05000000,0.0001,82000,Disposal' > "$csv"
   if seed_book_with_backends &&
-     kassiber transactions export --workspace Smoke --profile Main --export-format csv --export-proof --file "$csv" &&
-     json_is '.data.verify_qr.proof' png; then
+     kassiber wallets import-csv --workspace Smoke --profile Main --wallet Watched \
+       --file "$csv" --amount-includes-fee false &&
+     kassiber journals process --workspace Smoke --profile Main &&
+     kassiber reports export-pdf --file "$case_dir/proven.pdf" --proof; then
+    json_is '.data.verify_qr.proof' pdf || true
     status=0
-    watched "$proof_reader" "$csv.verify-qr.png" "$csv" \
+    watched "$(dirname "$cli")/kassiber-proof" verify < "$case_dir/proven.pdf" \
       > "$case_dir/out.json" 2> "$case_dir/err.txt" || status=$?
-    check_status "$status" "verify export proof" "$case_dir/err.txt" || true
-    [ "$status" -eq 0 ] || fail "offline proof verification exited $status"
-    json_is '.checked.file' true || true
+    [ "$status" -eq 0 ] || fail "the proof program exited $status: $(cat "$case_dir/err.txt")"
   fi
-  assert_no_resolver_calls "local export proof generation and verification"
+  assert_no_resolver_calls "making and checking a Kassiber Proof"
 fi
 
 new_case encrypted-book-status

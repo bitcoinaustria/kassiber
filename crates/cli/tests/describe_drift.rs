@@ -106,7 +106,7 @@ fn python_catalog() -> Value {
     // Every export leaf can leave out its check code
     // (docs/reference/report-design.md#check-codes).
     for command in commands.iter_mut() {
-        let proof = matches!(get(command,"kind"),Some(Value::Str(k)) if k.is("reports.export-pdf") || k.is("reports.export-csv") || k.is("reports.export-xlsx"));
+        let proof = matches!(get(command,"kind"),Some(Value::Str(k)) if k.is("reports.export-pdf") || k.is("reports.export-csv") || k.is("reports.export-xlsx") || k.is("reports.export-source-funds-pdf"));
         let export = matches!(get(command, "kind"), Some(Value::Str(kind)) if kind.is("transactions.export")
             || kind.is("reports.cross-check")
             || kind.as_str().is_some_and(|k| k.starts_with("reports.export-")));
@@ -121,9 +121,8 @@ fn python_catalog() -> Value {
                 .unwrap(),
             );
             if proof {
-                arguments.push(kassiber_pytext::loads(r#"{"name":"calculation_proof","flags":["--calculation-proof"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Include proven ledger totals for all years and wallets in the export or its QR image (requires prover build, may take minutes)"}"#).unwrap());
+                arguments.push(kassiber_pytext::loads(r#"{"name":"proof","flags":["--proof"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Add a Kassiber Proof made on this computer: the result can be checked without seeing what it is based on"}"#).unwrap());
             }
-            arguments.push(kassiber_pytext::loads(r#"{"name":"export_proof","flags":["--export-proof"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Add a local zero-knowledge proof of the exported files (may take minutes)"}"#).unwrap());
         }
     }
     for command in commands.iter_mut() {

@@ -8,9 +8,11 @@ License:        MIT
 URL:            https://github.com/bitcoinaustria/kassiber
 Source0:        kassiber
 Source1:        LICENSE
+Source2:        kassiber-proof
 BuildArch:      %{kassiber_arch}
 
-# rpmbuild infers libgcc_s and the prover's libstdc++ from the ELF.
+# The Rust binaries link only glibc and libgcc_s; rpmbuild's automatic ELF
+# requirements name both.
 Requires:       glibc >= 2.35
 Provides:       kassiber-command
 Conflicts:      kassiber
@@ -25,12 +27,14 @@ standalone command-line application without desktop dependencies.
 
 %install
 install -Dpm 0755 %{SOURCE0} %{buildroot}%{_bindir}/kassiber
+install -Dpm 0755 %{SOURCE2} %{buildroot}%{_bindir}/kassiber-proof
 install -Dpm 0644 %{SOURCE1} \
   %{buildroot}%{_licensedir}/%{name}/LICENSE
 
 %files
 %license %{_licensedir}/%{name}/LICENSE
 %{_bindir}/kassiber
+%{_bindir}/kassiber-proof
 
 %changelog
 * Thu Jan 01 1970 Bitcoin Austria <office@bitcoin-austria.at> - 0-1

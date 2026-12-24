@@ -1,0 +1,93 @@
+# Kassiber Proof: the local prover and checker. Its own workspace and its own
+# program, so the unaudited proof system never links into kassiber itself.
+[workspace]
+members = ["guests/report", "guests/funds", "guests/owned"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+jolt = { package = "jolt-sdk", git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+jolt-inlines-secp256k1 = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", default-features = false }
+jolt-inlines-sha2 = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", default-features = false }
+serde = { version = "1", default-features = false, features = ["derive"] }
+
+[package]
+name = "kassiber-proof"
+description = "Local prover and checker of Kassiber Proof"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["prove"]
+prove = [
+  "dep:jolt-akita",
+  "dep:jolt-prover",
+  "dep:jolt-witness",
+  "dep:rand_core",
+  "dep:serde_json",
+]
+
+[dependencies]
+akita-params = { git = "https://github.com/LayerZero-Labs/akita.git", rev = "5330550721f9573e045bc18b396d1946dbe3f311", default-features = false }
+bincode = { version = "2", features = ["serde"] }
+common = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", default-features = false }
+jolt-akita = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", features = ["zk"], optional = true }
+jolt-akita-verifier = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", features = ["zk"] }
+jolt-claims = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+jolt-crypto = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", default-features = false }
+jolt-inlines-secp256k1 = { workspace = true, features = ["host"] }
+jolt-inlines-sha2 = { workspace = true, features = ["host"] }
+jolt-program = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+jolt-prover = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", features = ["akita", "zk"], optional = true }
+jolt-riscv = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+jolt-verifier = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", features = ["akita", "zk"] }
+jolt-zk = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", default-features = false }
+jolt-witness = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", optional = true }
+kassiber-verify = { path = "../kassiber-verify", features = ["proof", "qr"] }
+postcard = { version = "1", features = ["use-std"] }
+rand_core = { version = "0.6", features = ["getrandom"], optional = true }
+serde = { workspace = true, features = ["std"] }
+serde_json = { version = "1", optional = true }
+sha2 = "0.10"
+tracer = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tempfile = "3"
+
+[dev-dependencies]
+k256 = { version = "0.13", features = ["ecdsa"] }
+ripemd = "0.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+strip = "symbols"
+
+# The proof system replaces these with its own fork. It names the branch, so this
+# must too: two copies of a type would not match. Cargo.lock pins the commit.
+[patch.crates-io]
+ark-bn254 = { git = "https://github.com/a16z/arkworks-algebra", branch = "dev/twist-shout" }
+ark-ff = { git = "https://github.com/a16z/arkworks-algebra", branch = "dev/twist-shout" }
+ark-ec = { git = "https://github.com/a16z/arkworks-algebra", branch = "dev/twist-shout" }
+ark-serialize = { git = "https://github.com/a16z/arkworks-algebra", branch = "dev/twist-shout" }
+
+# Akita names Jolt's crates by another revision. Point it at the one above:
+# two copies of a type would not match. Cargo needs a different URL for that.
+[patch."https://github.com/a16z/jolt"]
+jolt-algebra = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+jolt-claim-expr = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+jolt-field = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+jolt-poly = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+jolt-sumcheck = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+jolt-transcript = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
+jolt-zk = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }

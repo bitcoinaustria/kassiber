@@ -1,33 +1,9 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
-#[cfg(feature = "kz174")]
-use kassiber_verify::verify;
 use kassiber_verify::{export::ExportCheck, VERIFY_LINK};
 
 fn add(check: &mut ExportCheck, path: &str, data: &[u8]) {
     check.update(data);
     check.end_file(path).unwrap();
-}
-
-#[cfg(feature = "kz174")]
-#[test]
-fn transport_is_exact_and_preserves_raw_proofs() {
-    let key = base64::engine::general_purpose::STANDARD
-        .decode(include_str!("data/test-key.txt").trim())
-        .unwrap();
-    let bare = include_str!("data/example.txt").trim();
-    let link = format!("{VERIFY_LINK}{bare}");
-    assert_eq!(
-        verify(&key, bare).unwrap().claim(),
-        verify(&key, &link).unwrap().claim()
-    );
-    for wrong in [
-        "https://example.com/verify/#",
-        "https://kassiber.app/verify/?code=",
-        "http://kassiber.app/verify/#",
-        "https://kassiber.app/verify/#https://kassiber.app/verify/#",
-    ] {
-        assert!(verify(&key, &format!("{wrong}{bare}")).is_err());
-    }
 }
 
 #[test]
@@ -95,9 +71,6 @@ fn labels_and_nonce_bound_to_file_and_no_silent_downgrade() {
     let mut changed = ExportCheck::parse(&format!("KFILE1.{}", B64.encode(data))).unwrap();
     add(&mut changed, "", b"document");
     assert!(changed.finish().is_err());
-    #[cfg(feature = "kz174")]
-    assert!(verify(&[], &code).is_err());
-    assert!(ExportCheck::parse(include_str!("data/example.txt").trim()).is_err());
     for invalid in [
         "||",
         "||1.2|junk",

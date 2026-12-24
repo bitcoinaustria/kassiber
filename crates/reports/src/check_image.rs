@@ -21,68 +21,13 @@ pub fn issuer(folder: bool, labels: &str) -> Result<ExportCheck, &'static str> {
     ExportCheck::create(folder, &nonce, labels)
 }
 
-/// Proving builds recompute the code over the actual file bytes inside
-/// RISC Zero. The ordinary streaming path retains no file contents.
-pub struct Issuer {
-    check: ExportCheck,
-    #[cfg(feature = "ledger-proof")]
-    files: Option<kassiber_ledger_prover::Files>,
-}
-pub fn proving() -> bool {
-    #[cfg(feature = "ledger-proof")]
-    return !kassiber_ledger_prover::EMBEDDED.is_empty();
-    #[cfg(not(feature = "ledger-proof"))]
-    false
-}
-impl Issuer {
-    pub fn new(folder: bool, labels: &str, prove: bool) -> Result<Self, &'static str> {
-        let _ = prove;
-        Ok(Self {
-            check: issuer(folder, labels)?,
-            #[cfg(feature = "ledger-proof")]
-            files: prove.then(kassiber_ledger_prover::Files::default),
-        })
-    }
-    pub fn update(&mut self, chunk: &[u8]) -> Result<(), &'static str> {
-        #[cfg(feature = "ledger-proof")]
-        if let Some(files) = &mut self.files {
-            files.update(chunk)?;
-        }
-        self.check.update(chunk);
-        Ok(())
-    }
-    pub fn end_file(&mut self, path: &str) -> Result<(), &'static str> {
-        self.check.end_file(path)?;
-        #[cfg(feature = "ledger-proof")]
-        if let Some(files) = &mut self.files {
-            files.end_file(path)?;
-        }
-        Ok(())
-    }
-    pub fn finish(self, calculation: &[u8]) -> Result<(String, Option<Vec<u8>>), &'static str> {
-        let labels = self.check.labels();
-        let code = self.check.finish()?;
-        let _ = (labels.as_str(), calculation);
-        #[cfg(feature = "ledger-proof")]
-        if let Some(files) = self.files {
-            let version = labels.split('|').nth(2).ok_or("missing build version")?;
-            let proof = files.receipt(&code, calculation, version)?;
-            return Ok((code, Some(proof)));
-        }
-        if !calculation.is_empty() {
-            return Err("calculation proof unavailable");
-        }
-        Ok((code, None))
-    }
-}
-
 /// The image for a finished comparison: black and white, with the quiet zone
 /// scanners need.
-pub fn image(check: Issuer) -> Result<Vec<u8>, &'static str> {
-    let (code, proof) = check.finish(&[])?;
-    render(&code, proof)
+pub fn image(check: ExportCheck) -> Result<Vec<u8>, &'static str> {
+    render(&check.finish()?, None)
 }
 
+/// The image of a code. A proof for the same file can travel inside.
 pub fn render(code: &str, proof: Option<Vec<u8>>) -> Result<Vec<u8>, &'static str> {
     let modules = kassiber_verify::export::qr_modules(&format!("{VERIFY_LINK}{code}"))?;
     let width = modules.len().isqrt();
@@ -120,12 +65,9 @@ pub fn render(code: &str, proof: Option<Vec<u8>>) -> Result<Vec<u8>, &'static st
 }
 
 /// One document already in memory, for the file it was just saved as.
-pub fn for_bytes(bytes: &[u8], labels: &str, prove: bool) -> Result<Vec<u8>, &'static str> {
-    if prove && !proving() {
-        return Err("local proof unavailable");
-    }
-    let mut check = Issuer::new(false, labels, prove)?;
-    check.update(bytes)?;
+pub fn for_bytes(bytes: &[u8], labels: &str) -> Result<Vec<u8>, &'static str> {
+    let mut check = issuer(false, labels)?;
+    check.update(bytes);
     check.end_file("")?;
     image(check)
 }

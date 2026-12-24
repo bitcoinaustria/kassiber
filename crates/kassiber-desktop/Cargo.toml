@@ -15,12 +15,10 @@ description = "Kassiber's native desktop app, built with Rune"
 # (packaging/macos/build-app.sh), which also drops the scene table, so a release binary refuses
 # every headless argument.
 [features]
-ledger-proof = ["dep:kassiber-ledger-prover"]
 default = ["tooling"]
 tooling = ["rune/tooling"]
 
 [dependencies]
-kassiber-ledger-prover = { path = "../../dev/report-proof/prover", optional = true }
 kassiber-extension-sdk = { path = "../extension-sdk" }
 # Opt into native windowing, accessibility, editing, image decoding and the camera preview.
 # Keep CPU fallback, retained rendering and layer effects (including privacy blur). The graph's
@@ -53,7 +51,8 @@ qr_code = { version = "=2.0.0", default-features = false }
 png = "0.18"
 # The check code's image (crates/reports/src/check_image.rs, shared as source).
 miniz_oxide = "0.8.9"
-kassiber-verify = { path = "../kassiber-verify", default-features = false, features = ["qr", "ledger", "scan"] }
+kassiber-paths = { path = "../paths" }
+kassiber-verify = { path = "../kassiber-verify", features = ["proof", "qr", "scan"] }
 getrandom = "=0.4.3"
 # Publish receipt PDFs and descriptor text without overwriting an existing file.
 tempfile = "3"

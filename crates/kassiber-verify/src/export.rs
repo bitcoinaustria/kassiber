@@ -2,9 +2,6 @@
 //! producer, claims, readiness, or calculations. No country or format gate.
 use super::{payload, Result, B64};
 use base64::Engine;
-#[cfg(all(feature = "guest", target_os = "zkvm"))]
-use risc0_zkvm::sha::rust_crypto::{Digest, Sha256};
-#[cfg(not(all(feature = "guest", target_os = "zkvm")))]
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 

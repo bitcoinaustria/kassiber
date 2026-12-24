@@ -292,9 +292,9 @@ mod tests {
         rt
     }
 
-    fn prove(rt: &mut rune::Runtime<App>, flag: &'static str) -> Instant {
+    fn prove(rt: &mut rune::Runtime<App>) -> Instant {
         rt.update(move |app, _| {
-            app.send(PDF, json!({ flag: true }), "proof.test");
+            app.send(PDF, json!({"proof": true}), "proof.test");
             drop_answers(app);
         });
         rt.frame(1. / 60.);
@@ -317,17 +317,17 @@ mod tests {
     }
 
     fn made() -> serde_json::Value {
-        json!({"calculation_proof":true})
+        json!({"proof":true})
     }
 
     #[test]
     fn artwork_is_optional_and_scoped_to_the_running_proof() {
-        for (flag, reduced) in [("export_proof", false), ("calculation_proof", true)] {
+        for reduced in [false, true] {
             let mut rt = runtime(reduced);
             rt.update(|app, _| {
                 app.send(
                     "ui.reports.preview_layout",
-                    json!({"export_proof":true}),
+                    json!({"proof":true}),
                     "reports.print.layout",
                 );
                 app.send("ui.transactions.export_csv", json!({}), "txs.export");
@@ -337,7 +337,7 @@ mod tests {
             assert!(rt.find("sh-export-progress").is_some());
             assert!(rt.find("sh-proof-toggle").is_none());
 
-            let started = prove(&mut rt, flag);
+            let started = prove(&mut rt);
             let toggle = rt.find("sh-proof-toggle").unwrap();
             assert!(rt.find("sh-proof-art").is_none());
             rt.click("sh-proof-toggle");
@@ -370,7 +370,7 @@ mod tests {
     fn the_ending_plays_only_for_an_open_proof_that_was_made() {
         for (open, reduced) in [(true, false), (false, false), (true, true)] {
             let mut rt = runtime(reduced);
-            prove(&mut rt, "calculation_proof");
+            prove(&mut rt);
             if open {
                 rt.click("sh-proof-toggle");
                 rt.frame(1. / 60.);
@@ -393,7 +393,7 @@ mod tests {
     fn a_saved_export_without_its_proof_has_no_ending() {
         let answers: [fn(&mut App, &str); 3] = [
             |app, id| {
-                let data = json!({"calculation_proof":false, "verify_qr":{"status":"failed"}});
+                let data = json!({"proof":false, "verify_qr":{"status":"failed"}});
                 answer(app, id, PDF, data);
             },
             |app, id| answer(app, id, PDF, json!({"verify_qr":{"status":"skipped"}})),
@@ -402,17 +402,11 @@ mod tests {
         ];
         for reply in answers {
             let mut rt = runtime(false);
-            prove(&mut rt, "export_proof");
+            prove(&mut rt);
             rt.click("sh-proof-toggle");
             rt.frame(1. / 60.);
             finish(&mut rt, reply);
             assert!(rt.find("sh-export-progress").is_none());
-        }
-        for data in [
-            json!({"proof_embedded":true, "verify_qr":{"status":"failed"}}),
-            json!({"verify_qr":{"status":"created", "proof":"png"}}),
-        ] {
-            assert!(crate::verify_qr::proof_made(&data), "{data}");
         }
     }
 
@@ -421,7 +415,7 @@ mod tests {
     fn the_ending_leaves_nothing_behind() {
         for change in ["book", "motion", "proof"] {
             let mut rt = runtime(false);
-            prove(&mut rt, "calculation_proof");
+            prove(&mut rt);
             rt.click("sh-proof-toggle");
             rt.frame(1. / 60.);
             finish(&mut rt, |app, id| answer(app, id, PDF, made()));
@@ -430,7 +424,7 @@ mod tests {
                 "book" => rt.update(|app, _| app.reset_book_state()),
                 "motion" => rt.set_system_reduced_motion(true),
                 _ => {
-                    prove(&mut rt, "calculation_proof");
+                    prove(&mut rt);
                     assert!(rt.find("sh-proof-art").is_none());
                     finish(&mut rt, |app, id| {
                         answer_error(app, id, json!({"code":"blocked","message":"Blocked"}));
@@ -450,7 +444,7 @@ mod tests {
     #[test]
     fn artwork_frames_do_not_rebuild_the_view() {
         let mut rt = runtime(false);
-        prove(&mut rt, "calculation_proof");
+        prove(&mut rt);
         rt.click("sh-proof-toggle");
         rt.frame(1.);
         let commits = rt.stats.commits;

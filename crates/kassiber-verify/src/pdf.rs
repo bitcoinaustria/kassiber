@@ -43,9 +43,9 @@ fn position(bytes: &[u8]) -> Result<usize> {
 /// Extract only. A code found in the document is not an independent reference.
 #[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn embedded_code(bytes: &[u8]) -> Result<String> {
-    #[cfg(feature = "ledger")]
+    #[cfg(feature = "proof")]
     if crate::carried::is_export_pdf(bytes) {
-        return embedded_code(&crate::carried::checked_pdf(bytes)?.0);
+        return embedded_code(&crate::carried::open_pdf(bytes)?.0);
     }
     let at = position(bytes)?;
     let line = bytes[at + MARK.len()..at + SLOT]
@@ -67,9 +67,12 @@ fn digest(mut check: ExportCheck, bytes: &[u8], at: usize) -> Result<String> {
     Ok(check.finish()?.replacen("KFILE1.", "KPDF1.", 1))
 }
 
-// Fixed placement in points from the lower left of the portrait A4 check page.
-// The exact QR encoder, padding and PDF syntax are part of KPDF1.
-fn stream(code: &str) -> Result<Vec<u8>> {
+// Fixed placements in points from the lower left of the portrait A4 page: the
+// file check and the Kassiber Proof page. The exact QR encoder, padding and
+// PDF syntax are part of KPDF1.
+const PLACES: [&str; 2] = ["180 0 0 180 207.64 398", "120 0 0 120 43.6 62"];
+
+fn stream(code: &str, place: &str) -> Result<Vec<u8>> {
     let modules = qr_modules(code)?;
     let width = modules.len().isqrt();
     let side = width + 8;
@@ -81,7 +84,7 @@ fn stream(code: &str) -> Result<Vec<u8>> {
             pixels[y * stride + x / 8] &= !(128 >> (x % 8));
         }
     }
-    let mut body = format!("%KassiberPDF1 {code}\n/Artifact BMC\nq 180 0 0 180 207.64 398 cm\nBI /W {side} /H {side} /BPC 1 /CS /G /F /AHx ID\n");
+    let mut body = format!("%KassiberPDF1 {code}\n/Artifact BMC\nq {place} cm\nBI /W {side} /H {side} /BPC 1 /CS /G /F /AHx ID\n");
     for byte in pixels {
         write!(body, "{byte:02X}").unwrap();
     }
@@ -95,7 +98,7 @@ fn stream(code: &str) -> Result<Vec<u8>> {
 }
 
 /// Fill a reserved stream in the final PDF. Use a fresh single-file issuer.
-pub fn fill_slot(bytes: &mut [u8], at: usize, issuer: ExportCheck) -> Result<()> {
+pub fn fill_slot(bytes: &mut [u8], at: usize, issuer: ExportCheck, proof: bool) -> Result<()> {
     if issuer.folder()
         || !bytes.starts_with(b"%PDF-")
         || bytes.len().saturating_sub(at) > SLOT + 2048
@@ -103,22 +106,24 @@ pub fn fill_slot(bytes: &mut [u8], at: usize, issuer: ExportCheck) -> Result<()>
         return Err(INVALID);
     }
     let code = digest(issuer, bytes, at)?;
-    bytes[at..at + SLOT].copy_from_slice(&stream(&code)?);
+    bytes[at..at + SLOT].copy_from_slice(&stream(&code, PLACES[usize::from(proof)])?);
     Ok(())
 }
 
 #[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn compare_pdf(code: &str, bytes: &[u8]) -> Result<()> {
-    #[cfg(feature = "ledger")]
+    #[cfg(feature = "proof")]
     if crate::carried::is_export_pdf(bytes) {
-        return compare_pdf(code, &crate::carried::checked_pdf(bytes)?.0);
+        return compare_pdf(code, &crate::carried::open_pdf(bytes)?.0);
     }
     let at = position(bytes)?;
     let canonical = digest(parsed(code)?, bytes, at)?;
-    if bytes[at..at + SLOT] != stream(&canonical)? {
-        return Err(INVALID);
+    for place in PLACES {
+        if bytes[at..at + SLOT] == stream(&canonical, place)? {
+            return Ok(());
+        }
     }
-    Ok(())
+    Err(INVALID)
 }
 
 #[cfg(test)]
@@ -130,7 +135,7 @@ mod tests {
         bytes[..5].copy_from_slice(b"%PDF-");
         let issuer =
             |nonce| ExportCheck::create(false, &[nonce; 16], "jp|full|1.2|0123456").unwrap();
-        fill_slot(&mut bytes, 60, issuer(1)).unwrap();
+        fill_slot(&mut bytes, 60, issuer(1), false).unwrap();
         let code = embedded_code(&bytes).unwrap();
         compare_pdf(&format!("{}{code}", crate::VERIFY_LINK), &bytes).unwrap();
         assert_eq!(pdf_labels(&code).unwrap(), "jp|full|1.2|0123456");
@@ -142,7 +147,7 @@ mod tests {
         for n in [0, 5, 60, 61, 100, SLOT, SLOT + 59, SLOT + 60] {
             assert!(compare_pdf(&code, &bytes[..n]).is_err());
         }
-        fill_slot(&mut bytes, 60, issuer(2)).unwrap();
+        fill_slot(&mut bytes, 60, issuer(2), true).unwrap();
         assert!(compare_pdf(&code, &bytes).is_err());
         assert!(compare_pdf(&embedded_code(&bytes).unwrap(), &bytes).is_ok());
     }

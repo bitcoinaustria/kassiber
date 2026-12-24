@@ -2372,7 +2372,7 @@ fn on_saved(app: &mut App, r: &Reply) {
     }
     let mut args = json!({"case": id});
     if proof {
-        args["export_proof"] = json!(true);
+        args["proof"] = json!(true);
     }
     if send(app, kind, args, "provenance.sof.export") {
         app.provenance.sof.exports.push_back((bundle, recipe, case));

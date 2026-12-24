@@ -1,10 +1,15 @@
-//! An independent read of the artifact covered by the receipt. Only the
-//! explicitly listed fields acquire a calculation claim. Never take a hash
-//! or an assertion of equality from the writer.
+//! An independent read of the report a proof names. Only the listed fields
+//! are compared with the proven totals. Never take a hash or an assertion of
+//! equality from the writer.
 use super::{check_page, list, text, value, Context, Decimal, Lang, Rounding, Value};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use kassiber_pdf::engine;
-use kassiber_verify::{carried, export::ExportCheck, ledger, pdf, Result};
+use kassiber_verify::{
+    export::ExportCheck,
+    pdf,
+    proof::{Proof, Statement},
+    Result,
+};
 use serde_json::{json, Value as Json};
 mod archive;
 
@@ -196,68 +201,66 @@ fn amount(raw: &str) -> Result<Decimal> {
     Ok(d)
 }
 
-fn inspect(json: &str, bytes: &[u8], embedded: bool) -> Result<String> {
-    let mut verified: Json = serde_json::from_str(json).map_err(|_| BAD)?;
-    let report = &verified["report"];
-    let labels = ExportCheck::parse(report["code"].as_str().ok_or(BAD)?)?.labels();
+/// Compares the totals in `proof` with the figures in the file itself, and
+/// names what was compared. A report without its print data, as one with
+/// hidden names, only has its file checked.
+pub fn check_figures(proof: &Proof, bytes: &[u8]) -> Result<Json> {
+    proof.matches(bytes)?;
+    let mut checked = json!({"file":true,"pdf_render":false,"calculated_fields":[]});
+    let Statement::Report { code, .. } = &proof.statement else {
+        return Ok(checked);
+    };
+    let labels = ExportCheck::parse(code)?.labels();
     let mut fields = labels.split('|');
     let country = fields.next().ok_or(BAD)?;
-    let kind = fields.next().ok_or(BAD)?;
-    let lang = Lang::for_country(country);
-    let totals = report.get("calculation").map(Totals::new).transpose()?;
-    if totals.is_some() && (kind != "full-report" || report["files"] != 1) {
+    if fields.next() != Some("full-report") {
         return Err(BAD);
     }
-    let mut checked = json!({"file":true,"pdf_render":false,"calculated_fields":[]});
-    if embedded {
+    let lang = Lang::for_country(country);
+    let totals = Totals::new(&proof.result()?)?;
+    if bytes.starts_with(b"%PDF-") {
         if pdf::pdf_labels(&pdf::embedded_code(bytes)?)? != labels {
             return Err(BAD);
         }
-        match replay(bytes)? {
-            Some(data) => {
-                if let Some(t) = &totals {
-                    checked["source"] = json!({"section":"summary","unit_label":t.check_pdf(&data, lang, country)?});
-                }
-                checked["pdf_render"] = json!(true);
-            }
-            None if totals.is_some() => return Err(RENDER),
-            None => {}
+        let Some(data) = replay(bytes)? else {
+            return Ok(checked);
+        };
+        checked["source"] =
+            json!({"section":"summary","unit_label":totals.check_pdf(&data, lang, country)?});
+        checked["pdf_render"] = json!(true);
+    } else {
+        checked["source"] = archive::check(bytes, &totals, lang, country)?;
+    }
+    checked["calculated_fields"] =
+        json!(["realized_proceeds", "realized_cost_basis", "realized_gain"]);
+    checked["decimal_places"] = json!(2);
+    checked["amounts"] = json!(totals
+        .0
+        .iter()
+        .map(|n| Lang::En.number(n, 2))
+        .collect::<Vec<_>>());
+    Ok(checked)
+}
+
+/// Opens a file, checks its proof with the local program and compares the
+/// figures. `companion` is the PNG or proof beside a file that carries none.
+pub fn verify(bytes: &[u8], companion: Option<&[u8]>) -> std::result::Result<Json, String> {
+    use kassiber_verify::{carried, helper};
+    let (base, proof) = match companion {
+        None => carried::open_pdf(bytes)?,
+        Some(beside) => {
+            let proof = if beside.starts_with(b"\x89PNG") {
+                carried::png_proof(beside)?
+            } else {
+                beside.to_vec()
+            };
+            (bytes.to_vec(), Proof::parse(&proof)?)
         }
-    } else if let Some(t) = &totals {
-        checked["source"] = archive::check(bytes, t, lang, country)?;
-    }
-    if let Some(totals) = totals {
-        checked["calculated_fields"] =
-            json!(["realized_proceeds", "realized_cost_basis", "realized_gain"]);
-        checked["decimal_places"] = json!(2);
-        checked["amounts"] = json!(totals
-            .0
-            .iter()
-            .map(|n| Lang::En.number(n, 2))
-            .collect::<Vec<_>>());
-    }
-    verified["checked"] = checked;
-    Ok(verified.to_string())
-}
-
-/// Require an authenticated receipt and the matching file before any
-/// format-specific claim. The return value deliberately distinguishes
-/// re-rendering from checking individual calculated fields.
-pub fn verify_pdf(bytes: &[u8]) -> Result<String> {
-    let (base, json) = carried::checked_pdf(bytes)?;
-    inspect(&json, &base, true)
-}
-
-/// For a companion, check the exact same buffer that supplies the cells.
-/// Never read a second copy from a path after verifying the file digest.
-pub fn verify_file(receipt: &[u8], bytes: &[u8]) -> Result<String> {
-    let json = ledger::verify_export(receipt)?;
-    let v: Json = serde_json::from_str(&json).map_err(|_| BAD)?;
-    let mut check = ExportCheck::parse(v["report"]["code"].as_str().ok_or(BAD)?)?;
-    check.update(bytes);
-    check.end_file("")?;
-    check.finish()?;
-    inspect(&json, bytes, false)
+    };
+    let checked = check_figures(&proof, &base)?;
+    let mut claims = helper::verify(&proof)?;
+    claims["checked"] = checked;
+    Ok(claims)
 }
 
 #[cfg(test)]
@@ -346,7 +349,7 @@ mod tests {
         let stamp = |bytes: &mut [u8]| {
             let check =
                 ExportCheck::create(false, &[42; 16], "de|full-report|1.0|1234567").unwrap();
-            pdf::fill_slot(bytes, at, check).unwrap();
+            pdf::fill_slot(bytes, at, check, false).unwrap();
             pdf::compare_pdf(&pdf::embedded_code(bytes).unwrap(), bytes).unwrap();
         };
         stamp(&mut bytes);
@@ -355,14 +358,5 @@ mod tests {
         bytes[48] ^= 1;
         stamp(&mut bytes);
         assert!(replay(&bytes).is_err());
-    }
-
-    #[test]
-    fn byte_proof_does_not_infer_calculations() {
-        let proof = include_bytes!("../../../kassiber-verify/testdata/export.kproof");
-        let data = include_bytes!("../../../kassiber-verify/testdata/export.csv");
-        let checked: Json = serde_json::from_str(&verify_file(proof, data).unwrap()).unwrap();
-        assert_eq!(checked["checked"]["calculated_fields"], json!([]));
-        assert!(verify_file(proof, &data[1..]).is_err());
     }
 }

@@ -3,19 +3,21 @@ set -euo pipefail
 export LC_ALL=C
 
 usage() {
-  echo "Usage: $0 --binary PATH --version VERSION --output PATH [--architecture ARCH]" >&2
+  echo "Usage: $0 --binary PATH --version VERSION --output PATH [--architecture ARCH] [--proof PATH]" >&2
 }
 
 binary=""
 version=""
 output=""
 architecture=""
+proof=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --binary) binary="${2:-}"; shift 2 ;;
     --version) version="${2:-}"; shift 2 ;;
     --output) output="${2:-}"; shift 2 ;;
     --architecture) architecture="${2:-}"; shift 2 ;;
+    --proof) proof="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
   esac
@@ -57,6 +59,9 @@ mkdir -p \
   "$(dirname "$output")"
 chmod 0755 "$package_root" "$package_root/DEBIAN"
 install -m 0755 "$binary" "$package_root/usr/bin/kassiber"
+if [ -n "$proof" ]; then
+  install -m 0755 "$proof" "$package_root/usr/bin/kassiber-proof"
+fi
 
 printf '%s\n' \
   'Package: kassiber-cli' \
@@ -65,7 +70,7 @@ printf '%s\n' \
   'Maintainer: Bitcoin Austria' \
   'Section: utils' \
   'Priority: optional' \
-  'Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6' \
+  'Depends: libc6 (>= 2.35), libgcc-s1' \
   'Conflicts: kassiber' \
   'Replaces: kassiber' \
   'Provides: kassiber-command' \

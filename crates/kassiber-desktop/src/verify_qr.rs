@@ -2,6 +2,7 @@
 //! the export; the desktop keeps it beside a copy saved elsewhere, offers it on the save
 //! confirmation, and says so when an export has none. Only a transaction confirmation, whose
 //! previewed bytes the desktop writes itself, gets its code here, and only once it is saved.
+//! The option for a Kassiber Proof also lives here.
 
 use std::path::{Path, PathBuf};
 
@@ -55,7 +56,7 @@ pub fn choice(
     enabled: bool,
     toggle: impl Fn(&mut App) + 'static,
 ) -> Option<rune::El> {
-    crate::check_image::proving().then(|| {
+    kassiber_verify::helper::find().is_some().then(|| {
         let label = t("chrome:notifications.feedback.includeProof");
         let row = rune::row()
             .key(key)
@@ -84,7 +85,7 @@ pub fn choice(
             .center_y()
             .gap(tk.r(0.25))
             .child(row)
-            .child(info(tk, &label, &["proofInfoFile"]));
+            .child(info(tk, &label, "proofInfoFunds"));
         let note = enabled.then(|| unsigned_note(app, tk, key)).flatten();
         rune::col()
             .gap(tk.r(0.25))
@@ -94,29 +95,19 @@ pub fn choice(
 }
 
 /// What a proof covers and shows, behind an info icon.
-pub fn info(tk: &crate::theme::Tk, label: &str, keys: &[&str]) -> rune::El {
-    let lines = keys
-        .iter()
-        .map(|key| t(&format!("chrome:notifications.feedback.{key}")));
-    crate::txdetail::widgets::hint(tk, label, lines.collect::<Vec<_>>().join("\n"))
+pub fn info(tk: &crate::theme::Tk, label: &str, key: &str) -> rune::El {
+    let text = t(&format!("chrome:notifications.feedback.{key}"));
+    crate::txdetail::widgets::hint(tk, label, text)
 }
 
 /// Notes whether this version's signed release is on this computer. It is looked for when a proof
 /// is chosen and after an update check, from local files only.
 pub fn look_for_release(app: &mut App) {
     let version = app.daemon_ready.as_ref().map(|d| &d["version"]);
-    let found = version.and_then(Value::as_str).is_some_and(has_release);
+    let found = version
+        .and_then(Value::as_str)
+        .is_some_and(kassiber_paths::proof_release::known);
     app.shell.proof_unsigned = !found;
-}
-
-fn has_release(version: &str) -> bool {
-    #[cfg(feature = "ledger-proof")]
-    return kassiber_ledger_prover::has_release(version);
-    #[cfg(not(feature = "ledger-proof"))]
-    {
-        let _ = version;
-        false
-    }
 }
 
 /// Said before the export, beside the check that can change it: without a signed release, whoever
@@ -149,19 +140,11 @@ pub fn unsigned_note(app: &App, tk: &crate::theme::Tk, key: &str) -> Option<rune
     })
 }
 
-pub fn request(args: &mut Value, selected: &mut bool) {
-    if std::mem::take(selected) {
-        args["export_proof"] = Value::Bool(true);
-    }
-}
-
 type SavedCode = (PathBuf, bool, Result<(), SaveError>);
 
 /// A saved transaction confirmation outlives the preview panel. A book reset
 /// drops the handle, so completion cannot show a path in a different book.
 pub struct Pending {
-    pub proving: bool,
-    pub started: std::time::Instant,
     dest: PathBuf,
     job: std::thread::JoinHandle<Option<SavedCode>>,
 }
@@ -169,29 +152,24 @@ pub struct Pending {
 impl Pending {
     pub(crate) fn complete(self, app: &mut App) {
         let code = self.job.join().ok().flatten();
-        if self.proving && matches!(code, Some((_, _, Ok(()) | Err(SaveError::DirectorySync)))) {
-            crate::shell::proof::succeeded(app, self.started);
-        }
         finish(app, &self.dest, code);
     }
 }
 
 /// Only after publishing the PDF. Keep QR encoding and disk sync off the UI
 /// thread, and withhold the saved-file actions until both have finished.
-pub fn issue(app: &mut App, dest: &Path, bytes: &[u8], labels: &str, proving: bool) {
+pub fn issue(app: &mut App, dest: &Path, bytes: &[u8], labels: &str) {
     let path = dest.to_owned();
     let bytes = bytes.to_vec();
     let labels = labels.to_owned();
     let job = std::thread::Builder::new()
         .name("kassiber-confirmation-qr".into())
         .spawn(move || {
-            let png = crate::check_image::for_bytes(&bytes, &labels, proving).ok()?;
+            let png = crate::check_image::for_bytes(&bytes, &labels).ok()?;
             Some(write_companion(&path, &png))
         });
     match job {
         Ok(job) => app.detail.confirmation_codes.push(Pending {
-            proving,
-            started: std::time::Instant::now(),
             dest: dest.to_owned(),
             job,
         }),
@@ -248,13 +226,9 @@ fn notify(app: &mut App, (path, earlier, result): SavedCode) {
     }
 }
 
-/// Whether an export's answer carries the proof it was asked for: inside the PDF, or in the
-/// check code saved beside the file. An export can succeed while that code fails.
+/// Whether an export's answer carries the proof it was asked for.
 pub fn proof_made(data: &Value) -> bool {
-    let code = &data["verify_qr"];
-    data["proof_embedded"] == true
-        || data["calculation_proof"] == true
-        || (code["status"] == "created" && code["proof"].is_string())
+    data["proof"] == true
 }
 
 /// Any export's answer: the export succeeded, its code did not.

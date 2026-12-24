@@ -94,6 +94,11 @@ fn cli_exports_carry_a_code_and_refused_ones_leave_nothing() {
         let output = book.machine(&[argv, &["--file", file.to_str().unwrap()]].concat());
         if output.code != 0 {
             assert!(!file.exists(), "{}", output.text());
+            eprintln!(
+                "DEBUG {name} {} {:?}",
+                String::from_utf8_lossy(&output.stderr),
+                output.code
+            );
             continue;
         }
         if name.ends_with(".pdf") {
@@ -257,29 +262,9 @@ fn disabling_qr_also_omits_the_embedded_page() {
 }
 
 #[test]
-fn file_proof_requires_a_prover_and_a_code() {
-    let book = sandbox("reports");
-    let file = book.path("proof.pdf");
-    let args = [
-        "reports",
-        "export-pdf",
-        "--file",
-        file.to_str().unwrap(),
-        "--export-proof",
-    ];
-    let conflict = book.machine(&[&args[..], &["--no-verify-qr"]].concat());
-    assert_eq!(conflict.json()["error"]["code"], "validation");
-    #[cfg(not(feature = "ledger-proof"))]
-    assert_eq!(
-        book.machine(&args).json()["error"]["code"],
-        "proof_unavailable"
-    );
-    assert!(!file.exists());
-}
-
-#[test]
-fn no_full_book_totals_on_a_filtered_export_or_without_its_carrier() {
-    let book = sandbox("reports");
+fn a_proof_needs_the_whole_book_its_code_and_the_proof_program() {
+    let mut book = sandbox("reports");
+    book.set("KASSIBER_PROOF_BIN", "/nonexistent/kassiber-proof");
     let out = book.path("proof-refused");
     std::fs::create_dir(&out).unwrap();
     for (command, name) in [
@@ -293,19 +278,99 @@ fn no_full_book_totals_on_a_filtered_export_or_without_its_carrier() {
             command,
             "--file",
             path.to_str().unwrap(),
-            "--calculation-proof",
+            "--proof",
         ];
-        for flags in [&["--wallet", "cold"][..], &["--no-verify-qr"]] {
+        for (flags, code) in [
+            (&["--no-verify-qr"][..], "validation"),
+            (&[], "proof_unavailable"),
+        ] {
             let refused = book.machine(&[&args[..], flags].concat());
             assert_ne!(refused.code, 0);
-            assert_eq!(refused.json()["error"]["code"], "validation");
-        }
-        #[cfg(not(feature = "ledger-proof"))]
-        {
-            let unavailable = book.machine(&args);
-            assert_ne!(unavailable.code, 0);
-            assert_eq!(unavailable.json()["error"]["code"], "proof_unavailable");
+            assert_eq!(refused.json()["error"]["code"], code);
         }
     }
     assert!(names(&out).is_empty());
+}
+
+/// Runs for real where `KASSIBER_PROOF_TEST` names the proof program.
+#[test]
+fn a_proven_report_opens_again_and_a_changed_one_does_not() {
+    let Some(program) = std::env::var_os("KASSIBER_PROOF_TEST") else {
+        return;
+    };
+    let mut book = sandbox("reports");
+    book.set("KASSIBER_PROOF_BIN", program.to_str().unwrap());
+    // The fixture holds one entry no report may total yet.
+    book.with_book(true, |conn| {
+        conn.execute(
+            "UPDATE transactions SET excluded=1
+             WHERE id IN (SELECT transaction_id FROM journal_quarantines)",
+            [],
+        )
+        .unwrap();
+    });
+    let processed = book.machine(&["journals", "process"]);
+    assert_eq!(processed.code, 0, "{}", processed.text());
+    let out = book.path("proven");
+    std::fs::create_dir(&out).unwrap();
+    let filtered = out.join("filtered.pdf");
+    let refused = book.machine(&[
+        "reports",
+        "export-pdf",
+        "--file",
+        filtered.to_str().unwrap(),
+        "--wallet",
+        "cold",
+        "--proof",
+    ]);
+    assert_eq!(refused.json()["error"]["code"], "validation");
+    let open = |companion: &[u8], file: &[u8]| {
+        let frame = [&(companion.len() as u32).to_le_bytes(), companion, file].concat();
+        let mut worker = book
+            .command()
+            .arg("--verify-report-worker")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut worker.stdin.take().unwrap(), &frame).unwrap();
+        let answer = worker.wait_with_output().unwrap();
+        let claims = || serde_json::from_slice::<Value>(&answer.stdout).unwrap();
+        answer.status.success().then(claims)
+    };
+    for (command, name) in [("export-pdf", "full.pdf"), ("export-xlsx", "full.xlsx")] {
+        let path = out.join(name);
+        let made = book.machine(&[
+            "reports",
+            command,
+            "--file",
+            path.to_str().unwrap(),
+            "--proof",
+        ]);
+        assert_eq!(made.code, 0, "{}", made.text());
+        let answer = made.json()["data"].clone();
+        assert_eq!(answer["proof"], true);
+        assert_eq!(answer["verify_qr"]["status"], "created");
+        let mut file = std::fs::read(&path).unwrap();
+        let companion = if name.ends_with(".pdf") {
+            Vec::new()
+        } else {
+            std::fs::read(answer["verify_qr"]["file"].as_str().unwrap()).unwrap()
+        };
+        let claims = open(&companion, &file).unwrap();
+        assert_eq!(claims["version"], 1);
+        assert_eq!(claims["claim"]["kind"], "report");
+        assert!(claims["release"].is_null(), "no release signed this build");
+        assert_eq!(
+            claims["checked"]["calculated_fields"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        let middle = file.len() / 2;
+        file[middle] ^= 1;
+        assert!(open(&companion, &file).is_none());
+    }
+    assert_eq!(names(&out).len(), 4);
 }

@@ -105,7 +105,7 @@ fn file_row(
                 if let Some(fmt) = report {
                     a.reports.report.popup = None;
                     a.reports.report.full_report = false;
-                    a.reports.report.include_proof = None;
+                    a.reports.report.include_proof = false;
                     a.reports.report.dialog = Some(fmt);
                     a.reports.report.dialog_press = tx
                         .press_point()
@@ -125,7 +125,7 @@ pub(super) fn dismiss(a: &mut App) {
     a.reports.report.popup = None;
     a.reports.report.dialog = None;
     a.reports.report.full_report = false;
-    a.reports.report.include_proof = None;
+    a.reports.report.include_proof = false;
     a.reports.report.dialog_press = None;
 }
 
@@ -149,7 +149,7 @@ fn format_picker(tk: &Tk, fmt: Fmt) -> Option<El> {
             .on_press(move |a: &mut App| {
                 let ui = &mut a.reports.report;
                 if ui.dialog != Some(choice) {
-                    ui.include_proof = None;
+                    ui.include_proof = false;
                     ui.dialog = Some(choice);
                 }
             })
@@ -1798,29 +1798,13 @@ fn period_picker(app: &App, tk: &Tk, menus: &mut Vec<El>, r: &Report, year: i32)
     field_row(tk, label, trigger)
 }
 
-pub(super) fn proof_options(
-    app: &App,
-    tk: &Tk,
-    full: bool,
-    private: bool,
-    offers_full: bool,
-) -> Option<El> {
+pub(super) fn proof_options(app: &App, tk: &Tk, kind: &str) -> Option<El> {
     let ui = &app.reports.report;
-    let state = ui.blockers.ready()?;
-    if state["calculation_proof"] != true {
+    if !super::can_prove(ui, kind, false) {
         return None;
     }
-    let totals = full && !private && state["ready"] == true;
-    let chosen = ui.include_proof == Some(totals);
+    let chosen = ui.include_proof;
     let label = t("chrome:notifications.feedback.includeProof");
-    let mut info = vec![if totals {
-        "proofInfoTotals"
-    } else {
-        "proofInfoFile"
-    }];
-    if !totals && (full || offers_full) {
-        info.push("proofInfoMore");
-    }
     let option = row()
         .key("rep-include-proof")
         .px(tk.r(0.25))
@@ -1834,7 +1818,7 @@ pub(super) fn proof_options(
         .label(label.clone())
         .focusable(true)
         .on_press(move |a: &mut App| {
-            a.reports.report.include_proof = (!chosen).then_some(totals);
+            a.reports.report.include_proof = !chosen;
             crate::verify_qr::look_for_release(a);
         })
         .child(checkbox(tk, chosen))
@@ -1849,7 +1833,7 @@ pub(super) fn proof_options(
                     .center_y()
                     .gap(tk.r(0.25))
                     .child(option)
-                    .child(crate::verify_qr::info(tk, &label, &info)),
+                    .child(crate::verify_qr::info(tk, &label, "proofInfoReport")),
             )
             .children(unsigned.flatten()),
     )
@@ -1951,7 +1935,7 @@ fn mount_export(
                     super::print::dismiss_inline(a);
                     let ui = &mut a.reports.report;
                     ui.full_report = !ui.full_report;
-                    ui.include_proof = None;
+                    ui.include_proof = false;
                     ui.include_identifiers = false;
                     ui.popup = None;
                 },
@@ -1960,15 +1944,8 @@ fn mount_export(
         .children(has_period.then(|| period_picker(app, tk, &mut menus, r, year)))
         .children(format_picker(tk, fmt))
         .children(options);
-    let (kind, args) = super::form_request(app, fmt, year, false);
-    let private = args["privacy_mode"] == true && !super::print::single_names(app);
-    content = content.children(proof_options(
-        app,
-        tk,
-        super::supports_totals(kind),
-        private,
-        offers_full,
-    ));
+    let (kind, _) = super::form_request(app, fmt, year, false);
+    content = content.children(proof_options(app, tk, kind));
     if !ui.valid_selection(fmt) {
         content = content.child(
             text(t(if ui.wallet_error {
@@ -2311,15 +2288,19 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
 mod proof_tests {
     use super::*;
 
-    /// One option covers what the export allows. A choice made for less never discloses the
-    /// totals later, and an unsigned version is named next to the check that can change it.
+    /// Offered for the full report only, and an unsigned version is named next to the check that
+    /// can change it.
     #[test]
-    fn one_proof_option_follows_the_scope_it_was_chosen_for() {
+    fn the_proof_option_names_an_unsigned_version() {
         fn view(app: &App, _: &mut Cx<App>) -> El {
-            let full = app.reports.report.full_report;
+            let kind = if app.reports.report.full_report {
+                "ui.reports.export_pdf"
+            } else {
+                "ui.reports.export_austrian_e1kv_pdf"
+            };
             col()
                 .size(400., 400.)
-                .children(proof_options(app, &app.tk(), full, false, true))
+                .children(proof_options(app, &app.tk(), kind))
         }
         let desktop = rune::App::new(rune::AppSpec::<App> {
             fonts: crate::FONTS,
@@ -2329,24 +2310,17 @@ mod proof_tests {
         });
         let mut rt = desktop.headless_runtime((400., 400.), rune::Env::new(true, 1.));
         rt.update(|app, _| {
-            app.reports.report.blockers = crate::app::Load::Ready(
-                serde_json::json!({"ready":true, "calculation_proof":true}),
-            );
+            app.reports.report.blockers =
+                crate::app::Load::Ready(serde_json::json!({"ready":true, "proof":true}));
         });
+        rt.frame(1. / 60.);
+        assert!(rt.find("rep-include-proof").is_none());
+        rt.update(|app, _| app.reports.report.full_report = true);
         rt.frame(1. / 60.);
         assert!(rt.find("rep-proof-updates").is_none(), "nothing chosen yet");
         rt.click("rep-include-proof");
         rt.frame(1. / 60.);
-        assert_eq!(rt.state.reports.report.include_proof, Some(false));
-        assert!(rt.find("rep-proof-updates").is_some());
-
-        // The full report adds the totals, so the choice is made again.
-        rt.update(|app, _| app.reports.report.full_report = true);
-        rt.frame(1. / 60.);
-        assert!(rt.find("rep-proof-updates").is_none());
-        rt.click("rep-include-proof");
-        rt.frame(1. / 60.);
-        assert_eq!(rt.state.reports.report.include_proof, Some(true));
+        assert!(rt.state.reports.report.include_proof);
         assert!(rt.find("rep-proof-updates").is_some());
         // With the signed release at hand there is nothing to say.
         rt.update(|app, _| app.shell.proof_unsigned = false);

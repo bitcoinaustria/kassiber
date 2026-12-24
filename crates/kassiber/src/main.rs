@@ -15,7 +15,6 @@ use kassiber_runtime::store::BookStore;
 use kassiber_runtime::BuildInfo;
 mod broker;
 mod real_store;
-#[cfg(feature = "ledger-proof")]
 mod verify_report;
 mod version;
 
@@ -57,7 +56,6 @@ fn main() -> ExitCode {
     // Worker entry points run before SQLite and book initialization.
     let mut args = std::env::args_os().skip(1);
     if let (Some(flag), None) = (args.next(), args.next()) {
-        #[cfg(feature = "ledger-proof")]
         if flag == "--verify-report-worker" {
             return verify_report::serve();
         }

@@ -958,10 +958,40 @@
   if appendix != [] { wide(appendix) }
   if "check" in data {
     let c = data.check
-    let address = "kassiber.app/verify"
+    let address = "kassiber.app/verify/1"
     let step(n, body) = grid(columns:(28pt,1fr),align:left+horizon,
       section-marker(n), text(size:11pt,body))
-    page(header:none,margin:(x:18mm,top:22mm,bottom:20mm),{
+    if "proof" in c { page(header:none,footer:none,margin:0pt,{
+      let edge = 51pt
+      let width = 100% - 2*edge
+      place(top + left,dx:edge,dy:42pt,image("kassiber.svg",width:108pt,alt:"Kassiber"))
+      place(top + right,dx:-edge,dy:47pt,text(size:10.5pt,fill:muted,c.period))
+      place(top + left,dy:64pt,pdf.artifact(image("horizon.png",width:100%,scaling:"pixelated")))
+      place(top + left,dx:edge,dy:438pt,block(width:width,{
+        text(size:34pt,weight:500,"Kassiber Proof")
+        v(12pt,weak:true)
+        text(size:15pt,c.claim)
+        if c.facts.len() > 0 {
+          v(24pt,weak:true)
+          line(length:100%,stroke:0.5pt+hairline)
+          v(14pt,weak:true)
+          grid(columns:c.facts.map(_ => 1fr),column-gutter:12pt,row-gutter:7pt,
+            ..c.facts.map(f => text(size:9.5pt,fill:muted,f.label)),
+            ..c.facts.map(f => text(size:19pt,weight:500,f.value)))
+          v(14pt,weak:true)
+          line(length:100%,stroke:0.5pt+hairline)
+        }
+      }))
+      // KPDF1 reserves 120 pt at (51, 62) from the bottom left for this page.
+      place(bottom + left,dx:edge + 120pt + 20pt,dy:-62pt,block(width:width - 140pt,height:120pt,align(horizon,{
+        text(size:10.5pt,c.verify + " ")
+        text(size:10.5pt,link("https://"+address+"/",linked(address)))
+        v(9pt,weak:true)
+        text(size:10.5pt,fill:muted,c.limit)
+        v(16pt,weak:true)
+        text(size:8.5pt,fill:muted,c.proof + " · Kassiber " + m.kassiber_version + if "kassiber_commit" in m {" · " + m.kassiber_commit} else {""})
+      })))
+    }) } else { page(header:none,margin:(x:18mm,top:22mm,bottom:20mm),{
       // One shared pixel pitch for the two parts of the wordmark.
       let pixel = 1.35pt
       grid(columns:(auto,auto,1fr),column-gutter:7*pixel,align:horizon,
@@ -999,6 +1029,6 @@
         text(size:8pt,fill:muted,c.version + "   ")
         text(size:8pt,font:mono,"v" + m.kassiber_version + if "kassiber_commit" in m {" · " + m.kassiber_commit} else {""})
       }))
-    })
+    }) }
   }
 }

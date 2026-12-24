@@ -2470,13 +2470,7 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Opt
         && !p.viewer.draft()
     {
         let (kind, _) = super::form_request(app, fmt, p.selection.year, false);
-        match super::files::proof_options(
-            app,
-            tk,
-            super::supports_totals(kind),
-            !p.shows_identifiers(),
-            false,
-        ) {
+        match super::files::proof_options(app, tk, kind) {
             Some(panel) => Some(col().w_full().children(notice).child(panel)),
             None => notice,
         }

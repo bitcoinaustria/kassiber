@@ -2,7 +2,6 @@
 //! the storage crates; this module projects their results onto R1's transport
 //! contract without opening a network client.
 mod backends;
-mod calculation;
 mod certificates;
 mod coinos;
 mod connections;
@@ -12,6 +11,7 @@ mod exchange_read;
 mod journals;
 mod lightning;
 mod onboarding;
+mod proof;
 mod rates_history;
 mod rates_rebuild;
 mod replay;
@@ -1370,14 +1370,13 @@ impl RealBook {
                     }
                 }
             }
-            if kassiber_envelope::get(&args, "calculation_proof").is_some() {
-                return calculation::export(
-                    self.conn()?,
-                    command,
-                    &args,
-                    &paths.exports_root,
-                    comparison_page,
-                );
+            if verification == kassiber_reports::verify_qr::Verification::Prove {
+                let root = &paths.exports_root;
+                if proof::is_funds(command) {
+                    let conn = self.conn()?;
+                    return proof::funds(conn, &self.backends, command, &args, root, &|| false);
+                }
+                return proof::report(self.conn()?, command, &args, root, &|| false);
             }
             if kassiber_reports::source_funds_bundle::COMMANDS.contains(&command) {
                 kassiber_envelope::set(&mut args, "_comparison_page", Value::Bool(comparison_page));
@@ -3116,8 +3115,8 @@ impl Book for RealBook {
         )?;
         let snapshot = kassiber_journals::report_blockers::snapshot(conn, health, coverage)?;
         let mut snapshot = snapshot;
-        if calculation::available() {
-            kassiber_envelope::set(&mut snapshot, "calculation_proof", Value::Bool(true));
+        if proof::available() {
+            kassiber_envelope::set(&mut snapshot, "proof", Value::Bool(true));
         }
         Ok(kassiber_journals::report_blockers::apply_sync_failure(
             snapshot, auto_sync,

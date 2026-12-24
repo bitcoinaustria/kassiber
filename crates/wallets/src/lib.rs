@@ -58,6 +58,7 @@ pub mod material;
 pub mod message_proof;
 pub mod observer_apply;
 pub mod observer_state;
+pub mod payment_path;
 pub mod publication;
 pub mod scan;
 pub mod signature_checks;

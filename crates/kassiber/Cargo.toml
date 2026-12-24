@@ -14,7 +14,6 @@ name = "kassiber"
 path = "src/main.rs"
 
 [features]
-ledger-proof = ["dep:kassiber-ledger-prover", "kassiber-reports/ledger-proof"]
 # Test builds only: the egress attempt observer (so an armed
 # KASSIBER_TEST_NO_EGRESS runs instead of exiting 78), the in-memory store
 # selected by KASSIBER_RUST_TEST_FAKE_STORE, the daemon's protocol test
@@ -39,7 +38,7 @@ test-harness = [
 ]
 
 [dependencies]
-kassiber-ledger-prover = { path = "../../dev/report-proof/prover", optional = true }
+kassiber-verify = { path = "../kassiber-verify", features = ["proof"] }
 kassiber-extensions = { path = "../extensions" }
 kassiber-diagnostics = { path = "../diagnostics" }
 kassiber-chain = { path = "../chain" }
@@ -87,7 +86,7 @@ kassiber-test-support = { path = "../test-support", features = ["xlsx"] }
 # Loopback OpenCode API fakes for the provider broker's black-box tests.
 kassiber-net = { path = "../net", features = ["test-support"] }
 # Reads the check codes back as the public verifier does.
-kassiber-verify = { path = "../kassiber-verify", default-features = false, features = ["scan"] }
+kassiber-verify = { path = "../kassiber-verify", features = ["proof", "scan"] }
 png = "0.18"
 tempfile = "3"
 

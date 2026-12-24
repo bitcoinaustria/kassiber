@@ -1,42 +1,31 @@
-//! Local comparisons of exported bytes and, with `kz174`, experimental sum
-//! proofs. Build fields are statements by the sender, not signer evidence.
+//! File codes and the Kassiber Proof format. Build fields in a code are
+//! statements by the sender, not signer evidence.
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 
-#[cfg(all(feature = "ledger", feature = "qr"))]
+#[cfg(all(feature = "proof", feature = "qr"))]
 pub mod carried;
-#[cfg(feature = "kz174")]
-mod circuit;
+#[cfg(feature = "proof")]
+pub mod chain;
 pub mod export;
-#[cfg(feature = "kz174")]
-mod kz174;
-#[cfg(feature = "ledger")]
-pub mod ledger;
-#[cfg(all(feature = "ledger", feature = "qr"))]
-pub mod ledger_pdf;
-#[cfg(all(feature = "ledger", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "proof", not(target_family = "wasm")))]
+pub mod helper;
+#[cfg(all(feature = "proof", not(target_family = "wasm")))]
 pub mod local;
 #[cfg(feature = "qr")]
 pub mod pdf;
-#[cfg(feature = "prove")]
-pub mod prove;
-
-#[cfg(feature = "kz174")]
-pub use circuit::ROWS;
-#[cfg(feature = "kz174")]
-pub use kz174::*;
+#[cfg(feature = "proof")]
+pub mod proof;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
-pub const VERIFY_LINK: &str = "https://kassiber.app/verify/#";
+/// The number is the version of Kassiber Proof. Each version keeps its own
+/// page, and everything after the # stays in the browser.
+pub const VERIFY_LINK: &str = "https://kassiber.app/verify/1/#";
 
 /// Never navigate or resolve a scanned URL. Only the canonical transport
 /// and the original offline payloads are supported.
 fn payload(text: &str) -> Result<&str> {
     let data = text.strip_prefix(VERIFY_LINK).unwrap_or(text);
-    if data.len() > 512
-        || !(data.starts_with("KZ174.")
-            || data.starts_with("KFILE1.")
-            || data.starts_with("KPDF1."))
-    {
+    if data.len() > 512 || !(data.starts_with("KFILE1.") || data.starts_with("KPDF1.")) {
         return Err("unsupported Kassiber code");
     }
     Ok(data)

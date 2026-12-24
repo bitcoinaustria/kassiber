@@ -1094,13 +1094,6 @@ impl App {
             .iter()
             .filter(|(id, _)| self.meta.get(*id).is_some_and(|m| m.proving))
             .map(|(_, (_, _, started))| *started)
-            .chain(
-                self.detail
-                    .confirmation_codes
-                    .iter()
-                    .filter(|job| job.proving)
-                    .map(|job| job.started),
-            )
             .min()
     }
 
@@ -1121,8 +1114,7 @@ impl App {
         self.meta.insert(
             id.to_owned(),
             Meta {
-                proving: kinds::is_export(kind)
-                    && (args["export_proof"] == true || args["calculation_proof"] == true),
+                proving: kinds::is_export(kind) && args["proof"] == true,
                 pgen: 0,
                 session: self.session,
                 streaming: kinds::is_streaming(kind),

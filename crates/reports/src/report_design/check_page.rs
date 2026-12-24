@@ -37,40 +37,97 @@ pub(crate) fn export_pdf(doc: &Document, args: &Value) -> Result<(Vec<u8>, usize
         return pdf(doc);
     }
     let input = final_document(doc, args)?;
-    #[cfg(feature = "ledger-proof")]
-    let replay = if truthy(value(args, "_proof_replay"))
-        && !doc.privacy_mode
-        && doc.kind != "source_funds"
-    {
+    let replay = if truthy(value(args, "_proof")) && !doc.privacy_mode && doc.kind == "full" {
         super::replay::encode(&input.data).map_err(|e| AppError::new("proof_failed", e))?
     } else {
         Vec::new()
     };
-    #[cfg(not(feature = "ledger-proof"))]
-    let replay = Vec::new();
-    render_export(doc, input, &replay)
+    render_export(doc, input, &replay, truthy(value(args, "_proof")))
 }
 
 fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::Document<'static>> {
     let mut input = check_document(doc, false)?;
-    if truthy(value(args, "_proof_replay")) {
+    if truthy(value(args, "_proof")) {
         let mut copy = value(&input.data, "check").clone();
-        let (intro, how) = if truthy(value(args, "_proof_totals")) {
-            ("check.totals", "check.totals_how")
-        } else {
-            ("check.file", "check.file_how")
+        let (claim, limit) = match doc.kind {
+            "source_funds" => ("proof.funds.claim", "proof.funds.limit"),
+            _ if doc.privacy_mode => ("proof.report.private", "proof.report.limit"),
+            _ => ("proof.report.claim", "proof.report.limit"),
         };
-        replace(&mut copy, "intro", s(doc.lang.t(intro)));
-        replace(&mut copy, "how", s(doc.lang.t(how)));
+        for (name, key) in [
+            ("claim", claim),
+            ("limit", limit),
+            ("verify", "proof.verify"),
+        ] {
+            replace(&mut copy, name, s(doc.lang.t(key)));
+        }
+        replace(&mut copy, "period", s(doc.period.clone()));
+        replace(&mut copy, "proof", s("Kassiber Proof 1"));
+        let facts = get(args, "_proof_facts")
+            .map(|facts| path(doc, facts))
+            .or_else(|| totals(doc));
+        replace(
+            &mut copy,
+            "facts",
+            facts.unwrap_or_else(|| Value::List(vec![])),
+        );
         replace(&mut input.data, "check", copy);
     }
     Ok(input)
+}
+
+/// The figures of a source-of-funds proof.
+fn path(doc: &Document, facts: &Value) -> Value {
+    let number = |key| py_str(value(facts, key)).parse::<u64>().unwrap_or(0);
+    let sats = number("sats");
+    let btc = format!("{}.{:08}", sats / 100_000_000, sats % 100_000_000);
+    let btc = btc.parse::<Decimal>().unwrap_or_else(|_| Decimal::zero());
+    let fact =
+        |label: &str, shown: String| obj([("label", s(doc.lang.t(label))), ("value", s(shown))]);
+    let mut out = vec![
+        fact(
+            "proof.funds.deposit",
+            format!("{} BTC", doc.lang.number(&btc, 8)),
+        ),
+        fact(
+            "proof.funds.transactions",
+            number("transactions").to_string(),
+        ),
+    ];
+    if number("stated") > 0 {
+        out.push(fact("proof.funds.stated", number("stated").to_string()));
+    }
+    Value::List(out)
+}
+
+/// The three figures a report proof covers, as the report itself prints them.
+fn totals(doc: &Document) -> Option<Value> {
+    let printed = print_document(doc).ok()?;
+    let summary = list(&printed.data, "sections")
+        .iter()
+        .find(|section| text(section, "id") == "summary")?
+        .clone();
+    let figures = list(list(&summary, "blocks").first()?, "items")
+        .get(3..6)?
+        .to_vec();
+    Some(Value::List(
+        figures
+            .iter()
+            .map(|item| {
+                obj([
+                    ("label", s(text(item, "label"))),
+                    ("value", s(text(item, "value"))),
+                ])
+            })
+            .collect(),
+    ))
 }
 
 fn render_export(
     doc: &Document,
     input: kassiber_pdf::engine::Document<'static>,
     replay: &[u8],
+    proof: bool,
 ) -> Result<(Vec<u8>, usize)> {
     let mut rendered = kassiber_pdf::engine::render(input)
         .map_err(|e| AppError::new("internal_error", format!("PDF rendering failed: {e}")))?;
@@ -79,7 +136,7 @@ fn render_export(
     let check = crate::check_image::issuer(false, &labels).map_err(error)?;
     let at =
         reserve(&mut rendered.bytes, replay).ok_or_else(|| error("unexpected renderer format"))?;
-    fill_slot(&mut rendered.bytes, at, check).map_err(error)?;
+    fill_slot(&mut rendered.bytes, at, check, proof).map_err(error)?;
     Ok((rendered.bytes, rendered.pages.len()))
 }
 
@@ -176,20 +233,27 @@ mod tests {
                 export_pdf(&doc, &dict([("_comparison_page", Value::Bool(true))])).unwrap();
             assert_eq!(count, plain.1 + 1);
             let pdf = String::from_utf8_lossy(&bytes);
-            assert!(pdf.contains("/URI(https://kassiber.app/verify/)"));
+            assert!(pdf.contains("/URI(https://kassiber.app/verify/1/)"));
             assert!(pdf.contains("/URI(https://kassiber.app/docs/verify)"));
             assert!(pdf.contains("/URI(https://github.com/bitcoinaustria/kassiber)"));
-            for (totals, key) in [(false, "check.file"), (true, "check.totals")] {
+            for (hidden, key) in [
+                (false, "proof.report.claim"),
+                (true, "proof.report.private"),
+            ] {
+                doc.privacy_mode = hidden;
                 let args = dict([
-                    ("_proof_replay", Value::Bool(true)),
-                    ("_proof_totals", Value::Bool(totals)),
+                    ("_proof", Value::Bool(true)),
+                    ("_comparison_page", Value::Bool(true)),
                 ]);
                 let input = final_document(&doc, &args).unwrap();
-                assert_eq!(text(value(&input.data, "check"), "intro"), doc.lang.t(key));
+                assert_eq!(text(value(&input.data, "check"), "claim"), doc.lang.t(key));
                 let rendered = kassiber_pdf::engine::render(input).unwrap();
                 assert!(rendered.off_page.is_empty());
                 assert_eq!(rendered.pages.len(), count);
+                let (proof_page, _) = export_pdf(&doc, &args).unwrap();
+                compare_pdf(&embedded_code(&proof_page).unwrap(), &proof_page).unwrap();
             }
+            doc.privacy_mode = false;
             let preview = preview_document(&doc).unwrap();
             assert_eq!(
                 text(value(&preview.data, "check"), "preview"),
@@ -209,6 +273,28 @@ mod tests {
             assert!(compare_pdf(&code, &bytes).is_err());
             doc.kind = "source_funds";
             assert!(crate::verify_qr::page_labels(&doc).starts_with("|source-of-funds-draft|"));
+        }
+    }
+
+    /// `KASSIBER_PROOF_SAMPLE=folder` writes one proof page to look at.
+    #[test]
+    fn a_full_report_prints_its_three_figures_on_the_proof_page() {
+        let model = r#"{"profile":{"tax_country":"at","fiat_currency":"EUR","label":"Test","gains_algorithm":"fifo","tax_long_term_days":365},
+            "generated_at":"2026-01-02T03:04:05Z","workspace":"Example",
+            "rollups":{"realized":{"proceeds":26725.34,"cost_basis":18846.66,"gain_loss":7878.68}}}"#;
+        let mut doc = full(&kassiber_pytext::loads(model).unwrap());
+        doc.privacy_mode = true;
+        let args = dict([
+            ("_proof", Value::Bool(true)),
+            ("_comparison_page", Value::Bool(true)),
+        ]);
+        let input = final_document(&doc, &args).unwrap();
+        let facts = list(value(&input.data, "check"), "facts");
+        let shown: Vec<_> = facts.iter().map(|fact| text(fact, "value")).collect();
+        assert_eq!(shown, ["26.725,34", "18.846,66", "7.878,68"]);
+        let (pdf, _) = export_pdf(&doc, &args).unwrap();
+        if let Some(folder) = std::env::var_os("KASSIBER_PROOF_SAMPLE") {
+            std::fs::write(std::path::Path::new(&folder).join("proof.pdf"), pdf).unwrap();
         }
     }
 }

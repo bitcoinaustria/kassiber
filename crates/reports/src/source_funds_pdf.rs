@@ -119,6 +119,24 @@ pub(super) fn admit(
     ]))
 }
 
+/// The profile of a saved case and the transaction it explains.
+pub fn target(
+    conn: &Connection,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+) -> Result<(String, String)> {
+    let model = model(conn, args, sources)?;
+    let target = text(value(value(&model, "report"), "target"), "transaction_id");
+    let (_, profile) = kassiber_setup::references::scope(conn, args)?;
+    if target.is_empty() {
+        return Err(AppError::new(
+            "proof_input_refused",
+            "A planned sale has no transaction that a proof could follow",
+        ));
+    }
+    Ok((text(&profile, "id"), target))
+}
+
 pub(super) fn prepare(
     conn: &Connection,
     args: &Value,

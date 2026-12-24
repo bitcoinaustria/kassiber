@@ -337,6 +337,12 @@ fn layout(document: Document<'_>) -> Result<(SealedWorld, PagedDocument, Datetim
     if document.template == REPORT {
         world.files.insert(file_id("dawn.svg"), DAWN.clone());
         world.files.insert(
+            file_id("horizon.png"),
+            Bytes::new(
+                include_bytes!("../../../docs/assets/kassiber-proof-horizon.png").as_slice(),
+            ),
+        );
+        world.files.insert(
             file_id("proof.svg"),
             Bytes::new(include_bytes!("../../../docs/assets/kassiber-proof-suffix.svg").as_slice()),
         );

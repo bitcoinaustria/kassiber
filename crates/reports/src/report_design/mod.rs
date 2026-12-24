@@ -24,7 +24,6 @@ mod gb;
 mod ie;
 mod jp;
 mod locale;
-#[cfg(feature = "proof-reader")]
 pub mod replay;
 mod source_funds;
 mod strings;

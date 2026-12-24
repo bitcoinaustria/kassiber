@@ -9,14 +9,7 @@ authors.workspace = true
 publish.workspace = true
 
 [features]
-ledger-proof = ["dep:kassiber-ledger-prover", "proof-reader"]
-proof-reader = ["kassiber-verify/ledger", "dep:base64", "dep:zip", "dep:csv", "dep:roxmltree"]
 test-harness = ["kassiber-wallets/test-harness", "kassiber-store/test-version"]
-
-[[bin]]
-name = "kassiber-proof"
-path = "src/bin/proof.rs"
-required-features = ["proof-reader"]
 
 [[example]]
 name = "psbt_privacy_fixture"
@@ -29,11 +22,10 @@ required-features = ["test-harness"]
 [dependencies]
 # Replay the sealed PDF and inspect actual spreadsheet/CSV cells without
 # external programs, extraction to disk, or interpreting formulas.
-base64 = { version = "0.22", optional = true }
-zip = { version = "=9.1.3", default-features = false, features = ["deflate"], optional = true }
-csv = { version = "1.4", optional = true }
-roxmltree = { version = "0.21", optional = true }
-kassiber-ledger-prover = { path = "../../dev/report-proof/prover", optional = true }
+base64 = "0.22"
+zip = { version = "=9.1.3", default-features = false, features = ["deflate"] }
+csv = "1.4"
+roxmltree = "0.21"
 kassiber-tax-countries = { path = "../tax-countries" }
 kassiber-rates = { path = "../rates" }
 kassiber-custody = { path = "../custody" }
@@ -49,8 +41,8 @@ kassiber-store = { path = "../store" }
 kassiber-transactions = { path = "../transactions" }
 kassiber-wallets = { path = "../wallets" }
 kassiber-xlsx = { path = "../xlsx" }
-# Only the byte comparison and QR encoder, never the experimental sum proofs.
-kassiber-verify = { path = "../kassiber-verify", default-features = false, features = ["qr"] }
+# File codes and the proof format. The proof system is a program of its own.
+kassiber-verify = { path = "../kassiber-verify", features = ["proof", "qr"] }
 getrandom = "=0.4.3"
 # Compresses the check code's image; std has no DEFLATE.
 miniz_oxide = "0.8.9"
@@ -67,5 +59,5 @@ unsafe_code = "forbid"
 kassiber-tax-core = { path = "../../tax-engine/core" }
 tempfile = "3"
 # Reads the codes back as the public verifier does.
-kassiber-verify = { path = "../kassiber-verify", default-features = false, features = ["qr", "scan"] }
+kassiber-verify = { path = "../kassiber-verify", features = ["proof", "qr", "scan"] }
 png = "0.18"

@@ -1,0 +1,29 @@
+[package]
+name = "kassiber-proof-owned"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+guest = []
+field-inline = ["jolt/field-inline"]
+
+[dependencies]
+jolt.workspace = true
+jolt-inlines-sha2.workspace = true
+serde = { workspace = true, features = ["alloc"] }
+jolt-inlines-secp256k1.workspace = true
+ripemd = { version = "0.1", default-features = false }
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[[bin]]
+name = "kassiber-proof-owned"
+path = "src/main.rs"
+test = false
+bench = false

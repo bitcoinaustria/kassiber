@@ -10,8 +10,8 @@
 //! The export already succeeded when the companion is issued.
 //! The result's `verify_qr` says what happened instead.
 use super::*;
-use crate::check_image::Issuer;
 use kassiber_store::new_export::{write_companion, SaveError};
+use kassiber_verify::export::ExportCheck;
 use std::{
     fs::File,
     io::Read,
@@ -20,7 +20,8 @@ use std::{
 
 /// The CLI's `--no-verify-qr`. The store removes it before the export runs.
 pub const OPT_OUT: &str = "no_verify_qr";
-pub const OPT_IN: &str = "export_proof";
+/// A Kassiber Proof of this export, made locally.
+pub const OPT_IN: &str = "proof";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Verification {
@@ -29,24 +30,30 @@ pub enum Verification {
     Prove,
 }
 
+/// The exports a proof can cover: the full report with its totals, and the
+/// source-of-funds PDF with its payment path.
+pub fn provable(command: &str) -> bool {
+    matches!(
+        report_type(&canonical(command)),
+        Some(("full-report" | "source-of-funds", _))
+    )
+}
+
 pub fn verification(command: &str, args: &Value) -> Result<Verification> {
     let omit = truthy(value(args, OPT_OUT));
-    let totals = matches!(get(args, "calculation_proof"), Some(Value::Bool(true)));
-    let proof = totals || matches!(get(args, OPT_IN), Some(Value::Bool(true)));
+    let proof = matches!(get(args, OPT_IN), Some(Value::Bool(true)));
     if get(args, OPT_IN).is_some_and(|v| !matches!(v, Value::Bool(_)))
-        || totals && report_type(command) != Some(("full-report", true))
-        || proof && (omit || !covers(command) || (command == "reports.cross-check" && !xlsx(args)))
+        || proof && (omit || !provable(command))
     {
         return Err(AppError::new(
             "validation",
-            "An export proof requires an exported file and its QR code",
+            "A Kassiber Proof needs a full report or a source-of-funds PDF, with its QR code",
         ));
     }
-    // The full-report path validates filters before it checks prover availability.
-    if proof && !totals && !check_image::proving() {
+    if proof && kassiber_verify::helper::find().is_none() {
         return Err(AppError::new(
             "proof_unavailable",
-            "This build does not include the local export prover",
+            kassiber_verify::helper::MISSING,
         ));
     }
     Ok(if proof {
@@ -59,6 +66,8 @@ pub fn verification(command: &str, args: &Value) -> Result<Verification> {
 }
 const NOTE: &str =
     "Unsigned comparison of the exact files. It does not prove origin, readiness or tax accuracy.";
+const PROVED: &str =
+    "Kassiber Proof 1. It proves the calculation, not the entries behind it. Keep the original file: a printout or a converted copy loses the proof.";
 const MAX_DEPTH: usize = 64;
 
 /// The public report type of an export command, and whether its content
@@ -183,18 +192,18 @@ impl Failure {
 }
 type Checked<T> = std::result::Result<T, Failure>;
 
-fn add_file(check: &mut Issuer, path: &Path, name: &str) -> Checked<()> {
+fn add_file(check: &mut ExportCheck, path: &Path, name: &str) -> Checked<()> {
     let mut file = File::open(path).map_err(Failure::read)?;
     let mut buffer = vec![0u8; 65536];
     loop {
         match file.read(&mut buffer).map_err(Failure::read)? {
             0 => return check.end_file(name).map_err(Failure::code),
-            n => check.update(&buffer[..n]).map_err(Failure::code)?,
+            n => check.update(&buffer[..n]),
         }
     }
 }
 
-fn add_folder(check: &mut Issuer, dir: &Path, prefix: &str, depth: usize) -> Checked<()> {
+fn add_folder(check: &mut ExportCheck, dir: &Path, prefix: &str, depth: usize) -> Checked<()> {
     for entry in std::fs::read_dir(dir).map_err(Failure::read)? {
         let entry = entry.map_err(Failure::read)?;
         let name = entry
@@ -325,7 +334,6 @@ pub fn attach(conn: &Connection, command: &str, args: &Value, result: &mut Value
         );
         return;
     };
-    let prove = mode == Verification::Prove;
     let outcome = if mode == Verification::Omit {
         disabled()
     } else if special(args) || special_path(&target) || !regular(Path::new(&target), folder) {
@@ -342,20 +350,15 @@ pub fn attach(conn: &Connection, command: &str, args: &Value, result: &mut Value
         };
         let draft = if is_draft(args, result) { "-draft" } else { "" };
         let labels = labels(&country, &format!("{kind}{draft}"));
-        match cover(Path::new(&target), folder, result, &labels, prove) {
+        match cover(Path::new(&target), folder, result, &labels) {
             Ok((saved, extra)) => created(&labels, folder, &saved, extra, true),
             Err(failure) => outcome("failed", failure.reason, failure.message),
         }
     };
     let mut outcome = outcome;
-    if prove && text(&outcome, "status") == "created" {
-        let embedded = truthy(value(result, "proof_embedded"));
-        replace(
-            &mut outcome,
-            "proof",
-            s(if embedded { "pdf" } else { "png" }),
-        );
-        replace(&mut outcome,"note",s("Local proof of the exported bytes. The issuing application and accuracy of the contents are unverified."));
+    if truthy(value(result, "proof")) && text(&outcome, "status") == "created" {
+        replace(&mut outcome, "proof", s("pdf"));
+        replace(&mut outcome, "note", s(PROVED));
     }
     replace(result, "verify_qr", outcome);
 }
@@ -388,19 +391,8 @@ fn country(conn: &Connection, command: &str, args: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn cover(
-    target: &Path,
-    folder: bool,
-    result: &Value,
-    labels: &str,
-    prove: bool,
-) -> Checked<(Saved, bool)> {
-    let mut check = Issuer::new(
-        folder,
-        labels,
-        prove && !truthy(value(result, "proof_embedded")),
-    )
-    .map_err(Failure::code)?;
+fn cover(target: &Path, folder: bool, result: &Value, labels: &str) -> Checked<(Saved, bool)> {
+    let mut check = check_image::issuer(folder, labels).map_err(Failure::code)?;
     let mut extra = false;
     if !folder {
         add_file(&mut check, target, "")?;
@@ -420,27 +412,26 @@ fn cover(
     Ok((save(target, &image)?, extra))
 }
 
-#[cfg(feature = "ledger-proof")]
-pub(crate) struct CalculationImage {
+/// A proof for a file that cannot carry one itself: the PNG beside it does.
+pub(crate) struct ProofImage {
     labels: String,
     png: Vec<u8>,
 }
 
-#[cfg(feature = "ledger-proof")]
-impl CalculationImage {
-    pub fn prepare(bytes: &[u8], country: &str, calculation: &[u8]) -> Result<Self> {
-        let labels = labels(country, "full-report");
+impl ProofImage {
+    /// The code of `bytes`, which the proof must name.
+    pub fn code(bytes: &[u8], country: &str) -> Result<(String, String)> {
         let failed = |message: &str| AppError::new("proof_failed", message);
-        let mut issuer = Issuer::new(false, &labels, true).map_err(failed)?;
-        issuer.update(bytes).map_err(failed)?;
-        issuer.end_file("").map_err(failed)?;
-        let (code, receipt) = issuer.finish(calculation).map_err(failed)?;
-        report_design::replay::verify_file(
-            receipt.as_deref().ok_or_else(|| failed("Missing proof"))?,
-            bytes,
-        )
-        .map_err(failed)?;
-        let png = check_image::render(&code, receipt).map_err(failed)?;
+        let labels = labels(country, "full-report");
+        let mut check = check_image::issuer(false, &labels).map_err(failed)?;
+        check.update(bytes);
+        check.end_file("").map_err(failed)?;
+        Ok((labels, check.finish().map_err(failed)?))
+    }
+
+    pub fn new(labels: String, code: &str, proof: Vec<u8>) -> Result<Self> {
+        let png = check_image::render(code, Some(proof))
+            .map_err(|message| AppError::new("proof_failed", message))?;
         Ok(Self { labels, png })
     }
 
@@ -449,11 +440,7 @@ impl CalculationImage {
             Ok(saved) => {
                 let mut out = created(&self.labels, false, &saved, false, true);
                 replace(&mut out, "proof", s("png"));
-                replace(
-                    &mut out,
-                    "note",
-                    s("Keep the original QR image with this file. It includes proven ledger totals for all years and wallets. Use kassiber-proof to check proceeds, cost basis and gain against the report."),
-                );
+                replace(&mut out, "note", s(PROVED));
                 out
             }
             Err(failure) => outcome("failed", failure.reason, failure.message),
@@ -473,19 +460,11 @@ pub(crate) fn beside_confirmation(target: &Path, pdf: &[u8], mode: Verification)
         return Some(disabled());
     }
     let labels = confirmation_labels()?;
-    let prove = mode == Verification::Prove;
-    let saved = check_image::for_bytes(pdf, &labels, prove)
+    let saved = check_image::for_bytes(pdf, &labels)
         .map_err(Failure::code)
         .and_then(|image| save(target, &image));
     Some(match saved {
-        Ok(saved) => {
-            let mut out = created(&labels, false, &saved, false, false);
-            if prove {
-                replace(&mut out, "proof", s("png"));
-                replace(&mut out, "note", s("Local proof of the exported bytes. The issuing application and accuracy of the contents are unverified."));
-            }
-            out
-        }
+        Ok(saved) => created(&labels, false, &saved, false, false),
         Err(failure) => outcome("failed", failure.reason, failure.message),
     })
 }
@@ -511,17 +490,25 @@ mod tests {
             &dict([(OPT_IN, Value::Bool(true)), (OPT_OUT, Value::Bool(true))])
         )
         .is_err());
-        for command in [
-            kind,
-            "reports.export-xlsx",
-            "ui.source_funds.export_bundle",
-            "transactions.export",
+        for (command, provable) in [
+            (kind, true),
+            ("reports.export-xlsx", true),
+            ("ui.source_funds.export_pdf", true),
+            ("ui.source_funds.export_bundle", false),
+            ("transactions.export", false),
         ] {
-            if check_image::proving() {
-                assert!(verification(command, &proof).unwrap() == Verification::Prove);
-            } else {
-                assert!(verification(command, &proof).is_err());
-            }
+            let error = verification(command, &proof).err();
+            let code = error.map(|error| error.code);
+            let installed = kassiber_verify::helper::find().is_some();
+            assert_eq!(
+                code.as_deref(),
+                match (provable, installed) {
+                    (true, true) => None,
+                    (true, false) => Some("proof_unavailable"),
+                    (false, _) => Some("validation"),
+                },
+                "{command}"
+            );
         }
     }
 

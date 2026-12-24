@@ -13,54 +13,140 @@ pub(super) type Job = std::thread::JoinHandle<Outcome>;
 pub(super) enum Outcome {
     Match,
     PickExport(Companion),
-    FileProof(FileProof),
-    Verified(Option<String>),
+    Proven(Box<Proven>),
     InvalidProof,
-    UncheckedTotals,
+    NewerProof,
+    NoProver,
     Different,
     Missing,
     Unreadable,
     TooLarge,
 }
 
+/// What a checked proof says, in the words of its result.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct FileProof {
-    approval: Option<String>,
-    calculated: bool,
-    figures: Option<Box<Figures>>,
+pub(super) struct Proven {
+    /// Version, short commit and key of the release behind the program.
+    release: Option<[String; 3]>,
+    claim: Claim,
+    test_network: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Figures {
-    amounts: [String; 3],
-    unit: String,
+enum Claim {
+    Report {
+        /// Proceeds, cost basis and gain, already compared with the report.
+        figures: Option<[String; 3]>,
+        unit: String,
+    },
+    Funds {
+        deposit: String,
+        sats: u64,
+        transactions: u64,
+        stated: u64,
+        open: u64,
+        since: Option<u64>,
+    },
+    Owned {
+        message: String,
+        sats: u64,
+    },
 }
 
-// The bundled backend owns the pinned renderer and spreadsheet readers.
-// Only an independent replay of these same bytes can authorize a figure.
-fn replay(receipt: &[u8], original: &[u8]) -> Option<Figures> {
-    if original.len() > 20 * 1024 * 1024 || receipt.len() > kassiber_verify::ledger::MAX_BYTES {
+/// The bundled command-line program checks the proof, the release and the figures in one go. It
+/// opens no book and no connection.
+fn check(companion: &[u8], original: &[u8]) -> Outcome {
+    use kassiber_verify::{carried, helper, proof};
+    let carried = if companion.is_empty() {
+        carried::open_pdf(original).map(|(_, proof)| proof)
+    } else {
+        proof::Proof::parse(companion)
+    };
+    match carried {
+        Err(proof::NEWER) => return Outcome::NewerProof,
+        Err(_) => return Outcome::InvalidProof,
+        Ok(_) if helper::find().is_none() => return Outcome::NoProver,
+        Ok(_) => {}
+    }
+    let input = [
+        &(companion.len() as u32).to_le_bytes()[..],
+        companion,
+        original,
+    ]
+    .concat();
+    let checked = crate::native::cli::kassiber_command().ok().and_then(|cmd| {
+        crate::native::update::run_cli_json(
+            &cmd.program,
+            &cmd.cwd,
+            &[std::ffi::OsStr::new("--verify-report-worker")],
+            None,
+            &[("KASSIBER_NO_EGRESS".into(), "1".into())],
+            std::time::Duration::from_secs(60),
+            Some(input),
+        )
+        .ok()
+    });
+    checked
+        .and_then(|answer| serde_json::from_slice(&answer).ok())
+        .and_then(|answer| proven(&answer))
+        .map_or(Outcome::InvalidProof, |proven| {
+            Outcome::Proven(Box::new(proven))
+        })
+}
+
+fn proven(answer: &serde_json::Value) -> Option<Proven> {
+    let (claim, result) = (&answer["claim"], &answer["result"]);
+    let number = |key: &str| result[key].as_u64();
+    let release = match &answer["release"] {
+        serde_json::Value::Null => None,
+        release => Some([
+            release["version"].as_str()?.to_owned(),
+            release["commit"].as_str()?.get(..7)?.to_owned(),
+            release["key"].as_str()?.to_owned(),
+        ]),
+    };
+    let network = claim["chain"]["network"].as_str();
+    let claim = match claim["kind"].as_str()? {
+        "report" => {
+            let (figures, unit) = figures(&answer["checked"])?;
+            Claim::Report { figures, unit }
+        }
+        "funds" => {
+            // Explorers and wallets show the bytes of an id in reverse.
+            let id = kassiber_verify::proof::hash(claim["deposit"].as_str()?).ok()?;
+            let id: Vec<u8> = id.into_iter().rev().collect();
+            Claim::Funds {
+                deposit: kassiber_verify::proof::hex(&id),
+                sats: number("sats")?,
+                transactions: number("transactions")?,
+                stated: number("stated")?,
+                open: number("open")?,
+                since: number("since"),
+            }
+        }
+        "owned" => Claim::Owned {
+            message: claim["message"].as_str()?.to_owned(),
+            sats: number("sats")?,
+        },
+        _ => return None,
+    };
+    Some(Proven {
+        release,
+        claim,
+        test_network: network.is_some_and(|name| name != "mainnet"),
+    })
+}
+
+/// The figures the checker found in the report itself. A report with hidden names has none to
+/// compare, and says so.
+fn figures(checked: &serde_json::Value) -> Option<(Option<[String; 3]>, String)> {
+    if checked["file"] != true {
         return None;
     }
-    let input = [&(receipt.len() as u32).to_le_bytes()[..], receipt, original].concat();
-    let cmd = crate::native::cli::kassiber_command().ok()?;
-    let result = crate::native::update::run_cli_json(
-        &cmd.program,
-        &cmd.cwd,
-        &[std::ffi::OsStr::new("--verify-report-worker")],
-        None,
-        &[("KASSIBER_NO_EGRESS".into(), "1".into())],
-        std::time::Duration::from_secs(30),
-        Some(input),
-    )
-    .ok()?;
-    figures(&serde_json::from_slice(&result).ok()?, receipt.is_empty())
-}
-
-fn figures(checked: &serde_json::Value, embedded: bool) -> Option<Figures> {
-    if checked["file"] != true
-        || checked["pdf_render"] != embedded
-        || checked["decimal_places"] != 2
+    if checked["calculated_fields"] == serde_json::json!([]) {
+        return Some((None, String::new()));
+    }
+    if checked["decimal_places"] != 2
         || checked["calculated_fields"]
             != serde_json::json!(["realized_proceeds", "realized_cost_basis", "realized_gain"])
     {
@@ -68,75 +154,40 @@ fn figures(checked: &serde_json::Value, embedded: bool) -> Option<Figures> {
     }
     let unit = checked["source"]["unit_label"].as_str()?;
     let amounts: [String; 3] = serde_json::from_value(checked["amounts"].clone()).ok()?;
+    let plain = |amount: &String| {
+        !amount.is_empty()
+            && amount.len() <= 128
+            && amount
+                .bytes()
+                .all(|c| c.is_ascii_digit() || b".,-".contains(&c))
+    };
     if unit.len() != 3
         || !unit.bytes().all(|c| c.is_ascii_uppercase())
-        || amounts.iter().any(|a| {
-            a.is_empty()
-                || a.len() > 128
-                || !a.bytes().all(|c| c.is_ascii_digit() || b".,-".contains(&c))
-        })
+        || !amounts.iter().all(plain)
     {
         return None;
     }
-    Some(Figures {
-        amounts,
-        unit: unit.to_owned(),
-    })
-}
-
-impl FileProof {
-    fn checked(mut self, receipt: &[u8], original: &[u8]) -> Outcome {
-        if self.calculated {
-            let Some(values) = replay(receipt, original) else {
-                return Outcome::UncheckedTotals;
-            };
-            self.figures = Some(Box::new(values));
-        }
-        Outcome::FileProof(self)
-    }
-}
-
-fn proof_status(data: &serde_json::Value) -> FileProof {
-    let approval = data["release"]["version"].as_str().map(|version| {
-        format!(
-            "Kassiber {version} · {}\nEd25519 · {}",
-            data["release"]["commit"]
-                .as_str()
-                .and_then(|c| c.get(..7))
-                .unwrap_or(""),
-            data["release"]["key"].as_str().unwrap_or("")
-        )
-    });
-    FileProof {
-        approval,
-        figures: None,
-        calculated: data["report"]["calculation"].is_object(),
-    }
+    Some((Some(amounts), unit.to_owned()))
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Companion {
     code: String,
     folder: bool,
-    proof: Option<FileProof>,
-    receipt: Vec<u8>,
+    /// The proof the image carries, empty for a plain code.
+    proof: Vec<u8>,
 }
 
 impl Companion {
     fn compare(self, path: &Path) -> Outcome {
-        if self.proof.as_ref().is_some_and(|p| p.calculated) {
-            if self.folder || self.receipt.is_empty() {
-                return Outcome::InvalidProof;
-            }
-            let bytes = match read(path, 16 * 1024 * 1024) {
-                Ok(bytes) => bytes,
-                Err(outcome) => return outcome,
+        if !self.proof.is_empty() {
+            return match read(path, 16 * 1024 * 1024) {
+                Ok(bytes) => check(&self.proof, &bytes),
+                Err(outcome) => outcome,
             };
-            // verify_file checks the receipt and file digest before parsing.
-            return self.proof.unwrap().checked(&self.receipt, &bytes);
         }
         match kassiber_verify::local::compare_code(&self.code, path) {
-            Ok(()) => self.proof.map_or(Outcome::Match, Outcome::FileProof),
+            Ok(()) => Outcome::Match,
             Err("export mismatch") => Outcome::Different,
             Err("export too large") => Outcome::TooLarge,
             Err(_) => Outcome::Unreadable,
@@ -167,12 +218,16 @@ fn scan(bytes: &[u8]) -> Option<String> {
 }
 
 fn companion(bytes: &[u8]) -> Outcome {
-    use kassiber_verify::{carried, export::ExportCheck, ledger};
-    let Ok(raw) = carried::export_png_receipt(bytes) else {
+    use kassiber_verify::{
+        carried,
+        export::ExportCheck,
+        proof::{NEWER, Proof},
+    };
+    let Ok(raw) = carried::png_proof(bytes) else {
         return Outcome::InvalidProof;
     };
     // The writer puts either IDAT or kaPR immediately after IHDR. A damaged
-    // or displaced receipt must never be treated as an unsigned companion.
+    // or displaced proof must never be treated as an unsigned companion.
     let start = 33 + if raw.is_empty() { 0 } else { raw.len() + 12 };
     let Some(image) = bytes.get(start..) else {
         return Outcome::InvalidProof;
@@ -190,23 +245,18 @@ fn companion(bytes: &[u8]) -> Outcome {
     let Ok(check) = ExportCheck::parse(&code) else {
         return Outcome::Missing;
     };
-    let proof = if raw.is_empty() {
-        None
-    } else {
-        let Some(data) = ledger::verify_export(&raw)
-            .ok()
-            .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
-            .filter(|data| data["report"]["code"] == code)
-        else {
-            return Outcome::InvalidProof;
-        };
-        Some(proof_status(&data))
-    };
+    // The proof must be about the very code the image shows.
+    if !raw.is_empty() {
+        match Proof::parse(&raw) {
+            Ok(proof) if proof.statement.code() == Some(&code) => {}
+            Err(NEWER) => return Outcome::NewerProof,
+            _ => return Outcome::InvalidProof,
+        }
+    }
     Outcome::PickExport(Companion {
         code,
         folder: check.folder(),
-        receipt: raw,
-        proof,
+        proof: raw,
     })
 }
 
@@ -234,45 +284,15 @@ fn compare(path: &Path) -> Outcome {
         Ok(bytes) => bytes,
         Err(outcome) => return outcome,
     };
-    use kassiber_verify::{carried, ledger, ledger_pdf};
-    if carried::is_export_pdf(&bytes) {
-        return carried::verify_export_pdf(&bytes)
-            .ok()
-            .and_then(|v| serde_json::from_str(&v).ok())
-            .map_or(Outcome::InvalidProof, |v| {
-                proof_status(&v).checked(&[], &bytes)
-            });
+    if kassiber_verify::carried::is_export_pdf(&bytes) {
+        return check(&[], &bytes);
     }
     if bytes.starts_with(b"\x89PNG") {
         return companion(&bytes);
     }
-    if ledger_pdf::is_ledger_pdf(&bytes)
-        || bytes.starts_with(ledger::MAGIC)
-        || path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("kproof"))
-    {
-        let checked = if ledger_pdf::is_ledger_pdf(&bytes) {
-            ledger_pdf::verify_ledger_pdf(&bytes)
-        } else {
-            ledger::verify_ledger(&bytes)
-        };
-        let Some(info) = checked
-            .ok()
-            .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
-        else {
-            return Outcome::InvalidProof;
-        };
-        return Outcome::Verified(proof_status(&info).approval);
-    }
     let Ok(code) = embedded_code(&bytes) else {
         return Outcome::Missing;
     };
-    if kassiber_verify::pdf::pdf_labels(&code)
-        .is_ok_and(|s| s.split('|').nth(1) == Some("ledger-proof"))
-    {
-        return Outcome::InvalidProof;
-    }
     if compare_pdf(&code, &bytes).is_ok() {
         Outcome::Match
     } else {
@@ -288,7 +308,7 @@ pub(super) fn pick(app: &mut App, tx: &mut Tx) {
         title: t("chrome:notifications.feedback.choosePdf"),
         ..Default::default()
     }
-    .filter("PDF / PNG / KPROOF", &["pdf", "png", "kproof"]);
+    .filter("PDF / PNG", &["pdf", "png"]);
     let scope = scope(app);
     tx.open_file(options, move |app: &mut App, answer, _tx| {
         if scope != self::scope(app)
@@ -389,74 +409,40 @@ pub(super) fn dialog(app: &App, tk: &crate::theme::Tk, layer: &mut Vec<El>) {
     if app.locked {
         return;
     }
+    let label = |key: &str| t(&format!("chrome:notifications.feedback.{key}"));
     let (heading, detail) = match outcome {
         Outcome::PickExport(..) => return,
-        Outcome::FileProof(p) if p.figures.is_some() => (
-            if p.approval.is_some() {
-                "totalsSigned"
+        Outcome::Proven(proven) => (
+            if proven.release.is_some() {
+                "proofGenuine"
             } else {
-                "totalsLocal"
+                "proofHolds"
             },
-            "proofLimits",
-        ),
-        Outcome::FileProof(p) => (
-            if p.approval.is_some() {
-                "fileSigned"
-            } else {
-                "exportProof"
+            match proven.claim {
+                Claim::Report { .. } => "proofOpenReport",
+                Claim::Funds { .. } => "proofOpenFunds",
+                Claim::Owned { .. } => "proofOpenOwned",
             },
-            "exportLimits",
         ),
-        Outcome::Verified(Some(_)) => ("proofSigned", "proofLimits"),
-        Outcome::Verified(None) => ("proofLocal", "proofLimits"),
         Outcome::Match => ("pdfMatch", "pdfLimits"),
-        Outcome::UncheckedTotals => ("totalsFailed", "totalsRetry"),
         Outcome::InvalidProof => ("proofInvalid", "checkOriginal"),
+        Outcome::NewerProof => ("proofNewer", "proofUpdate"),
+        Outcome::NoProver => ("proofNoProgram", "proofUpdate"),
         Outcome::Different => ("pdfDifferent", "checkOriginal"),
         Outcome::Missing => ("pdfMissing", "checkOriginal"),
         Outcome::Unreadable => ("pdfUnreadable", "checkOriginal"),
         Outcome::TooLarge => ("pdfTooLarge", "checkOriginal"),
     };
-    let label = |key: &str| t(&format!("chrome:notifications.feedback.{key}"));
     let title = label(heading);
     let description = label(detail);
     let mut content =
         col()
             .w_full()
-            .gap(tk.r(0.75))
+            .gap(tk.r(1.))
             .child(kit::dialog_header(tk, &title, &description));
-    let line = |s: String| text(s).font(tk.tsm(500.)).color(tk.fg).wrap();
-    if let Outcome::FileProof(FileProof {
-        figures: Some(values),
-        ..
-    }) = outcome
-    {
-        if app.prefs.hide_sensitive() {
-            content = content.child(line(label("totalsHidden")));
-        } else {
-            for (key, amount) in ["checkedProceeds", "checkedBasis", "checkedGain"]
-                .into_iter()
-                .zip(&values.amounts)
-            {
-                content =
-                    content.child(line(format!("{}   {} {}", label(key), amount, values.unit)));
-            }
-            content = content.child(
-                text(label("unitOnly"))
-                    .font(tk.txs(400.))
-                    .color(tk.muted_fg)
-                    .wrap(),
-            );
-        }
-    }
-    // The heading already says so when no signed release stands behind the proof.
-    if let Outcome::FileProof(FileProof {
-        approval: Some(release),
-        ..
-    })
-    | Outcome::Verified(Some(release)) = outcome
-    {
-        content = content.child(line(release.clone()));
+    if let Outcome::Proven(proven) = outcome {
+        let hidden = app.prefs.hide_sensitive();
+        content = content.children(facts(proven, hidden).into_iter().map(|fact| fact.row(tk)));
     }
     kit::dialog_scroll(
         app,
@@ -471,24 +457,206 @@ pub(super) fn dialog(app: &App, tk: &crate::theme::Tk, layer: &mut Vec<El>) {
     );
 }
 
+/// One line of the result: what holds, and what that means here.
+struct Fact {
+    holds: bool,
+    title: String,
+    lines: Vec<String>,
+}
+
+impl Fact {
+    fn row(self, tk: &crate::theme::Tk) -> El {
+        use crate::icons as I;
+        let (icon, color) = if self.holds {
+            (&I::CHECK, tk.primary)
+        } else {
+            (&I::TRIANGLE_ALERT, tk.warn.text)
+        };
+        rune::row()
+            .w_full()
+            .gap(tk.r(0.75))
+            .child(crate::ui::ic(icon, tk.r(1.), color).mt(tk.r(0.125)))
+            .child(
+                col()
+                    .grow(1.)
+                    .gap(tk.r(0.25))
+                    .child(text(self.title).font(tk.tsm(500.)).color(tk.fg).wrap())
+                    .children(
+                        self.lines
+                            .into_iter()
+                            .map(|line| text(line).font(tk.txs(400.)).color(tk.muted_fg).wrap()),
+                    ),
+            )
+    }
+}
+
+fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
+    use crate::i18n::tr;
+    let say = |key: &str| t(&format!("chrome:notifications.feedback.{key}"));
+    let with = |key: &str, values: &[(&str, &str)]| {
+        tr(&format!("chrome:notifications.feedback.{key}"), values)
+    };
+    let fact = |holds: bool, title: &str, lines: Vec<String>| Fact {
+        holds,
+        title: say(title),
+        lines,
+    };
+    let mut facts = vec![match &proven.release {
+        Some([version, commit, key]) => fact(
+            true,
+            "proofSigned",
+            vec![
+                with("proofSignedBy", &[("version", version)]),
+                format!("{commit} · {key}"),
+            ],
+        ),
+        None => fact(false, "proofUnsigned", vec![say("proofUnsignedBy")]),
+    }];
+    let bitcoin = |sats: u64| {
+        if hidden {
+            say("totalsHidden")
+        } else {
+            format!("{}.{:08} BTC", sats / 100_000_000, sats % 100_000_000)
+        }
+    };
+    match &proven.claim {
+        Claim::Report { figures: None, .. } => {
+            facts.push(fact(true, "proofFigures", vec![say("proofCompare")]));
+        }
+        Claim::Report {
+            figures: Some(_), ..
+        } if hidden => facts.push(fact(true, "proofFigures", vec![say("totalsHidden")])),
+        Claim::Report {
+            figures: Some(amounts),
+            unit,
+        } => {
+            let lines = ["checkedProceeds", "checkedBasis", "checkedGain"]
+                .into_iter()
+                .zip(amounts)
+                .map(|(key, amount)| format!("{}   {amount} {unit}", say(key)))
+                .collect();
+            facts.push(fact(true, "proofFigures", lines));
+        }
+        Claim::Funds {
+            deposit,
+            sats,
+            transactions,
+            stated,
+            open,
+            since,
+        } => {
+            let count = transactions.to_string();
+            let mut lines = vec![match since {
+                Some(year) => with(
+                    "proofPathSince",
+                    &[("count", &count), ("year", &year.to_string())],
+                ),
+                None => with("proofPath", &[("count", &count)]),
+            }];
+            lines.push(format!("{}   {}", say("proofDeposit"), bitcoin(*sats)));
+            if !hidden {
+                lines.push(deposit.clone());
+            }
+            facts.push(fact(true, "proofChain", lines));
+            // What the blockchain does not show stands on its own line.
+            let gaps = [("proofStated", stated), ("proofUnexplained", open)];
+            let gaps: Vec<String> = gaps
+                .into_iter()
+                .filter(|(_, count)| **count > 0)
+                .map(|(key, count)| with(key, &[("count", &count.to_string())]))
+                .collect();
+            if !gaps.is_empty() {
+                facts.push(fact(false, "proofGaps", gaps));
+            }
+        }
+        Claim::Owned { message, sats } => facts.push(fact(
+            true,
+            "proofKeys",
+            vec![bitcoin(*sats), message.clone()],
+        )),
+    }
+    if proven.test_network {
+        facts.push(fact(false, "proofTestNetwork", vec![]));
+    }
+    if !matches!(proven.claim, Claim::Owned { .. }) {
+        facts.push(fact(
+            true,
+            "proofUnchanged",
+            vec![say("proofUnchangedSince")],
+        ));
+    }
+    facts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use kassiber_verify::export::ExportCheck;
 
+    fn answer(kind: &str) -> serde_json::Value {
+        let (claim, result) = match kind {
+            "report" => (
+                serde_json::json!({"kind":"report","code":"x","year":null}),
+                serde_json::json!({"summary":[]}),
+            ),
+            _ => (
+                serde_json::json!({"kind":"funds","code":"x","vout":0,
+                    "deposit":format!("ab{}", "00".repeat(31)),"chain":{"network":"mainnet"}}),
+                serde_json::json!({"transactions":12,"origins":2,"stated":1,"open":0,
+                    "since":2019,"sats":50_000_000}),
+            ),
+        };
+        serde_json::json!({"version":1,"claim":claim,"result":result,
+            "release":{"version":"1.0.0","commit":"a".repeat(40),"key":"SHA256:x"},
+            "checked":{"file":true,"pdf_render":true,"decimal_places":2,
+                "source":{"unit_label":"EUR"},"amounts":["49.38","37.04","12.35"],
+                "calculated_fields":["realized_proceeds","realized_cost_basis","realized_gain"]}})
+    }
+
     #[test]
-    fn only_a_complete_replay_authorizes_displayed_totals() {
-        let mut v = serde_json::json!({"file":true,"pdf_render":true,"decimal_places":2,
-            "source":{"unit_label":"EUR"},"amounts":["49.38","37.04","12.35"],
-            "calculated_fields":["realized_proceeds","realized_cost_basis","realized_gain"]});
-        assert_eq!(figures(&v, true).unwrap().amounts[2], "12.35");
-        assert!(figures(&v, false).is_none());
-        v["pdf_render"] = false.into();
-        assert!(figures(&v, false).is_some());
-        v["calculated_fields"] = serde_json::json!([]);
-        assert!(figures(&v, false).is_none());
-        let status = proof_status(&serde_json::json!({"report":{"calculation":{}}}));
-        assert!(status.figures.is_none());
+    fn only_compared_figures_are_shown_and_a_hidden_amount_stays_hidden() {
+        let mut report = answer("report");
+        let shown = facts(&proven(&report).unwrap(), false);
+        assert!(shown[1].lines[2].ends_with("12.35 EUR"));
+        let masked = facts(&proven(&report).unwrap(), true);
+        assert!(
+            masked
+                .iter()
+                .flat_map(|f| &f.lines)
+                .all(|l| !l.contains("12.35"))
+        );
+        // With hidden names there is nothing to compare, and nothing is shown as compared.
+        report["checked"]["calculated_fields"] = serde_json::json!([]);
+        let compare = facts(&proven(&report).unwrap(), false);
+        assert_eq!(compare[1].lines.len(), 1);
+        report["checked"]["file"] = false.into();
+        assert!(proven(&report).is_none());
+        // Without a release the first line warns.
+        let mut unsigned = answer("report");
+        assert!(facts(&proven(&unsigned).unwrap(), false)[0].holds);
+        unsigned["release"] = serde_json::Value::Null;
+        assert!(!facts(&proven(&unsigned).unwrap(), false)[0].holds);
+    }
+
+    #[test]
+    fn a_stated_link_and_a_test_network_are_never_shown_as_proven() {
+        let mut funds = answer("funds");
+        let found = proven(&funds).unwrap();
+        let Claim::Funds { deposit, .. } = &found.claim else {
+            panic!("a payment path")
+        };
+        assert!(deposit.ends_with("ab"), "ids read as in an explorer");
+        let warnings = |answer: &serde_json::Value| {
+            let shown = facts(&proven(answer).unwrap(), false);
+            shown.iter().filter(|fact| !fact.holds).count()
+        };
+        assert_eq!(warnings(&funds), 1);
+        funds["claim"]["chain"]["network"] = "regtest".into();
+        assert_eq!(warnings(&funds), 2);
+        funds["result"]["stated"] = 0.into();
+        assert_eq!(warnings(&funds), 1);
+        funds["claim"]["kind"] = "later".into();
+        assert!(proven(&funds).is_none());
     }
 
     fn select(image: &Path) -> Companion {
@@ -530,37 +698,38 @@ mod tests {
     }
 
     #[test]
-    fn a_receipt_must_be_valid_and_match_the_visible_qr() {
-        let dir = tempfile::tempdir().unwrap();
-        let image = dir.path().join("export.verify-qr.png");
-        let csv = dir.path().join("export.csv");
-        std::fs::write(
-            &csv,
-            include_bytes!("../../../kassiber-verify/testdata/export.csv"),
-        )
-        .unwrap();
-        let receipt = include_bytes!("../../../kassiber-verify/testdata/export.kproof");
-        let json = kassiber_verify::ledger::verify_export(receipt).unwrap();
-        let data: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let code = data["report"]["code"].as_str().unwrap();
-        let mut png = crate::check_image::render(code, Some(receipt.to_vec())).unwrap();
-        std::fs::write(&image, &png).unwrap();
-        assert_eq!(
-            select(&image).compare(&csv),
-            Outcome::FileProof(FileProof {
-                approval: None,
-                figures: None,
-                calculated: false
-            })
-        );
+    fn a_proof_must_name_the_code_its_image_shows() {
+        use kassiber_verify::proof::{Proof, Statement};
+        let code = |nonce: u8| {
+            let mut check = ExportCheck::create(false, &[nonce; 16], "|||").unwrap();
+            check.update(b"file");
+            check.end_file("").unwrap();
+            check.finish().unwrap()
+        };
+        let proof = Proof {
+            statement: Statement::Report {
+                code: code(7),
+                year: None,
+            },
+            program: vec![1],
+            programs: String::new(),
+            manifest: vec![],
+            signature: vec![],
+            output: vec![0],
+            proof: vec![1],
+        };
+        let bytes = proof.to_bytes().unwrap();
+        let image = |code: &str, proof: &[u8]| {
+            crate::check_image::render(code, Some(proof.to_vec())).unwrap()
+        };
+        let mut png = image(&code(7), &bytes);
+        assert!(matches!(companion(&png), Outcome::PickExport(_)));
+        assert_eq!(companion(&image(&code(8), &bytes)), Outcome::InvalidProof);
+        let mut newer = bytes.clone();
+        newer[15] = b'2';
+        assert_eq!(companion(&image(&code(7), &newer)), Outcome::NewerProof);
         png[50] ^= 1;
         assert_eq!(companion(&png), Outcome::InvalidProof);
-        let mut other = ExportCheck::create(false, &[9; 16], "|||").unwrap();
-        other.update(b"other");
-        other.end_file("").unwrap();
-        let switched =
-            crate::check_image::render(&other.finish().unwrap(), Some(receipt.to_vec())).unwrap();
-        assert_eq!(companion(&switched), Outcome::InvalidProof);
     }
 
     #[test]
@@ -573,28 +742,11 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         assert_eq!(compare(&path), Outcome::Missing);
         let check = kassiber_verify::export::ExportCheck::create(false, &[4; 16], "|||").unwrap();
-        kassiber_verify::pdf::fill_slot(&mut bytes, 50, check).unwrap();
+        kassiber_verify::pdf::fill_slot(&mut bytes, 50, check, false).unwrap();
         std::fs::write(&path, &bytes).unwrap();
         assert_eq!(compare(&path), Outcome::Match);
         bytes[30] ^= 1;
         std::fs::write(&path, &bytes).unwrap();
         assert_eq!(compare(&path), Outcome::Different);
-    }
-
-    #[test]
-    fn accepts_a_real_calculation_and_distinguishes_it_from_release_authentication() {
-        let dir = tempfile::tempdir().unwrap();
-        let raw = include_bytes!("../../../kassiber-verify/testdata/ledger.kproof");
-        let path = dir.path().join("report.kproof");
-        std::fs::write(&path, raw).unwrap();
-        assert_eq!(compare(&path), Outcome::Verified(None));
-        let path = dir.path().join("report.pdf");
-        let mut pdf = kassiber_verify::ledger_pdf::create(raw).unwrap();
-        std::fs::write(&path, &pdf).unwrap();
-        assert_eq!(compare(&path), Outcome::Verified(None));
-        let index = pdf.windows(8).position(|p| p == b"12.34567").unwrap();
-        pdf[index] ^= 1;
-        std::fs::write(&path, pdf).unwrap();
-        assert_eq!(compare(&path), Outcome::InvalidProof);
     }
 }

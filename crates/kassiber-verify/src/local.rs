@@ -1,29 +1,8 @@
-//! Only a recipient-selected path can be read. Paths in a receipt never
+//! Only a recipient-selected path can be read. Paths in a proof never
 //! reach the filesystem. File paths and contents stay out of error text.
-use crate::{export::ExportCheck, ledger, Result};
+use crate::{export::ExportCheck, Result};
 use std::io::Read;
 use std::path::Path;
-
-pub struct ExportProof {
-    json: String,
-    check: ExportCheck,
-}
-
-impl ExportProof {
-    pub fn from_receipt(bytes: &[u8]) -> Result<Self> {
-        let json = ledger::verify_export(bytes)?;
-        let value: serde_json::Value = serde_json::from_str(&json).map_err(|_| "invalid proof")?;
-        let check = ExportCheck::parse(value["report"]["code"].as_str().ok_or("missing code")?)?;
-        Ok(Self { json, check })
-    }
-    pub fn folder(&self) -> bool {
-        self.check.folder()
-    }
-    pub fn compare(self, path: &Path) -> Result<String> {
-        self.check.compare_path(path, 16 * 1024 * 1024)?;
-        Ok(self.json)
-    }
-}
 
 /// Compare an independently scanned code. This never grants a proof claim.
 pub fn compare_code(code: &str, path: &Path) -> Result<()> {

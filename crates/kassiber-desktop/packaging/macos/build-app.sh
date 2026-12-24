@@ -44,6 +44,7 @@ crate="$(cd "$here/../.." && pwd)"
 repo="${KASSIBER_REPO:-$(cd "$crate/../.." && pwd)}"
 
 kassiber_bin="${KASSIBER_BIN:-}"
+proof_bin="${KASSIBER_PROOF_BIN:-}"
 rune_bin=""
 identity=release
 version=""
@@ -57,6 +58,7 @@ make_zip=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --kassiber-bin) kassiber_bin="$2"; shift ;;
+    --proof-bin) proof_bin="$2"; shift ;;
     --rune-bin) rune_bin="$2"; shift ;;
     --identity) identity="$2"; shift ;;
     --version) version="$2"; shift ;;
@@ -85,6 +87,7 @@ case "$identity" in
 esac
 case "$channel" in dev|prerelease|release) ;; *) die "--channel is dev, prerelease or release" ;; esac
 [ -n "$kassiber_bin" ] && [ -x "$kassiber_bin" ] || die "--kassiber-bin (or KASSIBER_BIN) must name the kassiber binary"
+[ -z "$proof_bin" ] && [ "$channel" = dev ] || [ -x "$proof_bin" ] || die "--proof-bin must name the kassiber-proof binary"
 if [ -z "$version" ] && [ -f "$repo/crates/kassiber/Cargo.toml" ]; then
   version="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$repo/crates/kassiber/Cargo.toml" | head -n1)"
 fi
@@ -166,6 +169,14 @@ if [ -n "$profile" ]; then
   cp "$profile" "$contents/embedded.provisionprofile"
 fi
 
+# kassiber finds the proof program beside itself.
+proof="$contents/Resources/binaries/kassiber-cli/kassiber-proof"
+if [ -n "$proof_bin" ]; then
+  cp "$proof_bin" "$proof"
+  strip -x "$proof"
+  chmod 755 "$proof"
+fi
+
 # The release signer refuses symlinks and anything but files and directories in the app zip.
 if find "$app" -type l | grep -q .; then die "the bundle contains a symlink"; fi
 
@@ -176,6 +187,9 @@ if find "$app" -type l | grep -q .; then die "the bundle contains a symlink"; fi
 # The sidecar's identifier is its file name: the Touch ID helper's code requirement and the
 # Keychain items the earlier sidecar wrote are bound to it (rust-packaging.md, "macOS arm64").
 codesign --force --sign - --options runtime --identifier "$sidecar_name" "$sidecar"
+if [ -n "$proof_bin" ]; then
+  codesign --force --sign - --options runtime --identifier kassiber-proof "$proof"
+fi
 codesign --force --sign - --options runtime --identifier "$bundle_id" "$contents/MacOS/kassiber-ui"
 if [ "$sign" -eq 1 ]; then
   codesign --force --sign - --options runtime --identifier "$bundle_id" "$app"

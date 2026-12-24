@@ -226,10 +226,8 @@ pub struct Ui {
     full_report: bool,
     // Preserve the submitted scope after dismissing the format dialog.
     export_full_report: bool,
-    /// A proof for the next save, and whether it was chosen with the totals.
-    include_proof: Option<bool>,
-    /// The same export with a proof of the file only, for a book without any totals.
-    file_proof: Option<(&'static str, Value)>,
+    /// A Kassiber Proof for the next save.
+    include_proof: bool,
     export_privacy: bool,
     export_contents: print::Contents,
     /// The year the running export belongs to (fixed at its start).
@@ -313,7 +311,7 @@ impl Ui {
         self.wallet_draft.clear();
         self.no_cover = false;
         self.include_identifiers = false;
-        self.include_proof = None;
+        self.include_proof = false;
         self.full_report = false;
         self.hidden_by_preview = false;
         self.audit = Audit::default();
@@ -847,25 +845,19 @@ fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
 
 // Both the inline preview and the file dialog reach this point only on save.
 fn apply_proof_options(ui: &mut Ui, kind: &str, draft: bool, args: &mut Value) {
-    let Some(totals) = ui.include_proof.take() else {
-        return;
-    };
-    let allowed = !draft
-        && args["privacy_mode"] != true
+    if std::mem::take(&mut ui.include_proof) && can_prove(ui, kind, draft) {
+        args["proof"] = json!(true);
+    }
+}
+
+/// A proof covers the final full report of a book without open issues.
+fn can_prove(ui: &Ui, kind: &str, draft: bool) -> bool {
+    !draft
         && supports_totals(kind)
         && ui
             .blockers
             .ready()
-            .is_some_and(|s| s["calculation_proof"] == true && s["ready"] == true);
-    // The dialog shows a choice made for another scope as open again.
-    if totals == allowed {
-        let flag = if totals {
-            "calculation_proof"
-        } else {
-            "export_proof"
-        };
-        args[flag] = json!(true);
-    }
+            .is_some_and(|s| s["proof"] == true && s["ready"] == true)
 }
 
 fn supports_totals(kind: &str) -> bool {
@@ -904,13 +896,7 @@ fn send_export(
     ui.active = Some(fmt);
     ui.export_is_draft = draft;
     ui.export_full_report = supports_totals(kind);
-    ui.proving = args["calculation_proof"] == true;
-    ui.file_proof = ui.proving.then(|| {
-        let mut args = args.clone();
-        args["calculation_proof"] = json!(false);
-        args["export_proof"] = json!(true);
-        (kind, args)
-    });
+    ui.proving = args["proof"] == true;
     ui.export_privacy = args["privacy_mode"] == true;
     ui.export_contents = print::Contents::sent(&args);
     ui.export_year = year;
@@ -1006,9 +992,6 @@ fn plural(n: usize, unit: &str) -> String {
 
 /// What a written export holds, as the notification says it.
 fn detail(p: &Value) -> String {
-    if p["calculation_proof"] == true {
-        return t("chrome:notifications.feedback.totalsSaved");
-    }
     let f = p["format"].as_str().unwrap_or("");
     let n = |k: &str| p[k].as_u64().unwrap_or(0) as usize;
     let len = |k: &str| p[k].as_array().map(Vec::len).unwrap_or(0);
@@ -1040,15 +1023,6 @@ fn on_export(app: &mut App, r: &Reply) {
     if let Some(message) = &r.error {
         let e = &r.error_detail;
         let code = e["code"].as_str().unwrap_or("");
-        // A book without a disposal has no totals to prove. Nothing was written yet.
-        if code == "proof_input_refused"
-            && let Some((kind, args)) = app.reports.report.file_proof.take()
-        {
-            app.reports.report.proving = false;
-            if app.send(kind, args, "reports.report.export").is_some() {
-                return;
-            }
-        }
         let quarantine = matches!(
             code,
             "transaction_export_quarantined" | "year_handoff_quarantined"
@@ -2069,73 +2043,6 @@ mod transient_tests {
     }
 
     #[test]
-    fn a_proof_is_opt_in_for_one_save_and_never_grows_to_the_totals() {
-        let mut ui = Ui {
-            blockers: Load::Ready(json!({"ready":true, "calculation_proof":true})),
-            include_identifiers: true,
-            ..Default::default()
-        };
-        for (chosen, austrian, flag) in [
-            (None, false, None),
-            (Some(true), false, Some("calculation_proof")),
-            (None, false, None),
-            (Some(false), true, Some("export_proof")),
-            // Chosen for the annual form, sent for the full report: open again, so no proof.
-            (Some(false), false, None),
-            (Some(true), true, None),
-        ] {
-            ui.include_proof = chosen;
-            let (kind, mut args) = request(&ui, Fmt::Pdf, 2025, austrian, false);
-            apply_proof_options(&mut ui, kind, false, &mut args);
-            for key in ["export_proof", "calculation_proof"] {
-                assert_eq!(
-                    args[key] == true,
-                    flag == Some(key),
-                    "{chosen:?} {austrian}"
-                );
-            }
-            assert!(args.get("no_verify_qr").is_none());
-            assert_eq!(ui.include_proof, None);
-        }
-    }
-
-    /// Without a disposal there are no totals. The same export then proves its file.
-    #[test]
-    fn a_book_without_totals_still_gets_a_file_proof() {
-        let mut app = crate::app::tests::quiet_app();
-        let ui = &mut app.reports.report;
-        ui.blockers = Load::Ready(json!({"ready":true, "calculation_proof":true}));
-        ui.include_proof = Some(true);
-        send_export(
-            &mut app,
-            Fmt::Pdf,
-            2025,
-            false,
-            "ui.reports.export_pdf",
-            json!({}),
-        );
-        assert_eq!(app.sent.last().unwrap().1["calculation_proof"], true);
-        let refused = |code: &str| Reply {
-            kind: "ui.reports.export_pdf".into(),
-            data: Value::Null,
-            error: Some("Refused".into()),
-            error_detail: json!({"code":code}),
-            elapsed: Default::default(),
-        };
-        let sent = app.sent.len();
-        on_export(&mut app, &refused("proof_input_refused"));
-        let (_, args) = app.sent.last().unwrap();
-        assert_eq!(args["export_proof"], true);
-        assert_eq!(args["calculation_proof"], false);
-        assert_eq!(app.sent.len(), sent + 1);
-        // Once only, and the export is still under way.
-        assert_eq!(app.reports.report.active, Some(Fmt::Pdf));
-        on_export(&mut app, &refused("proof_input_refused"));
-        assert_eq!(app.sent.len(), sent + 1);
-        assert_eq!(app.reports.report.active, None);
-    }
-
-    #[test]
     fn all_years_requires_an_explicit_scope_change_for_annual_forms() {
         let mut ui = Ui::default();
         for fmt in [Fmt::Pdf, Fmt::Csv, Fmt::Xlsx] {
@@ -2158,35 +2065,35 @@ mod transient_tests {
         }
     }
 
+    /// Chosen for one save, and only where the totals can be proven. Hidden names do not matter.
     #[test]
-    fn totals_are_added_once_on_full_saves_only() {
-        let mut ui = Ui {
-            blockers: Load::Ready(json!({"ready":true, "calculation_proof":true})),
-            include_identifiers: true,
-            ..Default::default()
-        };
-        for fmt in [
-            Fmt::Pdf,
-            Fmt::Xlsx,
-            Fmt::Csv,
-            Fmt::SummaryPdf,
-            Fmt::YearHandoff,
-        ] {
-            for draft in [false, true] {
-                ui.include_proof = Some(true);
-                let (kind, mut args) = request(&ui, fmt, 2025, false, draft);
-                assert!(args.get("calculation_proof").is_none());
-                apply_proof_options(&mut ui, kind, draft, &mut args);
-                assert_eq!(
-                    args["calculation_proof"] == true,
-                    !draft && matches!(fmt, Fmt::Pdf | Fmt::Xlsx | Fmt::Csv)
-                );
-                assert_eq!(ui.include_proof, None);
-                ui.include_proof = Some(true);
-                let mut minimal = json!({"privacy_mode":true});
-                apply_proof_options(&mut ui, kind, draft, &mut minimal);
-                assert!(minimal.get("calculation_proof").is_none());
-                assert_eq!(ui.include_proof, None);
+    fn a_proof_is_opt_in_for_one_final_full_report() {
+        for (ready, available) in [(true, true), (false, true), (true, false)] {
+            let mut ui = Ui {
+                blockers: Load::Ready(json!({"ready":ready, "proof":available})),
+                ..Default::default()
+            };
+            for fmt in [
+                Fmt::Pdf,
+                Fmt::Xlsx,
+                Fmt::Csv,
+                Fmt::SummaryPdf,
+                Fmt::YearHandoff,
+            ] {
+                for (draft, austrian, chosen) in [
+                    (false, false, true),
+                    (false, false, false),
+                    (true, false, true),
+                    (false, true, true),
+                ] {
+                    ui.include_proof = chosen;
+                    let (kind, mut args) = request(&ui, fmt, 2025, austrian, draft);
+                    apply_proof_options(&mut ui, kind, draft, &mut args);
+                    let full = matches!(fmt, Fmt::Pdf | Fmt::Xlsx | Fmt::Csv) && !austrian;
+                    let proven = ready && available && chosen && full && !draft;
+                    assert_eq!(args["proof"] == true, proven);
+                    assert!(!ui.include_proof);
+                }
             }
         }
     }
