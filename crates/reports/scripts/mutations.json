@@ -1994,8 +1994,8 @@
   {
     "id": "history-market-output",
     "file": "crates/reports/src/history.rs",
-    "find": "held.quantity.mul(rate, &DECIMAL)",
-    "replace": "basis.mul(rate, &DECIMAL)",
+    "find": "&held\n                        .quantity\n                        .mul(rate.unwrap_or(&Decimal::zero()), &DECIMAL)",
+    "replace": "&basis.mul(rate.unwrap_or(&Decimal::zero()), &DECIMAL)",
     "expect_failing": [
       "history_quantity_vectors"
     ],
@@ -2284,8 +2284,8 @@
   {
     "id": "history-cache-preference",
     "file": "crates/reports/src/history.rs",
-    "find": "let rate = cached_rates\n                .get(&py_str(&asset))\n                .or_else(|| current_rates.get(&py_str(&asset)))",
-    "replace": "let rate = current_rates\n                .get(&py_str(&asset))\n                .or_else(|| cached_rates.get(&py_str(&asset)))",
+    "find": "cached_rates.get(&code).or_else(|| current_rates.get(&code))",
+    "replace": "current_rates.get(&code).or_else(|| cached_rates.get(&code))",
     "expect_failing": [
       "history_quote_vectors"
     ],

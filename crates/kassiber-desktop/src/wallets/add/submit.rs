@@ -387,6 +387,7 @@ pub(super) fn choose_backend(app: &mut App, name: &str) {
     let importing = selected(app).id == "descriptor";
     let s = stm(app);
     s.form.backend = name.to_owned();
+    s.form.suggested_backend.clear();
     if importing {
         s.form.no_backend_selected = name.is_empty();
         s.form.sync_after = false;
@@ -395,9 +396,22 @@ pub(super) fn choose_backend(app: &mut App, name: &str) {
     coverage_inputs_changed(app);
 }
 
-/// The effect that fills the backend from the default when the options arrive.
+/// How many of the book's active wallets sync with this server.
+fn wallets_on(app: &App, name: &str) -> usize {
+    app.read("ui.wallets.list")
+        .and_then(|d| d["wallets"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|w| w["backend"]["name"] == name && w["deprecated"] != true)
+        .count()
+}
+
+/// Suggests a server once the options and the wallets arrive: the one most of
+/// the book's wallets use, else the default. Selecting a server contacts none.
 pub fn apply_default_backend(app: &mut App) {
-    if st(app).form.no_backend_selected {
+    let f = &st(app).form;
+    // The server in a form that is being saved stays.
+    if f.no_backend_selected || (super::submitting(app) && !f.backend.is_empty()) {
         return;
     }
     let k = kind(app);
@@ -419,21 +433,29 @@ pub fn apply_default_backend(app: &mut App) {
         opts.iter()
             .find(|b| name_of(b) == name && kind_of(b) == "bitcoinrpc")
     } else {
+        // `max_by_key` keeps the last of equals; the list order decides instead.
         opts.iter()
-            .find(|b| b["is_default"] == true)
-            .or(opts.first())
+            .rev()
+            .max_by_key(|b| (wallets_on(app, name_of(b)), b["is_default"] == true))
     };
     let Some(default) = default.map(|b| name_of(b).to_owned()) else {
         return;
     };
-    let current = st(app).form.backend.clone();
+    let f = &st(app).form;
+    let picked = f.backend != f.suggested_backend;
     let keep = if k == SetupKind::SilentPayment {
-        opts.iter().any(|b| name_of(b) == current)
+        picked && opts.iter().any(|b| name_of(b) == f.backend)
     } else {
-        !current.is_empty()
+        picked && !f.backend.is_empty()
     };
-    if !keep {
-        stm(app).form.backend = default;
+    if !keep && f.backend != default {
+        let importing = selected(app).id == "descriptor";
+        let f = &mut stm(app).form;
+        f.backend.clone_from(&default);
+        f.suggested_backend = default;
+        // As for a server the user picks: the first sync is agreed per server.
+        f.sync_after &= !importing;
+        coverage_inputs_changed(app);
     }
 }
 
@@ -2987,11 +3009,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.add.public" => super::public::answer(app, r),
         super::usb::TAG => super::usb::answer(app, r),
         "wallets.add.backends" | "wallets.add.settings" | "wallets.add.wallets" => {
-            if tag == "wallets.add.backends" {
-                apply_default_backend(app);
-            }
             if tag == "wallets.add.wallets" && r.error.is_none() {
                 super::seed_history_source(app);
+            }
+            if tag != "wallets.add.settings" {
+                apply_default_backend(app);
             }
         }
         "wallets.add.preview_detect" => {

@@ -1,6 +1,7 @@
 //! One-shot Bitcoin export reader. Only canonical public policies cross the
 //! worker boundary. No file names, book handles, environment or diagnostics.
 use kassiber_ipc::process::{ChildCommand, Stdio};
+use kassiber_qr_frames::{self as frames, Refusal};
 use serde_json::json;
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -71,6 +72,13 @@ fn policies(text: &str, network: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+/// Whether the import's own validator refuses this text as spending material.
+fn holds_private_key(text: &str, network: &str) -> bool {
+    crate::material::public_accounts(text, &json!({"network":network}))
+        .is_err_and(|e| e.into_app().code == crate::descriptors::spending_error().code)
+}
+
+/// The worker's reply: a list of policies, or the reason a QR code capture was refused.
 fn project(bytes: &[u8], network: &str) -> Option<String> {
     let image;
     let bytes = if bytes.starts_with(b"\x89PNG") || bytes.starts_with(b"\xff\xd8") {
@@ -79,7 +87,18 @@ fn project(bytes: &[u8], network: &str) -> Option<String> {
     } else {
         bytes
     };
-    let text = std::str::from_utf8(bytes).ok()?;
+    let mut text = std::str::from_utf8(bytes).ok()?;
+    let export;
+    if frames::is_frame(text) {
+        match frames::read(text) {
+            Ok(decoded) => export = Zeroizing::new(decoded),
+            Err(refusal) => return serde_json::to_string(refusal.code()).ok(),
+        }
+        text = &export;
+        if holds_private_key(text, network) {
+            return serde_json::to_string(Refusal::PrivateKey.code()).ok();
+        }
+    }
     serde_json::to_string(&policies(text, network)?).ok()
 }
 
@@ -176,33 +195,37 @@ fn isolated(bytes: &[u8], network: u8) -> Option<Vec<u8>> {
 
 /// Reparse every worker output and require an exact canonical round trip.
 /// The Smart Import handoff can use this on explicitly selected bytes.
-pub fn read(bytes: &[u8], network: &str) -> Option<Vec<String>> {
+/// The error names a reason only for captured QR code frames.
+pub fn read(bytes: &[u8], network: &str) -> Result<Vec<String>, Option<Refusal>> {
     if !(1..=MAX_FILE).contains(&bytes.len()) {
-        return None;
+        return Err(None);
     }
-    let id = NETWORKS.iter().position(|n| *n == network)?;
-    let reply = isolated(bytes, id as u8)?;
-    let result: Vec<String> = serde_json::from_slice(&reply).ok()?;
+    let id = NETWORKS.iter().position(|n| *n == network).ok_or(None)?;
+    let reply = isolated(bytes, id as u8).ok_or(None)?;
+    let Ok(result) = serde_json::from_slice::<Vec<String>>(&reply) else {
+        let code: String = serde_json::from_slice(&reply).map_err(|_| None)?;
+        return Err(Refusal::from_code(&code));
+    };
     if !(1..=16).contains(&result.len()) {
-        return None;
+        return Err(None);
     }
     for text in &result {
-        if policies(text, network)?.as_slice() != [text.as_str()] {
-            return None;
+        if policies(text, network).as_deref() != Some(std::slice::from_ref(text)) {
+            return Err(None);
         }
     }
-    Some(result)
+    Ok(result)
 }
 
-pub fn read_file(path: &std::path::Path, network: &str) -> Option<Vec<String>> {
+pub fn read_file(path: &std::path::Path, network: &str) -> Result<Vec<String>, Option<Refusal>> {
     if !kassiber_paths::core_storage::local_path(path) {
-        return None;
+        return Err(None);
     }
-    let file = kassiber_paths::open_regular_nofollow(path).ok()?;
+    let file = kassiber_paths::open_regular_nofollow(path).map_err(|_| None)?;
     let mut bytes = Zeroizing::new(Vec::new());
     file.take(MAX_FILE as u64 + 1)
         .read_to_end(&mut bytes)
-        .ok()?;
+        .map_err(|_| None)?;
     read(&bytes, network)
 }
 #[cfg(test)]
@@ -236,6 +259,35 @@ mod tests {
             assert!(project(&image(2, format), "main").is_none());
         }
     }
+    #[test]
+    fn captured_qr_frames_become_the_policies_they_carry() {
+        let code = include_str!("../../qr-frames/src/vectors.txt")
+            .lines()
+            .find(|l| l.starts_with("ur:crypto-account/"))
+            .unwrap();
+        let data = project(code.as_bytes(), "main").unwrap();
+        let accounts: Vec<String> = serde_json::from_str(&data).unwrap();
+        // Single-key scripts only; the multisig keys in the same record are no wallets.
+        let scripts = ["pkh(", "sh(wpkh(", "wpkh(", "tr("];
+        assert_eq!(accounts.len(), scripts.len());
+        for (account, script) in accounts.iter().zip(scripts) {
+            assert!(account.starts_with(script), "{account}");
+            assert_eq!(policies(account, "main").unwrap(), [account.as_str()]);
+        }
+        assert!(project(code.as_bytes(), "signet").is_none());
+        let words = "abandon ".repeat(12);
+        let seed: String = words.bytes().map(|b| format!("{b:02X}")).collect();
+        let seed = format!("B$HU0100{seed}");
+        for (frames, reason) in [
+            ("B$HU020061", Refusal::Incomplete),
+            ("ur:crypto-psbt/1-2/ae", Refusal::NotAWallet),
+            (&seed, Refusal::PrivateKey),
+        ] {
+            let reply = project(frames.as_bytes(), "main").unwrap();
+            assert_eq!(reply, format!("\"{}\"", reason.code()));
+        }
+    }
+
     #[test]
     fn bsms_receive_only_survives_review_and_cannot_take_a_change_override() {
         use crate::{descriptors as d, material};
