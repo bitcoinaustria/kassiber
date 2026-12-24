@@ -1613,6 +1613,23 @@ It fixes `export` to false and returns the wallet, network, branch, starting
 index, tip height and rows with index, address, output count, unspent coin
 count and integer `balance_msat`. The observer epoch stays local.
 
+`ui.wallets.labels` is a desktop-only, admin-class read of the address and
+coin labels stored by `ui.metadata.bip329.import`. It requires
+`expected_scope` and exactly one other field:
+
+- `refs`: 1 to 1,000 addresses or `txid:vout` outpoints. The result's `labels`
+  holds `ref` and `label` for each one that has a label. Nothing is derived.
+- `query`: up to 160 bytes of text. `matches` holds up to eight labels that
+  contain every word, newest first, each with `ref`, `label`, the owning
+  `wallet`, the address `index` if `ui.wallets.addresses` lists the address
+  there today and, for a coin, the local `transaction` row that created it. Labels of addresses no wallet of the book
+  owns are left out. Ownership comes from the same local index as
+  `ui.wallets.identify`.
+
+Labels are returned on one line of up to 200 characters without control or
+text-direction characters. The read contacts no server and writes nothing. It
+is not an AI or MCP tool, and the desktop keeps the reply out of its shared cache.
+
 `ui.reports.preview_layout` is a scoped, read-only desktop request. It
 takes a report kind, its typed export options and a one-based page number.
 The source-of-funds variant requires the current review fingerprint.

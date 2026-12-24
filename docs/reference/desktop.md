@@ -556,6 +556,13 @@ edited previews open, including unfinished tags, attachment labels and
 links, acquisition classifications and BTCPay review choices. A link draft
 stays with its transaction. Cancelling the link dialog clears the draft.
 
+Address and coin labels imported from a BIP329 file match too, as long as a
+wallet of the book owns the address or coin. A labelled address opens its
+wallet's **Addresses** tab at that index. If the address is not in that list,
+for example because it belongs to a retired key, **Coins** opens instead. A labelled coin opens the
+transaction that created it. `wallet` followed by a word searches labels
+as well. Up to eight appear, newest import first.
+
 Search uses the current snapshot and local reads only. After typing pauses,
 the palette checks full transaction records for older notes and tags or
 resolves a transaction ID. If the full-record search fails, for example
@@ -1229,6 +1236,8 @@ totals and outpoints before appending them. A failed request offers **Retry**.
 If an older daemon omits the page number, the loaded rows stay visible.
 Update the daemon or use the bundled version to load further pages.
 Sort the loaded rows by size, chain date or outpoint.
+A label imported for the coin, or else for its address, stands in front of
+the branch and index.
 The breakdown above the table describes the first page and indicates when
 that sample is partial. Selecting a coin looks up its transaction locally.
 Hiding values masks labels and identifiers and removes the copy controls.
@@ -1243,6 +1252,8 @@ The tab is hidden while sensitive details are hidden. Enter an index such as
 `42` or `#42` to jump both lists to that row. Clear the field to start at zero.
 Scrolling loads 50 more entries on that branch. The display groups characters
 in fours. Selection, Copy and CSV export keep the full address without spaces.
+A label imported for an address stands above it, whether or not the address
+was ever used. Labels are names only and stay out of the CSV.
 **Not observed** means the local snapshot has no output for that address.
 An address beyond the scan horizon may already have been used. Browsing
 neither reserves addresses nor changes the sync range.
