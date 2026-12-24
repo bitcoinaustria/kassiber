@@ -44,8 +44,10 @@ const INCOME_KINDS: [&str; 11] = [
     "hard_fork",
 ];
 
+/// Linked to another transaction. `internal` alone is no link: an import can call an unlinked
+/// row a transfer.
 pub(super) fn linked(r: &Value) -> bool {
-    r["internal"] == true || !r["pair"].is_null()
+    !r["pair"].is_null()
 }
 
 fn fits(r: &Value, code: &str) -> bool {
@@ -96,6 +98,14 @@ fn groups(app: &App, o: &Open, r: &Value) -> (Vec<Vec<&'static str>>, bool) {
         .filter(|group| !group.is_empty())
         .collect();
     (groups, hidden)
+}
+
+pub fn help(app: &App) -> String {
+    t(if super::host_loans(app) {
+        "transactions:classify.labelHint"
+    } else {
+        "transactions:classify.labelHintPlain"
+    })
 }
 
 pub fn menu(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) {
@@ -240,6 +250,18 @@ mod tests {
         // A linked transfer or swap is neither income nor a loan.
         let mut transfer = row_of(Some(-10), "Transfer");
         transfer["internal"] = json!(true);
+        // An import's word alone links nothing: such a row keeps every choice.
+        show(&mut app, transfer.clone());
+        let unlinked = listed(&app).0.concat();
+        assert!(
+            ["Expense", "Transfer", BORROWED]
+                .iter()
+                .all(|c| unlinked.contains(c))
+        );
+        loan::choose(&mut app, "Transfer");
+        let o = app.detail.open.as_deref().unwrap();
+        assert_eq!(decided_in(&app, o, &transfer), Some(Tab::Linked));
+        transfer["pair"] = json!({"id":"pair"});
         show(&mut app, transfer);
         assert_eq!(listed(&app).0, vec![vec!["Fee", "Transfer"], rest.clone()]);
         let mut swap = row_of(Some(-1000), "Swap");
@@ -275,7 +297,7 @@ mod tests {
         assert!(codes.contains(&"Income") && codes.contains(&"Review"));
         // A mark on a transaction linked since stays visible, so it can be removed.
         let mut row = row_of(Some(-1000), "Transfer");
-        row["internal"] = json!(true);
+        row["pair"] = json!({"id":"pair"});
         show(&mut app, row);
         app.detail.loans = Some(vec![
             json!({"transaction_id":"one","role":"collateral_lock"}),

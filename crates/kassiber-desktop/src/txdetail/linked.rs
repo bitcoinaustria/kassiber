@@ -448,12 +448,14 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
     ));
     let n = events.len();
     for (i, e) in events.iter().enumerate() {
-        let label = [opt_s(e, "entryType"), opt_s(e, "atCategory")]
-            .into_iter()
-            .flatten()
-            .map(|x| entry_label(&x))
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let label = [
+            opt_s(e, "entryType").map(|x| entry_label(&x)),
+            opt_s(e, "atCategory").map(|x| category_label(&x)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
         let v = format!(
             "{:.8} {} · {}",
             f(e, "quantity").unwrap_or(0.0),
@@ -474,7 +476,21 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
     body.child(j)
 }
 
-/// `ledger.entryType.*`, else "Neu Gain"-style title case.
+/// The Austrian category's short name, else its code in title case.
+fn category_label(code: &str) -> String {
+    let key = match code {
+        "income_general" => "incomeGeneral",
+        "neu_gain" => "neuGain",
+        "neu_loss" => "neuLoss",
+        "neu_swap" => "neuSwap",
+        "alt_spekulation" => "altSpekulation",
+        "alt_taxfree" => "altTaxfree",
+        other => return entry_label(other),
+    };
+    t(&format!("transactions:taxClassification.{key}.short"))
+}
+
+/// `ledger.entryType.*`, else title case.
 fn entry_label(code: &str) -> String {
     let camel: String = code
         .split('_')

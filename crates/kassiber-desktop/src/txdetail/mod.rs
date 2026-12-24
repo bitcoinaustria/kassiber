@@ -84,7 +84,6 @@ impl Tab {
 pub enum Select {
     Pricing,
     Label,
-    Review,
     Category,
     Kind,
     AcqKind,
@@ -628,7 +627,10 @@ fn park_active(app: &mut App) {
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
         o.collateral = Default::default();
-        o.loan_pick = None;
+        // A removal on its way still brings its label.
+        if !o.busy.loan {
+            o.loan_pick = None;
+        }
         o.confirmation = None;
         o.split_text = app.detail.split_fields().map(str::to_owned);
         o.tag_text = std::mem::take(&mut app.detail.tag.text);

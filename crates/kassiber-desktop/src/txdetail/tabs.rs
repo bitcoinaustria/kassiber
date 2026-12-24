@@ -223,7 +223,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         cells.push(fact(
             tk,
             &t("transactions:details.label"),
-            Some(t("transactions:classify.labelHint")),
+            Some(super::label::help(app)),
             dirt.label,
             value(tk, super::loan::label_text(label)),
         ));
@@ -327,7 +327,6 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
     let hide = app.prefs.hide_sensitive();
     let k = super::widgets::form_kit(tk);
     let dirt = o.dirty();
-    let width = super::view::tab_width();
     let label_sel = col()
         .items_start()
         .gap(tk.r(0.5))
@@ -335,7 +334,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
             field_label(
                 tk,
                 &t("transactions:classify.label"),
-                Some(t("transactions:classify.labelHint")),
+                Some(super::label::help(app)),
                 dirt.label,
             )
             .min_h(tk.r(1.)),
@@ -346,7 +345,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 "txd-label",
                 &t("transactions:classify.label"),
                 &super::loan::label_text(super::loan::current(app, o)),
-                !o.busy.loan,
+                !o.busy.loan && !o.saving,
             )
             .w_full()
             .min_w(0.)
@@ -355,50 +354,6 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
             }),
         );
     super::label::menu(app, tk, o, r, layer);
-    let review_sel = col()
-        .items_start()
-        .gap(tk.r(0.5))
-        .child(
-            field_label(
-                tk,
-                &t("transactions:classify.reviewStatus"),
-                Some(t("transactions:classify.reviewStatusHint")),
-                dirt.review_status,
-            )
-            .min_h(tk.r(1.)),
-        )
-        .child(
-            select_trigger(
-                tk,
-                "txd-review",
-                &t("transactions:classify.reviewStatus"),
-                &t(draft::status_key(&o.draft.review_status)),
-                true,
-            )
-            .w_full()
-            .min_w(0.)
-            .select_trigger(o.select == Some(Select::Review), |a: &mut App| {
-                toggle_select(a, Select::Review)
-            }),
-        );
-    if o.select == Some(Select::Review) {
-        let opts = draft::REVIEW_STATUSES
-            .iter()
-            .map(|c| (c.to_string(), t(draft::status_key(c))))
-            .collect();
-        select_menu(
-            tk,
-            layer,
-            "txd-review",
-            opts,
-            &o.draft.review_status,
-            |a, v| {
-                if let Some(o) = a.detail.open.as_mut() {
-                    o.draft.review_status = v.to_owned();
-                }
-            },
-        );
-    }
     let mut chips = row().w_full().gap(tk.r(0.375)).flex_wrap().items_start();
     for (i, tag) in o.draft.tags.iter().enumerate() {
         let tg = tag.clone();
@@ -548,19 +503,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         .key("txd-classify")
         .w_full()
         .gap(tk.r(1.0))
-        .child(if width > 0. && width < tk.r(23.) {
-            col()
-                .w_full()
-                .gap(tk.r(0.75))
-                .child(label_sel)
-                .child(review_sel)
-        } else {
-            row()
-                .w_full()
-                .gap(tk.r(0.75))
-                .child(label_sel.w(0.).grow(1.0).min_w(0.0))
-                .child(review_sel.w(0.).grow(1.0).min_w(0.0))
-        })
+        .child(label_sel.w_full())
         .children(super::loan::view(app, tk, o, r))
         .children(super::label::note(app, tk, o, r))
         .child(tags)

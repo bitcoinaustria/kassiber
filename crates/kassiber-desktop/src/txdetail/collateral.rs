@@ -29,18 +29,10 @@ impl Review {
     }
 }
 
-fn eligible(
-    app: &App,
-    kind: &str,
-    internal: bool,
-    excluded: bool,
-    paired: bool,
-    status: Option<Status>,
-) -> bool {
+fn eligible(app: &App, kind: &str, excluded: bool, paired: bool, status: Option<Status>) -> bool {
     super::host_loans(app)
         && !app.locked
         && !app.prefs.hide_sensitive()
-        && !internal
         && !excluded
         && !paired
         && status != Some(Status::Failed)
@@ -68,7 +60,6 @@ fn bookable(app: &App, o: &Open, r: &Value) -> bool {
     eligible(
         app,
         s(r, "type"),
-        r["internal"] == true,
         r["excluded"] == true || o.draft.excluded,
         !r["pair"].is_null(),
         Status::normalize(s(r, "queueStatus")).or_else(|| Status::normalize(s(r, "reviewStatus"))),
@@ -91,7 +82,7 @@ pub(super) fn unavailable(app: &App, o: &Open, r: &Value) -> Option<&'static str
             "transactions:collateral.blockedHidden"
         } else if r["excluded"] == true || o.draft.excluded {
             "transactions:collateral.blockedExcluded"
-        } else if r["internal"] == true || !r["pair"].is_null() {
+        } else if super::label::linked(r) {
             "transactions:collateral.blockedLinked"
         } else {
             "transactions:collateral.blockedKind"
@@ -304,18 +295,25 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
     if !ready {
         let failed = c.ticket.is_none() && c.generation == Some(app.book_generation);
         return (failed && (wanted || mark.is_some())).then(|| {
-            row().child(
-                button(
-                    tk,
-                    "txd-collateral",
-                    Variant::Outline,
-                    Size::Sm,
-                    None,
-                    &t("transactions:collateral.retry"),
-                    enabled,
-                )
-                .on_press(request),
+            let retry = button(
+                tk,
+                "txd-collateral",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("transactions:collateral.retry"),
+                enabled,
             )
+            .on_press(request);
+            loan::panel(tk, t("transactions:collateral.failed"))
+                .child(hint(tk, t("transactions:collateral.failedHint")))
+                .child(
+                    row()
+                        .gap(tk.r(0.5))
+                        .flex_wrap()
+                        .children(wanted.then(|| back(tk)))
+                        .child(retry),
+                )
         });
     }
     if mark.is_none() && !wanted && selected.is_none() && matching.is_none() {
@@ -594,14 +592,13 @@ mod tests {
         let mut app = quiet_app();
         app.onboarding.identity = Some(Default::default());
         app.navigate("/transactions");
-        let allowed = |kind, status| eligible(&app, kind, false, false, false, status);
+        let allowed = |kind, status| eligible(&app, kind, false, false, status);
         assert!(allowed("Send", None));
         for kind in ["LN payment", "Transfer", "Fee", "Buy", "Sell"] {
             assert!(allowed(kind, None), "{kind}");
         }
         assert!(!allowed("Channel open", None));
-        assert!(!eligible(&app, "Send", true, false, false, None));
         assert!(!allowed("Send", Some(Status::Failed)));
-        assert!(!eligible(&app, "Receive", false, false, true, None));
+        assert!(!eligible(&app, "Receive", false, true, None));
     }
 }

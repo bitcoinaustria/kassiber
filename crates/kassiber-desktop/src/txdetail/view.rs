@@ -604,9 +604,9 @@ fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
             b = b.hover(tk.fg.alpha(0.05));
         }
         let dirty = match tab {
-            Tab::Classify => d.label || d.tags || d.note || d.review_status,
+            Tab::Classify => d.label || d.tags || d.note,
             Tab::Pricing => d.pricing,
-            Tab::Tax => d.excluded || d.review_status || d.taxable || d.at,
+            Tab::Tax => d.excluded || d.taxable || d.at,
             _ => false,
         };
         if dirty {
@@ -818,18 +818,12 @@ fn status_body(tk: &Tk, o: &Open) -> El {
 }
 
 thread_local! {
-    static TAB_W: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     static SCROLL_Y: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
 /// The panel body's scroll offset as last drawn (graph focus gives it back on the way out).
 pub fn scroll_y() -> f32 {
     SCROLL_Y.with(|c| c.get())
-}
-
-/// Width of the active tab's panel (0 before the first layout).
-pub fn tab_width() -> f32 {
-    TAB_W.with(|c| c.get())
 }
 
 fn dock_width(app: &App, cx: &Cx<App>) -> f32 {
@@ -874,13 +868,11 @@ fn body(
     let linked_count = usize::from(r.get("pair").is_some_and(|p| p.is_object()))
         + usize::from(loan.is_some())
         + linked_loans.unwrap_or(0);
-    // The tab panel's width as laid out last frame: the web's `@container` queries inside the tabs
-    // (`@2xl` = 42 rem) read it through `tab_width()`.
+    // The tab panel's width as laid out last frame.
     let w = cx
         .layout_size(&format!("txd-tabpanel-{}", o.tab.code()))
         .map(|[w, _]| w)
         .unwrap_or(0.0);
-    TAB_W.with(|c| c.set(w));
     let tab_body: El = match o.tab {
         Tab::Details => super::tabs::details(app, tk, o, r, w),
         Tab::Classify => super::tabs::classify(app, tk, o, r, layer),

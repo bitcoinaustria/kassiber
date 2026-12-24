@@ -38,6 +38,9 @@ pub fn marked(app: &App, o: &Open) -> Option<Loan> {
 
 /// The picked change that is not booked yet.
 pub fn pending(app: &App, o: &Open) -> Option<Loan> {
+    if !super::host_loans(app) {
+        return None;
+    }
     let marked = marked(app, o);
     o.loan_pick.filter(|pick| match pick {
         Loan::Off => marked.is_some(),
@@ -128,20 +131,33 @@ fn confirm(app: &mut App, serial: u64, pick: Loan, role: Option<&'static str>) {
         || o.saving
         || o.busy.loan
         || pending(app, o) != Some(pick)
-        || o.record.as_ref().is_none_or(|r| refused(pick, r))
+        || o.record
+            .as_ref()
+            .is_none_or(|r| refused(app, o, pick, r).is_some())
     {
         return;
     }
     actions::loan_mark(app, role);
-    // The label in the mark's place is saved with this step, unless other edits wait for Save.
-    if pick == Loan::Off
-        && let Some(o) = app.detail.open.as_mut()
+}
+
+/// The mark is gone: the label picked in its place moves in, and is saved unless other edits
+/// wait for Save. A parked panel shows it as an unsaved change.
+pub(super) fn unmarked(app: &mut App, to: &super::Target) {
+    let Some(o) = super::panel_mut(app, to).filter(|o| o.loan_pick == Some(Loan::Off)) else {
+        return;
+    };
+    o.loan_pick = None;
+    o.draft.label = o.loan_label.clone();
+    let dirty = o.dirty();
+    let save = dirty.label && dirty.count == 1;
+    if save
+        && app
+            .detail
+            .open
+            .as_ref()
+            .is_some_and(|o| o.serial == to.panel)
     {
-        o.draft.label = o.loan_label.clone();
-        let dirty = o.dirty();
-        if dirty.label && dirty.count == 1 {
-            actions::save(app, false, false);
-        }
+        actions::save(app, false, false);
     }
 }
 
@@ -164,9 +180,16 @@ pub(super) fn hint(tk: &Tk, msg: String) -> El {
         .wrap()
 }
 
-/// Both sides of a linked transfer or swap are the user's own: no loan on either.
-fn refused(pick: Loan, r: &Value) -> bool {
-    pick != Loan::Off && super::label::linked(r)
+/// Why the pick cannot be booked here. Bitcoin collateral has more reasons of its own.
+fn refused(app: &App, o: &Open, pick: Loan, r: &Value) -> Option<&'static str> {
+    // Both sides of a linked transfer or swap are the user's own: no loan on either.
+    if pick != Loan::Off && super::label::linked(r) {
+        return Some("transactions:collateral.blockedLinked");
+    }
+    // A plain mark keeps the old mark's loan: borrowed coins would quietly top up a pledge.
+    // Bitcoin's review picks the loan itself.
+    (pick == Loan::Collateral && s(r, "asset") != "BTC" && marked(app, o).is_some())
+        .then_some("transactions:collateral.blockedBorrowed")
 }
 
 /// What the dropdown's loan entries need below it: a confirmation, a reason, or the state.
@@ -186,8 +209,8 @@ pub fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
             Some(hint(tk, super::linked::role_label(s(&mark, "role"))))
         });
     };
-    if refused(pick, r) {
-        return Some(hint(tk, t("transactions:collateral.blockedLinked")));
+    if let Some(reason) = refused(app, o, pick, r) {
+        return Some(hint(tk, t(reason)));
     }
     if pick == Loan::Collateral && bitcoin {
         return match collateral::unavailable(app, o, r) {
@@ -384,9 +407,18 @@ mod tests {
         choose(&mut app, "Expense");
         confirm(&mut app, serial, Loan::Off, None);
         assert_eq!(sent(&app, "ui.loans.unmark").len(), 1);
+        // The label waits for the mark to go, so a failure changes neither.
+        assert!(sent(&app, "ui.transactions.metadata.update").is_empty());
+        let to = crate::txdetail::Target {
+            panel: serial,
+            tx: "one".into(),
+            key: Value::Null,
+        };
+        unmarked(&mut app, &to);
         assert_eq!(sent(&app, "ui.transactions.metadata.update").len(), 1);
 
-        // On a page without loan marking the label stands alone.
+        // On a page without loan marking the label stands alone, whatever was picked.
+        app.detail.open.as_mut().unwrap().loan_pick = Some(Loan::Borrowed);
         app.navigate("/overview");
         assert_eq!(current(&app, open(&app)), "Expense");
     }
@@ -414,5 +446,30 @@ mod tests {
             assert_eq!(open(&app).collateral.picked(), count == 1);
             assert!(sent(&app, "ui.loans.apply").is_empty());
         }
+    }
+
+    #[test]
+    fn saving_other_edits_keeps_the_panel_and_its_open_pick() {
+        let mut app = quiet_app();
+        show(&mut app, "Send", -1000, vec![]);
+        app.detail.open.as_mut().unwrap().draft.note = "why".into();
+        choose(&mut app, BORROWED);
+        actions::save(&mut app, true, false);
+        let id = sent(&app, "ui.transactions.metadata.update").pop().unwrap();
+        answer(&mut app, &id, "ui.transactions.metadata.update", json!({}));
+        app.pump();
+        assert_eq!(pending(&app, open(&app)), Some(Loan::Borrowed));
+    }
+
+    #[test]
+    fn another_assets_borrowed_mark_is_removed_before_it_is_collateral() {
+        let mut app = quiet_app();
+        let mark = json!({"transaction_id":"one","role":"loan_principal_repaid"});
+        show(&mut app, "Send", -1000, vec![mark]);
+        app.detail.open.as_mut().unwrap().record.as_mut().unwrap()["asset"] = json!("LBTC");
+        let serial = open(&app).serial;
+        choose(&mut app, COLLATERAL);
+        confirm(&mut app, serial, Loan::Collateral, Some("collateral"));
+        assert!(sent(&app, "ui.loans.mark").is_empty());
     }
 }

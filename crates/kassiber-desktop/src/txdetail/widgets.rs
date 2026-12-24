@@ -360,7 +360,6 @@ pub fn select_menu_groups(
                         Some(
                             Select::Label
                                 | Select::Reason
-                                | Select::Review
                                 | Select::Category
                                 | Select::Kind
                                 | Select::Pricing
