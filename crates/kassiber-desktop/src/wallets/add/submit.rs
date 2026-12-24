@@ -164,8 +164,8 @@ pub enum Stage {
     AssetPreview,
 }
 
-/// The asset question's state for `source`: `Some(scope)` once answered (`None` inside: the
-/// default scope), or `None` while it still has to be asked (the preview is sent).
+/// The asset check of `source`: `Some(scope)` once read (`None` inside: the default scope), or
+/// `None` while it still has to be (the preview is sent).
 fn asset_scope_for(
     app: &mut App,
     label: &str,
@@ -194,6 +194,18 @@ fn asset_scope_for(
     None
 }
 
+/// The import of a file the preview recognised as another export than the one it was chosen as
+/// (a Binance Auto-Invest or dividend export): it adds to entries the book has, without a wallet.
+fn adds_to_book(source: &crate::wallets::asset_choice::Source, preview: &Value) -> Option<Value> {
+    let crate::wallets::asset_choice::Source::File { format, path } = source else {
+        return None;
+    };
+    let shown = preview["source_format"].as_str().filter(|f| f != format)?;
+    Some(
+        json!({"source_file": path, "source_format": shown, "mode": "relevant", "preview_token": preview["preview_token"]}),
+    )
+}
+
 /// The source the dialog's current inputs would preview, when it is one that may ask.
 pub fn current_ask_source(app: &App) -> Option<crate::wallets::asset_choice::Source> {
     let src = selected(app);
@@ -217,13 +229,6 @@ pub fn current_ask_source(app: &App) -> Option<crate::wallets::asset_choice::Sou
             super::exchange::current_credentials(app),
         )),
         _ => None,
-    }
-}
-
-/// The user's answer to the asset question.
-pub fn pick_bitcoin_only(app: &mut App, bitcoin_only: bool) {
-    if let Some(ask) = stm(app).asset_ask.as_mut() {
-        ask.bitcoin_only = bitcoin_only;
     }
 }
 
@@ -1276,10 +1281,10 @@ pub fn submit(app: &mut App) {
         }
         SetupKind::ExchangeApi => {
             if let Ok(mut args) = super::exchange::submit(app, &label) {
-                // Importing right away: ask which assets first, unless the exchange reads only
+                // Importing right away: check the assets first, unless the exchange reads only
                 // Bitcoin (docs/reference/exchange-desktop.md#other-crypto-assets). A key added
                 // to an existing wallet keeps that wallet's scope and syncs it afterwards, so
-                // it asks nothing and sends no preview.
+                // it sends no preview.
                 let attaching = args.get("wallet").is_some();
                 let exchange = m.exchange.unwrap_or("");
                 let source = crate::wallets::asset_choice::Source::Exchange(
@@ -1297,7 +1302,7 @@ pub fn submit(app: &mut App) {
                         args["preview_token"] = json!(token);
                     }
                 }
-                // An answer stands even when the history is imported later.
+                // The scope holds even when the history is imported later.
                 if let (false, (Some(scope), _)) = (attaching, answered(app, &source)) {
                     args["asset_scope"] = json!(scope);
                 }
@@ -1661,9 +1666,9 @@ fn submit_file_wallet(app: &mut App, label: &str) {
         return;
     }
     let rpc = m.source_format == Some("wasabi_bundle") && f.wasabi_mode != "bundle-file";
-    // A provider file imported right away whose wallet may keep other crypto assets: ask first
+    // A provider file that may hold other crypto assets is read first, so its source keeps them
     // (docs/reference/imports.md#choosing-the-assets-before-the-first-import).
-    let asks = f.sync_after && !rpc && crate::wallets::asset_choice::FILE_FORMATS.contains(&fmt);
+    let asks = !rpc && crate::wallets::asset_choice::FILE_FORMATS.contains(&fmt);
     let source = crate::wallets::asset_choice::Source::File {
         format: fmt.to_owned(),
         path: txt(&f.source_file),
@@ -1671,9 +1676,9 @@ fn submit_file_wallet(app: &mut App, label: &str) {
     if asks && asset_scope_for(app, label, source.clone()).is_none() {
         return;
     }
-    // An answer stands even when the file is imported later; the token binds an import now.
+    // The scope holds even when the file is imported later; the token binds an import now.
     let (scope, token) = answered(app, &source);
-    let token = token.filter(|_| asks);
+    let token = token.filter(|_| st(app).form.sync_after);
     let f = &st(app).form;
     let mut args =
         json!({"label": label, "kind": m.wallet_kind.unwrap_or("custom"), "source_format": fmt});
@@ -2299,10 +2304,14 @@ fn on_job(app: &mut App, r: &Reply) {
                 app.wallets.add.coinos.plan = None;
                 return fail_job(app, job, t("connections:coinos.issue.stale"));
             }
+            stm(app).asset_ask = None;
+            // Checked again once: a source that keeps changing must not loop.
+            if stm(app).asset_notice.take().is_some() {
+                return fail_job(app, job, t("connections:reimport.choice.keepsChanging"));
+            }
             fail_job(app, job, String::new());
             let s = stm(app);
             s.setup_error = None;
-            s.asset_ask = None;
             s.asset_notice = Some(t("connections:reimport.choice.stale"));
             return submit(app);
         }
@@ -2449,13 +2458,18 @@ fn on_job(app: &mut App, r: &Reply) {
             }
         }
         Stage::WasabiImport | Stage::ImportFile => {
+            // A Binance export that only adds to the book's entries and found none.
+            let adds = d["source"] == "file:binance_supplemental_csv" && d["scope"] == "book";
+            if adds && d["matched"] == 0 {
+                return fail_job(app, job, t("connections:add.enrichment.nothingToAdd"));
+            }
             if !job.dismissed {
                 set_last_import(app, &mut job, d.clone());
             }
             app.wallets.imports_done += 1;
             let m = meta(job.source_id);
-            if m.kind() == SetupKind::FileEnrichment {
-                let book = is_exchange_evidence(m.source_format);
+            if adds || m.kind() == SetupKind::FileEnrichment {
+                let book = adds || is_exchange_evidence(m.source_format);
                 let scope = if book {
                     t("connections:add.enrichment.bookScope")
                 } else {
@@ -2713,14 +2727,14 @@ fn on_job(app: &mut App, r: &Reply) {
             let s = stm(app);
             s.progress = None;
             if let Some(source) = s.asset_ask_pending.take() {
+                if let Some(args) = adds_to_book(&source, d) {
+                    start(app, &job.label);
+                    return send_job(app, Stage::ImportFile, "ui.wallets.import_file", args);
+                }
                 let ask = crate::wallets::asset_choice::Ask::of(source, d);
-                let (asks, explains) = (ask.choice.is_some(), ask.cannot_keep.is_some());
+                let explains = ask.cannot_keep.is_some();
                 s.asset_ask = Some(ask);
-                if asks {
-                    // The question takes the focus "Checking assets…" had.
-                    s.focus_required = Some(crate::wallets::asset_choice::FIRST_ANSWER);
-                } else if !explains {
-                    // Nothing to ask or explain: go on with the default scope.
+                if !explains {
                     submit(app);
                 }
             }
@@ -4330,7 +4344,7 @@ mod tests {
     }
 
     #[test]
-    fn a_provider_file_with_other_crypto_asks_once_and_creates_the_wallet_with_the_answer() {
+    fn a_provider_file_with_other_crypto_is_checked_once_and_created_keeping_it() {
         let file = std::env::temp_dir().join(format!("kassiber-ask-{}.csv", std::process::id()));
         std::fs::write(&file, "Type\n").unwrap();
         let path = file.to_string_lossy().into_owned();
@@ -4343,28 +4357,64 @@ mod tests {
         );
         assert_eq!(args["source_format"], "cointracking_csv");
         assert_eq!(args["source_file"], path.as_str());
-        // The preview names other crypto assets: the dialog asks, nothing is created yet.
+        // The preview names other crypto assets: they are kept without a question.
         let preview = json!({"choice": true, "bitcoin_only": true, "other_assets": {"ETH": 3}});
         on_job(&mut app, &reply(preview, None));
-        assert!(st(&app).job.is_none());
-        let ask = st(&app).asset_ask.clone().unwrap();
-        assert_eq!(
-            ask.scope(),
-            Some("crypto"),
-            "Bitcoin and other crypto is preselected"
-        );
-        assert_eq!(current_ask_source(&app), Some(ask.source.clone()));
-        pick_bitcoin_only(&mut app, true);
-        submit(&mut app);
         let (stage, kind, args) = sent(&app);
         assert_eq!((stage, kind.as_str()), (Stage::Create, "ui.wallets.create"));
-        assert_eq!(args["asset_scope"], "bitcoin");
+        assert_eq!(args["asset_scope"], "crypto");
         assert_eq!(args["source_format"], "cointracking_csv");
-        // Another file is asked about again.
+        // Another file is checked again.
         stm(&mut app).job = None;
         stm(&mut app).form.source_file = rune::TextEdit::new("/elsewhere.csv");
         submit(&mut app);
         assert_eq!(sent(&app).0, Stage::AssetPreview);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    /// Binance's one file option takes its supplemental exports too: recognised by the preview,
+    /// they add to the book's entries without a wallet, and say so when nothing matches.
+    #[test]
+    fn a_binance_supplemental_export_adds_to_the_book_without_a_wallet() {
+        let file = std::env::temp_dir().join(format!("kassiber-bn-{}.csv", std::process::id()));
+        std::fs::write(&file, "id\n").unwrap();
+        for (sync_after, matched) in [(true, 1), (false, 0)] {
+            let mut app = crate::app::tests::quiet_app();
+            super::super::open(&mut app, Some("binance"));
+            assert_eq!(selected(&app).id, "binance-history");
+            let f = &mut stm(&mut app).form;
+            f.label = rune::TextEdit::new("Binance");
+            f.source_file = rune::TextEdit::new(file.to_string_lossy());
+            f.sync_after = sync_after;
+            submit(&mut app);
+            let (stage, _, args) = sent(&app);
+            assert_eq!(stage, Stage::AssetPreview);
+            assert_eq!(args["source_format"], "binance_history_csv");
+            let preview = json!({"source_format": "binance_supplemental_csv", "choice": false, "preview_token": "t"});
+            on_job(&mut app, &reply(preview, None));
+            let (stage, kind, args) = sent(&app);
+            assert_eq!(
+                (stage, kind.as_str()),
+                (Stage::ImportFile, "ui.wallets.import_file")
+            );
+            assert_eq!(args["source_format"], "binance_supplemental_csv");
+            assert_eq!(args["mode"], "relevant");
+            assert_eq!(args["preview_token"], "t");
+            let result = json!({"scope": "book", "source": "file:binance_supplemental_csv", "matched": matched, "updated": matched, "skipped": 1});
+            on_job(&mut app, &reply(result, None));
+            assert!(st(&app).job.is_none());
+            let told = st(&app).setup_error.clone();
+            assert_eq!(
+                told,
+                (matched == 0).then(|| t("connections:add.enrichment.nothingToAdd"))
+            );
+            assert_eq!(
+                app.ov.add_open,
+                matched == 0,
+                "nothing added: the form stays open"
+            );
+            assert!(!app.sent.iter().any(|(k, _)| k == "ui.wallets.create"));
+        }
         std::fs::remove_file(file).unwrap();
     }
 
@@ -4479,7 +4529,7 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_with_a_token_imports_exactly_the_previewed_file_after_the_create() {
+    fn a_check_with_a_token_imports_exactly_the_previewed_file_after_the_create() {
         let file = std::env::temp_dir().join(format!("kassiber-token-{}.csv", std::process::id()));
         std::fs::write(&file, "Type\n").unwrap();
         let path = file.to_string_lossy().into_owned();
@@ -4489,11 +4539,6 @@ mod tests {
             &mut app,
             json!({"choice": true, "bitcoin_only": true, "other_assets": {"ETH": 3}, "preview_token": "tok"}),
         );
-        assert_eq!(
-            st(&app).focus_required,
-            Some(crate::wallets::asset_choice::FIRST_ANSWER)
-        );
-        submit(&mut app);
         let (stage, _, args) = sent(&app);
         assert_eq!(stage, Stage::Create);
         assert_eq!(
@@ -4567,7 +4612,7 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_source_before_the_create_is_asked_again() {
+    fn a_changed_source_before_the_create_is_checked_again_once() {
         let file = std::env::temp_dir().join(format!("kassiber-stale-{}.csv", std::process::id()));
         std::fs::write(&file, "Type\n").unwrap();
         let mut app = cointracking(&file.to_string_lossy());
@@ -4576,36 +4621,42 @@ mod tests {
             &mut app,
             json!({"choice": true, "other_assets": {"ETH": 3}, "preview_token": "tok"}),
         );
-        submit(&mut app);
         assert_eq!(sent(&app).0, Stage::Create);
-        on_job(
-            &mut app,
-            &reply(
+        let stale = || {
+            reply(
                 Value::Null,
                 Some(json!({"code": "import_preview_stale", "message": "changed"})),
-            ),
-        );
+            )
+        };
+        on_job(&mut app, &stale());
         assert_eq!(sent(&app).0, Stage::AssetPreview);
         assert!(st(&app).asset_notice.is_some());
+        // It changed again: stop instead of checking forever.
+        previewed(&mut app, json!({"choice": false, "preview_token": "tok2"}));
+        assert_eq!(sent(&app).0, Stage::Create);
+        on_job(&mut app, &stale());
+        assert!(st(&app).job.is_none());
+        assert_eq!(
+            st(&app).setup_error,
+            Some(t("connections:reimport.choice.keepsChanging"))
+        );
         std::fs::remove_file(file).unwrap();
     }
 
     #[test]
-    fn an_answer_stands_when_the_file_is_imported_later() {
+    fn the_scope_stands_when_the_file_is_imported_later() {
         let file = std::env::temp_dir().join(format!("kassiber-later-{}.csv", std::process::id()));
         std::fs::write(&file, "Type\n").unwrap();
         let mut app = cointracking(&file.to_string_lossy());
+        stm(&mut app).form.sync_after = false;
         submit(&mut app);
         previewed(
             &mut app,
             json!({"choice": true, "other_assets": {"ETH": 3}, "preview_token": "tok"}),
         );
-        pick_bitcoin_only(&mut app, true);
-        stm(&mut app).form.sync_after = false;
-        submit(&mut app);
         let (stage, _, args) = sent(&app);
         assert_eq!(stage, Stage::Create);
-        assert_eq!(args["asset_scope"], "bitcoin");
+        assert_eq!(args["asset_scope"], "crypto");
         assert!(args.get("preview_token").is_none());
         assert!(st(&app).job.as_ref().unwrap().import_after.is_none());
         std::fs::remove_file(file).unwrap();

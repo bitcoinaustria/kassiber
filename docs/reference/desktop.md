@@ -1198,7 +1198,7 @@ counts bound the balance; a capped inventory says how many coins it covers. Deta
 Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
 
-To import an existing Bitcoin wallet, open **Add wallet** and select
+To import an existing Bitcoin wallet, open **Add source** and select
 **Hardware wallet** or the wallet export option. Kassiber reads a Ledger,
 Trezor, BitBox02, COLDCARD, Jade or Specter DIY over USB. Every device in the catalog also works with an
 export.
@@ -2514,7 +2514,7 @@ scroll horizontally to reach the balances and actions. Choose
 Closing the dock restores the wider layout.
 
 ```
- Wallets & sources                   [ Smart Import ]  [ + Add wallet ]
+ Wallets & sources                   [ Smart Import ]  [ + Add source ]
  ┌────────────────────────┐ ┌──────────────────────┐
  │ Wallet balance         │ │ Transactions     128 │
  │ 1.23450000 BTC         │ │ Current        4 / 6 │
@@ -2585,7 +2585,7 @@ wallet links still exist.
   available invoice and payout counts. A failed record sync also appears
   in the store header and on linked wallets in the default view.
 - **Filters → BTCPay server** appears when stores span multiple backends.
-  It filters either view. Use **Add wallet → BTCPay Server** to import stores.
+  It filters either view. Use **Add source → BTCPay Server** to import stores.
   The book metrics remain book-wide. Choose **Wallets**
   to return to the wallet list. Changing views or filters contacts no server.
 
@@ -2689,9 +2689,10 @@ the gap from its date on; clearing it asks again.
 
 ### Add connection: key or file
 
-Where a provider offers both an API and a CSV (the catalog pairs them:
-`file_source_id` in `crates/kassiber-desktop/src/wallets/add/meta.rs`; Binance today),
-the modal asks first:
+An exchange Kassiber reads through both an API and its files has one entry in
+Add connection and on the import page (`EXCHANGE_FILES` in
+`crates/kassiber-desktop/src/wallets/add/meta.rs`: Bitpanda, Bitvavo, Bitstamp,
+Bitfinex, Bitcoin.de and Binance). Its setup asks first:
 
 ```
  Kraken
@@ -2701,13 +2702,20 @@ the modal asks first:
  return. You can add the other one later to the same source.
 ```
 
-A provider only needs catalog fields to get this choice. When a CSV wallet of
+The notes for Bitpanda and Binance instead say to use one of them per account,
+because their exports and API rows cannot be matched. For Binance the file is
+recommended: its API lacks spot trades. The daemon recognises an Auto-Invest or
+dividend export by its columns; that one only adds to entries already in the
+book, creates no wallet, and says so when nothing matches. An import into an
+existing wallet lists the other file formats by name. A search finds the entry by its files' names too.
+
+A new exchange only needs a row in `EXCHANGE_FILES` to get this choice. When a CSV wallet of
 the same exchange already exists, adding a key offers to attach it to that
 wallet (`ui.connections.exchange.create` with `wallet`), which makes it a
 hybrid source. Rows deduplicate within one wallet by external ID and
 fingerprint, so CSV and API rows match only where both carry the same
 transaction ID scheme; for exchanges with shared provider IDs (all except
-Binance, and excluding content-derived IDs such as Bitcoin.de statement rows),
+Binance and Bitpanda, and excluding content-derived IDs such as Bitcoin.de statement rows),
 an import or sync fills in the rows another wallet of the same exchange
 account already holds there, new rows go to the wallet holding most of the
 account, and the import summary and the sync notification say so

@@ -1,6 +1,7 @@
 # Bitpanda
 
-Kassiber reads Bitpanda history through Bitpanda's public REST API, read-only.
+Kassiber reads Bitpanda history through Bitpanda's public REST API, read-only,
+or from its [transaction history CSV](#csv-export).
 This page records the API as documented, how each event maps to Kassiber
 records, what is skipped or refused and why, and how to set up a key. The
 importer is `crates/wallets/src/file_import/exchange_api/bitpanda.rs`, on the
@@ -335,15 +336,61 @@ consent and product decision.
 
 ## CSV export
 
-Not imported. Bitpanda's transaction-history CSV ("Transaction ID",
-"Timestamp", "Transaction Type", "In/Out", "Amount Fiat", "Fiat", "Amount
-Asset", "Asset", "Asset market price", ..., "Fee", "Fee asset", "Spread",
-...) is not documented by Bitpanda (the support article refuses automated
-reads), and third-party parsers disagree on how `Fee` relates to the amounts
-(for example whether a deposit's amount is net of its fee). Importing it
-would mean guessing fee semantics; a sample export with known balances is
-needed first. Until then a Bitpanda CSV can go through the generic ledger
-import with explicit columns.
+`wallets import-bitpanda --file F [--wallet W]` imports the transaction
+history CSV (Account → Transaction history → Export → Transaction history) as
+an active custodial ledger, into the wallet `Bitpanda` unless `--wallet` names
+another. The parser is `exchange_api/bitpanda/export.rs`. Bitpanda does not
+document the file. The layout and readings below come from real exports, two
+of them public, and the tests of other tools.
+
+**Layout.** Up to 20 lines come before the header. They name the owner, their
+birth date and email address, and are never parsed or stored. The header
+starts with `Transaction ID` and `Timestamp`. Fields are separated by `;` or
+`,`, decimals use a dot, `-` marks an empty cell, and times carry an offset.
+`Fee percent` and `Tax Fiat` are missing in older exports. The older export
+with `Status` and `Created at` columns is refused.
+
+**Identity.** Records are `bitpanda:csv:<Transaction ID>`. No sample shows
+whether these IDs are the API's, so a wallet takes one source only, as with
+Binance: the export is refused in a wallet with a Bitpanda backend or API
+rows, and the sync in a wallet with CSV rows. Do not import the same account
+from both sources into two wallets either, because every transaction would
+count twice.
+
+| Row | Kassiber record |
+| --- | --- |
+| `buy` (`outgoing`), `sell` (`incoming`) | `buy` or `sell`, priced exactly at `Amount Fiat` (`pricing_method = "bitpanda_csv"`). `In/Out` states the cash's direction |
+| a `sell` and a `buy` of two coins at most two seconds apart with the same `Amount Fiat` | one Bitpanda Swap: two paired `swap` rows, each valued at that cash amount |
+| `deposit` of a coin | `deposit` |
+| `withdrawal` | `withdrawal` of `Amount Asset`, with `Fee` on top |
+| `reward`, `rewards` | `income`, unpriced as from the API |
+| `transfer(stake)`, `transfer(unstake)`, and the plain `transfer` of the same amount the other way at most two seconds apart | nothing: the coins stay the owner's |
+| any other `transfer` of a coin | [`unclassified_movement`](imports.md#kraken-transfers), held for review. Bitpanda uses this type for moves from and to Bitpanda Pro, bonuses and older rewards. `Amount Fiat` is only the market value, never a purchase price |
+| cash rows | skipped |
+| other coins in `bitcoin` scope, and metals, stocks, ETFs and Cash Plus funds (`BCPEUR`) in any scope | skipped and counted by ticker in `assets` |
+
+`Asset class` decides what is no coin. Older exports label some coins `Fiat`;
+there the ticker decides.
+
+**Withdrawal fees.** The fee comes on top of the amount. A public export
+shows it: 0.03600652 BTC bought, then 0.03594652 withdrawn with a fee of
+0.00006.
+
+**Refused**, naming the row, and nothing is imported:
+
+- a buy, sell, deposit or reward with a `Fee`, and a buy or sell with a
+  `Tax Fiat`: no real sample shows whether the amount includes it;
+- a sell and a buy of two coins within two seconds with different cash
+  amounts, or with several candidates: they may be one swap;
+- a swap with BTC in `bitcoin` scope (the hint names the `crypto` scope);
+- a withdrawal whose fee is missing or in another asset;
+- a type not listed above, an `In/Out` that contradicts the type, an amount
+  that is not a plain positive decimal or is finer than the book stores, and
+  an ID repeated with other values.
+
+[Smart Import](smart-import.md) recognizes the file too. In the desktop, Add
+connection → Exchanges → **Bitpanda** asks whether to connect with a key or
+import a file.
 
 ## Verification
 
@@ -356,6 +403,9 @@ import with explicit columns.
   row) and each `crypto`-scope refusal, the write-scope refusal, auth errors and echoed keys, throttling
   and its exhaustion, malformed pages, the BTC asset lookup, each refusal
   above, consent, offline and missing-key refusals before any request.
+- `crates/wallets/src/file_import/tests/bitpanda_csv.rs`: the CSV: every row
+  type in both scopes, swap and staking pairs, held transfers, each refusal,
+  repeat imports and the one-source rule.
 - `crates/wallets/scripts/exchange_mutations.json`: the Bitpanda mutation
   entries, each killed by named tests (the `wallets-exchange` suite of
   `cargo run -p kassiber-mutation-check`).

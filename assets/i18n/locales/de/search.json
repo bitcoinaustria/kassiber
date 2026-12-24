@@ -62,8 +62,8 @@
       "subtitle": "Quellen, Kurse und Journale synchronisieren"
     },
     "add-wallet": {
-      "title": "Wallet hinzufügen",
-      "subtitle": "Dialog zur Wallet-Verbindung öffnen"
+      "title": "Quelle hinzufügen",
+      "subtitle": "Wallet, Börse oder Datei verbinden"
     },
     "connect-btcpay": {
       "title": "BTCPay Server verbinden",

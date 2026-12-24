@@ -62,8 +62,8 @@
       "subtitle": "Sync sources, rates, and journals"
     },
     "add-wallet": {
-      "title": "Add wallet",
-      "subtitle": "Open the wallet connection dialog"
+      "title": "Add source",
+      "subtitle": "Connect a wallet, exchange or file"
     },
     "connect-btcpay": {
       "title": "Connect BTCPay Server",

@@ -10,7 +10,7 @@ record of how that provider's rows are interpreted.
   truth).
 - **Implemented specs:** [binance.md](binance.md), [bisq.md](bisq.md),
   [coinosv3.md](coinosv3.md),
-  [bitcoinde.md](bitcoinde.md), [bitfinex.md](bitfinex.md), [bitstamp.md](bitstamp.md),
+  [bitcoinde.md](bitcoinde.md), [bitfinex.md](bitfinex.md), [bitpanda.md](bitpanda.md), [bitstamp.md](bitstamp.md),
   [bitvavo.md](bitvavo.md), [coinbase.md](coinbase.md), [coinos.md](coinos.md),
   [kraken.md](kraken.md), and
   [ledger-live.md](ledger-live.md).

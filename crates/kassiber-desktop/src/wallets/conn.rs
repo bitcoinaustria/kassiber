@@ -359,6 +359,7 @@ fn source_format_label(fmt: &str) -> String {
         "pocketbitcoin_csv" => "Pocket Bitcoin CSV",
         "21bitcoin_csv" => "21bitcoin CSV",
         "strike_csv" => "Strike CSV",
+        "bitpanda_csv" => "Bitpanda CSV",
         "bitstamp_csv" => "Bitstamp CSV",
         "ledgerlive_csv" => "Ledger Live CSV",
         "binance_supplemental_csv" => return t("connections:table.sourceType.binanceSupplemental"),

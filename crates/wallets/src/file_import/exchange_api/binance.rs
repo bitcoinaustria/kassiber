@@ -84,6 +84,7 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
         load: history::load,
     }],
     shared_ids: false,
+    provider_ids: false,
     same_second_tags: false,
     after_insert: None,
     before_insert: None,

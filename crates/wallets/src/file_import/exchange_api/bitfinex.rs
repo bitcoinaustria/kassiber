@@ -45,6 +45,7 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
         load: export::load,
     }],
     shared_ids: true,
+    provider_ids: true,
     same_second_tags: false,
     after_insert: Some(mapping::tag_unchecked),
     before_insert: None,
