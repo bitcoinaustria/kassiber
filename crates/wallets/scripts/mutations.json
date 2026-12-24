@@ -6060,7 +6060,7 @@
   {
     "id": "W-binance-schema",
     "file": "crates/wallets/src/file_import/binance.rs",
-    "find": "if !autoinvest && !has(DIVIDENDS) {",
+    "find": "if !autoinvest && !has(first, DIVIDENDS) {",
     "replace": "if false {",
     "expect_failing": [
       "python_binance_import_vectors"

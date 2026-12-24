@@ -107,6 +107,7 @@ pub enum Format {
     Binance,
     Bisq,
     BinanceHistory,
+    Bitpanda,
     Bitvavo,
     Bitstamp,
     Bitfinex,
@@ -147,6 +148,7 @@ impl Format {
             "binance_supplemental_csv" => Self::Binance,
             "bisq_csv" => Self::Bisq,
             "binance_history_csv" => Self::BinanceHistory,
+            "bitpanda_csv" => Self::Bitpanda,
             "bitvavo_csv" => Self::Bitvavo,
             "bitstamp_csv" => Self::Bitstamp,
             "bitfinex_csv" => Self::Bitfinex,
@@ -181,6 +183,7 @@ impl Format {
             Self::Binance => "binance_supplemental_csv",
             Self::Bisq => "bisq_csv",
             Self::BinanceHistory => "binance_history_csv",
+            Self::Bitpanda => "bitpanda_csv",
             Self::Bitvavo => "bitvavo_csv",
             Self::Bitstamp => "bitstamp_csv",
             Self::Bitfinex => "bitfinex_csv",
@@ -192,6 +195,7 @@ impl Format {
         match self {
             // Exchange exports: the registry names each one's parser.
             Self::BinanceHistory
+            | Self::Bitpanda
             | Self::Bitvavo
             | Self::Bitstamp
             | Self::Bitfinex
@@ -308,6 +312,7 @@ impl Format {
     fn active(self) -> bool {
         matches!(self, Self::TwentyOne | Self::Strike)
             || self == Self::Bisq
+            || self == Self::Bitpanda
             || self == Self::Bitvavo
             || self == Self::Bitstamp
             || self == Self::Bitfinex
@@ -316,6 +321,7 @@ impl Format {
     fn provider(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Binance => ("Binance", "binance", "binance_rows"),
+            Self::Bitpanda => ("Bitpanda", "bitpanda", "bitpanda_rows"),
             Self::Bitvavo => ("Bitvavo", "bitvavo", "bitvavo_rows"),
             Self::Bitstamp => ("Bitstamp", "bitstamp", "bitstamp_rows"),
             Self::Bitfinex => ("Bitfinex", "bitfinex", "bitfinex_rows"),
@@ -2190,6 +2196,23 @@ pub fn execute_wasabi_payload(
         items.retain(|(key, _)| *key != kassiber_pyjson::Key::from("file"));
     }
     Ok(result)
+}
+
+/// The `source_format` the file itself shows, where a provider's one "import a
+/// file" takes several exports: an Auto-Invest or dividend export chosen as
+/// Binance's Transaction History.
+pub fn recognised<'a>(source_format: &'a str, file: &str) -> &'a str {
+    if source_format == Format::BinanceHistory.name() && binance::is_export(file) {
+        Format::Binance.name()
+    } else {
+        source_format
+    }
+}
+
+/// The preview of an export that only adds to entries the book has: it creates
+/// no wallet, so there is no asset scope to choose.
+pub fn preview_without_wallet(format: Format) -> Py {
+    assets::Preview::default().envelope(("source_format", format.name()))
 }
 
 /// `ui.wallets.import_preview`: which other crypto assets a provider file

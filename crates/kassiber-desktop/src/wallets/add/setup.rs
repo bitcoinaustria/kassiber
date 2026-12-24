@@ -420,6 +420,7 @@ fn file_filters(id: &str) -> Vec<(String, Vec<&'static str>)> {
         (Some("21bitcoin_csv"), _) => f("twentyonebitcoinCsv", vec!["csv"]),
         (Some("strike_csv"), _) => f("strikeCsv", vec!["csv"]),
         (Some("bisq_csv"), _) => f("bisqCsv", vec!["csv"]),
+        (Some("bitpanda_csv"), _) => f("bitpandaCsv", vec!["csv"]),
         (Some("bitstamp_csv"), _) => f("bitstampCsv", vec!["csv"]),
         (Some("ledgerlive_csv"), _) => f("ledgerliveCsv", vec!["csv"]),
         (Some("cointracking_csv"), _) => f("cointrackingCsv", vec!["csv"]),
@@ -4318,7 +4319,7 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .role("alert"),
         );
     }
-    // The asset question before a new provider wallet's import, for the current inputs.
+    // The asset check before a new source's import, for the current inputs.
     let current = super::submit::current_ask_source(app);
     let history = current.as_ref().is_some_and(|c| c.is_history());
     if let Some(n) = &s.asset_notice {
@@ -4335,22 +4336,13 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .is_some_and(|j| j.stage == super::submit::Stage::AssetPreview)
     {
         form = form.child(crate::wallets::asset_choice::checking_view(tk, history));
-    } else if let Some(ask) = s
+    } else if let Some(c) = s
         .asset_ask
         .as_ref()
         .filter(|a| current.as_ref() == Some(&a.source))
+        .and_then(|a| a.cannot_keep.as_ref())
     {
-        if let Some(choice) = &ask.choice {
-            form = form.child(crate::wallets::asset_choice::choice_view(
-                tk,
-                choice,
-                history,
-                ask.bitcoin_only,
-                super::submit::pick_bitcoin_only,
-            ));
-        } else if let Some(c) = &ask.cannot_keep {
-            form = form.child(crate::wallets::asset_choice::cannot_keep_view(tk, c));
-        }
+        form = form.child(crate::wallets::asset_choice::cannot_keep_view(tk, c));
     }
     if let Some(e) = &s.asset_error {
         let provider = super::exchange::provider_name(meta(src.id).exchange.unwrap_or(""));
@@ -4446,8 +4438,9 @@ fn source_mode_choice(app: &App, tk: &Tk) -> Option<El> {
     if super::history_import(app) {
         return None;
     }
-    let (api, file) = super::meta::paired_sources(src.id)?;
+    let (api, files) = super::meta::paired_sources(src.id)?;
     let enabled = super::submit::can_change_source_mode(app);
+    let recommended = super::meta::recommended_source(api);
     let provider = super::exchange::provider_name(meta(api).exchange?);
     let option = |id: &'static str, title: String, detail: String, recommended: bool| {
         let checked = src.id == id;
@@ -4534,20 +4527,27 @@ fn source_mode_choice(app: &App, tk: &Tk) -> Option<El> {
                 api,
                 t("connections:coverage.choice.api"),
                 t("connections:coverage.choice.apiDetail"),
-                true,
+                recommended == api,
             ))
-            .child(option(
-                file,
-                t("connections:coverage.choice.file"),
-                t("connections:coverage.choice.fileDetail"),
-                false,
-            ))
+            .children(files.iter().map(|&id| {
+                // A recommended file says why it beats the key.
+                let detail = if recommended == id {
+                    t("connections:coverage.choice.fileComplete")
+                } else {
+                    t("connections:coverage.choice.fileDetail")
+                };
+                let title = t("connections:coverage.choice.file");
+                option(id, title, detail, recommended == id)
+            }))
             .child(
-                text(t("connections:coverage.choice.note"))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap()
-                    .w_full(),
+                text(t(&format!(
+                    "connections:coverage.choice.{}",
+                    super::meta::source_mode_note(api)
+                )))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap()
+                .w_full(),
             ),
     )
 }

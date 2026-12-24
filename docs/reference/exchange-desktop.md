@@ -16,10 +16,11 @@ below, and the token check below is the one `ui.connections.coinos.test` runs.
 ## Flow
 
 1. **Pick the exchange.** The Add connection dialog lists Kraken, Coinbase,
-   Bitpanda, Bitvavo, Bitstamp API, Bitfinex, Bitcoin.de and Binance API under
-   Exchanges (setup kind `exchange-api`); Coinos is its own entry under Merchant. The Binance supplemental CSV,
-   Bitvavo CSV, Bitstamp CSV, Bitfinex CSV and Bitcoin.de CSV imports stay
-   separate cards.
+   Bitpanda, Bitvavo, Bitstamp, Bitfinex, Bitcoin.de and Binance under
+   Exchanges (setup kind `exchange-api`); Coinos is its own entry under
+   Merchant. All but Kraken and Coinbase can also read the exchange's export,
+   and their setup asks
+   [key or file](desktop.md#add-connection-key-or-file) first.
 2. **Create a read-only key.** The setup shows where to create the key and
    which of the exchange's permissions to turn on and leave off. The scopes
    follow what each sync reads:
@@ -80,15 +81,17 @@ below, and the token check below is the one `ui.connections.coinos.test` runs.
    nothing and skips balance and funding lookups. If only the crypto
    mapping refuses a row, Kassiber tries Bitcoin locally with the pages
    already read. Network, permission and protocol errors stop the preview.
-   When there is a choice, the dialog lists tickers and entry counts and
-   offers **Bitcoin and other crypto** (preselected) or **Bitcoin only**.
-   Binance, Bitfinex, Bitcoin.de and Coinos skip the asset question.
+   The dialog asks nothing: when the history holds other crypto assets the
+   connection keeps them (`asset_scope: crypto`), and says why when Kassiber
+   cannot read them. Without immediate import a new connection starts with
+   Bitcoin, and its first sync offers the other coins it found.
+   Binance, Bitfinex, Bitcoin.de and Coinos skip this check.
    A wallet that is being attached keeps its own scope.
 
    A preview token asks create to run a fresh first sync after saving.
    For a crypto wallet the token checks the previewed Bitcoin rows and
-   other assets. A stale preview removes the new connection and asks
-   again only if the saved records are still safe to undo. If the book
+   other assets. A stale preview removes the new connection and checks
+   once more only if the saved records are still safe to undo. If the book
    changed while the provider was being read, Kassiber keeps the saved
    connection and reports a sync error. A Bitcoin-only answer accepts
    newer history. No database write lock spans the network reads.

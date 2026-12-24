@@ -22,6 +22,7 @@ const RUST_ONLY_SIBLINGS: &[(&str, &str)] = &[
     ("import-binance-history", "import-river"),
     ("sync-bitvavo", "sync-bitpanda"),
     ("import-bitvavo", "import-strike"),
+    ("import-bitpanda", "import-strike"),
     ("sync-bitstamp", "sync-bitvavo"),
     ("import-bitstamp", "import-bitvavo"),
     ("sync-bitfinex", "sync-bitstamp"),

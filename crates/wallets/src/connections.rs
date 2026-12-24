@@ -23,6 +23,7 @@ pub const SOURCE_FORMATS: &[&str] = &[
     "ledgerlive_csv",
     "binance_supplemental_csv",
     "binance_history_csv",
+    "bitpanda_csv",
     "bitvavo_csv",
     "bitstamp_csv",
     "bitcoinde_csv",
