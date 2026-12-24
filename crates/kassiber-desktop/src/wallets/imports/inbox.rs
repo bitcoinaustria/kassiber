@@ -25,6 +25,7 @@ mod statement;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use list::dropping_on_list;
 pub(super) use list::{actions, dropping, listing, view};
 pub(super) use scenes::*;
 
@@ -143,8 +144,12 @@ enum Need {
 }
 
 fn active(app: &App) -> bool {
-    app.route.path() == "/imports"
-        && !app.locked
+    app.route.path() == "/imports" && free(app)
+}
+
+/// Nothing is over the page and nothing is hidden.
+fn free(app: &App) -> bool {
+    !app.locked
         && !app.switching()
         && !app.ov.add_open
         && !add::submitting(app)

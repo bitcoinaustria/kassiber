@@ -200,6 +200,57 @@ fn a_drop_is_read_planned_and_imported_once() {
     assert!(!st(&mut a).open() && st(&mut a).left() == 0);
 }
 
+/// A drop on Wallets & sources is the same go. Behind a dialog or privacy mode it is none.
+#[test]
+fn files_dropped_on_wallets_and_sources_go_to_smart_import() {
+    let book = crate::onboarding::model::Identity {
+        name: "Book".into(),
+        ..Default::default()
+    };
+    let drop = |a: &mut App| {
+        a.route = Route("/connections".into());
+        list::dropped(a, &[PathBuf::from("/one.csv")]);
+    };
+    let mut a = start();
+    a.onboarding.identity = Some(book);
+    a.ov.add_open = true;
+    drop(&mut a);
+    a.ov.add_open = false;
+    a.prefs.privacy = Privacy::HideAmounts;
+    drop(&mut a);
+    assert!(a.sent.is_empty() && a.route.path() == "/connections");
+    a.prefs.privacy = Privacy::Normal;
+    drop(&mut a);
+    assert_eq!(a.route.path(), "/imports");
+    let files = json!([ready(1, "bitstamp_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    deliver(&mut a, PLAN, one_item());
+    assert_eq!(sent(&a, APPLY).len(), 1);
+}
+
+/// Neither an opened setup nor one closed undone keeps the other files from their import.
+#[test]
+fn a_setup_neither_blocks_nor_clears_the_list() {
+    let mut a = start();
+    drop_in(&mut a, &["/private"]);
+    let table = json!({"index":2,"name":"otc.csv","format":"generic_ledger","status":"needs_input",
+        "reason":"map_columns","digest":"hash-2"});
+    let files = json!([ready(1, "bitstamp_csv"), table]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let question = || json!({"index":1,"need":"wallet","wallets":["w1"]});
+    deliver(&mut a, PLAN, plan(vec![], vec![question()]));
+    open_file(&mut a, 2);
+    assert!(a.ov.add_open);
+    poll(&mut a);
+    a.ov.add_open = false;
+    poll(&mut a);
+    deliver(&mut a, PLAN, plan(vec![], vec![question()]));
+    assert_eq!(st(&mut a).rows().len(), 2);
+    batch::choose(&mut a, 1, |c| c.wallet = Some("w1".into()));
+    deliver(&mut a, PLAN, one_item());
+    assert_eq!(sent(&a, APPLY).len(), 1);
+}
+
 #[test]
 fn opening_the_page_writes_nothing() {
     let mut a = start();
@@ -491,6 +542,19 @@ fn a_refused_undo_changes_nothing_and_names_the_import_runs() {
     assert!(list.runs.is_empty() && list.results.is_empty());
     assert_eq!(sent(&a, KIND).len(), 2);
     assert_eq!(sent(&a, APPLY).len(), 1);
+}
+
+/// Hidden meanwhile, an Undo cut off or half done is not sent on by itself.
+#[test]
+fn an_undo_does_not_go_on_behind_privacy_mode() {
+    let mut a = imported();
+    batch::undo(&mut a);
+    a.prefs.privacy = Privacy::HideAmounts;
+    reject(&mut a, UNDO, "daemon_exited");
+    a.prefs.privacy = Privacy::Normal;
+    poll(&mut a);
+    assert_eq!((sent(&a, UNDO).len(), sent(&a, APPLY).len()), (1, 1));
+    assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
 }
 
 /// A core that says nothing to undo, or that knows no Undo yet, leaves the button away.

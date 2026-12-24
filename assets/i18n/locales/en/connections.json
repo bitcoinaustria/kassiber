@@ -57,7 +57,7 @@
     "covered": "Already in {{name}}",
     "overlaps": "Overlaps with {{name}}",
     "differs": "Differs from {{name}}",
-    "overlapBook": "Partly in another wallet already",
+    "overlapBook": "Partly in your book already",
     "sparrow": "Sparrow’s own file. Paste its output descriptor.",
     "same": "Same as {{name}}",
     "private": "May hold keys or a wallet backup",
@@ -99,12 +99,16 @@
       "rows": "Rows in file",
       "known": "Already there",
       "updated": "Updated",
-      "inBook": "In your wallets",
+      "inBook": "Already in",
       "review": "For review",
       "wallet": "Wallet",
-      "source": "Source"
+      "source": "Source",
+      "account": "Account"
     },
-    "nothing": "Nothing new"
+    "nothing": "Nothing new",
+    "newAccount": "New account",
+    "pickAccount": "Choose an account",
+    "renameAccount": "Name of the new account"
   },
   "accountGroups": {
     "accounts": "Accounts",

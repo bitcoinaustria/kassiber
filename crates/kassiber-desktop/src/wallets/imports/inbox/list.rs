@@ -161,24 +161,63 @@ fn provider(app: &App, item: &Item) -> Option<String> {
     }
 }
 
-/// Exchanges and tax tools are sources to the user; everything else that is imported is a wallet.
-fn sourced(app: &App, item: &Item) -> bool {
-    let tax_tool = matches!(item.format.as_str(), "cointracking_csv" | "blockpit_csv");
-    tax_tool || source(app, &item.format).is_some_and(|s| s.category == "exchanges")
+/// What a file goes into. An exchange account or a tax tool is no wallet.
+#[derive(Clone, Copy)]
+enum Place {
+    Wallet,
+    Account,
+    Source,
 }
 
-/// The words for a file's destination.
-fn word(app: &App, item: &Item, wallet: &str, source: &str) -> String {
-    t(if sourced(app, item) { source } else { wallet })
-}
+impl Place {
+    fn of(app: &App, item: &Item) -> Self {
+        match source(app, &item.format).map(|s| s.category) {
+            Some("exchanges" | "merchant") => Self::Account,
+            Some("files") => Self::Source,
+            _ => Self::Wallet,
+        }
+    }
 
-fn new_label(app: &App, item: &Item) -> String {
-    word(
-        app,
-        item,
-        "connections:inbox.newWallet",
-        "connections:inbox.newSource",
-    )
+    /// Its own words for `wallet`, `account` and `source`.
+    fn word(self, [wallet, account, source]: [&str; 3]) -> String {
+        t(match self {
+            Self::Wallet => wallet,
+            Self::Account => account,
+            Self::Source => source,
+        })
+    }
+
+    fn new_label(self) -> String {
+        self.word([
+            "connections:inbox.newWallet",
+            "connections:inbox.newAccount",
+            "connections:inbox.newSource",
+        ])
+    }
+
+    fn pick_label(self) -> String {
+        self.word([
+            "connections:inbox.pickWallet",
+            "connections:inbox.pickAccount",
+            "connections:inbox.pickSource",
+        ])
+    }
+
+    fn rename_label(self) -> String {
+        self.word([
+            "connections:inbox.rename",
+            "connections:inbox.renameAccount",
+            "connections:inbox.renameSource",
+        ])
+    }
+
+    fn icon(self) -> &'static rune::Icon {
+        match self {
+            Self::Wallet => &I::WALLET,
+            Self::Account => &I::LANDMARK,
+            Self::Source => &I::FILE_SPREADSHEET,
+        }
+    }
 }
 
 fn logo(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item) -> El {
@@ -268,20 +307,11 @@ fn commit(app: &mut App) {
     }
 }
 
-fn rename_label(app: &App, item: &Item) -> String {
-    word(
-        app,
-        item,
-        "connections:inbox.rename",
-        "connections:inbox.renameSource",
-    )
-}
-
 fn field(app: &App, tk: &Tk, item: &Item, edit: &Edit) -> El {
     let label = if edit.zone {
         t("connections:inbox.zone")
     } else {
-        rename_label(app, item)
+        Place::of(app, item).rename_label()
     };
     let h = tk.r(1.75);
     row()
@@ -408,7 +438,7 @@ fn pencil(app: &App, tk: &Tk, item: &Item, label: String) -> El {
         tk.r(1.75),
         &I::PENCIL,
         tk.r(0.75),
-        rename_label(app, item),
+        Place::of(app, item).rename_label(),
     )
     .on_press(move |a: &mut App, tx: &mut Tx| edit(a, tx, index, false, &label))
 }
@@ -428,7 +458,10 @@ fn target(app: &App, item: &Item, entry: &Entry) -> (bool, String) {
         }
         None => (entry.new_wallet, Some(entry.label.clone())),
     };
-    (new, label.unwrap_or_else(|| new_label(app, item)))
+    (
+        new,
+        label.unwrap_or_else(|| Place::of(app, item).new_label()),
+    )
 }
 
 /// The likely wallets, the others, then a new one.
@@ -469,7 +502,7 @@ fn wallet_menu(
         )
     };
     let mut entries: Vec<MenuEntry> = vec![MenuEntry::Item(
-        MenuItem::new(new_label(app, item))
+        MenuItem::new(Place::of(app, item).new_label())
             .checked(new)
             .on_select(move |a: &mut App| {
                 a.wallets.imports.inbox.menu = None;
@@ -575,18 +608,13 @@ fn decide(
     let chosen = st.chosen(item);
     let label = match need {
         Need::Wallet => match chosen.wallet.as_deref() {
-            Some("new") => new_label(app, item),
+            Some("new") => Place::of(app, item).new_label(),
             Some(id) => {
                 let wallets = st.plan.iter().flat_map(|p| p.wallets.iter().flatten());
                 let mut named = wallets.filter(|w| w.id == id);
                 named.next().map(|w| w.label.clone()).unwrap_or_default()
             }
-            None => word(
-                app,
-                item,
-                "connections:inbox.pickWallet",
-                "connections:inbox.pickSource",
-            ),
+            None => Place::of(app, item).pick_label(),
         },
         Need::Timezone => chosen
             .timezone
@@ -702,7 +730,7 @@ fn flow(tk: &Tk, value: (String, bool), to: Option<El>, link: Link, width: f32) 
     pairing::Size::List.slots_with_minimum(tk, from, to, tk.r(8.))
 }
 
-fn wallet(tk: &Tk, label: String, new: Option<String>, quiet: bool) -> El {
+fn destined(tk: &Tk, place: Place, label: String, new: bool, quiet: bool) -> El {
     let side = tk.r(1.25);
     row()
         .min_w(0.)
@@ -715,7 +743,7 @@ fn wallet(tk: &Tk, label: String, new: Option<String>, quiet: bool) -> El {
                 .radius(side / 2.)
                 .fill(tk.muted)
                 .a11y_hidden()
-                .child(ic(&I::WALLET, tk.r(0.75), tk.muted_fg)),
+                .child(ic(place.icon(), tk.r(0.75), tk.muted_fg)),
         )
         .child(
             col()
@@ -727,22 +755,27 @@ fn wallet(tk: &Tk, label: String, new: Option<String>, quiet: bool) -> El {
                         .font(tk.tsm(500.))
                         .color(if quiet { tk.muted_fg } else { tk.fg }),
                 )
-                .children(new.map(|new| muted(tk, new))),
+                .children(new.then(|| muted(tk, place.new_label()))),
         )
 }
 
 /// Where an entry's rows are: a wallet, or the transactions that only got their prices.
 fn place(app: &App, tk: &Tk, item: &Item, entry: &Entry, quiet: bool) -> El {
     if entry.prices() {
-        return wallet(tk, t("connections:inbox.prices"), None, quiet);
+        return destined(
+            tk,
+            Place::Wallet,
+            t("connections:inbox.prices"),
+            false,
+            quiet,
+        );
     }
     let (new, label) = if app.wallets.imports.inbox.done(item) {
         (entry.new_wallet, entry.label.clone())
     } else {
         target(app, item, entry)
     };
-    let new = new.then(|| new_label(app, item));
-    wallet(tk, label, new, quiet)
+    destined(tk, Place::of(app, item), label, new, quiet)
 }
 
 /// What an entry brought, or brings.
@@ -915,14 +948,18 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
     let index = item.index;
     let fact = |label: &str, value: El| {
         let label = muted(tk, t(&format!("connections:inbox.fact.{label}")));
-        let cell = col().min_w(0.).shrink().gap(tk.r(0.125));
+        let cell = if wide {
+            col().min_w(0.).shrink().gap(tk.r(0.125))
+        } else {
+            row().w_full().center_y().justify_between().gap(tk.r(1.))
+        };
         cell.child(label)
             .child(row().min_h(tk.r(1.75)).min_w(0.).center_y().child(value))
     };
-    let to = if sourced(app, item) {
-        "source"
-    } else {
-        "wallet"
+    let to = match Place::of(app, item) {
+        Place::Wallet => "wallet",
+        Place::Account => "account",
+        Place::Source => "source",
     };
     let number = |n: usize| strong(tk, crate::wallets::detail::count(n as f64));
     let mut facts = vec![fact(
@@ -985,7 +1022,7 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
     let layout = if wide {
         row().gap(tk.r(2.25))
     } else {
-        col().gap(tk.r(0.5))
+        col().gap(tk.r(0.125))
     };
     col()
         .key(format!("inbox-details-{index}"))
@@ -1483,33 +1520,54 @@ pub(in crate::wallets::imports) fn dropping(app: &App, tk: &Tk, page: El) -> El 
     if st.working() || !super::active(app) {
         return page;
     }
+    // The drop area shows it itself.
+    let over = st.hover && !st.rows().is_empty();
+    drop_target(tk, page, over)
+}
+
+/// Files dropped on Wallets & sources go the same way, on the Smart Import page.
+pub(crate) fn dropping_on_list(app: &App, tk: &Tk, page: El) -> El {
+    let st = &app.wallets.imports.inbox;
+    if st.working() || !super::free(app) {
+        return page;
+    }
+    drop_target(tk, page, st.hover)
+}
+
+pub(super) fn dropped(app: &mut App, paths: &[std::path::PathBuf]) {
+    app.wallets.imports.inbox.hover = false;
+    if super::free(app) {
+        app.navigate("/imports");
+        inspect(app, paths);
+    }
+}
+
+fn drop_target(tk: &Tk, page: El, over: bool) -> El {
     let page = page
         .on_drop_files(|a: &mut App, paths: &[std::path::PathBuf], _: &mut Tx| {
-            a.wallets.imports.inbox.hover = false;
-            inspect(a, paths);
+            dropped(a, paths);
         })
         .on_drop_hover(|a: &mut App, hover: bool, _: &mut Tx| {
-            a.wallets.imports.inbox.hover = hover && super::active(a);
+            a.wallets.imports.inbox.hover = hover && super::free(a);
         });
-    if st.hover && !st.rows().is_empty() {
-        page.child(
-            col()
-                .absolute(0., 0.)
-                .w_full()
-                .h_full()
-                .padding(tk.r(0.375))
-                .child(
-                    col()
-                        .w_full()
-                        .grow(1.)
-                        .radius(tk.r(0.75))
-                        .border(1.5, tk.ring)
-                        .border_dash(5., 4.)
-                        .fill(tk.accent.alpha(0.25)),
-                )
-                .a11y_hidden(),
-        )
-    } else {
-        page
+    if !over {
+        return page;
     }
+    page.child(
+        col()
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .padding(tk.r(0.375))
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.)
+                    .radius(tk.r(0.75))
+                    .border(1.5, tk.ring)
+                    .border_dash(5., 4.)
+                    .fill(tk.accent.alpha(0.25)),
+            )
+            .a11y_hidden(),
+    )
 }

@@ -57,7 +57,7 @@
     "covered": "Schon in {{name}} enthalten",
     "overlaps": "Überschneidet sich mit {{name}}",
     "differs": "Weicht von {{name}} ab",
-    "overlapBook": "Teilweise schon in einer anderen Wallet",
+    "overlapBook": "Teilweise schon im Buch",
     "sparrow": "Sparrows eigene Datei. Füge den Output Descriptor ein.",
     "same": "Gleich wie {{name}}",
     "private": "Enthält womöglich Schlüssel oder ein Wallet-Backup",
@@ -99,12 +99,16 @@
       "rows": "Zeilen in der Datei",
       "known": "Schon vorhanden",
       "updated": "Aktualisiert",
-      "inBook": "In deinen Wallets",
+      "inBook": "Schon in",
       "review": "Zu prüfen",
       "wallet": "Wallet",
-      "source": "Quelle"
+      "source": "Quelle",
+      "account": "Konto"
     },
-    "nothing": "Nichts Neues"
+    "nothing": "Nichts Neues",
+    "newAccount": "Neues Konto",
+    "pickAccount": "Konto auswählen",
+    "renameAccount": "Name des neuen Kontos"
   },
   "accountGroups": {
     "accounts": "Konten",

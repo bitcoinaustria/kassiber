@@ -502,9 +502,10 @@ fn take_back(app: &mut App) {
 }
 
 fn undone(app: &mut App, r: &Reply) {
+    let visible = active(app);
     let st = &mut app.wallets.imports.inbox;
     st.applying = None;
-    if st.cut_off(r) {
+    if st.cut_off(r) && visible {
         return take_back(app);
     }
     let Some(run) = st.runs.pop() else { return };
@@ -530,7 +531,7 @@ fn undone(app: &mut App, r: &Reply) {
         maint::record_journal_step(app, journals);
     }
     app.refresh_reads_only();
-    if more && active(app) {
+    if more && visible {
         return take_back(app);
     }
     app.wallets.imports.inbox.undoing = false;

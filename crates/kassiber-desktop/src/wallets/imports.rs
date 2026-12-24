@@ -17,7 +17,7 @@ pub struct State {
     inbox: inbox::State,
 }
 
-pub(crate) use inbox::finished;
+pub(crate) use inbox::{dropping_on_list, finished};
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let back = button::icon_button(
