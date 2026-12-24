@@ -2520,7 +2520,7 @@ dependencies = [
 
 [[package]]
 name = "kassiber"
-version = "1.0.0-alpha.6"
+version = "1.0.0-alpha.7"
 dependencies = [
  "flate2",
  "kassiber-ai",
