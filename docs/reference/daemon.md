@@ -58,6 +58,14 @@ callers can re-render the same narrative outside the PDF. The export is
 portfolio-shaped and deliberately omits tax tables; Austrian tax PDFs remain
 the authoritative tax handoff.
 
+In `ui.reports.balance_history` and `reports balance-history`, a holding of an
+asset other than Bitcoin has `market_value: null` until the book has a price
+for it in its own currency. The summary report then leaves that period's total
+value and the unrealized gain unknown. Its Bitcoin quantity and holding age
+count BTC and L-BTC only; every asset's own quantity is in `asset_quantities`.
+Full and summary reports leave out a balance chart with unknown values, keep
+the table, and fill the msat column for Bitcoin only.
+
 `ui.reports.export_year_handoff` writes the bookkeeping year handoff workbook
 (`kassiber reports export-year-handoff`) into the managed exports directory. It
 accepts an integer `year`, plus optional `draft` (explicit watermarked draft
