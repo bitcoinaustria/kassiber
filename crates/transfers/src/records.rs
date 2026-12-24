@@ -3,6 +3,20 @@ use super::*;
 use kassiber_envelope::s;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Transactions of book ?1 that a pair, a payout, a custody component or a
+/// loan already accounts for.
+pub const LINKED_TRANSACTIONS: &str = "
+    SELECT in_transaction_id AS transaction_id FROM transaction_pairs
+      WHERE profile_id=?1 AND deleted_at IS NULL
+    UNION ALL SELECT out_transaction_id FROM transaction_pairs
+      WHERE profile_id=?1 AND deleted_at IS NULL
+    UNION ALL SELECT out_transaction_id FROM direct_swap_payouts
+      WHERE profile_id=?1 AND deleted_at IS NULL
+    UNION ALL SELECT transaction_id FROM custody_component_transaction_memberships
+      WHERE profile_id=?1
+    UNION ALL SELECT transaction_id FROM loan_legs
+      WHERE profile_id=?1 AND deleted_at IS NULL";
+
 /// The columns every authored-term list reads: the term, when its component
 /// was superseded, both legs' transactions and the allocated amounts.
 const TERM_SELECT: &str = "SELECT term.*, c.superseded_at,

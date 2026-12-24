@@ -11,6 +11,7 @@ use kassiber_transactions::{
     loans::{self, Command},
     lookup, Scope,
 };
+use kassiber_transfers::LINKED_TRANSACTIONS;
 use serde_json::{json, Value};
 
 type Result<T> = std::result::Result<T, AppError>;
@@ -50,14 +51,9 @@ fn review(conn: &Connection, scope: &Scope<'_>, id: &str) -> Result<Value> {
         .map_err(database)?;
     let reserved: bool = conn
         .query_row(
-            "SELECT EXISTS(
-            SELECT 1 FROM loan_legs WHERE profile_id=?1 AND transaction_id=?2 AND deleted_at IS NULL
-            UNION ALL SELECT 1 FROM transaction_pairs WHERE profile_id=?1
-                AND ?2 IN (in_transaction_id,out_transaction_id) AND deleted_at IS NULL
-            UNION ALL SELECT 1 FROM direct_swap_payouts WHERE profile_id=?1
-                AND out_transaction_id=?2 AND deleted_at IS NULL
-            UNION ALL SELECT 1 FROM custody_component_transaction_memberships
-                WHERE profile_id=?1 AND transaction_id=?2)",
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM ({LINKED_TRANSACTIONS}) WHERE transaction_id=?2)"
+            ),
             [profile, id],
             |r| r.get(0),
         )

@@ -121,7 +121,7 @@
   },
   {
     "id": "workspace-root-unique-basis",
-    "file": "crates/workspace/src/readiness.rs",
+    "file": "crates/transfers/src/review_cases.rs",
     "find": "                if matches.len() == 1 {",
     "replace": "                if !matches.is_empty() {",
     "expect_failing": [
@@ -131,9 +131,9 @@
   },
   {
     "id": "workspace-root-chains",
-    "file": "crates/workspace/src/readiness.rs",
-    "find": "        if roots.is_empty() {\n            for candidate in &candidates {",
-    "replace": "        if false {\n            for candidate in &candidates {",
+    "file": "crates/transfers/src/review_cases.rs",
+    "find": "        if roots.is_empty() {\n            for candidate in candidates {",
+    "replace": "        if false {\n            for candidate in candidates {",
     "expect_failing": [
       "workspace_badges_match_python_roots_chains_cycles_and_cached_swaps"
     ],
@@ -141,8 +141,8 @@
   },
   {
     "id": "workspace-group-bool-key",
-    "file": "crates/workspace/src/readiness.rs",
-    "find": "        Value::Bool(b) => Some(GroupKey::Integer(u8::from(*b).into())),",
+    "file": "crates/transfers/src/review_cases.rs",
+    "find": "        Value::Bool(value) => Some(GroupKey::Integer(u8::from(*value).into())),",
     "replace": "        Value::Bool(_) => None,",
     "expect_failing": [
       "workspace_badges_match_python_roots_chains_cycles_and_cached_swaps"
