@@ -74,13 +74,31 @@ pub fn choice(
                     .focusable(false)
                     .a11y_hidden(),
             )
-            .child(rune::text(label).font(tk.txs(400.)).color(tk.fg).wrap());
+            .child(
+                rune::text(label.clone())
+                    .font(tk.txs(400.))
+                    .color(tk.fg)
+                    .wrap(),
+            );
+        let row = rune::row()
+            .center_y()
+            .gap(tk.r(0.25))
+            .child(row)
+            .child(info(tk, &label, &["proofInfoFile"]));
         let note = enabled.then(|| unsigned_note(app, tk, key)).flatten();
         rune::col()
             .gap(tk.r(0.25))
             .child(row)
             .children(note.map(|note| note.max_w(tk.r(26.))))
     })
+}
+
+/// What a proof covers and shows, behind an info icon.
+pub fn info(tk: &crate::theme::Tk, label: &str, keys: &[&str]) -> rune::El {
+    let lines = keys
+        .iter()
+        .map(|key| t(&format!("chrome:notifications.feedback.{key}")));
+    crate::txdetail::widgets::hint(tk, label, lines.collect::<Vec<_>>().join("\n"))
 }
 
 /// Notes whether this version's signed release is on this computer. It is looked for when a proof
@@ -106,8 +124,9 @@ fn has_release(version: &str) -> bool {
 pub fn unsigned_note(app: &App, tk: &crate::theme::Tk, key: &str) -> Option<rune::El> {
     use crate::ui::button::{Size, Variant, button};
     app.shell.proof_unsigned.then(|| {
-        rune::col()
-            .items_start()
+        rune::row()
+            .center_y()
+            .flex_wrap()
             .gap(tk.r(0.5))
             .child(
                 rune::text(t("chrome:notifications.feedback.proofNoRelease"))

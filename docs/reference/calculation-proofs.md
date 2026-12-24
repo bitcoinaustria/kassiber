@@ -182,8 +182,8 @@ The Windows packaging scripts apply the compatibility change described in
 
 Report and transaction exports default to a quick QR comparison. No prover
 runs during previews or ordinary saves. To include a local zero-knowledge
-proof of the file, select **File proof only** for that save or pass
-`--export-proof` on the CLI. This can take minutes. For `reports cross-check`,
+proof, select **Include Kassiber Proof** for that save. On the CLI, `--export-proof`
+adds a proof of the file. This can take minutes. For `reports cross-check`,
 a proof requires `--xlsx`. The CLI's `--no-verify-qr` omits both comparison
 codes and conflicts with either proof flag. Check the returned `verify_qr`
 status. A failed companion can leave a completed file without its proof.
@@ -193,8 +193,8 @@ it to see an optional animation or collapse it while the export continues.
 The animation uses no book data and stays still with Reduce Motion enabled.
 It shows activity only. The prover does not estimate time remaining.
 
-Select **Prove three calculated totals** directly or use
-`--calculation-proof` on its own to include the file proof and disclose
+For a full report with names and no open issues, the desktop option also proves
+the three totals, as `--calculation-proof` does on its own. Both disclose
 summary rows and settings for all years and wallets of the active book. The full PDF, XLSX and CSV ZIP support this option.
 For annual forms, first switch to **Full report · all years and wallets**.
 An annual form retains its original scope by default. Allow identifiers

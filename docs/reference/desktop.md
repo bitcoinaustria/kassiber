@@ -191,10 +191,12 @@ the QR locally. An unsigned code can only produce a comparison result.
 If the PNG carries a receipt, it must verify and agree with the visible QR
 before the app asks for the export.
 The picker also accepts legacy calculation PDFs and .kproof files. The
-packaged app saves a comparison code by default. Choose **Add a ZK file
-proof** to create a [local proof](calculation-proofs.md) for one save.
-For eligible full reports, **Include calculated ledger totals** also shares
-summaries and settings for all years and wallets. The progress notification remains until proof
+packaged app saves a comparison code by default. Choose
+**Include Kassiber Proof** to create a [local proof](calculation-proofs.md) for
+one save. Its info icon says what the proof covers. For eligible full reports it
+also proves three totals and shares summaries and settings for all years and
+wallets. A book without a disposal gets a proof of the file. Changing the scope
+clears the choice. The progress notification remains until proof
 creation finishes and counts the real time. It can be expanded to show an
 animated black hole in the dawn light's inks. The falling digits are made up:
 the artwork reads no book, report or prover data and shows no progress. Its

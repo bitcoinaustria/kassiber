@@ -597,7 +597,6 @@ pub(super) fn single_names(app: &App) -> bool {
 
 pub(super) fn limit_to_pdf(app: &mut App) {
     app.reports.report.include_identifiers = false;
-    app.reports.report.include_calculation = false;
     // Keep the explicit one-file grant only on this same visible selection.
     if let Some(p) = app.reports.print.as_mut().filter(|p| p.embedded) {
         p.selection.original["privacy_mode"] = json!(true);
@@ -739,14 +738,10 @@ fn toggle_option(app: &mut App, field: &str) {
     let (mut source, page, zoom) = (p.selection.clone(), p.viewer.page(), p.viewer.zoom);
     // Withdrawing permission also protects the next direct export. Never
     // propagate an opt-in or any other preview-only option back to the form.
-    if field == "privacy_mode" {
-        app.reports.report.include_calculation = false;
-    }
     if field == "privacy_mode" && options[field] == true && source.original[field] != true {
         match source.form {
             Form::Report(..) => {
                 app.reports.report.include_identifiers = false;
-                app.reports.report.include_calculation = false;
                 app.reports.report.hidden_by_preview = true;
             }
             Form::Exit => exit_tax::hide_pdf_identifiers(app),
@@ -2480,7 +2475,6 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Opt
             tk,
             super::supports_totals(kind),
             !p.shows_identifiers(),
-            true,
             false,
         ) {
             Some(panel) => Some(col().w_full().children(notice).child(panel)),
