@@ -1203,7 +1203,8 @@ has these effects:
   request. A locked Jade is refused without a further message to it.
 - **Trezor** takes its PIN and passphrase on its own screen. A Model One, which
   wants them typed on the computer, has to be unlocked first and needs an export
-  when its passphrase is on. A Safe 7 speaks a newer protocol and needs an
+  when its passphrase is on. Its firmware has to be 1.7.0 or newer; before
+  that it used another USB interface. A Safe 7 speaks a newer protocol and needs an
   export too.
 - **Specter DIY** answers only while it is unlocked with USB turned on in its
   settings.

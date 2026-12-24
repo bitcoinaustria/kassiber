@@ -16,6 +16,8 @@ use nusb::{
 };
 use std::time::Duration;
 
+/// Every model, the Model One included since its firmware left HID (then `0x534c:0x0001`)
+/// for this interface.
 const ID: (u16, u16) = (0x1209, 0x53c1);
 const VENDOR_CLASS: u8 = 0xff;
 const TICK: Duration = Duration::from_millis(200);
