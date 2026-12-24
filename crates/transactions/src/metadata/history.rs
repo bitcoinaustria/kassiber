@@ -140,6 +140,22 @@ fn general_float(n: f64) -> String {
     }
 }
 
+// Keep the event's offered actions in sync with the write boundary.
+fn revert_scope(fields: &[Value]) -> Option<&'static str> {
+    // A booking always changes the classification and the pricing method
+    // together. A price-only edit has no payment receipt to release.
+    if !fields.iter().any(|row| text(row, "field") == "kind") {
+        return None;
+    }
+    let method = fields
+        .iter()
+        .find(|row| text(row, "field") == "pricing_method")?;
+    if load(&value(method, "before_value")) == s("p2p_payment") {
+        return Some("recompare");
+    }
+    (load(&value(method, "after_value")) == s("p2p_payment")).then_some("whole")
+}
+
 pub(super) fn undo_exclusion(
     lock: &kassiber_store::WriteLock<'_>,
     scope: &Scope<'_>,
@@ -257,6 +273,28 @@ pub(super) fn revert(
         "SELECT * FROM transaction_edit_fields WHERE event_id=? ORDER BY field ASC,id ASC",
         [event],
     )?;
+    // The trade and its payment reservation were confirmed together. A
+    // field-only undo could release a still-booked payment. Replaying a
+    // withdrawn booking must also recheck whether it has since been reused.
+    let payment_scope = revert_scope(&event_fields);
+    match payment_scope {
+        Some("recompare") => {
+            return Err(AppError::new(
+                "conflict",
+                "Compare the payment again before restoring a P2P trade",
+            ));
+        }
+        Some("whole") if field.is_some_and(|s| !s.is_empty()) => {
+            return Err(AppError::new(
+                "conflict",
+                "Revert the entire P2P booking to release its payment",
+            ));
+        }
+        Some("whole") => {
+            crate::bank_statements::p2p::check_reversal(conn, scope, text(&tx, "id"), event)?;
+        }
+        _ => {}
+    }
     let mut fields: Vec<_> = event_fields.iter().collect();
     if let Some(field) = field.filter(|s| !s.is_empty()) {
         if !FIELDS.iter().any(|f| f.0 == field) {
@@ -280,6 +318,14 @@ pub(super) fn revert(
     for row in &fields {
         let field = text(row, "field");
         let before = state(conn, &tx, field)?;
+        if payment_scope == Some("whole")
+            && json(&before)? != json(&load(&value(row, "after_value")))?
+        {
+            return Err(AppError::new(
+                "conflict",
+                "The P2P booking has been edited since confirmation",
+            ));
+        }
         let old = load(&value(row, "before_value"));
         let old = if field == "tags" {
             let labels = match old {
@@ -415,7 +461,15 @@ pub(super) fn revert(
         }
         changes
             .sort_by_key(|(field, _, _)| FIELDS.iter().position(|f| f.0 == *field).unwrap_or(999));
-        let appended: Result<String> = append_fields(conn, scope, &tx, &changes, &source, reason);
+        let appended: Result<String> = append_event(
+            conn,
+            scope,
+            &tx,
+            &changes,
+            &source,
+            reason,
+            (payment_scope == Some("whole")).then_some(event),
+        );
         s(appended?)
     } else {
         Value::Null
@@ -621,7 +675,7 @@ fn event_payload(conn: &Connection, row: &Value, version: i64) -> Result<Value> 
         ("fee_msat", value(row, "fee")),
         ("counterparty", s(text(row, "counterparty"))),
     ]);
-    Ok(dict([
+    let mut event = dict([
         ("id", value(row, "id")),
         ("transaction_id", value(row, "transaction_id")),
         (
@@ -654,7 +708,11 @@ fn event_payload(conn: &Connection, row: &Value, version: i64) -> Result<Value> 
         ("fields", Value::List(fields)),
         ("report_anchor", anchor),
         ("transaction", tx),
-    ]))
+    ]);
+    if let Some(scope) = revert_scope(&field_rows) {
+        kassiber_envelope::set(&mut event, "revert_scope", s(scope));
+    }
+    Ok(event)
 }
 
 /// `history_for_transaction_ids`: every edit event of the selected

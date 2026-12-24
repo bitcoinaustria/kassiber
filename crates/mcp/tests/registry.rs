@@ -415,6 +415,30 @@ fn frozen_residuals(definition: &mut Value) {
                     &Value::Bool(true)
                 );
                 drop_choice(items, "type", "pair_exact");
+                if let Some(Value::Str(description)) =
+                    at(items, "expected_fingerprint").and_then(|v| at(v, "description"))
+                {
+                    *description = description
+                        .as_str()
+                        .unwrap()
+                        .strip_prefix(
+                            "For p2p_batch copy expected_fingerprint from the compared payments. ",
+                        )
+                        .unwrap()
+                        .into();
+                }
+                for kind in ["p2p_batch", "p2p_trade", "p2p_retract"] {
+                    assert!(list(field(field(items, "type"), "enum")).contains(&s(kind)));
+                    drop_choice(items, "type", kind);
+                }
+                assert_eq!(
+                    field(field(items, "payments"), "maxItems"),
+                    &Value::Int(250.into())
+                );
+                assert_eq!(
+                    field(field(items, "trade"), "additionalProperties"),
+                    &Value::Bool(false)
+                );
                 let Some(Value::Str(description)) =
                     at(items, "transaction_ids").and_then(|v| at(v, "description"))
                 else {
@@ -437,6 +461,11 @@ fn frozen_residuals(definition: &mut Value) {
                             "txids",
                             "amount_msat",
                             "exact_match",
+                            "trade",
+                            "payments",
+                            "platform",
+                            "receipt_id",
+                            "days",
                             "limit",
                             "investigation",
                             "except_transaction_ids",

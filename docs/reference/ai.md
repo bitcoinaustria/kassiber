@@ -2210,7 +2210,7 @@ With full agent access a dedicated batch can instead hold up to 250
 eligible pairs locally. Reduce the limit if the expanded artifact exceeds
 the 65,536-character AI argument budget.
 
-For these exact batches and single coarse-price acceptance operations,
+For these exact batches, grouped P2P payments and single coarse-price acceptance operations,
 built-in chat returns counts, the tax delta and
 an artifact digest to the model. Chat retains the complete preview for the
 current turn and resolves the digest before validation, consent and audit.
@@ -2447,6 +2447,14 @@ and two consent-gated writes. `ui_source_funds_bank_lines_p2p` compares a
 known payment or estimates the historical market value of a possible trade
 using local quotes. Without payment evidence, the amount paid and premium
 remain unknown. The estimate grants no ownership or tax basis.
+With full access, compare up to 250 payments and use the
+[P2P selector](daemon.md#desktop-invoke-contract) in a dedicated review plan.
+The normal 65,536-character input cap applies to the selector.
+Expanded multi-payment artifacts have a 1,000,000-character replay limit.
+Only consent to the exact plan records a payment or an advisory estimate.
+An operation with `replace_manual_price` names the existing price and
+requires an individual review. A changed price invalidates the plan.
+Read `history: true` for active decisions and premium coverage.
 `ui_source_funds_bank_lines_suggest` returns the
 exact match suggestions with their reasons and the unmatched purchases;
 every bank-statement result the assistant sees is projected first: IBANs

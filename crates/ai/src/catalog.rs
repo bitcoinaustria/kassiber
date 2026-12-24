@@ -74,7 +74,7 @@ impl ToolEntry {
             let mut props = crate::pyval::pop(&mut parameters, "properties");
             let mut artifact = crate::pyval::pop(&mut props, "artifact");
             kassiber_envelope::set(&mut artifact, "required", Value::List(vec![s("digest")]));
-            kassiber_envelope::set(&mut artifact, "description", s("For the latest compact transfer or coarse-price plan in this turn, pass just {\"digest\": the returned digest}. For any other plan pass the complete unchanged artifact."));
+            kassiber_envelope::set(&mut artifact, "description", s("For the latest compact transfer, payment or coarse-price plan in this turn, pass just {\"digest\": the returned digest}. For any other plan pass the complete unchanged artifact."));
             kassiber_envelope::set(&mut props, "artifact", artifact);
             kassiber_envelope::set(&mut parameters, "properties", props);
         }

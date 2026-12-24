@@ -8,8 +8,9 @@ pub(super) fn trade(
     obs: &Observation,
     row: &Json,
     raw: &Value,
+    receipt: Option<&Json>,
 ) -> Result<Option<Event>> {
-    let side = field(row, "kind");
+    let side = receipt.map_or_else(|| field(row, "kind"), |r| field(r, "side"));
     let buy = side == "buy";
     if !matches!(
         (side, field(row, "direction")),
@@ -17,20 +18,37 @@ pub(super) fn trade(
     ) {
         return Ok(None);
     }
-    let currency = field(row, "fiat_currency");
+    let currency = receipt.map_or_else(|| field(row, "fiat_currency"), |r| field(r, "currency"));
     let currency = if quote_currency(currency) {
         currency
     } else {
         book_currency
     };
-    let provider = obs.provider;
+    let mut provider = obs.provider;
     let mut fees: Vec<_> = obs.fee().into_iter().collect();
+    let mut estimated = false;
     let mut reported = None;
     let mut reported_rate = None;
     let mut total = None;
     let mut consideration = None;
+    let mut quote = None;
     let quantity = units(obs.principal);
-    if row["pricing_source_kind"] == "exchange_execution" && row["fiat_currency"] == currency {
+    if let Some(receipt) = receipt {
+        provider = match field(receipt, "platform") {
+            "robosats" => "RoboSats",
+            "hodlhodl" => "Hodl Hodl",
+            "peach" => "Peach",
+            "bisq" => "Bisq",
+            "cash" => "cash",
+            _ => "P2P",
+        };
+        total = finite_price(field(receipt, "amount"))
+            .ok()
+            .map(|n| n.copy_abs());
+        estimated = receipt["amount"].is_null();
+        quote = prices::saved(&receipt["benchmark"]);
+    } else if row["pricing_source_kind"] == "exchange_execution" && row["fiat_currency"] == currency
+    {
         if let Some(ev) = fees::evidence(raw).filter(|v| v.currency == currency) {
             consideration = ev.consideration;
             total = ev.total;
@@ -44,7 +62,10 @@ pub(super) fn trade(
             reported_rate = number(field(row, "fiat_rate_exact"));
         }
     }
-    let quote = cache.sample(conn, &obs.asset, currency, &obs.at)?;
+    let quote = match quote {
+        Some(q) => Some(q),
+        None => cache.sample(conn, &obs.asset, currency, &obs.at)?,
+    };
     let market = quote.as_ref().map(|q| &q.rate);
     let market_value = market.and_then(|m| worth(m, obs.principal));
     let execution_delta = consideration
@@ -70,8 +91,8 @@ pub(super) fn trade(
     let coin = obs.leg(obs.movement);
     let (out, incoming) = if buy { (cash, coin) } else { (coin, cash) };
     let body = json!({"id":format!("trade:{}",obs.id),"transaction_id":obs.id,"kind":side,
-        "provider":provider,"asset":obs.asset,"currency":currency,
-        "occurred_at":obs.at,"out":out,"in":incoming,"fees":fees,
+        "provider":provider,"p2p":receipt.is_some(),"asset":obs.asset,"currency":currency,
+        "estimated":estimated,"occurred_at":obs.at,"out":out,"in":incoming,"fees":fees,
         "principal_msat":obs.principal.to_string(),"consideration":consideration.as_ref().map(fixed),
         "payment":total.as_ref().map(fixed),"reported_rate":reported_rate.as_ref().map(fixed),"reported_value":reported.as_ref().map(fixed),
         "market_rate":market.map(fixed),"market_value":market_value.as_ref().map(fixed),

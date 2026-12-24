@@ -126,6 +126,8 @@ kassiber --machine source-funds bank-lines p2p --amount -1000 --currency EUR --b
 kassiber --machine source-funds bank-lines p2p --line LINE_ID
 kassiber --machine source-funds bank-lines p2p --file statement.csv --row 2
 kassiber --machine source-funds bank-lines p2p --estimate sell --currency EUR --booking-date 2025-03-08 --days 7
+kassiber --machine source-funds bank-lines p2p --payments '[{"line_id":"LINE_ID"},{"amount":"650","currency":"EUR","booking_date":"2025-03-04"}]'
+kassiber --machine source-funds bank-lines p2p --history
 ```
 
 The file form reads an auto-detected CSV or CAMT.053 once. Choose the
@@ -156,7 +158,8 @@ and local cache in a single snapshot. Run it again after changing inputs.
   acceptance still reserves the payment if the linked transaction disappears
   or returns with changed facts after a reset. Check `stale_support`.
   An unknown or zero principal supplies no price. An included fee of unknown
-  size or a wallet delta without a split also rules out an estimate. A hash or identifier
+  size or a wallet delta without a split also rules out estimates and batch
+  selection. A hash or identifier
   overlap is a warning and cannot establish an ownership edge.
 - Divide the absolute payment by principal BTC after separating any
   identified network fee. No separate fiat fee is assumed. The preview
@@ -181,6 +184,44 @@ in the book before linking evidence separately. For a possible own transfer
 inspect [missing wallets and allocations](custody-components.md#missing-historical-wallets).
 The preview creates no exact suggestion ID, trade, basis, ownership,
 identity verification or review override.
+
+### Confirm, estimate or undo
+
+The comparison supplies an `operation` for eligible movements in the book's
+currency. Choose a platform if known. Preview the selected operations with
+`review plan` at the returned `input_version`. Inspect the exact transactions
+and effects before confirming the unchanged artifact with `review apply`.
+
+- A confirmed payment sets the buy or sell classification and the total
+  fiat value together, including when a cached rate was already available.
+  The total prices the principal. Check any separate fiat fees independently.
+  Imported prices and prices with unknown origin block the proposal.
+  Replacing a manual price requires an individual confirmation that names
+  the old price. A later change invalidates that preview.
+  The payment is reserved against reuse. Revert the whole booking through
+  transaction history. Only the current, unchanged booking can be undone.
+  Changed or missing observations stay reserved. Editing the category and
+  price together leaves the payment reserved. The undo records which
+  booking it reverses, so later edits cannot reserve it again. Without that
+  record, earlier draft bookings stay reserved. To restore a reversed
+  booking, compare the payment again because another trade may now use it.
+- With no amount, saving records the quoted estimate and its source in the
+  review receipt only. This supplies no journal price, trade classification,
+  tax basis or payment. Use the history row's `retract_operation` alone in
+  a review plan to withdraw it. A later confirmed payment supersedes it.
+- The batch read accepts 1–250 `payments` and a shared `days` window.
+  Only one compatible movement, no competing payment, a local quote and
+  a premium or discount within 20% qualify for automatic selection. Repeated
+  movements and repeated signed amounts on the same day in the same currency
+  require individual review. Existing manual prices and possible rivals
+  in an overfull search window also stay out of automatic selection.
+  This filter is a triage choice, never proof.
+  Other plausible cases remain available in single-payment search.
+- `--history` groups active decisions by booking year, platform, side and
+  currency. The arithmetic mean uses individual premiums before display
+  rounding. `priced_count` reports coverage within confirmed `count`.
+  Estimates count separately. Changed or missing observations and reverted
+  trades leave the totals. Prior receipts remain in the audit history.
 
 ## Privacy
 

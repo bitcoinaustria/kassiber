@@ -6031,6 +6031,9 @@
           "custody_component",
           "unpair",
           "pair_exact",
+          "p2p_trade",
+          "p2p_retract",
+          "p2p_batch",
           "pair",
           "dismiss_pair",
           "undismiss_pair",
@@ -6044,6 +6047,38 @@
          ]
         },
         "limit": { "type":"integer", "minimum":1, "maximum":250, "description":"Only for pair_exact. Use it alone in a plan. The preview binds the selected IDs and terms." },
+        "payments": {"type":"array","minItems":1,"maxItems":250,"items":{"type":"object","additionalProperties":false,"properties":{"line_id":{"type":"string"},"amount":{"type":"string"},"currency":{"type":"string"},"booking_date":{"type":"string"}}}},
+        "days": {"type":"integer","minimum":0,"maximum":31},
+        "platform": {"type":"string","enum":["unknown","cash","peach","robosats","hodlhodl","bisq","other"]},
+        "receipt_id": {"type":"string"},
+        "trade": {
+         "type":"object",
+         "description":"Copy the entire returned p2p_trade operation. A null amount saves a retractable market estimate only. A real amount confirms the trade and sets the total fiat value.",
+         "additionalProperties":false,
+         "properties":{
+          "side":{"type":"string","enum":["buy","sell"]},
+          "amount":{"type":["string","null"]},
+          "currency":{"type":"string"},
+          "booking_date":{"type":"string"},
+          "days":{"type":"integer","minimum":0,"maximum":31},
+          "line_id":{"type":["string","null"]},
+          "observation":{"type":"string"},
+          "previous":{"type":["string","null"]},
+          "replace_manual_price":{"type":"object","description":"Individually confirm replacement of this exact manual price. Never include it in a batch.","additionalProperties":false,"properties":{
+           "currency":{"type":["string","null"]},"rate":{"type":["string","null"]},"total":{"type":["string","null"]}
+          }},
+          "principal_msat":{"type":"string"},
+          "fee_msat":{"type":"string"},
+          "asset":{"type":"string"},
+          "occurred_at":{"type":["string","null"]},
+          "confirmed_at":{"type":["string","null"]},
+          "premium_percent":{"type":["string","null"]},
+          "estimated_market_value":{"type":["string","null"]},
+          "benchmark":{"type":["object","null"],"additionalProperties":false,"properties":{
+           "rate":{"type":"string"},"source":{"type":"string"},"timestamp":{"type":"string"},"granularity":{"type":"string"},"quality":{"type":"string"}
+          }}
+         }
+        },
         "investigation": {
          "type": "object",
          "description": "Use one operation only. Repeat the ui_review_cases investigation filters plus finding_id to select the entire live group across pages. pair_exact requires limit and matches either leg, using only eligible pairs. accept_coarse_prices requires reason and prior owner agreement on those approximate prices. No transaction_ids. Refresh stale findings. Never drop the filter to retry.",
@@ -6061,7 +6096,7 @@
         "except_transaction_ids": {
          "type": "array", "minItems": 1, "maxItems": 250, "uniqueItems": true,
          "items": { "type": "string", "minLength": 1, "maxLength": 300 },
-         "description": "Only with investigation. Omit these transaction IDs from the selected finding."
+         "description": "Only with investigation or p2p_batch. Omit these transaction IDs from the selected finding or compared payments."
         },
         "transaction_id": {
          "type": "string",
@@ -6100,7 +6135,7 @@
         "expected_fingerprint": {
          "type": "string",
          "minLength": 1,
-         "description": "For unpair only: the case's pair.pair_fingerprint, unchanged, as the user confirmed it. A pair revised or replaced since is refused with review_case_changed; read the case again and ask the user again."
+         "description": "For p2p_batch copy expected_fingerprint from the compared payments. For unpair only: the case's pair.pair_fingerprint, unchanged, as the user confirmed it. A pair revised or replaced since is refused with review_case_changed; read the case again and ask the user again."
         },
         "fiat_rate": {
          "type": "string",
@@ -9173,11 +9208,13 @@
   {
    "name": "ui.source_funds.bank_lines.p2p",
    "wire_name": "ui_source_funds_bank_lines_p2p",
-   "description": "Read only. Compare a stored line_id or signed amount, currency and booking_date (YYYY-MM-DD) with local Bitcoin movements. Negative for a buy. Without payment use estimate, currency and approximate date. Market value alone establishes no payment, ownership, basis or premium. Explain conflicts. A candidate is a question for the owner.",
+   "description": "Read only. Compare a stored line_id or signed amount, currency and booking_date (YYYY-MM-DD). Negative for a buy. Without payment use estimate, currency and approximate date. Market value alone establishes no payment, ownership, basis or premium. Use history alone for saved decisions. Explain conflicts. Only plan trades the owner identifies. Copy an operation to ui_review_plan or compare payments and plan one p2p_batch with identical payments, days and returned expected_fingerprint. Only unique matches expand. Use except_transaction_ids for omissions. Use one consent for the exact plan.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
+     "history": {"type":"boolean","enum":[true]},
+     "payments": {"type":"array","minItems":1,"maxItems":250,"items":{"type":"object","additionalProperties":false,"properties":{"line_id":{"type":"string"},"amount":{"type":"string"},"currency":{"type":"string"},"booking_date":{"type":"string"}}}},
      "line_id": {
       "type": "string"
      },

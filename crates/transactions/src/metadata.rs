@@ -317,6 +317,18 @@ fn append_fields(
     source: &str,
     reason: Option<&str>,
 ) -> Result<String> {
+    append_event(conn, scope, tx, changes, source, reason, None)
+}
+
+fn append_event(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    tx: &Value,
+    changes: &[(&str, Value, Value)],
+    source: &str,
+    reason: Option<&str>,
+    reversed_booking: Option<&str>,
+) -> Result<String> {
     let profile = rows(
         conn,
         "SELECT * FROM profiles WHERE id=?",
@@ -380,7 +392,13 @@ fn append_fields(
             .as_ref()
             .filter(|_| valuation::pricing_field(field))
         {
-            dict([("pricing_revision_after", s(revision.as_str()))])
+            let mut metadata = dict([("pricing_revision_after", s(revision.as_str()))]);
+            if *field == "pricing_method" {
+                if let Some(booking) = reversed_booking {
+                    kassiber_envelope::set(&mut metadata, "reversed_p2p_booking", s(booking));
+                }
+            }
+            metadata
         } else {
             dict::<&str>([])
         };

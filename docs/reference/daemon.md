@@ -721,6 +721,14 @@ or coarse-price batch can be scoped to a current investigation finding with
 optional exceptions. The returned artifact always identifies each chosen
 transaction. `ui.review.apply` rechecks eligibility while holding the writer lock.
 
+For [P2P payments](bank-statements.md#confirm-estimate-or-undo),
+`ui.source_funds.bank_lines.p2p` accepts a single payment, a list of up to
+250 `payments`, an estimate request or `history: true` alone. Pass returned
+`p2p_trade` operations together or one `p2p_retract` to review. A single
+`p2p_batch` selector takes the compared payments, days and expected_fingerprint,
+plus optional platform and except_transaction_ids. Planning expands it to the
+explicit trades before consent. The selector itself cannot be applied.
+
 `ui.review.plan` answers on the request loop like any other kind. A desktop
 dry run sends it with `preview: true`: the daemon checks the arguments, the
 book's input version and the operations' shape, copies the book in memory
@@ -842,6 +850,10 @@ desktop sends `check_pricing_revision: "complete"` so older services,
 including those checking only corrections, refuse this command. The service
 always checks pricing edits, including when a client omits the marker or
 sends the original `true`. Other values fail validation.
+
+For a P2P booking, `revert_scope: "whole"` permits only a complete event
+reversal. Its reversal has `revert_scope: "recompare"`. Reopen the payment
+comparison to book again, so a subsequent use of the payment is respected.
 
 For the desktop exclusion notification, pass `require_current_exclusion=true`,
 `field="excluded"`, the saved transaction and event IDs, and `expected_scope`.

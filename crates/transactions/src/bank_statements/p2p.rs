@@ -1,12 +1,16 @@
-//! Local payment comparisons. They read the book and never record a decision.
+//! Local payment comparisons. Only a separate, verified review can record a decision.
+mod history;
+mod proposal;
 use super::{fiat, invalid, iso_date, matching, store, Money, ParseOptions, Result};
 use crate::documents::text;
 use crate::sql::{error, rows, Scope};
+pub(crate) use history::reserve_lines;
 use kassiber_custody::{codec, components::review};
 use kassiber_envelope::{dict, get, s, set, AppError};
 use kassiber_pydecimal::{finite_price, Context, Decimal, Rounding};
 use kassiber_pyjson::Value;
 use kassiber_store::rusqlite::{params, Connection};
+pub use proposal::{apply_batch, expand_batch};
 use std::collections::{BTreeMap, BTreeSet};
 
 const DAY: i64 = 86_400_000_000;
@@ -31,6 +35,8 @@ struct Payment {
 enum Selection {
     Stored(String),
     Transient(Payment, Option<usize>),
+    Batch(Vec<Request>),
+    History,
 }
 
 pub struct Request {
@@ -40,6 +46,15 @@ pub struct Request {
 
 fn supplied(args: &Value, k: &str) -> bool {
     !matches!(get(args, k), None | Some(Value::Null))
+}
+
+fn only_fields(input: &Value, allowed: &[&str]) -> bool {
+    let Value::Dict(fields) = input else {
+        return false;
+    };
+    fields.iter().all(
+        |(k, _)| matches!(k,kassiber_pyjson::Key::Str(k) if allowed.iter().any(|name| k.is(name))),
+    )
 }
 
 fn days(args: &Value) -> Result<i64> {
@@ -94,9 +109,17 @@ impl Request {
             return Self::from_args(args);
         }
         let days = days(args)?;
-        if ["amount", "currency", "booking_date", "line_id", "estimate"]
-            .iter()
-            .any(|k| supplied(args, k))
+        if [
+            "amount",
+            "currency",
+            "booking_date",
+            "line_id",
+            "estimate",
+            "history",
+            "payments",
+        ]
+        .iter()
+        .any(|k| supplied(args, k))
         {
             return Err(invalid("Select just one payment source"));
         }
@@ -150,7 +173,41 @@ impl Request {
         {
             return Err(invalid("Use a stored line ID or manual payment fields"));
         }
-        let payment = if supplied(args, "line_id") {
+        let payment = if supplied(args, "history") || supplied(args, "payments") {
+            if ["amount", "currency", "booking_date", "line_id", "estimate"]
+                .iter()
+                .any(|k| supplied(args, k))
+            {
+                return Err(invalid("Choose a single comparison, payments or history"));
+            }
+            if supplied(args, "history") {
+                if get(args, "history") != Some(&Value::Bool(true))
+                    || supplied(args, "days")
+                    || supplied(args, "payments")
+                {
+                    return Err(invalid("Use history alone"));
+                }
+                Selection::History
+            } else {
+                let Some(Value::List(input)) = get(args, "payments") else {
+                    return Err(invalid("Expected a list of payments"));
+                };
+                if !(1..=250).contains(&input.len()) {
+                    return Err(invalid("Choose 1 to 250 payments"));
+                }
+                let days = days(args)?;
+                let mut batch = Vec::new();
+                for item in input {
+                    if !only_fields(item, &["line_id", "amount", "booking_date", "currency"]) {
+                        return Err(invalid("Only line_id or signed amount, currency and booking_date belong in a batch"));
+                    }
+                    let mut request = Self::from_args(item)?;
+                    request.days = days;
+                    batch.push(request);
+                }
+                Selection::Batch(batch)
+            }
+        } else if supplied(args, "line_id") {
             let id = text(args, "line_id").trim();
             if id.is_empty()
                 || ["amount", "currency", "booking_date", "estimate"]
@@ -274,7 +331,7 @@ fn comparison(
     amount: Money,
     principal: i64,
     quote: Option<&Quote>,
-) -> Result<(Value, Value, bool)> {
+) -> Result<(Value, Value, bool, bool)> {
     let ctx = Context::new(128, Rounding::HalfEven);
     let fail = |_| invalid("Payment comparison is outside the supported range");
     let rate = implied_rate(amount, principal)?;
@@ -284,7 +341,7 @@ fn comparison(
             .map_err(fail)
     };
     let Some(q) = quote else {
-        return Ok((display(&rate)?, Value::Null, false));
+        return Ok((display(&rate)?, Value::Null, false, false));
     };
     let ratio = rate.div(&q.rate, &ctx).map_err(fail)?;
     let premium = ratio
@@ -295,15 +352,16 @@ fn comparison(
     // with an ordinary premium. It is not a match score.
     let extreme = ratio > Decimal::from(5_i64)
         || ratio.mul(&Decimal::from(5_i64), &ctx).map_err(fail)? < Decimal::from(1_i64);
-    Ok((display(&rate)?, display(&premium)?, extreme))
+    let within_range = premium.copy_abs() <= Decimal::from(20_i64);
+    Ok((display(&rate)?, display(&premium)?, extreme, within_range))
 }
 
 pub(super) fn preview(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Value> {
     if !conn.is_autocommit() {
-        return compare(conn, scope, request);
+        return search(conn, scope, request);
     }
     let tx = conn.unchecked_transaction().map_err(error)?;
-    let result = compare(&tx, scope, request);
+    let result = search(&tx, scope, request);
     kassiber_store::debug_assert_no_write(&tx, true, "P2P candidates");
     tx.rollback().map_err(error)?;
     result
@@ -385,6 +443,95 @@ pub fn escrow_ids(conn: &Connection, profile: &str) -> Result<BTreeSet<String>> 
     Ok(ids)
 }
 
+/// Only the event of the current, unchanged booking can release its payment.
+/// Reusing a transaction ID after reset or booking it again after a reversal
+/// must not let an old history action undo a different trade.
+pub(crate) fn check_reversal(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    id: &str,
+    event: &str,
+) -> Result<()> {
+    let book = history::Book::load(conn, scope)?;
+    if book.active.get(id).is_some_and(|t| supplied(t, "amount")) {
+        let current: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM review_workflow_receipts r,
+                    json_each(r.receipt_json, '$.operations') op
+                 WHERE r.workspace_id=? AND r.profile_id=? AND r.id=?
+                   AND json_extract(op.value, '$.result.transaction_id')=?
+                   AND json_extract(op.value, '$.result.history_event_id')=?)",
+                params![
+                    scope.workspace_id,
+                    scope.profile_id,
+                    book.latest[id],
+                    id,
+                    event
+                ],
+                |row| row.get(0),
+            )
+            .map_err(error)?;
+        if current {
+            return Ok(());
+        }
+    }
+    Err(AppError::new(
+        "conflict",
+        "This P2P booking is no longer current",
+    ))
+}
+
+// Gather book-wide exclusions once per read, preview or locked replay.
+// A 250-row statement should not scan every previous decision 250 times.
+struct Search {
+    book: history::Book,
+    tables: bool,
+    decisions: matching::Decisions,
+    stale: BTreeSet<String>,
+    escrow: BTreeSet<String>,
+}
+
+impl Search {
+    fn load(conn: &Connection, scope: &Scope<'_>) -> Result<Self> {
+        let tables = store::tables_present(conn)?;
+        let mut stale = BTreeSet::new();
+        // The exact matcher omits orphaned and reset-withheld acceptances.
+        // Both still reserve the payment pending review.
+        if tables {
+            for row in rows(
+                conn,
+                &format!(
+                    "SELECT DISTINCT d.line_id FROM bank_statement_line_decisions d
+                WHERE d.profile_id=? AND d.state='accepted' AND (NOT ({}) OR NOT EXISTS (
+                    SELECT 1 FROM transactions t WHERE t.id=d.transaction_id
+                    AND t.profile_id=d.profile_id AND t.excluded=0))",
+                    store::CURRENT_DECISION
+                ),
+                [scope.profile_id],
+            )? {
+                stale.insert(text(&row, "line_id").to_owned());
+            }
+        }
+        Ok(Self {
+            book: history::Book::load(conn, scope)?,
+            tables,
+            stale,
+            decisions: matching::decisions(conn, scope)?,
+            escrow: escrow_ids(conn, scope.profile_id)?,
+        })
+    }
+}
+
+fn search(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Value> {
+    match &request.payment {
+        Selection::History => history::Book::load(conn, scope)?.report(),
+        Selection::Batch(items) => {
+            proposal::compare_many(conn, scope, &Search::load(conn, scope)?, items)
+        }
+        _ => compare(conn, scope, request, &Search::load(conn, scope)?),
+    }
+}
+
 fn resolve_payment<'a>(
     conn: &Connection,
     scope: &Scope<'_>,
@@ -393,6 +540,7 @@ fn resolve_payment<'a>(
 ) -> Result<(Payment, Option<&'a str>, Option<usize>)> {
     let profile = scope.profile_id;
     Ok(match &request.payment {
+        Selection::Batch(_) | Selection::History => unreachable!("single comparison"),
         Selection::Transient(p, row) => (p.clone(), None, *row),
         Selection::Stored(id) => {
             let missing = || AppError::new("not_found", "Bank line not found in this book");
@@ -412,35 +560,16 @@ fn resolve_payment<'a>(
     })
 }
 
-// The exact matcher omits orphaned and reset-withheld acceptances. Both
-// still speak for the payment pending review.
-fn stale_support(conn: &Connection, profile: &str) -> Result<BTreeSet<String>> {
-    Ok(rows(
-        conn,
-        &format!(
-            "SELECT DISTINCT d.line_id FROM bank_statement_line_decisions d
-             WHERE d.profile_id=? AND d.state='accepted' AND (NOT ({}) OR NOT EXISTS (
-                 SELECT 1 FROM transactions t WHERE t.id=d.transaction_id
-                 AND t.profile_id=d.profile_id AND t.excluded=0))",
-            store::CURRENT_DECISION
-        ),
-        [profile],
-    )?
-    .iter()
-    .map(|row| text(row, "line_id").to_owned())
-    .collect())
-}
-
-fn compare(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Value> {
+fn compare(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    request: &Request,
+    search: &Search,
+) -> Result<Value> {
     let profile = scope.profile_id;
-    let version: i64 = conn
-        .query_row(
-            "SELECT journal_input_version FROM profiles WHERE id=? AND workspace_id=?",
-            params![profile, scope.workspace_id],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
-    let tables = store::tables_present(conn)?;
+    let book = &search.book;
+    let version = book.version;
+    let tables = search.tables;
     let (payment, line_id, file_row) = resolve_payment(conn, scope, request, tables)?;
     let (amount, debit) = match payment.value {
         PaymentValue::Known(v) if v.is_zero() => {
@@ -469,7 +598,7 @@ fn compare(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Va
             payment_ids.insert(text(&row, "id").to_owned());
         }
     }
-    let decisions = matching::decisions(conn, scope)?;
+    let decisions = &search.decisions;
     let competing = payment.file_peers
         + payment_ids
             .iter()
@@ -480,8 +609,12 @@ fn compare(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Va
     if let Some(id) = line_id {
         payment_ids = BTreeSet::from([id.to_owned()]);
     }
-    let stale = tables && !payment_ids.is_disjoint(&stale_support(conn, profile)?);
-    let used = stale || !payment_ids.is_disjoint(&decisions.accepted_lines);
+    let stale = !payment_ids.is_disjoint(&search.stale);
+    let used = stale
+        || !payment_ids.is_disjoint(&decisions.accepted_lines)
+        || amount.is_some_and(|v| {
+            book.used(&payment.booking, &payment.currency, &v.canonical(), line_id)
+        });
     let rejected: BTreeSet<_> = decisions
         .rejected
         .iter()
@@ -506,7 +639,7 @@ fn compare(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Va
             "More than 200 movements in this window. Narrow the date range.",
         ));
     }
-    let escrow = escrow_ids(conn, profile)?;
+    let escrow = &search.escrow;
     let rates = quotes(conn, &payment, days)?;
     let mut results = Vec::new();
     let mut candidates = 0;
@@ -522,7 +655,9 @@ fn compare(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Va
         exclude(used, "payment_used");
         exclude(rejected.contains(id), "rejected");
         exclude(
-            decisions.accepted_buys.contains(id) || row["allocated"] == 1,
+            decisions.accepted_buys.contains(id)
+                || book.reserved.contains(id)
+                || row["allocated"] == 1,
             "allocated",
         );
         exclude(row["custody"] == 1, "custody_link");
@@ -539,7 +674,8 @@ fn compare(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Va
             "bisq_escrow",
         );
         // A price with no known origin may come from the original statement.
-        // A cached quote or a manual price says nothing about that.
+        // Only a cached quote or a separately reviewed manual price can be
+        // superseded by this workflow.
         exclude(
             row["has_price"] == 1
                 && match text(&tx, "pricing_source_kind") {
@@ -599,9 +735,9 @@ fn compare(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Va
         let when = instant(at);
         exclude(when.is_none(), "unknown_time");
         let quote = when.and_then(|us| rates.range(us - DAY..=us).next_back().map(|(_, q)| q));
-        let (rate, premium, extreme) = match (amount, principal) {
+        let (rate, premium, extreme, within_range) = match (amount, principal) {
             (Some(value), Some(n)) if reasons.is_empty() => comparison(value, n, quote)?,
-            _ => (Value::Null, Value::Null, false),
+            _ => (Value::Null, Value::Null, false, false),
         };
         if extreme {
             reasons.push(s("extreme_price"));
@@ -651,6 +787,11 @@ fn compare(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Va
             ("fee_msat", fee.map_or(Value::Null, |v| s(v.to_string()))),
             ("implied_rate", rate),
             ("premium_percent", premium),
+            ("within_bulk_range", Value::Bool(within_range)),
+            (
+                "manual_price",
+                Value::Bool(text(&tx, "pricing_source_kind") == "manual_override"),
+            ),
             ("benchmark", benchmark),
         ]);
         if amount.is_none() {
@@ -659,6 +800,14 @@ fn compare(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Va
                 _ => Value::Null,
             };
             set(&mut movement, "estimated_market_value", estimate);
+        }
+        if candidate
+            && payment.currency == book.currency
+            && (amount.is_some() || (quote.is_some() && !book.active.contains_key(id)))
+            && !stale
+        {
+            let operation = proposal::operation(book, &payment, line_id, days, &movement, &tx)?;
+            set(&mut movement, "operation", operation);
         }
         results.push(movement);
     }

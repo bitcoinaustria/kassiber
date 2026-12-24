@@ -641,6 +641,20 @@ pub(crate) fn apply(
     mut before: Before<'_>,
     mut rebuild: impl FnMut(&Connection) -> Result<Cases, Error>,
 ) -> Result<Value, Error> {
+    if operations
+        .first()
+        .is_some_and(|op| matches!(text(op, "type").as_str(), "p2p_trade" | "p2p_retract"))
+    {
+        return Ok(kassiber_transactions::bank_statements::p2p::apply_batch(
+            conn,
+            &kassiber_transactions::Scope {
+                workspace_id: scope.workspace_id,
+                profile_id: scope.profile_id,
+            },
+            operations,
+            source,
+        )?);
+    }
     // Both the isolated preview and the locked apply run the matcher once on
     // their own snapshot. Never expand a selection to newly arrived matches.
     if operations
