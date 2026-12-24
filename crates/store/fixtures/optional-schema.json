@@ -139,5 +139,19 @@
       "bitcoin_signer_events",
       "CREATE INDEX idx_bitcoin_signer_txid ON bitcoin_signer_events(wallet_id, policy, profile_id, txid, id, kind)"
     ]
+  ],
+  "btcpay_coins": [
+    [
+      "table",
+      "btcpay_coin_reads",
+      "btcpay_coin_reads",
+      "CREATE TABLE btcpay_coin_reads (\n    wallet_id TEXT PRIMARY KEY NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,\n    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,\n    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,\n    backend_name TEXT NOT NULL,\n    store_id TEXT NOT NULL,\n    payment_method_id TEXT NOT NULL,\n    attempted_at TEXT NOT NULL,\n    read_at TEXT,\n    failure TEXT CHECK(failure IS NULL OR failure IN ('permission', 'not_served', 'unreadable', 'unreachable'))\n)"
+    ],
+    [
+      "table",
+      "btcpay_coins",
+      "btcpay_coins",
+      "CREATE TABLE btcpay_coins (\n    wallet_id TEXT NOT NULL REFERENCES btcpay_coin_reads(wallet_id) ON DELETE CASCADE,\n    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,\n    txid TEXT NOT NULL,\n    vout INTEGER NOT NULL CHECK(typeof(vout) = 'integer' AND vout >= 0),\n    asset TEXT NOT NULL,\n    amount_msat INTEGER NOT NULL CHECK(typeof(amount_msat) = 'integer' AND amount_msat >= 0),\n    address TEXT,\n    branch_index INTEGER,\n    address_index INTEGER,\n    confirmations INTEGER NOT NULL CHECK(typeof(confirmations) = 'integer' AND confirmations >= 0),\n    seen_at TEXT,\n    PRIMARY KEY (wallet_id, txid, vout)\n)"
+    ]
   ]
 }

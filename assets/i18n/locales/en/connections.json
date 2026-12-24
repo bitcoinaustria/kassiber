@@ -988,12 +988,14 @@
     },
     "couldNotLoadTitle": "UTXO inventory could not load",
     "unavailableTitle": "UTXO inventory unavailable",
-    "liquidNeedsUnblinding": "Liquid UTXOs need unblinding",
     "unsupportedFallback": "This wallet source does not expose a watch-only UTXO inventory.",
     "noneTitle": "No UTXOs known",
     "noneBody": "Refresh this source to update Kassiber's UTXO inventory.",
+    "emptyTitle": "No coins in this wallet",
+    "emptyBody": "This wallet held nothing at the last sync.",
     "staleWithDate": "Last refreshed {{date}}. Refresh this source to update the UTXO inventory.",
     "stale": "Refresh this source to update the UTXO inventory.",
+    "failedWithDate": "{{title}}. These coins are from {{date}}.",
     "column": {
       "outpoint": "Outpoint",
       "amount": "Amount",
@@ -1015,6 +1017,47 @@
     "loadedRows": "Loaded {{loaded}} of {{total}} active UTXOs.",
     "refresh": "Refresh",
     "refreshing": "Refreshing",
+    "help": {
+      "key": "Replace key",
+      "choose": "Choose server",
+      "edit": "Edit wallet",
+      "btcpayNew": {
+        "title": "Coins not loaded yet",
+        "body": "The next sync brings this store's coins from your BTCPay Server."
+      },
+      "btcpayPermission": {
+        "title": "The BTCPay key can't read coins",
+        "body": "Create a key with “View wallets” in BTCPay and enter it on this server's page."
+      },
+      "btcpayNoWallet": {
+        "title": "BTCPay lists no wallet for this store",
+        "body": "Check in BTCPay that the store still has its Bitcoin wallet, then refresh."
+      },
+      "btcpayUnreadable": {
+        "title": "BTCPay's coin list couldn't be read",
+        "body": "One entry doesn't add up, so Kassiber shows none of them. Refresh, or update BTCPay Server if it stays this way."
+      },
+      "btcpayUnreachable": {
+        "title": "BTCPay sent no coin list",
+        "body": "Your transactions are synced; only the coins are missing. Refresh to try again."
+      },
+      "server": {
+        "title": "Choose a server for the coins",
+        "body": "Kassiber reads coins from your own node, an Electrum server or an Esplora explorer. This wallet uses none of these yet."
+      },
+      "silentPayments": {
+        "title": "This server can't find Silent Payments",
+        "body": "Choose a server that scans for them."
+      },
+      "liquid": {
+        "title": "Liquid coins need the blinding key",
+        "body": "Add the wallet's descriptor with its blinding key, so Kassiber can read the amounts."
+      },
+      "targets": {
+        "title": "Nothing to watch yet",
+        "body": "Add a descriptor, an xpub or an address to this wallet."
+      }
+    },
     "dialog": {
       "title": "Open UTXO transaction in a browser?",
       "description": "This opens {{explorer}} outside Kassiber. The explorer can see your IP address and the transaction id you request.",

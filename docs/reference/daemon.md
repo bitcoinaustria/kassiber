@@ -762,6 +762,11 @@ desktop invoke allowlists; the CLI reaches the same core through
 active local UTXO inventory for one wallet. Rows include outpoint, txid, vout,
 asset, amount, confirmation status, block/time when known, address or safe
 receive/change label, branch/index when known, and first/last-seen freshness.
+The coins of a BTCPay store's on-chain wallet come from
+[its last sync](backends.md#coins-of-a-btcpay-wallet), with
+`wallet.sync_mode = "btcpay"`; `freshness.failure` names why the latest list
+failed (`permission`, `not_served`, `unreadable`, `unreachable`) while the
+older rows stay.
 Wasabi-imported wallets also include privacy-accounting fields such as
 `anonymity_score`, `spent_by`, `excluded_from_coinjoin`, and `key_state`; the
 AI variant drops addresses, labels, branch/index values, and anonymity-history

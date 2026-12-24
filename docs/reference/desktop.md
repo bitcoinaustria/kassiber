@@ -1288,9 +1288,12 @@ the branch and index.
 The breakdown above the table describes the first page and indicates when
 that sample is partial. Selecting a coin looks up its transaction locally.
 Hiding values masks labels and identifiers and removes the copy controls.
-Unsupported file/BTCPay/Lightning-style sources show an unsupported state, and
-Liquid sources show an unblind blocker unless Kassiber has descriptor material
-that can unblind outputs locally.
+The coins of a [BTCPay store's wallet](backends.md#coins-of-a-btcpay-wallet)
+come with each sync. Sources that hold no coins to list (file imports,
+exchange accounts, Bark wallets and payment ledgers) have no Coins tab.
+Where a list is missing for another reason, the tab names it and offers the
+step that changes it: refresh, replace the BTCPay key, choose a server, or
+edit the wallet, for example to add a Liquid blinding key.
 
 On an active Bitcoin descriptor wallet, open **Addresses** to browse the
 receive and change branches independently. This requires a bound book, matching

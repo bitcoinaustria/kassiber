@@ -26,6 +26,11 @@ pub fn reconciliation(balance_btc: f64, inv: Option<&Value>) -> Option<(i64, i64
     {
         return None;
     }
+    // Coins never read prove no gap. Nor do BTCPay's: its history leaves out unconfirmed
+    // transactions, which its coin list already reflects, a send without change with no trace.
+    if super::coin_help::never_read(inv) || super::coin_help::from_btcpay(inv) {
+        return None;
+    }
     let imported = (balance_btc * 1e8).round() as i64;
     let utxo: i64 = inv
         .get("totals")
