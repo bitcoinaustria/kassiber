@@ -18215,8 +18215,8 @@
   {
     "id": "projection2-positive-original",
     "file": "crates/custody/src/finalized_projection/principal.rs",
-    "find": "        Some(original) => original > 0,\n        None => integer_big(original)? > BigInt::from(0),",
-    "replace": "        Some(original) => original < 0,\n        None => integer_big(original)? < BigInt::from(0),",
+    "find": "        (Some(p), _) => *p > 0,\n        (None, Some(p)) => p > &BigInt::from(0),",
+    "replace": "        (Some(p), _) => *p < 0,\n        (None, Some(p)) => p < &BigInt::from(0),",
     "expect_failing": [
       "projection_slice_pricing_vectors"
     ],

@@ -464,8 +464,8 @@
   {
     "id": "flow-outbound-amount",
     "file": "crates/reports/src/summary.rs",
-    "find": "SUM(CASE WHEN t.direction='outbound' THEN t.amount ELSE 0 END)",
-    "replace": "MAX(CASE WHEN t.direction='outbound' THEN t.amount ELSE 0 END)",
+    "find": "SUM(CASE WHEN t.direction='outbound' THEN {outbound} ELSE 0 END)",
+    "replace": "MAX(CASE WHEN t.direction='outbound' THEN {outbound} ELSE 0 END)",
     "expect_failing": [
       "summary_vectors"
     ],
@@ -2154,8 +2154,8 @@
   {
     "id": "history-transaction-time-order",
     "file": "crates/reports/src/history.rs",
-    "find": "ORDER BY occurred_at ASC,created_at ASC,id ASC\", kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
-    "replace": "ORDER BY occurred_at DESC,created_at ASC,id ASC\", kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
+    "find": "ORDER BY occurred_at ASC,created_at ASC,id ASC\", kassiber_pydecimal::priced_msat_sql(\"transactions\"), kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
+    "replace": "ORDER BY occurred_at DESC,created_at ASC,id ASC\", kassiber_pydecimal::priced_msat_sql(\"transactions\"), kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
     "expect_failing": [
       "history_quote_vectors"
     ],
@@ -2164,8 +2164,8 @@
   {
     "id": "history-transaction-created-order",
     "file": "crates/reports/src/history.rs",
-    "find": "ORDER BY occurred_at ASC,created_at ASC,id ASC\", kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
-    "replace": "ORDER BY occurred_at ASC,created_at DESC,id ASC\", kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
+    "find": "ORDER BY occurred_at ASC,created_at ASC,id ASC\", kassiber_pydecimal::priced_msat_sql(\"transactions\"), kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
+    "replace": "ORDER BY occurred_at ASC,created_at DESC,id ASC\", kassiber_pydecimal::priced_msat_sql(\"transactions\"), kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
     "expect_failing": [
       "history_quote_vectors"
     ],
@@ -2174,8 +2174,8 @@
   {
     "id": "history-transaction-id-order",
     "file": "crates/reports/src/history.rs",
-    "find": "ORDER BY occurred_at ASC,created_at ASC,id ASC\", kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
-    "replace": "ORDER BY occurred_at ASC,created_at ASC,id DESC\", kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
+    "find": "ORDER BY occurred_at ASC,created_at ASC,id ASC\", kassiber_pydecimal::priced_msat_sql(\"transactions\"), kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
+    "replace": "ORDER BY occurred_at ASC,created_at ASC,id DESC\", kassiber_pydecimal::priced_msat_sql(\"transactions\"), kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\")),[profile]",
     "expect_failing": [
       "history_quote_vectors"
     ],
@@ -2184,8 +2184,8 @@
   {
     "id": "history-transaction-stored-float",
     "file": "crates/reports/src/history.rs",
-    "find": "SELECT occurred_at,asset,amount,fiat_rate,fiat_value FROM transactions",
-    "replace": "SELECT occurred_at,asset,amount,fiat_rate_exact AS fiat_rate,fiat_value FROM transactions",
+    "find": "SELECT occurred_at,asset,{} AS amount,fiat_rate,fiat_value FROM transactions",
+    "replace": "SELECT occurred_at,asset,{} AS amount,fiat_rate_exact AS fiat_rate,fiat_value FROM transactions",
     "expect_failing": [
       "history_quote_vectors"
     ],
@@ -3864,8 +3864,8 @@
   {
     "id": "artifact-transaction-fee-only",
     "file": "crates/reports/src/transaction_csv.rs",
-    "find": "} else if fee != 0 {",
-    "replace": "} else if false {",
+    "find": "let priced = i64::try_from(amounts.priced).unwrap_or(amount);",
+    "replace": "let priced = amount;",
     "expect_failing": [
       "standalone_transactions_csv_artifact_vectors"
     ],
@@ -12410,8 +12410,8 @@
   {
     "id": "price-currency-holdings-rate",
     "file": "crates/reports/src/holdings.rs",
-    "find": "FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}\", kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\"),",
-    "replace": "FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}\", \"1\",",
+    "find": "FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}\", kassiber_pydecimal::priced_msat_sql(\"transactions\"), kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\"),",
+    "replace": "FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}\", kassiber_pydecimal::priced_msat_sql(\"transactions\"), \"1\",",
     "expect_failing": [
       "holdings_never_take_a_rate_priced_in_another_currency"
     ],
@@ -12420,8 +12420,8 @@
   {
     "id": "price-currency-summary-rate",
     "file": "crates/reports/src/summary_pdf.rs",
-    "find": "FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}\", kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\"), kassiber_store::transaction_order::transaction_order_sql(\"transactions\", true)), [profile])? {",
-    "replace": "FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}\", \"1\", kassiber_store::transaction_order::transaction_order_sql(\"transactions\", true)), [profile])? {",
+    "find": "FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}\", kassiber_pydecimal::priced_msat_sql(\"transactions\"), kassiber_store::price_currency::price_in_book_currency_sql(\"transactions\"), kassiber_store::transaction_order::transaction_order_sql(\"transactions\", true)), [profile])? {",
+    "replace": "FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}\", kassiber_pydecimal::priced_msat_sql(\"transactions\"), \"1\", kassiber_store::transaction_order::transaction_order_sql(\"transactions\", true)), [profile])? {",
     "expect_failing": [
       "summary_rate_skips_prices_in_another_currency"
     ],
