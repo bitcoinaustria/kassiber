@@ -10,6 +10,8 @@ pub enum Problem {
     Multiple,
     /// Another app holds the device, or this account may not open it.
     Busy,
+    /// An earlier request of Kassiber is still open on the device.
+    Pending,
     /// Ledger only: locked, or the Bitcoin app is not open. It answers both alike.
     App,
     Locked,
@@ -31,6 +33,7 @@ impl Problem {
             Self::Multiple if model == Device::Jade => "multipleJade",
             Self::Multiple => "multiple",
             Self::Busy => "busy",
+            Self::Pending => "pending",
             Self::App => "app",
             Self::Locked if model == Device::Jade => "lockedJade",
             Self::Locked if model == Device::Specter => "lockedSpecter",
@@ -123,8 +126,19 @@ mod tests {
         use Problem::*;
         for &model in super::super::DEVICES {
             for p in [
-                NotFound, Multiple, Busy, App, Locked, Passphrase, NotSetUp, Refused, Network,
-                Timeout, Other,
+                NotFound,
+                Multiple,
+                Busy,
+                Pending,
+                App,
+                Locked,
+                Passphrase,
+                NotSetUp,
+                Refused,
+                Network,
+                Timeout,
+                Unsupported,
+                Other,
             ] {
                 assert!(!p.text(model).contains("usb.problem"), "{p:?}");
             }

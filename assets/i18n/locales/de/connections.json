@@ -3012,6 +3012,7 @@
       "multiple": "Mehrere Geräte vom Typ {{device}} sind angeschlossen. Lass nur eines angeschlossen.",
       "multipleJade": "Mehrere angeschlossene USB-Geräte könnten dein {{device}} sein. Trenne die anderen.",
       "busy": "{{device}} lässt sich nicht öffnen. Schließe andere Wallet-Apps und prüfe die USB-Berechtigungen.",
+      "pending": "Auf {{device}} ist noch eine frühere Anfrage offen. Beantworte sie dort oder schließe das Gerät neu an und versuche es dann erneut.",
       "app": "Entsperre deinen {{device}} und öffne die Bitcoin-App, im Testnetzwerk „Bitcoin Test“.",
       "locked": "{{device}} ist gesperrt. Entsperre das Gerät und versuche es erneut.",
       "lockedJade": "{{device}} ist gesperrt. Entsperre das Gerät über USB mit der Blockstream-App und schließe sie, oder verwende einen Export.",

@@ -104,6 +104,14 @@ fn python_catalog() -> Value {
         commands.insert(at + 1, kassiber_pytext::loads(entry).unwrap());
     }
     for command in commands.iter_mut() {
+        if get(command, "kind") == Some(&kassiber_envelope::s("reports.cross-check")) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(kassiber_pytext::loads(
+                r#"{"name":"include_other_assets","flags":["--include-other-assets"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Also compare other crypto assets, with swaps and separate fees as their own rows"}"#,
+            ).unwrap());
+        }
         let flags: &[(&str, &str)] = match get(command, "kind") {
             Some(Value::Str(kind)) if kind.is("wallets.identify") => &[
                 ("workbook", kassiber_cli::spec::WORKBOOK_HELP),

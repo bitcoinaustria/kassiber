@@ -10,7 +10,7 @@ use bitcoin::{
 use rune::Tx;
 use std::{
     sync::{
-        Arc,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -203,25 +203,48 @@ impl Drop for Job {
 
 const LIMIT: Duration = Duration::from_secs(120);
 
+/// How long a new read waits for an earlier session of the same model.
+const HANDOVER: Duration = Duration::from_secs(5);
+
+static OPEN: Mutex<Vec<Device>> = Mutex::new(Vec::new());
+static CLOSED: Condvar = Condvar::new();
+
+/// Kassiber's one open session with a model. The HID drivers block their thread
+/// until the device answers or is unplugged, and no time limit or **Stop
+/// reading** can interrupt that. A second session would fail as if another app
+/// held the device, so the next one waits here or names the open request.
+pub(super) struct Session(Device);
+
+impl Session {
+    pub(super) fn begin(model: Device, wait: Duration) -> Option<Self> {
+        let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut open, _) = CLOSED
+            .wait_timeout_while(open, wait, |open| open.contains(&model))
+            .unwrap_or_else(PoisonError::into_inner);
+        if open.contains(&model) {
+            return None;
+        }
+        open.push(model);
+        Some(Self(model))
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        OPEN.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|m| *m != self.0);
+        CLOSED.notify_all();
+    }
+}
+
 impl Job {
     pub fn read(model: Device, account: Account) -> Self {
         let (send, rx) = mpsc::channel();
         let live = Arc::new(AtomicBool::new(true));
         let active = live.clone();
         std::thread::spawn(move || {
-            let limit = LIMIT - Duration::from_secs(1);
-            let wait = Wait::new(&active, limit);
-            let result = match model {
-                Device::Jade | Device::Specter => serial::read(model, &account, &wait),
-                Device::Trezor => trezor::read(&account, &wait),
-                Device::BitBox | Device::Coldcard | Device::Ledger => runtime().and_then(|rt| {
-                    rt.block_on(async {
-                        tokio::time::timeout(limit, read(model, &account, &send, &active))
-                            .await
-                            .unwrap_or(Err(Problem::Timeout))
-                    })
-                }),
-            };
+            let result = session(model, &account, &send, &active);
             let _ = send.send(Event::Done(result));
         });
         Self {
@@ -265,6 +288,30 @@ impl Job {
                 (false, None)
             }
         }
+    }
+}
+
+fn session(
+    model: Device,
+    account: &Account,
+    send: &mpsc::Sender<Event>,
+    live: &AtomicBool,
+) -> Result<String, Problem> {
+    let _open = Session::begin(model, HANDOVER).ok_or(Problem::Pending)?;
+    let limit = LIMIT - Duration::from_secs(1);
+    let wait = Wait::new(live, limit);
+    // Stopped while waiting: leave the device alone.
+    wait.check()?;
+    match model {
+        Device::Jade | Device::Specter => serial::read(model, account, &wait),
+        Device::Trezor => trezor::read(account, &wait),
+        Device::BitBox | Device::Coldcard | Device::Ledger => runtime()?.block_on(async {
+            // Ends a read between two answers. A blocked driver ends only with
+            // its device; `Job::poll` tells the user in time.
+            tokio::time::timeout(limit, read(model, account, send, live))
+                .await
+                .unwrap_or(Err(Problem::Timeout))
+        }),
     }
 }
 
@@ -388,6 +435,26 @@ mod tests {
         }
         assert!(Account::new("p2wpkh", "liquidv1", "0").is_none());
         assert!(Account::new("p2wsh", "main", "0").is_none());
+    }
+
+    #[test]
+    fn a_model_has_one_session_and_the_next_waits_for_its_end() {
+        let first = Session::begin(Device::Ledger, Duration::ZERO).unwrap();
+        // A read still waiting for its device answers with the open request.
+        assert!(Session::begin(Device::Ledger, Duration::ZERO).is_none());
+        assert!(Session::begin(Device::Coldcard, Duration::ZERO).is_some());
+        let next = std::thread::spawn(|| {
+            Session::begin(Device::Ledger, Duration::from_secs(60)).is_some()
+        });
+        drop(first);
+        assert!(next.join().unwrap());
+        // A driver that panics gives the device back too.
+        let failed = std::thread::spawn(|| {
+            let _open = Session::begin(Device::Ledger, Duration::ZERO).unwrap();
+            panic!("a failed driver");
+        });
+        assert!(failed.join().is_err());
+        assert!(Session::begin(Device::Ledger, Duration::ZERO).is_some());
     }
 
     #[test]

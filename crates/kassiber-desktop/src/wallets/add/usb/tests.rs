@@ -159,3 +159,30 @@ fn locking_privacy_mode_closing_and_another_book_end_a_read() {
         assert!(sent(&rt.state, "ui.wallets.read_public_export").is_empty());
     }
 }
+
+#[test]
+fn two_devices_of_one_model_keep_the_way_to_an_export() {
+    let mut a = quiet_app();
+    a.locked = false;
+    a.prefs.privacy = Privacy::Normal;
+    a.route = crate::app::Route("/connections".into());
+    (a.shell.window_w, a.shell.window_h) = (1280., 900.);
+    open(&mut a, None);
+    stm(&mut a).hardware = true;
+    let found = |model, count| Found {
+        model,
+        count,
+        state: search::State::Connected,
+    };
+    stm(&mut a).usb.search =
+        Search::Done(vec![found(Device::Coldcard, 2), found(Device::Ledger, 1)]);
+    let mut rt = runtime(a);
+    rt.frame(1. / 60.);
+    assert!(searchable(&rt.state));
+    // The single Ledger opens from its row, so its tile is gone.
+    assert!(rt.find("add-hardware-ledger").is_none());
+    rt.click("add-hardware-coldcard");
+    rt.frame(1. / 60.);
+    assert_eq!(st(&rt.state).import.brand, Some("coldcard"));
+    assert!(public::editable(&rt.state));
+}

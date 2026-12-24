@@ -3012,6 +3012,7 @@
       "multiple": "More than one {{device}} is connected. Leave only one connected.",
       "multipleJade": "More than one connected USB device could be your {{device}}. Disconnect the others.",
       "busy": "Could not open {{device}}. Close other wallet apps and check the USB permissions.",
+      "pending": "Your {{device}} still has an earlier request open. Answer it there or reconnect the device, then try again.",
       "app": "Unlock your {{device}} and open the Bitcoin app. Use Bitcoin Test for a test network.",
       "locked": "{{device}} is locked. Unlock it and try again.",
       "lockedJade": "{{device}} is locked. Unlock it over USB with the Blockstream app and close the app, or use an export.",

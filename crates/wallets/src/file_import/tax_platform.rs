@@ -1105,6 +1105,120 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
     Ok(rows)
 }
 
+/// Normalized quantities in 10^-11 units, as used by a historical wallet.
+/// Keep the provider reference distinct from synthetic wallet row identities.
+pub struct ComparisonLeg {
+    pub asset: String,
+    pub occurred_at: String,
+    pub direction: String,
+    pub amount: i64,
+    pub fee: i64,
+    pub kind: Option<String>,
+    pub provider_id: Option<String>,
+    pub fiat_value: Option<Decimal>,
+    pub fiat_currency: Option<String>,
+}
+
+fn comparison_row(fields: &[(String, String)]) -> csv::Row {
+    csv::Row {
+        headers: fields.iter().map(|(key, _)| key.clone()).collect(),
+        data: Json::Object(
+            fields
+                .iter()
+                .map(|(key, value)| (key.clone(), json!(value)))
+                .collect(),
+        ),
+        rest: None,
+        original: None,
+    }
+}
+
+/// The records (from 1) naming a fee another record of the export books, as
+/// the importer reads them.
+pub fn platform_booked_fees(format: Format, records: &[Vec<(String, String)>]) -> BTreeSet<usize> {
+    let rows: Vec<_> = records.iter().map(|r| comparison_row(r)).collect();
+    booked_as_other_fees(&rows, format)
+}
+
+/// Parse one export record independently so a diagnostic comparison can
+/// continue after a refused row. No storage, wallet or identity is created.
+/// `booked` comes from [`platform_booked_fees`] over the whole export.
+pub fn platform_comparison_legs(
+    format: Format,
+    index: usize,
+    fields: &[(String, String)],
+    booked: &BTreeSet<usize>,
+) -> Result<Vec<ComparisonLeg>, AppError> {
+    if !matches!(format, Format::CoinTracking | Format::Blockpit) {
+        return Err(AppError::new("validation", "Unknown tax platform"));
+    }
+    let row = comparison_row(fields);
+    // Occurrence numbers affect only generated swap identities, which this
+    // projection discards. The comparison keeps the original row index.
+    let mut parse = Parse {
+        format,
+        target: Some(Target {
+            scope: Scope::Crypto,
+            wallet: "",
+        }),
+        tally: Tally::default(),
+        swaps: BTreeMap::new(),
+        other_fees: booked.clone(),
+    };
+    record(row, index, &mut parse)?
+        .into_iter()
+        .map(|row| {
+            // The importer's legacy integer conversion reports an internal
+            // error on overflow. A diagnostic read can refuse just that row.
+            let invalid = || {
+                AppError::new(
+                    "validation",
+                    "The export row cannot be represented in the book's units.",
+                )
+            };
+            let normalized = normalize(&row).map_err(|error| {
+                if error.code == "internal_error" {
+                    invalid()
+                } else {
+                    error
+                }
+            })?;
+            if normalized.deferred.is_some() || !normalized.binding_errors.is_empty() {
+                return Err(invalid());
+            }
+            let data = &row.data;
+            let fields = &normalized.fields;
+            let units = |key: &str| match fields.get(key) {
+                Some(Sql::Integer(n)) => Ok(*n),
+                _ => Err(AppError::new(
+                    "internal_error",
+                    "Missing normalized quantity",
+                )),
+            };
+            let (mut amount, fee) = (units("amount")?, units("fee")?);
+            // A send that states its wallet debit: keep the principal and the
+            // fee apart, as the comparison does for the book's own rows.
+            if matches!(fields.get("amount_includes_fee"), Some(Sql::Integer(1))) {
+                amount -= fee;
+            }
+            Ok(ComparisonLeg {
+                amount,
+                fee,
+                asset: string(fields, "asset"),
+                occurred_at: string(fields, "occurred_at"),
+                direction: string(fields, "direction"),
+                kind: optional(data, "kind"),
+                provider_id: optional(data, "pricing_external_ref"),
+                fiat_value: optional(data, "fiat_value")
+                    .as_deref()
+                    .map(dec)
+                    .transpose()?,
+                fiat_currency: optional(data, "fiat_currency"),
+            })
+        })
+        .collect()
+}
+
 /// Marks a send whose amount is the wallet debit, and lets a re-import
 /// repair the copy an earlier build stored with the fee on top.
 fn includes_fee(row: &mut csv::Row) {

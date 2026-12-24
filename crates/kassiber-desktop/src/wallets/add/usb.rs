@@ -185,9 +185,10 @@ fn find(a: &mut App) {
     });
 }
 
-/// Whether the last search lists this catalog device above the grid.
+/// Whether the last search opens this device's form from above the grid. Two of
+/// one model cannot be read, so their tile stays as the way to an export.
 pub(super) fn listed(a: &App, source: &str) -> bool {
-    matches!(&st(a).usb.search, Search::Done(found) if found.iter().any(|f| f.model.source() == source))
+    matches!(&st(a).usb.search, Search::Done(found) if found.iter().any(|f| f.count == 1 && f.model.source() == source))
 }
 
 /// The catalog dialog's height in rem: found devices move from the grid into
@@ -195,7 +196,10 @@ pub(super) fn listed(a: &App, source: &str) -> bool {
 pub(super) fn catalog_height(a: &App, columns: usize) -> f32 {
     const MODELS: usize = 7;
     let (rows, moved) = match &st(a).usb.search {
-        Search::Done(found) => (found.len().max(1), found.len()),
+        Search::Done(found) => (
+            found.len().max(1),
+            found.iter().filter(|f| f.count == 1).count(),
+        ),
         _ => (0, 0),
     };
     let grid = (MODELS - moved).div_ceil(columns);
