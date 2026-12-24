@@ -2550,6 +2550,7 @@ dependencies = [
  "kassiber-test-support",
  "kassiber-verify",
  "keyring-core",
+ "miniz_oxide 0.8.9",
  "objc2",
  "objc2-foundation",
  "png",
