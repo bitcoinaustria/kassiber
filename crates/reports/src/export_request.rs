@@ -423,6 +423,14 @@ fn resolve_target<'a>(
     exports_root: &Path,
     sources: &dyn Sources,
 ) -> Result<Target<'a>> {
+    // These are derived only after admission to the proof pipeline. In
+    // particular an ordinary save must never advertise an absent receipt.
+    if ["_proof_replay", "_proof_totals", "_comparison_page"]
+        .iter()
+        .any(|key| get(raw, key).is_some())
+    {
+        return Err(validation("Reserved report rendering option"));
+    }
     // `reports export-austrian` is Python's alias of the Austrian PDF.
     let command = if command == "reports.export-austrian" {
         "reports.export-austrian-e1kv-pdf"
@@ -571,6 +579,7 @@ mod proof {
         target.comparison(true);
         if target.native.ends_with("-pdf") {
             replace(&mut target.args, "_proof_replay", Value::Bool(true));
+            replace(&mut target.args, "_proof_totals", Value::Bool(totals));
         }
         let fresh_target =
             totals || target.desktop.is_some() || !target.path.try_exists().unwrap_or(true);
@@ -1315,6 +1324,27 @@ mod tests {
                 assert_eq!(int(&layout, "pages"), int(&direct.metadata, "pages"));
                 assert!(int(&layout, "pages") > 0);
             }
+        }
+    }
+
+    #[test]
+    fn ordinary_exports_reject_proof_rendering_flags() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        for flag in ["_proof_replay", "_proof_totals", "_comparison_page"] {
+            let args = dict([(flag, Value::Bool(true))]);
+            let error = execute_with_page(
+                verify_qr::Verification::Compare,
+                book.connection(),
+                "ui.reports.export_pdf",
+                &args,
+                &root.path().join("exports"),
+                &Fixed,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "validation");
+            assert!(error.message.contains("Reserved"));
+            assert!(!root.path().join("exports").exists());
         }
     }
 

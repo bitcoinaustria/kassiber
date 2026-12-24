@@ -36,7 +36,7 @@ pub(crate) fn export_pdf(doc: &Document, args: &Value) -> Result<(Vec<u8>, usize
     if !truthy(value(args, "_comparison_page")) || build_version().is_none() {
         return pdf(doc);
     }
-    let input = check_document(doc, false)?;
+    let input = final_document(doc, args)?;
     #[cfg(feature = "ledger-proof")]
     let replay = if truthy(value(args, "_proof_replay"))
         && !doc.privacy_mode
@@ -48,13 +48,37 @@ pub(crate) fn export_pdf(doc: &Document, args: &Value) -> Result<(Vec<u8>, usize
     };
     #[cfg(not(feature = "ledger-proof"))]
     let replay = Vec::new();
+    render_export(doc, input, &replay)
+}
+
+fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::Document<'static>> {
+    let mut input = check_document(doc, false)?;
+    if truthy(value(args, "_proof_replay")) {
+        let mut copy = value(&input.data, "check").clone();
+        let (intro, how) = if truthy(value(args, "_proof_totals")) {
+            ("check.totals", "check.totals_how")
+        } else {
+            ("check.file", "check.file_how")
+        };
+        replace(&mut copy, "intro", s(doc.lang.t(intro)));
+        replace(&mut copy, "how", s(doc.lang.t(how)));
+        replace(&mut input.data, "check", copy);
+    }
+    Ok(input)
+}
+
+fn render_export(
+    doc: &Document,
+    input: kassiber_pdf::engine::Document<'static>,
+    replay: &[u8],
+) -> Result<(Vec<u8>, usize)> {
     let mut rendered = kassiber_pdf::engine::render(input)
         .map_err(|e| AppError::new("internal_error", format!("PDF rendering failed: {e}")))?;
     let labels = crate::verify_qr::page_labels(doc);
     let error = |e: &str| AppError::new("internal_error", format!("PDF comparison failed: {e}"));
     let check = crate::check_image::issuer(false, &labels).map_err(error)?;
     let at =
-        reserve(&mut rendered.bytes, &replay).ok_or_else(|| error("unexpected renderer format"))?;
+        reserve(&mut rendered.bytes, replay).ok_or_else(|| error("unexpected renderer format"))?;
     fill_slot(&mut rendered.bytes, at, check).map_err(error)?;
     Ok((rendered.bytes, rendered.pages.len()))
 }
@@ -155,6 +179,17 @@ mod tests {
             assert!(pdf.contains("/URI(https://kassiber.app/verify/)"));
             assert!(pdf.contains("/URI(https://kassiber.app/docs/verify)"));
             assert!(pdf.contains("/URI(https://github.com/bitcoinaustria/kassiber)"));
+            for (totals, key) in [(false, "check.file"), (true, "check.totals")] {
+                let args = dict([
+                    ("_proof_replay", Value::Bool(true)),
+                    ("_proof_totals", Value::Bool(totals)),
+                ]);
+                let input = final_document(&doc, &args).unwrap();
+                assert_eq!(text(value(&input.data, "check"), "intro"), doc.lang.t(key));
+                let rendered = kassiber_pdf::engine::render(input).unwrap();
+                assert!(rendered.off_page.is_empty());
+                assert_eq!(rendered.pages.len(), count);
+            }
             let preview = preview_document(&doc).unwrap();
             assert_eq!(
                 text(value(&preview.data, "check"), "preview"),

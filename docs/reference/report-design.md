@@ -525,8 +525,8 @@ a [local proof](calculation-proofs.md) or passes `--export-proof`, report
 PDFs carry a receipt after the last trailer dictionary. Other exports
 carry it in the original QR image. A receipt proves processing of
 the matching bytes. The full PDF, XLSX and CSV ZIP can additionally disclose
-calculated ledger totals. The exporter and the offline `kassiber-proof`
-reader compare three summary figures with the proven calculation. See
+calculated ledger totals. The exporter, the packaged desktop verifier and
+the offline `kassiber-proof` reader compare three summary figures with the proven calculation. See
 [which fields are checked](calculation-proofs.md#checking-the-numbers-in-the-file).
 Previewing a report never starts the prover.
 
@@ -551,8 +551,10 @@ its figures are right. Anyone can replace a file together with its code.
   the PDF inside a source-of-funds bundle. Its code covers that PDF alone.
   The desktop preview includes this page with a static, blurred pattern
   and a localized **Preview only** label. It has no encoded data. The
-  final export fills that space with the code. The page explains the local
-  fingerprint comparison and links to the verification guide and GitHub.
+  final export fills that space with the code. The page distinguishes
+  file comparison, an embedded file proof and an embedded calculation
+  proof. It describes local verification in Kassiber and the browser and
+  links to the verification guide and GitHub.
   Final page counts and saved hashes include it.
   The one-sheet transaction confirmation keeps the exact preview bytes.
 - The [embedded comparison](../../crates/kassiber-verify/README.md#embedded-pdf-comparison)
