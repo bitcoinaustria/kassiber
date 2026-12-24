@@ -461,8 +461,19 @@ jobs:
           dmg_stage="$(mktemp -d)"
           ditto "$out/Kassiber.app" "$dmg_stage/Kassiber.app"
           ln -s /Applications "$dmg_stage/Applications"
-          hdiutil create -quiet -volname Kassiber -srcfolder "$dmg_stage" -ov -format UDZO \
-            release/kassiber-macos-arm64.dmg
+          # On hosted runners hdiutil fails now and then with the same input, so
+          # try again. Its output stays visible: -quiet hides the reason.
+          for attempt in 1 2 3; do
+            if hdiutil create -volname Kassiber -srcfolder "$dmg_stage" -ov -format UDZO \
+              release/kassiber-macos-arm64.dmg; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then
+              echo "hdiutil could not create the disk image" >&2
+              exit 1
+            fi
+            sleep "$((attempt * 10))"
+          done
 
       - name: Package the Linux deb, AppImage and rpm
         if: runner.os == 'Linux'
