@@ -2,7 +2,7 @@
 //! of an animation. Frames past `count` mix several fragments, so a missed frame does not mean
 //! waiting for the next round.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use crate::{export, registry, Refusal, EXPORT_LIMIT, FRAME_LIMIT};
 
@@ -64,7 +64,8 @@ impl Kind {
 pub struct Collector {
     /// What every frame of this animation shares: its type and fragment count (0: a single code).
     header: Option<(String, usize)>,
-    seen: BTreeSet<usize>,
+    /// Every frame taken so far, by its number.
+    seen: BTreeMap<usize, String>,
     decoder: ::ur::Decoder,
 }
 
@@ -111,11 +112,16 @@ impl Collector {
             let (_, cbor) = ::ur::decode(&frame).map_err(|_| Refusal::Unreadable)?;
             return kind.decode(&cbor).map(Some);
         }
-        if self.seen.contains(&number) {
-            return Ok(None);
+        if let Some(old) = self.seen.get(&number) {
+            // Another export can have the same type and fragment count.
+            return if *old == frame {
+                Ok(None)
+            } else {
+                Err(Refusal::Mixed)
+            };
         }
-        // An animation that needs this many frames will not finish. The bound also caps memory:
-        // each frame is at most one QR code.
+        // An animation that needs this many frames will not finish. With the size check on every
+        // frame, the bound also caps memory.
         if self.seen.len() >= 4 * total + 64 {
             return Err(Refusal::Unreadable);
         }
@@ -124,7 +130,7 @@ impl Collector {
             ::ur::ur::Error::Fountain(InconsistentPart) => Refusal::Mixed,
             _ => Refusal::Unreadable,
         })?;
-        self.seen.insert(number);
+        self.seen.insert(number, frame);
         match self.decoder.message() {
             Ok(Some(cbor)) => kind.decode(&cbor).map(Some),
             Ok(None) => Ok(None),

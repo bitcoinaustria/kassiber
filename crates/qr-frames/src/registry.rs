@@ -292,9 +292,6 @@ fn hd_key(d: &mut Decoder, root: Option<u32>) -> Result<HdKey> {
     let public_key = key.ok_or(Refusal::Unreadable)?;
     let path = origin.fixed()?;
     let children = children.map(|c: Keypath| c.derivation()).transpose()?;
-    if root.is_some() && origin.fingerprint.is_some() && root != origin.fingerprint {
-        return Err(Refusal::Unreadable);
-    }
     let xpub = match chain {
         None if children.is_some() => return Err(Refusal::Unreadable),
         None => None,
@@ -322,6 +319,7 @@ fn hd_key(d: &mut Decoder, root: Option<u32>) -> Result<HdKey> {
     Ok(HdKey {
         public_key,
         xpub,
+        // A key's own fingerprint counts before its account's (BCR-2020-015).
         fingerprint: origin.fingerprint.or(root),
         path,
         children,

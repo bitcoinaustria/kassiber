@@ -112,6 +112,10 @@ fn two_animations_never_mix() {
         assert_eq!(collector.push(&frames[0]), Ok(None));
         assert_eq!(collector.push(second), Err(Refusal::Mixed), "{second}");
     }
+    // The same frame number again, from the other animation.
+    let mut collector = ur::Collector::default();
+    assert_eq!(collector.push(&frames[0]), Ok(None));
+    assert_eq!(collector.push(&other[0]), Err(Refusal::Mixed));
     let finished = format!("{}\n{}", bytes(b"one"), bytes(b"two"));
     assert_eq!(read(&finished), Err(Refusal::Mixed));
 }
@@ -184,6 +188,17 @@ fn a_single_account_key_takes_its_script_from_the_standard_path() {
     let text = read(&code).unwrap();
     assert!(text.starts_with("wpkh([01234567/84h/1h/3h]tpub"), "{text}");
     assert!(text.ends_with("/<0;1>/*)"), "{text}");
+}
+
+#[test]
+fn a_key_with_its_own_fingerprint_keeps_it_inside_an_account() {
+    let code = wrapped("crypto-account", |e| {
+        e.map(2).unwrap().u8(1).unwrap().u32(0x89ab_cdef).unwrap();
+        e.u8(2).unwrap().array(1).unwrap();
+        key(e, &[308, 404, 303], None);
+    });
+    let text = read(&code).unwrap();
+    assert!(text.starts_with("wpkh([01234567/84h/1h/3h]tpub"), "{text}");
 }
 
 #[test]
