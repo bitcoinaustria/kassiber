@@ -343,6 +343,18 @@ pub(super) fn conflicts(
             .is_some_and(|keys| keys.iter().any(|k| kept_key(k, &live) == Some(key)))
     };
     let mut found = BTreeMap::new();
+    // The stored rows a matched table's file rows became, read once and only
+    // when such a row is new under its present reading (`table_match`).
+    let marks: Vec<Option<String>> = records
+        .iter()
+        .zip(matched)
+        .map(|(r, m)| m.is_none().then(|| table_match::source_key(r)).flatten())
+        .collect();
+    let sources = if marks.iter().any(Option::is_some) {
+        table_match::same_source_rows(conn, wallet)?
+    } else {
+        Default::default()
+    };
     // Every identical copy of an incoming row gets the first copy's answer.
     let mut by_key: BTreeMap<String, Found> = BTreeMap::new();
     for (index, r) in records.iter().enumerate() {
@@ -391,6 +403,14 @@ pub(super) fn conflicts(
         if let Some(format) = screen.format {
             if let Some(row) = free(same_economics(conn, wallet, format, r)?) {
                 record(index, Conflict::Reidentified(row));
+                continue;
+            }
+        }
+        // The same file row, booked earlier under another reading.
+        for id in marks[index].iter().filter_map(|m| sources.get(m)).flatten() {
+            if let Some(row) = free(stored_row(conn, id)?.into_iter().collect()) {
+                record(index, Conflict::Corrected(row));
+                break;
             }
         }
     }
@@ -595,8 +615,21 @@ fn refusal(
             })
             .unwrap_or_default();
         parts.push(format!(
-            "{} the id of a stored row with another amount or fee{example}",
-            plural(corrected, "row has", "rows have")
+            "{}{example}",
+            if found
+                .keys()
+                .any(|i| table_match::source_key(&records[*i]).is_some())
+            {
+                format!(
+                    "{} imported before with another amount, date, fee or direction",
+                    plural(corrected, "row was", "rows were")
+                )
+            } else {
+                format!(
+                    "{} the id of a stored row with another amount or fee",
+                    plural(corrected, "row has", "rows have")
+                )
+            }
         ));
     }
     let mut message = parts.join("; ");

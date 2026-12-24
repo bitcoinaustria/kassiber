@@ -105,6 +105,10 @@ fn canonical_cells(format: Format, row: &mut Json) {
             }
         }
     }
+    if format == Format::Ledger {
+        // The file row's mark is no statement of the row.
+        cells.remove(table_match::SOURCE_ROW);
+    }
     for (column, cell) in cells {
         let name = column.to_ascii_lowercase();
         if money(format, &name) {

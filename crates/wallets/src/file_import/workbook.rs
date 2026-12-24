@@ -518,9 +518,10 @@ pub(super) fn table_text(bytes: &[u8]) -> Result<(String, &'static str), AppErro
     Ok((csv::utf8(bytes)?.to_owned(), "utf-8"))
 }
 
-/// Only the evidence viewer can label an unsigned workbook as an assumed
-/// encoding. A ledger never books rows on that assumption.
-fn decoded(bytes: &[u8]) -> Result<(String, &'static str), AppError> {
+/// Text whose encoding is assumed where the file states none. Only for
+/// readers that show the text before anything is booked: the evidence viewer
+/// and the column matcher. The ledger never books rows on that assumption.
+pub(super) fn decoded(bytes: &[u8]) -> Result<(String, &'static str), AppError> {
     if bytes.starts_with(b"\xef\xbb\xbf")
         || bytes.starts_with(b"\xff\xfe")
         || bytes.starts_with(b"\xfe\xff")

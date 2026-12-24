@@ -196,7 +196,7 @@ fn refuse(trade: &str, reason: impl std::fmt::Display, hint: &str) -> AppError {
 
 /// The exporting computer's IANA zone: from the system tzdata or, where a
 /// computer has none (Windows), the tax-country calendar's rule for it.
-fn load_zone(name: Option<&str>) -> Result<Zone, AppError> {
+pub(super) fn load_zone(name: Option<&str>) -> Result<Zone, AppError> {
     let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else {
         return Err(AppError::new(
             "validation",
