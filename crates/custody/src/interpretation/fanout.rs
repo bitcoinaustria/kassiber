@@ -76,7 +76,15 @@ pub(super) fn clone_base<R: Row + ?Sized>(
     fee: &BigInt,
 ) -> Result<Value, String> {
     let mut base = row.json().into_owned();
-    let full = amount(row, "amount")?;
+    let raw_amount = amount(row, "amount")?;
+    let raw_fee = amount(row, "fee")?;
+    let full = kassiber_pydecimal::BigRowAmounts::from_row(
+        &codec::text(row.at("direction")),
+        raw_amount,
+        raw_fee,
+        codec::truth(row.at("amount_includes_fee")),
+    )
+    .principal;
     let absent = |v: &Value| v.is_null() || v == "";
     if absent(row.at("fiat_rate_exact")) && absent(row.at("fiat_rate")) && full > BigInt::from(0) {
         let value = if codec::truth(row.at("fiat_value_exact")) {

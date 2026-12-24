@@ -37,15 +37,53 @@ pub(super) fn slice_row_with_rows<'a, 'q>(
 ) -> Result<row::FinalizedRow<'a>, Error> {
     let quantity = quantity.into();
     let mut base = base_row_with_rows(observation, rows)?;
-    let original = if codec::truth(&base["amount"]) {
-        &base["amount"]
+    let (original, fee_val, includes_fee) = if codec::truth(&base["amount"]) {
+        let flag = base.source().at("amount_includes_fee");
+        let inc = if flag.is_null() {
+            codec::truth(observation.at("amount_includes_fee"))
+        } else {
+            codec::truth(flag)
+        };
+        (&base["amount"], &base["fee"], inc)
     } else {
-        &observation["amount_msat"]
+        (
+            &observation["amount_msat"],
+            &observation["fee_msat"],
+            codec::truth(observation.at("amount_includes_fee")),
+        )
     };
+    let direction = text(&base["direction"]);
     // A machine integer decides the sign without a big integer.
-    let positive = match original.as_i64() {
-        Some(original) => original > 0,
-        None => integer_big(original)? > BigInt::from(0),
+    let small_principal = match (original.as_i64(), fee_val.as_i64()) {
+        (Some(amt), Some(f)) => Some(
+            kassiber_pydecimal::RowAmounts::from_row(
+                &direction,
+                i128::from(amt),
+                i128::from(f),
+                includes_fee,
+            )
+            .principal,
+        ),
+        (Some(amt), None) if !includes_fee || !kassiber_pydecimal::amounts::is_outbound(&direction) => {
+            Some(i128::from(amt))
+        }
+        _ => None,
+    };
+    let big_principal = if small_principal.is_none() {
+        let amt = integer_big(original)?;
+        let f = if includes_fee && kassiber_pydecimal::amounts::is_outbound(&direction) {
+            integer_big(fee_val)?
+        } else {
+            BigInt::from(0)
+        };
+        Some(kassiber_pydecimal::BigRowAmounts::from_row(&direction, amt, f, includes_fee).principal)
+    } else {
+        None
+    };
+    let positive = match (&small_principal, &big_principal) {
+        (Some(p), _) => *p > 0,
+        (None, Some(p)) => p > &BigInt::from(0),
+        _ => unreachable!(),
     };
     if positive && money::empty(&base["fiat_rate"]) {
         let value = if money::empty(&base["fiat_value_exact"]) {
@@ -54,9 +92,13 @@ pub(super) fn slice_row_with_rows<'a, 'q>(
             &base["fiat_value_exact"]
         };
         if !money::empty(value) {
-            let original = integer_big(original)?;
+            let principal = match (small_principal, big_principal) {
+                (Some(p), _) => BigInt::from(p),
+                (None, Some(p)) => p,
+                _ => unreachable!(),
+            };
             // Python catches arithmetic/parse failures here, but not base-row admission.
-            if let Ok(rate) = money::Money::finite(value).and_then(|v| v.rate(&original)) {
+            if let Ok(rate) = money::Money::finite(value).and_then(|v| v.rate(&principal)) {
                 rate.require_finite()?;
                 base.set("fiat_rate", rate.float()?);
                 base.set("fiat_rate_exact", json!(rate.fixed()?));
