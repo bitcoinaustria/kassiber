@@ -3947,7 +3947,7 @@
   {
     "id": "W-pocket-evidence",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "Self::Bull | Self::Coinfinity | Self::Pocket",
+    "find": "Self::Bull | Self::Coinfinity | Self::Pocket | Self::Relai",
     "replace": "Self::Bull | Self::Coinfinity",
     "expect_failing": [
       "pocket_paired_economics_full_flags_dedupe_and_observation_authority"
@@ -6349,7 +6349,7 @@
   {
     "id": "W-binance-evidence",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "Self::Bull | Self::Coinfinity | Self::Pocket | Self::Binance",
+    "find": "Self::Bull | Self::Coinfinity | Self::Pocket | Self::Relai | Self::Binance",
     "replace": "Self::Bull | Self::Coinfinity | Self::Pocket",
     "expect_failing": [
       "binance_full_coordinator_preserves_overlap_reference_ids_enrichment_and_reimports"

@@ -12,6 +12,7 @@ type Result<T> = std::result::Result<T, AppError>;
 
 const ACTIVE_FORMATS: &[&str] = &[
     "21bitcoin_csv",
+    "traderepublic_csv",
     "strike_csv",
     "bisq_csv",
     "bitvavo_csv",
@@ -23,6 +24,7 @@ const EVIDENCE_FORMATS: &[&str] = &[
     "bullbitcoin_csv",
     "coinfinity_csv",
     "pocketbitcoin_csv",
+    "relai_csv",
     "binance_supplemental_csv",
 ];
 

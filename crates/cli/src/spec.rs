@@ -102,6 +102,8 @@ pub const AI_PROVIDER_KIND_CHANGE_HELP: &str = "Change the privacy kind, or make
 pub const RUST_ONLY_LEAVES: &[&str] = &[
     "wallets.sync-bitpanda",
     "wallets.import-bisq",
+    "wallets.import-relai",
+    "wallets.import-traderepublic",
     "wallets.import-coinosv3",
     "wallets.import-binance-history",
     "wallets.sync-bitvavo",
@@ -178,6 +180,8 @@ pub const CHANGED_ROWS_LEAVES: &[&str] = &[
     "wallets.import-21bitcoin",
     "wallets.import-pocket",
     "wallets.import-pocketbitcoin",
+    "wallets.import-relai",
+    "wallets.import-traderepublic",
     "wallets.import-strike",
     "wallets.import-bitvavo",
     "wallets.import-bitstamp",

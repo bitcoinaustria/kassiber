@@ -22,6 +22,8 @@ pub const KINDS: &[&str] = &[
     "coinfinity",
     "21bitcoin",
     "pocketbitcoin",
+    "relai",
+    "traderepublic",
     "strike",
     "bisq",
     "ledgerlive",

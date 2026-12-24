@@ -69,6 +69,8 @@ fn tables_match_python() {
         ("wallets.sync-bitpanda", "wallets.sync-binance"),
         ("wallets.import-bisq", "wallets.import-strike"),
         ("wallets.import-coinosv3", "wallets.import-phoenix"),
+        ("wallets.import-relai", "wallets.import-coinfinity"),
+        ("wallets.import-traderepublic", "wallets.import-strike"),
         ("wallets.import-binance-history", "wallets.import-river"),
         ("wallets.sync-bitvavo", "wallets.sync-binance"),
         ("wallets.import-bitvavo", "wallets.import-strike"),
