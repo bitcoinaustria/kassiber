@@ -60,6 +60,9 @@ pub struct Form {
     pub tax_year: TextEdit,
     pub backend: String,
     pub no_backend_selected: bool,
+    /// The server the form suggested itself. A better suggestion may replace
+    /// it, never one the user picked.
+    pub suggested_backend: String,
     pub birthday: TextEdit,
     pub core_url: TextEdit,
     /// "cookiefile" | "basic".
@@ -186,6 +189,7 @@ impl Form {
             tax_year: te(""),
             backend: String::new(),
             no_backend_selected: false,
+            suggested_backend: String::new(),
             birthday: te(""),
             core_url: te(CORE_DEFAULT_RPC_URLS[0].1),
             core_auth: "cookiefile",
@@ -1736,6 +1740,66 @@ mod tests {
         assert_eq!(st(&a).form.backend, "kassiber-core");
         open(&mut a, Some("descriptor"));
         assert_eq!(st(&a).form.backend, "public");
+    }
+
+    #[test]
+    fn a_new_wallet_starts_on_the_server_the_other_wallets_use() {
+        let mut a = crate::app::tests::quiet_app();
+        let read = |a: &mut App, kind: &str, tag: &str, data: Value| {
+            let reply = Reply {
+                kind: kind.into(),
+                data,
+                error: None,
+                error_detail: Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            };
+            a.reads.insert(kind.into(), reply.clone());
+            submit::on_reply(a, tag, &reply);
+        };
+        let list = |a: &mut App, rows: &[(&str, bool)]| {
+            let rows: Vec<_> = rows
+                .iter()
+                .map(|(name, old)| json!({"backend":{"name":name},"deprecated":old}))
+                .collect();
+            read(
+                a,
+                "ui.wallets.list",
+                "wallets.add.wallets",
+                json!({ "wallets": rows }),
+            );
+        };
+        open(&mut a, Some("descriptor"));
+        let options = json!({"backends":[
+            {"name":"home","chain":"bitcoin","kind":"electrum","is_default":false},
+            {"name":"public","chain":"bitcoin","kind":"electrum","is_default":true},
+            {"name":"liquid","chain":"liquid","kind":"electrum","is_default":false}]});
+        read(
+            &mut a,
+            "ui.backends.options",
+            "wallets.add.backends",
+            options,
+        );
+        assert_eq!(st(&a).form.backend, "public");
+        stm(&mut a).form.sync_after = true;
+        // The wallets arrive later. Archived ones and Liquid servers do not count.
+        let home = [
+            ("home", false),
+            ("public", true),
+            ("public", true),
+            ("liquid", false),
+            ("liquid", false),
+        ];
+        list(&mut a, &home);
+        assert_eq!(st(&a).form.backend, "home");
+        assert!(!st(&a).form.sync_after);
+        // The user's choice stays, also when it is the suggested server or none.
+        for picked in ["public", "home", ""] {
+            submit::choose_backend(&mut a, picked);
+            list(&mut a, &[("public", false), ("public", false)]);
+            assert_eq!(st(&a).form.backend, picked);
+            list(&mut a, &home);
+            assert_eq!(st(&a).form.backend, picked);
+        }
     }
 
     #[test]

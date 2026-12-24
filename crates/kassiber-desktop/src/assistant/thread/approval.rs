@@ -17,7 +17,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self, Size, Variant};
-use crate::ui::{Cut, ic, oneline};
+use crate::ui::{Cut, address, ic, oneline};
 
 const WALLET_CONFIRM: &str = "ui.chat_files.wallets.apply";
 const LINK_CONFIRM: &str = "ui.chat_files.reference.apply";
@@ -336,7 +336,7 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
             {
                 dl = dl.child(detail(
                     "assistant:consent.workbook.address",
-                    text_of(&address["address"]),
+                    address::grouped(&text_of(&address["address"])),
                 ));
             }
             for issue in ["blockers", "warnings"] {

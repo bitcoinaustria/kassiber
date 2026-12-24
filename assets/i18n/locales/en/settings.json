@@ -1270,6 +1270,7 @@
       "rebuildPricing": "price cache, refresh rates, reprice",
       "coarsePricingReview": "daily rates, coarse prices, review",
       "bitcoinRails": "Lightning, Liquid, L-BTC, layer change, carrying value, cost basis",
+      "priceHistory": "missing prices, historical rates, download prices, Kraken, DefiLlama",
       "krakenHistory": "OHLCVT, offline prices, historical rates, import",
       "bundledRates": "hourly prices, built-in rates, offline",
       "bookNetwork": "mainnet, testnet, signet, regtest, environment",

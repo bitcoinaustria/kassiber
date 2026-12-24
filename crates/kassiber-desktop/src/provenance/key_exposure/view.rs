@@ -14,7 +14,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Variant};
 use crate::ui::table::{self as tb, Tone};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{address, ic, sensitive, surface};
 use crate::wallets::detail::ui as wallet_ui;
 
 fn num(n: u64) -> String {
@@ -669,6 +669,10 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
         .or_else(|| s(a, "script_pubkey"))
         .unwrap_or("")
         .to_owned();
+    let (cut, whole) = match s(a, "address") {
+        Some(addr) => (address::short(addr), address::grouped(addr)),
+        None => (middle(&shown, 18, 12), shown.clone()),
+    };
     let small = tk.txs(400.0);
     let meta = metadata(a);
     // Empty by its msat, not its display: a sub-satoshi balance still shows as an amount.
@@ -727,11 +731,11 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
                 .min_w(0.0)
                 .gap(tk.r(0.125))
                 .child(address_text(
-                    middle(&shown, 18, 12),
+                    cut,
                     tk.tsm(500.0).mono(),
                     tk.fg,
                     hide,
-                    Some(shown.clone()),
+                    Some(whole),
                 ))
                 .child(
                     text(status_label.clone())
@@ -978,7 +982,12 @@ fn details(app: &App, tk: &Tk, a: &Value, index: Option<usize>, complete: bool) 
             let value = if hide {
                 address_text(addr.to_owned(), tk.tsm(400.0).mono(), tk.fg, true, None)
             } else {
-                mono_wrap(tk, addr)
+                address::text(addr)
+                    .font(tk.tsm(400.0).mono())
+                    .color(tk.fg)
+                    .wrap()
+                    .selectable(true)
+                    .min_w(0.0)
             };
             body = body.child(fact(tk, t("keyExposure:row.address"), value));
         }
