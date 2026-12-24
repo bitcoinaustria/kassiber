@@ -30,7 +30,7 @@ fn tables(conn: &Connection) -> BTreeMap<String, String> {
         .into_iter()
         .map(|name| {
             let mut stmt = conn.prepare(&format!("SELECT * FROM \"{name}\"")).unwrap();
-            let columns: Vec<_> = stmt.column_names().iter().map(|v| v.to_string()).collect();
+            let columns: Vec<_> = stmt.column_names().map(|v| v.to_string()).collect();
             let mut values = stmt
                 .query_map([], |row| {
                     Ok(dict(columns.iter().enumerate().map(|(index, name)| {

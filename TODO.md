@@ -869,7 +869,8 @@ projections stay Python. Progress and remaining work for this slice:
 - [ ] Kraken fee on a credit in BTC: a reward or deposit that charges its fee in
   BTC stores the gross amount as received (0.001 for 0.001 less 0.0002),
   where other assets store the net. Fix the shared BTC reading for every
-  exchange that charges fees on credits, with a test and a re-sync path.
+  exchange that charges fees on credits, and for Blockpit's incoming amounts,
+  with a test and a re-sync path.
 - [ ] Kraken reversed funding: confirm with a real ledger that Kraken books
   a failed BTC withdrawal back as rotki reads it (its regression uses EUR);
   Kassiber already stores such a pair excluded.
@@ -925,16 +926,13 @@ projections stay Python. Progress and remaining work for this slice:
   mix coins; the CSV names other-coin statements and rows it skips); a cross-process
   nonce lock if concurrent CLI and desktop syncs of one key turn out common
   (a refused nonce asks to sync again meanwhile).
-- [ ] CoinTracking and Blockpit fee readings: CoinTracking's developer and
-  support say its CSV amounts already include the fee (a sell's amount is
-  the gross spent, a buy's the net received), but the importer stores a
-  same-asset send fee on top and nets a buy's fee from its amount again.
-  Verify against CoinTracking's current CSV help and a real export, find
-  Blockpit's documented reading, then declare both in their importers
-  (stored fee-inclusive with `FEE_INCLUSIVE_REPAIR`) with a golden departure.
-  Generic imports must state the reading since 2026-12-05
-  (imports.md#fees-on-sends); these two were left out because their formats
-  define it.
+- [x] Read CoinTracking's and Blockpit's fees as each tool's help defines them
+  ([fees in these exports](docs/reference/imports.md#fees-in-these-exports)), in
+  the importers, the comparison and the exports.
+- [ ] Confirm both fee readings with a real CoinTracking and a real Blockpit
+  export, and decide whether opening a book should repair or hold earlier
+  CoinTracking imports, as it does for Ledger Live and Phoenix sends. Today
+  importing the export again repairs them.
 - [ ] Dedicated importers on the implicit fee-on-top default: River,
   21bitcoin, Coinfinity, the Bull wallet CSV and the exchange contract's
   `push` store a send's fee with `amount_includes_fee` absent. Confirm each
@@ -1046,6 +1044,24 @@ projections stay Python. Progress and remaining work for this slice:
     not know the `coinos` kind, so Coinos Lightning, internal and ecash rows
     show as On-chain and the Exchange filter misses them; classify Coinos
     rows by their `raw_json.type` (Codex on #968).
+- [ ] Numo point of sale and Cashu ecash ([backends](docs/reference/backends.md#cashu-ecash)):
+  - [x] Book BTCPay's `CASHU` payments, or keep them as provenance where the
+    store's Lightning wallet already receives them.
+  - Check the Cashu plugin against a live regtest BTCPay with a test mint;
+    the rules follow its source.
+  - [x] Price a sale of items at the rate in its Numo basket (owner,
+    2026-12-23), and keep ecash tokens out of imported rows, logs and AI text.
+  - Refuse or clean an attachment that holds an ecash token; attached files
+    are stored as they are.
+  - Offer to remove tokens an earlier build already stored with an imported
+    row.
+  - Scope a payment ledger's records to its BTCPay server, not the store ID
+    alone (CodeRabbit on #1176; two servers would need the same random ID).
+  - Import Numo's own export for a phone used without BTCPay. Today's CSV
+    (v1.11) lists expired sales as completed, shows card sales in sats that
+    were never received and omits withdrawal fees.
+  - Keep card sales as merchant records only, never as bitcoin rows; Stripe
+    payments carry `numo_payment_id` for matching fees and payouts later.
 - [ ] Exchange backends: pin a self-signed certificate (the chain backends'
   confirmed trust-on-first-use `certificate`) for a self-hosted server such
   as Coinos; until then plain `http://` to another machine is refused and
@@ -2091,6 +2107,26 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 - [x] Compare and version [planning scenarios](docs/reference/tax-variants.md)
   over one projection. Expose policy choices and comparison totals through
   the read-only assistant and MCP tool.
+- [x] [Plan a sale](docs/reference/tax-variants.md#planning-a-sale) across
+  wallets with the Austrian indicative tax, including an Alt/Neu designation: a
+  row on Reports, an answer in the search, and an assistant and MCP read.
+- [ ] More quick answers in the search, as `sell 0.5` gives one: converting
+  between BTC, sats and the book's currency, also at a past date, and what a
+  wallet or the whole book is worth after tax. One result row each, local only.
+- [ ] Planned sales, follow-ups: a tax
+  figure for other countries (a rate the user states, then the registry's
+  allowances and holding periods); expected fees; a faster first plan on books above 20,000 entries, where loading the
+  book and finding each wallet's Altbestand take seconds.
+- [ ] Planned sales: stop designating Neubestand at a loss once the year's base is
+  used up. The tax is the same today, but it can take more sales than needed.
+- [ ] Planned sales: rank every asset's Neubestand by its gain. A book that spells
+  Liquid Bitcoin both `LBTC` and `L-BTC` can get a plan that is not the cheapest.
+- [ ] Planned sales with loans: offer collateral that came back to another own
+  wallet (left out today, so the plan understates what can be sold), and check
+  that a loan beside a paired channel open in one wallet does not block.
+- [ ] Per-wallet comparison for Austrian books with BTC/L-BTC swaps that carry
+  their basis (refused today: "Cannot compare wallet pools across Austrian
+  swap links").
 - [ ] Check year menus, export presets and Overview labels against each
   book's tax year and `YYYY-YY` labels.
 - [ ] Give the assistant and MCP `ui.profiles.update` as a mutating, non-reversible
@@ -2601,7 +2637,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   Lightning node checkpoints derived from stored sync state, manual entries,
   CSV import/export, `wallets checkpoints` and `ui.wallets.checkpoints.*`, the
   desktop balance checks (a wallet page's Status card row, the list on its
-  Details tab, a Lightning node's Accounting tab), the wallets
+  Details tab), the wallets
   list mark, one Needs attention row, a readiness warning, and the assistant
   tools `ui_wallets_checkpoints_list|add|remove`
   ([AI](docs/reference/ai.md#balance-checkpoints)).
@@ -2771,6 +2807,20 @@ See [tax countries](docs/reference/tax-countries.md) and
   and an acquisition (exchange Lightning links match platform rows only);
   describe `bark_txid_exact` deposits and splits in the AI reference.
 
+- [ ] Follow-ups to the
+  [Lightning result](docs/reference/lightning-opsec.md#the-lightning-result)
+  (2026-12-23):
+  - An HTLC still open when LND force-closed a channel counts as returned
+    even if the peer claimed it; LND's `resolutions` list tells the two apart.
+  - Core Lightning's `autoclean` removes old forwards: the ledger's routing
+    income for those days can shrink on a later sync, while the report keeps
+    the larger amount.
+  - A cooperative close fee-bumped by LND may charge the mining fee to the
+    side that did not pay it.
+  - LND's own on-chain wallet is counted in the node's balance but its
+    transactions are not booked.
+  - phoenixd and NWC wallets have no result or channel list.
+
 - [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
   (2026-12-02): the binding is set with `wallets update` and the daemon's
   `ui.wallets.update` only. The root rule puts new book functionality in
@@ -2928,6 +2978,44 @@ Remaining:
 
 ## Desktop and handoffs
 
+- [x] Confirm likely own transfers on the timeline with reasons and tax effect,
+  and answer other unexplained payments one at a time, with undo.
+- [x] Show likely missing wallets, proven detours and the end of imported data
+  on the timeline.
+- [x] Follow the coins of a sent payment through unknown wallets on request, and
+  say whether they came back, still sit there or moved on.
+- [ ] Follow a received payment backwards the same way, and let the assistant ask
+  for either behind its usual consent.
+- [ ] Pick the other side of an own transfer directly on the timeline instead of
+  in the Link manually dialog.
+- [ ] Answer several alike payments at once from the timeline.
+- [ ] Color timeline payments by reviewed origin (KYC, no KYC, mixed).
+- [ ] Bind a timeline Undo to exactly what it saved. A joined detour, a declined
+  match and "nothing happened after this date" are taken back by their current
+  record, so an Undo pressed after somebody else changed it takes that back too.
+- [ ] Decline or undo a transfer in parts as one request. The desktop sends one
+  request per part, so closing it in between leaves only some of them changed.
+- [ ] Match timeline payments by Bitcoin network as well. In a book without a
+  network binding, a mainnet send can be suggested with a regtest receipt.
+  Confirming it is already refused.
+- [ ] Keep a followed payment's answer when another chain lookup reads the same
+  transaction again. That replaces the status it is stored in, and the owner
+  has to look it up once more.
+- [ ] Keep the timeline's questions while the undo of a declined match waits for
+  the next journal run, and count a match confirmed from its receiving side in
+  the month it was sent before the list is read again.
+- [ ] Reports from the command line show names by default; only the wealth
+  exports have `--privacy-mode`. Hide names in every report export unless
+  `--include-names` is given, as the desktop does. Done when the CLI, desktop
+  and assistant share one default.
+- [ ] The report preview scrolls only up to five pages; longer reports lay out
+  the whole document again for each page. Keep the finished layout for the
+  open preview and serve pages from it.
+- [ ] Saving a report lays it out again, so it can differ from its preview.
+  Save the previewed document, as the transaction confirmation does.
+- [ ] Transaction kinds (`deposit`, `withdrawal`, `buy`) and some wallet kinds
+  (`custom`, `address`) print as codes in German reports. Give them labels on
+  paper and in XLSX; CSV keeps the codes.
 - [x] Browse the filtered transaction timeline and inspect exchange rates,
   matched movements and possible routes in [Matches](docs/reference/desktop.md#matches-and-transfers).
 

@@ -258,7 +258,7 @@
     "find": "    std::fs::create_dir_all(parent_directory(path))?;\n    // Like `open(\"w\")`",
     "replace": "    // Like `open(\"w\")`",
     "expect_failing": [
-      "lightning_csv_publication_uses_the_report_writer_and_no_registration"
+      "the_csv_has_one_line_per_channel_and_names_no_peer"
     ],
     "rule": "The report CSV writer creates the requested parent directory (88a46b51e)."
   }

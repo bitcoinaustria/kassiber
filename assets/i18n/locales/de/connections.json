@@ -827,122 +827,47 @@
       "refreshing": "Wird aktualisiert",
       "refreshAction": "{{action}}: {{label}}"
     },
-    "noSnapshot": {
-      "title": "Noch kein Node-Snapshot",
-      "description": "Noch keine Node-Daten. Aktualisiere, um Channels, Guthaben und Routing zu laden.",
-      "errorDescription": "Kassiber konnte keinen Node-Snapshot laden: {{message}}"
-    },
-    "loadingSnapshot": {
-      "title": "Node-Snapshot wird geladen",
-      "description": "Kassiber ruft Channels, Liquidität und Routing-Aktivität von diesem Lightning-Node ab."
-    },
     "tabs": {
       "overview": "Übersicht",
       "channels": "Channels",
-      "activity": "Aktivität",
-      "profitability": "Rentabilität",
-      "accounting": "Buchhaltung"
+      "details": "Details"
     },
-    "hero": {
-      "operatorView": "Operator-Ansicht",
-      "snapshotLine": "{{channels}} aktive Channels · {{forwards}} Forwards · {{peers}} Peers",
-      "canSend": "Sendbar",
-      "canReceive": "Empfangbar",
-      "onchainReserve": "On-chain-Reserve",
-      "netRouting": "30-Tage-Routing netto",
-      "remoteCapacity": "Remote-Channel-Guthaben",
-      "localShare": "Sendeseite",
-      "remoteShare": "Empfangsseite",
-      "capacity": "{{value}} Kapazität",
-      "liquidityAria": "{{local}} sat sendbar und {{remote}} sat empfangbar",
-      "viewTransactions": "Aktivität ansehen",
-      "openReports": "Berichte",
-      "signal": {
-        "balanced": "Ausgeglichene Liquidität",
-        "lowReceive": "Niedrige Empfangskapazität",
-        "lowSend": "Niedriges Sendeguthaben",
-        "noActiveChannels": "Keine aktiven Channels"
-      }
-    },
-    "metrics": {
-      "localBalance": "Sendbar",
-      "localBalanceDetail": "{{sat}} sat · {{eur}}",
-      "inboundLiquidity": "Empfangbar",
-      "totalCapacity": "Gesamtkapazität {{capacity}}",
-      "channels": "Channels",
-      "channelsDetail": "{{peers}} Peers · {{closed}} geschlossen",
-      "onChain": "On-chain-Reserve",
-      "localInChannels": "{{percent}} % lokal in Channels",
-      "noChannelLiquidity": "Keine Channel-Liquidität"
-    },
-    "activity": {
-      "title": "Lightning-Aktivität",
-      "description": "Invoices, Zahlungen und geroutete Forwards aus diesem Node-Snapshot.",
-      "invoices": "Invoices",
-      "paid": "bezahlt",
-      "payments": "Zahlungen",
-      "completed": "abgeschlossen",
-      "forwards": "Forwards",
-      "snapshotWindow": "Snapshot-Fenster",
-      "exceptions": "Ausnahmen",
-      "failedExpired": "fehlgeschlagen oder abgelaufen"
-    },
-    "accounting": {
-      "title": "Buchhaltungsstatus",
-      "description": "Wie der Node-Snapshot in Kassibers Transaktions- und Journalansichten abgebildet ist.",
-      "imported": "Importiert",
-      "transactions": "Transaktionen",
-      "bookedInvoices": "Gebuchte Invoices",
-      "finalized": "abgewickelt und endgültig",
-      "nodeEvents": "Node-Ereignisse",
-      "auditTrail": "Aktivitätsnachweis",
-      "viewTransactions": "Transaktionen ansehen",
-      "openJournals": "Journale"
-    },
-    "routing": {
-      "title": "Routing-Zusammenfassung",
-      "description": "{{window}} · {{forwards}} Forwards · {{payments}} Zahlungen · {{rebalances}} Rebalances",
-      "revenue": "Einnahmen",
-      "paymentFees": "Zahlungsgebühren",
-      "rebalanceFees": "Rebalance-Gebühren",
-      "onChainCosts": "On-chain-Kosten",
-      "netProfit": "Nettogewinn"
-    },
-    "channelEconomics": {
-      "title": "Channel-Wirtschaftlichkeit",
-      "description": "Routing-Einnahmen pro Channel verglichen mit der Standardannahme von {{cost}} sat Öffnungskosten.",
-      "peer": "Peer",
-      "forwards": "Forwards",
-      "earned": "Verdient",
-      "openCost": "Öffnungskosten",
-      "state": "Zustand",
-      "covered": "Gedeckt",
-      "notYet": "Noch nicht",
-      "empty": "Keine Channel-Wirtschaftlichkeit gemeldet."
+    "refreshFailed": "Aktualisieren fehlgeschlagen: {{message}}",
+    "result": {
+      "rangeLabel": "Zeitraum",
+      "range": {
+        "30d": "30 T",
+        "ytd": "Heuer",
+        "1y": "1J",
+        "all": "Alle"
+      },
+      "rate": "{{rate}} % im Jahr",
+      "funds": "Auf im Schnitt {{funds}} in deinen Channels",
+      "channel": "Channel",
+      "size": "Größe",
+      "earned": "Verdiente Routing-Gebühren",
+      "rebalancing": "Rebalancing",
+      "mining": "Öffnen und Schließen",
+      "result": "Ergebnis",
+      "unknown_one": "Eine Gebühr fürs Öffnen oder Schließen kennt dein Node nicht, sie fehlt hier.",
+      "unknown_other": "{{count}} Gebühren fürs Öffnen oder Schließen kennt dein Node nicht, sie fehlen hier.",
+      "unknownFee": "unbekannt",
+      "unattributed": "Kein einzelner Channel",
+      "since": "seit {{date}}",
+      "sum": "Seit {{date}}",
+      "openedByPeer": "vom Peer geöffnet",
+      "title": "Ergebnis",
+      "liquidity": "Sendbar, empfangbar",
+      "nothing": "In diesem Zeitraum nichts verdient und nichts bezahlt.",
+      "weekOf": "Woche ab {{date}}",
+      "chartLabel": "Ergebnis im Zeitverlauf, aufsummiert",
+      "notCovered": "In diesem Zeitraum noch nicht aktualisiert."
     },
     "channels": {
       "title": "Channels",
-      "showClosed": "Geschlossene anzeigen ({{value}})",
-      "hideClosed": "Geschlossene ausblenden ({{value}})",
-      "description": "Kapazität, lokales und Remote-Guthaben sowie Gebühren pro Channel. Wähle eine Zeile für Details.",
-      "empty": "Der Node meldet keine Channels.",
-      "peer": "Peer",
-      "balance": "Guthaben",
-      "capacity": "Kapazität",
-      "feePolicy": "Gebühreneinstellungen",
-      "state": "Zustand",
+      "empty": "Noch keine Channels.",
       "openDetail": "Channel-Details für {{peer}} öffnen",
-      "private": "Privat",
-      "remoteOpened": "Remote geöffnet",
-      "privatePeer": "privater Peer",
-      "unannouncedPeer": "nicht angekündigter Channel",
-      "balanceAria": "{{local}} sat lokal von {{capacity}} sat Kapazität",
-      "localLabel": "lokal",
-      "remoteLabel": "remote",
-      "shareOfNode": "{{percent}} % des Nodes",
-      "ppm": "{{value}} ppm",
-      "baseMsat": "Basis {{value}} msat",
-      "forwardsEarned": "{{value}} Forwards · {{earned}}",
+      "balanceAria": "{{send}} sendbar und {{receive}} empfangbar, von {{size}}",
       "closedFallback": "geschlossen"
     },
     "channelState": {
@@ -959,66 +884,26 @@
       "breach": "Breach-Schließung"
     },
     "channelDetail": {
-      "locallyInitiated": "Lokal initiiert",
-      "remoteOpened": "Remote geöffnet",
       "private": "Privat",
-      "capacity": "Kapazität {{capacity}}",
-      "shareOfNode": "{{percent}} % des Nodes",
-      "localBalance": "{{value}} lokal",
-      "remoteBalance": "{{value}} remote",
-      "peer": "Peer",
-      "alias": "Alias",
-      "publicKey": "Public Key",
-      "publicKeyHidden": "Verborgen für unangekündigten Channel",
-      "visibility": "Sichtbarkeit",
-      "privateVisibility": "Privat (nicht angekündigt). Der Peer erscheint als Alias; sein Public Key wird nicht angezeigt.",
       "channel": "Channel",
       "shortChannelId": "Short Channel ID",
-      "shortChannelIdPending": "Bestätigung ausstehend",
-      "fundingOutpoint": "Funding-Outpoint",
       "openFundingTx": "Funding-Transaktion auf mempool.space öffnen",
+      "fundingOutpoint": "Funding-Outpoint",
       "opened": "Geöffnet",
       "closed": "Geschlossen",
-      "lastActivity": "Letzte Aktivität",
       "inFlightHtlcs": "HTLCs in Bearbeitung",
-      "routing": "Routing",
-      "feeRate": "Gebührensatz",
-      "feeRateValue": "{{value}} ppm",
-      "baseFee": "Basisgebühr",
-      "baseFeeValue": "{{value}} msat",
-      "forwardsWindow": "Forwards (Zeitfenster)",
-      "earnedRouting": "Routing-Einnahmen"
-    },
-    "identity": {
-      "title": "Node-Identität",
-      "description": "Read-only-Metadaten vom Lightning-Node.",
-      "alias": "Alias",
       "publicKey": "Public Key",
-      "network": "Netzwerk",
-      "implementation": "Implementierung",
-      "blockHeight": "Blockhöhe",
-      "connectionKind": "Verbindungstyp",
-      "kassiberId": "Kassiber-ID"
-    },
-    "syncStatus": {
-      "title": "Sync-Status",
-      "description": "Read-only-Sync-Zustand für diese Lightning-Verbindung.",
-      "status": "Status",
-      "lastRefresh": "Letzte Aktualisierung",
-      "lastSyncAt": "Letzter Sync",
-      "lastTransaction": "Letzte Transaktion",
-      "importedTransactions": "Importierte Transaktionen"
+      "size": "Größe",
+      "feePolicy": "Gebührensatz",
+      "feePolicyValue": "{{rate}} ppm + {{base}} msat"
     },
     "forwards": {
       "title": "Letzte Forwards",
-      "description": "Durch diesen Node geroutete Zahlungen, neueste zuerst, auch fehlgeschlagene und laufende.",
       "time": "Zeit",
       "route": "Route",
       "amount": "Betrag",
       "fee": "Gebühr",
-      "status": "Status",
-      "feeMsat": "+ {{value}} msat",
-      "feeSat": "+ {{value}} sat"
+      "status": "Status"
     },
     "forwardStatus": {
       "settled": "Abgewickelt",
@@ -1028,7 +913,36 @@
     "sync": {
       "stillScanning": "{{label}} lädt noch Node-Daten. Große Channel-Historien brauchen einen Moment.",
       "failedFallback": "Node-Aktualisierung fehlgeschlagen."
-    }
+    },
+    "neverSynced": "Einmal aktualisieren, um zu sehen, was dieser Node verdient hat und was seine Channels gekostet haben.",
+    "overview": {
+      "open_one": "{{count}} offen",
+      "open_other": "{{count}} offen",
+      "offline_one": "{{count}} offline",
+      "offline_other": "{{count}} offline",
+      "offlineChannel": "Offline",
+      "canSend": "Sendbar",
+      "canReceive": "Empfangbar",
+      "onChain": "On-Chain",
+      "routingFees": "Routing-Gebühren"
+    },
+    "details": {
+      "node": "Node",
+      "book": "In diesem Buch",
+      "alias": "Alias",
+      "publicKey": "Public Key",
+      "network": "Netzwerk",
+      "version": "Version",
+      "blockHeight": "Blockhöhe",
+      "notRead": "Aktualisieren, um Name, Schlüssel und Version des Nodes zu lesen.",
+      "lastRefresh": "Letzte Aktualisierung",
+      "lastTransaction": "Letzte Transaktion",
+      "transactions": "Transaktionen",
+      "kassiberId": "Kassiber-ID"
+    },
+    "neverSyncedCln": "Einmal aktualisieren, um zu sehen, was dieser Node verdient hat und was seine Channels gekostet haben. Core Lightning braucht dafür sein Bookkeeper-Plugin.",
+    "refreshedInPart": "Nur teilweise aktualisiert",
+    "unread": "Dein Node hat {{methods}} nicht beantwortet. Was davon abhängt, fehlt oder stammt von der letzten vollständigen Aktualisierung."
   },
   "utxos": {
     "title": "UTXOs",
@@ -1548,8 +1462,7 @@
         "keysFailedTitle": "Verlauf übernommen, Schlüssel nicht",
         "keysFailedBody": "Wasabi hat die Schlüssel nicht geliefert. Du kannst sie in der Wallet unter „Quellen“ hinzufügen.",
         "errorOffline": "Kassiber ist offline. Schalte den Offline-Modus aus, um Wasabi auf diesem Computer zu lesen.",
-        "errorSettings": "Wasabis Einstellungen lassen sich nicht lesen. Prüfe, ob Wasabi normal startet, und versuche es erneut.",
-        "errorFirst": "Wähle zuerst eine Wallet aus Wasabi."
+        "errorSettings": "Wasabis Einstellungen lassen sich nicht lesen. Prüfe, ob Wasabi normal startet, und versuche es erneut."
       }
     },
     "fileWallet": {
@@ -3066,7 +2979,8 @@
     "invalidName": "Gib jedem Signer einen eigenen Namen mit höchstens 40 Zeichen.",
     "failed": "Die Signer konnten nicht aktualisiert werden. Öffne diese Wallet neu und versuche es noch einmal.",
     "empty": "Noch keine Zahlung geprüft. Öffne eine ausgehende Zahlung, um ihre Signaturen zu prüfen.",
-    "checked": "Geprüfte Zahlungen"
+    "checked": "Geprüfte Zahlungen",
+    "share": "Die Namen der Signer und wer von ihnen die geprüften Zahlungen signiert hat mit dem KI-Provider teilen? Wallet {{wallet}}"
   },
   "usb": {
     "tile": "USB, Datei oder QR-Code",

@@ -827,122 +827,47 @@
       "refreshing": "Refreshing",
       "refreshAction": "{{action}} {{label}}"
     },
-    "noSnapshot": {
-      "title": "No node snapshot yet",
-      "description": "No node data yet. Refresh to load channels, balances and routing.",
-      "errorDescription": "Kassiber could not load a node snapshot: {{message}}"
-    },
-    "loadingSnapshot": {
-      "title": "Loading node snapshot",
-      "description": "Kassiber is fetching channels, liquidity, and routing activity from this Lightning node."
-    },
     "tabs": {
       "overview": "Overview",
       "channels": "Channels",
-      "activity": "Activity",
-      "profitability": "Profitability",
-      "accounting": "Accounting"
+      "details": "Details"
     },
-    "hero": {
-      "operatorView": "Operator view",
-      "snapshotLine": "{{channels}} active channels · {{forwards}} forwards · {{peers}} peers",
-      "canSend": "Can send",
-      "canReceive": "Can receive",
-      "onchainReserve": "On-chain reserve",
-      "netRouting": "30d net routing",
-      "remoteCapacity": "Remote channel balance",
-      "localShare": "send side",
-      "remoteShare": "receive side",
-      "capacity": "{{value}} capacity",
-      "liquidityAria": "{{local}} sat can send and {{remote}} sat can receive",
-      "viewTransactions": "View activity",
-      "openReports": "Reports",
-      "signal": {
-        "balanced": "Balanced liquidity",
-        "lowReceive": "Low receive capacity",
-        "lowSend": "Low send balance",
-        "noActiveChannels": "No active channels"
-      }
-    },
-    "metrics": {
-      "localBalance": "Can send",
-      "localBalanceDetail": "{{sat}} sat · {{eur}}",
-      "inboundLiquidity": "Can receive",
-      "totalCapacity": "Total capacity {{capacity}}",
-      "channels": "Channels",
-      "channelsDetail": "{{peers}} peers · {{closed}} closed",
-      "onChain": "On-chain reserve",
-      "localInChannels": "{{percent}}% local in channels",
-      "noChannelLiquidity": "No channel liquidity"
-    },
-    "activity": {
-      "title": "Lightning activity",
-      "description": "Invoices, payments, and routed forwards reported by this node snapshot.",
-      "invoices": "Invoices",
-      "paid": "paid",
-      "payments": "Payments",
-      "completed": "completed",
-      "forwards": "Forwards",
-      "snapshotWindow": "snapshot window",
-      "exceptions": "Exceptions",
-      "failedExpired": "failed or expired"
-    },
-    "accounting": {
-      "title": "Accounting readiness",
-      "description": "How the node snapshot is represented in Kassiber's transaction and journal surfaces.",
-      "imported": "Imported",
-      "transactions": "transactions",
-      "bookedInvoices": "Booked invoices",
-      "finalized": "settled and final",
-      "nodeEvents": "Node events",
-      "auditTrail": "activity evidence",
-      "viewTransactions": "View transactions",
-      "openJournals": "Journals"
-    },
-    "routing": {
-      "title": "Routing summary",
-      "description": "{{window}} · {{forwards}} forwards · {{payments}} payments · {{rebalances}} rebalances",
-      "revenue": "Revenue",
-      "paymentFees": "Payment fees",
-      "rebalanceFees": "Rebalance fees",
-      "onChainCosts": "On-chain costs",
-      "netProfit": "Net profit"
-    },
-    "channelEconomics": {
-      "title": "Channel economics",
-      "description": "Routing earned per channel compared with the default {{cost}} sat open-cost assumption.",
-      "peer": "Peer",
-      "forwards": "Forwards",
-      "earned": "Earned",
-      "openCost": "Open cost",
-      "state": "State",
-      "covered": "Covered",
-      "notYet": "Not yet",
-      "empty": "No channel economics reported."
+    "refreshFailed": "Refresh failed: {{message}}",
+    "result": {
+      "rangeLabel": "Period",
+      "range": {
+        "30d": "30D",
+        "ytd": "YTD",
+        "1y": "1Y",
+        "all": "All"
+      },
+      "rate": "{{rate}}% a year",
+      "funds": "On {{funds}} in your channels on average",
+      "channel": "Channel",
+      "size": "Size",
+      "earned": "Routing fees earned",
+      "rebalancing": "Rebalancing",
+      "mining": "Opening and closing",
+      "result": "Result",
+      "unknown_one": "One opening or closing fee is not known to your node and is missing here.",
+      "unknown_other": "{{count}} opening or closing fees are not known to your node and are missing here.",
+      "unknownFee": "unknown",
+      "unattributed": "No single channel",
+      "since": "since {{date}}",
+      "sum": "Since {{date}}",
+      "openedByPeer": "opened by the peer",
+      "title": "Result",
+      "liquidity": "Can send, can receive",
+      "nothing": "Nothing earned or paid in this period.",
+      "weekOf": "Week of {{date}}",
+      "chartLabel": "Result over time, summed up",
+      "notCovered": "Not refreshed in this period yet."
     },
     "channels": {
       "title": "Channels",
-      "showClosed": "Show closed ({{value}})",
-      "hideClosed": "Hide closed ({{value}})",
-      "description": "Capacity, local and remote balance, and fees per channel. Select a row for details.",
-      "empty": "No channels reported by the node.",
-      "peer": "Peer",
-      "balance": "Balance",
-      "capacity": "Capacity",
-      "feePolicy": "Fee policy",
-      "state": "State",
+      "empty": "No channels yet.",
       "openDetail": "Open channel detail for {{peer}}",
-      "private": "Private",
-      "remoteOpened": "Remote-opened",
-      "privatePeer": "private peer",
-      "unannouncedPeer": "unannounced channel",
-      "balanceAria": "{{local}} sat local of {{capacity}} sat capacity",
-      "localLabel": "local",
-      "remoteLabel": "remote",
-      "shareOfNode": "{{percent}}% of node",
-      "ppm": "{{value}} ppm",
-      "baseMsat": "base {{value}} msat",
-      "forwardsEarned": "{{value}} forwards · {{earned}}",
+      "balanceAria": "{{send}} can be sent and {{receive}} received, of {{size}}",
       "closedFallback": "closed"
     },
     "channelState": {
@@ -959,66 +884,26 @@
       "breach": "Breach close"
     },
     "channelDetail": {
-      "locallyInitiated": "Locally initiated",
-      "remoteOpened": "Remote-opened",
       "private": "Private",
-      "capacity": "Capacity {{capacity}}",
-      "shareOfNode": "{{percent}}% of node",
-      "localBalance": "{{value}} local",
-      "remoteBalance": "{{value}} remote",
-      "peer": "Peer",
-      "alias": "Alias",
-      "publicKey": "Public key",
-      "publicKeyHidden": "Hidden for unannounced channel",
-      "visibility": "Visibility",
-      "privateVisibility": "Private (unannounced). The peer is shown by alias; its public key is not shown.",
       "channel": "Channel",
       "shortChannelId": "Short channel id",
-      "shortChannelIdPending": "Pending confirmation",
-      "fundingOutpoint": "Funding outpoint",
       "openFundingTx": "Open funding transaction on mempool.space",
+      "fundingOutpoint": "Funding outpoint",
       "opened": "Opened",
       "closed": "Closed",
-      "lastActivity": "Last activity",
       "inFlightHtlcs": "In-flight HTLCs",
-      "routing": "Routing",
-      "feeRate": "Fee rate",
-      "feeRateValue": "{{value}} ppm",
-      "baseFee": "Base fee",
-      "baseFeeValue": "{{value}} msat",
-      "forwardsWindow": "Forwards (window)",
-      "earnedRouting": "Earned routing"
-    },
-    "identity": {
-      "title": "Node identity",
-      "description": "Read-only metadata from the Lightning node.",
-      "alias": "Alias",
       "publicKey": "Public key",
-      "network": "Network",
-      "implementation": "Implementation",
-      "blockHeight": "Block height",
-      "connectionKind": "Connection kind",
-      "kassiberId": "Kassiber ID"
-    },
-    "syncStatus": {
-      "title": "Sync status",
-      "description": "Read-only sync state for this Lightning connection.",
-      "status": "Status",
-      "lastRefresh": "Last refresh",
-      "lastSyncAt": "Last sync at",
-      "lastTransaction": "Last transaction",
-      "importedTransactions": "Imported transactions"
+      "size": "Size",
+      "feePolicy": "Fee policy",
+      "feePolicyValue": "{{rate}} ppm + {{base}} msat"
     },
     "forwards": {
       "title": "Recent forwards",
-      "description": "Payments routed through this node, newest first, including failed and pending ones.",
       "time": "Time",
       "route": "Route",
       "amount": "Amount",
       "fee": "Fee",
-      "status": "Status",
-      "feeMsat": "+ {{value}} msat",
-      "feeSat": "+ {{value}} sat"
+      "status": "Status"
     },
     "forwardStatus": {
       "settled": "Settled",
@@ -1028,7 +913,36 @@
     "sync": {
       "stillScanning": "{{label}} is still loading node data. Large channel histories take a moment.",
       "failedFallback": "Node refresh failed."
-    }
+    },
+    "neverSynced": "Refresh once to see what this node earned and what its channels cost.",
+    "overview": {
+      "open_one": "{{count}} open",
+      "open_other": "{{count}} open",
+      "offline_one": "{{count}} offline",
+      "offline_other": "{{count}} offline",
+      "offlineChannel": "Offline",
+      "canSend": "Can send",
+      "canReceive": "Can receive",
+      "onChain": "On-chain",
+      "routingFees": "Routing fees"
+    },
+    "details": {
+      "node": "Node",
+      "book": "In this book",
+      "alias": "Alias",
+      "publicKey": "Public key",
+      "network": "Network",
+      "version": "Version",
+      "blockHeight": "Block height",
+      "notRead": "Refresh to read the node's name, key and version.",
+      "lastRefresh": "Last refresh",
+      "lastTransaction": "Last transaction",
+      "transactions": "Transactions",
+      "kassiberId": "Kassiber ID"
+    },
+    "neverSyncedCln": "Refresh once to see what this node earned and what its channels cost. Core Lightning needs its bookkeeper plugin for this.",
+    "refreshedInPart": "Refreshed in part",
+    "unread": "Your node did not answer {{methods}}. What depends on it is missing or from the last complete refresh."
   },
   "utxos": {
     "title": "UTXOs",
@@ -1548,8 +1462,7 @@
         "keysFailedTitle": "History taken over, keys not",
         "keysFailedBody": "Wasabi did not return the keys. You can add them in the wallet under “Sources”.",
         "errorOffline": "Kassiber is offline. Turn off offline mode to read the Wasabi on this computer.",
-        "errorSettings": "Wasabi's settings could not be read. Check that Wasabi opens normally, then try again.",
-        "errorFirst": "Pick a wallet from Wasabi first."
+        "errorSettings": "Wasabi's settings could not be read. Check that Wasabi opens normally, then try again."
       }
     },
     "fileWallet": {
@@ -2743,20 +2656,20 @@
         "details": [
           "Needs a key with only Enable Reading; a key that can trade, transfer or withdraw is refused",
           "Fiat BTC buys and Converts keep their exact execution value; deposits, withdrawals and BTC income import too",
-        "For a complete history including spot trades, use the Transaction History CSV instead of the API.",
+          "For a complete history including spot trades, use the Transaction History CSV instead of the API.",
           "Kassiber contacts Binance when you check the key, import your history or refresh the connection."
         ]
       },
       "binance-history": {
-      "title": "Binance Transaction History",
-      "description": "Binance's complete ledger, spot trades included, from its Transaction History export.",
-      "details": [
-        "Export all statements under Orders → Transaction History and import each file unchanged",
-        "Spot trades, Converts, deposits, withdrawals and Earn rewards import; other crypto assets follow the wallet's asset scope",
-        "Use it instead of the Binance API connection, not beside it: the export has no ids to match the API's rows"
-      ]
-    },
-    "binance": {
+        "title": "Binance Transaction History",
+        "description": "Binance's complete ledger, spot trades included, from its Transaction History export.",
+        "details": [
+          "Export all statements under Orders → Transaction History and import each file unchanged",
+          "Spot trades, Converts, deposits, withdrawals and Earn rewards import; other crypto assets follow the wallet's asset scope",
+          "Use it instead of the Binance API connection, not beside it: the export has no ids to match the API's rows"
+        ]
+      },
+      "binance": {
         "title": "Binance CSV",
         "description": "BTC supplemental rows from Binance exports.",
         "details": [
@@ -3066,7 +2979,8 @@
     "invalidName": "Give each signer a different name of up to 40 characters.",
     "failed": "The signers couldn't be updated. Reopen this wallet and try again.",
     "empty": "No payment checked yet. Open an outgoing payment to check its signatures.",
-    "checked": "Checked payments"
+    "checked": "Checked payments",
+    "share": "Share the signer names and which of them signed the checked payments with the AI provider? Wallet {{wallet}}"
   },
   "usb": {
     "tile": "USB, file or QR code",

@@ -55,7 +55,7 @@ impl ToolEntry {
         self.kind_class == KindClass::Mutating
             || self.egresses
             || self.name == "ui.source_funds.evidence.inspect"
-            || self.name == "ui.wallets.addresses"
+            || crate::consent::private_wallet_read(&self.name)
             || crate::consent::book_set_read(&self.name)
     }
 

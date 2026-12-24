@@ -1724,6 +1724,44 @@ fn sharing_addresses_always_shows_the_range_and_waits_for_consent() {
 }
 
 #[test]
+fn sharing_signers_waits_for_each_answer_even_with_full_access() {
+    for (name, args, id) in [
+        (
+            "ui_transactions_signatures",
+            r#"{"transaction":"payment-7"}"#,
+            "payment-7",
+        ),
+        ("ui_wallets_signers", r#"{"wallet":"treasury"}"#, "treasury"),
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call_with("signers", name, args)], None),
+                answer("ok"),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        host.on_record = Some(answer_consent(&registry, "signers", "deny"));
+        let task = turn(&provider, &registry, TOOLS);
+        task.chat.consent.set_permission_mode("full_access");
+        Worker::new(task).run(&mut host);
+        let card = consent_card(&host, "signers");
+        assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
+        let summary = kassiber_envelope::py_str(get(&card, "summary").unwrap());
+        for detail in [id, "names", "provider"] {
+            assert!(summary.contains(detail), "{summary}");
+        }
+        assert_eq!(
+            get(&host.result("signers"), "reason"),
+            Some(&s("user_denied"))
+        );
+    }
+}
+
+#[test]
 fn full_access_still_requires_each_account_group_decision() {
     for (name, args, warning) in [
         (

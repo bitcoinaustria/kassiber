@@ -148,7 +148,7 @@ fn coinosv3_sample_books_every_spending_type_and_leaves_savings_out() {
     assert!(send.get("address").is_none());
     let tags: String = conn
         .query_row(
-            "SELECT group_concat(g.code, ',') FROM transaction_tags t JOIN tags g ON g.id=t.tag_id JOIN transactions x ON x.id=t.transaction_id WHERE x.external_id LIKE 'coinosv3:spent-elsewhere:%'",
+            "SELECT group_concat(g.code, ',' ORDER BY g.code) FROM transaction_tags t JOIN tags g ON g.id=t.tag_id JOIN transactions x ON x.id=t.transaction_id WHERE x.external_id LIKE 'coinosv3:spent-elsewhere:%'",
             [],
             |r| r.get(0),
         )

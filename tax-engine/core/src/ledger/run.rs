@@ -61,7 +61,7 @@ use super::request::{Country, Direction, LedgerRequest, Policy, Row, Wallet, SCH
 use super::response::{
     CarriedRow, EntryInputOut, EventOut, Inner, InnerClass, LedgerResponse, NormalizedOut,
     PrepareFailure, PrepareResponse, PreparedAssetOut, PreparedOut, QuarantineOut, RailCarryOut,
-    Stage, StagedError, SwapLinksOut, TransferOut,
+    RegimeFlows, Stage, StagedError, SwapLinksOut, TransferOut,
 };
 use super::swaplinks::{self, Selection};
 use super::walk::{walk, Walked};
@@ -622,7 +622,7 @@ pub(crate) fn ledger_with(
                 .map_err(|error| StagedError::new(Stage::Validate, error))?;
             drop(span);
             let _compute = crate::timing::span("compute");
-            compute(book, assets)?
+            compute(book, &stages, assets)?
         }
     }
     .into_iter();
@@ -739,6 +739,23 @@ pub(crate) fn lot_assets<'s>(book: &Book, stages: &'s [Stages]) -> Vec<ParsedAss
         .collect()
 }
 
+/// What each move of a planning run carried of Alt and Neu, by its out row.
+/// The filing path reads no move this way, so it gets none.
+fn regime_flows<'s>(book: &Book<'s>, stages: &'s [Stages]) -> HashMap<&'s str, &'s RegimeFlows> {
+    if book.scenario.is_none() {
+        return HashMap::new();
+    }
+    stages
+        .iter()
+        .filter_map(|stages| stages.walked.as_ref())
+        .flat_map(|walked| &walked.audit)
+        .filter_map(|audit| {
+            let pair = &book.request.intra_pairs[audit.pair];
+            Some((pair.out.as_str(), audit.regime_flows.as_ref()?))
+        })
+        .collect()
+}
+
 /// The lot engine over `assets`, the assets with an inbound entry, in
 /// order (`_rp2_asset_states_from_prepared`, `adapter.py:1321-1379`): the
 /// method gate and the multi-asset hook (Austria's swap runner, when the
@@ -746,6 +763,7 @@ pub(crate) fn lot_assets<'s>(book: &Book, stages: &'s [Stages]) -> Vec<ParsedAss
 /// result per asset, in order.
 pub(crate) fn compute(
     book: &Book,
+    stages: &[Stages],
     assets: Vec<ParsedAsset<'_>>,
 ) -> Result<Vec<AssetOutput>, StagedError> {
     let policy = &book.request.policy;
@@ -799,13 +817,16 @@ pub(crate) fn compute(
         .iter()
         .filter_map(|id| book.wallet_label(id).map(str::to_owned))
         .collect();
+    let flows = regime_flows(book, stages);
     par::map(&assets, 1, |parsed| {
         let borrowed = ParsedAsset {
             asset: parsed.asset.clone(),
             entries: Cow::Borrowed(&parsed.entries),
         };
         if let Some(variant) = book.scenario {
-            if let Some(out) = variant.compute(parsed, country, method, policy.pool_scope)? {
+            if let Some(out) =
+                variant.compute(parsed, &flows, country, method, policy.pool_scope)?
+            {
                 return Ok(out);
             }
         }

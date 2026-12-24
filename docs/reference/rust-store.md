@@ -374,7 +374,9 @@ The actual keyed connection must then carry that database ID. Old path-keyed
 and shared-service items grant no authority. Manual and brokered modes do
 not read a remembered item. Native-store failures never permit file fallback.
 
-`rusqlite=0.40.1` uses bundled SQLCipher, backup and functions. Linux and
+`rusqlite=0.44.0` uses bundled SQLCipher 4.21.0 (SQLite 3.54.1), backup and functions.
+Check the SQLite release inside SQLCipher on every update: `rusqlite` can name a
+newer SQLite than the one its SQLCipher feature compiles. Linux and
 Windows select `bundled-sqlcipher-vendored-openssl`; macOS selects
 `bundled-sqlcipher` (CommonCrypto, when no build-time OpenSSL override is set).
 The two codecs may embed different SQLite releases; the coexistence journal

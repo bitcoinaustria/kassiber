@@ -8,7 +8,10 @@ network. The binding is immutable. Switching active books changes scope; it neve
 
 Existing books start unbound. Local historical inspection remains available.
 Accounting and report preparation reject mixed or contradictory histories.
-External chain-analysis acquisition requires an explicit binding. A binding
+External chain-analysis acquisition requires an explicit binding. The one
+exception is following a single payment on an owner's press: on a public network
+the payment names its network and the server has to prove the same genesis, so
+an unbound book can use it. Regtest always needs the binding. A binding
 neither authorizes network requests nor converts declared scope into ownership,
 confirmed transactions, native observer evidence, or tax evidence.
 

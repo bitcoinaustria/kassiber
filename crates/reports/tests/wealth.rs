@@ -536,13 +536,16 @@ fn privacy_mode_redacts_wallets_and_txids_across_wealth_e1kv_and_handoff() {
         UPDATE profiles SET last_processed_tx_count = 4 WHERE id = 'prof-at';
         INSERT INTO transactions(
             id, workspace_id, profile_id, wallet_id, fingerprint, external_id, occurred_at,
-            direction, asset, amount, fee, fiat_value, excluded, created_at
+            direction, asset, amount, fee, fiat_value, excluded, created_at, note, description
         ) VALUES (
             'tx-sell-2025', 'ws-1', 'prof-at', 'w-hot', 'fp-sell',
             'deadbeef1234567890abcdef1234567890abcdef1234567890abcdef12345678',
             '2025-07-01T12:00:00Z', 'outbound', 'BTC',
-            10000000000, 0, 8000.0, 0, '2025-07-01T12:00:00Z'
+            10000000000, 0, 8000.0, 0, '2025-07-01T12:00:00Z', 'Rent to Jane Roe', 'Paid to Joe Bloggs'
         );
+        INSERT INTO tags(id, workspace_id, profile_id, code, label, created_at) VALUES
+            ('tag-1', 'ws-1', 'prof-at', 'landlord', 'Landlord', '2025-07-01T12:00:00Z');
+        INSERT INTO transaction_tags(transaction_id, tag_id) VALUES ('tx-sell-2025', 'tag-1');
         INSERT INTO journal_entries(
             id, workspace_id, profile_id, wallet_id, transaction_id, occurred_at,
             entry_type, asset, quantity, fiat_value, proceeds, cost_basis, gain_loss,
@@ -619,6 +622,24 @@ fn privacy_mode_redacts_wallets_and_txids_across_wealth_e1kv_and_handoff() {
         !tx_csv.contains("Sparrow") && !tx_csv.contains("Coldcard"),
         "transactions.csv must not leak wallet names in privacy_mode"
     );
+    // Notes, descriptions and tags can name people. They appear only in a
+    // report that shows names.
+    let named_out = kassiber_reports::export_request::execute(
+        conn,
+        "ui.reports.export_austrian_e1kv_csv",
+        &dict([("year", Value::Int(2025.into()))]),
+        dir.path(),
+        &Fixed,
+    )
+    .unwrap();
+    let named_csv = std::fs::read_to_string(
+        std::path::PathBuf::from(py_str(field(&named_out, "dir"))).join("transactions.csv"),
+    )
+    .unwrap();
+    for name in ["Rent to Jane Roe", "Paid to Joe Bloggs", "landlord"] {
+        assert!(named_csv.contains(name), "{name}: {named_csv}");
+        assert!(!tx_csv.contains(name), "{name}: {tx_csv}");
+    }
     assert!(tx_csv.contains("Eigenverwahrung"));
     let manifest = std::fs::read_to_string(csv_dir.join("manifest.json")).unwrap();
     assert!(manifest.contains("\"privacy_mode\": true"));

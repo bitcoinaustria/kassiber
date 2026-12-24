@@ -178,6 +178,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.wallets.groups.activity ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
     ui.wallets.addresses
+    ui.transactions.signatures ui.wallets.signers
     ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review
     ui.backends.list ui.backends.options ui.backends.public_defaults
     ui.backends.settings.list
@@ -191,7 +192,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.btcpay.provenance.links ui.transactions.commercial_context
     ui.documents.list ui.journals.snapshot ui.journals.events.list ui.journals.verify
     ui.journals.quarantine ui.journals.transfers.list ui.transfers.suggest ui.transfers.dismissals.list
-    ui.transfers.list ui.transfers.pair_options ui.transfers.payouts.list
+    ui.transfers.list ui.transfers.pair_options ui.chain_analysis.follow.plan ui.transfers.payouts.list
     ui.transfers.components.list ui.transfers.components.get
     ui.transfers.components.plan ui.custody.coverage.snapshot
     ui.custody.lineage.snapshot ui.custody.gaps.list
@@ -221,7 +222,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.chain_analysis.watches.create ui.chain_analysis.watches.configure ui.chain_analysis.watches.delete ui.chain_analysis.watches.acknowledge ui.chain_analysis.watches.evaluate
     ui.chain_analysis.sources.authorize ui.chain_analysis.sources.revoke ui.chain_analysis.sources.run
     ui.chain_analysis.datasets.import ui.chain_analysis.datasets.import.start ui.chain_analysis.datasets.revoke ui.chain_analysis.datasets.discard ui.chain_analysis.datasets.discard.start
-    ui.chain_analysis.cases.save ui.chain_analysis.cases.delete ui.chain_analysis.labels.upsert ui.chain_analysis.labels.delete ui.chain_analysis.labels.import ui.chain_analysis.acquire.apply
+    ui.chain_analysis.cases.save ui.chain_analysis.cases.delete ui.chain_analysis.labels.upsert ui.chain_analysis.labels.delete ui.chain_analysis.labels.import ui.chain_analysis.acquire.apply ui.chain_analysis.follow.start
     ui.transactions.export_csv ui.transactions.export_xlsx ui.diagnostics.replay_bundle.export
     ui.transactions.export_platform_csv
     ui.reports.capital_gains ui.reports.summary ui.reports.balance_sheet
@@ -305,9 +306,9 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.chat.sessions.delete ui.chat.sessions.clear ui.chat.history.configure
     ui.agent_access.configure ui.agent_access.unlock ui.agent_access.lock
     ui.agent_access.pairing
-    ui.transactions.signatures ui.transactions.signatures.verify
-    ui.wallets.signers ui.wallets.signers.rename
-    ui.wallets.read_public_export ui.wallets.output_descriptor ui.transactions.raw ui.wallets.labels
+    ui.transactions.signatures.verify ui.wallets.signers.rename
+    ui.wallets.read_public_export ui.wallets.output_descriptor ui.transactions.raw
+    ui.wallets.labels
     wallets.reveal_descriptor backends.reveal_token daemon.shutdown
 ";
 

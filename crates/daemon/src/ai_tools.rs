@@ -738,9 +738,10 @@ fn native_read(
         return daemon.book_mut()?.evidence_summary(raw);
     }
     if kind == "ui.wallets.identify"
-        || kind == "ui.wallets.addresses"
+        || kassiber_ai::consent::private_wallet_read(kind)
         || kind == "ui.wallets.balance_trace"
         || kind == "ui.wallets.spend_cost"
+        || kind == "ui.reports.plan_sale"
     {
         return daemon.book_mut()?.service(kind, raw);
     }

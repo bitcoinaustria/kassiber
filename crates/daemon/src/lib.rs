@@ -137,6 +137,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.loans.review",
     "ui.loans.apply",
     "ui.transfers.pair_options",
+    "ui.chain_analysis.follow.plan",
+    "ui.chain_analysis.follow.start",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",
     "ui.profiles.settings",
@@ -1071,12 +1073,11 @@ impl Daemon {
         }
         let mut args = get(request, "args").cloned();
         let mut checked_scope = None;
-        let exclusion_undo = kind_text == "ui.transactions.history.revert"
-            && args
-                .as_ref()
-                .and_then(|a| get(a, "require_current_exclusion"))
-                .is_some();
-        if (exclusion_undo
+        let guarded_undo = kind_text == "ui.transactions.history.revert"
+            && args.as_ref().is_some_and(|a| {
+                get(a, "require_current").is_some() || get(a, "require_current_exclusion").is_some()
+            });
+        if (guarded_undo
             || kassiber_wallets::signature_checks::KINDS.contains(&kind_text.as_str())
             || matches!(
                 kind_text.as_str(),
@@ -1128,18 +1129,20 @@ impl Daemon {
                 }
                 // Private reads recheck scope in the observer snapshot. Wallet
                 // mutations also need to know that the caller bound its target.
-                if !matches!(
-                    kind_text.as_str(),
-                    "ui.wallets.addresses"
-                        | "ui.reports.private_origins"
-                        | "ui.wallets.update"
-                        | "ui.profiles.separate_plan"
-                        | "ui.profiles.separate"
-                        | "ui.wallets.delete"
-                        | "ui.wallets.add_key"
-                        | "ui.wallets.remove_key"
-                        | "ui.wallets.merge"
-                ) {
+                if !kassiber_wallets::signature_checks::KINDS.contains(&kind_text.as_str())
+                    && !matches!(
+                        kind_text.as_str(),
+                        "ui.wallets.addresses"
+                            | "ui.reports.private_origins"
+                            | "ui.wallets.update"
+                            | "ui.profiles.separate_plan"
+                            | "ui.profiles.separate"
+                            | "ui.wallets.delete"
+                            | "ui.wallets.add_key"
+                            | "ui.wallets.remove_key"
+                            | "ui.wallets.merge"
+                    )
+                {
                     args = Some(Value::Dict(
                         pairs
                             .iter()

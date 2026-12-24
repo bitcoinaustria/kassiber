@@ -156,6 +156,9 @@ pub(crate) fn fallback<'a>(a: &'a Value, b: &'a Value) -> &'a Value {
     }
 }
 pub(crate) fn number(text: &str) -> Result<Value, Refusal> {
+    // A Decimal that rounds to zero keeps its sign, but Python's int has one
+    // zero, and serde_json keeps "-0" as written.
+    let text = if text == "-0" { "0" } else { text };
     serde_json::from_str(text).map_err(|e| Refusal::new("ValueError", e.to_string()))
 }
 pub(crate) fn pyjson(value: &Value, compact: bool) -> Result<String, Refusal> {

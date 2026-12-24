@@ -199,7 +199,6 @@ pub fn profile(c: &Connection, id: &str) -> Result<Value, Refusal> {
     let mut statement = c.prepare("SELECT * FROM profiles WHERE id=?")?;
     let names = statement
         .column_names()
-        .into_iter()
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let mut rows = statement.query([id])?;

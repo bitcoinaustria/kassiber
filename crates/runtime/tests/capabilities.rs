@@ -245,6 +245,14 @@ fn tables_match_python() {
         ("ui.backends.certificate.trust", "ui.backends.delete"),
         // Which ways two transactions may be linked: a read beside the pair list.
         ("ui.transfers.pair_options", "ui.transfers.list"),
+        (
+            "ui.chain_analysis.follow.plan",
+            "ui.chain_analysis.acquire.plan",
+        ),
+        (
+            "ui.chain_analysis.follow.start",
+            "ui.chain_analysis.acquire.apply",
+        ),
         // Any book's settings and choices: a read beside the books snapshot.
         ("ui.profiles.settings", "ui.profiles.snapshot"),
         ("ui.projects.rename", "ui.projects.create"),
@@ -303,13 +311,13 @@ fn tables_match_python() {
         ("ui.wallets.groups.options", "ui.wallets.list"),
         ("ui.wallets.groups.save", "ui.attachments.add"),
         ("ui.wallets.groups.dissolve", "ui.attachments.add"),
-        // Signer names and key fingerprints stay in the paired desktop.
-        ("ui.transactions.signatures", "wallets.reveal_descriptor"),
+        // Agents read checks and names; checking and naming stay in the desktop.
+        ("ui.transactions.signatures", "ui.wallets.addresses"),
         (
             "ui.transactions.signatures.verify",
             "wallets.reveal_descriptor",
         ),
-        ("ui.wallets.signers", "wallets.reveal_descriptor"),
+        ("ui.wallets.signers", "ui.wallets.addresses"),
         ("ui.wallets.signers.rename", "wallets.reveal_descriptor"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.addresses", "ui.wallets.utxos"),

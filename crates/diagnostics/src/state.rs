@@ -15,7 +15,6 @@ fn rows(conn: &Connection, sql: &str) -> Result<Vec<Value>> {
     let mut statement = conn.prepare(sql).map_err(sql_error)?;
     let names = statement
         .column_names()
-        .iter()
         .map(|n| n.to_string())
         .collect::<Vec<_>>();
     let values = statement

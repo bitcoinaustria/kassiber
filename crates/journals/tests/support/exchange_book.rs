@@ -151,9 +151,13 @@ pub fn stamp_observed(
 }
 
 pub fn run_journals(conn: &Connection) {
+    run_journals_as(conn, "generic", "FIFO");
+}
+
+pub fn run_journals_as(conn: &Connection, country: &str, method: &str) {
     let mut prebuild = TestPrebuild(json!({
         "id": "p", "workspace_id": "w", "label": "Main", "fiat_currency": "EUR",
-        "tax_country": "generic", "tax_long_term_days": 365, "gains_algorithm": "FIFO",
+        "tax_country": country, "tax_long_term_days": 365, "gains_algorithm": method,
         "require_coarse_review": 0, "bitcoin_rail_carrying_value": 1,
         "cost_basis_pool_scope": "global", "journal_input_version": 1,
     }));

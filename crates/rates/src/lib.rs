@@ -286,7 +286,7 @@ pub fn set_manual(conn: &Connection, args: &Value) -> Result<Value> {
 }
 fn row_value(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let mut entries = Vec::new();
-    for (i, name) in row.as_ref().column_names().iter().enumerate() {
+    for (i, name) in row.as_ref().column_names().enumerate() {
         let value = match row.get_ref(i)? {
             ValueRef::Null => Value::Null,
             ValueRef::Integer(n) => Value::from(n),
@@ -300,7 +300,7 @@ fn row_value(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
                 ))
             }
         };
-        entries.push((kassiber_pyjson::Key::from(*name), value));
+        entries.push((kassiber_pyjson::Key::from(name), value));
     }
     Ok(Value::Dict(entries))
 }
