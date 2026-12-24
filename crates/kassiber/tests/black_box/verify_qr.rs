@@ -382,6 +382,18 @@ fn a_proven_report_opens_again_and_a_changed_one_does_not() {
     }
     assert_eq!(names(&out).len(), 4);
 
+    // The name fits, the longer one of its QR image does not.
+    let long = out.join(format!("{}.xlsx", "n".repeat(245)));
+    let lost = book.machine(&[
+        "reports",
+        "export-xlsx",
+        "--file",
+        long.to_str().unwrap(),
+        "--proof",
+    ]);
+    assert_eq!(lost.json()["error"]["code"], "proof_not_saved");
+    assert_eq!(names(&out).len(), 4);
+
     // The desktop leaves names out by default. The totals stay the same.
     let kinds = ["ui.reports.export_csv", "ui.reports.export_xlsx"];
     let requests: Vec<Value> = kinds

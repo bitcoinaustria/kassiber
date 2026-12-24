@@ -78,7 +78,9 @@ refuses with `proof_names_deposit`.
 For a source of funds the exporter asks the Electrum servers the wallets
 already sync from for transactions, headers and Merkle branches the book does
 not hold. See [external requests](privacy-and-security.md#external-requests-complete-list).
-Everything else is offline.
+Each server is asked only about the wallet that syncs with it. A path through a
+wallet that has never synced gets no proof, because no other server may learn of
+it. Everything else is offline.
 
 ## How it works
 

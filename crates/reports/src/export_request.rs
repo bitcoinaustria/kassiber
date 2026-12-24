@@ -680,8 +680,15 @@ mod proof {
             )?;
             if let Some(image) = self.image {
                 let code = image.publish(&p.target.path);
+                // The image holds the only copy of this proof. The report was
+                // not there before, so without the proof it goes again.
                 if text(&code, "status") != "created" {
-                    replace(&mut result, "proof", Value::Bool(false));
+                    let _ = std::fs::remove_file(&p.target.path);
+                    return Err(AppError::new(
+                        "proof_not_saved",
+                        "The QR image that carries the proof could not be saved, so nothing was exported",
+                    )
+                    .with_hint("Choose a shorter file name or another folder."));
                 }
                 replace(&mut result, "verify_qr", code);
             }

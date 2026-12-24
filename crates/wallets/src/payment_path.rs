@@ -476,10 +476,12 @@ struct Servers<'a> {
 }
 
 impl Servers<'_> {
+    /// No other server may stand in: it would learn of a wallet it never saw.
     fn of(&mut self, name: Option<&str>) -> Result<&mut Server> {
         let name = name
-            .or_else(|| self.configured.keys().next().map(String::as_str))
-            .ok_or_else(mismatch)?
+            .ok_or_else(|| {
+                refused("A transaction on this path belongs to a wallet that has not synced with a server yet")
+            })?
             .to_owned();
         if !self.open.contains_key(&name) {
             let backend = self.configured.get(&name).ok_or_else(mismatch)?;
@@ -523,9 +525,10 @@ fn collect(plan: Plan, connect: &dyn Fn(&Value) -> Result<Ask>) -> Result<Eviden
             ));
         }
         let entry = known.get_mut(&txid).ok_or_else(mismatch)?;
+        let own = entry.server.clone();
         let tx = match entry.raw.take() {
             Some(tx) => tx,
-            None => servers.of(entry.server.as_deref())?.transaction(txid)?,
+            None => servers.of(own.as_deref())?.transaction(txid)?,
         };
         let spent: BTreeSet<Txid> = tx.input.iter().map(|i| i.previous_output.txid).collect();
         let mut before: Vec<Txid> = spent
@@ -538,8 +541,11 @@ fn collect(plan: Plan, connect: &dyn Fn(&Value) -> Result<Ask>) -> Result<Eviden
             if spent.contains(from) {
                 continue;
             }
-            let server = known[from].server.clone();
-            let steps = servers.of(server.as_deref())?.bridge(*from, &tx)?;
+            // The payment's own server already knows what it spends.
+            let steps = match &own {
+                Some(own) => servers.of(Some(own))?.bridge(*from, &tx)?,
+                None => vec![],
+            };
             let Some(last) = steps.last().map(Transaction::compute_txid) else {
                 stated.push(*from);
                 before.push(*from);
@@ -549,7 +555,7 @@ fn collect(plan: Plan, connect: &dyn Fn(&Value) -> Result<Ask>) -> Result<Eviden
             for step in steps {
                 let entry = known.entry(step.compute_txid()).or_default();
                 entry.raw.get_or_insert(step);
-                entry.server = entry.server.take().or_else(|| server.clone());
+                entry.server = entry.server.take().or_else(|| own.clone());
             }
             before.push(last);
         }
@@ -786,7 +792,17 @@ mod tests {
         let deposit = own.last().unwrap();
         let sats = deposit.output[0].value.to_sat() as i64;
         Plan {
-            known: own.iter().map(|tx| (id(tx), Known::default())).collect(),
+            known: own
+                .iter()
+                .map(|tx| {
+                    let server = Some("own".into());
+                    let entry = Known {
+                        server,
+                        ..Known::default()
+                    };
+                    (id(tx), entry)
+                })
+                .collect(),
             paired: links,
             servers: BTreeMap::from([("own".into(), json!({}))]),
             network: "regtest".into(),
@@ -838,6 +854,21 @@ mod tests {
         // The search stays small when it leads nowhere.
         let fetched = asked.iter().filter(|q| q.contains("transaction.get "));
         assert!(fetched.count() <= 3 + BRIDGE_FETCHES);
+    }
+
+    #[test]
+    fn a_wallet_without_a_server_is_told_to_nobody() {
+        let imported = pay(&[elsewhere(1)], &[90]);
+        let deposit = pay(&[(imported.compute_txid(), 0)], &[60]);
+        let mut plan = planned(&[&imported, &deposit], &[]);
+        let entry = plan.known.get_mut(&imported.compute_txid()).unwrap();
+        entry.server = None;
+        entry.height = Some(1);
+        entry.raw = Some(imported.clone());
+        let (refused, asked) = run(plan, &[imported.clone(), deposit]);
+        assert_eq!(refused.err().unwrap().code, "proof_input_refused");
+        let id = imported.compute_txid().to_string();
+        assert!(!asked.iter().any(|question| question.contains(&id)));
     }
 
     #[test]
