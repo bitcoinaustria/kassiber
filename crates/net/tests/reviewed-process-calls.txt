@@ -52,6 +52,7 @@ crates/wallets/src/coverage/tests.rs|a_fifo_in_place_of_the_remembered_file_neve
 # test in its scratch tree, killing its own timed-out child), the repository
 # contract test's git ls-files.
 # The notarization workflow step under local git/gh mocks only; no network.
+crates/repo-checks/tests/finalize_draft_tag.rs|run_step|let mut command = Command::new("/bin/bash");
 crates/repo-checks/tests/macos_candidate_workflow.rs|run|let mut command = Command::new("/bin/bash");
 crates/mutation-check/src/runner.rs|worktree_files|let output = Command::new("git")
 crates/mutation-check/src/runner.rs|run_command|let _ = Command::new("kill").arg("-9").arg(id.to_string()).status();
