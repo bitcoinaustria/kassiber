@@ -1254,6 +1254,12 @@ keys. Checking an export is local. Sync after saving is opt-in.
 A new Bitcoin or Liquid wallet starts on the server that most of the book's
 active wallets use, or on the default server. Choosing a server contacts none.
 
+**More → Wallet icon** gives a wallet a picture and a color. It replaces the
+logo in the wallet list, in the sidebar and on the wallet's page. The choice
+stays on this device, in the desktop preferences: two numbers under a hash of
+the book and the wallet, without a name. Hiding amounts shows the usual logo
+again, and **Use default** removes the choice.
+
 For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
 show the checksummed public descriptor as text or QR, copy it for 30 seconds,
 or save it to a new `.txt` file. Large descriptors use rotating BBQr frames

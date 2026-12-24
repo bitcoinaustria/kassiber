@@ -3067,5 +3067,24 @@
       "busy": "In use by another app",
       "multiple": "Disconnect all but one device of this type and search again."
     }
+  },
+  "icon": {
+    "title": "Wallet icon",
+    "reset": "Use default",
+    "picture": "Picture",
+    "color": "Color",
+    "vault": "Vault",
+    "everyday": "Everyday",
+    "savings": "Savings",
+    "company": "Company",
+    "donations": "Donations",
+    "multisig": "Multisig",
+    "hardware": "Hardware",
+    "amber": "Amber",
+    "mint": "Mint",
+    "blue": "Blue",
+    "violet": "Violet",
+    "rose": "Rose",
+    "slate": "Slate"
   }
 }

@@ -183,6 +183,7 @@ fn apply(app: &mut App, p: &UiPrefs) {
     a.ai_features = p.ai_features;
     a.alpha_visible = p.alpha_visible;
     a.right_panel_open = p.right_panel_open;
+    a.wallet_icons = p.wallet_icons.clone();
     let s = &mut app.settings.prefs;
     s.clear_clipboard = p.clear_clipboard;
     s.desktop_notifications = p.desktop_notifications;
@@ -439,6 +440,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             .collect(),
         book_periods: store.book_periods.clone(),
         pinned_books: store.pinned_books.clone(),
+        wallet_icons: a.wallet_icons.clone(),
         table_sorts,
         chart_lens: app.chart.lens,
         chart_series: app.chart.vis,

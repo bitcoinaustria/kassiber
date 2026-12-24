@@ -119,6 +119,8 @@ pub struct UiPrefs {
     pub book_periods: BTreeMap<String, String>,
     /// Local display order only. Each entry hashes the data root and profile ID together.
     pub pinned_books: Arc<BTreeSet<String>>,
+    /// Rune only (`walletIcons`): [`wallet_key`] → the picture chosen for the wallet.
+    pub wallet_icons: Arc<BTreeMap<String, crate::wallets::icon::Choice>>,
     /// `tableSorts`: table → remembered sort (`None` = deliberately unsorted). Absent tables
     /// keep their own default.
     pub table_sorts: BTreeMap<&'static str, Option<Sort>>,
@@ -193,6 +195,7 @@ impl Default for UiPrefs {
             chart_series: crate::chart::Lens::ALL.map(crate::chart::Visible::of),
             book_periods: BTreeMap::new(),
             pinned_books: Default::default(),
+            wallet_icons: Default::default(),
             table_sorts: BTreeMap::new(),
             holdings_view: HoldingsView::default(),
             overview_layout: Default::default(),
@@ -451,6 +454,18 @@ impl UiPrefs {
                     .map(str::to_owned)
                     .collect(),
             ),
+            wallet_icons: Arc::new(
+                ui["walletIcons"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter(|(k, _)| is_book_key(k))
+                    .filter_map(|(k, v)| {
+                        let icon = serde_json::from_value(v.clone()).ok()?;
+                        crate::wallets::icon::valid(icon).then(|| (k.clone(), icon))
+                    })
+                    .collect(),
+            ),
             table_sorts,
             holdings_view: HoldingsView::from_json(&ui["holdingsView"]),
             overview_layout: crate::overview::grid::model::Layout::from_json(&ui["overviewLayout"]),
@@ -590,6 +605,7 @@ impl UiPrefs {
         ui.insert("chartSeries".into(), Value::Object(series));
         ui.insert("bookChartPeriods".into(), json!(self.book_periods));
         ui.insert("pinnedBooks".into(), json!(&*self.pinned_books));
+        ui.insert("walletIcons".into(), json!(&*self.wallet_icons));
         let mut sorts = Map::new();
         for (table, sort) in &self.table_sorts {
             let v = sort.as_ref().map_or(
@@ -661,6 +677,11 @@ pub(super) fn pin_key(root: Option<&Path>, profile: &str) -> String {
         .unwrap_or_default()
         .as_encoded_bytes();
     preference_key(path.iter().chain([&0]).chain(profile.as_bytes()))
+}
+
+/// A wallet of a book (`Shell::book`), without either's name.
+pub fn wallet_key(book: &str, wallet: &str) -> String {
+    preference_key(book.as_bytes().iter().chain([&0]).chain(wallet.as_bytes()))
 }
 
 fn preference_key<'a>(bytes: impl IntoIterator<Item = &'a u8>) -> String {
@@ -928,6 +949,7 @@ mod tests {
             ),
             first_sync_done: [(book_key(None), true)].into(),
             pinned_books: Arc::new([pin_key(Some(Path::new("/b")), "private-id")].into()),
+            wallet_icons: Arc::new([(wallet_key("/b|w|p", "private-id"), [6, 5])].into()),
             touch_id_asked: [book_key(Some(std::path::Path::new("/books/a/data")))].into(),
             touch_id_saved: [book_key(Some(std::path::Path::new("/books/b/data")))].into(),
             star_prompt: crate::star::Prompt {
@@ -967,6 +989,16 @@ mod tests {
         prefs.write(&mut doc);
         assert_eq!(doc["ui"]["pinnedBooks"], json!([key]));
         assert_eq!(roundtrip(&prefs), prefs);
+    }
+
+    /// A position outside the lists would have no picture to draw.
+    #[test]
+    fn a_wallet_icon_is_read_only_with_a_private_key_and_a_known_picture() {
+        let key = wallet_key("/private-set|w|p", "savings");
+        let icons = json!({&key: [6, 5], "savings": [0, 0], (wallet_key("b", "x")): [7, 0],
+            (wallet_key("b", "y")): [0, 6], (wallet_key("b", "z")): "vault"});
+        let prefs = UiPrefs::read(&json!({"ui": {"walletIcons": icons}}));
+        assert_eq!(*prefs.wallet_icons, [(key, [6, 5])].into());
     }
 
     /// The model choice's row (kind and endpoint) is read only whole and only beside a valid

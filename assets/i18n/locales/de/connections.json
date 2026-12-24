@@ -3067,5 +3067,24 @@
       "busy": "Wird von einer anderen App verwendet",
       "multiple": "Lass nur ein Gerät dieses Typs angeschlossen und suche erneut."
     }
+  },
+  "icon": {
+    "title": "Wallet-Symbol",
+    "reset": "Standard verwenden",
+    "picture": "Bild",
+    "color": "Farbe",
+    "vault": "Tresor",
+    "everyday": "Alltag",
+    "savings": "Sparen",
+    "company": "Unternehmen",
+    "donations": "Spenden",
+    "multisig": "Multisig",
+    "hardware": "Hardware",
+    "amber": "Orange",
+    "mint": "Mint",
+    "blue": "Blau",
+    "violet": "Violett",
+    "rose": "Rosa",
+    "slate": "Grau"
   }
 }
