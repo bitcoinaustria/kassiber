@@ -11,6 +11,7 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_plan",
     "ui.wallets.inbox_apply",
+    "ui.wallets.inbox_undo",
     "ui.imports.list",
     "ui.imports.rollback",
 ];
@@ -146,10 +147,28 @@ pub(super) fn handle(
         if get(args, "files").is_none() {
             return Err(AppError::new("validation", "Inspect the selected files first.").into());
         }
+        // The session goes on: it remembers how to take the import back.
         let payload = book.inbox_batch(args, apply)?;
         return Ok((
             Some(with_request_id(success(kind, payload), request_id)),
-            apply,
+            false,
+        ));
+    }
+    if kind == "ui.wallets.inbox_undo" {
+        let id = optional_string(args, "undo")?;
+        let known = |key: &Key| *key == Key::from("undo") || *key == Key::from("confirm");
+        let fields = matches!(args, Value::Dict(pairs) if pairs.iter().all(|(key, _)| known(key)));
+        let (Some(id), Some(Value::Bool(true)), true) = (id, get(args, "confirm"), fields) else {
+            return Err(AppError::new(
+                "validation",
+                "Name the import to undo by its undo id and confirm it.",
+            )
+            .into());
+        };
+        let payload = book.inbox_undo(&id)?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            false,
         ));
     }
     let payload = if kind == "ui.imports.list" {

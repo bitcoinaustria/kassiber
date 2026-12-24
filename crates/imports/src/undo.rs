@@ -1,0 +1,265 @@
+//! Takes one confirmed Smart Import back: every row it wrote, in one
+//! transaction, or nothing. It is refused once anything rests on those rows.
+use crate::bind_rows;
+use kassiber_envelope::{dict, s, AppError};
+use kassiber_pyjson::Value;
+use kassiber_store::rusqlite::{self, params_from_iter, types::Value as Sql, Connection};
+use kassiber_store::WriteLock;
+use kassiber_wallets::inbox::trace::{derived, quote, row, Change, Kind};
+use kassiber_wallets::{database_error, invalidate_journals};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+/// One apply that can still be taken back. Held in memory, never stored.
+pub struct Undo {
+    pub id: String,
+    book: (String, String),
+    changes: Vec<Change>,
+    /// The rows it wrote and all that refers to them, right after its
+    /// journals.
+    settled: [u8; 32],
+}
+
+fn refused(cause: &'static str) -> AppError {
+    let (message, hint) = match cause {
+        "expired" => (
+            "This import can no longer be undone here.",
+            "Open the source's imports to roll back a single run.",
+        ),
+        _ => (
+            "Something in the book has changed since this import, so it was not undone.",
+            "Nothing was changed. Open the source's imports to roll back a single run.",
+        ),
+    };
+    AppError::new("inbox_undo_unavailable", message)
+        .with_hint(hint)
+        .with_details(dict([("cause", s(cause))]))
+}
+
+pub fn expired() -> AppError {
+    refused("expired")
+}
+
+/// The database and the profile, so a record never meets another book.
+fn book(conn: &Connection, profile: &str) -> Result<(String, String), AppError> {
+    let instance = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key='database_instance_id'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    Ok((instance, profile.to_owned()))
+}
+
+/// What the journals fill in by themselves, whenever they run.
+const PRICE: [&str; 4] = [
+    "fiat_rate",
+    "fiat_value",
+    "fiat_rate_exact",
+    "fiat_value_exact",
+];
+
+fn automatic(columns: &[(String, Sql)]) -> bool {
+    let value = |name: &str| columns.iter().find(|(key, _)| key == name).map(|(_, v)| v);
+    let empty = |name: &&str| matches!(value(name), None | Some(Sql::Null));
+    matches!(value("fiat_price_source"), Some(Sql::Text(source)) if source == "rates_cache")
+        || PRICE.iter().all(empty)
+}
+
+fn hash(scope: &mut Sha256, value: &Sql) {
+    let (tag, bytes) = match value {
+        Sql::Null => (0, vec![]),
+        Sql::Integer(n) => (1, n.to_le_bytes().to_vec()),
+        Sql::Real(n) => (2, n.to_le_bytes().to_vec()),
+        Sql::Text(text) => (3, text.as_bytes().to_vec()),
+        Sql::Blob(bytes) => (4, bytes.clone()),
+    };
+    scope.update([tag]);
+    scope.update((bytes.len() as u64).to_le_bytes());
+    scope.update(bytes);
+}
+
+/// Every foreign key to one of the tables whose new rows others can rest on.
+fn references(conn: &Connection) -> Result<Vec<(String, String, String)>, AppError> {
+    let query = "SELECT m.name, f.\"from\", f.\"table\" FROM sqlite_master m
+        JOIN pragma_foreign_key_list(m.name) f
+        WHERE m.type='table' AND f.\"table\" IN ('transactions','wallets','import_batches','tags')
+        ORDER BY 1,2,3";
+    conn.prepare(query)
+        .and_then(|mut found| {
+            found
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect()
+        })
+        .map_err(database_error)
+}
+
+const IDS: &str = "temp._inbox_undo_ids";
+
+fn state(lock: &WriteLock<'_>, profile: &str, changes: &[Change]) -> Result<[u8; 32], AppError> {
+    let mut scope = Sha256::new();
+    scope.update(b"inbox-undo-v1");
+    lock.execute_batch(&format!(
+        "DROP TABLE IF EXISTS {IDS};
+         CREATE TEMP TABLE _inbox_undo_ids(parent TEXT, id TEXT, PRIMARY KEY(parent,id));"
+    ))
+    .map_err(database_error)?;
+    for change in changes {
+        scope.update(change.table.as_bytes());
+        scope.update(change.rowid.to_le_bytes());
+        let Some(columns) = row(lock, &change.table, change.rowid)? else {
+            scope.update([0]);
+            continue;
+        };
+        scope.update([1]);
+        let priced = change.table == "transactions" && automatic(&columns);
+        for (name, value) in &columns {
+            let price = name.starts_with("pricing_")
+                || name.starts_with("fiat_") && name != "fiat_currency";
+            match value {
+                _ if priced && price => scope.update([5]),
+                value => hash(&mut scope, value),
+            }
+            if name == "id" && matches!(change.kind, Kind::Inserted) {
+                lock.execute(
+                    &format!("INSERT OR IGNORE INTO {IDS} VALUES(?,?)"),
+                    rusqlite::params![change.table, value],
+                )
+                .map_err(database_error)?;
+            }
+        }
+    }
+    for (table, column, parent) in references(lock)? {
+        if derived(&table) {
+            continue;
+        }
+        let of = format!(
+            "{} IN (SELECT id FROM {IDS} WHERE parent='{parent}')",
+            quote(&column)
+        );
+        if table == "transactions" {
+            // Only which ones: their own values were compared above, and the
+            // journals may price them at any time.
+            let ids: Vec<String> = lock
+                .prepare(&format!(
+                    "SELECT id FROM transactions WHERE {of} ORDER BY id"
+                ))
+                .and_then(|mut found| found.query_map([], |r| r.get(0))?.collect())
+                .map_err(database_error)?;
+            ids.iter().for_each(|id| scope.update(id.as_bytes()));
+        } else {
+            bind_rows(lock, &mut scope, &table, &of, [])?;
+        }
+    }
+    // A later file was compared with these rows, and a later sync of a wallet
+    // they are in may have skipped what they already said.
+    let files = "profile_id=? AND COALESCE(source_filename,'')<>''";
+    bind_rows(lock, &mut scope, "import_batches", files, [profile])?;
+    let wallets = format!(
+        "id IN (SELECT wallet_id FROM transactions t JOIN {IDS} i
+           ON i.parent='transactions' AND i.id=t.id)"
+    );
+    bind_rows(lock, &mut scope, "wallets", &wallets, [])?;
+    lock.execute_batch(&format!("DROP TABLE {IDS}"))
+        .map_err(database_error)?;
+    Ok(scope.finalize().into())
+}
+
+impl Undo {
+    /// Call after the import's own journal step. `None` when it wrote nothing.
+    pub fn settle(
+        conn: &Connection,
+        profile: &str,
+        changes: Vec<Change>,
+    ) -> Result<Option<Self>, AppError> {
+        // A run that found nothing new only notes what the file covers.
+        if changes
+            .iter()
+            .all(|change| change.table == "import_batches")
+        {
+            return Ok(None);
+        }
+        let lock = WriteLock::begin(conn, "inbox_undo_settle").map_err(database_error)?;
+        let settled = state(&lock, profile, &changes)?;
+        let id = lock
+            .query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))
+            .map_err(database_error)?;
+        let book = book(&lock, profile)?;
+        lock.rollback().map_err(database_error)?;
+        Ok(Some(Self {
+            id,
+            book,
+            changes,
+            settled,
+        }))
+    }
+
+    /// Restores the book. The caller runs the journals afterwards.
+    pub fn apply(&self, conn: &Connection, profile: &str) -> Result<Value, AppError> {
+        let lock = WriteLock::begin(conn, "inbox_undo").map_err(database_error)?;
+        if book(&lock, profile)? != self.book {
+            return Err(expired());
+        }
+        if state(&lock, profile, &self.changes)? != self.settled {
+            return Err(refused("changed_since"));
+        }
+        // A pair the import made is a custody component, which only a purge
+        // can remove.
+        let purge = |sql: &str| lock.execute(sql, [profile]).map_err(database_error);
+        purge(
+            "INSERT OR IGNORE INTO custody_component_purge_authorizations(profile_id) VALUES(?)",
+        )?;
+        lock.execute_batch("PRAGMA defer_foreign_keys=ON")
+            .map_err(database_error)?;
+        let mut counts = BTreeMap::<&str, i64>::new();
+        for change in self.changes.iter().rev() {
+            let table = quote(&change.table);
+            let rowid = Sql::Integer(change.rowid);
+            let (sql, values) = match &change.kind {
+                Kind::Inserted => (format!("DELETE FROM {table} WHERE rowid=?"), vec![rowid]),
+                Kind::Updated(columns) => {
+                    let set: Vec<_> = columns
+                        .iter()
+                        .map(|(name, _)| format!("{}=?", quote(name)))
+                        .collect();
+                    let mut values: Vec<_> = columns.iter().map(|(_, v)| v.clone()).collect();
+                    values.push(rowid);
+                    let set = set.join(",");
+                    (format!("UPDATE {table} SET {set} WHERE rowid=?"), values)
+                }
+                Kind::Deleted(columns) => {
+                    let names: Vec<_> = columns.iter().map(|(name, _)| quote(name)).collect();
+                    let marks = vec!["?"; columns.len() + 1].join(",");
+                    let mut values = vec![rowid];
+                    values.extend(columns.iter().map(|(_, v)| v.clone()));
+                    let names = names.join(",");
+                    (
+                        format!("INSERT INTO {table}(rowid,{names}) VALUES({marks})"),
+                        values,
+                    )
+                }
+            };
+            // A rule of the schema that forbids it means others rest on it.
+            lock.prepare_cached(&sql)
+                .and_then(|mut statement| statement.execute(params_from_iter(values)))
+                .map_err(|_| refused("changed_since"))?;
+            let removed = matches!(change.kind, Kind::Inserted);
+            match change.table.as_str() {
+                "transactions" if removed => *counts.entry("removed").or_default() += 1,
+                "transactions" => *counts.entry("restored").or_default() += 1,
+                "wallets" if removed => *counts.entry("wallets_removed").or_default() += 1,
+                _ => {}
+            }
+        }
+        purge("DELETE FROM custody_component_purge_authorizations WHERE profile_id=?")?;
+        invalidate_journals(&lock, profile)?;
+        lock.commit().map_err(|_| refused("changed_since"))?;
+        let count = |key| Value::from(counts.get(key).copied().unwrap_or_default());
+        Ok(dict([
+            ("removed", count("removed")),
+            ("restored", count("restored")),
+            ("wallets_removed", count("wallets_removed")),
+        ]))
+    }
+}

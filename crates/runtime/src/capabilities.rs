@@ -265,7 +265,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.stop
     ui.freshness.run ui.freshness.cancel ui.freshness.pause
     ui.freshness.resume ui.workspace.freshness.run ui.workspace.create
-    ui.workspace.rename ui.wallets.create ui.wallets.import_file ui.wallets.inbox_apply
+    ui.workspace.rename ui.wallets.create ui.wallets.import_file ui.wallets.inbox_apply ui.wallets.inbox_undo
     internal.chain_analysis.stage internal.document_import.stage ui.wallets.document_import.preview
     ui.wallets.document_import.import ui.wallets.import_samourai
     ui.connections.btcpay.create ui.connections.btcpay.attach ui.connections.btcpay.detach ui.connections.bullbitcoin_wallet.create

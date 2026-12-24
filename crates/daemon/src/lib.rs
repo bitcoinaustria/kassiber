@@ -165,6 +165,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_plan",
     "ui.wallets.inbox_apply",
+    "ui.wallets.inbox_undo",
     "ui.wallets.output_descriptor",
     "ui.wallets.read_public_export",
     kassiber_wallets::transaction_bytes::KIND,
@@ -1113,6 +1114,7 @@ impl Daemon {
                     | "ui.wallets.addresses"
                     | "ui.wallets.inbox_plan"
                     | "ui.wallets.inbox_apply"
+                    | "ui.wallets.inbox_undo"
                     | "ui.reports.private_origins"
                     | kassiber_wallets::transaction_bytes::KIND
                     | kassiber_wallets::labels::KIND

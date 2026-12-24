@@ -135,7 +135,15 @@ fn selection_plan(desk: &Desk, paths: Value) -> (Value, Value) {
 /// The plan for every readable file under the user's choices, and the
 /// request that confirms all of it.
 fn chosen_plan(desk: &Desk, paths: Value, choices: Value) -> (Value, Value) {
-    let preview = ask(desk, PREVIEW, &json!({"paths":paths}));
+    plan_by(&mut |kind, args| ask(desk, kind, args), paths, choices)
+}
+
+fn plan_by(
+    ask: &mut dyn FnMut(&str, &Value) -> Value,
+    paths: Value,
+    choices: Value,
+) -> (Value, Value) {
+    let preview = ask(PREVIEW, &json!({"paths":paths}));
     let files = preview["data"]["files"]
         .as_array()
         .unwrap()
@@ -145,7 +153,7 @@ fn chosen_plan(desk: &Desk, paths: Value, choices: Value) -> (Value, Value) {
         .collect::<Vec<_>>();
     let mut args = json!({"paths":paths, "files":files, "choices":choices,
         "expected_scope":{"workspace_id":"w","profile_id":"p"}});
-    let result = ask(desk, PLAN, &args);
+    let result = ask(PLAN, &args);
     check_private(&result);
     assert_eq!(result["kind"], PLAN, "{result}");
     let data = &result["data"];
@@ -2595,4 +2603,242 @@ fn an_order_taken_from_the_review_stays_taken() {
     let receipt = import(&desk, json!([path]), json!([]));
     assert_eq!(receipt["imported"], 1, "{receipt}");
     assert_eq!(counted(&desk), (1, 200_000_000));
+}
+
+const UNDO: &str = "ui.wallets.inbox_undo";
+
+/// One daemon session, which is what remembers an import.
+struct Session {
+    daemon: support::Daemon,
+    asked: usize,
+}
+
+impl Session {
+    fn new(desk: &Desk) -> Self {
+        let daemon = support::Daemon::spawn(desk, &[("KASSIBER_NO_EGRESS", "1")]);
+        Self { daemon, asked: 0 }
+    }
+
+    fn ask(&mut self, kind: &str, args: &Value) -> Value {
+        self.asked += 1;
+        let id = format!("r{}", self.asked);
+        self.daemon.request(kind, &id, Some(&args.to_string()));
+        serde_json::from_str(&self.daemon.terminal(&id)).unwrap()
+    }
+
+    fn import(&mut self, paths: Value) -> Value {
+        let (plan, args) = plan_by(&mut |kind, args| self.ask(kind, args), paths, json!([]));
+        let receipt = self.ask(APPLY, &args);
+        assert_eq!(receipt["kind"], APPLY, "{plan} {receipt}");
+        receipt["data"].clone()
+    }
+
+    fn undo(&mut self, id: &Value) -> Value {
+        let scope = json!({"workspace_id":"w","profile_id":"p"});
+        self.ask(
+            UNDO,
+            &json!({"undo":id,"confirm":true,"expected_scope":scope}),
+        )
+    }
+}
+
+/// Every stored row but what the journals and the search index rebuild, and
+/// the counters that only ever go up.
+fn stored(desk: &Desk) -> BTreeMap<String, Vec<String>> {
+    let mut tables = desk.tables();
+    tables.retain(|name, _| {
+        let rebuilt = [
+            "journal_",
+            "chain_index_",
+            "freshness_",
+            "profiles",
+            "schema_migration_",
+        ];
+        !rebuilt.iter().any(|prefix| name.starts_with(prefix))
+    });
+    tables
+}
+
+fn assert_restored(desk: &Desk, before: &BTreeMap<String, Vec<String>>) {
+    for (table, rows) in stored(desk) {
+        assert_eq!(rows, before[&table], "{table}");
+    }
+}
+
+#[test]
+fn an_undone_drop_leaves_the_book_byte_for_byte_as_it_was() {
+    let desk = fresh_book();
+    add_wallet(&desk, "cold", "Cold", "address");
+    received(&desk, "in", "cold", "2022-05-01T18:20:00Z", 1_000_000_000);
+    // An earlier import whose wallet saved its file.
+    let tool = desk.base_path().join("tool.csv");
+    let old = "2021-05-01T10:00:00Z,Mine,Trade,EUR,350,BTC,0.04,,,,";
+    fs::write(&tool, blockpit(&[old])).unwrap();
+    import(&desk, json!([tool]), json!([]));
+    let before = stored(&desk);
+    let said = books(&desk);
+    // New wallets, a held row, a paired swap, a price for an earlier payment,
+    // a saved file that is dropped and a file with nothing new.
+    let swaps = include_str!("fixtures/smart_import/mixed.csv");
+    let ledger = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n2024-01-01T10:00:00Z,BTC,IN,0.03,0,\n2024-01-05T10:00:00Z,BTC,IN,0.05,0,\n";
+    let paid = BUY.replace("Kraken", "Relai");
+    let path = folder(
+        &desk,
+        &[
+            &stamp_history(&[1, 2]),
+            ledger,
+            &blockpit(&[old, &paid]),
+            swaps,
+            BISQ_TRADES,
+            "Date,Type,Amount\n",
+        ],
+    );
+    let mut session = Session::new(&desk);
+    let receipt = session.import(json!([path]));
+    assert_eq!(receipt["imported"], 10, "{receipt}");
+    assert_eq!(receipt["updated"], 1, "{receipt}");
+    assert_eq!(receipt["items"][2]["sync_stopped"], true, "{receipt}");
+    let undo = receipt["undo"].clone();
+    assert!(undo.is_string(), "{receipt}");
+    assert_ne!(stored(&desk), before);
+    let done = session.undo(&undo);
+    assert_eq!(done["kind"], UNDO, "{done}");
+    assert_eq!(
+        (
+            &done["data"]["removed"],
+            &done["data"]["restored"],
+            &done["data"]["wallets_removed"]
+        ),
+        (&json!(10), &json!(1), &json!(3)),
+        "{done}"
+    );
+    assert_ne!(done["data"]["journals"]["status"], "failed", "{done}");
+    assert_restored(&desk, &before);
+    assert_eq!(books(&desk), said);
+    // Once is enough, and the same drop can be made again.
+    assert_eq!(session.undo(&undo)["error"]["details"]["cause"], "expired");
+    let again = session.import(json!([path]));
+    assert_eq!(again["imported"], 10, "{again}");
+    session.daemon.exit_cleanly();
+}
+
+#[test]
+fn undo_is_refused_once_anything_rests_on_the_import() {
+    let trade = |n: usize| stamp_history(&[n]);
+    fn rows(desk: &Desk) -> String {
+        let first = "SELECT id FROM transactions ORDER BY occurred_at LIMIT 1";
+        desk.connection()
+            .query_row(first, [], |r| r.get(0))
+            .unwrap()
+    }
+    type Change = (&'static str, fn(&Desk, &mut Session));
+    let changes: [Change; 6] = [
+        ("a note", |desk, session| {
+            let args = json!({"transaction":rows(desk),"note":"mine"});
+            let done = session.ask("ui.transactions.metadata.update", &args);
+            assert_eq!(done["kind"], "ui.transactions.metadata.update", "{done}");
+        }),
+        ("another exclusion", |desk, session| {
+            let args = json!({"transaction":rows(desk),"excluded":true});
+            let done = session.ask("ui.transactions.metadata.update", &args);
+            assert_eq!(done["kind"], "ui.transactions.metadata.update", "{done}");
+        }),
+        ("a renamed wallet", |desk, _| {
+            desk.change("UPDATE wallets SET label='Company' WHERE kind='bitstamp'");
+        }),
+        ("a row of another source in the wallet", |desk, _| {
+            let id: String = desk
+                .connection()
+                .query_row("SELECT id FROM wallets WHERE kind='bitstamp'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            received(desk, "extra", &id, "2025-01-01T00:00:00Z", 1_000);
+        }),
+        ("a later import that left rows out", |desk, _| {
+            desk.change("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at) SELECT 'b','w','p',id,'blockpit_csv','later.csv','2030' FROM wallets LIMIT 1");
+        }),
+        ("a checkpoint of the wallet", |desk, _| {
+            desk.change("UPDATE wallets SET config_json=json_set(config_json,'$.synced','now') WHERE kind='bitstamp'");
+        }),
+    ];
+    for (name, change) in changes {
+        let desk = fresh_book();
+        let path = folder(&desk, &[&trade(1)]);
+        let mut session = Session::new(&desk);
+        let receipt = session.import(json!([path]));
+        change(&desk, &mut session);
+        let before = desk.tables();
+        let refused = session.undo(&receipt["undo"]);
+        assert_eq!(refused["error"]["code"], "inbox_undo_unavailable", "{name}");
+        assert_eq!(
+            refused["error"]["details"]["cause"], "changed_since",
+            "{name} {refused}"
+        );
+        assert_eq!(desk.tables(), before, "{name}");
+        session.daemon.exit_cleanly();
+    }
+
+    // What the book does by itself is no reason: prices from the cache, and
+    // the journals.
+    let desk = fresh_book();
+    add_wallet(&desk, "cold", "Cold", "address");
+    books(&desk);
+    let before = stored(&desk);
+    let path = folder(&desk, &[&btcpay(&"ab".repeat(32), "0.002")]);
+    let mut session = Session::new(&desk);
+    let receipt = session.import(json!([path]));
+    desk.change(
+        "UPDATE transactions SET fiat_rate=1,fiat_value=1,fiat_rate_exact='1',fiat_value_exact='1',
+           fiat_price_source='rates_cache',pricing_method='x',pricing_quality='exact'",
+    );
+    books(&desk);
+    let done = session.undo(&receipt["undo"]);
+    assert_eq!(done["data"]["removed"], 1, "{done}");
+    assert_restored(&desk, &before);
+    session.daemon.exit_cleanly();
+}
+
+#[test]
+fn only_the_session_that_imported_can_undo_and_only_its_last_import() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[&stamp_history(&[1])]);
+    let mut session = Session::new(&desk);
+    let first = session.import(json!([path]));
+    // Nothing new: nothing to undo.
+    let same = session.import(json!([path]));
+    assert_eq!(
+        (&same["imported"], &same["undo"]),
+        (&json!(0), &Value::Null)
+    );
+    fs::write(
+        path.join("1"),
+        include_str!("fixtures/smart_providers/ledger.csv"),
+    )
+    .unwrap();
+    let second = session.import(json!([path]));
+    let scope = json!({"workspace_id":"w","profile_id":"p"});
+    let expired = session.undo(&first["undo"]);
+    assert_eq!(expired["error"]["details"]["cause"], "expired", "{expired}");
+    for bad in [
+        json!({"undo":second["undo"],"expected_scope":scope}),
+        json!({"undo":second["undo"],"confirm":"yes","expected_scope":scope}),
+        json!({"undo":second["undo"],"confirm":true,"path":"x","expected_scope":scope}),
+        json!({"confirm":true,"expected_scope":scope}),
+    ] {
+        assert_eq!(session.ask(UNDO, &bad)["error"]["code"], "validation");
+    }
+    let other = json!({"workspace_id":"w","profile_id":"other"});
+    let args = json!({"undo":second["undo"],"confirm":true,"expected_scope":other});
+    assert_eq!(session.ask(UNDO, &args)["kind"], "error");
+    let done = session.undo(&second["undo"]);
+    assert_eq!(done["data"]["removed"], 2, "{done}");
+    assert_eq!(counted(&desk).0, 1);
+    // Nothing is stored, so the next session knows nothing of it.
+    let third = session.import(json!([path]));
+    session.daemon.exit_cleanly();
+    let mut another = Session::new(&desk);
+    let refused = another.undo(&third["undo"]);
+    assert_eq!(refused["error"]["details"]["cause"], "expired", "{refused}");
+    another.daemon.exit_cleanly();
 }

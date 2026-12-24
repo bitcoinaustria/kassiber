@@ -162,6 +162,18 @@ pub fn execute(
     args: &Py,
     apply: bool,
 ) -> Result<Py, AppError> {
+    Ok(keeping(live, copy, profile, args, apply)?.0)
+}
+
+/// [`execute`], keeping the snapshot of a confirmed import: the book as it
+/// was, for [`super::trace::Trace::changes`].
+pub fn keeping(
+    live: &Connection,
+    copy: Connection,
+    profile: &str,
+    args: &Py,
+    apply: bool,
+) -> Result<(Py, Connection), AppError> {
     let paths = crate::smart_import::selected_paths(get(args, "paths"))?;
     let args = to_json(args);
     let allowed = |k: &str| {
@@ -236,7 +248,6 @@ pub fn execute(
     let draft = plan::draft(&trial, (&workspace, profile), &choices, &scan.files, ready)?;
     trial.rollback().map_err(database_error)?;
     drop(prepared);
-    drop(copy);
     let Draft {
         steps,
         items,
@@ -280,9 +291,10 @@ pub fn execute(
         .as_bytes(),
     );
     let Some(selected) = selected else {
-        return from_json(&json!({"files":scan.files,"token":token,"wallets":open,
+        let plan = from_json(&json!({"files":scan.files,"token":token,"wallets":open,
             "items":shown,"decisions":decisions,"review":review,"truncated":scan.truncated}))
-        .map_err(|_| stale("plan_changed"));
+        .map_err(|_| stale("plan_changed"))?;
+        return Ok((plan, copy));
     };
     if args["token"] != token {
         return Err(stale("plan_changed"));
@@ -336,5 +348,5 @@ pub fn execute(
     )
     .map_err(|_| stale("plan_changed"))?;
     lock.commit().map_err(database_error)?;
-    Ok(result)
+    Ok((result, copy))
 }

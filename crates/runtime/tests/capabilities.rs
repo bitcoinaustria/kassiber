@@ -221,6 +221,7 @@ fn tables_match_python() {
             "ui.wallets.ledger_preview",
         ),
         ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
+        ("ui.wallets.inbox_undo", "ui.wallets.import_file"),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),
         ("ui.report.blockers.snapshot", "ui.journals.snapshot"),

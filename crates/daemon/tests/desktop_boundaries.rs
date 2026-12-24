@@ -269,6 +269,7 @@ fn smart_import_paths_stay_out_of_agent_tools() {
         ("ui.wallets.inbox_preview", "wallets_inbox_preview"),
         ("ui.wallets.inbox_plan", "wallets_inbox_plan"),
         ("ui.wallets.inbox_apply", "wallets_inbox_apply"),
+        ("ui.wallets.inbox_undo", "wallets_inbox_undo"),
         // It names counterparties as well.
         (
             "ui.source_funds.bank_lines.p2p_statement",

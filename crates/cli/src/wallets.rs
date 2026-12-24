@@ -59,7 +59,13 @@ pub fn execute(
                 .filter_map(|key| namespace.get(key).map(|value| (key, value.clone()))),
         );
         kassiber_envelope::set(&mut args, "choices", inbox_choices(namespace)?);
-        return book.inbox_batch(&args, command == "inbox-apply");
+        let mut result = book.inbox_batch(&args, command == "inbox-apply")?;
+        // Only a running daemon remembers what it could take back. Use
+        // `imports rollback` for a single run.
+        if let Value::Dict(fields) = &mut result {
+            fields.retain(|(key, _)| *key != "undo".into());
+        }
+        return Ok(result);
     }
     if let Some(command @ ("attach-btcpay" | "attach-bullbitcoin-wallet" | "sync-btcpay")) =
         namespace.text("wallets_command")

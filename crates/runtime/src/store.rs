@@ -694,6 +694,10 @@ pub trait Book: Send {
     fn inbox_batch(&mut self, _args: &Value, _apply: bool) -> Result<Value, AppError> {
         Err(not_implemented("wallets", "Smart Import"))
     }
+    /// Takes back the last confirmed group while this process remembers it.
+    fn inbox_undo(&mut self, _id: &str) -> Result<Value, AppError> {
+        Err(not_implemented("wallets", "Smart Import"))
+    }
     /// `ui.wallets.import_file` / `ui.wallets.import_samourai`: the import,
     /// then the local journal step for the book captured before it.
     fn desktop_import(
