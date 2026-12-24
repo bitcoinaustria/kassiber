@@ -102,7 +102,7 @@ pub(super) fn handle(
     }
     // Rotation ends the agents' lease before anything changes.
     let _ = daemon.agent_access.end_lease(false);
-    daemon.live_updates.stop();
+    crate::live_updates::stop(daemon);
     let new = new
         .as_str()
         .ok_or_else(|| AppError::new("invalid_passphrase", "passphrase is not valid UTF-8"))?;

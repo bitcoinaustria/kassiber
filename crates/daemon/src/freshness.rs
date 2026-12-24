@@ -527,7 +527,11 @@ impl Daemon {
         let worker_consent = consent.clone();
         let replied = Arc::new(AtomicBool::new(false));
         let worker_replied = Arc::clone(&replied);
-        self.freshness_requests.used.insert(id.to_owned());
+        // Live updates sync for as long as the app runs. They must not use up
+        // the user's own requests.
+        if live.is_none() {
+            self.freshness_requests.used.insert(id.to_owned());
+        }
         let worker = std::thread::Builder::new()
             .name("kassiber-freshness-request".into())
             .spawn(move || {

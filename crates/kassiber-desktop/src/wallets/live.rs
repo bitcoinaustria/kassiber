@@ -42,6 +42,8 @@ pub struct State {
     due: BTreeMap<String, f64>,
     /// No sync before this, whoever is next.
     after: f64,
+    /// When a wallet that could not connect last got a sync for it.
+    recovered: BTreeMap<String, f64>,
     sync: Option<Sync>,
     /// The app's requests waiting for the sync, and since when.
     held: Vec<(String, String, Value)>,
@@ -256,6 +258,21 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
                 return;
             }
             a.wallets.live.rows = r.data["wallets"].as_array().cloned().unwrap_or_default();
+            let clock = a.clock;
+            let live = &mut a.wallets.live;
+            for row in &live.rows {
+                // After a failed sync the daemon has no addresses to watch and cannot connect.
+                // One good sync brings them back; it is tried like any other that failed.
+                if row["state"] == "off"
+                    && let Some(id) = row["wallet"].as_str()
+                    && row["binding"].as_str() == a.prefs.live_updates.get(id).map(String::as_str)
+                    && !live.due.contains_key(id)
+                {
+                    let from = live.recovered.get(id).map_or(clock, |last| last + RETRY);
+                    live.due.insert(id.to_owned(), from);
+                    live.recovered.insert(id.to_owned(), from.max(clock));
+                }
+            }
             // Another server or other keys need a new yes, even if the old ones come back.
             for row in &a.wallets.live.rows {
                 if let Some(id) = row["wallet"].as_str()
@@ -426,7 +443,7 @@ mod tests {
         a.pump();
     }
     fn offered(binding: &str) -> Value {
-        json!({"wallets": [{"wallet": "w", "binding": binding, "backend": "own", "state": "off"}]})
+        json!({"wallets": [{"wallet": "w", "binding": binding, "backend": "own", "state": "connecting"}]})
     }
     fn kinds(a: &App) -> Vec<(&str, &Value)> {
         a.sent.iter().map(|(k, args)| (k.as_str(), args)).collect()
@@ -500,6 +517,38 @@ mod tests {
         respond(&mut a, SYNC, json!({"results": [{"status": "synced"}]}));
         assert_eq!(turn(&mut a, PAUSE), None);
         assert_eq!(turn(&mut a, RETRY).as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_wallet_that_cannot_connect_gets_one_sync_at_a_time_to_recover() {
+        let mut a = wallet();
+        a.prefs.live_updates.insert("w".into(), "b1".into());
+        let mut off = offered("b1");
+        off["wallets"][0]["state"] = json!("off");
+        let list = |a: &mut App| {
+            a.pending.clear();
+            a.wallets.live.request = None;
+            a.wallets.live.asked = None;
+            step(a);
+            respond(a, KIND, off.clone());
+            a.pending.clear();
+            step(a);
+        };
+        list(&mut a);
+        assert!(syncing(&a));
+        respond(&mut a, SYNC, json!({"results": [{"status": "synced"}]}));
+        // Still without a connection: no loop, the next try waits.
+        a.clock += PAUSE;
+        list(&mut a);
+        assert!(!syncing(&a));
+        a.clock += RETRY;
+        a.pending.clear();
+        step(&mut a);
+        assert!(syncing(&a));
+        // A wallet whose switch is off never gets one.
+        let mut a = wallet();
+        list(&mut a);
+        assert!(!syncing(&a) && a.wallets.live.due.is_empty());
     }
 
     #[test]
