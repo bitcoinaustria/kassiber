@@ -59,10 +59,14 @@ fn synced_at(a: &App, wallet: &str) -> Option<String> {
 }
 
 fn failed(a: &mut App, wallet: &str, why: &str) {
-    let why = Some((why.to_owned(), synced_at(a, wallet)));
+    let now = synced_at(a, wallet);
     let turn = a.wallets.live.turns.entry(wallet.to_owned()).or_default();
+    // A sync in between, whoever asked for it, ended the row.
+    if turn.why.as_ref().is_some_and(|(_, then)| *then != now) {
+        turn.failures = 0;
+    }
     turn.failures += 1;
-    turn.why = why;
+    turn.why = Some((why.to_owned(), now));
 }
 
 /// Why live updates of this wallet keep failing, for its Status card.
@@ -206,9 +210,13 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
             let (wallet, _) = a.wallets.live.sync.take().expect("answered");
             let result = &r.data["results"][0];
             let synced = r.error.is_none() && result.is_object() && result["status"] != "error";
+            // Ended before its job began, the whole request says so; later, the wallet's row.
+            let cancelled = [&r.error_detail, result]
+                .iter()
+                .any(|answer| answer["code"] == "cancelled");
             if synced {
                 a.refresh_reads();
-            } else if result["code"] != "cancelled" {
+            } else if !cancelled {
                 let why = r.error.as_deref().or(result["message"].as_str());
                 failed(a, &wallet, why.unwrap_or_default());
             }
@@ -398,21 +406,62 @@ mod tests {
         assert!(a.sent.len() > sent + 1, "the page reads the book again");
     }
 
-    #[test]
-    fn a_lasting_failure_waits_longer_and_says_why_until_a_sync_succeeds() {
+    /// A wallet with its switch on, whose server just reported a change.
+    fn due() -> App {
         let mut a = wallet();
         a.prefs.live_updates.insert("w".into(), "b1".into());
         step(&mut a);
         respond(&mut a, KIND, offered("b1"));
         on_event(&mut a, &notice("live"));
-        let attempt = |a: &mut App, row: Value| {
-            step(a);
-            assert_eq!(last(a).0, SYNC);
-            respond(a, SYNC, json!({"results": [row]}));
-            let wait = a.wallets.live.turns["w"].from - a.clock;
-            a.clock += wait;
-            wait
-        };
+        a
+    }
+    /// The next live sync, answered with `row`; gives the wait after it, which then passes.
+    fn attempt(a: &mut App, row: Value) -> f64 {
+        step(a);
+        assert_eq!(last(a).0, SYNC);
+        respond(a, SYNC, json!({"results": [row]}));
+        let wait = a.wallets.live.turns["w"].from - a.clock;
+        a.clock += wait;
+        wait
+    }
+
+    #[test]
+    fn a_sync_ended_before_its_job_began_is_no_failure() {
+        let mut a = due();
+        for _ in 0..=LASTING {
+            step(&mut a);
+            assert_eq!(last(&a).0, SYNC);
+            drop_answers(&mut a);
+            let id = a.pending.keys().next().expect("a request").clone();
+            let ended = json!({"code": "cancelled", "message": "Stopped"});
+            crate::app::tests::answer_error(&mut a, &id, ended);
+            a.pump();
+            let turn = &a.wallets.live.turns["w"];
+            assert_eq!((turn.failures, turn.due), (0, true));
+            assert_eq!(turn.from, a.clock + PAUSE);
+            a.clock += PAUSE;
+        }
+        assert_eq!(failure(&a, "w"), None);
+    }
+
+    #[test]
+    fn a_sync_of_the_users_own_starts_the_count_again() {
+        let mut a = due();
+        let failed = json!({"status": "error", "code": "io", "message": "No answer"});
+        for _ in 0..LASTING {
+            attempt(&mut a, failed.clone());
+        }
+        assert_eq!(failure(&a, "w"), Some("No answer"));
+        let overview = a.reads.get_mut("ui.overview.snapshot").unwrap();
+        overview.data["connections"][0]["lastSyncAt"] = json!("2026-12-24T12:00:00Z");
+        assert_eq!(failure(&a, "w"), None);
+        assert_eq!(attempt(&mut a, failed), 30.0);
+        assert_eq!(failure(&a, "w"), None);
+    }
+
+    #[test]
+    fn a_lasting_failure_waits_longer_and_says_why_until_a_sync_succeeds() {
+        let mut a = due();
         let failed = json!({"status": "error", "code": "io", "message": "No answer"});
         let ended = json!({"status": "error", "code": "cancelled", "message": "Stopped"});
         // What the user ends is no failure.
