@@ -932,18 +932,6 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
         job: &Value,
         progress: &mut Progress<'_>,
     ) -> std::result::Result<Value, Failure> {
-        match or_text(field(job, "job_type")).as_str() {
-            "btcpay_wallet_source" => {
-                return self.btcpay_wallet(conn, job, progress).map_err(failure)
-            }
-            "btcpay_provenance" => {
-                return self.btcpay_provenance(conn, job, progress).map_err(failure)
-            }
-            "market_rate_coverage" => {
-                return self.market_rates(conn, job, progress).map_err(failure)
-            }
-            _ => {}
-        }
         let run = |this: &mut Self,
                    conn: &mut Connection,
                    progress: &mut Progress<'_>|
@@ -1079,6 +1067,12 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
             }
             Ok(result)
         };
-        run(self, conn, progress).map_err(failure)
+        let result = match or_text(field(job, "job_type")).as_str() {
+            "btcpay_wallet_source" => self.btcpay_wallet(conn, job, progress),
+            "btcpay_provenance" => self.btcpay_provenance(conn, job, progress),
+            "market_rate_coverage" => self.market_rates(conn, job, progress),
+            _ => run(self, conn, progress),
+        };
+        result.map_err(|error| failure(self.cancel.reason(error)))
     }
 }

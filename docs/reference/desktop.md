@@ -599,8 +599,10 @@ marked as yours in Settings, and has no second source such as BTCPay. It
 stays on for this computer: after an app start Kassiber connects again once
 the book is unlocked and online. A sync it starts never gets in the way: other
 actions end it, it comes back later, and one that fails changes nothing about
-the wallet or its reports. A finished one recalculates journals like a book
-refresh does, without pairing transfers. See
+the wallet or its reports. After failures it waits longer, from 30 seconds up
+to 5 minutes, until a sync succeeds. When three attempts in a row to sync or to
+connect fail, the wallet's Status card gives the reason. A finished one
+recalculates journals like a book refresh does, without pairing transfers. See
 [what the server learns](privacy-and-security.md#external-requests-complete-list).
 
 If the daemon stops, use **Refresh** on the wallet page to reconnect.

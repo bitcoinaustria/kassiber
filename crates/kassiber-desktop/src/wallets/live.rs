@@ -21,8 +21,11 @@ use crate::theme::Tk;
 const KIND: &str = "ui.wallets.live_updates";
 const CHANGED: &str = "ui.wallets.live_updates.changed";
 const SYNC: &str = "ui.wallets.sync_checked";
-/// Between two syncs of a wallet, whether the first succeeded or not.
+/// Seconds between two syncs of a wallet. After failures it doubles, up to the longest.
 const PAUSE: f64 = 30.0;
+const LONGEST: f64 = 300.0;
+/// This many failures in a row are no hiccup any more.
+const LASTING: u32 = 3;
 
 /// Wallet id → the consent its switch was turned on for (the daemon's `binding`: this wallet's
 /// keys on this server).
@@ -45,6 +48,29 @@ struct Turn {
     due: bool,
     /// Not before this.
     from: f64,
+    /// In a row, of a sync or of the connection it needs, until a sync succeeds.
+    failures: u32,
+    /// Why the last one failed, and the wallet's sync time then: any later sync outdates it.
+    why: Option<(String, Option<String>)>,
+}
+
+fn synced_at(a: &App, wallet: &str) -> Option<String> {
+    super::conn::find(a, wallet)?.last_sync_at
+}
+
+fn failed(a: &mut App, wallet: &str, why: &str) {
+    let why = Some((why.to_owned(), synced_at(a, wallet)));
+    let turn = a.wallets.live.turns.entry(wallet.to_owned()).or_default();
+    turn.failures += 1;
+    turn.why = why;
+}
+
+/// Why live updates of this wallet keep failing, for its Status card.
+pub(super) fn failure<'a>(a: &'a App, wallet: &str) -> Option<&'a str> {
+    let turn = a.wallets.live.turns.get(wallet)?;
+    let (why, then) = turn.why.as_ref()?;
+    (turn.failures >= LASTING && asked(a).on.contains_key(wallet) && *then == synced_at(a, wallet))
+        .then_some(why)
 }
 
 /// What the daemon was last told; anything else asks again.
@@ -128,6 +154,12 @@ pub(crate) fn on_event(a: &mut App, env: &Value) {
         return;
     }
     let data = &env["data"];
+    if let Some(why) = data["message"].as_str() {
+        for id in data["wallets"].as_array().into_iter().flatten() {
+            failed(a, id.as_str().unwrap_or_default(), why);
+        }
+        return;
+    }
     let connected = data["state"] == "live";
     let live = &mut a.wallets.live;
     for id in data["wallets"].as_array().into_iter().flatten() {
@@ -172,24 +204,30 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         }
         "wallets.live.sync" if live.sync.as_ref().is_some_and(|(_, t)| t.answers(a)) => {
             let (wallet, _) = a.wallets.live.sync.take().expect("answered");
-            let synced = r.error.is_none()
-                && r.data["results"].as_array().is_some_and(|rows| {
-                    !rows.is_empty() && rows.iter().all(|row| row["status"] != "error")
-                });
-            let turn = a.wallets.live.turns.entry(wallet).or_default();
-            turn.from = a.clock + PAUSE;
+            let result = &r.data["results"][0];
+            let synced = r.error.is_none() && result.is_object() && result["status"] != "error";
             if synced {
                 a.refresh_reads();
-            } else {
-                // Failed, or the user wanted something else. The book is as it was.
-                turn.due = true;
+            } else if result["code"] != "cancelled" {
+                let why = r.error.as_deref().or(result["message"].as_str());
+                failed(a, &wallet, why.unwrap_or_default());
             }
+            let clock = a.clock;
+            let turn = a.wallets.live.turns.entry(wallet).or_default();
+            if synced {
+                (turn.failures, turn.why) = (0, None);
+            }
+            let doubled = PAUSE * f64::from(1u32 << turn.failures.saturating_sub(1).min(8));
+            turn.from = clock + doubled.min(LONGEST);
+            // Failed, or the user wanted something else. The book is as it was.
+            turn.due |= !synced;
         }
         _ => {}
     }
 }
 
 fn set(a: &mut App, wallet: &str, binding: &str, on: bool) {
+    a.wallets.live.turns.remove(wallet);
     if on {
         a.prefs
             .live_updates
@@ -358,6 +396,58 @@ mod tests {
         respond(&mut a, SYNC, json!({"results": [{"status": "synced"}]}));
         assert!(!a.wallets.live.turns["w"].due);
         assert!(a.sent.len() > sent + 1, "the page reads the book again");
+    }
+
+    #[test]
+    fn a_lasting_failure_waits_longer_and_says_why_until_a_sync_succeeds() {
+        let mut a = wallet();
+        a.prefs.live_updates.insert("w".into(), "b1".into());
+        step(&mut a);
+        respond(&mut a, KIND, offered("b1"));
+        on_event(&mut a, &notice("live"));
+        let attempt = |a: &mut App, row: Value| {
+            step(a);
+            assert_eq!(last(a).0, SYNC);
+            respond(a, SYNC, json!({"results": [row]}));
+            let wait = a.wallets.live.turns["w"].from - a.clock;
+            a.clock += wait;
+            wait
+        };
+        let failed = json!({"status": "error", "code": "io", "message": "No answer"});
+        let ended = json!({"status": "error", "code": "cancelled", "message": "Stopped"});
+        // What the user ends is no failure.
+        for (row, wait, why) in [
+            (&ended, 30.0, None),
+            (&failed, 30.0, None),
+            (&failed, 60.0, None),
+            (&ended, 60.0, None),
+            (&failed, 120.0, Some("No answer")),
+            (&failed, 240.0, Some("No answer")),
+            (&failed, 300.0, Some("No answer")),
+        ] {
+            assert_eq!(attempt(&mut a, row.clone()), wait);
+            assert_eq!(failure(&a, "w"), why);
+        }
+        // A change reported while a sync runs still gets the next one.
+        step(&mut a);
+        on_event(&mut a, &notice("live"));
+        assert_eq!(attempt(&mut a, json!({"status": "synced"})), 30.0);
+        assert_eq!(failure(&a, "w"), None);
+        a.pending.clear();
+        assert_eq!(attempt(&mut a, json!({"status": "synced"})), 30.0);
+
+        // A server that takes no connection says so too, and nothing asks for the list again.
+        let sent = a.sent.len();
+        a.pending.clear();
+        for _ in 0..LASTING {
+            let mut lost = notice("connecting");
+            lost["data"]["message"] = json!("Refused");
+            on_event(&mut a, &lost);
+        }
+        step(&mut a);
+        assert_eq!((a.sent.len(), failure(&a, "w")), (sent, Some("Refused")));
+        set(&mut a, "w", "b1", false);
+        assert_eq!(failure(&a, "w"), None);
     }
 
     #[test]

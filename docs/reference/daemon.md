@@ -2068,8 +2068,9 @@ default server changed. The desktop then names its wallets again.
 
 A `ui.wallets.live_updates.changed` event carries `wallets` and `state`.
 `live` means a sync is due, because the server reports a change or the
-connection just opened. `connecting` means the connection is gone. The desktop
-then sends `ui.wallets.sync_checked` with the wallet's `live_binding` and
+connection just opened. `connecting` means the connection is gone; after an
+attempt that failed, `message` says why. On `live` the desktop sends
+`ui.wallets.sync_checked` with the wallet's `live_binding` and
 `process_journals: false`. The daemon refuses a binding that no longer matches
 with `stale_context`, uses a narrowly scoped grant for that one source and
 follows up with no graph lookup. A notice is never wallet data: the sync
@@ -2079,8 +2080,9 @@ Nobody waits for such a sync, so it stays out of the way. Reads are answered
 beside it. Any other request ends it first, and the desktop asks again later.
 Until it succeeds it does not touch the source's freshness state: cancelled,
 failed or left behind by a daemon that stopped, it leaves the book as it was,
-and reports stay as ready as before. Its job row records the outcome. A sync
-the user starts takes its place and reports failures as always.
+and reports stay as ready as before. Its job row records the outcome. Jobs
+that a stopped daemon left behind for other wallets wait for the user's next
+sync. A sync the user starts takes its place and reports failures as always.
 
 Every user-triggered `ui.wallets.sync` or `ui.wallets.sync_checked`
 (unless `process_journals: false`),

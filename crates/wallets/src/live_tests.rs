@@ -112,6 +112,21 @@ fn only_a_switched_on_wallet_connects_and_every_notice_names_it() {
 }
 
 #[test]
+fn a_connection_that_cannot_be_made_says_why() {
+    let conn = on_server("tcp://127.0.0.1:1");
+    let config = config();
+    let (sink, events) = sink();
+    let mut sessions = Sessions::default();
+    let offer = offer(&conn, &config, gate(Offline::Online)).unwrap();
+    sessions.apply(&offer, &wanted(&offer), &sink);
+    let Event::Lost(wallets, Some(why)) = events.recv_timeout(LONG).unwrap() else {
+        panic!("no reason")
+    };
+    assert_eq!(wallets, ["w".into()].into());
+    assert!(!why.is_empty());
+}
+
+#[test]
 fn offline_mode_blocks_a_switched_on_wallet() {
     let server = FakeElectrum::script(vec![(1, String::new())]).unwrap();
     let conn = on_server(server.url());
