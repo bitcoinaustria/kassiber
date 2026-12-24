@@ -551,7 +551,7 @@ fn form_body(children: Vec<El>, tk: &Tk) -> El {
 fn actions(app: &App, tk: &Tk) -> El {
     let ui = &app.onboarding;
     let form = &ui.form;
-    let can = form.step_complete(ui.step) && !ui.submitting;
+    let can = !ui.checking_folder() && form.step_complete(ui.step) && !ui.submitting;
     let later =
         ui.step == 2 && !form.keeps_assistant() && !form.ai_off && form.ai_choice().is_none();
     let label = t(match ui.step {
@@ -638,23 +638,51 @@ fn touched(app: &App, key: &'static str) -> bool {
 fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let form = &app.onboarding.form;
     let austrian = form.tax_country == "at";
+    let separate = form.folder == Folder::NewProject;
     let mut ws = Text::new(
         "workspace",
-        t("onboarding:essentials.booksName"),
+        t(if separate {
+            "onboarding:essentials.fileName"
+        } else {
+            "onboarding:essentials.booksName"
+        }),
         &form.workspace,
-        t(if form.folder.has_books() {
+        t(if separate || form.folder.has_books() {
             "onboarding:essentials.booksNamePlaceholderExisting"
         } else {
             "onboarding:essentials.booksNamePlaceholder"
         }),
         |a| &mut a.onboarding.form.workspace,
     );
-    ws.description = Some(tr(
-        "onboarding:essentials.booksNameDescription",
-        &[("profile", &form.profile)],
-    ));
+    ws.disabled = app.onboarding.submitting
+        || app.onboarding.created.is_some()
+        || (!app.onboarding.seed_explicit && app.onboarding.folder_read.is_some());
+    ws.description = Some(t(if separate {
+        "onboarding:essentials.fileDescription"
+    } else {
+        "onboarding:essentials.booksNameDescription"
+    }));
+    let mut profile = Text::new(
+        "profile",
+        t("onboarding:essentials.firstBook"),
+        &form.profile,
+        t("onboarding:essentials.defaultProfile"),
+        |a| &mut a.onboarding.form.profile,
+    );
+    profile.disabled = ws.disabled;
+    if form.profile.text.trim().is_empty() {
+        profile.hint = Some(t("onboarding:books.create.errorEmptyName"));
+        profile.touched = touched(app, "profile");
+    } else if !crate::book_name::supported(form.profile.text.trim()) {
+        profile.hint = Some(t("onboarding:books.unsupportedName"));
+        profile.touched = true;
+    }
     if form.name_taken() {
-        ws.hint = Some(t("onboarding:essentials.booksNameTaken"));
+        ws.hint = Some(t(if separate {
+            "onboarding:essentials.fileTaken"
+        } else {
+            "onboarding:essentials.booksNameTaken"
+        }));
         ws.touched = true;
     } else if form.workspace.text.trim().is_empty() {
         // Shown once the field was left (Sparrow's "Wallet name is required").
@@ -786,6 +814,7 @@ fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let content = form_body(
         vec![
             ws.build(tk),
+            profile.build(tk),
             f::open_section(tk, &t("onboarding:essentials.taxHeading"), tax),
         ],
         tk,
@@ -981,7 +1010,15 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut cc: Vec<El> = vec![];
     let mut test_row = None;
     if custom {
-        cc.push(super::node::detect(app, tk));
+        if ui.previous_locked {
+            cc.push(f::note(
+                tk,
+                &I::INFO,
+                &t("onboarding:connections.testAfterSetup"),
+            ));
+        } else {
+            cc.push(super::node::detect(app, tk));
+        }
         let protocol = t("onboarding:connections.protocolLabel");
         if win(app).0 >= tk.r(40.) {
             let options = BackendKind::ALL
@@ -1241,7 +1278,7 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         ),
                 );
             }
-            test_row = Some(test);
+            test_row = (!ui.previous_locked).then_some(test);
         } else {
             let mut url = Text::new(
                 "backendUrl",
@@ -1511,7 +1548,11 @@ fn security_step(app: &App, tk: &Tk) -> El {
         }
         let mut p = Text::new(
             "database-passphrase",
-            t("onboarding:security.passphrase"),
+            t(if form.folder == Folder::NewProject {
+                "onboarding:security.newPassphrase"
+            } else {
+                "onboarding:security.passphrase"
+            }),
             &form.passphrase,
             t("onboarding:security.passphrasePlaceholder"),
             |a| &mut a.onboarding.form.passphrase,
@@ -1834,7 +1875,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
                 "workspace",
                 m::or(form.workspace.text.trim(), m::DEFAULT_BOOKS_NAME),
             ),
-            ("profile", m::or(form.profile.trim(), "Private")),
+            ("profile", m::or(form.profile.text.trim(), "Private")),
         ],
     );
     let tax = tr(
@@ -2063,13 +2104,12 @@ fn review_step(app: &App, tk: &Tk) -> El {
 // ---- Opened folder (`ImportProjectPanel`) -------------------------------------------------------
 
 fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
-    let i = ink(tk);
     let ui = &app.onboarding;
     let Some(sel) = ui.import_selection.as_ref() else {
         return el();
     };
     let snapshot = ui.import_snapshot.as_ref();
-    let needs_pass = sel.encrypted && snapshot.is_none();
+    let needs_pass = ui.needs_import_passphrase();
     let count: usize = snapshot
         .and_then(|s| s["workspaces"].as_array())
         .map(|w| {
@@ -2078,76 +2118,89 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
                 .sum()
         })
         .unwrap_or(0);
-    let pill = |s: String| {
-        row()
-            .px(tk.r(0.625))
-            .py(tk.r(0.25))
-            .radius(tk.r(9.0))
-            .fill(i.paper2)
-            .border(1.0, tk.border)
-            .child(text(s).font(tk.txs(400.0)).color(i.ink2))
-    };
-    let mut chips = row()
-        .flex_wrap()
-        .gaps(tk.r(0.5), tk.r(0.5))
-        .child(pill(t(if sel.encrypted {
-            "onboarding:import.encrypted"
-        } else {
-            "onboarding:import.plaintext"
-        })));
-    if count > 0 {
-        chips = chips.child(pill(tc("onboarding:import.bookCount", count, &[])));
-    }
-    // The folder being opened shows whole (it's what the passphrase unlocks), wrapping inside
-    // a path segment too: a path with no spaces would otherwise run out of the card.
-    let mono = |s: &str| {
-        text(s.to_owned())
-            .font(tk.txs(400.0).mono().lh(tk.r(1.0)))
-            .color(i.ink3)
-            .wrap_anywhere()
-    };
-    let surface = col()
-        .w_full()
-        .gap(tk.r(0.75))
-        .padding(tk.r(1.0))
-        .radius(tk.r(0.75))
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .fill(tk.card)
-        .shadow(
-            1.0,
-            2.0,
-            Color::BLACK.alpha(if tk.dark { 0.35 } else { 0.035 }),
+    let name = std::path::Path::new(&sel.state_root)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&sel.state_root);
+    let status = t(if sel.encrypted {
+        "onboarding:import.encrypted"
+    } else {
+        "onboarding:import.plaintext"
+    });
+    let expanded = ui.import_path_visible;
+    let folder = row()
+        .key("onb-import-path")
+        .role("button")
+        .label(format!(
+            "{} · {name} · {status}",
+            t("onboarding:import.selectedBooks")
+        ))
+        .expanded(expanded)
+        .focusable(true)
+        .on_press(|a: &mut App| {
+            a.onboarding.import_path_visible = !a.onboarding.import_path_visible
+        })
+        .max_w(if needs_pass { 320. } else { 420. })
+        .center_y()
+        .gap(tk.r(0.625))
+        .px(tk.r(0.5))
+        .py(tk.r(0.25))
+        .radius(tk.r(0.5))
+        .hover(tk.fg.alpha(0.06))
+        .child(
+            ic(
+                crate::shell::books::folder(sel.encrypted),
+                tk.r(1.25),
+                tk.muted_fg,
+            )
+            .role("img")
+            .label(status.clone())
+            .help(status),
         )
         .child(
-            row()
-                .w_full()
-                .gap(tk.r(0.75))
-                .items_start()
-                .child(
-                    row()
-                        .size(tk.r(2.25), tk.r(2.25))
-                        .center()
-                        .radius(tk.r(0.5))
-                        .fill(i.paper2)
-                        .border(1.0, tk.border)
-                        .child(ic(&I::DATABASE, tk.r(1.0), i.ink)),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(t("onboarding:import.selectedBooks"))
-                                .font(tk.tsm(500.0))
-                                .color(i.ink),
-                        )
-                        .child(mono(&sel.state_root).mt(tk.r(0.25))),
-                ),
+            revealed(name.to_owned(), Cut::Middle)
+                .font(rune::TextStyle::new(tk.r(1.5), 600.).lh(tk.r(2.0)))
+                .color(tk.fg)
+                .shrink()
+                .min_w(0.),
         )
-        .child(chips);
-    let mut parts = vec![surface];
+        .child(ic(
+            if expanded {
+                &I::CHEVRON_UP
+            } else {
+                &I::CHEVRON_DOWN
+            },
+            tk.r(1.),
+            tk.muted_fg,
+        ));
+    let mut identity = col().w_full().items_center().gap(tk.r(0.5)).child(folder);
+    if expanded {
+        identity = identity.child(
+            text(sel.state_root.clone())
+                .font(tk.txs(400.).mono().lh(tk.r(1.125)))
+                .align(rune::Align::Center)
+                .color(tk.muted_fg)
+                .wrap_anywhere()
+                .w_full(),
+        );
+    }
+    if count > 0 {
+        identity = identity.child(
+            text(tc("onboarding:import.bookCount", count, &[]))
+                .font(tk.txs(400.))
+                .color(tk.muted_fg),
+        );
+    }
+    let mut content = col()
+        .w_full()
+        .items_center()
+        .gap(tk.r(1.25))
+        .px(if needs_pass { 40. } else { 28. })
+        .pt(tk.r(1.75))
+        .pb(tk.r(1.5))
+        .child(identity);
     if needs_pass {
-        let busy = ui.loading_profiles;
+        let busy = ui.loading_profiles || ui.importing || app.switching();
         let mut k = form_kit(tk);
         k.c.text_faint = tk.muted_fg;
         let revealed = ui.import_reveal;
@@ -2168,66 +2221,68 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
         .on_press(|a: &mut App| a.onboarding.import_reveal = !a.onboarding.import_reveal);
         let input = TextInput::new(&ui.import_pass)
             .label(t("onboarding:import.passphraseLabel"))
-            .height(tk.r(2.25))
+            .placeholder(t("onboarding:import.passphraseLabel"))
+            .height(tk.r(2.75))
+            .leading_icon(&I::LOCK_KEYHOLE)
+            .leading_icon_size(tk.r(1.0))
             .width(None)
             .text_style(tk.tsm(400.0))
             .secure()
             .revealed(revealed)
             .disabled(busy)
-            .trailing(row().pr(tk.r(0.125)).child(reveal))
+            .trailing(row().center_y().pr(tk.r(0.375)).child(reveal))
             .on_edit(|a: &mut App| &mut a.onboarding.import_pass)
-            .on_change(|a: &mut App, _tx: &mut rune::Tx| a.onboarding.open_error = None)
+            .on_change(|a: &mut App, _tx: &mut rune::Tx| {
+                a.onboarding.open_error = None;
+                a.onboarding.import_error = None;
+            })
             .on_submit(|a: &mut App, _tx: &mut rune::Tx| super::submit_import_pass(a))
             .build(&k)
             .key("import-passphrase");
         let can = !ui.import_pass.text.is_empty() && !busy;
-        let mut unlock = button(
+        let mut unlock = button_trailing(
             tk,
             "onb-import-unlock",
             Variant::Default,
-            Size::Sm,
-            Some(&I::KEY_ROUND),
+            Size::Lg,
+            None,
             &t("onboarding:import.unlock"),
+            &I::ARROW_RIGHT,
             can,
         )
         .w_full();
         if can {
             unlock = unlock.on_press(super::submit_import_pass);
         }
-        let field_col = col()
-            .w_full()
-            .gap(tk.r(0.5))
-            .child(f::label(tk, &t("onboarding:import.passphraseLabel")))
-            .child(field(tk, input).border(1.0, i.line));
-        parts.push(col().w_full().gap(tk.r(1.0)).child(field_col).child(unlock));
+        content = content.child(
+            col()
+                .w_full()
+                .gap(tk.r(0.75))
+                .child(field(tk, input).w_full())
+                .child(unlock),
+        );
     } else {
-        parts.push(profile_list(app, tk));
+        content = content.child(profile_list(app, tk, count));
     }
     if let Some(e) = ui.open_error.as_ref().or(ui.import_error.as_ref()) {
-        parts.push(
-            row()
-                .w_full()
-                .px(tk.r(0.75))
-                .py(tk.r(0.5))
-                .radius(tk.r(0.5))
-                .border(1.0, tk.destructive.alpha(0.25))
-                .fill(tk.destructive.alpha(0.1))
+        content = content.child(
+            text(e.clone())
                 .role("alert")
                 .label(e.clone())
-                .child(
-                    text(e.clone())
-                        .font(tk.tsm(400.0))
-                        .color(tk.destructive)
-                        .wrap(),
-                ),
+                .font(tk.tsm(400.))
+                .color(tk.destructive)
+                .align(rune::Align::Center)
+                .wrap_anywhere()
+                .w_full(),
         );
     }
-    let back_enabled = !ui.loading_profiles && ui.opening_profile.is_none();
+    let back_enabled =
+        !ui.loading_profiles && ui.opening_profile.is_none() && !ui.importing && !app.switching();
     let back_label = t("onboarding:import.backToSetup");
     let mut back = button(
         tk,
         "onb-import-back",
-        Variant::Ghost,
+        Variant::Link,
         Size::Sm,
         Some(&I::ARROW_LEFT),
         &back_label,
@@ -2236,33 +2291,60 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
     if back_enabled {
         back = back.on_press(super::cancel_import);
     }
-    parts.push(row().child(back));
-    let mut content = col().w_full().gap(tk.r(1.25));
-    for p in parts {
-        content = content.child(p);
-    }
-    let page = f::step_page(
+    let mut choose = button(
         tk,
-        &t("onboarding:import.title"),
-        Some(t("onboarding:import.rightBody")),
-        content,
+        "onb-import-change",
+        Variant::Link,
+        Size::Sm,
+        Some(&I::FOLDER_OPEN),
+        &t("onboarding:import.changeFolder"),
+        back_enabled,
     );
-    let inner = col()
-        .key("onb-import")
+    if back_enabled {
+        choose = choose.on_press(super::begin_import);
+    }
+    let tray = row()
         .w_full()
-        .max_w(tk.r(36.0))
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .px(tk.r(1.0))
+        .py(tk.r(0.5))
+        .fill(tk.fg.alpha(if tk.dark { 0.03 } else { 0.025 }))
+        .border_sides([1., 0., 0., 0.], tk.border.alpha(tk.border.a * 0.7))
+        .border_layout()
+        .child(back)
+        .child(choose);
+    let card = crate::art::glass(
+        tk,
+        col()
+            .key("onb-import")
+            .role("group")
+            .label(t("onboarding:import.title"))
+            .w_full()
+            .max_w(if needs_pass { 400. } else { 520. })
+            .radius(tk.r(1.0)),
+        "#101010",
+        0.74,
+    )
+    .clip_rounded(tk.r(1.0))
+    .child(content)
+    .child(tray);
+    col()
+        .w_full()
         .min_h(panel_h)
-        .justify_center()
-        .gap(tk.r(2.0))
-        .px(tk.r(1.5))
-        .py(tk.r(3.0))
-        .child(crate::shell::wordmark::wordmark(2.0, tk.fg, false))
-        .child(page);
-    col().w_full().items_center().child(inner)
+        .center()
+        .gap(tk.r(1.75).clamp(24., 32.))
+        .padding(tk.r(1.5))
+        .child(crate::shell::wordmark::wordmark(
+            crate::shell::overlays::LOCK_MARK_CELL,
+            tk.fg,
+            false,
+        ))
+        .child(card)
 }
 
-fn profile_list(app: &App, tk: &Tk) -> El {
-    let i = ink(tk);
+fn profile_list(app: &App, tk: &Tk, count: usize) -> El {
     let ui = &app.onboarding;
     let surface = || {
         col()
@@ -2271,11 +2353,28 @@ fn profile_list(app: &App, tk: &Tk) -> El {
             .border(1.0, tk.border.alpha(tk.border.a * 0.7))
             .fill(tk.card)
     };
-    if ui.loading_profiles {
+    if ui.loading_profiles || ui.importing || app.switching() {
         return surface().px(tk.r(1.0)).py(tk.r(2.0)).items_center().child(
             text(t("onboarding:import.loading"))
                 .font(tk.tsm(500.0))
                 .color(tk.fg),
+        );
+    }
+    if ui.import_snapshot.is_none() && ui.import_error.is_some() {
+        if !ui.import_unlocked {
+            return el();
+        }
+        return row().child(
+            button(
+                tk,
+                "onb-import-retry",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("onboarding:import.retryList"),
+                true,
+            )
+            .on_press(super::refresh_import_profiles),
         );
     }
     let workspaces: Vec<Value> = ui
@@ -2309,126 +2408,157 @@ fn profile_list(app: &App, tk: &Tk) -> El {
                 ),
             );
     }
-    let mut list = col().key("onb-import-books").w_full().gap(tk.r(1.0));
-    for w in workspaces {
-        let meta = format!(
-            "{} · {}",
-            w["currency"].as_str().unwrap_or_default(),
-            w["jurisdiction"].as_str().unwrap_or_default()
-        )
-        .to_uppercase();
-        let mut sec = col().w_full().gap(tk.r(0.5)).child(
-            row()
-                .flex_wrap()
-                .gaps(tk.r(0.25), tk.r(0.5))
-                .px(tk.r(0.25))
-                .center_y()
-                // A book name: cut in the middle inside the card, whole on hover.
-                .child(
-                    revealed(w["name"].as_str().unwrap_or_default(), Cut::Middle)
-                        .font(tk.tsm(600.0))
-                        .color(i.ink)
+    let mut panel = col().w_full().gap(tk.r(0.75));
+    let query = ui.import_query.text.trim().to_lowercase();
+    if count >= 5 || !query.is_empty() {
+        let label = t("onboarding:import.search");
+        let mut input = TextInput::new(&ui.import_query)
+            .label(label.clone())
+            .placeholder(label)
+            .leading_icon(&I::SEARCH)
+            .height(tk.r(2.25))
+            .width(None);
+        if !ui.import_query.text.is_empty() {
+            input = input.clear_button();
+        }
+        let input = input
+            .on_edit(|a: &mut App| &mut a.onboarding.import_query)
+            .on_change(|_: &mut App, tx: &mut rune::Tx| {
+                tx.scroll_to_instant("onb-import-books", 0., 0.)
+            })
+            .build(&form_kit(tk))
+            .key("onb-import-search");
+        panel = panel.child(field(tk, input).w_full());
+    }
+    let mut list = col()
+        .key("onb-import-books")
+        .w_full()
+        .max_h(tk.r(21.))
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
+    // Keep the search field under the pointer as results narrow or disappear.
+    if count >= 5 {
+        panel = panel.min_h(tk.r(24.));
+    }
+    let groups = workspaces.len() > 1;
+    let busy = ui.opening_profile.is_some();
+    let mut shown = 0;
+    for mut w in workspaces {
+        // A row needs its own profile and group metadata, never every sibling.
+        let profiles = w.get_mut("profiles").map(Value::take).unwrap_or_default();
+        let group = w["name"].as_str().unwrap_or_default();
+        let show_group = group.to_lowercase().contains(&query);
+        let mut first = true;
+        for p in profiles.as_array().into_iter().flatten() {
+            let name = p["name"].as_str().unwrap_or_default();
+            if !show_group && !name.to_lowercase().contains(&query) {
+                continue;
+            }
+            if groups && first {
+                list = list.child(
+                    revealed(group.to_owned(), Cut::Middle)
+                        .font(tk.txs(500.))
+                        .color(tk.muted_fg)
                         .role("heading")
-                        .level(4)
-                        .shrink(),
-                )
-                .child(
-                    text(meta)
-                        .font(tk.t2xs(400.0).mono().tracking(tk.r(0.694) * 0.1))
-                        .color(i.ink3),
-                ),
-        );
-        for p in w["profiles"].as_array().cloned().unwrap_or_default() {
-            let id = p["id"].as_str().unwrap_or_default().to_owned();
-            let opening = ui.opening_profile.as_deref() == Some(id.as_str());
-            let busy = ui.opening_profile.is_some();
-            let active = p["active"] == true;
-            let name = p["name"].as_str().unwrap_or_default().to_owned();
-            // Profiles told apart by their ends ("Steuer 2024", "Steuer 2025"): cut in the
-            // middle, whole on hover.
-            let mut head = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
-                revealed(name.clone(), Cut::Middle)
-                    .font(tk.tsm(500.0))
-                    .color(i.ink)
-                    .shrink(),
-            );
-            if active {
-                head = head.child(
-                    ic(&I::CIRCLE_CHECK, tk.r(1.0), tk.kb_accent)
-                        .role("img")
-                        .label(t("onboarding:import.active")),
+                        .level(2)
+                        .w_full()
+                        .px(tk.r(0.75))
+                        .pt(tk.r(0.5))
+                        .pb(tk.r(0.25)),
                 );
             }
-            let counts = format!(
-                "{} · {}",
+            let id = p["id"].as_str().unwrap_or_default();
+            let opening = ui.opening_profile.as_deref() == Some(id);
+            let active = p["active"] == true;
+            let info = [
+                group.to_owned(),
+                format!(
+                    "{} · {}",
+                    w["currency"].as_str().unwrap_or_default(),
+                    w["jurisdiction"].as_str().unwrap_or_default()
+                )
+                .to_uppercase(),
+                p["taxPolicy"].as_str().unwrap_or_default().to_owned(),
                 tc(
                     "onboarding:import.accounts",
                     p["accounts"].as_u64().unwrap_or_default() as usize,
-                    &[]
+                    &[],
                 ),
                 tc(
                     "onboarding:import.wallets",
                     p["wallets"].as_u64().unwrap_or_default() as usize,
-                    &[]
-                )
+                    &[],
+                ),
+            ]
+            .join(" · ");
+            let mut glyph = ic(
+                &I::BOOK_OPEN,
+                tk.r(1.125),
+                if active { tk.chart_btc } else { tk.muted_fg },
             );
-            let left = col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(tk.r(0.5))
-                .child(head)
-                .child(
-                    text(p["taxPolicy"].as_str().unwrap_or_default().to_owned())
-                        .font(tk.txs(400.0).lh(tk.r(1.25)))
-                        .color(i.ink2)
-                        .wrap(),
-                )
-                .child(
-                    text(counts)
-                        .font(tk.t2xs(400.0).mono().tracking(tk.r(0.694) * 0.08))
-                        .color(i.ink3),
-                );
-            let action = row()
-                .gap(tk.r(0.25))
-                .center_y()
-                .child(
-                    text(t(if opening {
-                        "onboarding:import.opening"
-                    } else {
-                        "common:actions.open"
-                    }))
-                    .font(tk.tsm(500.0))
-                    .color(i.ink),
-                )
-                .child(ic(&I::ARROW_RIGHT, tk.r(1.0), i.ink));
-            let (wv, pv) = (w.clone(), p.clone());
-            let mut card = row()
+            if active {
+                glyph = glyph.role("img").label(t("onboarding:import.active"));
+            }
+            let mut item = row()
                 .key(format!("onb-import-book-{id}"))
                 .w_full()
-                .min_h(tk.r(6.0))
-                .padding(tk.r(1.0))
-                .gap(tk.r(0.75))
-                .items_start()
-                .justify_between()
-                .radius(tk.r(0.75))
-                .border(1.0, if active { i.ink } else { tk.border })
-                .fill(if active { tk.card } else { tk.card.alpha(0.7) })
-                .hover(tk.card)
+                .min_h(tk.r(3.25))
+                .px(tk.r(0.75))
+                .py(tk.r(0.75))
+                .gap(tk.r(0.875))
+                .center_y()
+                .radius(tk.r(0.5))
+                .hover(tk.fg.alpha(0.06))
                 .role("button")
-                .label(name)
+                .label(name.to_owned())
+                .help(info)
                 .focusable(!busy)
                 .disabled(busy)
-                .child(left)
-                .child(action);
-            if busy {
-                card = card.opacity(0.7);
-            } else {
-                card = card
+                .child(glyph)
+                .child(
+                    text(name.to_owned())
+                        .font(tk.tsm(500.).lh(tk.r(1.25)))
+                        .color(tk.fg)
+                        .wrap_anywhere()
+                        .grow(1.)
+                        .min_w(0.),
+                )
+                .child(if opening {
+                    text(t("onboarding:import.opening"))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                } else {
+                    ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg)
+                });
+            if !busy {
+                let (wv, pv) = (w.clone(), p.clone());
+                item = item
                     .on_press(move |a: &mut App| super::open_profile(a, wv.clone(), pv.clone()));
             }
-            sec = sec.child(card);
+            if !first {
+                list = list.child(
+                    el().w_full()
+                        .h(1.)
+                        .fill(tk.border.alpha(tk.border.a * 0.65)),
+                );
+            }
+            list = list.child(item);
+            first = false;
+            shown += 1;
         }
-        list = list.child(sec);
     }
-    list
+    if shown == 0 {
+        return panel.child(
+            text(t(if query.is_empty() {
+                "onboarding:import.empty"
+            } else {
+                "onboarding:import.noMatches"
+            }))
+            .font(tk.tsm(400.))
+            .color(tk.muted_fg)
+            .wrap(),
+        );
+    }
+    panel.child(list)
 }

@@ -1,7 +1,7 @@
 //! Local Kraken OHLCVT ingestion. Archive members are read without extraction.
 use super::*;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -37,18 +37,19 @@ fn u64le(b: &[u8], at: usize) -> Result<u64> {
             .unwrap(),
     ))
 }
-struct Member {
-    name: String,
+pub(crate) struct Member {
+    pub(crate) name: String,
     offset: u64,
-    compressed: u64,
-    size: u64,
+    pub(crate) compressed: u64,
+    pub(crate) size: u64,
     method: u16,
     crc: u32,
 }
 // ZIP's central directory carries sizes even for streamed archives. ZIP64 is
 // needed for Kraken's full-history archives. No path is ever used as a write path.
-fn zip_members(file: &mut File) -> Result<Vec<Member>> {
-    let size = file.metadata().map_err(io_error)?.len();
+// Any seekable source serves, so a remote archive reads by the same rules.
+pub(crate) fn zip_members(file: &mut (impl Read + Seek)) -> Result<Vec<Member>> {
+    let size = file.seek(SeekFrom::End(0)).map_err(io_error)?;
     let tail_len = size.min(65557);
     file.seek(SeekFrom::End(-(tail_len as i64)))
         .map_err(io_error)?;
@@ -139,7 +140,7 @@ fn zip_members(file: &mut File) -> Result<Vec<Member>> {
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
 }
-fn read_zip_member(file: &mut File, member: &Member) -> Result<String> {
+pub(crate) fn read_zip_member(file: &mut (impl Read + Seek), member: &Member) -> Result<String> {
     file.seek(SeekFrom::Start(member.offset))
         .map_err(io_error)?;
     let mut h = [0; 30];
@@ -156,7 +157,7 @@ fn read_zip_member(file: &mut File, member: &Member) -> Result<String> {
     if member.size > 1024 * 1024 * 1024 {
         return Err(validation("Kraken CSV member exceeds 1 GiB"));
     }
-    let input = file.take(member.compressed);
+    let input = file.by_ref().take(member.compressed);
     let mut reader: Box<dyn Read + '_> = match member.method {
         0 => Box::new(input),
         8 => Box::new(flate2::read::DeflateDecoder::new(input)),
@@ -213,16 +214,16 @@ fn member_pair(name: &str) -> Option<(String, i64)> {
         _ => return None,
     };
     let code = code.trim().to_uppercase();
-    let quote = code
-        .strip_prefix("XXBT")
-        .or_else(|| code.strip_prefix("XBT"))?;
-    let quote = quote
-        .strip_prefix('Z')
-        .filter(|v| ["EUR", "USD", "DAI", "USDC", "USDT"].contains(v))
-        .unwrap_or(quote);
-    ["EUR", "USD"]
-        .contains(&quote)
-        .then(|| (format!("BTC-{quote}"), interval))
+    let (base, quote) = ["EUR", "USD"].iter().find_map(|fiat| {
+        let base = code.strip_suffix(fiat)?;
+        Some((base, *fiat))
+    })?;
+    // Older members spell Bitcoin XXBT and the currency ZEUR.
+    let bitcoin = base.strip_suffix('Z').unwrap_or(base);
+    if ["XBT", "XXBT"].contains(&bitcoin) {
+        return Some((format!("BTC-{quote}"), interval));
+    }
+    history::kraken_asset(base).map(|asset| (format!("{asset}-{quote}"), interval))
 }
 /// CPython csv.reader default dialect: comma, quote doubling, embedded lines,
 /// no whitespace stripping outside a quoted field (numeric coercion strips).
@@ -287,7 +288,10 @@ fn expand_path(raw: &str) -> PathBuf {
     raw.into()
 }
 pub fn sync(conn: &Connection, pair: Option<&str>, path: &str) -> Result<Value> {
-    let filter = pair.map(require_supported_pair).transpose()?;
+    let wanted = match pair {
+        Some(pair) => BTreeSet::from([require_price_pair(pair)?]),
+        None => history::book_pairs(conn)?,
+    };
     let root = expand_path(path);
     if !root.exists() {
         return Err(AppError::new(
@@ -327,7 +331,7 @@ pub fn sync(conn: &Connection, pair: Option<&str>, path: &str) -> Result<Value> 
             .to_string_lossy()
             .into_owned()]
     };
-    ingest(conn, filter, names, |name| {
+    ingest(conn, &wanted, names, |name| {
         if let Some(file) = &mut archive {
             read_zip_member(file, members.iter().find(|m| m.name == name).unwrap())
         } else {
@@ -340,9 +344,92 @@ pub fn sync(conn: &Connection, pair: Option<&str>, path: &str) -> Result<Value> 
         }
     })
 }
+/// One valid candle of a Kraken OHLCVT file, stamped with its close.
+pub(crate) struct Candle {
+    pub(crate) timestamp: String,
+    pub(crate) open: String,
+    pub(crate) high: String,
+    pub(crate) low: String,
+    pub(crate) close: String,
+    pub(crate) volume: String,
+    pub(crate) trades: i64,
+}
+impl Candle {
+    /// `fields`: open time in seconds, open, high, low, close, volume, trades.
+    /// `None` for a row no price may come from.
+    pub(crate) fn parse(fields: &[&str; 7], interval: i64) -> Option<Self> {
+        let [at, open, high, low, close, volume, trades] = fields.map(kassiber_pytext::strip);
+        let seconds = i64::try_from(kassiber_pytext::parse_int(at).ok()?).ok()?;
+        let timestamp = time::epoch(seconds.checked_add(interval * 60)?)?;
+        time::epoch(seconds)?;
+        for price in [open, high, low, close] {
+            if kassiber_pydecimal::finite_price(price).ok()? <= Decimal::zero() {
+                return None;
+            }
+        }
+        // Empty volume/prices use Python dec's default zero.
+        if volume.is_empty() || kassiber_pydecimal::finite_price(volume).ok()? < Decimal::zero() {
+            return None;
+        }
+        let trades = i64::try_from(kassiber_pytext::parse_int(trades).ok()?).ok()?;
+        (trades >= 0).then(|| Self {
+            timestamp,
+            open: open.into(),
+            high: high.into(),
+            low: low.into(),
+            close: close.into(),
+            volume: volume.into(),
+            trades,
+        })
+    }
+    pub(crate) fn store(
+        &self,
+        conn: &Connection,
+        pair: &str,
+        granularity: &str,
+        method: &str,
+        fetched_at: &str,
+    ) -> Result<()> {
+        upsert(
+            conn,
+            &Sample {
+                pair,
+                timestamp: &self.timestamp,
+                rate: &self.close,
+                source: "kraken-csv",
+                fetched_at,
+                granularity: Some(granularity),
+                method: Some(method),
+                open: Some(&self.open),
+                high: Some(&self.high),
+                low: Some(&self.low),
+                close: Some(&self.close),
+                volume: Some(&self.volume),
+                trades: Some(self.trades),
+            },
+        )?;
+        Ok(())
+    }
+}
+/// The valid candles of one file and how many rows it skipped.
+pub(crate) fn candles(input: &str, interval: i64) -> (Vec<Candle>, i64) {
+    let mut skipped = 0;
+    let mut rows = Vec::new();
+    for row in records(input) {
+        let row: Vec<&str> = row.iter().map(String::as_str).collect();
+        match <&[&str; 7]>::try_from(row.as_slice())
+            .ok()
+            .and_then(|fields| Candle::parse(fields, interval))
+        {
+            Some(candle) => rows.push(candle),
+            None => skipped += 1,
+        }
+    }
+    (rows, skipped)
+}
 fn ingest(
     conn: &Connection,
-    filter: Option<String>,
+    wanted: &BTreeSet<String>,
     mut names: Vec<String>,
     mut read: impl FnMut(&str) -> Result<String>,
 ) -> Result<Value> {
@@ -354,19 +441,20 @@ fn ingest(
             skipped_files += 1;
             continue;
         };
-        if filter.as_ref().is_some_and(|p| p != &pair)
-            || unique.contains_key(&(pair.clone(), interval))
-        {
+        if !wanted.contains(&pair) || unique.contains_key(&(pair.clone(), interval)) {
             skipped_files += 1;
             continue;
         }
         unique.insert((pair, interval), name);
     }
+    // The finest candles win, except that another coin takes hourly ones
+    // before the millions of rows of a minute file.
+    let order = |pair: &str, interval: i64| (interval == 1 && !PAIRS.contains(&pair), interval);
     let mut selected: BTreeMap<String, (i64, String)> = BTreeMap::new();
     for ((pair, interval), name) in unique {
         if let Some((current, _)) = selected.get(&pair) {
             skipped_files += 1;
-            if interval >= *current {
+            if order(&pair, interval) >= order(&pair, *current) {
                 continue;
             }
         }
@@ -385,68 +473,13 @@ fn ingest(
             60 => "hourly",
             _ => "daily",
         };
-        let mut samples = 0;
-        let mut skipped = 0;
-        let mut first: Option<String> = None;
-        let mut last: Option<String> = None;
-        for row in records(&input) {
-            let row: Vec<_> = row.iter().map(|s| kassiber_pytext::strip(s)).collect();
-            let parsed = (|| -> Option<(String, i64)> {
-                if row.len() != 7 {
-                    return None;
-                }
-                let seconds = i64::try_from(kassiber_pytext::parse_int(row[0]).ok()?).ok()?;
-                let close = time::epoch(seconds.checked_add(interval * 60)?)?;
-                time::epoch(seconds)?;
-                for price in &row[1..5] {
-                    if kassiber_pydecimal::finite_price(price).ok()? <= Decimal::zero() {
-                        return None;
-                    }
-                }
-                // Empty volume/prices use Python dec's default zero.
-                if row[5].is_empty() {
-                    return None;
-                }
-                let vol = kassiber_pydecimal::finite_price(row[5]).ok()?;
-                if vol < Decimal::zero() {
-                    return None;
-                }
-                let trades = i64::try_from(kassiber_pytext::parse_int(row[6]).ok()?).ok()?;
-                if trades < 0 {
-                    return None;
-                }
-                Some((close, trades))
-            })();
-            let Some((ts, trades)) = parsed else {
-                skipped += 1;
-                continue;
-            };
-            upsert(
-                conn,
-                &Sample {
-                    pair: &pair,
-                    timestamp: &ts,
-                    rate: row[4],
-                    source: "kraken-csv",
-                    fetched_at: &fetched_at,
-                    granularity: Some(granularity),
-                    method: Some("ohlcvt_csv"),
-                    open: Some(row[1]),
-                    high: Some(row[2]),
-                    low: Some(row[3]),
-                    close: Some(row[4]),
-                    volume: Some(row[5]),
-                    trades: Some(trades),
-                },
-            )?;
-            samples += 1;
-            if first.as_ref().is_none_or(|s| ts < *s) {
-                first = Some(ts.clone())
-            }
-            if last.as_ref().is_none_or(|s| ts > *s) {
-                last = Some(ts)
-            }
+        let (rows, skipped) = candles(&input, interval);
+        for row in &rows {
+            row.store(conn, &pair, granularity, "ohlcvt_csv", &fetched_at)?;
         }
+        let samples = rows.len();
+        let first = rows.iter().map(|row| row.timestamp.as_str()).min();
+        let last = rows.iter().map(|row| row.timestamp.as_str()).max();
         if samples > 0 {
             invalidate(conn, &pair)?
         }
@@ -458,8 +491,8 @@ fn ingest(
             ("files", Value::from(1)),
             ("skipped_rows", Value::from(skipped)),
             ("skipped_files", Value::from(skipped_files)),
-            ("first_timestamp", optional(first.as_deref())),
-            ("last_timestamp", optional(last.as_deref())),
+            ("first_timestamp", optional(first)),
+            ("last_timestamp", optional(last)),
             ("granularity", s(granularity)),
             ("method", s("ohlcvt_csv")),
             ("fetched_at", s(fetched_at.as_str())),
@@ -500,7 +533,10 @@ pub fn sync_bundled(conn: &Connection, pair: Option<&str>, hourly: bool) -> Resu
     };
     ingest(
         conn,
-        pair.map(require_supported_pair).transpose()?,
+        &match pair {
+            Some(pair) => BTreeSet::from([require_supported_pair(pair)?]),
+            None => PAIRS.iter().map(|pair| pair.to_string()).collect(),
+        },
         files.iter().map(|(n, _)| n.to_string()).collect(),
         |name| Ok(files.iter().find(|(n, _)| *n == name).unwrap().1.to_owned()),
     )

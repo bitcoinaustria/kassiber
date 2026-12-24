@@ -104,11 +104,18 @@ class TapeRpcServer:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _batch_item(self, request: dict[str, Any], wallet: str) -> dict[str, Any]:
+                found, result = owner.answer(request["method"], list(request.get("params") or []), wallet)
+                outcome = {"result": result} if found else {
+                    "error": {"code": -32601, "message": "Method not found"}}
+                return {"jsonrpc": "2.0", **outcome, "id": request["id"]}
+
             def do_POST(self):
-                if owner.delay:
-                    time.sleep(owner.delay)
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length)
+                request = json.loads(raw)
+                if owner.delay:
+                    time.sleep(owner.delay * (len(request) if isinstance(request, list) else 1))
                 if self.headers.get("Authorization") != expected:
                     with owner._lock:
                         owner.unauthorized += 1
@@ -116,9 +123,13 @@ class TapeRpcServer:
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                request = json.loads(raw)
                 match = re.fullmatch(r"/wallet/([^/]+)", self.path.rstrip("/"))
                 wallet = unquote(match.group(1)) if match else ""
+                if isinstance(request, list):
+                    # Core answers a JSON-RPC 2.0 batch with 200 and one
+                    # `result` or `error` per request id.
+                    self._reply(200, [self._batch_item(item, wallet) for item in request])
+                    return
                 found, result = owner.answer(request["method"], list(request.get("params") or []), wallet)
                 if found:
                     self._reply(200, {"result": result, "error": None, "id": request.get("id")})

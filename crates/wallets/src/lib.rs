@@ -39,9 +39,12 @@ mod network;
 pub mod psbt;
 pub mod psbt_privacy;
 pub mod spend_cost;
+pub use lifecycle::keys::key_material;
 pub use lifecycle::{
-    account as resolve_account, execute, execute_with_creation_identity, CreationIdentity,
-    Operation,
+    account as resolve_account, counted, duplicate_wallets, edit_of, execute,
+    execute_with_creation_identity, join_new_wallets, price_sql, wallets_with_copies, Carry,
+    Counted, CreationIdentity, Operation, CARRY_REASON, COPY_REASON, EXCLUDED_BY, KIND,
+    KIND_REASON, KIND_SQL, PRICE, QUOTE,
 };
 pub mod descriptors;
 pub mod fetch;
@@ -55,8 +58,10 @@ pub mod observer_apply;
 pub mod observer_state;
 pub mod publication;
 pub mod scan;
+pub mod signature_checks;
 mod source_overlap;
 pub mod sync;
+pub mod transaction_bytes;
 pub mod utxos;
 pub use derive::{derive_wallet, Derive};
 mod preview;
@@ -203,9 +208,17 @@ fn stored_config(conn: &Connection, wallet: &Wallet) -> Result<(String, Value), 
 /// `wallet_descriptor_material(config)`: the stored descriptor, change and
 /// silent-payment descriptors, one per line.
 fn material_text(config: &Value) -> String {
-    ["descriptor", "change_descriptor", "sp_descriptor"]
-        .into_iter()
-        .filter_map(|key| kassiber_envelope::get(config, key))
+    let more = match kassiber_envelope::get(config, "more_keys") {
+        Some(Value::List(keys)) => keys.as_slice(),
+        _ => &[],
+    };
+    std::iter::once(config)
+        .chain(more)
+        .flat_map(|key| {
+            ["descriptor", "change_descriptor", "sp_descriptor"]
+                .into_iter()
+                .filter_map(|field| kassiber_envelope::get(key, field))
+        })
         .filter(|value| !matches!(value, Value::Null))
         .map(|value| kassiber_pytext::strip(&kassiber_envelope::py_str(value)).to_owned())
         .filter(|text| !text.is_empty())

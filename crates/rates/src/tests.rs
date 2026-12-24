@@ -1,6 +1,6 @@
 use super::*;
 use kassiber_net::{Gate, Ledger, Offline};
-fn book() -> (tempfile::TempDir, kassiber_store::Book) {
+pub(crate) fn book() -> (tempfile::TempDir, kassiber_store::Book) {
     let root = tempfile::tempdir().unwrap();
     let book =
         kassiber_store::Book::open_migrating(&root.path().join("data"), Default::default(), false)
@@ -290,7 +290,7 @@ fn desktop_reads_are_local_and_live_disabled_without_feature() {
     assert!(ledger.snapshot(0, 100).records.is_empty());
 }
 
-fn seed_need(c: &Connection) {
+pub(crate) fn seed_need(c: &Connection) {
     c.execute_batch("INSERT INTO workspaces(id,label,created_at) VALUES('w','W','now');INSERT INTO profiles(id,workspace_id,label,fiat_currency,created_at) VALUES('p','w','P','EUR','now');INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('wallet','w','p','Cold','address','{}','now');INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,fiat_currency,kind,created_at) VALUES('tx','w','p','wallet','ext','fp','2024-05-01T12:34:56Z','2024-05-01T12:34:56Z','inbound','BTC',100000000000,0,'EUR','deposit','now');INSERT INTO settings(key,value) VALUES('context_profile','p'),('context_workspace','w');").unwrap();
 }
 fn fake_providers(body: &str) -> (kassiber_net::test_support::FakeProvider, Providers) {
@@ -763,7 +763,7 @@ fn retryable_statuses_remain_bounded_and_typed() {
     assert!(!error.message.contains("sensitive"));
 }
 /// A ZIP with uncompressed (stored) members, enough for the archive reader.
-fn stored_zip(members: &[(&str, &str)]) -> Vec<u8> {
+pub(crate) fn stored_zip(members: &[(&str, &str)]) -> Vec<u8> {
     fn crc32(bytes: &[u8]) -> u32 {
         let mut crc = 0xffff_ffffu32;
         for b in bytes {

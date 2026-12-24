@@ -358,6 +358,121 @@ fn mutating_and_unknown_tools_never_reach_the_read_executor() {
     assert_eq!(fake.visits, 0);
 }
 
+/// Names and check results only: no fingerprint, policy, revision or signed
+/// version leaves the desktop, not even one a later build adds.
+#[test]
+fn signature_reads_share_names_without_key_material_after_the_same_gates() {
+    use kassiber_envelope::set;
+    let key = dict([
+        ("number", Value::from(2)),
+        ("fingerprint", s("private-fingerprint")),
+        ("name", s("Alice")),
+        ("named_later", Value::Bool(true)),
+        ("future_field", s("private-key")),
+    ]);
+    let check = |row: bool| {
+        let mut check = dict([
+            ("source", s("witness")),
+            ("txid", s("private-txid")),
+            ("wtxid", s("private-wtxid")),
+            ("time", s("2026-12-22T10:00:00Z")),
+            ("keys", Value::List(vec![key.clone()])),
+        ]);
+        if row {
+            set(&mut check, "row", s("t1"));
+            set(&mut check, "count", Value::from(3));
+        }
+        check
+    };
+    let payload = |list: &str, row: bool| {
+        dict([
+            ("supported", Value::Bool(true)),
+            ("wallet", s("w")),
+            ("policy", s("private-policy")),
+            ("required", Value::from(2)),
+            ("total", Value::from(3)),
+            ("first_save", Value::Bool(false)),
+            ("revision", s("private-revision")),
+            ("stored", s("private-stored")),
+            ("versions", Value::Bool(true)),
+            ("unchecked", Value::Bool(false)),
+            ("next", Value::from(7)),
+            (list, Value::List(vec![check(row)])),
+        ])
+    };
+    let mut signers = payload("payments", true);
+    set(&mut signers, "signers", Value::List(vec![key.clone()]));
+    let scope = dict([("workspace_id", s("w1")), ("profile_id", s("p1"))]);
+    let mut payment = payload("checks", false);
+    set(&mut payment, "row", s("t1"));
+
+    for (name, args, sent, payload, expected) in [
+        (
+            "ui.transactions.signatures",
+            dict([("transaction", s("t1")), ("through", Value::from(9))]),
+            dict([
+                ("through", Value::from(9)),
+                ("expected_scope", scope.clone()),
+                ("row", s("t1")),
+            ]),
+            payment,
+            r#""data":{"checks":[{"keys":[{"name":"Alice","named_later":true,"number":2}],"source":"witness","time":"2026-12-22T10:00:00Z"}],"next":7,"required":2,"supported":true,"total":3,"transaction":"t1","unchecked":false,"versions":true,"wallet":"w"}"#,
+        ),
+        (
+            "ui.wallets.signers",
+            dict([("wallet", s("w"))]),
+            dict([("wallet", s("w")), ("expected_scope", scope.clone())]),
+            signers,
+            r#""data":{"next":7,"payments":[{"count":3,"keys":[{"name":"Alice","named_later":true,"number":2}],"source":"witness","time":"2026-12-22T10:00:00Z","transaction":"t1"}],"required":2,"signers":[{"name":"Alice","number":2}],"supported":true,"total":3,"unchecked":false,"versions":true,"wallet":"w"}"#,
+        ),
+    ] {
+        let wire = name.replace('.', "_");
+        let mut fake = book();
+        let mut state = dict([("consented_call_ids", Value::List(vec![]))]);
+        let denied = run(&mut fake, &mut state, &wire, args.clone(), true);
+        assert_eq!(reason(&denied).as_deref(), Some("agent_access_restricted"));
+        set(&mut state, "provider_full_access", Value::Bool(true));
+        let denied = run(&mut fake, &mut state, &wire, args.clone(), false);
+        assert_eq!(reason(&denied).as_deref(), Some("consent_required"));
+        set(
+            &mut state,
+            "consented_call_ids",
+            Value::List(vec![s("call_1")]),
+        );
+        for field in ["row", "expected_scope", "policy", "names"] {
+            let mut bad = args.clone();
+            set(&mut bad, field, s("t1"));
+            let denied = run(&mut fake, &mut state, &wire, bad, false);
+            assert_eq!(reason(&denied).as_deref(), Some("validation"), "{field}");
+        }
+        assert_eq!(fake.visits, 0);
+        let unbound = run(&mut fake, &mut state, &wire, args.clone(), false);
+        assert_eq!(reason(&unbound).as_deref(), Some("stale_context"));
+        set(&mut state, "scope_workspace_id", s("w1"));
+        set(&mut state, "scope_profile_id", s("p2"));
+        let switched = run(&mut fake, &mut state, &wire, args.clone(), false);
+        assert_eq!(reason(&switched).as_deref(), Some("stale_context"));
+        assert!(fake.reads.is_empty());
+        set(&mut state, "scope_profile_id", s("p1"));
+
+        fake.payload = Some(payload);
+        let output = model_output(&run(&mut fake, &mut state, &wire, args.clone(), false));
+        assert_eq!(fake.reads, [format!("{name}:gui")]);
+        assert_eq!(fake.read_args[0], sent);
+        assert!(output.contains(expected), "{output}");
+        assert!(!output.contains("private-"), "{output}");
+
+        // Another book's row or an uncovered wallet looks the same.
+        fake.payload = Some(dict([
+            ("supported", Value::Bool(false)),
+            ("wallet", s("private-wallet")),
+        ]));
+        let output = model_output(&run(&mut fake, &mut state, &wire, args, false));
+        assert!(output.contains(r#""supported":false"#), "{output}");
+        assert!(!output.contains("private-"), "{output}");
+    }
+}
+
 #[test]
 fn address_disclosure_needs_full_access_a_frozen_book_and_this_calls_consent() {
     use kassiber_envelope::set;
@@ -463,10 +578,8 @@ fn evidence_inspection_needs_consent_for_this_call() {
 #[test]
 fn egressing_reads_need_a_consent_bound_to_the_call() {
     let arguments = || dict([("connection", s("node"))]);
-    for name in [
-        "ui.reports.lightning_profitability",
-        "ui.connections.node.snapshot",
-    ] {
+    {
+        let name = "ui.connections.node.snapshot";
         let mut fake = book();
         let mut state = empty();
         let result = run(&mut fake, &mut state, name, arguments(), false);
@@ -507,8 +620,6 @@ fn egressing_reads_need_a_consent_bound_to_the_call() {
                     ("id", s("conn-id-secret")),
                 ]),
             ),
-            ("windowLabel", s("30d")),
-            ("summary", dict([("netProfitSat", Value::from(1))])),
             ("channels", Value::List(vec![peer_row()])),
             ("closedChannels", Value::List(vec![peer_row()])),
             (
@@ -526,35 +637,25 @@ fn egressing_reads_need_a_consent_bound_to_the_call() {
         let result = run(&mut fake, &mut bound, name, arguments(), false);
         assert_eq!(fake.visits, 1, "{name}");
         let output = model_output(&result);
-        if name == "ui.connections.node.snapshot" {
-            // `snapshot_to_dict_for_ai`: operational figures and the
-            // operator's own label, never a pubkey, peer or channel id.
-            for kept in [
-                "my-node",
-                "\"capacitySat\":5",
-                "\"feeMsat\":7",
-                "\"label\":\"Node\"",
-                "\"pubkey\":null",
-            ] {
-                assert!(output.contains(kept), "{kept}: {output}");
-            }
-            for dropped in [
-                "02operatorkey",
-                "03peerkey",
-                "peer\"",
-                "800000x1x0",
-                "secret",
-            ] {
-                assert!(!output.contains(dropped), "{dropped}: {output}");
-            }
-        } else {
-            // The AI projection keeps the aggregate only.
-            assert!(
-                output.contains("30d")
-                    && !output.contains("peer")
-                    && !output.contains("\"connection\""),
-                "{output}"
-            );
+        // `snapshot_to_dict_for_ai`: operational figures and the
+        // operator's own label, never a pubkey, peer or channel id.
+        for kept in [
+            "my-node",
+            "\"capacitySat\":5",
+            "\"feeMsat\":7",
+            "\"label\":\"Node\"",
+            "\"pubkey\":null",
+        ] {
+            assert!(output.contains(kept), "{kept}: {output}");
+        }
+        for dropped in [
+            "02operatorkey",
+            "03peerkey",
+            "peer\"",
+            "800000x1x0",
+            "secret",
+        ] {
+            assert!(!output.contains(dropped), "{dropped}: {output}");
         }
     }
 }
@@ -628,8 +729,10 @@ fn on_device_only_tools_are_never_offered_to_other_providers() {
         .filter(|tool| on_device_only(tool.provider_name()))
         .map(|tool| tool.name.as_str())
         .collect();
-    assert_eq!(stripped.len(), 12);
-    assert!(stripped.contains(&"ui.wallets.addresses"));
+    assert_eq!(stripped.len(), 14);
+    for name in kassiber_ai::consent::PRIVATE_WALLET_READS {
+        assert!(stripped.contains(&name), "{name}");
+    }
     assert_eq!(strip_on_device_only(all.clone(), true).len(), all.len());
     // The executor refuses them too: after the scope check, as Python does,
     // and before any analysis read or reference.
@@ -709,6 +812,8 @@ fn no_shell_filesystem_secret_or_configuration_tool_exists() {
                         "ui.wallets.list",
                         "ui.wallets.utxos",
                         "ui.wallets.addresses",
+                        // Saved checks and names, never a fingerprint.
+                        "ui.wallets.signers",
                         "ui.wallets.identify",
                         "ui.wallets.analyze_file",
                         "ui.wallets.sync",
@@ -1202,17 +1307,9 @@ fn auto_reads_never_run_egressing_tools() {
     let mut fake = book();
     let mut state = dict([(
         "advertised_tools",
-        Value::List(vec![
-            s("ui_reports_lightning_profitability"),
-            s("ui_connections_node_snapshot"),
-            s("status"),
-        ]),
+        Value::List(vec![s("ui_connections_node_snapshot"), s("status")]),
     )]);
     let planned = [
-        AutoRead {
-            name: "ui.reports.lightning_profitability",
-            arguments: dict([("connection", s("node"))]),
-        },
         AutoRead {
             name: "ui.connections.node.snapshot",
             arguments: dict([("connection", s("node"))]),
@@ -1240,10 +1337,7 @@ fn auto_reads_never_run_egressing_tools() {
     assert!(context.is_some());
     for record in &records {
         let text = format!("{record:?}");
-        assert!(
-            !text.contains("lightning") && !text.contains("node.snapshot"),
-            "{text}"
-        );
+        assert!(!text.contains("node.snapshot"), "{text}");
     }
 }
 
@@ -1350,16 +1444,19 @@ fn a_chat_file_kept_as_evidence_never_names_the_file_to_a_restricted_provider() 
 }
 
 #[test]
-fn history_restore_keeps_the_desktop_exclusion_guard_out_of_ai_arguments() {
+fn history_restore_keeps_the_desktop_undo_guards_out_of_ai_arguments() {
     let entry = get_tool("ui.transactions.history.revert").unwrap();
-    let mut args = dict([
+    let args = dict([
         ("transaction", s("tx")),
         ("event", s("edit")),
         ("field", s("excluded")),
     ]);
     kassiber_ai::validate::validate_arguments(entry, &args).unwrap();
-    kassiber_envelope::set(&mut args, "require_current_exclusion", Value::Bool(true));
-    assert!(kassiber_ai::validate::validate_arguments(entry, &args).is_err());
+    for guard in ["require_current_exclusion", "require_current"] {
+        let mut args = args.clone();
+        kassiber_envelope::set(&mut args, guard, Value::Bool(true));
+        assert!(kassiber_ai::validate::validate_arguments(entry, &args).is_err());
+    }
 }
 
 #[test]
@@ -2315,5 +2412,39 @@ fn shared_transaction_review_uses_the_full_access_batch_gate() {
             let effects = get(get(artifact, when).unwrap(), "properties").unwrap();
             assert!(get(effects, "shared_transactions").is_some());
         }
+    }
+}
+
+/// The Lightning result is a book read: no consent for a network call, and
+/// the model sees the node's totals, never a channel or its peer.
+#[test]
+fn the_lightning_result_is_a_local_read_without_channels() {
+    let mut fake = book();
+    fake.payload = Some(dict([
+        ("connection", dict([("id", s("conn-id-secret"))])),
+        ("syncedAt", s("2026-12-23T10:00:00Z")),
+        ("period", Value::Null),
+        ("summary", dict([("resultMsat", Value::from(-5_200))])),
+        ("now", dict([("sendMsat", Value::from(31_000))])),
+        ("series", dict([("step", s("month"))])),
+        (
+            "channels",
+            Value::List(vec![dict([
+                ("peer", s("peer-secret")),
+                ("shortChannelId", s("800000x1x0")),
+            ])]),
+        ),
+        ("unattributed", dict([("resultMsat", Value::from(77))])),
+    ]));
+    let arguments = dict([("connection", s("node"))]);
+    let name = "ui.reports.lightning_profitability";
+    let result = run(&mut fake, &mut empty(), name, arguments, false);
+    assert_eq!(fake.visits, 1);
+    let output = model_output(&result);
+    for kept in ["-5200", "syncedAt", "31000", "month"] {
+        assert!(output.contains(kept), "{kept}: {output}");
+    }
+    for dropped in ["secret", "800000x1x0", "77", "channels"] {
+        assert!(!output.contains(dropped), "{dropped}: {output}");
     }
 }

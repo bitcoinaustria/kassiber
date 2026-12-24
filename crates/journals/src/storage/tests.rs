@@ -435,7 +435,7 @@ fn typed_calculations_preserve_compact_bytes_and_all_dynamic_fallbacks() {
                         Arc::make_mut(&mut positive.event).crypto_fee_msat_exact = "0".into();
                         let mut negative = positive.clone();
                         Arc::make_mut(&mut negative.event).crypto_fee_msat =
-                            serde_json::from_str::<Value>("-0").unwrap().into();
+                            crate::number("-0").unwrap().into();
                         Arc::make_mut(&mut negative.event).crypto_fee_msat_exact = "-0".into();
                         c.fragments = vec![negative, positive];
                     }
@@ -819,7 +819,7 @@ fn compact_key_sets_and_scalar_guards_preserve_exact_shapes() {
         assert!(!exact_integer_text(&value, None));
     }
     for spelling in ["1.0", "1e0", "1E0", "-0.0"] {
-        let value = Value::Number(serde_json::Number::from_string_unchecked(spelling.into()));
+        let value: Value = serde_json::from_str(spelling).unwrap();
         assert!(!integer(&value));
         assert!(!exact_integer_text(&value, Some(spelling)));
     }
@@ -827,6 +827,6 @@ fn compact_key_sets_and_scalar_guards_preserve_exact_shapes() {
         assert!(!integer(&value));
         assert!(!exact_integer_text(&value, Some("1")));
     }
-    let zero = Value::Number(serde_json::Number::from_string_unchecked("-0".into()));
+    let zero: Value = serde_json::from_str("-0").unwrap();
     assert_eq!(compact_tuple(&zero).as_deref(), Some("0"));
 }

@@ -79,6 +79,8 @@ pub struct Store {
     in_demo: bool,
     /// Per-book periods of every book, this one's updated as it changes.
     book_periods: std::collections::BTreeMap<String, String>,
+    pinned_books: Arc<std::collections::BTreeSet<String>>,
+    demo_pins: std::collections::BTreeSet<String>,
     /// The chart's and the table's period as last seen (the web keeps one shared value; Rune
     /// has one per screen, so the one changed last is the book's).
     seen_periods: Option<(String, String)>,
@@ -116,6 +118,7 @@ fn restore_loaded(app: &mut App, l: &Loaded) {
     store.read_only = l.read_only;
     store.book = book;
     store.book_periods = p.book_periods.clone();
+    store.pinned_books = p.pinned_books.clone();
     store.window = l.window;
     store.adopt_first = std::env::args().any(|a| a == "--scene");
     // What the file holds, normalized: a later state that differs is written (a migrated or
@@ -234,6 +237,8 @@ fn apply(app: &mut App, p: &UiPrefs) {
     for (table, sort) in &p.table_sorts {
         apply_sort(app, table, sort.as_ref());
     }
+    app.chart.lens = p.chart_lens;
+    app.chart.vis = p.chart_series;
     app.ov.holdings = p.holdings_view.clone();
     app.ov.layout = p.overview_layout.clone();
     app.star.prompt = p.star_prompt.clone();
@@ -431,7 +436,10 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             .take(model::MAX_CHAT_MODES)
             .collect(),
         book_periods: store.book_periods.clone(),
+        pinned_books: store.pinned_books.clone(),
         table_sorts,
+        chart_lens: app.chart.lens,
+        chart_series: app.chart.vis,
         holdings_view: app.ov.holdings.clone(),
         overview_layout: app.ov.layout.clone(),
         // The demo book is never remembered (`crate::demo`): the real book's route and launch target
@@ -582,6 +590,29 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     false
 }
 
+pub(crate) fn book_pinned(app: &App, profile: &str) -> bool {
+    let pins = if app.demo.active.is_some() {
+        &app.persist.demo_pins
+    } else {
+        &*app.persist.pinned_books
+    };
+    !pins.is_empty() && pins.contains(&model::pin_key(app.daemon.data_root(), profile))
+}
+
+pub(crate) fn set_book_pinned(app: &mut App, profile: &str, pinned: bool) {
+    let key = model::pin_key(app.daemon.data_root(), profile);
+    let pins = if app.demo.active.is_some() {
+        &mut app.persist.demo_pins
+    } else {
+        Arc::make_mut(&mut app.persist.pinned_books)
+    };
+    if pinned {
+        pins.insert(key);
+    } else {
+        pins.remove(&key);
+    }
+}
+
 /// The open book changed (an imported book opened after launch, the demo, a book set picked
 /// from the menu): its remembered period applies, and later changes are filed under it.
 pub(crate) fn follow_book(app: &mut App, store: &mut Store) {
@@ -591,6 +622,9 @@ pub(crate) fn follow_book(app: &mut App, store: &mut Store) {
     }
     let key = model::book_key(app.daemon.launch.data_root.as_deref());
     let left_demo = std::mem::take(&mut store.in_demo);
+    if left_demo {
+        store.demo_pins.clear();
+    }
     if key == store.book && !left_demo {
         return;
     }

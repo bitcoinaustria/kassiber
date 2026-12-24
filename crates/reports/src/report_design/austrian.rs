@@ -119,6 +119,12 @@ pub(super) fn pdf_headline(kpi: &Kpi, lang: Lang) -> Option<(&'static str, Strin
     Some((label, amount, format!("{} {code}", lang.t("col.kennzahl"))))
 }
 
+/// Whether the report was made before its tax year ended in Austria.
+pub(super) fn year_still_open(model: &Value) -> bool {
+    crate::calendar::vienna(&text(model, "generated_at"))
+        .is_ok_and(|(now, _)| now <= int(value(model, "report"), "tax_year"))
+}
+
 /// The Austrian report document (German: the book's tax country is `at`).
 pub fn austrian(model: &Value) -> Document {
     design(model, false)
@@ -224,40 +230,46 @@ fn design(model: &Value, filing: bool) -> Document {
             Cell::Count(input_version),
         ),
     ];
+    let mut scope_blocks = vec![Block::Facts(scope)];
+    if year_still_open(model) {
+        scope_blocks.push(Block::Note {
+            text: lang.tf("at.open_year", &[("year", &year)]),
+            accent: true,
+        });
+    }
     sections.push(Section {
         id: "scope",
         title: t("scope.title").into(),
         lead: String::new(),
         page_break: false,
         landscape: false,
-        blocks: vec![Block::Facts(scope)],
+        blocks: scope_blocks,
     });
 
     // 2. Headline Kennzahlen
     let totals = value(report, "kennzahl_totals");
     let kz = |code: &str| cents_of(value(totals, code), "amount_eur_cents");
-    if !filing {
-        let kpi = |key: &'static str, code: &str, label: &str| Kpi {
-            key,
-            label: label.into(),
-            value: kz(code),
-            detail: String::new(),
-            accent: false,
-        };
-        sections.push(Section {
-            id: "summary",
-            title: t("summary.title.figures").into(),
-            lead: String::new(),
-            page_break: false,
-            landscape: false,
-            blocks: vec![Block::Kpis(vec![
-                kpi("kz_172", "172", t("at.kpi.172")),
-                kpi("kz_174", "174", t("at.kpi.174")),
-                kpi("kz_176", "176", t("at.kpi.176")),
-                kpi("kz_801", "801", t("at.kpi.801")),
-            ])],
-        });
-    }
+    let kpi = |key: &'static str, code: &str, label: &str| Kpi {
+        key,
+        label: label.into(),
+        value: kz(code),
+        detail: String::new(),
+        accent: false,
+    };
+    sections.push(Section {
+        id: "summary",
+        title: t("summary.title.figures").into(),
+        lead: String::new(),
+        page_break: false,
+        landscape: false,
+        blocks: vec![Block::Kpis(vec![
+            kpi("kz_172", "172", t("at.kpi.172")),
+            kpi("kz_174", "174", t("at.kpi.174")),
+            kpi("kz_176", "176", t("at.kpi.176")),
+            kpi("kz_801", "801", t("at.kpi.801")),
+        ])],
+    });
+
     // 3. The Kennzahl page: FinanzOnline fields and the section index
     let form = table(
         "e1kv_kennzahlen",
@@ -315,6 +327,9 @@ fn design(model: &Value, filing: bool) -> Document {
                     .collect::<Vec<_>>()
                     .join(", ");
                 let status = text(section, "status");
+                let rows = int(value(section, "totals"), "row_count");
+                // A section Kassiber does not cover has no figure, never 0.
+                let covered = status != "not_modelled" || rows > 0;
                 vec![
                     Cell::Text(id.clone()),
                     Cell::Text(section_title(id)),
@@ -328,8 +343,24 @@ fn design(model: &Value, filing: bool) -> Document {
                             .map(str::to_owned)
                             .unwrap_or(status),
                     ),
-                    count(value(section, "totals"), "row_count"),
-                    cents_of(value(section, "totals"), "amount_eur_cents"),
+                    if covered {
+                        Cell::Count(rows)
+                    } else {
+                        Cell::Empty
+                    },
+                    if covered {
+                        // KZ 176 takes losses as positive amounts, so adding
+                        // the form amounts would count a loss as income: the
+                        // section states gains less losses.
+                        let amount = if id == "1.1" {
+                            "gain_loss_eur_cents"
+                        } else {
+                            "amount_eur_cents"
+                        };
+                        cents_of(value(section, "totals"), amount)
+                    } else {
+                        Cell::Empty
+                    },
                 ]
             })
             .collect(),
@@ -746,7 +777,6 @@ fn design(model: &Value, filing: bool) -> Document {
         }));
     }
     blocks.extend(source_coverage(lang, model));
-    blocks.push(note(t("at.issues.not_modelled")));
     sections.push(Section {
         id: "issues",
         title: t("issues.title").into(),
@@ -766,6 +796,14 @@ fn design(model: &Value, filing: bool) -> Document {
         ],
         list(report, "assumptions")
             .iter()
+            // The first page carries the one disclaimer, and an outdated
+            // journal is an open issue rather than an assumption.
+            .filter(|row| {
+                !matches!(
+                    text(row, "code").as_str(),
+                    "AT-REVIEW-GATE" | "AT-E1KV-KENNZAHL-REPROCESS"
+                )
+            })
             .map(|row| {
                 let code = text(row, "code");
                 let message = lang
@@ -781,7 +819,7 @@ fn design(model: &Value, filing: bool) -> Document {
     sections.push(Section {
         id: "method",
         title: t("method.title").into(),
-        lead: t("at.method.lead").into(),
+        lead: String::new(),
         page_break: false,
         landscape: false,
         blocks: vec![
@@ -804,36 +842,10 @@ fn design(model: &Value, filing: bool) -> Document {
                 fact("form", t("col.form"), txt(report, "form")),
             ]),
             Block::Table(assumptions),
-            note(t("method.review_gate")),
         ],
     });
 
-    // 9. Questions an adviser asks first
-    sections.push(Section {
-        id: "faq",
-        title: t("at.faq.title").into(),
-        lead: String::new(),
-        page_break: false,
-        landscape: false,
-        blocks: vec![Block::Facts(
-            ["data", "zero", "file", "domestic"]
-                .iter()
-                .map(|key| {
-                    let answer = t(&format!("at.faq.{key}.a"));
-                    Fact {
-                        display: Some(answer.into()),
-                        ..fact(
-                            "faq",
-                            t(&format!("at.faq.{key}.q")),
-                            Cell::Text(answer.into()),
-                        )
-                    }
-                })
-                .collect(),
-        )],
-    });
-
-    // 10. Every transaction of the tax year with its journal amounts
+    // 9. Every transaction of the tax year with its journal amounts
     let mut by_tx: Vec<(
         String,
         [kassiber_pyjson::BigInt; 3],
@@ -872,7 +884,8 @@ fn design(model: &Value, filing: bool) -> Document {
             col("date", t("col.date"), Kind::Date, 0.85),
             col("wallet", t("col.wallet"), Kind::Text, 0.8),
             col("reference", t("at.col.reference"), Kind::Code, 1.9),
-            col("label", t("at.col.label"), Kind::Text, 1.4),
+            col("kind", t("at.col.kind"), Kind::Text, 0.6),
+            col("note", t("yh.col.note"), Kind::Text, 1.4),
             col("asset", t("col.asset"), Kind::Text, 0.45),
             col("inbound", t("direction.inbound"), Kind::Btc, 1.0),
             col(
@@ -925,13 +938,16 @@ fn design(model: &Value, filing: bool) -> Document {
                     e if e.is_empty() => format!("#{id}"),
                     e => e,
                 };
-                let first = match text(row, "kind") {
-                    k if k.is_empty() => text(row, "description"),
-                    k => k,
-                };
+                // Free text can name people. It has its own column, which a
+                // report without names leaves out.
+                let kind = text(row, "kind");
                 let tags = text(row, "tags");
-                let label = [
-                    first,
+                let note = [
+                    if kind.is_empty() {
+                        text(row, "description")
+                    } else {
+                        String::new()
+                    },
                     text(row, "note"),
                     if tags.is_empty() {
                         String::new()
@@ -942,12 +958,17 @@ fn design(model: &Value, filing: bool) -> Document {
                 .into_iter()
                 .filter(|p| !p.is_empty())
                 .collect::<Vec<_>>()
-                .join(" | ");
+                .join(" · ");
                 vec![
                     Cell::Date(text(row, "occurred_at").chars().take(10).collect()),
                     txt(row, "wallet"),
                     Cell::Text(reference),
-                    Cell::Text(label),
+                    txt(row, "kind"),
+                    if note.is_empty() {
+                        Cell::Empty
+                    } else {
+                        Cell::Text(note)
+                    },
                     txt(row, "asset"),
                     inbound,
                     inbound_msat,
@@ -982,6 +1003,7 @@ fn design(model: &Value, filing: bool) -> Document {
     });
 
     sections.extend(appendix);
+    open_with_coverage(&mut sections);
     Document {
         kind: "austrian_e1kv",
         title: lang.tf("at.title", &[("year", &year)]),

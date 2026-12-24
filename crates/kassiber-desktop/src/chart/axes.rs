@@ -176,13 +176,16 @@ pub fn nice_ticks(min: f64, max: f64, count: usize) -> Vec<f64> {
         }
         let lo = middle - below as f64 * step;
         return (0..=below + up)
-            .map(|i| clean(lo + i as f64 * step))
+            .map(|i| clean(lo + i as f64 * step, step))
             .collect();
     }
 }
 
-fn clean(v: f64) -> f64 {
-    (v * 1e9).round() / 1e9
+/// `v` without its float noise, to nine digits under the step's own: a millisatoshi's steps
+/// keep theirs.
+fn clean(v: f64, step: f64) -> f64 {
+    let p = 10f64.powi((9 - step.log10().floor() as i32).max(0));
+    (v * p).round() / p
 }
 
 /// A y axis: domain, ticks and whether it is logarithmic.
@@ -274,6 +277,16 @@ impl YAxis {
             log: false,
             ticks: if t.is_empty() { vec![d.0, d.1] } else { t },
             fit: Some(d),
+        }
+    }
+
+    /// A BTC tick's label. Even steps share their decimals (`₿0`, `₿4`, … `₿12`); a log axis
+    /// runs over magnitudes, each with its own.
+    pub fn btc_label(&self, tick: f64, decimals: usize) -> String {
+        if self.log {
+            crate::format::btc_axis_tick(tick, self.fit, decimals)
+        } else {
+            format!("₿{tick:.decimals$}")
         }
     }
 
@@ -581,11 +594,7 @@ mod tests {
         let a = YAxis::build(&[Some(0.0), Some(0.003)], false, false, false);
         let decimals = tick_decimals(&a.ticks);
         assert_eq!(decimals, 5);
-        let labels: Vec<String> = a
-            .ticks
-            .iter()
-            .map(|t| crate::format::btc_axis_tick(*t, a.fit, decimals))
-            .collect();
+        let labels: Vec<String> = a.ticks.iter().map(|t| a.btc_label(*t, decimals)).collect();
         assert_eq!(
             labels,
             ["₿0.00000", "₿0.00075", "₿0.00150", "₿0.00225", "₿0.00300"]

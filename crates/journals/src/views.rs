@@ -158,11 +158,7 @@ pub(crate) fn sql_error(error: kassiber_store::rusqlite::Error) -> AppError {
 
 pub(crate) fn query(conn: &Connection, sql: &str, params: &[Sql]) -> Result<Vec<Row>, AppError> {
     let mut statement = conn.prepare(sql).map_err(sql_error)?;
-    let names: Vec<String> = statement
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let rows = statement
         .query_map(params_from_iter(params.iter()), |row| {
             (0..names.len())

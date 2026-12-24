@@ -145,6 +145,9 @@ fn reason(reason: &str) -> Info {
         // network fee inside the amount: a re-sync corrects it, or the
         // owner excludes it.
         "coinbase_movement_repair_required" => info("needs_decision", &["sync_wallet"]),
+        // A transfer the exchange lists without saying what it was: the
+        // owner classifies it, or links a move between their own accounts.
+        "exchange_movement_unclassified" => info("needs_decision", &["classify", "pair_transfer"]),
         // A BTCPay wallet-source send naming a transaction another wallet
         // names: syncing the receiving wallet may prove the move; pairing,
         // or classifying a payment, resolves it.

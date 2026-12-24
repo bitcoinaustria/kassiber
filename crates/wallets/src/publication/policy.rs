@@ -7,13 +7,14 @@ use kassiber_envelope::{get, py_str, AppError};
 use kassiber_pyjson::{Key, Value};
 use kassiber_store::rusqlite::{params_from_iter, types::Value as Sql, Connection};
 
-const PRIVATE_FIELDS: [&str; 12] = [
+const PRIVATE_FIELDS: [&str; 13] = [
     "addresses",
     "blinding_key",
     "chain",
     "change_descriptor",
     "descriptor",
     "gap_limit",
+    "more_keys",
     "network",
     "ownership_scan_to_index",
     "samourai",

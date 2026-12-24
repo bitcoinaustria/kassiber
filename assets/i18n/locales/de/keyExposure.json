@@ -10,18 +10,6 @@
   },
   "amountUnknown": "Betrag unbekannt",
   "scriptOther": "Anderes Skript",
-  "headline": {
-    "revealed_one": "{{count}} Adresse hat Guthaben hinter einem Key, den eine Ausgabe schon offengelegt hat",
-    "revealed_other": "{{count}} Adressen haben Guthaben hinter Keys, die eine Ausgabe schon offengelegt hat",
-    "byType_one": "{{count}} Adresse hat Guthaben hinter einem Key, der ab dem ersten Empfang öffentlich ist",
-    "byType_other": "{{count}} Adressen haben Guthaben hinter Keys, die ab dem ersten Empfang öffentlich sind",
-    "reused_one": "{{count}} Adresse hat mehr als einmal empfangen",
-    "reused_other": "{{count}} Adressen haben mehr als einmal empfangen",
-    "clean": "Keine Adress-Wiederverwendung und keine offengelegten Keys mit Guthaben gefunden",
-    "cleanPartial": "In den prüfbaren Transaktionen wurde nichts gefunden",
-    "no_addresses": "Noch keine Adressen zum Prüfen",
-    "noneAssessable": "Noch keine Adressen prüfbar"
-  },
   "headlineBody": {
     "no_addresses": "Nach dem Sync einer Wallet werden die Adressen, auf die sie empfangen hat, hier geprüft.",
     "noneAssessable": "Die gespeicherten Transaktionen haben keinen Transaktionsgraphen und keine Adressliste zum Prüfen; ein Wallet-Sync ergänzt sie."
@@ -72,7 +60,7 @@
       "on_receive": "Im Skript enthalten, nicht aufgeführt",
       "spent": "Durch eine Ausgabe offengelegt; kein einzelner Key zum Anzeigen (keiner gespeichert oder eine Multisig- bzw. Skript-Ausgabe)",
       "hidden": "Noch nicht on-chain",
-      "taprootUncounted": "Steht im Output selbst; wird nicht mitgezählt, solange Taproot-Keys nicht als offengelegt gelten"
+      "taprootUncounted": "Der Key steht bereits im Output. Diese Ansicht zählt ihn ab der ersten Ausgabe."
     },
     "outputs": "Outputs",
     "outputsHead": "Outputs: {{count}}, davon {{unspent}} unausgegeben",
@@ -107,6 +95,12 @@
     "move": "Wenn du vorsorgen willst, verschiebe Guthaben hinter öffentlichen Keys auf neue Native-SegWit-Adressen (P2WPKH), in Etappen, wenn überhaupt: Viele Adressen zusammenzulegen verknüpft sie on-chain, und jede Verschiebung kostet Gebühren."
   },
   "map": {
+    "total": "Geprüftes Guthaben",
+    "exposed": "Mit öffentlichem Key",
+    "share": "Anteil",
+    "openExposed": "Adressen mit öffentlichem Key anzeigen",
+    "openAll": "Alle Adressen anzeigen",
+    "overview": "Übersicht",
     "barLabel": "Guthaben nach Key-Offenlegung",
     "grid": "Adressen nach Wallet",
     "noWallet": "Keine Wallet",
@@ -116,29 +110,28 @@
     "cell": "{{address}} · {{risk}} · {{amount}}",
     "cellNoAmount": "{{address}} · {{risk}}",
     "risk": {
-      "revealed": "Key durch eine Ausgabe offengelegt",
-      "byType": "Key durch den Skripttyp öffentlich",
-      "reusedHidden": "Wiederverwendet, Key noch verborgen",
+      "revealed": "Bei Ausgabe offengelegt",
+      "byType": "Ab Empfang öffentlich",
+      "reusedHidden": "Erneut genutzt, Key verborgen",
       "safe": "Nicht offengelegt",
       "emptyReused": "Leer · wiederverwendet",
       "emptyClean": "Leer · einmal verwendet"
     },
     "hint": {
-      "revealed": "optional: verschieben, in Etappen",
-      "byType": "nur ein anderer Adresstyp hilft",
-      "reusedHidden": "jede auf einmal leeren",
-      "safe": "nichts zu tun"
+      "revealed": "Eine frühere Ausgabe hat den Key offengelegt. Wenn du das Guthaben verschiebst, schütze deine Privatsphäre durch kleine Etappen.",
+      "byType": "Dieser Adresstyp zeigt den Key bereits beim Empfang.",
+      "reusedHidden": "Diese Adresse hat mehrmals Zahlungen empfangen. Gib das gesamte Guthaben auf einmal aus, damit nach der Offenlegung kein Rest bleibt.",
+      "safe": "Nach der gewählten Regel zählt hier weder eine Offenlegung noch eine Wiederverwendung."
     },
-    "emptyLeftOut_one": "{{count}} leere Adresse nicht angezeigt",
-    "emptyLeftOut_other": "{{count}} leere Adressen nicht angezeigt",
     "taproot": {
-      "label": "Taproot-Keys als offengelegt zählen",
-      "hint": "Ein: Ein Taproot-Key gilt ab dem ersten Empfang als öffentlich. Aus: erst, wenn von der Adresse ausgegeben wurde."
+      "label": "Taproot zählen ab",
+      "receive": "Empfang",
+      "spend": "Ausgabe",
+      "hint": "Taproot-Keys sind schon beim Empfang öffentlich. Wähle, ab wann sie in diesem Bericht als offengelegt zählen."
     },
     "more_one": "+{{count}} weitere",
     "more_other": "+{{count}} weitere",
-    "fewer": "Weniger anzeigen",
-    "entryNote": "{{addresses}} · {{hint}}"
+    "fewer": "Weniger anzeigen"
   },
   "filter": {
     "show": "Nur anzeigen: {{kind}}",

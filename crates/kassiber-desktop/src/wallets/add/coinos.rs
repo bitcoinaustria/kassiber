@@ -6,7 +6,7 @@
 //! - `reset` when the setup step opens; it asks for the local guide (`key_guide`, no egress).
 //! - `panel` draws it with the dialog's `footer` (sync after create).
 //! - `submit` returns the `ui.connections.coinos.create` args once the plan matches the inputs.
-//! - `created` turns the create reply into the labels to refresh and the toast.
+//! - `created` turns the create reply into the saved wallets to refresh and the toast.
 //!
 //! Check (`ui.connections.coinos.discover`) contacts Coinos only when a token is pasted, and
 //! only from its button. Tags `"wallets.coinos.…"`.
@@ -16,7 +16,8 @@ use serde_json::{Map, Value, json};
 
 use super::btcpay::form::{self, input, setup_field, xs};
 use super::btcpay::model::Tone;
-use super::exchange::model::ErrorInfo;
+use super::exchange::{SetupRead, cancel_setup, model::ErrorInfo};
+use super::submit::SyncTarget;
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -38,7 +39,7 @@ pub struct State {
     pub error: Option<ErrorInfo>,
     /// The check in flight and the inputs it was sent for. A reset drops the ticket, so a
     /// closed form's answer reaches nobody and a reopened form can check at once.
-    pub check: Option<(crate::app::Ticket, (String, String))>,
+    check: Option<SetupRead<(String, String)>>,
     pub show_errors: bool,
     pub link_error: Option<String>,
 }
@@ -66,8 +67,24 @@ fn plan(s: &State) -> Option<&Value> {
         .map(|(p, _)| p)
 }
 
-pub fn reset(app: &mut App) {
+fn inputs_changed(app: &mut App) {
+    let s = stm(app);
+    s.error = None;
+    s.plan = None;
+    if let Some(check) = s.check.take()
+        && !check.inputs.0.is_empty()
+    {
+        cancel_setup(app, &check.id);
+    }
+}
+
+pub(super) fn clear(app: &mut App) {
+    inputs_changed(app);
     *stm(app) = State::default();
+}
+
+pub fn reset(app: &mut App) {
+    clear(app);
     // Local: the guide names the server's docs page; nothing leaves the machine.
     app.send(
         "ui.connections.coinos.key_guide",
@@ -92,14 +109,19 @@ fn run_check(a: &mut App) {
     if (at.0.is_empty() && at.1.is_empty()) || st(a).check.is_some() {
         return;
     }
-    let ticket = a.send_ticket(
+    let (id, ticket) = a.send_independent(
         "ui.connections.coinos.discover",
         Value::Object(args(&at)),
         "wallets.coinos.discover",
     );
     let s = stm(a);
     s.error = None;
-    s.check = Some((ticket, at));
+    s.plan = None;
+    s.check = Some(SetupRead {
+        id,
+        ticket,
+        inputs: at,
+    });
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -111,12 +133,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             if !st(app)
                 .check
                 .as_ref()
-                .is_some_and(|(ticket, _)| ticket.answers(app))
+                .is_some_and(|check| check.ticket.answers(app))
             {
                 return;
             }
             let s = stm(app);
-            let Some((_, at)) = s.check.take() else {
+            let Some(SetupRead { inputs: at, .. }) = s.check.take() else {
                 return;
             };
             match &r.error {
@@ -162,34 +184,82 @@ pub fn submit(app: &mut App, sync: bool) -> Result<Value, String> {
     Ok(Value::Object(args))
 }
 
-/// The labels to refresh after the create, and its toast.
-pub fn created(data: &Value) -> (Vec<String>, String, String, ToastTone) {
-    let refresh = data["refresh"]
+pub(super) fn account(data: &Value) -> Option<&Value> {
+    data["wallets"]
         .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|l| l.as_str().map(str::to_owned))
-        .collect();
+        .and_then(|wallets| wallets.iter().find(|wallet| wallet["role"] == "coinos"))
+}
+
+/// Resolve the refresh list only against the same save receipt. A name can
+/// already have changed hands while the account's first read was pending.
+fn refresh_targets(data: &Value) -> Option<Vec<SyncTarget>> {
+    let wallets = data["wallets"].as_array()?;
+    let mut targets = Vec::new();
+    for name in data["refresh"].as_array()? {
+        let label = name.as_str()?;
+        let mut matches = wallets.iter().filter(|w| w["label"] == label);
+        let wallet = matches.next()?;
+        let id = wallet["id"].as_str()?;
+        if matches.next().is_some()
+            || !matches!(wallet["role"].as_str(), Some("coinosv3" | "savings"))
+            || id.trim().is_empty()
+            || wallets.iter().filter(|w| w["id"] == id).count() != 1
+            || targets
+                .iter()
+                .any(|t| matches!(t, SyncTarget::Saved { id: previous, .. } if previous == id))
+        {
+            return None;
+        }
+        targets.push(SyncTarget::Saved {
+            id: id.into(),
+            label: label.into(),
+        });
+    }
+    Some(targets)
+}
+
+pub(super) fn created(
+    data: &Value,
+    sync_after: bool,
+) -> (Vec<SyncTarget>, String, String, ToastTone) {
     let n = data["wallets"].as_array().map_or(0, Vec::len);
     let mut body = tc("connections:coinos.added.body", n, &[]);
     let mut tone = ToastTone::Success;
-    if let Some(m) = data["sync_error"]["message"].as_str() {
+    let label = account(data)
+        .and_then(|wallet| wallet["label"].as_str())
+        .unwrap_or("Coinos");
+    if data["sync_error"].is_object() {
+        let info = ErrorInfo::from_reply(&data["sync_error"], None);
+        let message = super::exchange::error_text("Coinos", &info);
         body = format!(
             "{body} {}",
-            tr("connections:coinos.added.syncFailed", &[("message", m)])
+            tr(
+                "connections:coinos.added.syncFailed",
+                &[("message", &message), ("label", label)]
+            )
         );
         tone = ToastTone::Warning;
     } else if data["sync"].is_object() {
-        let label = data["wallets"][0]["label"].as_str().unwrap_or("Coinos");
         body = format!(
             "{body} {}",
             crate::wallets::reimport::toast_body(label, &data["sync"])
         );
     }
+    let refresh = if sync_after {
+        refresh_targets(data).unwrap_or_else(|| {
+            tone = ToastTone::Warning;
+            body.push(' ');
+            body.push_str(&t("connections:coinos.added.refreshSkipped"));
+            Vec::new()
+        })
+    } else {
+        Vec::new()
+    };
     (refresh, t("connections:coinos.added.title"), body, tone)
 }
 
 fn set_file(a: &mut App, path: String) {
+    inputs_changed(a);
     stm(a).file = TextEdit::new(&path);
 }
 
@@ -314,6 +384,11 @@ fn plan_view(app: &App, tk: &Tk, plan: &Value) -> El {
         "connections:coinos.plan.creates",
         &[("list", &wallets.join(", "))],
     ));
+    if super::st(app).form.sync_after
+        && (plan["file"].is_object() || !st(app).savings_key.text.trim().is_empty())
+    {
+        lines.push(t("connections:coinos.plan.resume"));
+    }
     c = c.child(form::notice_with(
         tk,
         Tone::Good,
@@ -416,7 +491,7 @@ pub fn panel(app: &App, _cx: &mut Cx<App>, tk: &Tk, browse: El, footer: El) -> E
             &t("connections:coinos.field.file"),
             None,
             false,
-            |_| {},
+            inputs_changed,
         )))
         .child(browse);
     let mut out = col()
@@ -437,7 +512,7 @@ pub fn panel(app: &App, _cx: &mut Cx<App>, tk: &Tk, browse: El, footer: El) -> E
                 &t("connections:coinos.field.token"),
                 None,
                 true,
-                |_| {},
+                inputs_changed,
             ),
             None,
             Some(t("connections:coinos.field.tokenHelper")),
@@ -450,7 +525,12 @@ pub fn panel(app: &App, _cx: &mut Cx<App>, tk: &Tk, browse: El, footer: El) -> E
             Some(t("connections:coinos.field.fileHelper")),
         ))
         .child(xs(tk, t("connections:coinos.check.explain"), tk.muted_fg))
-        .child(row().child(check));
+        .child(row().child(check))
+        .children(super::exchange::setup_progress(
+            app,
+            tk,
+            s.check.as_ref().map(|read| read.id.as_str()),
+        ));
     if let Some(e) = &s.error {
         out = out.child(super::exchange::error_notice(tk, "Coinos", e));
     }
@@ -548,6 +628,91 @@ mod tests {
         // Another file since the check: check again.
         stm(&mut app).file = TextEdit::new("/tmp/other.csv");
         assert!(submit(&mut app, false).is_err());
+    }
+
+    #[test]
+    fn a_failed_account_sync_keeps_the_file_refresh_and_names_the_saved_account() {
+        let result = json!({
+            "wallets":[{"role":"coinosv3", "id":"file", "label":"Earlier"}, {"role":"coinos","label":"Shop"}],
+            "refresh":["Earlier"],
+            "sync_error":{"code":"rate_limited","message":"provider diagnostic","details":{"retry_after_seconds":12}}
+        });
+        let (refresh, _, body, tone) = created(&result, true);
+        assert_eq!(
+            refresh,
+            [SyncTarget::Saved {
+                id: "file".into(),
+                label: "Earlier".into()
+            }]
+        );
+        assert_eq!(tone, ToastTone::Warning);
+        assert!(body.contains("Shop") && body.contains("12"));
+        assert!(!body.contains("provider diagnostic"));
+    }
+
+    #[test]
+    fn follow_ups_require_consent_and_an_unambiguous_saved_file_or_savings_wallet() {
+        let mut data = json!({
+            "wallets":[{"role":"coinosv3","label":"Spending","id":"file"},
+                       {"role":"coinos","label":"Shop","id":"account"}],
+            "refresh":["Spending"]
+        });
+        let (targets, _, _, tone) = created(&data, false);
+        assert!(targets.is_empty());
+        assert_eq!(tone, ToastTone::Success);
+        for refresh in [
+            json!(["Shop"]),
+            json!(["Unknown"]),
+            json!(["Spending", "Spending"]),
+        ] {
+            data["refresh"] = refresh;
+            assert!(refresh_targets(&data).is_none());
+        }
+        data["refresh"] = json!(["Spending"]);
+        for id in [Value::Null, json!(" "), json!("account")] {
+            data["wallets"][0]["id"] = id;
+            let (targets, _, _, tone) = created(&data, true);
+            assert!(targets.is_empty());
+            assert_eq!(tone, ToastTone::Warning);
+        }
+        data["wallets"][0]["id"] = json!("file");
+        data["wallets"][1]["label"] = json!("Spending");
+        assert!(refresh_targets(&data).is_none());
+    }
+
+    #[test]
+    fn closing_setup_releases_the_token_and_its_discovery_ticket() {
+        use crate::app::tests::{answer, drop_answers, quiet_app};
+        let mut app = quiet_app();
+        super::super::open(&mut app, Some("coinos"));
+        stm(&mut app).token = TextEdit::new("earlier");
+        run_check(&mut app);
+        let id = app
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == "wallets.coinos.discover")
+            .unwrap()
+            .0
+            .clone();
+        super::super::close(&mut app);
+        assert!(st(&app).check.is_none() && st(&app).token.text.is_empty());
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ui.connections.exchange.cancel"
+                    && args["target_request_id"] == id
+                    && args.get("token").is_none())
+        );
+        drop_answers(&mut app);
+        answer(
+            &mut app,
+            &id,
+            "ui.connections.coinos.discover",
+            json!({"wallets": []}),
+        );
+        app.pump();
+        assert!(st(&app).plan.is_none());
+        assert!(app.read("ui.connections.coinos.discover").is_none());
     }
 
     /// Opening the setup asks only the local guide; Check is the one request that may leave

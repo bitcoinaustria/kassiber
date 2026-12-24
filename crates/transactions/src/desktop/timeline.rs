@@ -10,6 +10,14 @@ pub(super) struct Query<'a> {
     pub conditions: String,
     pub bind: Vec<SqlValue>,
     pub current: bool,
+    /// SQL for an unexplained payment, or `0` when the caller did not ask.
+    pub question: &'static str,
+    /// SQL for an exchange payout that arrived nowhere, or `0`.
+    pub missing: &'static str,
+    /// Likely moves between own wallets.
+    pub matches: Vec<questions::Move>,
+    /// Name every wallet of the selection in the overview.
+    pub wallets: bool,
     pub limit: i64,
     pub cursor: Option<String>,
 }
@@ -26,6 +34,7 @@ fn snapshot(
     scope: &Scope<'_>,
     query: &Query<'_>,
     scale: &str,
+    detours: &[String],
 ) -> Result<String> {
     let state = rows(
         conn,
@@ -37,12 +46,16 @@ fn snapshot(
     let Some(state) = state.first() else {
         return Err(invalid("Missing timeline profile"));
     };
-    let binding = Value::List(vec![
+    let mut binding = vec![
         query.filters.clone(),
         state.clone(),
         Value::Bool(query.current),
         s(scale),
-    ]);
+    ];
+    if !detours.is_empty() {
+        binding.push(s(detours.join(",")));
+    }
+    let binding = Value::List(binding);
     Ok(Sha256::digest(py_str(&binding).as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -67,7 +80,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     unknown(
         opts,
         "timeline",
-        &["scale", "slots", "snapshot", "wallet", "offset"],
+        &["scale", "slots", "snapshot", "wallet", "offset", "detours"],
     )?;
     let scale = optional(opts, "scale")?.unwrap_or_else(|| "month".to_owned());
     let width = match scale.as_str() {
@@ -79,7 +92,10 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     let slots = strings(opts, "slots", 20)?;
     let wallet = optional(opts, "wallet")?;
     let offset = integer(opts, "offset")?;
-    let version = snapshot(conn, scope, &q, &scale)?;
+    // Payments the caller knows to have come back over an unknown wallet. They
+    // also count as missing, as far as the filters select them.
+    let detours = strings(opts, "detours", 500)?;
+    let version = snapshot(conn, scope, &q, &scale, &detours)?;
     let expected = optional(opts, "snapshot")?;
     if expected.as_ref().is_some_and(|v| *v != version) {
         return Err(AppError::new(
@@ -166,12 +182,35 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
             SqlValue::Text(format!("{last}{suffix}")),
         ]);
     }
-    let status = sql::STATUS;
+    let wallets = if q.wallets && slots.is_empty() {
+        let sql = format!(
+            "SELECT DISTINCT w.label AS wallet {FROM} WHERE {} ORDER BY wallet",
+            q.conditions
+        );
+        let found = rows(conn, &sql, params_from_iter(q.bind.iter()))?;
+        Some(Value::List(
+            found.iter().map(|r| val(r, "wallet")).collect(),
+        ))
+    } else {
+        None
+    };
+    let (status, question, missing) = (sql::STATUS, q.question, q.missing);
     let conditions = &q.conditions;
+    // A match is one question. It is counted where the payment left.
+    let ids = |list: Vec<Value>| crate::metadata::json(&Value::List(list)).map(SqlValue::Text);
+    let sent = ids(q.matches.iter().map(|m| s(m.out.as_str())).collect())?;
+    let parts = q.matches.iter().flat_map(|m| &m.inputs);
+    let received = ids(parts.map(|id| s(id.as_str())).collect())?;
+    let detours = ids(detours.into_iter().map(s).collect())?;
+    q.bind.splice(0..0, [detours, sent, received]);
     let base = format!(
-        "SELECT *,{slot} AS slot FROM (
+        "SELECT *,{slot} AS slot,(asks AND NOT sent AND NOT received AND NOT unarrived AND item_key LIKE 'tx:%') AS question,
+            (asks AND (unarrived OR detoured) AND NOT sent AND item_key LIKE 'tx:%') AS missing,
+            (asks AND sent) AS matched FROM (
         SELECT t.id, kassiber_timestamp_us(t.occurred_at) AS stamp, t.created_at AS created, w.label AS wallet,
-        {GAP} AS gap, ({status})='review' AS review, {} AS item_key
+        {GAP} AS gap, ({status})='review' AS review, (1 IN ({question},{missing})) AS asks, {missing} AS unarrived,
+        t.id IN (SELECT value FROM json_each(?)) AS detoured,
+        t.id IN (SELECT value FROM json_each(?)) AS sent, t.id IN (SELECT value FROM json_each(?)) AS received, {} AS item_key
         {FROM} WHERE {conditions})",
         group(grouped)
     );
@@ -186,7 +225,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     };
     if slots.is_empty() {
         sql.push_str(
-            " SELECT slot,COUNT(*) AS count,SUM(gap) AS gaps,SUM(review) AS reviews
+            " SELECT slot,COUNT(*) AS count,SUM(gap) AS gaps,SUM(review) AS reviews,SUM(question) AS questions,SUM(matched) AS matches,SUM(missing) AS missing
             FROM items GROUP BY slot ORDER BY slot='?',slot",
         );
     } else {
@@ -221,7 +260,10 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
                 SELECT *,ROW_NUMBER() OVER (ORDER BY stamp,id)-1 AS pos FROM lanes WHERE lane=?)
                 SELECT id,slot,lane,pos,
                 MIN(CASE WHEN gap AND principal THEN pos END) OVER following_events AS nextGap,
-                MIN(CASE WHEN review AND principal THEN pos END) OVER following_events AS nextReview
+                MIN(CASE WHEN review AND principal THEN pos END) OVER following_events AS nextReview,
+                MIN(CASE WHEN question THEN pos END) OVER following_events AS nextQuestion,
+                MIN(CASE WHEN matched THEN pos END) OVER following_events AS nextMatch,
+                MIN(CASE WHEN missing THEN pos END) OVER following_events AS nextMissing
                 FROM numbered WINDOW following_events AS (ORDER BY pos ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) ORDER BY pos");
             q.bind.push(SqlValue::Text(name.clone()));
         } else {
@@ -231,10 +273,13 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
                 SELECT slot,lane,COUNT(*) AS count,MAX(review) AS review,
                     MIN(CASE WHEN gap THEN pos END) AS firstGap,
                     MIN(CASE WHEN gap AND principal THEN pos END) AS jumpGap,
-                    MIN(CASE WHEN review AND principal THEN pos END) AS jumpReview
+                    MIN(CASE WHEN review AND principal THEN pos END) AS jumpReview,
+                    MIN(CASE WHEN question THEN pos END) AS firstQuestion,
+                    MIN(CASE WHEN matched THEN pos END) AS firstMatch,
+                    MIN(CASE WHEN missing THEN pos END) AS firstMissing
                 FROM numbered GROUP BY slot,lane)
                 SELECT c.*,n.id FROM cells c JOIN numbered n ON n.lane=c.lane AND n.slot=c.slot
-                    AND n.pos=COALESCE(c.firstGap,0) ORDER BY c.slot,c.lane");
+                    AND n.pos=COALESCE(c.firstGap,c.firstMissing,0) ORDER BY c.slot,c.lane");
         }
     }
     sql.push_str(" LIMIT ? OFFSET ?");
@@ -258,12 +303,15 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     } else {
         let ids: BTreeSet<_> = result.iter().map(|row| text(row, "id")).collect();
         let terms = vec!["?"; ids.len()].join(",");
-        let raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method {FROM} WHERE t.profile_id=? AND t.id IN ({terms})",sql::PAYMENT),
+        let raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{} AS question,{} AS missing {FROM} WHERE t.profile_id=? AND t.id IN ({terms})",sql::PAYMENT,question,missing),
             params_from_iter(std::iter::once(scope.profile_id).chain(ids)))?;
         let pairs = render::pairs(conn, &raw, q.current)?;
-        raw.iter()
-            .map(|row| render::row(conn, row, pairs.get(text(row, "id"))))
-            .collect::<Result<Vec<_>>>()?
+        let mut shown = raw
+            .iter()
+            .map(|row| render::questioned(conn, row, pairs.get(text(row, "id"))))
+            .collect::<Result<Vec<_>>>()?;
+        questions::attach(conn, scope, &q.matches, &mut shown)?;
+        shown
     };
     let field = if slots.is_empty() {
         "buckets"
@@ -272,12 +320,16 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     } else {
         "cells"
     };
-    Ok(dict([
+    let mut data = dict([
         ("snapshot", s(version)),
         ("scale", s(scale)),
         (field, Value::List(result)),
         ("txs", Value::List(txs)),
         ("hasMore", Value::Bool(more)),
         ("nextCursor", next),
-    ]))
+    ]);
+    if let Some(wallets) = wallets {
+        set(&mut data, "wallets", wallets);
+    }
+    Ok(data)
 }

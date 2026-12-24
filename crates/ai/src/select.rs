@@ -31,7 +31,7 @@ pub const TOOL_CAPABILITY_NAMES: [&str; 12] = [
 
 /// `CORE_TOOL_NAMES` (after its union with `REVIEW_TOOL_NAMES`): the default
 /// `kassiber chat` profile.
-pub const CORE_TOOL_NAMES: [&str; 75] = [
+pub const CORE_TOOL_NAMES: [&str; 76] = [
     "read_skill_reference",
     "status",
     "ui.attachments.add_from_chat",
@@ -62,6 +62,7 @@ pub const CORE_TOOL_NAMES: [&str; 75] = [
     "ui.overview.snapshot",
     "ui.profiles.snapshot",
     "ui.rates.coverage",
+    "ui.rates.history.fetch",
     "ui.rates.rebuild",
     "ui.rates.summary",
     "ui.report.blockers",
@@ -300,6 +301,9 @@ const KEYWORD_GROUPS: [(&str, &[&str]); 10] = [
             "steuer",
             "e1kv",
             "exit tax",
+            // One future sale (`ui.reports.plan_sale`).
+            "sell",
+            "verkauf",
             "lightning",
             "routing",
             "profitable",
@@ -803,8 +807,10 @@ pub fn build_area_tools(areas: &[&str], profile: Option<&str>) -> Vec<&'static T
 
 /// Full agent access is required. The historical name also covers providers
 /// explicitly granted full access and full-access MCP sessions.
-pub const ON_DEVICE_WIRE_NAMES: [&str; 7] = [
+pub const ON_DEVICE_WIRE_NAMES: [&str; 9] = [
     "ui_wallets_addresses",
+    "ui_transactions_signatures",
+    "ui_wallets_signers",
     "ui_chain_analysis_acquire_plan",
     "ui_chain_analysis_acquire_apply",
     "ui_chain_analysis_datasets_preview",

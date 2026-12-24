@@ -335,6 +335,63 @@ fn wallet_addresses_for_ai(page: Value) -> Result<Value, ToolError> {
     Ok(result)
 }
 
+/// The keys of one saved check, without their fingerprints.
+fn signing_keys_for_ai(check: &Value) -> Result<Value, ToolError> {
+    let Some(Value::List(keys)) = get(check, "keys") else {
+        return Err(ToolError::Unexpected);
+    };
+    Ok(Value::List(
+        keys.iter()
+            .map(|key| only(key, &["number", "name", "named_later"]))
+            .collect(),
+    ))
+}
+
+/// The desktop replies identify keys, the wallet policy and each signed
+/// version. Agents get the names, a key's number on the Signers card and
+/// which book rows the checks belong to.
+fn signatures_for_ai(payload: Value) -> Result<Value, ToolError> {
+    if get(&payload, "supported") != Some(&Value::Bool(true)) {
+        return Ok(only(&payload, &["supported"]));
+    }
+    let mut result = only(
+        &payload,
+        &[
+            "supported",
+            "wallet",
+            "required",
+            "total",
+            "count",
+            "next",
+            "versions",
+            "unchecked",
+        ],
+    );
+    if let Some(row) = get(&payload, "row") {
+        set(&mut result, "transaction", row.clone());
+    }
+    if let Some(Value::List(signers)) = get(&payload, "signers") {
+        let signers = signers.iter().map(|key| only(key, &["number", "name"]));
+        set(&mut result, "signers", Value::List(signers.collect()));
+    }
+    for list in ["checks", "payments"] {
+        let Some(Value::List(items)) = get(&payload, list) else {
+            continue;
+        };
+        let mut projected = Vec::with_capacity(items.len());
+        for item in items {
+            let mut check = only(item, &["source", "time", "count"]);
+            if let Some(row) = get(item, "row") {
+                set(&mut check, "transaction", row.clone());
+            }
+            set(&mut check, "keys", signing_keys_for_ai(item)?);
+            projected.push(check);
+        }
+        set(&mut result, list, Value::List(projected));
+    }
+    Ok(result)
+}
+
 fn blocker_summary(item: &Value) -> Value {
     only(item, &["id", "severity", "title", "detail", "daemon_kind"])
 }
@@ -380,7 +437,7 @@ pub(crate) fn refresh_failure_for_ai(snapshot: &Value) -> Value {
 /// operator pubkey and every channel and forward identifier (Tier 3 in
 /// docs/reference/lightning-opsec.md) stay out even if the full shape grows.
 pub fn node_snapshot_for_ai(payload: &Value) -> Value {
-    const NODE: [&str; 16] = [
+    const NODE: [&str; 15] = [
         "alias",
         "network",
         "implementationVersion",
@@ -396,9 +453,8 @@ pub fn node_snapshot_for_ai(payload: &Value) -> Value {
         "totalLocalBalanceSat",
         "totalRemoteBalanceSat",
         "totalCapacitySat",
-        "routing",
     ];
-    const CHANNEL: [&str; 15] = [
+    const CHANNEL: [&str; 13] = [
         "capacitySat",
         "localBalanceSat",
         "remoteBalanceSat",
@@ -410,8 +466,6 @@ pub fn node_snapshot_for_ai(payload: &Value) -> Value {
         "openedAt",
         "closedAt",
         "closeKind",
-        "forwardCount",
-        "earnedRoutingSat",
         "htlcCount",
         "lastActivityAt",
     ];
@@ -448,7 +502,6 @@ pub fn node_snapshot_for_ai(payload: &Value) -> Value {
         "totalCapacitySat",
         "channels",
         "closedChannels",
-        "routing",
         "forwards",
     ] {
         let value = match key {
@@ -806,6 +859,15 @@ fn profiles_scope(state: &Value) -> Result<(&PyStr, &PyStr), ToolError> {
         .into());
     }
     frozen_book_scope(state)
+}
+
+/// The turn's book for reads that check it again in their own snapshot.
+fn expected_scope(state: &Value) -> Result<Value, ToolError> {
+    let (workspace, profile) = frozen_book_scope(state)?;
+    Ok(dict([
+        ("workspace_id", Value::Str(workspace.clone())),
+        ("profile_id", Value::Str(profile.clone())),
+    ]))
 }
 
 fn frozen_book_scope(state: &Value) -> Result<(&PyStr, &PyStr), ToolError> {
@@ -1358,13 +1420,16 @@ pub fn read_for_ai(
             book.egress_ledger(after_id, limit)
         }),
         "ui.reports.lightning_profitability" => {
-            // `report.to_ai_envelope_payload()`: the routing aggregate only,
-            // never the connection block or per-channel peer rows.
+            // The node's totals only, never the connection block or the
+            // per-channel rows, which name peers and channels.
             let payload = book.read(kind, arguments, "gui")?;
             let field = |key: &str| get(&payload, key).cloned().ok_or(ToolError::Unexpected);
             Ok(dict([
-                ("windowLabel", field("windowLabel")?),
+                ("syncedAt", field("syncedAt")?),
+                ("period", field("period")?),
                 ("summary", field("summary")?),
+                ("now", field("now")?),
+                ("series", field("series")?),
             ]))
         }
         "ui.connections.node.snapshot" => {
@@ -1373,18 +1438,23 @@ pub fn read_for_ai(
         "ui.wallets.addresses" => {
             // assert_scope checked the active book. Never accept an unbound
             // call, a caller-supplied scope or the desktop export mode.
-            let (workspace, profile) = frozen_book_scope(state)?;
             let mut args = arguments.clone();
-            set(
-                &mut args,
-                "expected_scope",
-                dict([
-                    ("workspace_id", Value::Str(workspace.clone())),
-                    ("profile_id", Value::Str(profile.clone())),
-                ]),
-            );
+            set(&mut args, "expected_scope", expected_scope(state)?);
             set(&mut args, "export", Value::Bool(false));
             wallet_addresses_for_ai(book.read(kind, &args, "gui")?)
+        }
+        "ui.transactions.signatures" => {
+            // Like addresses: only a call bound to the turn's book.
+            let mut args = only(arguments, &["through"]);
+            set(&mut args, "expected_scope", expected_scope(state)?);
+            let row = get(arguments, "transaction").ok_or(ToolError::Unexpected)?;
+            set(&mut args, "row", row.clone());
+            signatures_for_ai(book.read(kind, &args, "gui")?)
+        }
+        "ui.wallets.signers" => {
+            let mut args = arguments.clone();
+            set(&mut args, "expected_scope", expected_scope(state)?);
+            signatures_for_ai(book.read(kind, &args, "gui")?)
         }
         "ui.wallets.utxos" => {
             let payload = book.read(kind, arguments, "gui")?;

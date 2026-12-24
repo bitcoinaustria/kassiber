@@ -651,7 +651,7 @@ pub(super) enum ExportSource<'a> {
 impl<'a> ExportSource<'a> {
     fn text(self) -> Result<std::borrow::Cow<'a, str>, AppError> {
         match self {
-            Self::Path(file) => csv::read_sig(file).map(std::borrow::Cow::Owned),
+            Self::Path(file) => csv::read_text(file).map(std::borrow::Cow::Owned),
             Self::Csv(text) => Ok(std::borrow::Cow::Borrowed(text)),
         }
     }

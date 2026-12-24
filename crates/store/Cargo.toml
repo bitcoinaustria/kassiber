@@ -31,9 +31,9 @@ tempfile = "3"
 # SQLCipher's amalgamation selects CommonCrypto on Apple; Linux and Windows
 # compile OpenSSL from source rather than requiring a system crypto library.
 [target.'cfg(target_os = "macos")'.dependencies]
-rusqlite = { version = "=0.40.1", features = ["bundled-sqlcipher", "backup", "functions"] }
+rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher", "backup", "functions"] }
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-rusqlite = { version = "=0.40.1", features = ["bundled-sqlcipher-vendored-openssl", "backup", "functions"] }
+rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher-vendored-openssl", "backup", "functions"] }
 
 [dev-dependencies]
 kassiber-secrets = { path = "../secrets" }

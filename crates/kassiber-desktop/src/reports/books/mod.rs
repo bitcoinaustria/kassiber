@@ -4,18 +4,15 @@
 //! - `model`: `ui.profiles.snapshot` parsing, the tax country registry, labels and the pure
 //!   helpers of Books.tsx and books-profile-settings.ts (unit-tested).
 //! - `list`: the Books page (book sets, book rows, the set actions menu).
-//! - `dialogs`: New book, Rename book set and New book set, and their daemon calls.
+//! - `dialogs`: Book, group and set dialogs and their daemon calls.
 //! - `settings` / `settings_model`: Book settings (every setting of any book, a dry-run preview
 //!   before each change) and its pure logic.
 //! - `birds_eye`: the book set rollup (metrics, refresh panel, chart, per-book rows, fiat rows,
 //!   recent activity).
 //! - `kit`: the shadcn pieces they draw with.
 //!
-//! The book-management calls (`ui.profiles.*`, `ui.workspace.*`) carry no `expected_scope`:
-//! the web sends them outside any book boundary (they choose or create the book), and this
-//! keeps the same contract. The exception is `ui.profiles.update` on the open book, which
-//! passes it (the daemon refuses a scope naming another book than `profile_id`, so other books'
-//! changes go without). Request tags are `reports.books.*`.
+//! Switching and creating books select their own context. Updating the open book
+//! and both phases of a move pass expected_scope. Request tags are reports.books.*.
 //!
 //! On mount `/books` reads `ui.profiles.snapshot`, then `ui.profiles.settings` for each book (all
 //! local): the rows show a tax year that doesn't start on the country's default day.
@@ -25,6 +22,7 @@ pub mod dialogs;
 pub mod kit;
 pub mod list;
 pub mod model;
+pub(crate) mod separate;
 pub mod settings;
 pub mod settings_model;
 
@@ -40,6 +38,7 @@ use crate::theme::Tk;
 /// The open dialog of the Books page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dialog {
+    Separate,
     /// New book in a set, optionally copying another book's settings.
     CreateProfile {
         ws: String,
@@ -53,6 +52,14 @@ pub enum Dialog {
         ws: String,
         profile_id: String,
     },
+    RenameBook {
+        id: String,
+        previous: String,
+    },
+    RenameSet {
+        id: String,
+        previous: String,
+    },
     RenameWorkspace {
         ws: String,
     },
@@ -62,16 +69,20 @@ pub enum Dialog {
 /// This part's UI state (`app.reports.books`).
 #[derive(Default)]
 pub struct Ui {
-    /// The book filter (shown above `BOOK_FILTER_THRESHOLD` books).
+    /// Local search across open books and public set names.
     pub query: TextEdit,
-    /// The open select or menu: `ws:<id>` (set actions), `sel:<field>` (a dialog select).
+    /// The open select or menu: `set`, `ws:<id>`, `book:<id>` or `sel:<field>`.
     pub popup: Option<String>,
+    /// Position for a book menu opened by right-click. The ⋯ trigger uses its own bounds.
+    book_menu_at: Option<(f32, f32)>,
     pub dialog: Option<Dialog>,
+    separate: separate::Form,
     /// The name field of whichever dialog is open.
     pub name: TextEdit,
     pub error: Option<String>,
     /// A dialog's mutation is in flight.
     pub submitting: bool,
+    rename_ticket: Option<crate::app::Ticket>,
     /// After `ui.profiles.update`, the rename still to send: (profile id, label).
     pub then_rename: Option<(String, String)>,
     /// The book being opened (its row spins, the others lock).
@@ -137,6 +148,9 @@ fn step(app: &mut App) -> bool {
         // `useDaemon("ui.profiles.snapshot")` on mount.
         if path == "/books" {
             app.send("ui.profiles.snapshot", Value::Null, "app.profiles");
+            if !app.onboarding.seed_explicit && app.demo.active.is_none() {
+                app.send("ui.projects.list", Value::Null, "app.projects");
+            }
             app.reports.books.requested.clear();
         }
         changed = true;
@@ -185,6 +199,7 @@ pub fn leave(app: &mut App) {
     ui.switch_error = None;
     if !ui.submitting {
         ui.dialog = None;
+        ui.separate = Default::default();
         ui.name = TextEdit::new("");
         ui.error = None;
     }
@@ -195,6 +210,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     match tag {
+        "reports.books.move_plan" | "reports.books.move" => separate::reply(app, tag, r),
         "reports.books.switch" => list::on_switched(app, r),
         "reports.books.settings_read" => {
             if let (None, Some(s)) = (&r.error, settings_model::Settings::parse(&r.data)) {
@@ -466,6 +482,10 @@ pub const SCENES: &[super::Scene] = &[
         {
             a.reports.books.popup = Some(format!("book:{}", pr.id));
         }
+    }),
+    ("reports-books-rename-book", |a| {
+        scene_books(a);
+        dialogs::request_rename_book(a, &snapshot(a).active_profile);
     }),
     ("reports-books-rename-set", |a| {
         scene_books(a);

@@ -20,9 +20,17 @@ freshness or AI tools trigger the exchange reads.
 The CLI and desktop use the same three stages. The book resolves the
 backend and wallet and binds the grant. The reader fetches and maps the
 pages, normalises the rows and checks any preview token. Only then does
-publication reserve the writer. It rechecks the book, wallet and asset
-scope and commits the rows, balance checkpoint and merchant evidence
-together. The caller records the sync outcome on the wallet.
+publication reserve the writer. It rechecks the book, source, wallet and
+asset scope and commits the rows, balance checkpoint, merchant evidence
+and success record together. A failed status write rolls everything back.
+The CLI runs these stages inline. A desktop provider worker holds just
+the request data and its revocable grant. It cannot access the database
+or publish its result. The [daemon](daemon.md) can serve other requests
+during the read. A changed source invalidates the result without changing
+that source's status. The daemon keeps the verified book context through
+dispatch. Saving a new connection rechecks it under the same reservation
+that writes the wallet and backend. The first sync uses the saved wallet's
+profile, even if a different process changes the active book.
 
 ## Echoed credentials and shared helpers
 
@@ -93,6 +101,12 @@ the request returns to the retry loop for a fresh signature. Kraken, Bitfinex
 and Bitcoin.de use rising per-process nonces.
 Waiting for a host or retry rechecks access at least every 100 ms.
 
+For [live desktop reads](daemon.md#exchange-and-coinos-reads), the transport
+counts each HTTP attempt. Both retry paths and the adapters' pacing waits
+publish the current wake time to the same in-memory counter. The daemon
+samples those values in its existing completion poll. It never requests
+additional pages to compute progress.
+
 The host limiter admits up to eight in-flight requests to a public host
 and 32 to a private one. A provider limit can also require the adapter to
 pace later pages. The [desktop preview](exchange-desktop.md#flow) can try
@@ -111,9 +125,11 @@ The following rules apply to the CLI sync.
   decimal integer (default 30). Only `tor_proxy` routes the request. Chain
   trust overrides (`insecure`, `certificate`) and `batch_size` do not apply.
 - The wallet is resolved or created before the first read. A failed sync
-  can leave an empty wallet with a retryable connection.
+  can leave an empty wallet with a retryable connection. The desktop
+  validates the Kraken, Coinbase or Coinos credential format locally
+  before saving a pasted key.
 - After all required reads and normalization the shared wallet record
-  coordinator publishes the rows.
+  coordinator publishes the rows together with the sync outcome.
 
 | Exchange | Requests | Paging | Signature |
 | --- | --- | --- | --- |

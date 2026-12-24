@@ -28,9 +28,53 @@ fn magnitude(raw: &str) -> &str {
     }
 }
 
+/// A total as the overview shows it: rounded half up to cents. A change too
+/// small for that says so instead of reading as none.
+fn cents(raw: &str) -> String {
+    let digits = raw.trim_start_matches('-');
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    if fraction.len() <= 2 || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return decimal(raw);
+    }
+    let mut kept: Vec<u8> = whole.bytes().chain(fraction.bytes().take(2)).collect();
+    if fraction.as_bytes()[2] >= b'5' {
+        let mut i = kept.len();
+        while i > 0 && kept[i - 1] == b'9' {
+            kept[i - 1] = b'0';
+            i -= 1;
+        }
+        match i {
+            0 => kept.insert(0, b'1'),
+            _ => kept[i - 1] += 1,
+        }
+    }
+    if nonzero(digits) && kept.iter().all(|b| *b == b'0') {
+        return if raw.starts_with('-') {
+            format!("> {}", decimal("-0.01"))
+        } else {
+            format!("< {}", decimal("0.01"))
+        };
+    }
+    let text = String::from_utf8(kept).unwrap_or_default();
+    let (whole, fraction) = text.split_at(text.len() - 2);
+    let sign = if raw.starts_with('-') && nonzero(&text) {
+        "-"
+    } else {
+        ""
+    };
+    decimal(&format!("{sign}{whole}.{fraction}"))
+}
+
 pub(super) fn signed(v: &Value) -> String {
     match v.as_str() {
-        Some(raw) if !raw.starts_with('-') && nonzero(raw) => format!("+{}", decimal(raw)),
+        Some(raw) if !raw.starts_with('-') && nonzero(raw) => {
+            let shown = cents(raw);
+            if shown.starts_with('<') {
+                shown
+            } else {
+                format!("+{shown}")
+            }
+        }
         _ => number(v),
     }
 }
@@ -70,7 +114,7 @@ fn outcome(variant: &Value, currency: &str, hidden: bool) -> Option<String> {
                 &[
                     ("lower", lower),
                     ("higher", higher),
-                    ("amount", &decimal(magnitude(a))),
+                    ("amount", &cents(magnitude(a))),
                     ("currency", currency),
                 ],
             ));
@@ -83,12 +127,12 @@ fn outcome(variant: &Value, currency: &str, hidden: bool) -> Option<String> {
         } else {
             "onboarding:books.settings.comparison.higher"
         },
-        &[("amount", &decimal(digits)), ("currency", currency)],
+        &[("amount", &cents(digits)), ("currency", currency)],
     ))
 }
 
 fn number(v: &Value) -> String {
-    v.as_str().map(decimal).unwrap_or_else(|| "—".into())
+    v.as_str().map(cents).unwrap_or_else(|| "—".into())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -161,9 +205,9 @@ fn extra_figures(tk: &Tk, baseline: &Value, variant: &Value, fiat: &str, items: 
         let changed = magnitude(before) != magnitude(after)
             || before.starts_with('-') != after.starts_with('-');
         let amounts = if changed {
-            format!("{} {fiat} → {} {fiat}", decimal(before), decimal(after))
+            format!("{} {fiat} → {} {fiat}", cents(before), cents(after))
         } else {
-            format!("{} {fiat}", decimal(after))
+            format!("{} {fiat}", cents(after))
         };
         let mut detail = col().key(field).w_full().gap(tk.r(0.375)).child(
             row()
@@ -285,8 +329,8 @@ pub(super) fn results(
                     tk,
                     [
                         y.clone(),
-                        decimal(baseline["years"][y].as_str().unwrap_or("0")),
-                        decimal(v["years"][y].as_str().unwrap_or("0")),
+                        cents(baseline["years"][y].as_str().unwrap_or("0")),
+                        cents(v["years"][y].as_str().unwrap_or("0")),
                         signed(n),
                     ],
                     Line::Year,
@@ -625,6 +669,24 @@ mod tests {
             "900719925474099300000000001"
         );
         assert_eq!(number(&Value::Null), "—");
+    }
+
+    #[test]
+    fn totals_round_to_cents_but_never_hide_a_change() {
+        for (raw, shown) in [
+            ("19074.406412945555820354347017344", "19074.41"),
+            ("-19.995", "-20.00"),
+            ("999.999", "1000.00"),
+            ("0.995", "1.00"),
+            ("12.3", "12.3"),
+            ("60000", "60000"),
+            ("-0.000", "0.00"),
+        ] {
+            assert_eq!(cents(raw), decimal(shown), "{raw}");
+        }
+        assert_eq!(cents("0.004"), format!("< {}", decimal("0.01")));
+        assert_eq!(cents("-0.004"), format!("> {}", decimal("-0.01")));
+        assert!(signed(&json!("0.004")).starts_with('<'));
     }
 
     #[test]

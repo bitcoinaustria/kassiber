@@ -694,7 +694,6 @@ fn widget_entries(app: &App, tk: &Tk, id: WidgetId) -> Vec<Entry> {
             t("overview:treasury.expandChart"),
             |a| {
                 a.chart.expanded = true;
-                a.chart.inspect_col = None;
             },
         )),
         // Needs attention with nothing in it (seen only while editing): nowhere to go.

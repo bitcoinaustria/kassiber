@@ -76,7 +76,7 @@ struct Pending {
 }
 
 pub(super) enum Work {
-    Prepare(Job),
+    Prepare(Box<Job>),
     // Destruction of the previous JSON and thousands of owned strings also costs a frame.
     Retire(Box<dyn Send>),
 }
@@ -164,7 +164,7 @@ impl App {
         let (send, answer) = mpsc::channel();
         let live = Arc::new(());
         let wake = self.worker.wake.clone();
-        let mut job = Job {
+        let mut job = Box::new(Job {
             envelope: envelope.take(),
             lang: self.prefs.lang,
             chart_spec: self
@@ -178,7 +178,7 @@ impl App {
             live: Arc::downgrade(&live),
             answer: send,
             wake,
-        };
+        });
         // A worker can exit after sending its last reply. In that case the
         // pending receiver never sees an error. Recreate the queue once.
         for _ in 0..2 {

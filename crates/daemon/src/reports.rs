@@ -1083,13 +1083,13 @@ mod tests {
     }
 
     #[test]
-    fn lightning_daemon_preserves_alias_scope_window_and_registration() {
+    fn lightning_daemon_preserves_alias_scope_range_and_registration() {
         assert!(KINDS.contains(&"ui.reports.lightning_profitability"));
         let args = dict([
             ("label", s("node")),
             ("workspace", s("Main")),
             ("profile", s("Book")),
-            ("window_days", s("7")),
+            ("start", s("2026-01-01")),
         ]);
         assert_eq!(cross_check_args(Some(&args)).unwrap(), args);
         assert_eq!(cross_check_args(None).unwrap(), dict::<&str>([]));

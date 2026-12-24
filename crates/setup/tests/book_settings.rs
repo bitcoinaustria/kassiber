@@ -24,6 +24,27 @@ fn fields(preview: &Value) -> Vec<String> {
 }
 
 #[test]
+fn desktop_create_and_rename_refuse_invalid_report_names() {
+    let f = Fixture::seed();
+    let source = f.profile();
+    for (op, key, field) in [
+        ("ui.profiles.create", "workspace_id", "workspace_id"),
+        ("ui.profiles.rename", "profile_id", "id"),
+    ] {
+        for separator in ['\n', '\r', '#', ',', ':', ';', '=', '[', ']', '%'] {
+            let args = dict([
+                (key, get(&source, field).unwrap().clone()),
+                ("label", s(format!("A{separator}B"))),
+            ]);
+            let err = f.fail(op, args);
+            assert_eq!(err.code, "validation");
+            assert!(err.message.contains("Book name"));
+        }
+    }
+    assert_eq!(f.profile(), source);
+}
+
+#[test]
 fn settings_read_any_book_with_its_choices() {
     let f = Fixture::seed();
     let id = text(&f.profile(), "id");

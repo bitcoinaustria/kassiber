@@ -93,15 +93,36 @@ impl<'a> OccurrenceResolver<'a> {
                 binding = kassiber_setup::networks::resolve(conn, profile)?;
             }
         }
+        let has_assertions = table(conn, "chain_analysis_reference_assertions")?
+            && conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM chain_analysis_reference_assertions WHERE profile_id=? AND active=1)",
+                    [profile],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(database_error)?;
         Ok(Self {
             conn,
             profile: profile.to_owned(),
-            has_assertions: table(conn, "chain_analysis_reference_assertions")?,
+            has_assertions,
             domains,
             binding,
             cache: BTreeMap::new(),
             ambiguous: BTreeSet::new(),
         })
+    }
+    /// Clones immutable scope/domain/binding state for another builder on the
+    /// same transaction snapshot without re-querying SQLite metadata.
+    pub(super) fn clone_base(&self) -> Self {
+        Self {
+            conn: self.conn,
+            profile: self.profile.clone(),
+            has_assertions: self.has_assertions,
+            domains: self.domains.clone(),
+            binding: self.binding.clone(),
+            cache: BTreeMap::new(),
+            ambiguous: BTreeSet::new(),
+        }
     }
     pub fn accepts(&self, row: &Value, unscoped: bool) -> bool {
         if !kassiber_setup::networks::observation_matches_binding(&self.binding, row, unscoped) {
@@ -164,7 +185,7 @@ impl<'a> OccurrenceResolver<'a> {
         if !self.cache.contains_key(&key) {
             let mut values = BTreeSet::new();
             if self.has_assertions {
-                let mut stmt = self.conn.prepare("SELECT occurrence_id,status_json FROM chain_analysis_reference_assertions WHERE profile_id=? AND active=1 AND txid=? AND domain_id=?").map_err(database_error)?;
+                let mut stmt = self.conn.prepare_cached("SELECT occurrence_id,status_json FROM chain_analysis_reference_assertions WHERE profile_id=? AND active=1 AND txid=? AND domain_id=?").map_err(database_error)?;
                 let rows = stmt
                     .query_map(
                         [

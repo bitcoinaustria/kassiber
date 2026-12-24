@@ -306,7 +306,14 @@ impl Status {
     }
 }
 
-pub const PAYMENTS: [&str; 5] = ["On-chain", "Exchange", "Lightning", "Liquid", "Ark"];
+pub const PAYMENTS: [&str; 6] = [
+    "On-chain",
+    "Exchange",
+    "Lightning",
+    "Liquid",
+    "Ark",
+    "Ecash",
+];
 
 /// One transaction row as the table shows it (`toDashboardTransaction` + `draftForTransaction`).
 /// Raw fields the table doesn't draw yet are kept for the row menu and detail hand-off.
@@ -358,6 +365,62 @@ pub struct Row {
     pub chain: String,
     /// A reviewed same-asset move (`pairedTransferRow`).
     pub paired: Option<Paired>,
+    /// The core found no explanation for this payment (`questions` on the list).
+    pub question: bool,
+    /// An exchange paid it out and nothing in the book received it.
+    pub missing: bool,
+    /// The one other unexplained payment it fits as a move between own wallets.
+    pub matched: Option<Match>,
+}
+
+/// A likely own transfer (`match` on the list), the same on each of its payments.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Match {
+    pub sent: Side,
+    /// Never empty. More than one when it arrived in parts, the first one first.
+    pub received: Vec<Side>,
+    /// Sent, but neither arrived nor recorded as the fee.
+    pub missing_sat: f64,
+    /// It arrived later than transfers usually do.
+    pub late: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Side {
+    pub id: String,
+    pub wallet: String,
+    pub at: String,
+    pub amount_sat: f64,
+    pub fee_sat: f64,
+}
+
+impl Match {
+    fn parse(m: &Value) -> Option<Match> {
+        let side = |v: &Value| {
+            Some(Side {
+                id: os(v, "id")?,
+                wallet: s(v, "account"),
+                at: s(v, "occurredAt"),
+                amount_sat: n(v, "amountSat").abs(),
+                fee_sat: n(v, "feeSat").abs(),
+            })
+        };
+        let received: Vec<_> = m["received"]
+            .as_array()?
+            .iter()
+            .map(side)
+            .collect::<Option<_>>()?;
+        (!received.is_empty()).then_some(Match {
+            sent: side(&m["sent"])?,
+            received,
+            missing_sat: n(m, "missingSat"),
+            late: m["late"] == true,
+        })
+    }
+
+    pub fn has(&self, id: &str) -> bool {
+        self.sent.id == id || self.received.iter().any(|side| side.id == id)
+    }
 }
 
 /// `pairedTransferRow`: how the table shows a reviewed same-asset move. The daemon collapses
@@ -573,6 +636,9 @@ impl Row {
             flow,
             chain,
             paired,
+            question: v["question"] == true,
+            missing: v["missing"] == true,
+            matched: v.get("match").and_then(Match::parse),
         }
     }
 

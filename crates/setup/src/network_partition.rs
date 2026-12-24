@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 #[path = "network_scopes.rs"]
-mod scopes;
+pub(crate) mod scopes;
 type Tables = Vec<(&'static str, Vec<Value>)>;
 struct Partition {
     plan: Value,
@@ -15,6 +15,19 @@ struct Partition {
     tax_settings: BTreeMap<String, String>,
 }
 const SHARED: &[&str] = &["profiles", "workspaces", "accounts", "tags"];
+/// Opt-in tables whose rows belong to one wallet: schema group, table, order.
+const WALLET_RECORDS: [(&str, &str, &str); 2] = [
+    (
+        kassiber_store::optional::BITCOIN_ACCOUNTS,
+        "bitcoin_account_memberships",
+        "wallet_id",
+    ),
+    (
+        kassiber_store::optional::BITCOIN_SIGNERS,
+        "bitcoin_signer_events",
+        "id",
+    ),
+];
 fn string_set(v: &Value, message: &str) -> Result<BTreeSet<String>> {
     if !truthy(v) {
         return Ok(BTreeSet::new());
@@ -331,22 +344,23 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
                 .push((*row).clone());
         }
     }
-    // A display group connects no accounting components. Keep only the
-    // selected accounts and bind the partition preview to their memberships.
-    if kassiber_store::optional::present(conn, kassiber_store::optional::BITCOIN_ACCOUNTS)
-        .map_err(storage_error)?
-    {
-        let memberships: Vec<_> = rows(
+    // Display groups and signer records connect no accounting components. Keep
+    // only the selected wallets' rows and bind the partition preview to them.
+    for (group, table, order) in WALLET_RECORDS {
+        if !kassiber_store::optional::present(conn, group).map_err(storage_error)? {
+            continue;
+        }
+        let records: Vec<_> = rows(
             conn,
-            "SELECT * FROM bitcoin_account_memberships WHERE profile_id=? ORDER BY wallet_id",
+            &format!("SELECT * FROM {table} WHERE profile_id=? ORDER BY {order}"),
             [profile],
         )?
         .into_iter()
         .filter(|r| selected.contains(&text(r, "wallet_id")))
         .collect();
-        if !memberships.is_empty() {
-            tables.push(("bitcoin_account_memberships", memberships.clone()));
-            kept.push(("bitcoin_account_memberships", memberships));
+        if !records.is_empty() {
+            tables.push((table, records.clone()));
+            kept.push((table, records));
         }
     }
     let kept_ids: BTreeMap<_, BTreeSet<_>> = kept
@@ -450,6 +464,32 @@ pub fn plan(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
     partition(conn, profile, args).map(|snapshot| snapshot.plan)
 }
 
+/// Key material without a private key, blinding key or raw secret in it.
+fn public_key_text(value: &Value) -> bool {
+    let Value::Str(value) = value else {
+        return false;
+    };
+    let Some(text) = value.as_str().map(kassiber_pytext::strip) else {
+        return false;
+    };
+    let lowered = text.to_lowercase();
+    !text.is_empty()
+        && !lowered.starts_with("ct(")
+        && !lowered.contains("slip77(")
+        && ![
+            r"(?i)(?:^|[^a-z])(xprv|yprv|zprv|tprv|uprv|vprv)[a-z0-9]*",
+            r"(?<![A-Za-z0-9])[5KLc9][1-9A-HJ-NP-Za-km-z]{50,51}(?![A-Za-z0-9])",
+            r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])",
+        ]
+        .iter()
+        .any(|pattern| {
+            fancy_regex::Regex::new(pattern)
+                .expect("constant regex")
+                .is_match(text)
+                .unwrap_or(true)
+        })
+}
+
 pub fn public_wallet_config(config: &Value) -> Result<Value> {
     let config = object(config);
     let mut fields = Vec::new();
@@ -463,6 +503,7 @@ pub fn public_wallet_config(config: &Value) -> Result<Value> {
         "descriptor",
         "descriptor_source",
         "gap_limit",
+        "more_keys",
         "network",
         "policy_asset",
         "script_types",
@@ -470,32 +511,17 @@ pub fn public_wallet_config(config: &Value) -> Result<Value> {
         "xpub",
     ] {
         if let Some(v) = get(&config, key) {
-            if ["descriptor", "change_descriptor", "xpub"].contains(&key) {
-                let Value::Str(v) = v else {
-                    continue;
-                };
-                let Some(v) = v.as_str() else {
-                    continue;
-                };
-                let text = kassiber_pytext::strip(v);
-                if text.is_empty()
-                    || text.to_lowercase().starts_with("ct(")
-                    || text.to_lowercase().contains("slip77(")
-                {
-                    continue;
-                }
-                let mut private = false;
-                for pattern in [
-                    r"(?i)(?:^|[^a-z])(xprv|yprv|zprv|tprv|uprv|vprv)[a-z0-9]*",
-                    r"(?<![A-Za-z0-9])[5KLc9][1-9A-HJ-NP-Za-km-z]{50,51}(?![A-Za-z0-9])",
-                    r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])",
-                ] {
-                    private |= fancy_regex::Regex::new(pattern)
-                        .expect("constant regex")
-                        .is_match(text)
-                        .unwrap_or(true);
-                }
-                if private {
+            if ["descriptor", "change_descriptor", "xpub"].contains(&key) && !public_key_text(v) {
+                continue;
+            }
+            if key == "more_keys" {
+                // One wallet's other keys, each public or none of them.
+                let public = matches!(v, Value::List(keys) if keys.iter().all(|key| {
+                    ["descriptor", "change_descriptor", "xpub"].iter().all(|field| {
+                        get(key, field).is_none_or(|v| *v == Value::Null || public_key_text(v))
+                    })
+                }));
+                if !public {
                     continue;
                 }
             }
@@ -613,12 +639,8 @@ pub fn export(
         .execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE")
         .map_err(sql_error)?;
     for (table, rs) in &kept {
-        if *table == "bitcoin_account_memberships" {
-            kassiber_store::optional::ensure(
-                target_conn,
-                kassiber_store::optional::BITCOIN_ACCOUNTS,
-            )
-            .map_err(storage_error)?;
+        if let Some((group, _, _)) = WALLET_RECORDS.iter().find(|(_, t, _)| t == table) {
+            kassiber_store::optional::ensure(target_conn, group).map_err(storage_error)?;
         }
         for row in rs {
             let mut row = row.clone();

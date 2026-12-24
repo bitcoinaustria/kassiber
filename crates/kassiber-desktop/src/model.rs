@@ -177,6 +177,19 @@ pub struct Tx {
     pub at_category: Option<String>,
 }
 
+impl Tx {
+    /// What a reviewed same-asset move between own wallets moved, in satoshis. The daemon sends
+    /// such a move as one row whose `amountSat` is the pair's own fee (zero for a plain move),
+    /// with both legs on `pair`: what arrived, else what left (as `transactions::model::Paired`).
+    pub fn moved_sat(&self) -> Option<f64> {
+        let p = self.pair.as_ref().filter(|p| p.kind == "transfer")?;
+        [p.in_amount_sat, p.out_amount_sat]
+            .into_iter()
+            .map(f64::abs)
+            .find(|v| *v > 0.0)
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PortfolioPoint {
@@ -804,6 +817,9 @@ pub struct RecentRow {
     pub flow: Flow,
     pub amount_btc: f64,
     pub amount_fiat: Option<f64>,
+    /// The amounts are what a transfer moved between own wallets: neither gained nor spent, so
+    /// they carry no sign.
+    pub moved: bool,
     pub fiat_currency: Option<String>,
 }
 
@@ -811,13 +827,19 @@ pub fn recent_rows(s: &Snapshot) -> Vec<RecentRow> {
     s.txs
         .iter()
         .map(|tx| {
-            let display_sat =
+            let moved = tx.moved_sat();
+            let display_sat = moved.unwrap_or(
                 if tx.tx_type == "Consolidation" && tx.amount_sat == 0.0 && tx.fee_sat != 0.0 {
                     -tx.fee_sat.abs()
                 } else {
                     tx.amount_sat
-                };
-            let amount_fiat = tx.eur.or_else(|| tx.rate.map(|r| display_sat / 1e8 * r));
+                },
+            );
+            // A move's `eur` values its fee, like its `amountSat`.
+            let amount_fiat = tx
+                .eur
+                .filter(|_| moved.is_none())
+                .or_else(|| tx.rate.map(|r| display_sat / 1e8 * r));
             let tags: Vec<String> = if tx.tag.trim().is_empty() {
                 vec![tx.tx_type.clone()]
             } else {
@@ -847,6 +869,7 @@ pub fn recent_rows(s: &Snapshot) -> Vec<RecentRow> {
                 flow: f,
                 amount_btc: display_sat / 1e8,
                 amount_fiat,
+                moved: moved.is_some(),
                 fiat_currency: tx.fiat_currency.clone(),
             }
         })

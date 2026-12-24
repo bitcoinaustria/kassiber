@@ -9,6 +9,7 @@ pub const KINDS: &[&str] = &[
     "ui.chain_analysis.cases.save",
     "ui.chain_analysis.datasets.discard",
     "ui.chain_analysis.datasets.revoke",
+    "ui.chain_analysis.follow.plan",
     "ui.chain_analysis.labels.delete",
     "ui.chain_analysis.labels.import",
     "ui.chain_analysis.labels.upsert",
@@ -47,6 +48,7 @@ pub const DATASET_KINDS: &[&str] = &[
     "ui.chain_analysis.datasets.discard.start",
     "ui.chain_analysis.datasets.import",
     "ui.chain_analysis.datasets.import.start",
+    "ui.chain_analysis.follow.start",
 ];
 
 pub fn execute_datasets(

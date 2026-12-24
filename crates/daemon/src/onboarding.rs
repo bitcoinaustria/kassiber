@@ -233,10 +233,12 @@ pub(super) fn handle(
             DesktopImport::Samourai(samourai(&args)?)
         };
         let payload = daemon.book_mut()?.desktop_import(import)?;
-        // Python ends the session after a committed desktop import.
+        // A successful file import normally ends the desktop session.
+        // Keep the book open for concurrent exchange reads. Each sync
+        // rechecks the live book before publishing its results.
         return Ok((
             Some(with_request_id(success(kind, payload), request_id)),
-            true,
+            daemon.connection_reads.is_empty(),
         ));
     }
     let payload = match kind {
@@ -299,6 +301,20 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         })
     };
     let source_format = required("source_format", "Source format")?;
+    if let Some(read) = optional_string(args, "wasabi_read")? {
+        if source_format != "wasabi_bundle" {
+            return Err(AppError::new(
+                "validation",
+                "wasabi_read is only supported for Wasabi imports",
+            ));
+        }
+        let wallet = required("wallet", "Wallet")?;
+        let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
+        return Ok(DesktopImport::WasabiRead {
+            request: wasabi_request(profile_id, wallet, true, args)?,
+            read,
+        });
+    }
     if let Some(bundle) = get(args, "source_bundle").filter(|v| !matches!(v, Value::Null)) {
         if source_format != "wasabi_bundle" {
             return Err(AppError::new(
@@ -309,17 +325,12 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         let wallet = required("wallet", "Wallet")?;
         let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
         return Ok(DesktopImport::WasabiPayload {
-            request: file_import::Request {
+            request: wasabi_request(
                 profile_id,
                 wallet,
-                file: "inline:wasabi_bundle".into(),
-                format: file_import::Format::Wasabi,
-                mode: None,
-                companion: None,
-                timezone: None,
-                changed_rows: changed_rows(args)?,
-                amount_includes_fee: None,
-            },
+                get(args, "record_run") == Some(&Value::Bool(true)),
+                args,
+            )?,
             payload: bundle.clone(),
         });
     }
@@ -395,6 +406,31 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
     })
 }
 
+/// A Wasabi history without a file. `recorded` runs can be undone.
+fn wasabi_request(
+    profile_id: String,
+    wallet: String,
+    recorded: bool,
+    args: &Value,
+) -> Result<file_import::Request, AppError> {
+    Ok(file_import::Request {
+        profile_id,
+        wallet,
+        file: if recorded {
+            file_import::WASABI_RECORDED
+        } else {
+            "inline:wasabi_bundle"
+        }
+        .into(),
+        format: file_import::Format::Wasabi,
+        mode: None,
+        companion: None,
+        timezone: None,
+        changed_rows: changed_rows(args)?,
+        amount_includes_fee: None,
+    })
+}
+
 /// `amount_includes_fee`: the user's statement of whether the file's send
 /// amounts include their fee; `true`, `false`, or absent/null.
 pub(crate) fn amount_includes_fee(args: &Value) -> Result<Option<bool>, AppError> {
@@ -412,9 +448,7 @@ pub(crate) fn amount_includes_fee(args: &Value) -> Result<Option<bool>, AppError
 /// `changed_rows`: the user's answer to rows that look like a stored row
 /// (docs/reference/imports.md#re-importing-a-newer-export).
 pub(crate) fn changed_rows(args: &Value) -> Result<Option<file_import::ChangedRows>, AppError> {
-    optional_string(args, "changed_rows")?
-        .map(|value| file_import::ChangedRows::parse(&value))
-        .transpose()
+    file_import::ChangedRows::desktop(args)
 }
 
 /// `_import_samourai_payload`: watch-only source sets only.

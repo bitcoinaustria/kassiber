@@ -8,7 +8,10 @@ network. The binding is immutable. Switching active books changes scope; it neve
 
 Existing books start unbound. Local historical inspection remains available.
 Accounting and report preparation reject mixed or contradictory histories.
-External chain-analysis acquisition requires an explicit binding. A binding
+External chain-analysis acquisition requires an explicit binding. The one
+exception is following a single payment on an owner's press: on a public network
+the payment names its network and the server has to prove the same genesis, so
+an unbound book can use it. Regtest always needs the binding. A binding
 neither authorizes network requests nor converts declared scope into ownership,
 confirmed transactions, native observer evidence, or tax evidence.
 
@@ -52,6 +55,8 @@ when its node reports that same chain. A Core sync refuses a node whose
 `getblockchaininfo` chain is not the wallet's network
 (`backend_network_mismatch`) before it imports anything, reading the call the
 import already made. Native Electrum sync checks the server's genesis block.
+Every mainnet sync also refuses a backend on the other side of the
+[2026 chain split](backends.md#the-2026-chain-split) (`backend_chain_split`).
 Esplora and the compatibility Electrum route still trust the backend's saved
 network, as they always did for signet and testnet3. The desktop offers `mempool.space:40002` as the testnet4
 public Electrum server and `mempool.space/testnet4` for explorer links.

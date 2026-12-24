@@ -249,6 +249,15 @@ fn source(app: &App, format: &str) -> Option<&'static crate::overview::add_conne
     })
 }
 
+fn open_file_setup(app: &mut App, source_id: &'static str) {
+    super::select(app, source_id);
+    // Opening setup can bring an ongoing submission back to the front.
+    // Leave that form alone, including any pasted RPC responses.
+    if source_id == "wasabi" && !crate::wallets::add::submitting(app) {
+        app.wallets.add.form.wasabi_mode = "bundle-file";
+    }
+}
+
 fn reason(item: &Item) -> String {
     if let ("duplicate", Some(first)) = (item.status.as_str(), item.duplicate_of) {
         return tr(
@@ -520,7 +529,7 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
                 true,
             )
             .label(format!("{action} · {number}"))
-            .on_press(move |a: &mut App| super::select(a, src.id)),
+            .on_press(move |a: &mut App| open_file_setup(a, src.id)),
         );
     }
     let mut card = crate::ui::surface(tk)
@@ -1027,6 +1036,16 @@ mod tests {
         a.locked = false;
         a.sent.clear();
         a
+    }
+
+    #[test]
+    fn wasabi_history_opens_the_file_picker_without_reusing_a_path() {
+        let mut a = start();
+        let src = source(&a, "wasabi_bundle").unwrap();
+        open_file_setup(&mut a, src.id);
+        assert_eq!(a.wallets.add.form_for, "wasabi");
+        assert_eq!(a.wallets.add.form.wasabi_mode, "bundle-file");
+        assert!(a.wallets.add.form.source_file.text.is_empty());
     }
 
     fn pending(a: &App, kind: &str) -> String {

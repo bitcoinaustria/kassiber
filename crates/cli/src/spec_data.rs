@@ -12,7 +12,7 @@ macro_rules! ext_parser {
 }
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 450] = [
+pub(crate) static PARSERS: [Parser; 459] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -30,7 +30,7 @@ pub(crate) static PARSERS: [Parser; 450] = [
         Action { kind: ActionKind::Store, option_strings: &["--diagnostics-out"], dest: Some("diagnostics_out"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("On error, write a public-safe diagnostics report to PATH, or use 'auto' for exports/diagnostics"), metavar: Some("PATH|auto"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--db-passphrase-fd"], dest: Some("db_passphrase_fd"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Read the SQLCipher database passphrase from this open file descriptor and close it after use; required for headless automation against an encrypted database."), metavar: Some("FD"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--operator-auth-fd"], dest: Some("operator_auth_fd"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Read fresh broker admin authentication from this fd"), metavar: Some("FD"), choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("daemon", 1), ("init", 2), ("status", 3), ("update", 4), ("offline", 5), ("verify-download", 9), ("operator", 10), ("mcp", 23), ("health", 30), ("next-actions", 31), ("commands", 32), ("projects", 34), ("chat", 39), ("chats", 40), ("secrets", 46), ("backup", 55), ("chain-analysis", 58), ("review", 104), ("maintenance", 109), ("backends", 111), ("context", 121), ("workspaces", 125), ("networks", 128), ("profiles", 134), ("accounts", 139), ("wallets", 142), ("transactions", 180), ("attachments", 184), ("metadata", 191), ("journals", 227), ("loans", 243), ("transfers", 248), ("views", 281), ("imports", 285), ("btcpay", 288), ("documents", 298), ("source-funds", 303), ("reports", 326), ("rates", 363), ("diagnostics", 370), ("ext", 430), ("ai", 372)], choice_help: &[ChoiceHelp { dest: "update", metavar: "update", help: Help::Text("Check for a new release and show the manual update command") }, ChoiceHelp { dest: "offline", metavar: "offline", help: Help::Text("Show or change offline mode, which blocks every outbound connection") }, ChoiceHelp { dest: "verify-download", metavar: "verify-download", help: Help::Text("Verify a release artifact against an SSH-signed SHA-256 manifest") }, ChoiceHelp { dest: "operator", metavar: "operator", help: Help::Text("Manage terminal broker leases, modes, and queued operations") }, ChoiceHelp { dest: "mcp", metavar: "mcp", help: Help::Text("Serve Kassiber's tools to external agents over MCP (stdio), within your grant") }, ChoiceHelp { dest: "health", metavar: "health", help: Help::Text("Summarize active-project readiness and blockers") }, ChoiceHelp { dest: "next-actions", metavar: "next-actions", help: Help::Text("Suggest the next safe actions for the active project") }, ChoiceHelp { dest: "commands", metavar: "commands", help: Help::Text("Describe the CLI command surface as machine-readable metadata") }, ChoiceHelp { dest: "projects", metavar: "projects", help: Help::Text("List, create, and select encrypted project containers") }, ChoiceHelp { dest: "secrets", metavar: "secrets", help: Help::Text("Manage SQLCipher database encryption (init, change passphrase, verify)") }, ChoiceHelp { dest: "backup", metavar: "backup", help: Help::Text("Export or import a `.kassiber` encrypted backup bundle") }, ChoiceHelp { dest: "chain-analysis", metavar: "chain-analysis", help: Help::Text("Local transaction investigations, tracing and evidence") }, ChoiceHelp { dest: "review", metavar: "review", help: Help::Text("Inspect, preview, apply, and verify accounting repairs") }, ChoiceHelp { dest: "maintenance", metavar: "maintenance", help: Help::Text("Repair or remove storage left by earlier Kassiber versions") }, ChoiceHelp { dest: "networks", metavar: "networks", help: Help::Text("Inspect and bind a book's network environment") }, ChoiceHelp { dest: "loans", metavar: "loans", help: Help::Text("Mark transactions as Bitcoin-backed-loan legs") }, ChoiceHelp { dest: "imports", metavar: "imports", help: Help::Text("File import runs, and rolling one back") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("daemon", 1), ("init", 2), ("status", 3), ("update", 4), ("offline", 5), ("verify-download", 9), ("operator", 10), ("mcp", 23), ("health", 30), ("next-actions", 31), ("commands", 32), ("projects", 34), ("chat", 39), ("chats", 40), ("secrets", 46), ("backup", 55), ("chain-analysis", 58), ("review", 104), ("maintenance", 109), ("backends", 111), ("context", 121), ("workspaces", 125), ("networks", 128), ("profiles", 134), ("accounts", 139), ("wallets", 142), ("transactions", 180), ("attachments", 184), ("metadata", 191), ("journals", 227), ("loans", 243), ("transfers", 248), ("views", 281), ("imports", 285), ("btcpay", 288), ("documents", 298), ("source-funds", 303), ("reports", 326), ("rates", 363), ("diagnostics", 370), ("ext", 430), ("node", 454), ("ai", 372)], choice_help: &[ChoiceHelp { dest: "update", metavar: "update", help: Help::Text("Check for a new release and show the manual update command") }, ChoiceHelp { dest: "offline", metavar: "offline", help: Help::Text("Show or change offline mode, which blocks every outbound connection") }, ChoiceHelp { dest: "node", metavar: "node", help: Help::Text("Set up, start and stop the Bitcoin Core that Kassiber manages") }, ChoiceHelp { dest: "verify-download", metavar: "verify-download", help: Help::Text("Verify a release artifact against an SSH-signed SHA-256 manifest") }, ChoiceHelp { dest: "operator", metavar: "operator", help: Help::Text("Manage terminal broker leases, modes, and queued operations") }, ChoiceHelp { dest: "mcp", metavar: "mcp", help: Help::Text("Serve Kassiber's tools to external agents over MCP (stdio), within your grant") }, ChoiceHelp { dest: "health", metavar: "health", help: Help::Text("Summarize active-project readiness and blockers") }, ChoiceHelp { dest: "next-actions", metavar: "next-actions", help: Help::Text("Suggest the next safe actions for the active project") }, ChoiceHelp { dest: "commands", metavar: "commands", help: Help::Text("Describe the CLI command surface as machine-readable metadata") }, ChoiceHelp { dest: "projects", metavar: "projects", help: Help::Text("List, create, and select encrypted project containers") }, ChoiceHelp { dest: "secrets", metavar: "secrets", help: Help::Text("Manage SQLCipher database encryption (init, change passphrase, verify)") }, ChoiceHelp { dest: "backup", metavar: "backup", help: Help::Text("Export or import a `.kassiber` encrypted backup bundle") }, ChoiceHelp { dest: "chain-analysis", metavar: "chain-analysis", help: Help::Text("Local transaction investigations, tracing and evidence") }, ChoiceHelp { dest: "review", metavar: "review", help: Help::Text("Inspect, preview, apply, and verify accounting repairs") }, ChoiceHelp { dest: "maintenance", metavar: "maintenance", help: Help::Text("Repair or remove storage left by earlier Kassiber versions") }, ChoiceHelp { dest: "networks", metavar: "networks", help: Help::Text("Inspect and bind a book's network environment") }, ChoiceHelp { dest: "loans", metavar: "loans", help: Help::Text("Mark transactions as Bitcoin-backed-loan legs") }, ChoiceHelp { dest: "imports", metavar: "imports", help: Help::Text("File import runs, and rolling one back") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0), ("--version", 1), ("--project", 2), ("--data-root", 3), ("--env-file", 4), ("--format", 5), ("--machine", 6), ("--non-interactive", 7), ("--output", 8), ("--debug", 9), ("--diagnostics-out", 10), ("--db-passphrase-fd", 11), ("--operator-auth-fd", 12)],
         mutex_groups: &[],
@@ -2055,7 +2055,7 @@ pub(crate) static PARSERS: [Parser; 450] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("wallets_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 143), ("create", 144), ("kinds", 145), ("get", 146), ("update", 147), ("delete", 148), ("reveal-descriptor", 149), ("import-json", 150), ("import-csv", 151), ("import-btcpay", 152), ("import-phoenix", 153), ("import-coinosv3", 428), ("import-wasabi", 154), ("import-river", 155), ("import-binance-history", 401), ("import-bull", 156), ("import-bullbitcoin", 156), ("import-coinfinity", 157), ("import-21bitcoin", 158), ("import-pocket", 159), ("import-pocketbitcoin", 159), ("import-strike", 160), ("import-bisq", 389), ("import-bitvavo", 403), ("import-bitstamp", 405), ("import-bitfinex", 407), ("import-bitcoinde", 409), ("import-ledger-live", 161), ("import-cointracking", 162), ("import-blockpit", 163), ("import-binance-supplemental", 164), ("sync-kraken", 165), ("sync-coinbase", 166), ("sync-binance", 167), ("sync-bitpanda", 383), ("coverage", 410), ("attest-coverage", 411), ("sync-bitvavo", 402), ("sync-bitstamp", 404), ("sync-bitfinex", 406), ("sync-bitcoinde", 408), ("sync-coinos", 427), ("merchant-evidence", 429), ("import-ledger", 168), ("analyze-file", 169), ("inbox-preview", 447), ("inbox-plan", 448), ("inbox-apply", 449), ("ledger-template", 170), ("preview-document", 171), ("import-document", 172), ("import-samourai", 173), ("sync-btcpay", 174), ("attach-btcpay", 175), ("attach-bullbitcoin-wallet", 176), ("sync", 177), ("derive", 178), ("identify", 179), ("checkpoints", 416)], choice_help: &[ChoiceHelp { dest: "reveal-descriptor", metavar: "reveal-descriptor", help: Help::Text("Print the raw descriptor / change descriptor / blinding key (requires database unlock)") }, ChoiceHelp { dest: "import-ledger", metavar: "import-ledger", help: Help::Text("Import a filled-in generic ledger (.xlsx or CSV/TSV) into a wallet") }, ext_help("inbox-preview","Inspect local files or folders for Smart Import without opening a book"), ext_help("inbox-plan","Preview import destinations and effects in the active book"), ext_help("inbox-apply","Confirm selected files from a reviewed import plan"), ChoiceHelp { dest: "analyze-file", metavar: "analyze-file", help: Help::Text("Report what an arbitrary exchange/broker export contains and whether it can be imported") }, ChoiceHelp { dest: "ledger-template", metavar: "ledger-template", help: Help::Text("Write a blank generic-ledger import template (.xlsx, or .csv by extension)") }, ChoiceHelp { dest: "preview-document", metavar: "preview-document", help: Help::Text("Use a local vision model to draft transaction rows from an image/PDF") }, ChoiceHelp { dest: "import-document", metavar: "import-document", help: Help::Text("Import ready local-OCR draft rows into a wallet and attach the source document") }, ChoiceHelp { dest: "attach-btcpay", metavar: "attach-btcpay", help: Help::Text("Record a BTCPay provenance route on an existing settlement wallet") }, ChoiceHelp { dest: "attach-bullbitcoin-wallet", metavar: "attach-bullbitcoin-wallet", help: Help::Text("Record a Bull Bitcoin unified wallet export route on an existing wallet") }, ChoiceHelp { dest: "identify", metavar: "identify", help: Help::Text("Check whether addresses / txids belong to any wallet (reconciliation)") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("wallets_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 143), ("create", 144), ("kinds", 145), ("get", 146), ("update", 147), ("delete", 148), ("reveal-descriptor", 149), ("import-json", 150), ("import-csv", 151), ("import-btcpay", 152), ("import-phoenix", 153), ("import-coinosv3", 428), ("import-wasabi", 154), ("import-river", 155), ("import-binance-history", 401), ("import-bull", 156), ("import-bullbitcoin", 156), ("import-coinfinity", 157), ("import-21bitcoin", 158), ("import-pocket", 159), ("import-pocketbitcoin", 159), ("import-strike", 160), ("import-bisq", 389), ("import-bitvavo", 403), ("import-bitstamp", 405), ("import-bitfinex", 407), ("import-bitcoinde", 409), ("import-ledger-live", 161), ("import-cointracking", 162), ("import-blockpit", 163), ("import-binance-supplemental", 164), ("sync-kraken", 165), ("sync-coinbase", 166), ("sync-binance", 167), ("sync-bitpanda", 383), ("coverage", 410), ("attest-coverage", 411), ("keys", 450), ("add-key", 451), ("remove-key", 452), ("merge", 453), ("sync-bitvavo", 402), ("sync-bitstamp", 404), ("sync-bitfinex", 406), ("sync-bitcoinde", 408), ("sync-coinos", 427), ("merchant-evidence", 429), ("import-ledger", 168), ("analyze-file", 169), ("inbox-preview", 447), ("inbox-plan", 448), ("inbox-apply", 449), ("ledger-template", 170), ("preview-document", 171), ("import-document", 172), ("import-samourai", 173), ("sync-btcpay", 174), ("attach-btcpay", 175), ("attach-bullbitcoin-wallet", 176), ("sync", 177), ("derive", 178), ("identify", 179), ("checkpoints", 416)], choice_help: &[ChoiceHelp { dest: "reveal-descriptor", metavar: "reveal-descriptor", help: Help::Text("Print the raw descriptor / change descriptor / blinding key (requires database unlock)") }, ChoiceHelp { dest: "import-ledger", metavar: "import-ledger", help: Help::Text("Import a filled-in generic ledger (.xlsx or CSV/TSV) into a wallet") }, ext_help("inbox-preview","Inspect local files or folders for Smart Import without opening a book"), ext_help("inbox-plan","Preview import destinations and effects in the active book"), ext_help("inbox-apply","Confirm selected files from a reviewed import plan"), ext_help("keys","List the keys a wallet watches, without the keys themselves"), ext_help("add-key","Add a public key to a wallet, next to its imported history"), ext_help("remove-key","Remove one key from a wallet"), ext_help("merge","Make one wallet of two that hold the same history"), ChoiceHelp { dest: "analyze-file", metavar: "analyze-file", help: Help::Text("Report what an arbitrary exchange/broker export contains and whether it can be imported") }, ChoiceHelp { dest: "ledger-template", metavar: "ledger-template", help: Help::Text("Write a blank generic-ledger import template (.xlsx, or .csv by extension)") }, ChoiceHelp { dest: "preview-document", metavar: "preview-document", help: Help::Text("Use a local vision model to draft transaction rows from an image/PDF") }, ChoiceHelp { dest: "import-document", metavar: "import-document", help: Help::Text("Import ready local-OCR draft rows into a wallet and attach the source document") }, ChoiceHelp { dest: "attach-btcpay", metavar: "attach-btcpay", help: Help::Text("Record a BTCPay provenance route on an existing settlement wallet") }, ChoiceHelp { dest: "attach-bullbitcoin-wallet", metavar: "attach-bullbitcoin-wallet", help: Help::Text("Record a Bull Bitcoin unified wallet export route on an existing wallet") }, ChoiceHelp { dest: "identify", metavar: "identify", help: Help::Text("Check whether addresses / txids belong to any wallet (reconciliation)") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -4350,10 +4350,11 @@ pub(crate) static PARSERS: [Parser; 450] = [
         Action { kind: ActionKind::Store, option_strings: &["--batch"], dest: Some("batch"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Import run id from `imports list`"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--dry-run"], dest: Some("dry_run"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Report what would be removed without deleting anything"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--confirm"], dest: Some("confirm"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Required to actually delete; without it the command reports the plan"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--plan-digest"], dest: Some("plan_digest"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Use the plan_digest from the reviewed rollback preview with --confirm"), metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--batch", 3), ("--dry-run", 4), ("--confirm", 5)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--batch", 3), ("--dry-run", 4), ("--confirm", 5), ("--plan-digest", 6)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6] }],
         defaults: &[],
     },
     Parser {
@@ -5326,11 +5327,12 @@ pub(crate) static PARSERS: [Parser; 450] = [
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--connection"], dest: Some("connection"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Lightning connection (wallet id or label) to report on."), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::Store, option_strings: &["--window-days"], dest: Some("window_days"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(30), value_type: ValueType::LightningWindowDays, required: false, help: Help::Text("Routing window in days (1-365, default 30)."), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--start"], dest: Some("start"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("First UTC day to include, YYYY-MM-DD (default: the node's first record)"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--end"], dest: Some("end"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Last UTC day to include, YYYY-MM-DD (default: the last sync)"), metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--connection", 3), ("--window-days", 4)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--connection", 3), ("--start", 4), ("--end", 5)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
         defaults: &[],
     },
     Parser {
@@ -5341,12 +5343,13 @@ pub(crate) static PARSERS: [Parser; 450] = [
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--connection"], dest: Some("connection"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Lightning connection (wallet id or label) to export."), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::Store, option_strings: &["--window-days"], dest: Some("window_days"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(30), value_type: ValueType::LightningWindowDays, required: false, help: Help::Text("Routing window in days (1-365, default 30)."), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--start"], dest: Some("start"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("First UTC day to include, YYYY-MM-DD (default: the node's first record)"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--end"], dest: Some("end"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Last UTC day to include, YYYY-MM-DD (default: the last sync)"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--file"], dest: Some("file"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--connection", 3), ("--window-days", 4), ("--file", 5)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--connection", 3), ("--start", 4), ("--end", 5), ("--file", 6)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6] }],
         defaults: &[],
     },
     Parser {
@@ -5561,7 +5564,7 @@ pub(crate) static PARSERS: [Parser; 450] = [
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--pair"], dest: Some("pair"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--days"], dest: Some("days"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(30), value_type: ValueType::Int, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::Store, option_strings: &["--source"], dest: Some("source"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Str("coinbase-exchange"), value_type: ValueType::Str, required: false, help: Help::Text("Rate source (coinbase-exchange, mempool, kraken-csv, coingecko)"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--source"], dest: Some("source"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Str("coinbase-exchange"), value_type: ValueType::Str, required: false, help: Help::Text(crate::spec::RATES_SYNC_SOURCE_HELP), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--path"], dest: Some("path"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Local Kraken OHLCVT .csv, .zip, or extracted directory for --source kraken-csv"), metavar: None, choices: None, subparsers: None },
         ],
         options: &[("-h", 0), ("--help", 0), ("--pair", 1), ("--days", 2), ("--source", 3), ("--path", 4)],
@@ -6669,8 +6672,121 @@ pub(crate) static PARSERS: [Parser; 450] = [
         sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4] }],
         defaults: &[],
     },
+    Parser {
+        prog: "kassiber wallets keys", description: None,
+        actions: &[EXT_HELP, KEY_WORKSPACE, KEY_PROFILE, KEY_WALLET],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--wallet",3)],
+        mutex_groups: &[],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber wallets add-key", description: None,
+        actions: &[EXT_HELP, KEY_WORKSPACE, KEY_PROFILE, KEY_WALLET,
+            ext_option(&["--descriptor-file"],"descriptor_file","Read the descriptor or extended public key from this file",false),
+            Action { kind:ActionKind::StoreTrue, nargs:Nargs::Zero, constant:Lit::Bool(true), default:Lit::Bool(false), ..ext_option(&["--descriptor-stdin"],"descriptor_stdin","Read the descriptor or extended public key from stdin",false) },
+            Action { value_type:ValueType::Int, metavar:Some("FD"), ..ext_option(&["--descriptor-fd"],"descriptor_fd","Read the descriptor or extended public key from this open file descriptor",false) },
+            Action { choices: Some(&["p2pkh","p2sh-p2wpkh","p2wpkh","p2tr"]), ..ext_option(&["--script-type"],"script_type","Address type of a bare extended public key",false) }],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--wallet",3),("--descriptor-file",4),("--descriptor-stdin",5),("--descriptor-fd",6),("--script-type",7)],
+        mutex_groups: &[],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5,6,7] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber wallets remove-key", description: None,
+        actions: &[EXT_HELP, KEY_WORKSPACE, KEY_PROFILE, KEY_WALLET,
+            ext_option(&["--key"],"key","Key id from `wallets keys`",false),
+            Action { kind:ActionKind::StoreTrue, nargs:Nargs::Zero, constant:Lit::Bool(true), default:Lit::Bool(false), ..ext_option(&["--all"],"all","Remove every key and keep the imported history",false) }],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--wallet",3),("--key",4),("--all",5)],
+        mutex_groups: &[],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber wallets merge", description: None,
+        actions: &[EXT_HELP, KEY_WORKSPACE, KEY_PROFILE, KEY_WALLET,
+            ext_option(&["--into"],"into","The wallet it belongs to",true)],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--wallet",3),("--into",4)],
+        mutex_groups: &[],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber node",
+        description: Some("Manage the Bitcoin Core that Kassiber runs on this computer. One node serves every book; it keeps running after the command ends."),
+        actions: &[
+            EXT_HELP,
+            Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("node_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers {
+                names: &[("status",455), ("start",456), ("stop",457), ("sign-in",458)],
+                choice_help: &[
+                    ext_help("status", "Show the node's progress and settings without contacting anything"),
+                    ext_help("start", "Start the node in the background; the first start fixes its folder and mode"),
+                    ext_help("stop", "Stop the node and wait until it has shut down"),
+                    ext_help("sign-in", "Start the node at sign-in, or stop doing so"),
+                ],
+            }) },
+        ],
+        options: &[("-h",0),("--help",0)], mutex_groups: &[],
+        sections: &[Section {title:"positional arguments",description:None,actions:&[1]},Section{title:"options",description:None,actions:&[0]}], defaults:&[],
+    },
+    Parser {
+        prog: "kassiber node status",
+        description: Some("Show the managed node's stage, folder and mode. Reads local state only."),
+        actions: &[EXT_HELP],
+        options: &[("-h",0),("--help",0)],
+        mutex_groups: &[],
+        sections: &[Section{title:"positional arguments",description:None,actions:&[]},Section{title:"options",description:None,actions:&[0]}],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber node start",
+        description: Some("Start the managed Bitcoin Core in the background. Nothing is downloaded without --download. The first start fixes the folder and whether old blocks are kept."),
+        actions: &[EXT_HELP,
+            NODE_FOLDER,
+            NODE_ARCHIVE,
+            NODE_PRUNED,
+            NODE_DOWNLOAD,
+            NODE_TOR,
+            NODE_LOW_SPACE,
+        ],
+        options: &[("-h",0),("--help",0),("--folder",1),("--archive",2),("--pruned",3),("--download",4),("--tor",5),("--allow-low-space",6)],
+        mutex_groups: &[Mutex { required: false, actions: &[2, 3] }],
+        sections: &[Section{title:"positional arguments",description:None,actions:&[]},Section{title:"options",description:None,actions:&[0,1,2,3,4,5,6]}],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber node stop",
+        description: Some("Stop a node that runs in the background and wait for a clean shutdown."),
+        actions: &[EXT_HELP],
+        options: &[("-h",0),("--help",0)],
+        mutex_groups: &[],
+        sections: &[Section{title:"positional arguments",description:None,actions:&[]},Section{title:"options",description:None,actions:&[0]}],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber node sign-in",
+        description: Some("Start the managed node at sign-in through Kassiber's private Tor. Needs a node that has started once with it."),
+        actions: &[EXT_HELP, NODE_SIGN_IN],
+        options: &[("-h",0),("--help",0)],
+        mutex_groups: &[],
+        sections: &[Section{title:"positional arguments",description:None,actions:&[1]},Section{title:"options",description:None,actions:&[0]}],
+        defaults: &[],
+    },
 ];
 
+const KEY_WORKSPACE: Action = Action { help: Help::Missing, ..ext_option(&["--workspace"],"workspace","",false) };
+const KEY_PROFILE: Action = Action { help: Help::Missing, ..ext_option(&["--profile"],"profile","",false) };
+const KEY_WALLET: Action = Action { help: Help::Missing, ..ext_option(&["--wallet"],"wallet","",true) };
+const NODE_FOLDER: Action = ext_option(&["--folder"],"folder","First start only: an existing folder to create the node's data in, or one that already holds a Bitcoin Core node, which is used as it is",false);
+const NODE_ARCHIVE: Action = node_flag(&["--archive"],"archive","First start only: keep every block (at least 1 TB)");
+const NODE_PRUNED: Action = node_flag(&["--pruned"],"pruned","First start only: delete old blocks to save space (at least 50 GB)");
+const NODE_DOWNLOAD: Action = node_flag(&["--download"],"download","Allow downloading Bitcoin Core, and Tor when it is used, if they are not installed yet");
+const NODE_TOR: Action = Action { default: Lit::Str("private"), choices: Some(&["private", "own", "off"]), ..ext_option(&["--tor"],"tor","private = Kassiber's own Tor client, own = your Tor on 127.0.0.1:9050, off = connect directly, which shows your IP address (default: private)",false) };
+const NODE_LOW_SPACE: Action = node_flag(&["--allow-low-space"],"allow_low_space","Start although the drive has less free space than the node needs");
+const NODE_SIGN_IN: Action = Action { choices: Some(&["on", "off"]), ..ext_option(&[],"enabled","Whether to start the node at sign-in",true) };
+const fn node_flag(flags: &'static [&'static str], dest: &'static str, help: &'static str) -> Action {
+    Action { kind: ActionKind::StoreTrue, nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), ..ext_option(flags,dest,help,false) }
+}
 const INBOX_PATH: Action = Action { kind: ActionKind::Append, ..ext_option(&["--path"],"paths","Local file or folder to inspect (repeatable)",true) };
 const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);
 const EXT_APPROVAL: Action = ext_option(&["--approval"],"approval","Approval digest from the exact preview",false);

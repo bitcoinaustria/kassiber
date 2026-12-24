@@ -410,10 +410,8 @@ pub struct App {
     /// Requests whose answers are dropped (made before a lock, an unlock or a book switch):
     /// request_id → (kind, process generation).
     orphaned: HashMap<String, (String, u64)>,
-    /// Terminal answers that overtook an earlier request with the same tag (the daemon answers
-    /// slow requests out of order): request_id → (process generation, envelope), delivered once
-    /// every earlier same-tag request has its answer, so screens see their tag's answers in the
-    /// order they asked.
+    /// Terminal answers waiting for earlier same-tag answers, by request id.
+    /// Independent tickets have no ordering dependency in either direction.
     parked: HashMap<String, (u64, Value)>,
     next_seq: u64,
     delivering_ticket: Option<Weak<()>>,
@@ -441,10 +439,20 @@ struct Meta {
     held: bool,
     /// Send order (per-tag delivery order).
     seq: u64,
+    /// This ticket belongs to a separate form or wallet with its own handler.
+    independent: bool,
+    /// Only a live provider request keeps counters, never provider text.
+    exchange: Option<Box<ExchangeProgress>>,
     /// A read's arguments, kept to read again when the daemon answers `stale_context`.
     reread: Option<Value>,
     /// `stale_context` re-reads so far.
     rereads: u8,
+}
+
+#[derive(Clone, Debug)]
+struct ExchangeProgress {
+    wallet: Option<String>,
+    latest: Option<(usize, usize)>,
 }
 
 /// How often a read answered with `stale_context` is read again before its caller hears it.
@@ -621,31 +629,21 @@ fn graph_followup_event(env: &Value) -> bool {
     }
 }
 
-/// The lock screen's words for a refused unlock (`unlockFailureKey` + `formatDaemonEnvelopeError`).
+/// Only show local messages before unlock. Daemon hints can include private paths.
 pub fn unlock_failure(r: &Reply) -> String {
-    match r.error_detail["code"].as_str() {
-        Some("local_auth_denied") => t("chrome:lock.passphraseFailed"),
-        Some("auth_required") => t("chrome:lock.passphraseRequiredError"),
-        _ => {
-            let e = &r.error_detail;
-            let mut parts: Vec<String> = [e["message"].as_str().or(e["code"].as_str())]
-                .into_iter()
-                .flatten()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect();
-            if let Some(h) = e["hint"].as_str().filter(|h| !h.is_empty()) {
-                parts.push(h.to_owned());
-            }
-            if parts.is_empty() {
-                r.error
-                    .clone()
-                    .unwrap_or_else(|| t("chrome:lock.unlockFailed"))
-            } else {
-                parts.join("\n\n")
-            }
+    t(match r.error_detail["code"].as_str() {
+        Some("local_auth_denied") => "chrome:lock.passphraseFailed",
+        Some("auth_required" | "passphrase_required") => "chrome:lock.passphraseRequiredError",
+        Some("local_auth_rate_limited") => "chrome:lock.retryLater",
+        Some("project_in_use") => "chrome:lock.setInUse",
+        Some("database_busy") => "chrome:lock.setBusy",
+        Some("missing_database" | "project_not_found" | "not_initialized") => {
+            "chrome:lock.setMissing"
         }
-    }
+        Some("project_owner_lock_unavailable") => "chrome:lock.setAccess",
+        Some("invalid_project_database") => "chrome:lock.setInvalid",
+        _ => "chrome:lock.unlockFailed",
+    })
 }
 
 impl App {
@@ -929,10 +927,15 @@ impl App {
     }
 
     /// Something the screen waits for is in flight (the route progress line): a request other
-    /// than an assistant answer, or a book refresh's replies held until they swap in together.
+    /// than an assistant answer or a planned sale's next figure (it shows its own wait),
+    /// or a book refresh's replies held until they swap in together.
     /// Read from the requests themselves, so no path can leave it on (or off) by miscounting.
     pub fn foreground_busy(&self) -> bool {
-        !self.cycle.held.is_empty() || self.pending.values().any(|(_, kind, _)| kind != "ai.chat")
+        !self.cycle.held.is_empty()
+            || self
+                .pending
+                .values()
+                .any(|(tag, kind, _)| kind != "ai.chat" && !self.reports.plan.follows_up(tag))
     }
 
     fn deliver_held(&mut self) {
@@ -1026,10 +1029,43 @@ impl App {
         (id, ticket)
     }
 
+    /// For separate forms or wallets that share a tag but match replies solely by
+    /// [`Ticket::answers`]. They may finish in any order. Session, refresh and
+    /// ticket lifetime checks still apply.
+    pub(crate) fn send_independent(
+        &mut self,
+        kind: &str,
+        args: Value,
+        tag: &'static str,
+    ) -> (String, Ticket) {
+        let (id, ticket) = self.send_ticket_id(kind, args, tag);
+        self.meta
+            .get_mut(&id)
+            .expect("registered request")
+            .independent = true;
+        (id, ticket)
+    }
+
     /// Whether the answer `on_reply` is handling now was sent with a ticket ([`Ticket::answers`]
     /// tells whose). An answer without one names no caller.
     pub fn delivering_ticketed(&self) -> bool {
         self.delivering_ticket.is_some()
+    }
+
+    pub(crate) fn exchange_progress(&self, id: &str) -> Option<(usize, usize)> {
+        let meta = self.meta.get(id)?;
+        (meta.session == self.session)
+            .then_some(meta.exchange.as_ref()?.latest)
+            .flatten()
+    }
+
+    pub(crate) fn wallet_progress(&self, wallet: &str) -> Option<(usize, usize)> {
+        self.meta.values().find_map(|m| {
+            let progress = m.exchange.as_ref()?;
+            (m.session == self.session && progress.wallet.as_deref() == Some(wallet))
+                .then_some(progress.latest)
+                .flatten()
+        })
     }
 
     /// Hands a registered request to the daemon.
@@ -1079,6 +1115,13 @@ impl App {
                 streaming: kinds::is_streaming(kind),
                 held,
                 seq: self.next_seq,
+                independent: false,
+                exchange: kinds::exchange_stream(kind).then(|| {
+                    Box::new(ExchangeProgress {
+                        wallet: args["wallet"].as_str().map(str::to_owned),
+                        latest: None,
+                    })
+                }),
                 reread,
                 rereads: 0,
             },
@@ -1218,6 +1261,19 @@ impl App {
         let meta = self.meta.get(&request_id).cloned().unwrap_or_default();
         match route_record(&kind, meta.streaming, &rec_kind) {
             RecordRoute::Ignore => {}
+            RecordRoute::Progress if meta.exchange.is_some() => {
+                if rec_kind.strip_suffix(".progress") == Some(kind.as_str())
+                    && let Some(n @ 1..) = envelope["data"]["requests"].as_u64()
+                    && let Some(wait @ 0..=3600) = envelope["data"]["wait_seconds"].as_u64()
+                    && let Ok(n) = usize::try_from(n)
+                    && let Some(work) = self
+                        .meta
+                        .get_mut(&request_id)
+                        .and_then(|m| m.exchange.as_mut())
+                {
+                    work.latest = Some((n, wait as usize));
+                }
+            }
             RecordRoute::Progress => {
                 crate::shell::on_progress(self, tag, &envelope);
                 crate::review::on_progress(self, tag, &envelope);
@@ -1232,7 +1288,7 @@ impl App {
                 self.fail_gen(pgen, &err);
             }
             RecordRoute::Terminal => {
-                // An answer that overtook an earlier request with the same tag waits for it.
+                // Preserve send order for callers sharing an ordered tag.
                 if self.earlier_pending(tag, meta.seq, &request_id) {
                     self.parked.insert(request_id, (pgen, envelope));
                     return;
@@ -1321,14 +1377,21 @@ impl App {
         }
     }
 
-    /// A pending request with the same tag that was sent before `seq`.
+    /// Is an earlier request still in the same delivery queue?
     fn earlier_pending(&self, tag: &str, seq: u64, id: &str) -> bool {
+        if self.meta.get(id).is_some_and(|m| m.independent) {
+            return false;
+        }
         self.pending.iter().any(|(other, (t, _, _))| {
-            *t == tag && other != id && self.meta.get(other).is_some_and(|m| m.seq < seq)
+            *t == tag
+                && self
+                    .meta
+                    .get(other)
+                    .is_some_and(|m| !m.independent && m.seq < seq)
         })
     }
 
-    /// Delivers the next parked answer of `tag`, once nothing sent before it is pending.
+    /// Delivers the next parked answer once its predecessors have finished.
     fn release_parked(&mut self, tag: &str) {
         let next = self
             .parked
@@ -1371,6 +1434,7 @@ impl App {
         }
         if let Some(m) = self.meta.get_mut(&id) {
             m.seq = meta.seq;
+            m.independent = meta.independent;
             m.rereads = meta.rereads + 1;
         }
         match &mut self.root_switch {
@@ -1443,11 +1507,22 @@ impl App {
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"
             && kind != "ui.wallets.addresses"
+            && !kind.starts_with("ui.transactions.signatures")
+            && !kind.starts_with("ui.wallets.signers")
+            && kind != "ui.wallets.keys"
+            && kind != "ui.transactions.raw"
+            // A key check, preview token or sync reply belongs to its own
+            // form or wallet. Another request of the same kind can finish first.
+            && !kind.starts_with("ui.connections.exchange.")
+            && !kind.starts_with("ui.connections.coinos.")
             && !kind.starts_with("ui.extensions.")
         {
             if kind == "ui.profiles.snapshot" {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
+            }
+            if kind == "ui.backends.settings.list" {
+                crate::shell::servers_read(self, &reply.data);
             }
             self.reads.insert_rc(kind, Rc::clone(&reply));
         }
@@ -1469,8 +1544,10 @@ impl App {
         // `mutationAdvancesDaemonSession`: another book is open, whoever switched (the title
         // bar's switcher, the Books page, a book set's overview). Welcome's own switch enters
         // the app afresh already.
-        if reply.kind == "ui.profiles.switch"
-            && reply.error.is_none()
+        if matches!(
+            reply.kind.as_str(),
+            "ui.profiles.switch" | "ui.profiles.separate"
+        ) && reply.error.is_none()
             && tag != "onboarding.import_switch"
         {
             self.begin_book_session();
@@ -1489,6 +1566,8 @@ impl App {
             self.encrypted = true;
             self.lock_session(false);
             self.lock.pending_project = Some(env["data"]["project"].clone());
+            // This challenge follows an explicit request to open a set.
+            self.secrets.auto_prompt_pending = true;
             return true;
         }
         if scope == "unlock_database" {
@@ -1523,6 +1602,7 @@ impl App {
         self.session += 1;
         self.locked = true;
         self.lock = Default::default();
+        self.lock.sets = crate::shell::overlays::sets::catalog(self);
         if let Some(id) = self.onboarding.identity.as_mut() {
             let alias = id.project_alias.take();
             *id = id.launch_book().resume();
@@ -1543,7 +1623,7 @@ impl App {
     /// The lock screen's submit (`unlockApp`): `daemon.unlock`, or `ui.projects.select` for a
     /// book that asked for its passphrase on opening, with the passphrase as `auth_response`.
     pub fn submit_unlock(&mut self) {
-        if self.lock.submitting {
+        if self.lock.submitting || self.lock.retry_seconds > 0 {
             return;
         }
         let passphrase = self.lock.passphrase.text.clone();
@@ -1577,7 +1657,15 @@ impl App {
             if r.error_detail["code"] == "auth_required" {
                 self.daemon_auth_required = true;
             }
-            self.lock.error = Some(unlock_failure(r));
+            self.lock.error = None;
+            if r.error_detail["code"] == "local_auth_rate_limited"
+                && let Some(seconds @ 1..=30) =
+                    r.error_detail["details"]["retry_after_seconds"].as_u64()
+            {
+                self.lock.wait_before_retry(self.clock, seconds);
+            } else {
+                self.lock.error = Some(unlock_failure(r));
+            }
             self.lock.passphrase = rune::TextEdit::new("");
             self.lock.passphrase.focused = true;
             return;
@@ -1745,6 +1833,8 @@ impl App {
         self.settings.open = open;
         let mut c = std::mem::take(&mut self.chart);
         self.chart.period = c.period;
+        self.chart.lens = c.lens;
+        self.chart.price_fit = c.price_fit;
         self.chart.vis = c.vis;
         self.chart.inc_min = c.inc_min;
         self.chart.out_min = c.out_min;
@@ -1755,6 +1845,7 @@ impl App {
         self.chart.show_last = c.show_last;
         let old_chart = retire_async.then(|| c.install(None, None));
         self.ov.add_open = false;
+        self.ov.skip_first_source = false;
         let sh = &mut self.shell;
         sh.popup = None;
         sh.settings_open = false;

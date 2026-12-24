@@ -304,17 +304,63 @@ fn check_values(document: &report_design::Document, report: &serde_json::Value, 
         .unwrap()
         .iter()
         .map(|row| row["code"].as_str().unwrap().to_owned())
+        // Advice to the reader and to the book's owner, not assumptions.
+        .filter(|code| {
+            !matches!(
+                code.as_str(),
+                "AT-REVIEW-GATE" | "AT-E1KV-KENNZAHL-REPROCESS"
+            )
+        })
         .collect();
     assert_eq!(assumptions, expected, "{name}: assumptions");
-    let gate = report_design::Lang::De.t("method.review_gate");
-    let method = document.sections.iter().find(|s| s.id == "method").unwrap();
-    assert!(
-        method
+    // A section Kassiber does not calculate has no figure, never a zero.
+    for row in &table("e1kv_sections").unwrap().rows {
+        let data = &report["sections"][row[0].csv()];
+        let unknown = data["status"] == "not_modelled" && data["totals"]["row_count"] == 0;
+        assert_eq!(matches!(row[4], Cell::Empty), unknown, "{name}: {row:?}");
+        assert_eq!(matches!(row[5], Cell::Empty), unknown, "{name}: {row:?}");
+        // Sales state gains less losses, not the two form amounts added up.
+        if row[0].csv() == "1.1" {
+            let rows = data["detail_rows"].as_array().unwrap();
+            let expected: i64 = rows
+                .iter()
+                .map(|r| r["gain_loss_eur_cents"].as_i64().unwrap())
+                .sum();
+            assert_eq!(
+                number(&row[5]),
+                expected as f64 / 100.0,
+                "{name}: section 1.1"
+            );
+        }
+    }
+    // The year is still running exactly while the report's clock is in it.
+    let year = report["tax_year"].as_i64().unwrap();
+    let made: i64 = document.generated_at[..4].parse().unwrap();
+    let scope = document.sections.iter().find(|s| s.id == "scope").unwrap();
+    let notice = report_design::Lang::De.tf("at.open_year", &[("year", &year.to_string())]);
+    assert_eq!(
+        scope
             .blocks
             .iter()
-            .any(|b| matches!(b, Block::Note { text, .. } if text == gate)),
-        "{name}: review gate"
+            .any(|b| matches!(b, Block::Note { text, .. } if *text == notice)),
+        made <= year,
+        "{name}: open year"
     );
+    // The spreadsheet and the CSV say the same as the PDF, and carry the one
+    // general note.
+    let files = report_design::csv(document).unwrap();
+    let file = |wanted: &str| {
+        let (_, bytes) = files.iter().find(|(n, _)| n == wanted).unwrap();
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let xlsx = serde_json::to_string(&report_design::xlsx_document(document)).unwrap();
+    for text in [&file("summary.csv"), &file("manifest.json"), &xlsx] {
+        assert_eq!(text.contains(&notice), made <= year, "{name}: open year");
+    }
+    let general = report_design::Lang::De.t("doc.disclaimer");
+    for text in [&file("summary.csv"), &xlsx] {
+        assert_eq!(text.matches(general).count(), 1, "{name}: one disclaimer");
+    }
 }
 
 /// The session's book named its wallet `AustrianE1kv`: one word the

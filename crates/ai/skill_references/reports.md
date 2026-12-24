@@ -40,6 +40,7 @@ kassiber rates pairs
 kassiber rates latest BTC-EUR
 kassiber rates range BTC-EUR --start 2025-01-01T00:00:00Z --end 2025-01-31T23:59:59Z --order asc
 kassiber rates sync --pair BTC-EUR --days 30
+kassiber rates sync --source kraken
 kassiber rates sync --source kraken-csv --path ~/Downloads/Kraken_OHLCVT.zip --pair BTC/EUR
 kassiber rates sync --source kraken-csv --path ~/Downloads/master_q4 --pair BTC/EUR
 kassiber rates set BTC-EUR 2025-01-01T00:00:00Z 95000
@@ -48,9 +49,11 @@ kassiber rates set BTC-EUR 2025-01-01T00:00:00Z 95000
 `rates range --start/--end` expects RFC3339 UTC strings, not Unix epoch
 timestamps.
 
-Kassiber's rate cache currently supports `BTC-USD` and `BTC-EUR`. Rate sources
-are `coinbase-exchange` (default), `coingecko`, `kraken-csv`, and manual
-`rates set` entries. Coinbase Exchange sync stores sparse 1-minute candles from
+Kassiber's rate cache holds any coin in EUR or USD. The live sources
+`coinbase-exchange` (default), `coingecko` and `mempool` fetch Bitcoin only.
+`--source kraken` loads the hourly history of every coin in the active book that
+has transactions without a price (or of `--pair ETH-EUR`), a few MB per coin;
+`kraken-csv` reads a downloaded archive, and `rates set` stores a manual price. Coinbase Exchange sync stores sparse 1-minute candles from
 chunked 300-minute public API windows. When transactions needing pricing exist,
 the default sync builds a de-duplicated set of needed transaction minutes,
 skips minutes already covered by minute-level cache rows, records checked
@@ -64,11 +67,10 @@ timestamp.
 For historical minute-level backfills, download Kraken's OHLCVT archive from
 [Kraken's support article](https://support.kraken.com/articles/360047124832)
 and pass the local ZIP, CSV, or extracted directory with
-`--source kraken-csv --path <path>`. Kassiber ingests only 1-minute Bitcoin
-pairs for v1, maps Kraken `XBT` filenames to `BTC-USD` / `BTC-EUR`, stores
+`--source kraken-csv --path <path>`. Kassiber ingests Bitcoin and the coins in
+its books, 1-minute candles for Bitcoin and hourly ones for the others, stores
 sparse rows only when Kraken reports a traded candle, and relies on
-re-ingesting the latest full or quarterly archive rather than fetching from
-Kraken automatically. The desktop Settings → Market data page exposes the
+re-ingesting the latest full or quarterly archive. The desktop Settings → Market data page exposes the
 same local ingest as `Import full history` and `Import update` actions; both use
 the idempotent `kraken-csv` upsert path.
 
@@ -302,7 +304,7 @@ self-custody Kennzahl assumption, FinanzOnline summary rows, row-level
 details, Steuerbericht-style sections 1.1-4.5, and quarantine/data-quality
 notes. `reports austrian-tax-summary` and `reports export-austrian` are aliases
 for the same annual Austrian handoff. The CSV output contains the row-level
-detail table. The PDF repeats the review gate and assumptions. The XLSX workbook
+detail table. The PDF lists the assumptions. The XLSX workbook
 uses an accountant-facing `Übersicht` sheet, separate numbered section tabs
 including `3.3.`, and `Erläuterungen zum Steuerreport`. The CSV bundle mirrors
 that layout as separate files so each section keeps its own table shape.

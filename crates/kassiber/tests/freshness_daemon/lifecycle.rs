@@ -26,6 +26,17 @@ fn controls_during_fetch(param: &str, control: &str) {
     );
     daemon.send("status", "read", None);
     assert_eq!(field(&daemon.until("read", None), "kind"), "status");
+    // Dismissing an exchange setup is still possible while the fetch is held.
+    // It must not cancel the unrelated freshness request, even with its ID.
+    daemon.send(
+        "ui.connections.exchange.cancel",
+        "dismiss",
+        Some(r#"{"target_request_id":"sync"}"#),
+    );
+    assert!(same(
+        crate::live::at(&daemon.until("dismiss", None), &["data"]),
+        r#"{"cancelled":false}"#
+    ));
     daemon.send("test.freshness.execute", "competing", Some(ARGS));
     assert_eq!(
         str_at(&daemon.until("competing", None), &["error", "code"]),

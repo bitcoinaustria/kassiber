@@ -12,7 +12,7 @@
 mod samples;
 
 use std::fs;
-use std::io::Read;
+use std::io::{BufRead, BufReader};
 use std::path::{Component, Path, PathBuf};
 
 use kassiber_envelope::{dict, s, AppError};
@@ -135,13 +135,220 @@ fn seed_preference(source: PathBuf, target: &Path) -> Result<bool, AppError> {
     write_private(target, &bytes).map(|_| true)
 }
 
+/// Chunk size for executing a decompressed SQLite dump.
+///
+/// Passing an entire multi-megabyte SQL script to `Connection::execute_batch`
+/// triggers SQLite's `sqlite3_exec` loop calling `sqlite3_prepare_v2(..., -1)`
+/// (which `strlen`s the remaining script on every statement: O(N^2) over 25k+
+/// statements). Executing in ~32 KiB statement-aligned batches keeps every
+/// `sqlite3_exec` scan tiny while preserving the dump's own outer transaction.
+const SQL_DUMP_BATCH_BYTES: usize = 32 * 1024;
+
+#[derive(Default)]
+struct DumpSplitter {
+    in_single: bool,
+    in_double: bool,
+    in_backtick: bool,
+    in_bracket: bool,
+    in_block_comment: bool,
+    /// First three SQL words of the current statement, to detect `CREATE [TEMP] TRIGGER`.
+    head: [Option<String>; 3],
+    head_len: usize,
+    in_trigger: bool,
+    block_depth: usize,
+}
+
+impl DumpSplitter {
+    fn reset_statement(&mut self) {
+        self.head = [None, None, None];
+        self.head_len = 0;
+        self.in_trigger = false;
+        self.block_depth = 0;
+    }
+
+    fn on_word(&mut self, word: &str) {
+        if self.head_len < 3 {
+            self.head[self.head_len] = Some(word.to_ascii_uppercase());
+            self.head_len += 1;
+            if (self.head_len == 2
+                && self.head[0].as_deref() == Some("CREATE")
+                && self.head[1].as_deref() == Some("TRIGGER"))
+                || (self.head_len == 3
+                    && self.head[0].as_deref() == Some("CREATE")
+                    && matches!(self.head[1].as_deref(), Some("TEMP" | "TEMPORARY"))
+                    && self.head[2].as_deref() == Some("TRIGGER"))
+            {
+                self.in_trigger = true;
+            }
+        }
+        if self.in_trigger {
+            if word.eq_ignore_ascii_case("begin") || word.eq_ignore_ascii_case("case") {
+                self.block_depth += 1;
+            } else if word.eq_ignore_ascii_case("end") {
+                self.block_depth = self.block_depth.saturating_sub(1);
+            }
+        }
+    }
+
+    /// Scans one line of a SQLite `.dump` and returns whether the line ends
+    /// cleanly at a top-level statement boundary (outside strings, comments,
+    /// and trigger bodies).
+    fn feed_line(&mut self, line: &str) -> bool {
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        let mut ended_statement = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if self.in_block_comment {
+                if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    self.in_block_comment = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if self.in_single {
+                if b == b'\'' {
+                    if bytes.get(i + 1) == Some(&b'\'') {
+                        i += 2;
+                    } else {
+                        self.in_single = false;
+                        i += 1;
+                    }
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if self.in_double {
+                if b == b'"' {
+                    if bytes.get(i + 1) == Some(&b'"') {
+                        i += 2;
+                    } else {
+                        self.in_double = false;
+                        i += 1;
+                    }
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if self.in_backtick {
+                if b == b'`' {
+                    if bytes.get(i + 1) == Some(&b'`') {
+                        i += 2;
+                    } else {
+                        self.in_backtick = false;
+                        i += 1;
+                    }
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if self.in_bracket {
+                if b == b']' {
+                    self.in_bracket = false;
+                }
+                i += 1;
+                continue;
+            }
+            if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+                // Rest of line is a comment; preserve `ended_statement`.
+                break;
+            }
+            if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                self.in_block_comment = true;
+                i += 2;
+                continue;
+            }
+            if b.is_ascii_whitespace() {
+                i += 1;
+                continue;
+            }
+            ended_statement = false;
+            match b {
+                b'\'' => {
+                    self.in_single = true;
+                    i += 1;
+                }
+                b'"' => {
+                    self.in_double = true;
+                    i += 1;
+                }
+                b'`' => {
+                    self.in_backtick = true;
+                    i += 1;
+                }
+                b'[' => {
+                    self.in_bracket = true;
+                    i += 1;
+                }
+                b';' => {
+                    if !self.in_trigger || self.block_depth == 0 {
+                        self.reset_statement();
+                        ended_statement = true;
+                    }
+                    i += 1;
+                }
+                c if c.is_ascii_alphabetic() || c == b'_' => {
+                    let start = i;
+                    i += 1;
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
+                    {
+                        i += 1;
+                    }
+                    self.on_word(&line[start..i]);
+                }
+                _ => {
+                    i += 1;
+                }
+            }
+        }
+        ended_statement
+            && !self.in_single
+            && !self.in_double
+            && !self.in_backtick
+            && !self.in_bracket
+            && !self.in_block_comment
+    }
+}
+
+fn execute_sql_dump(conn: &Connection, reader: impl BufRead) -> Result<(), AppError> {
+    let mut reader = reader;
+    let mut line = String::new();
+    let mut batch = String::with_capacity(SQL_DUMP_BATCH_BYTES + 4096);
+    let mut splitter = DumpSplitter::default();
+    loop {
+        line.clear();
+        let read = reader.read_line(&mut line).map_err(|e| {
+            AppError::new("demo_payload_invalid", format!("bundled demo book: {e}"))
+        })?;
+        if read == 0 {
+            break;
+        }
+        let at_boundary = splitter.feed_line(&line);
+        batch.push_str(&line);
+        if at_boundary && batch.len() >= SQL_DUMP_BATCH_BYTES {
+            conn.execute_batch(&batch).map_err(sql_error)?;
+            batch.clear();
+        }
+    }
+    if !batch.trim().is_empty() {
+        conn.execute_batch(&batch).map_err(sql_error)?;
+    }
+    Ok(())
+}
+
 fn restore(database: &Path, attachments: &Path) -> Result<(), AppError> {
-    let mut sql = String::new();
-    flate2::read::GzDecoder::new(PAYLOAD)
-        .read_to_string(&mut sql)
-        .map_err(|e| AppError::new("demo_payload_invalid", format!("bundled demo book: {e}")))?;
     let conn = Connection::open(database).map_err(sql_error)?;
-    conn.execute_batch(&sql).map_err(sql_error)?;
+    // This file lives inside an uncommitted `.tmp-*` staging directory with a
+    // partial marker: skip rollback-journal disk syncs while loading the dump,
+    // then restore durable settings before closing.
+    conn.execute_batch("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY;")
+        .map_err(sql_error)?;
+    execute_sql_dump(&conn, BufReader::new(flate2::read::GzDecoder::new(PAYLOAD)))?;
     let files: Vec<(String, Vec<u8>)> = {
         let mut statement = conn
             .prepare(&format!(
@@ -167,15 +374,18 @@ fn restore(database: &Path, attachments: &Path) -> Result<(), AppError> {
         write_private(&target, &content)?;
     }
     // A fresh identity per copy: copies never look like the same database to
-    // device sync or the operator broker.
+    // device sync or the operator broker. Skip VACUUM: the staging table's
+    // freed pages are immediately reused by the sample builder, journals, and
+    // local analysis index.
     conn.execute_batch(&format!(
         "BEGIN IMMEDIATE;
          DROP TABLE {STAGING};
          UPDATE settings SET value = lower(hex(randomblob(16))) WHERE key = 'database_instance_id';
-         COMMIT;"
+         COMMIT;
+         PRAGMA journal_mode = DELETE;
+         PRAGMA synchronous = FULL;"
     ))
     .map_err(sql_error)?;
-    conn.execute_batch("VACUUM").map_err(sql_error)?;
     conn.close().map_err(|(_, e)| sql_error(e))
 }
 
@@ -548,6 +758,7 @@ pub(super) fn create_locked(
 #[cfg(all(test, not(feature = "test-harness")))]
 mod tests {
     use super::*;
+    use std::io::Read;
 
     fn create(context: &Context, args: &Value) -> Result<Value, AppError> {
         create_locked(context, args).map(|(payload, _writer)| payload)
@@ -1015,5 +1226,42 @@ mod tests {
         assert!(base.join("photos").is_dir());
         // A directory that only claims a marker it lacks is foreign too.
         assert_eq!(copy_example(&base.join("photos")), None);
+    }
+}
+
+#[cfg(test)]
+mod dump_splitter_tests {
+    use super::*;
+
+    #[test]
+    fn execute_sql_dump_handles_triggers_quotes_comments_and_batch_boundaries() {
+        let conn = Connection::open_in_memory().unwrap();
+        let padding = "x".repeat(SQL_DUMP_BATCH_BYTES);
+        let script = format!(
+            "PRAGMA foreign_keys=OFF;\n\
+             BEGIN TRANSACTION;\n\
+             CREATE TABLE items (id INTEGER PRIMARY KEY, \"note;col\" TEXT NOT NULL);\n\
+             INSERT INTO items VALUES(1, 'hello; ''world'';\nstill string; {padding}');\n\
+             -- trailing ; comment\n\
+             /* block ; comment\n\
+                with ; semicolons */\n\
+             INSERT INTO items VALUES(2, 'second;row');\n\
+             CREATE TRIGGER trg_items_guard\n\
+             BEFORE INSERT ON items\n\
+             BEGIN\n\
+               SELECT CASE WHEN NEW.id = 99 THEN RAISE(ABORT, 'blocked;trigger') END;\n\
+             END;\n\
+             INSERT INTO items VALUES(3, 'after-trigger');\n\
+             COMMIT;\n"
+        );
+        execute_sql_dump(&conn, BufReader::new(script.as_bytes())).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 3);
+        let err = conn
+            .execute("INSERT INTO items VALUES(99, 'nope')", [])
+            .unwrap_err();
+        assert!(err.to_string().contains("blocked;trigger"), "{err}");
     }
 }

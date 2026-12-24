@@ -1,7 +1,8 @@
 //! The local Private and Business examples (docs/reference/demo.md).
 //! The chooser on Welcome and the lock screen, and the book switcher, start
 //! `kassiber projects demo --example …` on a worker thread. The CLI creates
-//! a fresh book and computes its local index. The desktop starts the daemon with the
+//! a fresh book (and defers its local analysis index until first chain-analysis
+//! read on desktop handoff). The desktop starts the daemon with the
 //! demo's own offline and agent-access preference files. While it is open a **Demo** tag sits
 //! beside the book name in the title bar ([`tag`]) and the book switcher offers **Leave demo**
 //! and **Reset demo** ([`switcher_rows`]); a notice says so once, when it opens.
@@ -333,9 +334,13 @@ fn start(app: &mut App, example: Example) {
         return;
     }
     let lang = app.prefs.lang;
+    let wake = crate::native::waker();
     std::thread::spawn(move || {
         crate::i18n::set_lang(lang);
         let _ = send.send(run_create(example, keep.as_deref()));
+        if let Some(wake) = wake {
+            wake();
+        }
     });
     app.demo.job = Some(DemoJob {
         session: app.session,

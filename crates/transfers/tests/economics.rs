@@ -387,6 +387,56 @@ fn reviewed_liquid_aliases_keep_the_full_debit_and_attested_fee() {
 }
 
 #[test]
+fn an_ark_wallet_names_its_layer_without_changing_the_match() {
+    let (_d, b) = book();
+    let c = b.connection();
+    pair(c, json!({}));
+    let link = |c: &Connection| {
+        let out = read(c, json!({}));
+        let events = out["events"].as_array().unwrap();
+        events
+            .iter()
+            .find(|e| e["out"]["transaction_id"] == "send")
+            .unwrap()
+            .clone()
+    };
+    let plain = link(c);
+    assert!(plain["out"]["layer"].is_null());
+    for (kind, config) in [
+        (
+            "custom",
+            r#"{"sync_source":"btcpay","payment_method_id":"BTC-ARK"}"#,
+        ),
+        (
+            "custom",
+            r#"{"sync_source":"btcpay","payment_method_id":"bark_chain"}"#,
+        ),
+        ("coinosv3", "{}"),
+    ] {
+        c.execute(
+            "UPDATE wallets SET kind=?1,config_json=?2 WHERE id='a'",
+            [kind, config],
+        )
+        .unwrap();
+        let mut ark = link(c);
+        assert_eq!(ark["out"]["layer"], "ark", "{config}");
+        assert!(ark["in"]["layer"].is_null());
+        ark["out"].as_object_mut().unwrap().remove("layer");
+        assert_eq!(ark, plain);
+    }
+    for config in [
+        r#"{"sync_source":"btcpay","payment_method_id":"ARKADE"}"#,
+        r#"{"payment_method_id":"BTC-ARK"}"#,
+    ] {
+        c.execute(
+            "UPDATE wallets SET kind='custom',config_json=?1 WHERE id='a'",
+            [config],
+        )
+        .unwrap();
+        assert!(link(c)["out"]["layer"].is_null(), "{config}");
+    }
+}
+#[test]
 fn partial_pair_cannot_take_the_fee_or_unmatched_remainder() {
     let (_d, b) = book();
     let c = b.connection();
@@ -677,7 +727,9 @@ fn local_wallet_search_uses_real_outpoints_over_months_and_stops_at_three_spends
         assert_eq!(
             compact,
             json!({"input_version":all["input_version"],"limited":false,
-            "paths":[{"out_id":"send","in_id":"recv","hops":hops,"competing":false}]})
+            "paths":[{"out_id":"send","in_id":"recv","hops":hops,"competing":false,
+                "gap_id":all["events"][0]["gap_id"],"difference_msat":"10000000","asks":"question",
+                "out_at":all["events"][0]["occurred_at"],"in_at":"2025-08-01T10:00:00Z"}]})
         );
         assert_eq!(all["wallet_search"]["found"], 1, "{all}");
         let e = &all["events"][0];

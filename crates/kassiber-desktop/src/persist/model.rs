@@ -10,8 +10,9 @@
 //! `launchBook` (the Welcome gate) is kept without paths: an opened folder is named by its book key,
 //! its path lives only in the approved-projects file (`onboarding::projects`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
@@ -107,8 +108,14 @@ pub struct UiPrefs {
     pub tool_profiles: BTreeMap<String, String>,
     /// `assistantChatPermissionModes`: saved chat id → the permission mode it last used.
     pub chat_modes: BTreeMap<String, &'static str>,
+    /// Rune only (`chartLens`): what the Overview chart is about, the balance or the price.
+    pub chart_lens: crate::chart::Lens,
+    /// Rune only (`chartSeries`): the lines and dots switched on in the chart, per lens.
+    pub chart_series: [crate::chart::Visible; 2],
     /// `bookChartPeriods`: book key → period key (`auto`, `30days` … `all`, a year).
     pub book_periods: BTreeMap<String, String>,
+    /// Local display order only. Each entry hashes the data root and profile ID together.
+    pub pinned_books: Arc<BTreeSet<String>>,
     /// `tableSorts`: table → remembered sort (`None` = deliberately unsorted). Absent tables
     /// keep their own default.
     pub table_sorts: BTreeMap<&'static str, Option<Sort>>,
@@ -178,7 +185,10 @@ impl Default for UiPrefs {
             agent_host: crate::settings::model::AGENT_HOSTS[0],
             tool_profiles: BTreeMap::new(),
             chat_modes: BTreeMap::new(),
+            chart_lens: Default::default(),
+            chart_series: crate::chart::Lens::ALL.map(crate::chart::Visible::of),
             book_periods: BTreeMap::new(),
+            pinned_books: Default::default(),
             table_sorts: BTreeMap::new(),
             holdings_view: HoldingsView::default(),
             overview_layout: Default::default(),
@@ -405,7 +415,29 @@ impl UiPrefs {
                 })
                 .take(MAX_PROFILES)
                 .collect(),
+            chart_lens: ui["chartLens"]
+                .as_str()
+                .and_then(crate::chart::Lens::from_id)
+                .unwrap_or_default(),
+            chart_series: crate::chart::Lens::ALL.map(|lens| {
+                match ui["chartSeries"][lens.id()].as_array() {
+                    Some(on) => crate::chart::Visible::from_ids(
+                        &on.iter().filter_map(Value::as_str).collect::<Vec<_>>(),
+                    ),
+                    None => crate::chart::Visible::of(lens),
+                }
+            }),
             book_periods,
+            pinned_books: Arc::new(
+                ui["pinnedBooks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|k| is_book_key(k))
+                    .map(str::to_owned)
+                    .collect(),
+            ),
             table_sorts,
             holdings_view: HoldingsView::from_json(&ui["holdingsView"]),
             overview_layout: crate::overview::grid::model::Layout::from_json(&ui["overviewLayout"]),
@@ -535,7 +567,15 @@ impl UiPrefs {
             "assistantChatPermissionModes".into(),
             json!(self.chat_modes),
         );
+        ui.insert("chartLens".into(), json!(self.chart_lens.id()));
+        let series: Map<String, Value> = crate::chart::Lens::ALL
+            .into_iter()
+            .zip(&self.chart_series)
+            .map(|(lens, on)| (lens.id().into(), json!(on.ids())))
+            .collect();
+        ui.insert("chartSeries".into(), Value::Object(series));
         ui.insert("bookChartPeriods".into(), json!(self.book_periods));
+        ui.insert("pinnedBooks".into(), json!(&*self.pinned_books));
         let mut sorts = Map::new();
         for (table, sort) in &self.table_sorts {
             let v = sort.as_ref().map_or(
@@ -597,11 +637,21 @@ pub fn is_book_key(k: &str) -> bool {
 
 /// The book key of a data root: FNV-1a 64 of its path, as `db#<hex>` (`bookIdentityKey`).
 pub fn book_key(data_root: Option<&std::path::Path>) -> String {
-    let text = data_root
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let text = data_root.map(|p| p.to_string_lossy()).unwrap_or_default();
+    preference_key(text.as_bytes())
+}
+
+pub(super) fn pin_key(root: Option<&Path>, profile: &str) -> String {
+    let path = root
+        .map(Path::as_os_str)
+        .unwrap_or_default()
+        .as_encoded_bytes();
+    preference_key(path.iter().chain([&0]).chain(profile.as_bytes()))
+}
+
+fn preference_key<'a>(bytes: impl IntoIterator<Item = &'a u8>) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in text.as_bytes() {
+    for b in bytes {
         h ^= u64::from(*b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
@@ -814,6 +864,18 @@ mod tests {
             agent_host: "vscode",
             tool_profiles: [("ollama".to_owned(), "core".to_owned())].into(),
             chat_modes: [("chat-1".to_owned(), "full_access")].into(),
+            chart_lens: crate::chart::Lens::Price,
+            chart_series: [
+                crate::chart::Visible {
+                    price: true,
+                    events: false,
+                    ..crate::chart::Visible::of(crate::chart::Lens::Balance)
+                },
+                crate::chart::Visible {
+                    basis: false,
+                    ..crate::chart::Visible::of(crate::chart::Lens::Price)
+                },
+            ],
             book_periods: [(
                 book_key(Some(std::path::Path::new("/b"))),
                 "2024".to_owned(),
@@ -850,6 +912,7 @@ mod tests {
                 .launch_book(),
             ),
             first_sync_done: [(book_key(None), true)].into(),
+            pinned_books: Arc::new([pin_key(Some(Path::new("/b")), "private-id")].into()),
             touch_id_asked: [book_key(Some(std::path::Path::new("/books/a/data")))].into(),
             touch_id_saved: [book_key(Some(std::path::Path::new("/books/b/data")))].into(),
             star_prompt: crate::star::Prompt {
@@ -874,6 +937,21 @@ mod tests {
             }),
         );
         assert_eq!(roundtrip(&p), p);
+    }
+
+    #[test]
+    fn pins_are_private_and_scoped_to_the_data_root_and_book() {
+        let root = Some(Path::new("/private-set"));
+        let key = pin_key(root, "profile-id");
+        assert_ne!(key, pin_key(Some(Path::new("/other")), "profile-id"));
+        assert_ne!(key, pin_key(root, "another-id"));
+        let prefs = UiPrefs::read(&json!({"ui": {"pinnedBooks": [
+            key, key, "/private-set", "profile-id", null
+        ]}}));
+        let mut doc = Map::new();
+        prefs.write(&mut doc);
+        assert_eq!(doc["ui"]["pinnedBooks"], json!([key]));
+        assert_eq!(roundtrip(&prefs), prefs);
     }
 
     /// The model choice's row (kind and endpoint) is read only whole and only beside a valid
@@ -921,6 +999,7 @@ mod tests {
             "bookChartPeriods": {"db#0123456789abcdef": "1y", "db#0123456789abcde0": "forever", "/home/me": "all"},
             "tableSorts": {"wallets": {"key": "bogus", "direction": "asc"}, "transactions": {"key": "amount", "direction": "desc"}, "other": null},
             "developerToolsEnabled": true,
+            "chartSeries": {"balance": "price", "price": ["price", "bogus", 4]},
             "holdingsView": {"layout": "grouped", "sort": "activity", "rails": [], "limit": 3, "empty": "hide"},
             "overviewLayout": {"version": 2, "tiles": [{"id": "flows", "size": "large"}, {"id": "chart", "size": "small"}, {"id": "ticker", "size": "medium"}, {"id": "flows", "size": "medium"}, 7]},
             "unknownField": {"deep": [1, 2, 3]},
@@ -964,6 +1043,9 @@ mod tests {
             p.book_periods,
             [("db#0123456789abcdef".to_owned(), "1year".to_owned())].into()
         );
+        // A chart view's unreadable switches are its default ones; unknown names switch nothing.
+        assert_eq!(p.chart_series[0], d.chart_series[0]);
+        assert_eq!(p.chart_series[1].ids(), ["price"]);
         assert_eq!(p.table_sorts.len(), 1);
         assert_eq!(
             p.table_sorts["transactions"],

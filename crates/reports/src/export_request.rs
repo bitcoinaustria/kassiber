@@ -1120,7 +1120,7 @@ mod tests {
             assert_eq!(tables.contains(&"holdings_by_wallet"), include);
             assert!(tables.contains(&"movements"));
             assert!(tables.contains(&"e1kv_kennzahlen"));
-            assert!(!doc.sections.iter().any(|s| s.id == "summary"));
+            assert!(doc.sections.iter().any(|s| s.id == "summary"));
             let prepared =
                 artifact_csv::prepare(conn, "reports.export-austrian-e1kv-pdf", &args, &Fixed)
                     .unwrap();

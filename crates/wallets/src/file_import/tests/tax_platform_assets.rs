@@ -180,9 +180,10 @@ fn crypto_scope_imports_every_row_kind_for_any_crypto_asset() {
     assert_eq!(
         stored(&conn),
         [
-            // Fiat trades carry the exchange's execution value, net of a fiat fee.
-            "inbound ETH 199000000000 fee=0 buy 4000EUR exact ETH-EUR",
-            "outbound ETH 50000000000 fee=0 sell 995EUR exact ETH-EUR",
+            // Fiat trades carry the exchange's execution value. CoinTracking's
+            // amounts already contain the fee.
+            "inbound ETH 200000000000 fee=0 buy 4000EUR exact ETH-EUR",
+            "outbound ETH 50000000000 fee=0 sell 1000EUR exact ETH-EUR",
             // Everything else stays unpriced until priced in review.
             "inbound ETH 5000000000 fee=0 staking  missing",
             "inbound SOL 1000000000000 fee=0 deposit  missing",
@@ -355,7 +356,13 @@ fn crypto_swaps_pair_once_and_reimports_add_nothing() {
                 "inbound ETH 150000000000 fee=0 swap  missing",
                 "inbound ETH 150000000000 fee=0 swap  missing",
                 "outbound ETH 4000000000 fee=0 swap  missing",
-                "inbound USDC 9900000000000 fee=0 swap  missing",
+                // CoinTracking states what arrived, Blockpit what was credited
+                // before its fee.
+                if format == Format::CoinTracking {
+                    "inbound USDC 10000000000000 fee=0 swap  missing"
+                } else {
+                    "inbound USDC 9900000000000 fee=0 swap  missing"
+                },
             ],
             "{format:?}"
         );
@@ -549,13 +556,13 @@ fn turning_the_scope_on_keeps_bitcoin_rows_and_adds_the_rest() {
 /// A swap's inbound leg does the same. Bitcoin rows keep their fee.
 #[test]
 fn inbound_fees_in_the_same_asset_leave_the_net_quantity() {
-    let conn = book(Format::CoinTracking, Some("crypto"));
+    let conn = book(Format::Blockpit, Some("crypto"));
     let body = format!(
-        "{CT}Trade,100,DOT,500,EUR,0.1,DOT,Kraken,,,2025-02-01,b-1\n\
-         Trade,2,ETH,0.1,BTC,0.02,ETH,Kraken,,,2025-02-02,\n\
-         Deposit,0.5,BTC,,,0.0001,BTC,Kraken,,,2025-02-03,d-1\n"
+        "{BP}2025-02-01,Kraken,Trade,EUR,500,DOT,100,DOT,0.1,,b-1\n\
+         2025-02-02,Kraken,Trade,BTC,0.1,ETH,2,ETH,0.02,,\n\
+         2025-02-03,Kraken,Deposit,,,BTC,0.5,BTC,0.0001,,d-1\n"
     );
-    import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    import_kind(&conn, &body, Format::Blockpit).unwrap();
     assert_eq!(
         stored(&conn),
         [
@@ -566,16 +573,16 @@ fn inbound_fees_in_the_same_asset_leave_the_net_quantity() {
         ]
     );
     // A fee that takes the whole amount is refused, naming the row.
-    let conn = book(Format::CoinTracking, Some("crypto"));
+    let conn = book(Format::Blockpit, Some("crypto"));
     let error = import_kind(
         &conn,
-        &format!("{CT}Deposit,1,ETH,,,1,ETH,Kraken,,,2025-02-01,\n"),
-        Format::CoinTracking,
+        &format!("{BP}2025-02-01,Kraken,Deposit,,,ETH,1,ETH,1,,\n"),
+        Format::Blockpit,
     )
     .unwrap_err();
     assert_eq!(
         error.message,
-        "CoinTracking row 1 receives 1 ETH but charges a fee of 1 ETH"
+        "Blockpit row 1 receives 1 ETH but charges a fee of 1 ETH"
     );
 }
 
@@ -701,4 +708,277 @@ fn widening_the_scope_keeps_one_bitcoin_fee_row() {
             .any(|row| row.starts_with("outbound ETH 100000000000 fee=0 sell")),
         "{wide:?}"
     );
+}
+
+/// `amount fee flag value` of every stored row, in export order.
+fn booked(conn: &Connection) -> Vec<String> {
+    let mut statement = conn
+        .prepare(
+            "SELECT direction||' '||asset||' '||amount||' fee='||fee||' in='||amount_includes_fee||' '||COALESCE(fiat_value_exact,'-') \
+             FROM transactions WHERE wallet_id='wallet' ORDER BY occurred_at,direction DESC,asset",
+        )
+        .unwrap();
+    statement
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// The entries of CoinTracking's own help on fees: amounts already contain a
+/// fee in their currency, the fee column only informs.
+/// <https://cointracking.freshdesk.com/en/support/solutions/articles/29000007202-entering-fees>
+/// <https://cointracking.freshdesk.com/en/support/solutions/articles/29000039588-how-fees-are-handled-within-cointracking>
+#[test]
+fn cointracking_amounts_already_contain_their_fee() {
+    let conn = book(Format::CoinTracking, Some("crypto"));
+    let body = format!(
+        "{CT}Trade,1,BTC,505,EUR,5,EUR,X,,,2025-01-01,a\n\
+         Trade,0.99,BTC,500,EUR,0.01,BTC,X,,,2025-01-02,b\n\
+         Spend,,,0.201,BTC,0.001,BTC,X,,,2025-01-03,c\n\
+         Withdrawal,,,1.001,BTC,0.001,BTC,X,,,2025-01-04,d\n\
+         Trade,995,EUR,0.5,ETH,5,EUR,X,,,2025-01-05,e\n\
+         Trade,500,EUR,0.101,BTC,0.001,BTC,X,,,2025-01-06,f\n\
+         Trade,0.99,ETH,3000,EUR,0.01,ETH,X,,,2025-01-07,g\n\
+         Trade,1,BTC,15.01,ETH,0.01,ETH,X,,,2025-01-08,h\n\
+         Trade,0.999,ETH,0.05,BTC,0.001,ETH,X,,,2025-01-09,i\n"
+    );
+    import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    let first = booked(&conn);
+    assert_eq!(
+        first,
+        [
+            "inbound BTC 100000000000 fee=0 in=0 505",
+            "inbound BTC 99000000000 fee=1000000000 in=0 500",
+            "outbound BTC 20100000000 fee=100000000 in=1 -",
+            "outbound BTC 100100000000 fee=100000000 in=1 -",
+            "outbound ETH 50000000000 fee=0 in=0 995",
+            "outbound BTC 10100000000 fee=100000000 in=1 500",
+            "inbound ETH 99000000000 fee=0 in=0 3000",
+            "outbound ETH 1501000000000 fee=1000000000 in=1 -",
+            "inbound BTC 100000000000 fee=0 in=0 -",
+            "outbound BTC 5000000000 fee=0 in=0 -",
+            "inbound ETH 99900000000 fee=0 in=0 -",
+        ]
+    );
+    // The sale's unit price is what the sold 0.1 BTC brought.
+    let rate: f64 = conn
+        .query_row(
+            "SELECT fiat_rate FROM transactions WHERE external_id='f'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rate, 5000.0);
+    import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    assert_eq!(booked(&conn), first);
+}
+
+/// Blockpit's rule is the opposite: "outgoing, incoming and fee together must
+/// exactly match the movement on your account". Its two worked fiat examples
+/// and a withdrawal.
+/// <https://intercom.help/blockpit/en/articles/18487966-transfer-an-unsupported-exchange-csv-file-into-the-blockpit-excel-template-guide>
+#[test]
+fn blockpit_amounts_leave_the_fee_out() {
+    let conn = book(Format::Blockpit, Some("crypto"));
+    let body = format!(
+        "{BP}2025-01-01,X,Trade,EUR,12.47,ETH,0.005,EUR,0.03,,a\n\
+         2025-01-02,X,Trade,ETH,0.04,EUR,101.65,EUR,0.25,,b\n\
+         2025-01-03,X,Withdrawal,BTC,1,,,BTC,0.0001,,c\n\
+         2025-01-04,X,Trade,EUR,1000,ETH,1,ETH,0.01,,d\n"
+    );
+    import_kind(&conn, &body, Format::Blockpit).unwrap();
+    assert_eq!(
+        booked(&conn),
+        [
+            "inbound ETH 500000000 fee=0 in=0 12.50",
+            "outbound ETH 4000000000 fee=0 in=0 101.40",
+            "outbound BTC 100000000000 fee=10000000 in=0 -",
+            "inbound ETH 99000000000 fee=0 in=0 1000",
+        ]
+    );
+}
+
+/// A fee in a third currency leaves CoinTracking's balance only through an
+/// `Other Fee` row, which its Binance import writes by itself. Such a row and
+/// the fee its trade names are one fee; without the row the trade's own fee
+/// is kept.
+#[test]
+fn a_third_currency_fee_is_booked_once() {
+    let conn = book(Format::CoinTracking, Some("crypto"));
+    let fees = |conn: &Connection| {
+        scalar(
+            conn,
+            "SELECT count(*) FROM transactions WHERE asset='BNB' AND direction='outbound'",
+        )
+    };
+    let trade = |id: &str| format!("Trade,0.1,BTC,3000,EUR,0.50,BNB,Binance,,,2025-02-01,{id}\n");
+    let other = "Other Fee,,,0.5,BNB,,,Binance,,,2025-02-01,\n";
+    // Two alike trades and one `Other Fee`: the row answers for one of them.
+    let body = format!("{CT}{}{other}{}", trade("t1"), trade("t2"));
+    import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    assert_eq!(fees(&conn), 2);
+    // Either way it is a fee, not a sale.
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE asset='BNB' AND amount=0 AND fee=50000000000 AND kind='fee'"
+        ),
+        2
+    );
+    import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    assert_eq!(fees(&conn), 2);
+    // A reordered export picks the same trade.
+    let body = format!("{CT}{}{}{other}", trade("t2"), trade("t1"));
+    let again = import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    assert_eq!(envelope(&again, "imported"), "0");
+    assert_eq!(fees(&conn), 2);
+    // A fee cell naming another unit is refused, not matched by its number.
+    let odd = format!("{CT}{}{other}", trade("t1").replace("0.50,", "0.50 BTC,"));
+    let fresh = book(Format::CoinTracking, Some("crypto"));
+    assert!(import_kind(&fresh, &odd, Format::CoinTracking).is_err());
+    assert!(booked(&fresh).is_empty());
+    // Another exchange, moment or quantity is another fee.
+    for (n, row) in [
+        other.replace("Binance", "Kraken"),
+        other.replace("2025-02-01", "2025-02-02"),
+        other.replace("0.5", "0.4"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let conn = book(Format::CoinTracking, Some("crypto"));
+        let body = format!("{CT}{}{row}", trade("t1"));
+        import_kind(&conn, &body, Format::CoinTracking).unwrap();
+        assert_eq!(fees(&conn), 2, "{n}");
+    }
+}
+
+#[test]
+fn a_fee_larger_than_the_amount_that_contains_it_is_refused() {
+    for (row, sent) in [
+        ("Withdrawal,,,0.001,BTC,0.002,BTC,X,,,2025-01-01,a", "BTC"),
+        ("Trade,1,ETH,0.001,BTC,0.002,BTC,X,,,2025-01-01,a", "BTC"),
+        ("Trade,1,ETH,0.001,EUR,0.002,EUR,X,,,2025-01-01,a", "EUR"),
+    ] {
+        let conn = book(Format::CoinTracking, Some("crypto"));
+        let error = import_kind(&conn, &format!("{CT}{row}\n"), Format::CoinTracking).unwrap_err();
+        assert_eq!(
+            error.message,
+            format!("CoinTracking row 1 sends 0.001 {sent} with a larger fee of 0.002")
+        );
+        assert!(booked(&conn).is_empty());
+    }
+}
+
+/// A book whose rows an earlier build stored from `rows`, with the fee on top.
+fn earlier_book(rows: &str) -> (Connection, String) {
+    let conn = book(Format::CoinTracking, Some("crypto"));
+    let body = format!("{CT}{rows}");
+    tax_platform::FEES_ON_TOP.with(|on_top| on_top.set(true));
+    import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    tax_platform::FEES_ON_TOP.with(|on_top| on_top.set(false));
+    conn.execute(
+        "UPDATE profiles SET last_processed_input_version=journal_input_version",
+        [],
+    )
+    .unwrap();
+    (conn, body)
+}
+
+/// Sends and prices an earlier build stored are repaired by importing the
+/// export again, with or without a transaction id.
+#[test]
+fn importing_the_export_again_repairs_earlier_fee_readings() {
+    for id in ["", "id"] {
+        let (conn, body) = earlier_book(&format!(
+            "Trade,1,BTC,505,EUR,5,EUR,X,,,2025-01-01,{id}\n\
+             Trade,995,EUR,1,BTC,5,EUR,X,,,2025-01-02,{id}\n\
+             Withdrawal,,,1.001,BTC,0.001,BTC,X,,,2025-01-03,{id}\n"
+        ));
+        assert_eq!(
+            booked(&conn),
+            [
+                "inbound BTC 100000000000 fee=0 in=0 510",
+                "outbound BTC 100000000000 fee=0 in=0 990",
+                "outbound BTC 100100000000 fee=100000000 in=0 -",
+            ]
+        );
+        import_kind(&conn, &body, Format::CoinTracking).unwrap();
+        assert_eq!(
+            booked(&conn),
+            [
+                "inbound BTC 100000000000 fee=0 in=0 505",
+                "outbound BTC 100000000000 fee=0 in=0 995",
+                "outbound BTC 100100000000 fee=100000000 in=1 -",
+            ]
+        );
+        assert_eq!(
+            scalar(
+                &conn,
+                "SELECT last_processed_input_version<journal_input_version FROM profiles WHERE id='p'"
+            ),
+            1,
+            "the journals need another run"
+        );
+    }
+}
+
+/// Rows whose quantity changes would be booked beside their earlier selves.
+/// The import names them and writes nothing, however the export now spells the
+/// amounts; once the earlier rows are gone it reads the whole file.
+#[test]
+fn an_earlier_reading_with_other_quantities_is_never_booked_beside_the_new_one() {
+    let bnb = "Other Fee,,,0.5,BNB,,,Binance,,,2025-02-01,\n";
+    for (rows, count) in [
+        (
+            "Trade,0.99,ETH,3000,EUR,0.01,ETH,X,,,2025-01-07,\n".to_owned(),
+            1,
+        ),
+        (
+            "Trade,0.99,ETH,3000,EUR,0.01,ETH,X,,,2025-01-07,g\n".to_owned(),
+            1,
+        ),
+        (
+            "Deposit,0.99,ETH,,,0.01,ETH,X,,,2025-01-07,\n".to_owned(),
+            1,
+        ),
+        (
+            "Trade,0.99,ETH,0.05,BTC,0.01,ETH,X,,,2025-01-09,\n".to_owned(),
+            1,
+        ),
+        (
+            "Trade,1,ETH,0.05,BTC,0.001,BTC,X,,,2025-01-09,\n".to_owned(),
+            1,
+        ),
+        // The trade's own fee row, and the sale the Other Fee row was.
+        (
+            format!("Trade,0.1,BTC,3000,EUR,0.5,BNB,Binance,,,2025-02-01,t\n{bnb}"),
+            2,
+        ),
+        (
+            format!("Trade,1,ETH,0.05,BTC,0.5,BNB,Binance,,,2025-02-01,\n{bnb}"),
+            2,
+        ),
+    ] {
+        let (conn, body) = earlier_book(&rows);
+        let before = booked(&conn);
+        for body in [body.clone(), body.replace("0.99,", "0.990,")] {
+            let error = import_kind(&conn, &body, Format::CoinTracking).unwrap_err();
+            assert_eq!(error.code, "import_earlier_fee_reading", "{rows}");
+            assert!(
+                error.message.starts_with(&format!("{count} transaction")),
+                "{rows}: {}",
+                error.message
+            );
+            assert_eq!(booked(&conn), before, "{rows}");
+        }
+        conn.execute("DELETE FROM transactions", []).unwrap();
+        import_kind(&conn, &body, Format::CoinTracking).unwrap();
+        let now = booked(&conn);
+        assert_ne!(now, before, "{rows}");
+        // The present reading never refuses itself.
+        import_kind(&conn, &body, Format::CoinTracking).unwrap();
+        assert_eq!(booked(&conn), now, "{rows}");
+    }
 }

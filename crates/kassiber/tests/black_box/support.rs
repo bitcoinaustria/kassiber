@@ -459,11 +459,7 @@ pub fn dump(conn: &Connection) -> String {
         let mut statement = conn
             .prepare(&format!("SELECT * FROM \"{}\"", table.replace('"', "\"\"")))
             .unwrap();
-        let columns: Vec<String> = statement
-            .column_names()
-            .iter()
-            .map(|c| (*c).to_owned())
-            .collect();
+        let columns: Vec<String> = statement.column_names().map(|c| (*c).to_owned()).collect();
         let mut rows: Vec<String> = statement
             .query_map([], |row| {
                 let mut line = String::new();

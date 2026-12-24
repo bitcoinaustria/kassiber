@@ -51,9 +51,15 @@ code change.
   rejected row rather than a wrong number. Full reference:
   ["Mapping the columns yourself"](../../../docs/reference/imports.md#mapping-the-columns-yourself---column-map).
 
-  Each import is recorded as a run, so a wrong plan is recoverable:
-  `kassiber imports list` then `kassiber imports rollback --batch <id> --confirm`
-  removes exactly the transactions that run created.
+  Check `kassiber imports list` for `import_review` before repeating an
+  import. Compare the first column or dividend time against the book.
+  Preview `kassiber imports rollback --batch <id>` before any confirmation.
+  Confirmation needs `--confirm --plan-digest <plan_digest>` from that
+  preview. Review the new plan if the previous one is stale.
+  Check dependent deletions, `custody_legs_detached`,
+  `checkpoint_attachments_detached` and
+  `reimport_ranges_cleared`. Rollback deletes every row the run created.
+  Review detached custody links after re-importing.
 
   `wallets import-csv` / `import-json` remain the path for data the user is
   generating themselves rather than exporting. Build a dedicated `import-<slug>`

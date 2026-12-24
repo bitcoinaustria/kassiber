@@ -380,7 +380,9 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
                 value_text(tk, f),
             ));
         }
-        c = c.child(dl);
+        c = c
+            .child(dl)
+            .children(crate::wallets::detail::rollback_warnings(plan, tk));
         let removed: Vec<(String, u64)> = plan["also_removed"]
             .as_object()
             .into_iter()

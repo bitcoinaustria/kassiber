@@ -184,6 +184,51 @@ pub(super) fn undo_exclusion(
     )
 }
 
+/// Reverts one whole edit while it is still the last write to every field it
+/// touched, in append order (see [`undo_exclusion`] on clocks and random ids).
+pub(super) fn undo_edit(
+    lock: &kassiber_store::WriteLock<'_>,
+    scope: &Scope<'_>,
+    transaction: &str,
+    event: &str,
+    source: &str,
+    reason: Option<&str>,
+) -> Result<Value> {
+    let state = rows(
+        lock,
+        "SELECT COUNT(*) AS fields, COALESCE(SUM(EXISTS(
+            SELECT 1 FROM transaction_edit_events later
+            JOIN transaction_edit_fields g ON g.event_id=later.id
+            WHERE later.transaction_id=e.transaction_id AND later.rowid>e.rowid
+              AND g.field=f.field)),0) AS superseded
+         FROM transaction_edit_events e
+         JOIN transaction_edit_fields f ON f.event_id=e.id
+         JOIN transactions t ON t.id=e.transaction_id
+         WHERE e.workspace_id=? AND e.profile_id=? AND e.transaction_id=? AND e.id=?
+           AND t.profile_id=e.profile_id AND t.workspace_id=e.workspace_id",
+        [scope.workspace_id, scope.profile_id, transaction, event],
+    )?;
+    // An import can fill a field without an event.
+    let tx = super::transaction(lock, scope.profile_id, transaction)?;
+    let mut changed = false;
+    for row in rows(
+        lock,
+        "SELECT field,after_value FROM transaction_edit_fields WHERE event_id=?",
+        [event],
+    )? {
+        let blank = |v: Value| if v == s("") { Value::Null } else { v };
+        let now = blank(self::state(lock, &tx, text(&row, "field"))?);
+        changed |= json(&now)? != json(&blank(load(&value(&row, "after_value"))))?;
+    }
+    if int(&state[0], "fields") == 0 || int(&state[0], "superseded") != 0 || changed {
+        return Err(
+            AppError::new("conflict", "This edit is no longer the latest one.")
+                .with_hint("Check the transaction's edit history before restoring a value."),
+        );
+    }
+    revert(lock, scope, transaction, event, None, source, reason)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn revert(
     conn: &kassiber_store::WriteLock<'_>,

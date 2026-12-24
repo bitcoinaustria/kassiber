@@ -3,6 +3,7 @@
 mod fold;
 pub(in crate::transactions) use fold::Fold;
 mod links;
+pub(super) use links::Void;
 use links::{Cell, Link};
 use rune::{Color, El, LineCap, Shape, canvas, el, row, text};
 
@@ -11,8 +12,8 @@ use super::super::{
     model::{Flow, Row},
     style,
 };
-use super::index::{Activity, Column, Index};
-use super::{Timeline, caption, events};
+use super::index::{Activity, Column, Goal, Index};
+use super::{Timeline, answer, caption, events};
 use crate::{
     app::App,
     i18n::{t, tc, tr},
@@ -25,15 +26,28 @@ use crate::{
     },
 };
 
-pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
+pub(super) fn tools(tk: &Tk, ui: &TxUi, index: &Index, hide: bool) -> El {
+    let h = &ui.timeline;
     let mut group = row()
         .key("history-tools")
         .center_y()
         .gap(tk.r(0.375))
         .flex_wrap();
-    if !hide && let Some((date, name, pos)) = h.next_review(index, true) {
-        let label = tc("transactions:timeline.gaps", index.gaps, &[]);
+    // One way in for everything that is missing: a link between two wallets,
+    // a whole wallet, or the history before a sale.
+    let (matches, missing) = answer::open_gaps(ui, index);
+    if !hide && matches + missing > 0 {
+        let label = if missing > 0 {
+            tc("transactions:timeline.gaps", matches + missing, &[])
+        } else {
+            tc("transactions:timeline.answer.matches", matches, &[])
+        };
         let next = t("transactions:timeline.nextGap");
+        let (glyph, ink, fill) = if missing > 0 {
+            (&I::LINK_2_OFF, tk.warn.text, tk.warn.bg)
+        } else {
+            (&I::ARROW_RIGHT_LEFT, tk.fg, ui::button::soft_fill(tk))
+        };
         group = group.child(
             row()
                 .key("history-gap-next")
@@ -42,30 +56,32 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
                 .px(tk.r(0.65))
                 .h(tk.r(2.))
                 .radius(tk.r(1.))
-                .fill(tk.warn.bg)
-                .hover(tk.warn.text.alpha(0.12))
-                .focus_highlight(tk.warn.text.alpha(0.12))
+                .fill(fill)
+                .hover(ink.alpha(0.12))
+                .focus_highlight(ink.alpha(0.12))
                 .role("button")
                 .cursor(rune::Cursor::Pointer)
                 .focusable(true)
                 .label(format!("{label} · {next}"))
                 .help(next)
-                .child(ui::ic(&I::LINK_2_OFF, tk.r(0.95), tk.warn.text))
-                .child(text(label).font(tk.txs(600.)).color(tk.warn.text))
-                .child(ui::ic(&I::CHEVRON_RIGHT, tk.r(0.85), tk.warn.text))
-                .on_press(move |a: &mut App| {
-                    if !a.prefs.hide_sensitive() {
-                        let h = &mut a.txs.timeline;
-                        h.target(date, name.clone(), pos, true);
-                    }
-                }),
+                .child(ui::ic(glyph, tk.r(0.95), ink))
+                .child(text(label).font(tk.txs(600.)).color(ink))
+                .child(ui::ic(&I::CHEVRON_RIGHT, tk.r(0.85), ink))
+                .on_press(answer::next_gap),
+        );
+    }
+    if !hide && index.questions > 0 {
+        let label = tc("transactions:timeline.answer.unnamed", index.questions, &[]);
+        group = group.child(
+            ui::icon_button(tk, "history-question-next", &I::TAG, &label)
+                .on_press(|a: &mut App| answer::walk(a, Goal::Question)),
         );
     }
     // Gap targets are a subset of review targets. Only offer a second jump
     // when it can reach something the gap button cannot.
     let showing_gaps = !hide && index.gaps > 0;
     if (!showing_gaps || index.has_other_reviews())
-        && let Some((date, name, pos)) = h.next_review(index, false)
+        && let Some((date, name, pos)) = h.next_review(index, Goal::Review)
     {
         let label = t("transactions:timeline.nextReview");
         let review = if showing_gaps {
@@ -83,7 +99,7 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
         };
         group = group.child(review.on_press(move |a: &mut App| {
             let h = &mut a.txs.timeline;
-            h.target(date, name.clone(), pos, false);
+            h.target(date, name.clone(), pos, Goal::Review);
         }));
     }
     group
@@ -131,7 +147,7 @@ pub(super) fn zoom_controls(tk: &Tk, h: &Timeline) -> El {
 
 // Use the list's sat projection for display only. Shift the decimal point in
 // text to retain all three fractional sat digits, including tiny altcoin fees.
-fn units(sats: f64, asset: &str) -> String {
+pub(super) fn units(sats: f64, asset: &str) -> String {
     let digits = format!("{:013.3}", sats.abs()).replace('.', "");
     let (a, b) = digits.split_at(digits.len() - 11);
     let whole = a.trim_start_matches('0');
@@ -172,11 +188,20 @@ pub(super) fn amount(r: &Row, wallet: Option<&str>) -> String {
     units(r.amount_sat, &r.asset)
 }
 
+/// How much of a card its row has room for.
+#[derive(Clone, Copy, PartialEq)]
+enum Face {
+    Line,
+    Footer,
+    Full,
+}
+
 pub(super) struct Board<'a> {
     pub ui: &'a TxUi,
     pub tk: &'a Tk,
     pub hide: bool,
     pub index: &'a Index,
+    pub span: super::overview::Span,
     pub first: usize,
     pub offset: f32,
     pub columns: &'a [Column],
@@ -186,6 +211,7 @@ pub(super) struct Board<'a> {
     pub label_w: f32,
     pub cell_w: f32,
     pub node_limit: f32,
+    pub voids: Vec<Void>,
 }
 
 fn glyph(flow: Flow) -> &'static rune::Icon {
@@ -194,6 +220,15 @@ fn glyph(flow: Flow) -> &'static rune::Icon {
         Flow::Outgoing => &I::ARROW_UP_RIGHT,
         Flow::Transfer => &I::ARROW_RIGHT,
         _ => &I::ARROW_RIGHT_LEFT,
+    }
+}
+
+/// Tells the arrows of one payment apart.
+fn part(n: usize) -> String {
+    if n == 0 {
+        String::new()
+    } else {
+        format!("-{n}")
     }
 }
 
@@ -299,6 +334,56 @@ fn name_split<'a>(name: &str, neighbours: impl Iterator<Item = &'a str>) -> Opti
     (split > 0 && !name[split..].trim().is_empty()).then_some(split)
 }
 
+/// The band of payments from and to elsewhere, above and below the wallets.
+fn band(tk: &Tk) -> f32 {
+    tk.r(2.625)
+}
+
+/// The date axis.
+fn header(tk: &Tk) -> f32 {
+    tk.r(2.25)
+}
+
+/// The least height at which a wallet's cards stay readable.
+fn min_pitch(tk: &Tk, zoom: f32) -> f32 {
+    tk.r(4. + zoom)
+}
+
+/// The height for wallet rows, with or without the space the selected events need.
+fn room(ui: &TxUi, tk: &Tk, hide: bool, details: bool) -> f32 {
+    // Measure from the page origin, independent of the page's scroll offset.
+    // Leave the navigator and the first few selected events within reach.
+    let available = match (
+        rune::memo::layout_size("app-main"),
+        rune::memo::layout("txs-page"),
+        rune::memo::layout(super::GRID),
+    ) {
+        (Some([_, h]), Some([_, page, ..]), Some([_, grid, ..])) => h - (grid - page),
+        _ => tk.r(42.),
+    };
+    // A short selection needs its heading and actual rows. Reserve a
+    // little more for a recovery action, and cap long lists at four rows.
+    let selected = ui.timeline.activity().filter(|_| details);
+    let details_h = selected.map_or(0., |activity| {
+        let recovery = usize::from(!hide && activity.first_gap.is_some());
+        let rows = (activity.total.min(4) + recovery).min(4);
+        tk.r(3. + 2.25 * rows as f32)
+    });
+    (available - header(tk) - 2. * band(tk) - tk.r(6.) - details_h).max(2. * min_pitch(tk, 0.))
+}
+
+/// Rows for possibly missing wallets, kept while the history has such a gap.
+fn gap_lanes(ui: &TxUi, index: &Index, hide: bool) -> usize {
+    usize::from(!hide && (index.missing > 0 || !super::paths::detours(ui).is_empty()))
+}
+
+/// Whether every wallet of the selection has room for a row of its own. With
+/// more of them the board shows those of its dates, and scrolls.
+pub(super) fn steady(ui: &TxUi, tk: &Tk, index: &Index, hide: bool) -> bool {
+    let rows = index.wallets.len() + gap_lanes(ui, index, hide);
+    rows as f32 * min_pitch(tk, 0.) <= room(ui, tk, hide, false)
+}
+
 impl Board<'_> {
     fn summary(&self) -> bool {
         self.ui.timeline.zoom < -0.25
@@ -318,6 +403,10 @@ impl Board<'_> {
 
     fn gutter(&self) -> f32 {
         self.tk.r(if self.detailed() { 1.75 } else { 1.25 })
+    }
+
+    fn card_w(&self) -> f32 {
+        (self.cell_w - self.gutter()).min(self.node_limit)
     }
 
     fn padding(&self) -> f32 {
@@ -348,11 +437,11 @@ impl Board<'_> {
                         tc("transactions:workbench.meta.txCount", activity.total, &[])
                     } else {
                         amount(
-                            &self.ui.timeline.rows(self.ui)[self.preview(activity)],
+                            self.preview(column, lane, activity),
                             Some(&self.index.wallets[lane]),
                         )
                     };
-                    let icon = if summary && activity.review {
+                    let icon = if summary && self.flag(activity).is_some() {
                         self.tk.r(1.)
                     } else {
                         0.
@@ -369,12 +458,47 @@ impl Board<'_> {
 
     // Surface missing history even if a routine payment came first. Every
     // arrow, caption and local jump must refer to the same displayed event.
-    fn preview(&self, activity: &Activity) -> usize {
-        activity.rows[if self.hide || activity.rows.len() == 1 {
+    // While a question is open, its own payment stands for the period.
+    fn preview(&self, column: &Column, lane: usize, activity: &Activity) -> &Row {
+        if !self.hide
+            && let Some(row) = self
+                .ui
+                .answers
+                .asking(column.slot, &self.index.wallets[lane])
+        {
+            return row;
+        }
+        let at = if self.hide || activity.rows.len() == 1 {
             0
         } else {
-            activity.first_gap.unwrap_or(0)
-        }]
+            activity.shown()
+        };
+        &self.ui.timeline.rows(self.ui)[activity.rows[at]]
+    }
+
+    fn shown(&self, cell: Cell) -> &Row {
+        let column = &self.columns[cell.col];
+        self.preview(column, cell.lane, &column.lanes[&cell.lane])
+    }
+
+    /// Period, wallet and position of the payment a cell shows.
+    fn place(&self, cell: Cell) -> (super::Slot, String, usize) {
+        let column = &self.columns[cell.col];
+        let pos = column.lanes[&cell.lane].shown();
+        (column.slot, self.index.wallets[cell.lane].clone(), pos)
+    }
+
+    // What still needs attention in a period, the most pressing first.
+    fn flag(&self, activity: &Activity) -> Option<&'static rune::Icon> {
+        if !self.hide && activity.first_gap.is_some() {
+            Some(&I::LINK_2_OFF)
+        } else if activity.review {
+            Some(&I::TRIANGLE_ALERT)
+        } else {
+            let missing = activity.first_missing.map(|_| &I::LINK_2_OFF);
+            let matched = activity.first_match.map(|_| &I::ARROW_RIGHT_LEFT);
+            missing.or(matched).filter(|_| !self.hide)
+        }
     }
 
     fn wallet(&self, lane: usize) -> String {
@@ -471,24 +595,29 @@ impl Board<'_> {
         cell: Cell,
         link: Option<Link>,
         heading: &str,
-        width: f32,
+        face: Face,
         pinned: bool,
     ) -> El {
         let tk = self.tk;
+        let width = self.card_w();
         let Cell { lane, col } = cell;
-        let r = &self.ui.timeline.rows(self.ui)[self.preview(activity)];
+        let r = self.shown(cell);
         let gap = !self.hide && activity.first_gap.is_some();
-        let pos = if gap {
-            activity.first_gap.unwrap_or(0)
-        } else {
-            0
-        };
+        let pos = if self.hide { 0 } else { activity.shown() };
         let wallet = &self.index.wallets[lane];
         let column = &self.columns[col];
         let selected = self.selected(column, lane);
         let date = column.slot;
         let tone = style::flow_chip(tk, r.flow);
         let name = wallet.clone();
+        // Both ends of a gap open the question where the payment left.
+        let void = self
+            .voids
+            .iter()
+            .find(|v| v.from == cell || v.to == Some(cell))
+            .map(|v| self.place(v.from));
+        let asks = !self.hide && r.question && r.matched.is_some() || void.is_some();
+        let (at, whose, pos) = void.unwrap_or((date, name, pos));
         let top = if self.hide {
             r.flow.label()
         } else {
@@ -523,11 +652,13 @@ impl Board<'_> {
         if activity.review {
             parts.push(t("transactions:status.review"))
         }
+        if !self.hide && (activity.first_question.is_some() || activity.first_match.is_some()) {
+            parts.push(t("transactions:timeline.answer.unexplained"));
+        }
         let more = activity.total - 1;
-        let full = self.detailed();
+        let full = face == Face::Full;
         let summary = self.summary();
-        let show_footer = !summary && (full || activity.review || more > 0);
-        let footer = show_footer.then(|| {
+        let footer = (face != Face::Line).then(|| {
             let detail = if more > 0 && !gap {
                 tc("transactions:timeline.more", more, &[])
             } else {
@@ -549,16 +680,12 @@ impl Board<'_> {
                         .color(tk.fg),
                 );
             }
-            if activity.review {
-                footer = footer.child(ui::ic(
-                    if gap {
-                        &I::LINK_2_OFF
-                    } else {
-                        &I::TRIANGLE_ALERT
-                    },
-                    tk.r(0.875),
-                    tk.warn.text,
-                ));
+            // The displayed payment already asks beside its arrow.
+            if let Some(icon) = self
+                .flag(activity)
+                .filter(|_| activity.review || !r.question)
+            {
+                footer = footer.child(ui::ic(icon, tk.r(0.875), tk.warn.text));
             }
             footer
         });
@@ -566,7 +693,7 @@ impl Board<'_> {
             && !self.hide
         {
             parts.extend(self.annotation(link));
-            let [(a, out), (b, input)] = [link.from, link.to].map(|cell| self.leg(cell));
+            let [(a, out), (b, input)] = [link.from, link.to].map(|cell| self.leg(link, cell));
             parts.push(format!("{a} {out} → {b} {input}"));
         }
         let hint = parts.join(" · ");
@@ -575,15 +702,18 @@ impl Board<'_> {
         } else {
             top
         };
-        let icon = if summary && activity.review {
-            tk.r(1.)
-        } else {
-            0.
-        };
+        let flag = self.flag(activity).filter(|_| summary);
+        let icon = if flag.is_some() { tk.r(1.) } else { 0. };
         let font = self.amount_font(&top, width - icon);
         let icon_fits =
             ui::table::text_width(&top, font) + 2. * self.padding() + tk.r(1.125) <= width;
-        let resting = if pinned { 0.12 } else { 0.036 };
+        // On white the text colour only greys a card. Tint it with the brighter one.
+        let (ink, resting, hovered) = match (tk.dark, pinned) {
+            (true, true) => (tone.fg, 0.12, 0.12),
+            (true, false) => (tone.fg, 0.036, 0.12),
+            (false, true) => (tone.ring.alpha(1.), 0.24, 0.24),
+            (false, false) => (tone.ring.alpha(1.), 0.11, 0.2),
+        };
         let node = rune::col()
             .key(format!("history-cell-{lane}-{}", self.first + col))
             .px(self.padding())
@@ -592,7 +722,7 @@ impl Board<'_> {
             .fill(if gap {
                 tk.warn.bg
             } else {
-                tk.card.mix(tone.fg, resting)
+                tk.card.mix(ink, resting)
             })
             .border(
                 if selected { 2. } else { 1. },
@@ -615,23 +745,19 @@ impl Board<'_> {
             .cursor(rune::Cursor::Pointer)
             .label(hint.clone())
             .on_press(move |a: &mut App| {
-                a.txs.timeline.toggle_cell(date, &name, pos);
+                if asks {
+                    answer::open(a, at, &whose, pos);
+                } else {
+                    a.txs.timeline.toggle_cell(at, &whose, pos);
+                }
             })
             .child(
                 row()
                     .w_full()
                     .gap(tk.r(0.25))
                     .center_y()
-                    .children(if summary && activity.review {
-                        Some(ui::ic(
-                            if gap {
-                                &I::LINK_2_OFF
-                            } else {
-                                &I::TRIANGLE_ALERT
-                            },
-                            tk.r(0.75),
-                            tk.warn.text,
-                        ))
+                    .children(if let Some(flag) = flag {
+                        Some(ui::ic(flag, tk.r(0.75), tk.warn.text))
                     } else if link.is_some() && r.pair.is_some() {
                         // The connector already gives the direction. A second
                         // right arrow inside either amount can contradict it.
@@ -667,7 +793,7 @@ impl Board<'_> {
                 .focus_highlight(tone.fg.alpha(0.04))
         } else {
             let node = node
-                .hover_fill(tk.card.mix(tone.fg, 0.12))
+                .hover_fill(tk.card.mix(ink, hovered))
                 .hover_border(tone.fg);
             if activity.review || !full {
                 node
@@ -677,48 +803,145 @@ impl Board<'_> {
         }
     }
 
+    /// The time in the unknown wallet, as long as it lasted.
+    fn void_node(
+        &self,
+        v: &Void,
+        card_x: &impl Fn(usize) -> f32,
+        w: f32,
+        [y, row_h]: [f32; 2],
+    ) -> El {
+        let tk = self.tk;
+        let x = card_x(v.from.col);
+        let width = v.to.map_or(w, |to| card_x(to.col) - x + w);
+        let h = tk.r(2.125).min(row_h - tk.r(0.15));
+        let (slot, wallet, pos) = self.place(v.from);
+        let label = t(if v.to.is_some() {
+            "transactions:timeline.answer.between"
+        } else {
+            "transactions:timeline.answer.to"
+        });
+        let r = tk.r(0.4);
+        let mut outline = vec![];
+        for (cx, cy, start) in [
+            (width - r, r, -1.),
+            (width - r, h - r, 0.),
+            (r, h - r, 1.),
+            (r, r, 2.),
+        ] {
+            for step in 0..=4 {
+                let angle = (start + step as f32 / 4.) * std::f32::consts::FRAC_PI_2;
+                outline.push([cx + r * angle.cos(), cy + r * angle.sin()]);
+            }
+        }
+        outline.push(outline[0]);
+        let mut shape = Shape::new();
+        for dash in ui::reveal::dashes(&outline, tk.r(0.3), tk.r(0.22)) {
+            shape = shape.stroke_with(dash, false, 1.25, LineCap::Butt, tk.warn.text.alpha(0.7));
+        }
+        row()
+            .key(format!(
+                "history-void-{}-{}",
+                v.from.lane,
+                self.first + v.from.col
+            ))
+            .absolute(x, y - h / 2.)
+            .size(width, h)
+            .center()
+            .gap(tk.r(0.25))
+            .px(tk.r(0.25))
+            .radius(r)
+            .fill(tk.card)
+            .hover_fill(tk.card.mix(tk.warn.text, 0.12))
+            .role("button")
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .label(format!("{label} · {}", self.wallet(v.from.lane)))
+            .on_press(move |a: &mut App| answer::open(a, slot, &wallet, pos))
+            .child(canvas(shape).absolute(0., 0.).size(width, h).inert())
+            .child(ui::ic(&I::CIRCLE_HELP, tk.r(0.75), tk.warn.text))
+            .child(
+                text(label)
+                    .font(self.value_font())
+                    .color(tk.warn.text)
+                    .truncate()
+                    .shrink(),
+            )
+    }
+
     pub fn render(&self) -> (El, Option<El>, bool) {
         let tk = self.tk;
         let zoom = self.ui.timeline.zoom;
         let unit = self.gutter() / 28.;
-        let band = tk.r(2.625 + 0.375 * zoom);
-        let header = tk.r(2.25 + 0.25 * zoom);
-        // Measure from the page origin, independent of the page's scroll offset.
-        // Leave the navigator and the first few selected events within reach.
-        let available = match (
-            rune::memo::layout_size("app-main"),
-            rune::memo::layout("txs-page"),
-            rune::memo::layout(super::GRID),
-        ) {
-            (Some([_, h]), Some([_, page, ..]), Some([_, grid, ..])) => h - (grid - page),
-            _ => tk.r(42.),
-        };
-        // A short selection needs its heading and actual rows. Reserve a
-        // little more for a recovery action, and cap long lists at four rows.
-        let details_h = self.ui.timeline.activity().map_or(0., |activity| {
-            let recovery = if !self.hide && activity.first_gap.is_some() {
-                1
-            } else {
-                0
-            };
-            let rows = (activity.total.min(4) + recovery).min(4);
-            tk.r(3. + 2.25 * rows as f32)
-        });
-        let min_pitch = tk.r(4. + zoom);
-        let room = (available - header - 2. * band - tk.r(6.) - details_h).max(2. * min_pitch);
-        let count = self.lanes.len() as f32;
-        // Extra height belongs between the wallets. Card heights depend only on zoom.
-        let vertical = count * min_pitch > room + 0.5;
-        // When scrolling, the bottom band is below the fold. Use its space
-        // for full wallet rows instead of cutting through the last amount.
-        let pitch = if vertical {
+        // The board's height ignores the zoom. The navigator below it must not
+        // move away from the hand that is resizing the window.
+        let (band, header) = (band(tk), header(tk));
+        let min_pitch = min_pitch(tk, zoom);
+        let room = room(self.ui, tk, self.hide, true);
+        // Gaps that overlap in time get rows of their own, two to a lane.
+        let mut ends: Vec<usize> = vec![];
+        let mut order: Vec<_> = (0..self.voids.len()).collect();
+        order.sort_by_key(|&i| (self.voids[i].from.col, self.voids[i].from.lane));
+        let mut void_rows = vec![0; self.voids.len()];
+        for i in order {
+            let v = &self.voids[i];
+            let last = v.to.map_or(v.from.col, |to| to.col);
+            let free = ends.iter().position(|&end| end < v.from.col);
+            void_rows[i] = free.unwrap_or(ends.len());
+            match free {
+                Some(row) => ends[row] = last,
+                None => ends.push(last),
+            }
+        }
+        // Shorter stays go on top. The arrows of a longer one pass beside them,
+        // while theirs would have to run through it.
+        let mut longest = vec![0; ends.len()];
+        for (v, &row) in self.voids.iter().zip(&void_rows) {
+            let stay = v.to.map_or(0, |to| to.col.saturating_sub(v.from.col));
+            longest[row] = longest[row].max(stay);
+        }
+        let mut order: Vec<_> = (0..ends.len()).collect();
+        order.sort_by_key(|&row| longest[row]);
+        for row in &mut void_rows {
+            *row = order.iter().position(|r| r == row).unwrap();
+        }
+        let mut depth = ends.len().div_ceil(2);
+        let kept = &self.ui.timeline.gap_rows;
+        if self.ui.timeline.moving() {
+            depth = depth.max(kept.get());
+        }
+        if steady(self.ui, tk, self.index, self.hide) {
+            depth = depth.max(gap_lanes(self.ui, self.index, self.hide));
+        }
+        kept.set(depth);
+        let extra = depth > 0;
+        let count = (self.lanes.len() + depth) as f32;
+        // Extra height belongs between the wallets. When scrolling, the bottom
+        // band is below the fold. Use its space for full wallet rows instead
+        // of cutting through the last amount.
+        let usual = if count * min_pitch > room + 0.5 {
             let rows = ((room + band) / min_pitch).floor();
             (room + band) / rows
         } else {
-            (room / count).min(tk.r(6. + 1.25 * zoom))
+            (room / count).min(tk.r(6.))
         };
-        let full = self.detailed();
-        let links = self.links();
+        // Dragging the wallet names squeezes the rows down to one line each.
+        let pitch = (usual * self.ui.timeline.rows.exp2()).max(tk.r(2.5).min(usual));
+        let frame = &self.ui.timeline.frame;
+        let held = frame.get()[1] > 0.
+            && self.ui.timeline.moving()
+            && self.ui.timeline.held_rows.is_none();
+        let (pitch, limit) = if held {
+            let [pitch, limit] = frame.get();
+            (pitch, limit)
+        } else {
+            (pitch, room.min(count * pitch) + 2. * band)
+        };
+        frame.set([pitch, limit]);
+        let vertical = count * pitch + 2. * band > limit + 0.5;
+        let tallest = pitch - tk.r(0.35);
+        let full = self.detailed() && tk.r(3. + 0.375 * zoom) <= tallest;
+        let (links, more) = self.links();
         let fold = self.ui.timeline.fold.layout(self, &links);
         // The date axis, external bands, scroll extent and navigator stay
         // fixed while the wallet rows between the two endpoints contract.
@@ -726,20 +949,34 @@ impl Board<'_> {
         let bottom = band + count * pitch;
         let height = bottom + band;
         let lane_y = |i: usize| (boundary(i) + boundary(i + 1)) * 0.5;
+        let name_h = tk.r(2.75).min(pitch);
         let context = 1. - 0.6 * fold.compression();
+        let void_top = boundary(self.lanes.len());
+        let void_h = pitch * depth as f32;
+        let void_y = |i: usize| void_top + void_h * (void_rows[i] as f32 + 0.5) / ends.len() as f32;
+        let void_row = void_h / ends.len().max(1) as f32;
         let mut plot = el().size(self.width, height);
         let mut dates = el()
             .key("history-dates")
             .size(self.width - self.label_w, header)
-            .clip_rounded(0.);
+            .clip_rounded(0.)
+            .cursor(rune::Cursor::ResizeColumn)
+            .hover_fill(tk.fg.alpha(0.03))
+            .on_drag(self.span.squeeze())
+            .on_double_press(self.span.unsqueeze());
+        if !self.ui.timeline.known[0] {
+            dates = dates.help(t("transactions:timeline.dragTime"));
+        }
         let mut shape = Shape::new();
+        // The wallet names, which also scale the rows like a price axis.
+        let mut rail = vec![];
         let mut labels = vec![];
         let mut overlays = vec![];
         let mut highlights = vec![];
         let mut details = None;
         let mut routes = vec![];
         let channel = |idx: usize| (9. + (idx % 5) as f32 * 3.) * unit;
-        let w = (self.cell_w - self.gutter()).min(self.node_limit);
+        let w = self.card_w();
         let card_x = |c: usize| {
             self.cell_w * c as f32 - self.offset
                 + 23. * unit
@@ -860,16 +1097,54 @@ impl Board<'_> {
             } else {
                 ui::ic(&I::WALLET, tk.r(1.), tk.muted_fg)
             };
-            labels.push(
+            rail.push(
                 row()
                     .key(format!("history-lane-{lane}"))
                     .opacity(alpha)
                     .center_y()
                     .gap(tk.r(0.35))
-                    .absolute(tk.r(0.65), y - tk.r(1.375))
-                    .size(self.label_w - tk.r(0.75), tk.r(2.75))
+                    .absolute(tk.r(0.65), y - band - name_h / 2.)
+                    .size(self.label_w - tk.r(0.75), name_h)
                     .child(icon)
                     .child(self.lane_label(i, &name)),
+            );
+        }
+        if extra {
+            shape = shape
+                .fill(
+                    vec![
+                        [0., void_top],
+                        [self.width, void_top],
+                        [self.width, void_top + void_h],
+                        [0., void_top + void_h],
+                    ],
+                    tk.warn.text.alpha(0.035),
+                )
+                .stroke_with(
+                    vec![[0., bottom], [self.width, bottom]],
+                    false,
+                    unit,
+                    LineCap::Butt,
+                    tk.border,
+                );
+            rail.push(
+                row()
+                    .key("history-lane-missing")
+                    .opacity(context)
+                    .center_y()
+                    .gap(tk.r(0.35))
+                    .absolute(tk.r(0.65), void_top - band + void_h / 2. - tk.r(1.375))
+                    .size(self.label_w - tk.r(0.75), tk.r(2.75))
+                    .help(t("transactions:timeline.answer.laneHint"))
+                    .child(ui::ic(&I::LINK_2_OFF, tk.r(1.), tk.warn.text))
+                    .child(
+                        text(t("transactions:timeline.answer.lane"))
+                            .w(self.label_w - tk.r(2.35))
+                            .font(tk.txs(550.))
+                            .color(tk.warn.text)
+                            .max_lines(2)
+                            .wrap(),
+                    ),
             );
         }
         for (y, key) in [
@@ -884,6 +1159,19 @@ impl Board<'_> {
                     .size(self.label_w - tk.r(0.7), band)
                     .child(caption(tk, t(key)).shrink().truncate()),
             );
+        }
+        let mut tails = vec![];
+        let mut until = vec![];
+        for (i, &lane) in self.lanes.iter().enumerate() {
+            let left = |c: usize| self.cell_w * c as f32 - self.offset;
+            let area = [boundary(i), boundary(i + 1) - boundary(i)];
+            if fold.opacity(i) == 1. {
+                let width = self.width - self.label_w;
+                if let Some([hatch, label]) = super::tail::hatch(self, lane, left, width, area) {
+                    tails.push(hatch);
+                    until.push(label);
+                }
+            }
         }
         for (c, column) in self.columns.iter().enumerate() {
             let left = self.cell_w * c as f32 - self.offset;
@@ -922,38 +1210,62 @@ impl Board<'_> {
                 if alpha == 0. {
                     continue;
                 }
-                let id = self.preview(activity);
-                let r = &self.ui.timeline.rows(self.ui)[id];
                 let here = Cell { col: c, lane };
+                let r = self.shown(here);
                 let link = links.get(&here).copied();
                 let emphasis = if link == fold.link { 1. } else { context };
+                let parts = || more.iter().copied().filter(|l| l.from == here);
                 let pinned = self.selected(column, lane)
-                    || link.is_some_and(|link| {
+                    || link.into_iter().chain(parts()).any(|link| {
                         let other = link.other(here);
                         self.selected(&self.columns[other.col], other.lane)
                     });
                 let owner = link.map_or(here, |link| link.from);
                 let tone = style::flow_chip(tk, r.flow).fg;
-                let half = if full {
-                    tk.r(3. + 0.375 * zoom) / 2.
-                } else if !self.summary() && (activity.review || activity.total > 1) {
-                    tk.r(2.625) / 2.
+                let (face, half) = if full {
+                    (Face::Full, tk.r(3. + 0.375 * zoom) / 2.)
+                } else if !self.summary()
+                    && tk.r(2.625) <= tallest
+                    && (activity.review || activity.total > 1)
+                {
+                    (Face::Footer, tk.r(2.625) / 2.)
                 } else {
-                    tk.r(2.125 + 0.5 * zoom) / 2.
+                    (Face::Line, tk.r(2.125 + 0.5 * zoom).min(tallest) / 2.)
                 };
                 let track = channel(i);
                 let peer_alpha = link.map_or(1., |l| {
                     fold.opacity(self.lanes.binary_search(&l.other(here).lane).unwrap())
                 });
                 let proposed = link.is_some_and(|l| l.hint.is_some());
-                let ink = if proposed { tk.sky.text } else { tone };
+                // A hint waits for the pointer. A match is a question, so it shows.
+                let quiet =
+                    link.is_some_and(|l| !matches!(l.hint, None | Some(super::paths::Hint::Match)));
+                let leaves = self.voids.iter().position(|v| v.from == here);
+                let returns = self.voids.iter().position(|v| v.to == Some(here));
+                let detour = leaves.or(returns).is_some();
+                let ink = if detour {
+                    tk.warn.text
+                } else if proposed {
+                    tk.sky.text
+                } else {
+                    tone
+                };
                 let movement = self.group(owner.col, owner.lane);
-                let path = if let Some(link) = link {
-                    if link.from == here && peer_alpha > 0. {
+                let mut paths = vec![];
+                if let Some(n) = leaves {
+                    paths.push((0, half, half + void_y(n) - y, peer_alpha));
+                } else if let Some(n) = returns {
+                    paths.push((0, half + void_y(n) - y, half, peer_alpha));
+                } else if link.is_some() {
+                    for (n, link) in link.into_iter().chain(parts()).enumerate() {
                         let j = self.lanes.binary_search(&link.to.lane).unwrap();
+                        let peer_alpha = if n == 0 { peer_alpha } else { fold.opacity(j) };
+                        if link.from != here || peer_alpha == 0. {
+                            continue;
+                        }
                         let target = lane_y(j);
                         if link.from.col == link.to.col {
-                            Some((half, half + target - y))
+                            paths.push((n, half, half + target - y, peer_alpha));
                         } else {
                             let dx = (link.to.col as f32 - c as f32) * self.cell_w;
                             let mid = boundary(if target > y { i + 1 } else { i });
@@ -976,7 +1288,7 @@ impl Board<'_> {
                                 true,
                             );
                             let line = canvas(line)
-                                .key(format!("history-path-{lane}-{}", self.first + c))
+                                .key(format!("history-path-{lane}-{}{}", self.first + c, part(n)))
                                 .size(a.max(b), (target - y).abs() + 10. * unit)
                                 .inert();
                             routes.push(
@@ -985,36 +1297,34 @@ impl Board<'_> {
                                     .size(0., 0.)
                                     .reveal_shared(movement.clone())
                                     .child(
-                                        if pinned { line } else { line.on_reveal() }
-                                            .absolute(0., 0.),
+                                        if pinned || !quiet {
+                                            line
+                                        } else {
+                                            line.on_reveal()
+                                        }
+                                        .absolute(0., 0.),
                                     ),
                             );
-                            None
                         }
-                    } else {
-                        None
                     }
                 } else if r.pair.is_some() {
-                    None
                 } else if r.flow == Flow::Incoming {
                     inlets.push((i, r));
-                    Some((half + band / 2. - y, half))
+                    paths.push((0, half + band / 2. - y, half, peer_alpha));
                 } else if r.flow == Flow::Outgoing && r.tx_type != "Fee" {
                     outlets.push((i, r));
-                    Some((half, half + bottom + band / 2. - y))
-                } else {
-                    None
-                };
+                    paths.push((0, half, half + bottom + band / 2. - y, peer_alpha));
+                }
                 // Each endpoint highlights its own wallet label.
                 let wallet = el()
                     .key(format!("history-wallet-{lane}-{}", self.first + c))
-                    .size(self.label_w - tk.r(0.5), tk.r(2.75))
+                    .size(self.label_w - tk.r(0.5), name_h)
                     .radius(tk.r(0.5))
                     .fill(ink.alpha(0.12 * alpha))
                     .inert();
 
                 let left = tk.r(0.25);
-                let top = y - tk.r(1.375);
+                let top = y - name_h / 2.;
                 highlights.push(if pinned {
                     wallet.absolute(left, top)
                 } else {
@@ -1027,7 +1337,7 @@ impl Board<'_> {
                     .opacity(alpha * emphasis)
                     .size(w, 2. * half)
                     .reveal_shared(movement.clone());
-                if let Some((from, to)) = path {
+                for (n, from, to, peer_alpha) in paths {
                     // A long unrelated inlet or outlet would otherwise
                     // appear to run into empty space during the fold.
                     let visibility = if link.is_none() && !pinned {
@@ -1041,14 +1351,18 @@ impl Board<'_> {
                         track,
                         ink.alpha(ink.a * visibility),
                         unit,
-                        proposed,
+                        proposed || detour,
                     )
-                    .key(format!("history-path-{lane}-{}", self.first + c));
+                    .key(format!(
+                        "history-path-{lane}-{}{}",
+                        self.first + c,
+                        part(n)
+                    ));
                     // Only established wallet links belong in the resting
                     // diagram. An external payment can cross many other lanes.
                     cell = cell.child(if pinned {
                         line
-                    } else if link.is_some() && !proposed {
+                    } else if detour || link.is_some() && !quiet {
                         line.reveal_hint()
                     } else {
                         line.on_reveal()
@@ -1057,7 +1371,7 @@ impl Board<'_> {
                 // The board group quiets borders only while a cell is active.
                 // Its own movement's hover overrides that, including at the peer.
                 let node = self
-                    .node(activity, here, link, &heading, w, pinned)
+                    .node(activity, here, link, &heading, face, pinned)
                     .size(w, 2. * half)
                     .reveal_shared(movement);
                 let cell = if alpha < 1. {
@@ -1089,15 +1403,33 @@ impl Board<'_> {
                     },
                 );
                 let r = list[0].1;
-                let unknown = !self.hide && list.len() == 1 && r.counterparty.trim().is_empty();
+                let question = list.iter().find(|(_, r)| !self.hide && r.question);
+                // An answered payment without a name still says what it was.
+                let named = if r.counterparty.trim().is_empty() {
+                    answer::recorded(r)
+                } else {
+                    Some(r.counterparty.clone())
+                };
+                let unknown =
+                    question.is_some() || !self.hide && list.len() == 1 && named.is_none();
                 let title = if self.hide || list.len() > 1 {
                     tc("transactions:workbench.meta.txCount", list.len(), &[])
-                } else if unknown {
-                    t("transactions:timeline.unlabelled")
+                } else if question.is_some() {
+                    t(if incoming {
+                        "transactions:timeline.answer.from"
+                    } else {
+                        "transactions:timeline.answer.to"
+                    })
                 } else {
-                    r.counterparty.clone()
+                    named.unwrap_or_else(|| t("transactions:timeline.unlabelled"))
                 };
-                let color = if unknown { tk.warn.text } else { tone.fg };
+                let color = if question.is_some() {
+                    tk.muted_fg
+                } else if unknown {
+                    tk.warn.text
+                } else {
+                    tone.fg
+                };
                 let chip_h = if full { tk.r(1.75) } else { tk.r(1.375) };
                 let summary = self.summary();
                 let chip = row()
@@ -1130,8 +1462,8 @@ impl Board<'_> {
                     }));
                 // Keep selecting a source local. Opening the existing editor
                 // is a separate, explicit action on the chosen transaction.
-                let chip = if list.len() == 1 {
-                    let lane = self.lanes[list[0].0];
+                let chip = if list.len() == 1 || question.is_some() {
+                    let lane = self.lanes[question.unwrap_or(&list[0]).0];
                     let direction = t(if incoming {
                         "transactions:timeline.sources"
                     } else {
@@ -1140,10 +1472,15 @@ impl Board<'_> {
                     let name = self.index.wallets[lane].clone();
                     let slot = column.slot;
                     let selected = self.selected(column, lane);
+                    let activity = &column.lanes[&lane];
+                    let asks = question.is_some();
                     let pos = if self.hide {
                         0
                     } else {
-                        column.lanes[&lane].first_gap.unwrap_or(0)
+                        activity
+                            .first_gap
+                            .or(activity.first_question.filter(|_| asks))
+                            .unwrap_or(0)
                     };
                     let label = format!("{direction} · {title} · {} · {date}", self.wallet(lane));
                     chip.key(format!("history-end-{}-{lane}", self.first + c))
@@ -1162,7 +1499,11 @@ impl Board<'_> {
                         }))
                         .hover_fill(color.alpha(0.18))
                         .on_press(move |a: &mut App| {
-                            a.txs.timeline.toggle_cell(slot, &name, pos);
+                            if asks {
+                                answer::open(a, slot, &name, pos);
+                            } else {
+                                a.txs.timeline.toggle_cell(slot, &name, pos);
+                            }
                         })
                 } else {
                     chip.key(format!("history-ends-{}-{incoming}", self.first + c))
@@ -1178,6 +1519,14 @@ impl Board<'_> {
                 );
             }
         }
+        for (n, v) in self.voids.iter().enumerate() {
+            overlays.push(
+                self.void_node(v, &card_x, w, [void_y(n), void_row])
+                    .opacity(context),
+            );
+        }
+        // On top of the arrows, which would otherwise cross the date.
+        overlays.extend(until);
         plot = plot
             .child(
                 canvas(shape)
@@ -1189,42 +1538,60 @@ impl Board<'_> {
                 el().absolute(self.label_w, 0.)
                     .size(self.width - self.label_w, height)
                     .clip_rounded(0.)
+                    .children(tails)
                     .children(routes)
                     .children(overlays),
             )
             .children(highlights)
+            .child(super::navigation::rail(
+                if self.ui.timeline.known[1] {
+                    el()
+                } else {
+                    el().help(t("transactions:timeline.dragRows"))
+                }
+                .key("history-rail")
+                .absolute(0., band)
+                .size(self.label_w, count * pitch)
+                .hover_fill(tk.fg.alpha(0.03))
+                .children(rail),
+                vertical,
+                tk.r(4.),
+            ))
             .children(labels);
         // Keep the detail pane reachable with many wallets. Reveal the
         // selected lane when a gap jump lands outside the current viewport.
-        let limit = room + 2. * band;
+        if vertical
+            && let Some((_, name)) = &self.ui.timeline.selected
+            && let Some(lane) = self
+                .lanes
+                .iter()
+                .position(|&i| self.index.wallets[i] == *name)
+        {
+            let target = (lane_y(lane) - limit / 2.).max(0.);
+            plot = plot.child(
+                el().key(format!("history-lane-anchor-{lane}"))
+                    .size(0., 0.)
+                    .absolute(0., 0.)
+                    .on_mount(move |_: &mut App, tx| {
+                        tx.scroll_to_instant(super::navigation::SCROLL, 0., target);
+                    }),
+            );
+        }
+        // The same element with and without scrolling, or a drag that makes
+        // the rows outgrow the board would lose what it is holding.
+        let mut rows = rune::col()
+            .key(super::navigation::SCROLL)
+            .w_full()
+            .h(limit)
+            .child(plot);
         if vertical {
-            if let Some((_, name)) = &self.ui.timeline.selected
-                && let Some(lane) = self
-                    .lanes
-                    .iter()
-                    .position(|&i| self.index.wallets[i] == *name)
-            {
-                let target = (lane_y(lane) - limit / 2.).max(0.);
-                plot = plot.child(
-                    el().key(format!("history-lane-anchor-{lane}"))
-                        .size(0., 0.)
-                        .absolute(0., 0.)
-                        .on_mount(move |_: &mut App, tx| {
-                            tx.scroll_to_instant("history-wallet-scroll", 0., target);
-                        }),
-                );
-            }
-            plot = rune::col()
-                .key("history-wallet-scroll")
-                .w_full()
-                .h(limit)
+            rows = rows
                 .role("region")
                 .label(t("transactions:timeline.wallets"))
                 .focusable(true)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                })
-                .child(plot);
+                });
         }
         let caption = if let Some((status, color)) = fallback {
             text(status.clone())
@@ -1246,7 +1613,7 @@ impl Board<'_> {
             .clip_rounded(tk.r(0.75))
             .child(heading)
             .child(ui::hairline(tk.border))
-            .child(plot);
+            .child(rows);
         (graph, details, vertical)
     }
 }

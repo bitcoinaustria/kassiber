@@ -16,6 +16,10 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.output_descriptor",
     "ui.wallets.update",
     "ui.wallets.delete",
+    "ui.wallets.keys",
+    "ui.wallets.add_key",
+    "ui.wallets.remove_key",
+    "ui.wallets.merge",
 ];
 
 pub(super) fn handle(
@@ -105,6 +109,16 @@ pub(super) fn handle(
             Some(with_request_id(success(kind, payload), request_id)),
             false,
         ));
+    }
+    if [
+        "ui.wallets.keys",
+        "ui.wallets.add_key",
+        "ui.wallets.remove_key",
+        "ui.wallets.merge",
+    ]
+    .contains(&kind)
+    {
+        return keys(daemon, kind, args, request_id);
     }
     if kind != "ui.wallets.preview_descriptor" {
         return lifecycle(daemon, kind, args, request_id);
@@ -238,8 +252,6 @@ fn auth(
     Ok(None)
 }
 /// Whether an update only archives or restores the wallet (sets `deprecated` and nothing else).
-/// It is authenticated like every other update: `deprecated` also decides which of two wallets
-/// claiming the same coins owns them (docs/reference/daemon.md).
 fn archive_only<L>(label: Option<&L>, config: &Json, clear: &[String]) -> bool {
     label.is_none()
         && clear.is_empty()
@@ -496,6 +508,65 @@ fn build_config(args: &Value, update: bool) -> Result<Json, AppError> {
     }
     Ok(c)
 }
+/// One wallet's keys. Adding or removing one is bound to the book and wallet
+/// the user has open; no reply contains a key.
+fn keys(daemon: &mut Daemon, kind: &str, args: Option<&Value>, request_id: &RequestId) -> Handled {
+    if let Some(locked) = daemon.open_lazily(request_id)? {
+        return Ok((Some(locked), false));
+    }
+    let empty = dict::<&str>([]);
+    let args = args.unwrap_or(&empty);
+    let wallet = required(args, "wallet", "Wallet")?;
+    let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
+    if kind != "ui.wallets.keys"
+        && (get(args, "expected_scope").is_none()
+            || get(args, "expected_wallet_id") != Some(&s(wallet.as_str())))
+    {
+        return Err(
+            AppError::new("validation", "Expected book scope and wallet are required").into(),
+        );
+    }
+    let operation = match kind {
+        "ui.wallets.keys" => Operation::Keys { profile_id, wallet },
+        "ui.wallets.merge" => Operation::Merge {
+            profile_id,
+            wallet,
+            into: required(args, "into", "Wallet")?,
+        },
+        "ui.wallets.remove_key" => Operation::RemoveKey {
+            profile_id,
+            wallet,
+            key: match get(args, "all") {
+                Some(Value::Bool(true)) => None,
+                _ => Some(required(args, "key", "Key")?),
+            },
+        },
+        _ => {
+            let text = required(args, "wallet_material", "Public key")?;
+            let script = crate::imports::optional_string(args, "script_type")?;
+            Operation::AddKey {
+                profile_id,
+                wallet,
+                material: text,
+                script_type: script,
+            }
+        }
+    };
+    let payload = daemon.book_mut()?.wallets(operation)?;
+    let field = if kind == "ui.wallets.keys" {
+        "sources"
+    } else {
+        "wallet"
+    };
+    Ok((
+        Some(with_request_id(
+            success(kind, dict([(field, payload)])),
+            request_id,
+        )),
+        false,
+    ))
+}
+
 fn lifecycle(
     daemon: &mut Daemon,
     kind: &str,
@@ -645,7 +716,7 @@ fn lifecycle(
                 "validation",
                 "ui.wallets.delete requires the current wallet label",
             )
-            .with_hint("Ask the user to type the exact wallet label before deleting it.")
+            .with_hint("Review the current source name before confirming removal.")
             .with_details(dict([("expected_wallet", s(current_label))]))
             .into());
         }
@@ -658,14 +729,26 @@ fn lifecycle(
             "Re-enter database passphrase to {verb} wallet source {}",
             kassiber_pytext::repr_str(current_label)
         );
-        // A new name alone opens no connection and changes no accounting, so it needs no
-        // passphrase or typed acknowledgement. Anything beside it does, archiving included
-        // (`deprecated` decides custody's owner), and deleting always does.
+        // The desktop confirms the specific source in the already unlocked book.
+        // The dispatcher validated expected_scope before invoking this handler.
+        // Never fall back to resolving a stale id as another wallet's label.
+        let bound = if let Some(expected) = get(args, "expected_wallet_id") {
+            if get(args, "expected_scope").is_none() {
+                return Err(AppError::new("validation", "Expected book scope is required").into());
+            }
+            if expected != &s(wallet.as_str()) || get(&current, "id") != Some(expected) {
+                return Err(AppError::new("stale_context", "The selected source changed").into());
+            }
+            true
+        } else {
+            false
+        };
+        // Preserve the challenge contract for older, unbound requests.
         let name_only = kind == "ui.wallets.update"
             && label.is_some()
             && config.as_object().is_some_and(|o| o.is_empty())
             && clear.is_empty();
-        if !name_only {
+        if !bound && !name_only {
             if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
                 return Ok((Some(required), false));
             }

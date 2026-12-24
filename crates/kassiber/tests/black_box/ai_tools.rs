@@ -722,6 +722,86 @@ fn test_attachment_import_flow_matches_python() {
     t.finish();
 }
 
+#[test]
+fn import_review_across_cli_desktop_and_restricted_ai() {
+    let book = sandbox("desktop");
+    book.sql(r#"INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted,rows_updated,rows_skipped)
+        VALUES('legacy','w','p','exchange','csv','sensitive.csv','2025',1,0,0);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('legacy','c');
+        UPDATE transactions SET raw_json='{"\ufeffdirection":"sensitive-value"}' WHERE id='c';"#);
+    let cli = book.machine(&["imports", "list", "--wallet", "exchange"]);
+    assert_eq!(cli.code, 0, "{}", cli.text());
+    let cli: Value = serde_json::from_str(&cli.text()).unwrap();
+    let review = json!({"reason":"csv_bom","rows":1});
+    assert_eq!(cli["data"]["batches"][0]["import_review"], review);
+    let mut request = tool(
+        "ui_imports_list",
+        json!({"wallet":"exchange"}),
+        "list",
+        state(REMOTE, "desktop", json!({})),
+    );
+    request["request_id"] = json!("list");
+    let lines = book.daemon(&[
+        json!({"request_id":"desktop","kind":"ui.imports.list","args":{"wallet":"exchange"}}),
+        request,
+    ]);
+    let desktop: Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(desktop["data"]["batches"][0]["import_review"], review);
+    let ai = output(&serde_json::from_str(&lines[1]).unwrap());
+    assert_eq!(
+        ai["envelope"]["data"]["batches"][0]["import_review"], review,
+        "{ai}"
+    );
+    assert!(!ai.to_string().contains("sensitive"));
+}
+
+#[test]
+fn rollback_discloses_detachment_across_cli_desktop_and_restricted_ai() {
+    let book = sandbox("desktop");
+    book.sql("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,imported_at,rows_inserted)
+        VALUES('run','w','p','exchange','csv','sensitive.csv','2025',1);
+        INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('run','c');
+        INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,label,created_at)
+        VALUES('evidence','w','p','c','url','sensitive-file','2025');
+        INSERT INTO balance_checkpoints(id,workspace_id,profile_id,wallet_id,asset,as_of,amount_msat,origin,attachment_id,created_at)
+        VALUES('sensitive-checkpoint','w','p','exchange','BTC','2025-01-31T23:59:59Z',5,'manual','evidence','2025');
+        INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
+        VALUES('cc','lineage','w','p',1,'transfer','active','2025');
+        INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,created_at)
+        VALUES('sensitive-leg','cc','w','p',0,'source','bitcoin','BTC','asset','BTC',1000,'c','c','2025');");
+    let cli = book.machine(&["imports", "rollback", "--batch", "run"]);
+    assert_eq!(cli.code, 0, "{}", cli.text());
+    let cli: Value = serde_json::from_str(&cli.text()).unwrap();
+    let mut request = tool(
+        "ui_imports_rollback_plan",
+        json!({"batch":"run"}),
+        "review",
+        state(REMOTE, "desktop", json!({})),
+    );
+    request["request_id"] = json!("review");
+    let lines = book.daemon(&[
+        json!({"request_id":"desktop","kind":"ui.imports.rollback","args":{"batch":"run","dry_run":true}}),
+        request,
+    ]);
+    let desktop: Value = serde_json::from_str(&lines[0]).unwrap();
+    let ai = output(&serde_json::from_str(&lines[1]).unwrap());
+    let reviewed = &ai["envelope"]["data"];
+    for plan in [&cli["data"], &desktop["data"], reviewed] {
+        assert_eq!(plan["custody_legs_detached"], 1, "{plan}");
+        assert_eq!(plan["checkpoint_attachments_detached"], 1, "{plan}");
+        assert!(!plan.to_string().contains("sensitive-leg"));
+    }
+    assert_eq!(reviewed["ready"], false);
+    assert!(reviewed["blockers"].as_array().unwrap().iter().any(|b| {
+        b["code"] == "rollback_detaches_custody_legs" && b["remediation"]["desktop_only"] == true
+    }));
+    assert!(reviewed["blockers"].as_array().unwrap().iter().any(|b| {
+        b["code"] == "rollback_detaches_checkpoint_attachments"
+            && b["remediation"]["desktop_only"] == true
+    }));
+    assert!(!ai.to_string().contains("sensitive"));
+}
+
 /// The Rust-only balance checkpoint tools (docs/reference/ai.md#balance-checkpoints):
 /// the read projects away import references, the writes need consent and
 /// the input version the read returned, and a stale version or another book
@@ -2021,4 +2101,121 @@ fn wallet_addresses_require_full_access_and_stay_in_the_pinned_book() {
     };
     assert_eq!(read(false)["reason"], "consent_required");
     assert_eq!(read(true)["envelope"]["data"], *data);
+}
+
+#[test]
+fn signers_need_full_access_and_stay_in_the_pinned_book_without_fingerprints() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = sandbox("empty");
+    let config = json!({"descriptor":"wsh(sortedmulti(1,tpubD6NzVbkrYhZ4YNMyR58196b7FMyx5eXHTt7rzpoicpbcr3t1iwGbvm2HNfVHDbmGx9XNVHv7NxJoqago4HyeuuQAeen37uT6K3juYEJzjF6/<0;1>/*,tpubDCdXCCt6F9BvmsPk8R6rmZLiFz6jYKcgSNEGvmV7U44XTBe46A6kHMCrRg45ZoiQ3aPCFWczELYvhq66vp2GXRLZEXaTTJ4XcZiT21Uvy92/<0;1>/*))","chain":"bitcoin","network":"signet"});
+    let (txid, wtxid) = ("0a".repeat(32), "0b".repeat(32));
+    sandbox.sql(&format!("INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2026');
+        INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','Book','2026'),('q','w','Other','2026');
+        INSERT INTO settings(key,value) VALUES('context_workspace','w'),('context_profile','p');
+        INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at)
+        VALUES('p','network','signet','{{}}','{{}}','test','2026');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+        VALUES('safe','w','p','Safe','descriptor','{config}','2026');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,direction,asset,amount,created_at)
+        VALUES('pay','w','p','safe','{txid}','txid','a','2026','outbound','BTC',1000,'2026');"));
+
+    // The user names both keys in the desktop and has checked one payment.
+    let desktop = |kind: &str, mut args: Value| {
+        args["expected_scope"] = json!({"workspace_id":"w","profile_id":"p"});
+        sandbox
+            .daemon(&[json!({"kind":kind,"args":args,"request_id":"r"})])
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|reply| reply["request_id"] == "r")
+            .unwrap()["data"]
+            .clone()
+    };
+    let wallet = desktop("ui.wallets.signers", json!({"wallet":"safe"}));
+    let keys: Vec<String> = wallet["signers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|key| key["fingerprint"].as_str().unwrap().to_owned())
+        .collect();
+    let mut names = json!({});
+    names[&keys[0]] = json!("");
+    names[&keys[1]] = json!("Alice");
+    let policy = wallet["policy"].as_str().unwrap();
+    let named = desktop(
+        "ui.wallets.signers.rename",
+        json!({"wallet":"safe","policy":policy,"revision":wallet["revision"],"names":names}),
+    );
+    assert_eq!(named["signers"][1]["name"], "Alice", "{named}");
+    let evidence = json!([txid, wtxid, [keys[1]]]);
+    let mut signed = json!({});
+    signed[&keys[1]] = json!("Alice");
+    sandbox.sql(&format!("INSERT INTO bitcoin_signer_events(profile_id,wallet_id,policy,kind,evidence,txid,names_json,recorded_at)
+        VALUES('p','safe','{policy}','witness','{evidence}','{txid}','{signed}','2026-12-22T10:00:00Z')"));
+
+    let access = |mode: &str| {
+        let path = sandbox.path("agents.json");
+        std::fs::write(
+            &path,
+            json!({"agent_access":mode,"grant":"read","mcp_enabled":true,"schema_version":1})
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let full = state(REMOTE, "desktop", json!({"provider_full_access":true}));
+    let alice = json!([{"number":2,"name":"Alice"}]);
+    let time = "2026-12-22T10:00:00Z";
+    for (tool, args, expected) in [
+        (
+            "wallets_signers",
+            json!({"wallet":"safe"}),
+            json!({"supported":true,"wallet":"safe","required":1,"total":2,"next":null,
+                "signers":[{"number":1,"name":""},{"number":2,"name":"Alice"}],
+                "payments":[{"source":"witness","time":time,"count":1,"transaction":"pay","keys":alice}]}),
+        ),
+        (
+            "transactions_signatures",
+            json!({"transaction":"pay"}),
+            json!({"supported":true,"wallet":"safe","required":1,"total":2,"next":null,
+                "count":1,"versions":false,"unchecked":false,"transaction":"pay",
+                "checks":[{"source":"witness","time":time,"keys":alice}]}),
+        ),
+    ] {
+        let mcp = |profile: &str, args: &Value| {
+            sandbox
+                .machine(&[
+                    "mcp",
+                    "call",
+                    "--workspace",
+                    "w",
+                    "--profile",
+                    profile,
+                    "--tool",
+                    tool,
+                    "--arguments",
+                    &args.to_string(),
+                ])
+                .json()
+        };
+        access("restricted");
+        assert_eq!(mcp("p", &args)["error"]["code"], "agent_access_restricted");
+        access("full");
+        assert_eq!(mcp("Book", &args)["error"]["code"], "book_pin_required");
+        assert_eq!(mcp("q", &args)["data"]["data"], json!({"supported":false}));
+        let reply = mcp("p", &args);
+        assert_eq!(reply["data"]["data"], expected, "{reply}");
+        let chat = |consent| {
+            chat_file_call(
+                &sandbox,
+                &full,
+                &format!("ui_{tool}"),
+                args.clone(),
+                "signers",
+                consent,
+            )
+        };
+        assert_eq!(chat(false)["reason"], "consent_required");
+        assert_eq!(chat(true)["envelope"]["data"], expected);
+    }
 }

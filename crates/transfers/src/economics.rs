@@ -96,6 +96,13 @@ fn symbol(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
 }
+/// Coinos Spending, or a BTCPay store wallet of the Bark plugin under any ID its payment
+/// method has had.
+const ARK_WALLET: &str =
+    "(lower(w.kind)='coinosv3' OR lower(w.kind)='custom' AND json_valid(w.config_json)
+    AND json_extract(w.config_json,'$.sync_source')='btcpay'
+    AND replace(upper(coalesce(json_extract(w.config_json,'$.payment_method_id'),'')),'_','-')
+        IN ('BTC-ARK','BARK','BARK-CHAIN'))";
 fn provider(row: &Json) -> &'static str {
     for name in ["pricing_provider", "wallet_kind"] {
         match field(row, name).to_ascii_lowercase().as_str() {
@@ -127,6 +134,8 @@ struct Observation {
     wallet: String,
     rail: String,
     network: Option<String>,
+    /// The wallet holds its bitcoin on Ark. `rail` stays the chain it settles on.
+    ark: bool,
     inbound: bool,
     boundary: bool,
     provider: &'static str,
@@ -165,6 +174,7 @@ impl Observation {
             },
             rail,
             network,
+            ark: asset == "BTC" && row["ark"] == 1,
             inbound: row["direction"] == "inbound",
             boundary: row["boundary"] == 1
                 || !matches!(field(row, "direction"), "inbound" | "outbound"),
@@ -175,7 +185,12 @@ impl Observation {
         })
     }
     fn leg(&self, n: i64) -> Json {
-        json!({"asset":self.asset,"amount":fixed(&units(n)),"msat":n.to_string(),"rail":self.rail,"transaction_id":self.id})
+        let mut leg = json!({"asset":self.asset,"amount":fixed(&units(n)),"msat":n.to_string(),"rail":self.rail,"transaction_id":self.id});
+        // Names the wallet's network for display. Matching and the event kind use `rail`.
+        if self.ark {
+            leg["layer"] = json!("ark");
+        }
+        leg
     }
     fn fee(&self) -> Option<Json> {
         (self.fee > 0)
@@ -265,6 +280,7 @@ fn read(
                     GROUP BY payment_hash HAVING count(*)>1)) AS boundary,
                 CASE WHEN json_valid(w.config_json) THEN json_extract(w.config_json,'$.chain') END AS chain,
                 CASE WHEN json_valid(w.config_json) THEN json_extract(w.config_json,'$.network') END AS network,
+                {ARK_WALLET} AS ark,
                 t.occurred_at,w.kind AS wallet_kind,t.pricing_method,t.pricing_provider,t.pricing_source_kind,
                 upper(t.fiat_currency) AS fiat_currency,t.fiat_value_exact,t.fiat_rate_exact,
                 lower(trim(coalesce(nullif(t.kind_override,''),t.kind,''))) AS kind,
@@ -334,12 +350,24 @@ fn read(
         preflight,
     )?;
     if paths_only {
+        let sent = |e: &Event| field(&e.body["out"], "transaction_id").to_owned();
+        let asking = kassiber_transactions::desktop::asking(
+            conn,
+            &kassiber_transactions::Scope {
+                workspace_id: scope.workspace_id,
+                profile_id: scope.profile_id,
+            },
+            &events.iter().map(sent).collect(),
+        )?;
         let paths: Vec<_> = events
             .iter()
             .map(|event| {
                 let e = &event.body;
                 json!({"out_id":e["out"]["transaction_id"],"in_id":e["in"]["transaction_id"],
-                "hops":e["hops"],"competing":e["competing"]})
+                "hops":e["hops"],"competing":e["competing"],"gap_id":e["gap_id"],
+                "difference_msat":e["difference_msat"],
+                "out_at":e["occurred_at"],"in_at":e["received_at"],
+                "asks":asking.get(&sent(event))})
             })
             .collect();
         return codec::from_json(

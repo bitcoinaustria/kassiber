@@ -29,6 +29,8 @@ pub enum Action {
     Lock,
     Settings,
     FullRescan,
+    /// The planned sale the query describes, on Reports.
+    PlanSale,
 }
 
 /// A palette group: the id selects `chrome:search.group.<id>` for its heading.
@@ -38,6 +40,8 @@ pub enum Group {
     QuickActions,
     Actions,
     Pages,
+    /// What a sale would cost; it answers the query itself.
+    Sale,
     Review,
     Settings,
     Transactions,
@@ -51,6 +55,7 @@ impl Group {
             Group::QuickActions => "chrome:search.group.quickActions",
             Group::Actions => "chrome:search.group.actions",
             Group::Pages => "chrome:search.group.pages",
+            Group::Sale => "chrome:search.group.sale",
             Group::Review => "chrome:search.group.review",
             Group::Settings => "chrome:search.group.settings",
             Group::Transactions => "chrome:search.group.transactions",
@@ -62,6 +67,7 @@ impl Group {
         match self {
             Group::GoTo | Group::QuickActions | Group::Actions => 0,
             Group::Pages => 1,
+            Group::Sale => 2,
             Group::Review => 3,
             Group::Settings => 4,
             Group::Transactions => 5,
@@ -652,9 +658,10 @@ impl TransactionIndex {
                         tx.explorer_id.as_deref().unwrap_or(""),
                         tx.payment_method.as_deref().unwrap_or("")
                     );
+                    let sat = tx.moved_sat().unwrap_or(tx.amount_sat);
                     let amount = (matches!(tx.asset.as_str(), "" | "BTC" | "LBTC" | "L-BTC")
-                        && tx.amount_sat.fract() == 0.0)
-                        .then_some(tx.amount_sat.abs() as u64);
+                        && sat.fract() == 0.0)
+                        .then_some(sat.abs() as u64);
                     (i, hay.to_lowercase(), amount)
                 })
                 .collect(),
@@ -828,8 +835,12 @@ fn transaction(tx: &crate::model::Tx, terms: &[String]) -> Item {
         let v = v.to_lowercase();
         terms.iter().any(|term| v.contains(term))
     };
+    // A move's counter is the daemon's name for its fee ("Transfer fee - BTC -> BTC"), not a
+    // counterparty.
+    let moved = tx.moved_sat();
     let label = [&tx.counter, &tx.note, &ty, &id]
         .into_iter()
+        .skip(usize::from(moved.is_some()))
         .find(|s| !s.is_empty())
         .unwrap_or(&id);
     let hit = std::iter::once(&tx.note)
@@ -860,7 +871,13 @@ fn transaction(tx: &crate::model::Tx, terms: &[String]) -> Item {
     );
     row.amount = Some(match tx.asset.as_str() {
         "" | "BTC" | "LBTC" | "L-BTC" => {
-            let value = crate::format::signed_msat_btc((tx.amount_sat * 1000.).round() as i128);
+            let value = match moved {
+                Some(sat) => {
+                    let v = crate::format::signed_msat_btc((sat.abs() * 1000.).round() as i128);
+                    v.trim_start_matches("+ ").to_owned()
+                }
+                None => crate::format::signed_msat_btc((tx.amount_sat * 1000.).round() as i128),
+            };
             if tx.asset.starts_with('L') {
                 value.replace('₿', "L-BTC")
             } else {
@@ -1023,6 +1040,21 @@ fn ranked(app: &App, raw: &str, fixed: &Entries, lookup: Option<&Lookup>) -> Vec
             ));
         }
     }
+    if filter == Filter::All
+        && let Some((title, detail)) = crate::reports::plan::found(app)
+    {
+        scored.push((
+            200,
+            item(
+                Group::Sale,
+                &title,
+                Some(detail),
+                None,
+                &I::BANKNOTE,
+                Action::PlanSale,
+            ),
+        ));
+    }
     scored.retain(|(_, it)| match filter {
         Filter::All => true,
         Filter::Pages => matches!(it.group, Group::Pages | Group::Settings),
@@ -1116,6 +1148,10 @@ pub(super) struct Cache {
 }
 
 impl Cache {
+    pub(super) fn answered(&mut self) {
+        self.rerank = true;
+    }
+
     /// Drops the list (a book reset or lock); `fixed` holds nothing of a book.
     pub(super) fn clear(&mut self) {
         self.last = None;
@@ -1214,6 +1250,7 @@ fn run(app: &mut App, action: Action) {
         Action::ProcessJournals => app.process_journals(),
         Action::Lock => super::overlays::lock(app),
         Action::Settings => crate::settings::open(app),
+        Action::PlanSale => crate::reports::plan::open_found(app),
     }
 }
 
@@ -2167,6 +2204,38 @@ mod tests {
             assert_eq!(hits.len(), 1);
             assert!(matches!(&hits[0].action,Action::Transaction(id) if id=="hit"));
         }
+    }
+
+    #[test]
+    fn a_transfer_shows_and_matches_what_it_moved() {
+        let mut a = quiet_app();
+        a.overview = Load::Ready(
+            Snapshot::parse(&json!({"txs":[{
+                "id":"move","amountSat":0,"asset":"BTC","type":"Transfer","internal":true,
+                "account":"Vault -> Spending","counter":"Transfer fee - BTC -> BTC",
+                "pair":{"type":"transfer","outWallet":"Vault","outAmountSat":150200,
+                    "inWallet":"Spending","inAmountSat":150000,"feeSat":200}
+            }]}))
+            .unwrap(),
+        );
+        for q in ["vault", "150000"] {
+            a.shell.search = rune::TextEdit::new(q);
+            let hits = found(&a, Group::Transactions);
+            assert_eq!(hits.len(), 1, "{q}");
+            assert_eq!(hits[0].amount.as_deref(), Some("₿ 0.00150000"));
+            assert_eq!(hits[0].label, "Transfer");
+            assert!(hits[0].detail.as_ref().unwrap().contains("Vault"));
+        }
+        // A fraction of a satoshi shows as one.
+        let Load::Ready(s) = &mut a.overview else {
+            unreachable!()
+        };
+        s.txs[0].pair.as_mut().unwrap().in_amount_sat = 0.1;
+        a.shell.search = rune::TextEdit::new("vault");
+        assert_eq!(
+            found(&a, Group::Transactions)[0].amount.as_deref(),
+            Some("₿ 0.00000000100")
+        );
     }
 
     #[test]

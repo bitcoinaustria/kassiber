@@ -12,7 +12,7 @@ use super::actions::{
     route_key, script_type_label, wallet_script_types,
 };
 use super::ui::{self, h};
-use super::{CHANGE_ACK, CLEAR_BACKEND, DELETE_ACK, REVEAL_ACK, Select, s};
+use super::{CLEAR_BACKEND, REVEAL_ACK, Select, s};
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -260,7 +260,6 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     let Some(e) = app.wallets.detail.edit.as_ref() else {
         return;
     };
-    let enc = super::encrypted(app);
     let kind = edit_kind(c);
     let detail = super::wallet_detail(app, c);
     let backend_name = detail
@@ -269,17 +268,13 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         .map(str::to_owned);
     let chain = super::wallet_chain(app, c);
     let mut items: Vec<El> = vec![];
-    // A new name is saved as it is; anything more asks for the passphrase or the typed
-    // confirmation, and only then shows its field.
-    let confirm = actions::edit_needs_confirm(app, c);
     items.push(ui::dialog_header(
         tk,
         &t("connections:detail.edit.title"),
-        &t(match (confirm, enc) {
-            (false, _) => "connections:detail.edit.descriptionName",
-            (true, true) => "connections:detail.edit.descriptionEncrypted",
-            (true, false) => "connections:detail.edit.descriptionPlaintext",
-        }),
+        &tr(
+            "connections:detail.edit.description",
+            &[("label", &c.label)],
+        ),
     ));
     let label_name = t("connections:detail.edit.label");
     items.push(ui::group(
@@ -772,56 +767,6 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
                 )),
         );
     }
-    if confirm && enc {
-        let name = t("connections:detail.edit.passphrase");
-        items.push(ui::group(
-            tk,
-            vec![
-                ui::label(tk, &name),
-                ui::input(
-                    tk,
-                    "wd-edit-pass",
-                    &e.passphrase,
-                    &name,
-                    "",
-                    |a| {
-                        &mut a
-                            .wallets
-                            .detail
-                            .edit
-                            .get_or_insert_with(Default::default)
-                            .passphrase
-                    },
-                    true,
-                ),
-            ],
-        ));
-    } else if confirm {
-        let name = t("connections:detail.edit.plaintextChallenge");
-        items.push(ui::group(
-            tk,
-            vec![
-                ui::label(tk, &name),
-                ui::input_submit(
-                    tk,
-                    "wd-edit-ack",
-                    &e.ack,
-                    &name,
-                    CHANGE_ACK,
-                    |a| {
-                        &mut a
-                            .wallets
-                            .detail
-                            .edit
-                            .get_or_insert_with(Default::default)
-                            .ack
-                    },
-                    false,
-                    actions::submit_edit,
-                ),
-            ],
-        ));
-    }
     if let Some(err) = &e.error {
         items.push(crate::ui::error_line(tk, err));
     }
@@ -1102,97 +1047,19 @@ fn close_delete(a: &mut App) {
     a.wallets.detail.delete = None;
 }
 
-fn delete(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
+fn delete(app: &App, tk: &Tk, layer: &mut Vec<El>, _c: &Conn) {
     let Some(d) = app.wallets.detail.delete.as_ref() else {
         return;
     };
-    let enc = super::encrypted(app);
-    let challenge = t(if enc {
-        "connections:detail.delete.challengePassphrase"
-    } else {
-        "connections:detail.delete.challengePlaintext"
-    });
-    let mut items: Vec<El> = vec![ui::dialog_header(
+    let header = ui::dialog_header(
         tk,
-        &t("connections:detail.delete.title"),
         &tr(
-            "connections:detail.delete.description",
-            &[("label", &c.label), ("challenge", &challenge)],
+            "connections:detail.delete.removeTitle",
+            &[("label", &d.label)],
         ),
-    )];
-    if enc {
-        let name = t("connections:detail.delete.passphrase");
-        items.push(ui::group(
-            tk,
-            vec![
-                ui::label(tk, &name),
-                ui::input(
-                    tk,
-                    "wd-delete-pass",
-                    &d.passphrase,
-                    &name,
-                    "",
-                    |a| {
-                        &mut a
-                            .wallets
-                            .detail
-                            .delete
-                            .get_or_insert_with(Default::default)
-                            .passphrase
-                    },
-                    true,
-                ),
-            ],
-        ));
-    } else {
-        let name = t("connections:detail.delete.plaintextChallenge");
-        items.push(ui::group(
-            tk,
-            vec![
-                ui::label(tk, &name),
-                ui::input(
-                    tk,
-                    "wd-delete-ack",
-                    &d.ack,
-                    &name,
-                    DELETE_ACK,
-                    |a| {
-                        &mut a
-                            .wallets
-                            .detail
-                            .delete
-                            .get_or_insert_with(Default::default)
-                            .ack
-                    },
-                    false,
-                ),
-            ],
-        ));
-    }
-    let name = t("connections:detail.delete.connectionLabel");
-    items.push(ui::group(
-        tk,
-        vec![
-            ui::label(tk, &name),
-            ui::input_submit(
-                tk,
-                "wd-delete-label",
-                &d.confirm,
-                &name,
-                &c.label,
-                |a| {
-                    &mut a
-                        .wallets
-                        .detail
-                        .delete
-                        .get_or_insert_with(Default::default)
-                        .confirm
-                },
-                false,
-                actions::submit_delete,
-            ),
-        ],
-    ));
+        &t("connections:detail.delete.removeBody"),
+    );
+    let mut items = vec![header];
     if let Some(e) = &d.error {
         items.push(crate::ui::error_line(tk, e));
     }
@@ -1205,7 +1072,7 @@ fn delete(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         &t(if d.pending {
             "connections:detail.delete.removing"
         } else {
-            "common:actions.remove"
+            "connections:detail.delete.submit"
         }),
         !d.pending,
     );
@@ -1267,6 +1134,17 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             &[("file", &file)],
         ),
     )];
+    let batch = r
+        .plan
+        .as_ref()
+        .and_then(|p| p.get("batch"))
+        .unwrap_or(&r.batch);
+    if let Some(warning) = super::info::import_warning(batch, tk) {
+        items.push(warning);
+    }
+    if let Some(plan) = &r.plan {
+        items.extend(super::rollback_warnings(plan, tk));
+    }
     if let Some(also) = r
         .plan
         .as_ref()
@@ -1300,7 +1178,9 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if let Some(e) = &r.error {
         items.push(crate::ui::error_line(tk, e));
     }
-    let enabled = !r.pending && !r.plan_pending && r.plan.is_some();
+    let enabled = !r.pending
+        && !r.plan_pending
+        && r.plan.as_ref().and_then(|p| s(p, "plan_digest")).is_some();
     let mut ok = button(
         tk,
         "wd-rollback-confirm",

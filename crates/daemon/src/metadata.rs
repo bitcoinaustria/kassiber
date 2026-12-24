@@ -213,6 +213,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             "source",
             "reason",
             "check_pricing_revision",
+            "require_current",
             "require_current_exclusion",
         ],
         "ui.transactions.history" => &[
@@ -338,7 +339,23 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             let field = optional(args, "field")?;
             let source = optional(args, "source")?.unwrap_or_else(|| "gui".into());
             let reason = optional(args, "reason")?;
-            if get(args, "require_current_exclusion").is_some() {
+            if get(args, "require_current").is_some() {
+                if !flag(args, "require_current", false)?
+                    || field.is_some()
+                    || get(args, "require_current_exclusion").is_some()
+                {
+                    return Err(AppError::new(
+                        "validation",
+                        "A guarded undo requires require_current=true and reverts the whole edit.",
+                    ));
+                }
+                Command::UndoEdit {
+                    transaction,
+                    event,
+                    source,
+                    reason,
+                }
+            } else if get(args, "require_current_exclusion").is_some() {
                 if !flag(args, "require_current_exclusion", false)?
                     || field.as_deref() != Some("excluded")
                 {

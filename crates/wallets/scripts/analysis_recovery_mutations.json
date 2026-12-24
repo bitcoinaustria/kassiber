@@ -2,8 +2,8 @@
   {
     "id": "recovery-statement-commit",
     "file": "crates/wallets/src/analysis_index/durable.rs",
-    "find": "let result = conn.execute(sql, params)?;",
-    "replace": "let result = conn.execute(sql, params)?; conn.execute_batch(\"COMMIT; BEGIN IMMEDIATE\")?;",
+    "find": "let result = conn.prepare_cached(sql)?.execute(params)?;",
+    "replace": "let result = conn.prepare_cached(sql)?.execute(params)?; conn.execute_batch(\"COMMIT; BEGIN IMMEDIATE\")?;",
     "expect_failing": [
       "native_mirror_every_write_kill_recovers_python_state"
     ],

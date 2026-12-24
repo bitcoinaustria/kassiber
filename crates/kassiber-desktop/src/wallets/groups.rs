@@ -297,7 +297,7 @@ pub fn header_at(
     }
     let key = g.key.clone();
     let methods_key = key.clone();
-    // A compact wallet's name column can be just 9 rem. Let the disclosure and
+    // A compact wallet's name column can be just 7.5 rem. Let the disclosure and
     // chips use the full table width, with the independent controls below them.
     let heading = if compact {
         col().w_full()

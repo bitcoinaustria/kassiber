@@ -33,6 +33,30 @@ const WORDS: &str =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
 #[test]
+fn wasabi_history_needs_wallet_review_and_never_projects_payload() {
+    let folder = Folder::new();
+    let row = format!(
+        r#"[{{"tx":"{}","datetime":1576568069,"amount":12345,"height":1,"label":"confidential"}}]"#,
+        "aa".repeat(32)
+    );
+    folder.put("a", format!(r#"{{"gethistory":{row}}}"#));
+    folder.put("b", format!(r#"{{"result":{row}}}"#));
+    folder.put("c", row);
+    folder.put("d", r#"{"HdPubKeys":[],"EncryptedSecret":"confidential"}"#);
+    folder.put("e", r#"{"result":[{"txid":"x","index":0,"amount":1}]}"#);
+    let result = preview(std::slice::from_ref(&folder.0));
+    assert!(!result.to_string().contains("confidential"));
+    let files = &result["files"];
+    for i in 0..3 {
+        assert_eq!(files[i]["format"], "wasabi_bundle");
+        assert_eq!(files[i]["status"], "needs_input");
+        assert_eq!(files[i]["rows"], 1);
+    }
+    assert_eq!(files[3]["reason"], "private_material");
+    assert_ne!(files[4]["format"], "wasabi_bundle");
+}
+
+#[test]
 fn offline_folder_is_ordered_private_and_bound_to_the_reviewed_bytes() {
     let folder = Folder::new();
     folder.put("c-tax.pdf", BP);
@@ -111,6 +135,27 @@ fn import_run_records_the_screened_bytes_even_if_the_path_disappears() {
         )
         .unwrap();
     assert_eq!(run, (import::sha256_hex(CT.as_bytes()), CT.len() as i64, 1));
+}
+
+#[test]
+fn malformed_signatures_and_colliding_columns_never_enter_a_smart_import_batch() {
+    let dir = Folder::new();
+    for original in [CT, STAMP, BP] {
+        let (header, rows) = original.split_once('\n').unwrap();
+        let first = header.split(',').next().unwrap().to_lowercase();
+        let mut duplicate = format!("{header}, {first} \n");
+        for row in rows.lines() {
+            duplicate.push_str(&format!("{row},other\n"));
+        }
+        let paths = [
+            dir.put("bad-signature", format!("\u{feff}\u{feff}{original}")),
+            dir.put("duplicate-column", duplicate),
+        ];
+        let scan = Scan::run(&paths, true);
+        assert_eq!(scan.files[0]["status"], "blocked");
+        assert_ne!(scan.files[1]["status"], "ready");
+        assert!(scan.batch.unwrap().is_empty());
+    }
 }
 
 #[test]

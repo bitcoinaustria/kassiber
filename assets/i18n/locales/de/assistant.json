@@ -128,7 +128,7 @@
       },
       "full_access": {
         "label": "Vollzugriff",
-        "description": "Gibt Änderungen und Netzwerkaktionen automatisch frei. Du bestätigst weiterhin jede Freigabe eines Adressbereichs, das Speichern und Auflösen von Kontogruppen, die Zuordnung von Wallets und private Links aus Tabellen."
+        "description": "Gibt Änderungen und Netzwerkaktionen automatisch frei. Du bestätigst weiterhin jede Freigabe eines Adressbereichs oder von Signern, das Speichern und Auflösen von Kontogruppen, die Zuordnung von Wallets und private Links aus Tabellen."
       },
       "notApplied": {
         "title": "Berechtigungsmodus für diese Antwort nicht geändert",
@@ -751,6 +751,8 @@
         "header_is_preamble": "Die erste Zeile ist nicht die Kopfzeile. Entferne die Zeilen darüber.",
         "attachment_not_tabular": "Fotos und PDFs laufen über den Dokumentimport auf diesem Gerät.",
         "rollback_removes_reviewed_work": "Das Zurücknehmen würde auch deine geprüften Änderungen an diesen Transaktionen löschen.",
+        "rollback_detaches_checkpoint_attachments": "Beim Zurücknehmen verlieren gespeicherte Kontostände ihre Belegverknüpfungen. Prüfe die Zuordnungen in der App.",
+        "rollback_detaches_custody_legs": "Das Zurücknehmen würde die Zuordnungen zur Verwahrung von diesen Transaktionen trennen. Ein erneuter Import stellt die Verknüpfungen nicht automatisch wieder her.",
         "nothing_to_roll_back": "Dieser Import hat keine Transaktionen mehr.",
         "nothing_ready": "Die Erkennung war sich bei keiner Zeile sicher. Prüfe das Dokument mit OCR (Aus Foto oder PDF importieren) auf der Transaktionsseite."
       },

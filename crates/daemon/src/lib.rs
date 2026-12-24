@@ -66,7 +66,8 @@ use kassiber_pytext::{loads, repr_py, strip};
 use kassiber_runtime::capabilities::daemon_capability;
 use kassiber_runtime::status::daemon_status_payload;
 use kassiber_runtime::store::{
-    Book, BookStore, Bootstrap, OwnerKind, ProjectOwner, RuntimeConfig, Secret, Unlock,
+    Book, BookContext, BookStore, Bootstrap, FinishRead, OwnerKind, ProjectOwner, RuntimeConfig,
+    Secret, Unlock,
 };
 use kassiber_runtime::BuildInfo;
 
@@ -117,6 +118,9 @@ pub struct DaemonConfig {
 /// new Rust-only kind is listed here instead of rewriting frozen recordings;
 /// every Python kind is still compared.
 pub const RUST_ONLY_KINDS: &[&str] = &[
+    "ui.projects.rename",
+    "ui.profiles.separate_plan",
+    "ui.profiles.separate",
     "ui.extensions.inspect",
     "ui.extensions.run",
     "ui.extensions.preview",
@@ -133,6 +137,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.loans.review",
     "ui.loans.apply",
     "ui.transfers.pair_options",
+    "ui.chain_analysis.follow.plan",
+    "ui.chain_analysis.follow.start",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",
     "ui.profiles.settings",
@@ -151,7 +157,9 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.inbox_apply",
     "ui.wallets.output_descriptor",
     "ui.wallets.read_public_export",
+    kassiber_wallets::transaction_bytes::KIND,
     "ui.connections.exchange.preview",
+    connections::CANCEL,
     "ui.connections.coinos.key_guide",
     "ui.connections.coinos.test",
     "ui.connections.coinos.discover",
@@ -171,6 +179,10 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.groups.options",
     "ui.wallets.groups.save",
     "ui.wallets.groups.dissolve",
+    "ui.transactions.signatures",
+    "ui.transactions.signatures.verify",
+    "ui.wallets.signers",
+    "ui.wallets.signers.rename",
     "ui.wallets.checkpoints.list",
     "ui.wallets.addresses",
     freshness::product::CHECKED_SYNC,
@@ -186,6 +198,16 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
+    // Reading the Wasabi on this computer (docs/reference/imports.md).
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
+    "ui.backends.wasabi.keys",
+    "ui.wallets.keys",
+    "ui.wallets.add_key",
+    "ui.wallets.remove_key",
+    "ui.wallets.merge",
+    "ui.rates.history.status",
+    rates::HISTORY_FETCH,
 ];
 
 /// Every kind `daemon.ready` advertises.
@@ -244,6 +266,9 @@ pub fn supported_kinds() -> Vec<&'static str> {
                 "ui.backends.electrum.test",
                 "ui.backends.http.test",
                 "ui.backends.lightning.test",
+                "ui.backends.wasabi.find",
+                "ui.backends.wasabi.history",
+                "ui.backends.wasabi.keys",
                 "ui.backends.query",
                 "ui.backends.certificate.fetch",
                 "ui.backends.certificate.trust",
@@ -297,10 +322,15 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push(workspace_reads::HEALTH_KIND);
     kinds.push("ui.workspace.freshness.run");
     kinds.extend(services::kinds().filter(|k| workspaces::KINDS.contains(k)));
-    kinds.extend(
-        services::kinds()
-            .filter(|k| profiles::KINDS.contains(k) && ["ui.profiles.reset_data"].contains(k)),
-    );
+    kinds.extend(services::kinds().filter(|k| {
+        profiles::KINDS.contains(k)
+            && [
+                "ui.profiles.reset_data",
+                "ui.profiles.separate_plan",
+                "ui.profiles.separate",
+            ]
+            .contains(k)
+    }));
     kinds.extend(projects::KINDS);
     kinds.extend(backup::KINDS);
     kinds.extend(secrets::KINDS);
@@ -344,12 +374,17 @@ pub fn supported_kinds() -> Vec<&'static str> {
     }));
     kinds.push("ui.exports.preview");
     kinds.push("ui.reports.cross_check");
-    kinds.extend(
-        wallets::KINDS
-            .iter()
-            .copied()
-            .filter(|k| ["ui.wallets.update", "ui.wallets.delete"].contains(k)),
-    );
+    kinds.extend(wallets::KINDS.iter().copied().filter(|k| {
+        [
+            "ui.wallets.update",
+            "ui.wallets.delete",
+            "ui.wallets.keys",
+            "ui.wallets.add_key",
+            "ui.wallets.remove_key",
+            "ui.wallets.merge",
+        ]
+        .contains(k)
+    }));
     kinds.push("ui.wallets.sync");
     kinds.extend_from_slice(&SUPPORTED_KINDS[1..3]);
     kinds.push("wallets.reveal_descriptor");
@@ -365,8 +400,10 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(chain_analysis_ops::DATASET_KINDS);
     // Rust only: advertised after every kind Python had.
     kinds.extend(kassiber_wallets::account_groups::KINDS);
+    kinds.extend(kassiber_wallets::signature_checks::KINDS);
     kinds.extend(checkpoints::KINDS);
     kinds.push("ui.wallets.addresses");
+    kinds.push(kassiber_wallets::transaction_bytes::KIND);
     kinds.push(freshness::product::CHECKED_SYNC);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
@@ -407,6 +444,11 @@ pub fn serve(
     };
     daemon.shutdown_resources();
     code
+}
+
+enum CheckedScope {
+    Active(BookContext),
+    Locked(Value),
 }
 
 /// Why handling a request stopped short of a response.
@@ -591,6 +633,10 @@ pub(crate) struct Daemon {
     project_root: Option<String>,
     select_project_on_open: bool,
     freshness_requests: freshness::Requests,
+    connection_reads: Vec<connections::Reading>,
+    /// The price downloads assistants and agents wait for.
+    assistant_prices: Vec<connections::Awaited>,
+    assistant_prices_started: u64,
     book: Option<Box<dyn Book>>,
     owner: Option<Box<dyn ProjectOwner>>,
     retired: Vec<Retired>,
@@ -654,6 +700,9 @@ impl Daemon {
             ai_discovery: Default::default(),
             chats: Default::default(),
             previews: Default::default(),
+            connection_reads: Vec::new(),
+            assistant_prices: Vec::new(),
+            assistant_prices_started: 0,
         }
     }
 
@@ -678,7 +727,9 @@ impl Daemon {
 
     fn run(&mut self, input: &mut Input) -> i32 {
         loop {
-            if self.reap_freshness(false).is_err() {
+            if self.reap_freshness(false).is_err()
+                || self.finish_connections(FinishRead::Poll).is_err()
+            {
                 return 1;
             }
             self.backup_sessions.expire();
@@ -705,7 +756,8 @@ impl Daemon {
             } else {
                 timeout
             };
-            let timeout = if self.freshness_requests.polling() {
+            let timeout = if self.freshness_requests.polling() || !self.connection_reads.is_empty()
+            {
                 Some(
                     timeout
                         .unwrap_or(std::time::Duration::from_millis(25))
@@ -718,7 +770,9 @@ impl Daemon {
                 continue;
             };
             let line = match chunk {
-                Chunk::Eof => return 0,
+                Chunk::Eof => {
+                    return i32::from(self.finish_connections(FinishRead::Drain).is_err())
+                }
                 Chunk::Undecodable => {
                     let details = dict([("error", s("request line is not valid UTF-8"))]);
                     let record = error_envelope(
@@ -756,7 +810,7 @@ impl Daemon {
                 // Python's loop never sees an end of input it drained here
                 // and polls forever; stop instead.
                 if chunk == Chunk::Eof {
-                    return 0;
+                    return i32::from(self.finish_connections(FinishRead::Drain).is_err());
                 }
                 continue;
             }
@@ -830,7 +884,12 @@ impl Daemon {
             let text = |value: String| dict([("type", s("text")), ("value", s(value))]);
             let (response, shutdown) = match outcome {
                 Ok(Ok(handled)) => {
-                    if logged {
+                    // A worker's terminal record carries the actual
+                    // duration of the read and its final outcome.
+                    if logged
+                        && !(handled.0.is_none()
+                            && matches!(kind,Some(Value::Str(k)) if k.as_str().is_some_and(connections::can_read)))
+                    {
                         let mut fields = vec![
                             ("kind", diagnostics::kind_field(kind)),
                             ("duration_ms", diagnostics::duration_field(started)),
@@ -1012,20 +1071,28 @@ impl Daemon {
             return Ok((Some(record), false));
         }
         let mut args = get(request, "args").cloned();
-        let exclusion_undo = kind_text == "ui.transactions.history.revert"
-            && args
-                .as_ref()
-                .and_then(|a| get(a, "require_current_exclusion"))
-                .is_some();
-        if (exclusion_undo
+        let mut checked_scope = None;
+        let guarded_undo = kind_text == "ui.transactions.history.revert"
+            && args.as_ref().is_some_and(|a| {
+                get(a, "require_current").is_some() || get(a, "require_current_exclusion").is_some()
+            });
+        if (guarded_undo
+            || kassiber_wallets::signature_checks::KINDS.contains(&kind_text.as_str())
             || matches!(
                 kind_text.as_str(),
                 "ui.wallets.read_public_export"
+                    | "ui.backends.wasabi.keys"
+                    | "ui.wallets.add_key"
+                    | "ui.wallets.remove_key"
+                    | "ui.wallets.merge"
                     | "ui.wallets.output_descriptor"
+                    | "ui.profiles.separate_plan"
+                    | "ui.profiles.separate"
                     | "ui.wallets.addresses"
                     | "ui.wallets.inbox_plan"
                     | "ui.wallets.inbox_apply"
                     | "ui.reports.private_origins"
+                    | kassiber_wallets::transaction_bytes::KIND
                     | freshness::product::CHECKED_SYNC
             ))
             && args
@@ -1049,20 +1116,31 @@ impl Daemon {
             )
             .into());
         }
-        if let Some(Value::Dict(pairs)) = &args {
+        if let Some(supplied @ Value::Dict(pairs)) = &args {
             if pairs
                 .iter()
                 .any(|(key, _)| *key == Key::from("expected_scope"))
             {
-                if let Some(locked) = self.check_expected_scope(args.as_ref(), &request_id)? {
-                    return Ok((Some(locked), false));
+                match self.resolve_expected_scope(supplied, &request_id)? {
+                    CheckedScope::Locked(locked) => return Ok((Some(locked), false)),
+                    CheckedScope::Active(scope) => checked_scope = Some(scope),
                 }
-                // These private reads recheck scope in the same SQLite
-                // snapshot as the observer.
-                if !matches!(
-                    kind_text.as_str(),
-                    "ui.wallets.addresses" | "ui.reports.private_origins"
-                ) {
+                // Private reads recheck scope in the observer snapshot. Wallet
+                // mutations also need to know that the caller bound its target.
+                if !kassiber_wallets::signature_checks::KINDS.contains(&kind_text.as_str())
+                    && !matches!(
+                        kind_text.as_str(),
+                        "ui.wallets.addresses"
+                            | "ui.reports.private_origins"
+                            | "ui.wallets.update"
+                            | "ui.profiles.separate_plan"
+                            | "ui.profiles.separate"
+                            | "ui.wallets.delete"
+                            | "ui.wallets.add_key"
+                            | "ui.wallets.remove_key"
+                            | "ui.wallets.merge"
+                    )
+                {
                     args = Some(Value::Dict(
                         pairs
                             .iter()
@@ -1404,7 +1482,11 @@ impl Daemon {
                 false,
             ));
         }
-        if kind_text == "ui.wallets.addresses" || checkpoints::KINDS.contains(&kind_text.as_str()) {
+        if matches!(
+            kind_text.as_str(),
+            "ui.wallets.addresses" | kassiber_wallets::transaction_bytes::KIND
+        ) || checkpoints::KINDS.contains(&kind_text.as_str())
+        {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }
@@ -1451,6 +1533,15 @@ impl Daemon {
         if rates::KINDS.contains(&kind_text.as_str()) {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
+            }
+            if kind_text == rates::HISTORY_FETCH {
+                let response = self.connection_request(
+                    &kind_text,
+                    args.as_ref(),
+                    request,
+                    checked_scope.as_ref(),
+                )?;
+                return Ok((response, false));
             }
             let payload = rates::run(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
             return Ok((
@@ -1531,6 +1622,7 @@ impl Daemon {
                 if kind == "ui.network.offline.set"
                     && kassiber_setup::offline::state_from_env() != Some(false)
                 {
+                    self.interrupt_offline_reads();
                     self.node.stop();
                 }
                 Ok((
@@ -1540,7 +1632,8 @@ impl Daemon {
             }
             "daemon.shutdown" => {
                 self.node.stop();
-                // Running previews answer before the daemon's last record.
+                // Running reads answer before the daemon's last record.
+                self.finish_connections(FinishRead::Cancel)?;
                 self.previews.stop();
                 Ok((
                     Some(with_request_id(
@@ -1603,6 +1696,7 @@ impl Daemon {
                     "ui.profiles.switch"
                         | "ui.profiles.create"
                         | "ui.profiles.reset_data"
+                        | "ui.profiles.separate"
                         | "ui.workspace.create"
                         | "ui.workspace.delete"
                         | "ui.onboarding.complete"
@@ -1612,10 +1706,30 @@ impl Daemon {
                     // failed lock never leaves an agent authorized on the old
                     // book after a switch succeeds.
                     self.agent_access.end_lease(true)?;
+                    self.finish_connections(FinishRead::Cancel)?;
+                }
+                if kind_text == connections::CANCEL {
+                    let result = self.cancel_setup_read(args.as_ref())?;
+                    return Ok((
+                        Some(with_request_id(success(&kind_text, result), &request_id)),
+                        false,
+                    ));
+                }
+                if connections::can_read(&kind_text) {
+                    let response = self.connection_request(
+                        &kind_text,
+                        args.as_ref(),
+                        request,
+                        checked_scope.as_ref(),
+                    )?;
+                    return Ok((response, false));
                 }
                 let payload =
                     services::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
-                if kind_text == "ui.profiles.switch" {
+                if matches!(
+                    kind_text.as_str(),
+                    "ui.profiles.switch" | "ui.profiles.separate"
+                ) {
                     self.analysis.clear();
                     // Document grants are bound to the book they were staged in.
                     self.document_sessions.clear();
@@ -1709,17 +1823,26 @@ impl Daemon {
         Ok(None)
     }
 
-    /// `args.expected_scope`: refuse a request meant for another book
-    /// before any handler runs. Returns the `auth_required` record when the
-    /// book is locked.
     fn check_expected_scope(
         &mut self,
         args: Option<&Value>,
         request_id: &RequestId,
     ) -> Result<Option<Value>, Failure> {
-        let Some(args) = args else {
-            return Ok(None);
-        };
+        let Some(args) = args else { return Ok(None) };
+        match self.resolve_expected_scope(args, request_id)? {
+            CheckedScope::Locked(locked) => Ok(Some(locked)),
+            CheckedScope::Active(_) => Ok(None),
+        }
+    }
+
+    /// `args.expected_scope`: refuse a request meant for another book
+    /// before any handler runs. Retain the checked ids for connection setup
+    /// to recheck after waiting for the writer lock.
+    fn resolve_expected_scope(
+        &mut self,
+        args: &Value,
+        request_id: &RequestId,
+    ) -> Result<CheckedScope, Failure> {
         let expected = get(args, "expected_scope").cloned().unwrap_or(Value::Null);
         let field = |key: &str| match get(&expected, key) {
             Some(Value::Str(text)) => text.as_str().map(str::to_owned),
@@ -1751,7 +1874,7 @@ impl Daemon {
         }
         if self.book.is_none() {
             if let Some(locked) = self.open_lazily(request_id)? {
-                return Ok(Some(locked));
+                return Ok(CheckedScope::Locked(locked));
             }
         }
         let current = self.book_mut()?.context()?;
@@ -1789,7 +1912,7 @@ impl Daemon {
                 return Err(stale().into());
             }
         }
-        Ok(None)
+        Ok(CheckedScope::Active(current))
     }
 
     fn book_mut(&mut self) -> Result<&mut Box<dyn Book>, AppError> {
@@ -2017,6 +2140,7 @@ impl Daemon {
         // closing the book or switching projects.
         self.agent_access.end_lease(true)?;
         self.reap_freshness(true)?;
+        self.finish_connections(FinishRead::Cancel)?;
         self.previews.stop();
         if let Some(mut book) = self.book.take() {
             if let Err(error) = book.close() {
@@ -2036,6 +2160,7 @@ impl Daemon {
         // still close the local book and wipe the passphrase even if broker
         // confirmation fails so the local desktop never stays unlocked.
         let lease_result = self.agent_access.end_lease(true);
+        self.finish_connections(FinishRead::Cancel)?;
         self.reap_freshness(true)?;
         self.previews.stop();
         self.stop_watch_worker(true)?;
@@ -2138,6 +2263,7 @@ impl Daemon {
     /// The `finally` of Python's `run`: forget the passphrase, close the
     /// book, and release ownership.
     fn shutdown_resources(&mut self) {
+        let _ = self.finish_connections(FinishRead::Cancel);
         self.previews.stop();
         let _ = self.stop_watch_worker(false);
         self.analysis.clear();

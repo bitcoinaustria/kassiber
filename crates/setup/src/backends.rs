@@ -412,6 +412,16 @@ fn sql_value(v: &Value) -> Result<SqlValue> {
         }
     })
 }
+/// Create the backend of a wallet inside the caller's write reservation.
+/// The caller publishes its re-merged config only after the wallet commits.
+pub fn create_in_lock(
+    lock: &kassiber_store::WriteLock<'_>,
+    args: &Value,
+    sources: &dyn Sources,
+) -> Result<()> {
+    create(lock, args, sources).map(drop)
+}
+
 fn create(conn: &Connection, args: &Value, sources: &dyn Sources) -> Result<Value> {
     let name = kassiber_pytext::strip(&text(args, "name")).to_lowercase();
     if name.is_empty() {
@@ -655,7 +665,7 @@ fn wallet_refs(conn: &Connection, name: &str) -> Result<Value> {
     let mut refs = vec![];
     for row in rows(conn,"SELECT w.label AS wallet_label,p.label AS profile_label,ws.label AS workspace_label,w.config_json FROM wallets w JOIN profiles p ON p.id=w.profile_id JOIN workspaces ws ON ws.id=w.workspace_id ORDER BY ws.label,p.label,w.label",[])? {
         let config=object(value(&row,"config_json"));
-        let direct=string(value(&config,"backend")).as_deref()==Some(name);
+        let direct=string(value(&config,"backend")).is_some_and(|v|v.to_lowercase()==name);
         let routes=match value(&config,"btcpay_provenance") {Value::List(v)=>v.iter().any(|r|matches!(r,Value::Dict(_))&&string(value(r,"backend")).is_some_and(|v|v.to_lowercase()==name)),_=>false};
         if direct||routes {refs.push(s(format!("{}/{}/{}",text(&row,"workspace_label"),text(&row,"profile_label"),text(&row,"wallet_label"))));}
     }

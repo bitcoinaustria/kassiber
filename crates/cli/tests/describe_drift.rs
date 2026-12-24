@@ -212,6 +212,12 @@ fn python_catalog() -> Value {
         arguments.push(fee_flag.clone());
     }
     for command in commands.iter_mut() {
+        if get(command, "kind") == Some(&Value::Str("imports.rollback".into())) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(kassiber_pytext::loads(r#"{"name":"plan_digest","flags":["--plan-digest"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Use the plan_digest from the reviewed rollback preview with --confirm"}"#).unwrap());
+        }
         if matches!(get(command, "kind"), Some(Value::Str(kind)) if matches!(kind.as_str(), Some("profiles.create" | "profiles.set")))
         {
             let Value::List(arguments) = field(command, "arguments") else {
@@ -440,7 +446,36 @@ fn registry_catalog() -> Value {
         4,
         "the book environment choices"
     );
+    // The Lightning result reads the synced book over whole days instead of
+    // asking the node for a window (docs/reference/lightning-opsec.md#the-lightning-result).
+    let window = |flag: &str, help: &str| {
+        let name = flag.trim_start_matches('-').replace('-', "_");
+        format!("\"name\": \"{name}\",\n            \"flags\": [\n              \"{flag}\"\n            ],\n            \"positional\": false,\n            \"required\": false,\n            \"repeatable\": false,\n            \"choices\": null,\n            \"secret_input\": false,\n            \"help\": \"{help}\"")
+    };
+    let days = window(
+        "--window-days",
+        "Routing window in days (1-365, default 30).",
+    );
+    assert_eq!(text.matches(&days).count(), 2, "the Lightning window");
+    let range = [
+        window(
+            "--start",
+            "First UTC day to include, YYYY-MM-DD (default: the node's first record)",
+        ),
+        window(
+            "--end",
+            "Last UTC day to include, YYYY-MM-DD (default: the last sync)",
+        ),
+    ]
+    .join("}, {");
     let text = text
+        // `rates sync` comes before `rates rebuild`, which has the same text.
+        .replacen(
+            "Rate source (coinbase-exchange, mempool, kraken-csv, coingecko)",
+            kassiber_cli::spec::RATES_SYNC_SOURCE_HELP,
+            1,
+        )
+        .replace(&days, &range)
         .replace("Maximum tool-loop iterations per turn (default: 16 for review, 8 otherwise).", kassiber_cli::spec::TOOL_LOOP_HELP)
         .replace(
             "Tax country for the book (CLI profile; currently supported: generic, at)",

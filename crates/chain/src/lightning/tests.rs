@@ -7,48 +7,26 @@ use std::sync::{
 };
 use std::time::Duration;
 
-pub(super) fn projected(snapshot: ProfitabilitySnapshot) -> Value {
-    dict([
-        (
-            "channels",
-            Value::List(
-                snapshot
-                    .channels
-                    .into_iter()
-                    .map(|c| {
-                        dict([
-                            ("id", Value::Str(c.id)),
-                            ("peer_alias", Value::Str(c.peer_alias)),
-                            ("capacity_sat", Value::Int(c.capacity_sat)),
-                            (
-                                "earned_routing_sat",
-                                c.earned_routing_sat.map(Value::Int).unwrap_or(Value::Null),
-                            ),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        (
-            "routing",
-            snapshot
-                .routing
-                .map(|r| {
-                    dict([
-                        ("window_label", Value::from(r.window_label.as_str())),
-                        ("routing_revenue_sat", Value::Int(r.routing_revenue_sat)),
-                        ("payment_cost_sat", Value::Int(r.payment_cost_sat)),
-                        ("rebalance_cost_sat", Value::Int(r.rebalance_cost_sat)),
-                        ("onchain_cost_sat", Value::Int(r.onchain_cost_sat)),
-                        ("net_profit_sat", Value::Int(r.net_profit_sat)),
-                        ("forward_count", Value::Int(r.forward_count.into())),
-                        ("payment_count", Value::Int(r.payment_count.into())),
-                        ("rebalance_count", Value::Int(r.rebalance_count.into())),
-                    ])
-                })
-                .unwrap_or(Value::Null),
-        ),
-    ])
+/// A frozen snapshot without the earnings it used to carry: they are read from
+/// the synced book now (docs/reference/lightning-opsec.md#the-lightning-result).
+pub(super) fn without_earnings(snapshot: &Value) -> Value {
+    fn drop(value: &mut Value) {
+        match value {
+            Value::Dict(fields) => {
+                fields.retain(|(key, _)| {
+                    !["routing", "earnedRoutingSat", "forwardCount"]
+                        .iter()
+                        .any(|gone| *key == kassiber_pyjson::Key::from(*gone))
+                });
+                fields.iter_mut().for_each(|(_, value)| drop(value));
+            }
+            Value::List(rows) => rows.iter_mut().for_each(drop),
+            _ => {}
+        }
+    }
+    let mut snapshot = snapshot.clone();
+    drop(&mut snapshot);
+    snapshot
 }
 
 /// The 581 frozen LND vectors: snapshot, AI snapshot and projection, plus
@@ -132,17 +110,12 @@ fn check_vector(case: &Value, result: Result<NodeSnapshot>, requests: &[String])
         let snapshot = result.unwrap();
         assert_eq!(
             snapshot.to_dict(),
-            field(case, "snapshot").clone(),
+            without_earnings(field(case, "snapshot")),
             "{name}"
         );
         assert_eq!(
             snapshot.to_ai_dict(),
-            field(case, "ai_snapshot").clone(),
-            "{name}"
-        );
-        assert_eq!(
-            projected(snapshot.profitability()),
-            field(case, "expected").clone(),
+            without_earnings(field(case, "ai_snapshot")),
             "{name}"
         );
     }
@@ -194,7 +167,6 @@ pub(super) fn action() -> ReportAction {
         profile_id: "profile".into(),
         connection_id: "lnd-wallet".into(),
         window_days: 30,
-        export_file: None,
     }
 }
 // Generous budgets: a loopback `connect()` to the fake node occasionally
@@ -236,7 +208,7 @@ fn lnd_report_construction_and_refusals_make_no_attempts() {
 }
 
 #[test]
-fn lnd_report_consent_binds_book_profile_connection_window_export_and_credentials() {
+fn lnd_report_consent_binds_book_profile_connection_window_and_credentials() {
     let gate = gate();
     let original = LndReportClient::new(
         &config("http://must-not-resolve.invalid"),
@@ -261,9 +233,6 @@ fn lnd_report_consent_binds_book_profile_connection_window_export_and_credential
     changes.push((a, config("http://must-not-resolve.invalid")));
     let mut a = action();
     a.window_days = 31;
-    changes.push((a, config("http://must-not-resolve.invalid")));
-    let mut a = action();
-    a.export_file = Some("target/disposable.csv".into());
     changes.push((a, config("http://must-not-resolve.invalid")));
     let mut c = config("http://must-not-resolve.invalid");
     c["token"] = json!("ccdd");
@@ -320,7 +289,7 @@ fn lnd_checked_report_refuses_between_reads_and_before_return() {
         let client = LndReportClient::new(&config(node.base()), gate(), "test", action()).unwrap();
         let consent = Consent::explicit_trigger(client.request());
         let mut checks = 0;
-        let result = client.fetch_checked(Some(&consent), deadline(), || {
+        let result = client.snapshot_checked(Some(&consent), deadline(), || {
             checks += 1;
             if checks == stop {
                 Err(AppError::new("interaction_required", "scope changed"))
@@ -338,7 +307,7 @@ fn lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary() {
     let now = 2_000_000_000i64;
     let start = now - 30 * 86400;
     let replies = vec![
-        json!({"best_header_timestamp":now,"identity_pubkey":"operator-secret"}),
+        json!({"best_header_timestamp":now,"identity_pubkey":"02operator"}),
         json!({"confirmed_balance":"5"}),
         json!({"balance":"5"}),
         json!({}),
@@ -385,15 +354,6 @@ fn lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary() {
             deadline(),
         )
         .unwrap();
-    let routing = snapshot.routing.as_ref().unwrap();
-    assert_eq!(routing.routing_revenue_sat, 5.into());
-    assert_eq!(routing.payment_cost_sat, 4.into());
-    assert_eq!(routing.net_profit_sat, 1.into());
-    assert_eq!(routing.forward_count, 4);
-    assert_eq!(routing.payment_count, 3);
-    assert_eq!(routing.rebalance_cost_sat, 0.into());
-    assert_eq!(routing.rebalance_count, 0);
-    assert_eq!(routing.onchain_cost_sat, 0.into());
     assert_eq!(snapshot.channels.len(), 2);
     assert_eq!(
         snapshot.channels[0].peer_alias,
@@ -403,8 +363,6 @@ fn lnd_report_acquisition_pins_requests_window_rounding_and_discard_boundary() {
         snapshot.channels[0].capacity_sat,
         BigInt::from(9_007_199_254_740_993u64)
     );
-    assert_eq!(snapshot.channels[0].earned_routing_sat, Some(2.into()));
-    assert_eq!(snapshot.channels[1].earned_routing_sat, Some(1.into()));
     let safe = format!("{snapshot:?}");
     for forbidden in [
         "secret",
@@ -565,4 +523,268 @@ fn lnd_report_policy_change_after_final_resource_refuses_optional_aliases_and_pr
         assert_eq!(result.unwrap_err().code, "network_egress_disabled");
         assert_eq!(node.requests().len(), 9);
     }
+}
+
+/// LND 0.18 puts its lookup error where a peer's name belongs when the peer
+/// is not in its graph; the channel then shows the resolved alias or key.
+#[test]
+fn lnd_alias_lookup_errors_are_no_peer_name() {
+    let error = "unable to lookup peer alias: alias for node not found";
+    let row = |private: bool| {
+        kassiber_pytext::loads(
+            &json!({"chan_id": "7", "peer_alias": error, "remote_pubkey": "02ab", "private": private,
+                    "capacity": "5"})
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let none = BTreeMap::new();
+    let known = BTreeMap::from([(PyStr::from("02ab"), PyStr::from("ACINQ"))]);
+    let name = |private, aliases: &BTreeMap<PyStr, PyStr>| {
+        lnd_channel(&row(private), false, &BTreeMap::new(), aliases)
+            .unwrap()
+            .peer_alias
+    };
+    assert_eq!(name(false, &none), "02ab".into());
+    assert_eq!(name(true, &none), "private peer".into());
+    assert_eq!(name(true, &known), "ACINQ".into());
+    let forward = kassiber_pytext::loads(
+        &json!({"timestamp": "1800000000", "chan_id_in": "7", "chan_id_out": "8",
+                "peer_alias_in": error, "peer_alias_out": "ACINQ"})
+        .to_string(),
+    )
+    .unwrap();
+    let forward = lnd_forward(&forward).unwrap();
+    assert_eq!(forward.in_peer_alias, "7".into());
+    assert_eq!(forward.out_peer_alias, "ACINQ".into());
+}
+
+/// LND 0.18's answer after a force close it started: the delayed output is
+/// in both balances but came back once. HTLCs are locked on top of it.
+#[test]
+fn lnd_local_force_close_returns_its_delayed_output_once() {
+    let returned = |close_type: &str, settled: &str, locked: &str| {
+        let point = "0889027fa33e0877cca18cda59bf3c512345e2307cb78808f3774ab073a6a8cc:0";
+        let row = json!({
+            "channel_point": point, "chan_id": "168225279115264", "capacity": "1500000",
+            "closing_tx_hash": "0bc453116936fbbcb26592101d3988b93c42d1c3afb042899cbddc4ecc96d228",
+            "open_initiator": "INITIATOR_LOCAL", "close_type": close_type,
+            "settled_balance": settled, "time_locked_balance": locked,
+        });
+        let row = kassiber_pytext::loads(&row.to_string()).unwrap();
+        let records = lnd_channel_records(&[], &[row], &"regtest".into()).unwrap();
+        let closed = records
+            .iter()
+            .find(|r| *field(r, "tag") == Value::from("channel_close"))
+            .unwrap();
+        integer(field(closed, "amount_msat")).unwrap()
+    };
+    let sat = |n: u64| BigInt::from(n * 1000);
+    assert_eq!(
+        returned("LOCAL_FORCE_CLOSE", "1496530", "1496530"),
+        sat(1_496_530)
+    );
+    assert_eq!(
+        returned("LOCAL_FORCE_CLOSE", "1496530", "1546530"),
+        sat(1_546_530)
+    );
+    assert_eq!(
+        returned("REMOTE_FORCE_CLOSE", "1496530", "50000"),
+        sat(1_546_530)
+    );
+    assert_eq!(
+        returned("COOPERATIVE_CLOSE", "1999301", "0"),
+        sat(1_999_301)
+    );
+}
+
+/// The rows `lnd_earning_records` stores as `kind tag channel fee amount`,
+/// the values in whole satoshis; `?` marks an unknown fee.
+fn earned(records: &[Value]) -> Vec<String> {
+    let sat = |row: &Value, key: &str| integer(field(row, key)).unwrap() / 1000u32;
+    let mut lines: Vec<_> = records
+        .iter()
+        .map(|row| {
+            let channel = ["channel_id", "account"]
+                .iter()
+                .find_map(|key| optional_text(field(row, key)))
+                .map_or_else(|| "-".to_owned(), |id| py_str(&Value::Str(id)));
+            let fee = if *field(row, "status") == Value::from("unknown") {
+                "?".to_owned()
+            } else {
+                sat(row, "fee_msat").to_string()
+            };
+            format!(
+                "{} {} {} {fee} {}",
+                py_str(field(row, "record_type")),
+                py_str(field(row, "tag")),
+                channel.trim_start_matches("0a"),
+                sat(row, "amount_msat"),
+            )
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// An LND 0.18 node's answers after one transaction opened two channels, one
+/// of them closed cooperatively, the other by the node's own force close with
+/// a later sweep, and one payment it sent to itself. Every cost is the node's
+/// own arithmetic: nothing is assumed, and what it cannot say is unknown.
+#[test]
+fn lnd_channel_costs_come_from_its_wallet_transactions_and_are_never_assumed() {
+    let load = |value: Json| match kassiber_pytext::loads(&value.to_string()).unwrap() {
+        Value::List(rows) => rows,
+        _ => panic!("rows"),
+    };
+    let id = |fill: &str| fill.repeat(32);
+    let (funding, coop, force, sweep) = (id("0a"), id("0b"), id("0c"), id("0d"));
+    let outputs = |amounts: &[u64]| {
+        amounts
+            .iter()
+            .enumerate()
+            .map(|(i, a)| json!({"output_index": i.to_string(), "amount": a.to_string()}))
+            .collect::<Vec<_>>()
+    };
+    let transactions = load(json!([
+        {"tx_hash": funding, "total_fees": "1783", "time_stamp": "1800000000",
+         "output_details": outputs(&[1_500_000, 2_000_000])},
+        {"tx_hash": coop, "total_fees": "0", "time_stamp": "1800086400",
+         "output_details": outputs(&[1_999_301])},
+        {"tx_hash": force, "total_fees": "0", "time_stamp": "1800086400",
+         "output_details": outputs(&[330, 1_496_530])},
+        {"tx_hash": sweep, "total_fees": "0", "time_stamp": "1800172800",
+         "output_details": outputs(&[1_489_855]),
+         "previous_outpoints": [{"outpoint": format!("{force}:1"), "is_our_output": false}]},
+    ]));
+    let closed = load(json!([
+        {"channel_point": format!("{funding}:0"), "chan_id": "168225279115264", "capacity": "1500000",
+         "closing_tx_hash": force, "open_initiator": "INITIATOR_LOCAL", "close_type": "LOCAL_FORCE_CLOSE",
+         "settled_balance": "1496530", "time_locked_balance": "1496530",
+         "resolutions": [{"resolution_type": "COMMIT", "outcome": "CLAIMED", "amount_sat": "1496530",
+                          "sweep_txid": sweep, "outpoint": {"txid_str": force, "output_index": 1}}]},
+        {"channel_point": format!("{funding}:1"), "chan_id": "168225279115265", "capacity": "2000000",
+         "closing_tx_hash": coop, "open_initiator": "INITIATOR_LOCAL", "close_type": "COOPERATIVE_CLOSE",
+         "settled_balance": "1999301", "time_locked_balance": "0"},
+        // The peer's channel, closed with nothing on this side.
+        {"channel_point": "drained:0", "chan_id": "0", "capacity": "700000", "closing_tx_hash": id("0e"),
+         "open_initiator": "INITIATOR_REMOTE", "close_type": "COOPERATIVE_CLOSE",
+         "settled_balance": "0", "time_locked_balance": "0"},
+        {"channel_point": "never:0", "chan_id": "0", "capacity": "800000", "closing_tx_hash": "",
+         "open_initiator": "INITIATOR_LOCAL", "close_type": "FUNDING_CANCELED",
+         "settled_balance": "0", "time_locked_balance": "0"},
+    ]));
+    let open = load(json!([
+        {"channel_point": "remote:0", "chan_id": "139637976793088", "capacity": "5000000",
+         "initiator": false, "private": true, "peer_alias": "Their name", "local_balance": "1000",
+         "commit_fee": "2811", "pending_htlcs": [{"incoming": false, "amount": "50"}],
+         "active": true, "remote_balance": "4990000",
+         "local_constraints": {"chan_reserve_sat": "1001"},
+         "remote_constraints": {"chan_reserve_sat": "50000"}},
+        // It closed between the two reads and is in both answers.
+        {"channel_point": format!("{funding}:1"), "chan_id": "168225279115265", "capacity": "2000000",
+         "initiator": true, "local_balance": "1999301", "commit_fee": "699"},
+    ]));
+    let balance = kassiber_pytext::loads(r#"{"total_balance": "250000"}"#).unwrap();
+    let hash = id("ab");
+    let part = |channel: &str, fee: &str| {
+        json!({"status": "SUCCEEDED", "resolve_time_ns": "1800000000000000000", "route": {
+            "total_fees_msat": fee, "total_amt_msat": "75000000",
+            "hops": [{"chan_id": channel, "pub_key": "route-secret"},
+                     {"chan_id": "9", "pub_key": "route-secret"}]}})
+    };
+    let mut history = LndWalletHistory {
+        network: "regtest".into(),
+        payments: load(json!([
+            {"payment_hash": hash, "status": "SUCCEEDED", "value_msat": "149000000", "fee_msat": "7000",
+             "htlcs": [part("139637976793088", "4000"), part("168225279115265", "3000"),
+                       {"status": "FAILED", "route": {"total_fees_msat": "99000"}}]},
+            {"payment_hash": id("cd"), "status": "SUCCEEDED", "value_msat": "5000", "fee_msat": "9000",
+             "htlcs": [part("139637976793088", "9000")]},
+        ])),
+        invoices: load(json!([{"r_hash": hash, "state": "SETTLED"}])),
+        forwards: load(json!([
+            {"timestamp": "1800000000", "chan_id_out": "139637976793088", "fee_msat": "900",
+             "amt_out_msat": "1000000"},
+            {"timestamp": "1800000001", "chan_id_out": "139637976793088", "fee_msat": "1100",
+             "amt_out_msat": "1000000"},
+        ])),
+    };
+    let records = |transactions: Option<&[Value]>, history: &LndWalletHistory| {
+        let channels = LndChannels {
+            open: &open,
+            closed: &closed,
+            transactions,
+            onchain: transactions.map(|_| &balance),
+        };
+        lnd_earning_records(history, &channels, "2027-02-01T00:00:00Z").unwrap()
+    };
+    let known = records(Some(&transactions), &history);
+    assert_eq!(
+        earned(&known),
+        [
+            // Capacity less the payouts, and the anchor nobody swept.
+            "channel_cost close :0 3470 0",
+            "channel_cost close :1 699 0",
+            // Half each: one transaction paid 1,783 sat for both.
+            "channel_cost open :0 891 0",
+            "channel_cost open :1 891 0",
+            "channel_cost sweep :0 6675 0",
+            // Payout and cost together are what each channel held.
+            "channel_funds close :0 0 -1500000",
+            "channel_funds close :1 0 -2000000",
+            "channel_funds open :0 0 1500000",
+            "channel_funds open :1 0 2000000",
+            "channel_state local :0 0 1500000",
+            "channel_state local :1 0 2000000",
+            "channel_state remote drained:0 0 700000",
+            "channel_state remote remote:0 0 5000000",
+            // Two fees, one of them under a satoshi, add up before rounding.
+            "forward_day  127x1x0 2 2000",
+            // The reserve is the opener's; what is in flight is still ours.
+            "node_funds  - 0 1050",
+            "rebalance_day  127x1x0 4 75000",
+            "rebalance_day  153x1x1 3 75000",
+        ]
+    );
+    let raw = |kind: &str, records: &[Value]| -> Vec<String> {
+        records
+            .iter()
+            .filter(|row| *field(row, "record_type") == Value::from(kind))
+            .map(|row| py_str(field(row, "raw_json")))
+            .collect()
+    };
+    // Nothing below the reserve can be sent, and a closed channel holds
+    // nothing any more.
+    assert_eq!(
+        raw("channel_state", &known),
+        [
+            r#"{"active": true, "receive": 4940000000, "send": 0}"#,
+            "{}",
+            "{}",
+            "{}"
+        ]
+    );
+    assert_eq!(raw("node_funds", &known), [r#"{"onchain": 250000000}"#]);
+    assert_eq!(raw("node_funds", &records(None, &history)), ["{}"]);
+    let stored = kassiber_pyjson::dumps(&Value::List(known), &Default::default()).unwrap();
+    for private in ["route-secret", "Their name", hash.as_str()] {
+        assert!(!stored.contains(private), "{private}");
+    }
+    // A macaroon without on-chain reads.
+    history.payments.clear();
+    let unknown: Vec<_> = earned(&records(None, &history))
+        .into_iter()
+        .filter(|line| line.starts_with("channel_cost"))
+        .collect();
+    assert_eq!(
+        unknown,
+        [
+            "channel_cost close :0 ? 0",
+            "channel_cost close :1 ? 0",
+            "channel_cost open :0 ? 0",
+            "channel_cost open :1 ? 0",
+            "channel_cost sweep :0 ? 0",
+        ]
+    );
 }

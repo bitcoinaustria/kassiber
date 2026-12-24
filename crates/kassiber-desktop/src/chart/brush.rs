@@ -8,7 +8,7 @@
 //! the plot following every frame; a plot zoom or pan moves the window; the range chips put it
 //! at their period, and Reset zoom or a double-click returns it there.
 
-use rune::{Color, Cursor, Cx, El, KeyEvent, Phase, Shape, Tx, el, row, text};
+use rune::{Color, Cx, El, KeyEvent, Phase, Shape, Tx, el};
 
 use super::data::{BRUSH_MIN_WINDOW_MS, DAY_MS, Win};
 use super::interact::pan_win;
@@ -17,15 +17,10 @@ use crate::app::App;
 use crate::format::Day;
 use crate::theme::Tk;
 
+use crate::ui::navigator;
 pub use crate::ui::navigator::H;
-use crate::ui::navigator::{self, TRACK_TINT};
 /// Time slices of the mini line (about one per two points of track at full width).
 pub const MINI_BUCKETS: usize = 480;
-/// Half the limiter's grab width.
-const GRAB: f32 = 8.0;
-/// The drawn limiter grip.
-const GRIP_W: f32 = 6.0;
-const GRIP_H: f32 = 18.0;
 
 /// The track's horizontal geometry: the history's first to last moment over `[x0, x1]`,
 /// aligned with the plot's frame.
@@ -187,7 +182,15 @@ impl Nav {
 }
 
 /// The navigator: track, mini line, window and limiters.
-pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing: Color) -> El {
+pub fn brush(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    g: &Geo,
+    frame: super::plot::Frame,
+    view: View,
+    backing: Color,
+) -> El {
     let v = view as usize;
     let key = if view == View::Expanded {
         "chart-brush-x"
@@ -195,10 +198,10 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing:
         "chart-brush"
     };
     let w = cx.layout_size(key).map(|s| s[0]).unwrap_or(900.0);
-    // Edge to edge with the plot's frame (`Frame::left` / `right`).
-    let margin = if view == View::Expanded { 72.0 } else { 68.0 };
     let times = &g.display_times;
-    let (x0, x1) = (margin, (w - margin).max(margin + 2.0));
+    // Edge to edge with the plot's frame.
+    let x0 = frame.left;
+    let x1 = (w - (frame.w - frame.right)).max(x0 + 2.0);
     let track = Track {
         x0,
         x1,
@@ -237,63 +240,23 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing:
         }
     };
     let lx = |t: f64| track.x(t) - x0;
-    let mut shape = Shape::new();
-    let mut line: Vec<[f32; 2]> = Vec::with_capacity(g.mini.len() * 2);
-    let area = tk.chart_btc.alpha(0.12);
-    for (i, &(t, b)) in g.mini.iter().enumerate() {
-        let (x, y) = (lx(t), yv(b));
-        if let Some(prev) = line.last().copied() {
-            line.push([x, prev[1]]);
-            if x > prev[0] {
-                shape = shape.fill(
-                    vec![[prev[0], prev[1]], [x, prev[1]], [x, H], [prev[0], H]],
-                    area,
-                );
-            }
-        }
-        line.push([x, y]);
-        if i + 1 == g.mini.len() && x < tw {
-            shape = shape.fill(vec![[x, y], [tw, y], [tw, H], [x, H]], area);
-            line.push([tw, y]);
-        }
-    }
-    // Opaque, or Rune triangulates the whole line on the CPU each frame (`plot::over_card`):
-    // composited over the track's tint on the surface behind it.
-    let track_bg = super::plot::over_card(tk.muted.alpha(TRACK_TINT), backing);
-    shape = shape.stroke_with(
-        line,
-        false,
-        1.0,
-        rune::LineCap::Butt,
-        super::plot::over_card(
-            tk.chart_btc.alpha(0.55),
-            super::plot::over_card(area, track_bg),
-        ),
-    );
-    let mut labels: Vec<El> = Vec::new();
-    let scale_ink = tk.muted_fg.alpha(0.75);
+    let points: Vec<_> = g.mini.iter().map(|&(t, b)| [lx(t), yv(b)]).collect();
+    let shape = navigator::line(tk, Shape::new(), &points, tw, backing);
     let (_, marks) = super::axes::time_ticks(track.t0, track.t1, tw, 12);
-    for (t, label) in marks {
-        let x = lx(t);
-        shape = shape.line(
-            [x, 0.0],
-            [x, H],
-            1.0,
-            rune::LineCap::Butt,
-            tk.border.alpha(tk.border.a * 0.6),
-        );
-        labels.push(
-            text(label)
-                .font(tk.px(9.0, 500.0).lh(10.0))
-                .color(scale_ink)
-                .absolute(x + 3.0, 2.0)
-                .inert(),
-        );
-    }
-    let edge = tk.chart_btc;
-    let track_el = navigator::track(tk, shape, tw, sx - x0, ex - x0, 0.)
-        .absolute(x0, 0.0)
-        .children(labels);
+    let (shape, labels) = navigator::scale(
+        tk,
+        shape,
+        marks.into_iter().map(|(t, label)| (lx(t), label)),
+    );
+    let frame = navigator::Frame {
+        x0,
+        width: tw,
+        start: sx,
+        end: ex,
+        held: drag.map(|d| d.part),
+        pressed: app.chart.track_press[v].is_some(),
+    };
+    let track_el = navigator::track(tk, shape, &frame).children(labels);
 
     // A window edge's day (the balance points sit at the end of their day).
     let date = |t: f64| Day::from_epoch_days((t / DAY_MS).floor() as i64).long_ui();
@@ -302,140 +265,56 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing:
         s.chart.track_press[v] = None;
         tx.instant();
     };
-    let held = drag.map(|d| d.part);
-    // A limiter: a slim grip on the window's edge in a generous grab area.
-    // Wide, the grips sit on the window's edges and the body lies between their grab areas.
-    // Narrower than that, the body covers the window (at least 10 pt, so it can still be slid)
-    // and the grips move just outside it; the edges stay drawn where the window is.
-    let narrow = ex - sx < 2.0 * GRAB + 12.0;
-    let (body_l, body_r, gs, ge, grip_s, grip_e) = if narrow {
-        let (mid, half) = ((sx + ex) / 2.0, ((ex - sx) / 2.0).max(5.0));
-        (
-            mid - half,
-            mid + half,
-            mid - half - GRAB,
-            mid + half + GRAB,
-            2.0 * GRAB - GRIP_W - 1.0,
-            1.0,
-        )
-    } else {
-        (
-            sx + GRAB,
-            ex - GRAB,
-            sx,
-            ex,
-            GRAB - GRIP_W / 2.0,
-            GRAB - GRIP_W / 2.0,
-        )
+    let attach = |part: BrushPart, el: El| {
+        let el = el.on_drag(nav.drag(part)).on_double_press(reset);
+        match part {
+            BrushPart::Track => el,
+            BrushPart::Window => el
+                .label(strings::brush_window())
+                .a11y_value(format!("{} \u{2013} {}", date(win.lo), date(win.hi)))
+                .range_value(
+                    days_from_start(win.lo),
+                    0.0,
+                    (total_days - days_from_start(win.hi) + days_from_start(win.lo)).max(0.0),
+                )
+                .range_step(1.0)
+                // Left / Right slide a tenth of the window (Page Up / Down a whole one), Shift
+                // half; Home / End to either end of the history.
+                .on_step(move |s: &mut App, delta: i32, tx: &mut Tx| {
+                    nav.step_window(s, delta as f64 * 0.1);
+                    tx.instant();
+                })
+                .on_step_limit(move |s: &mut App, max: bool, tx: &mut Tx| {
+                    let (w, tr) = (nav.win, nav.track);
+                    let by = if max { tr.t1 - w.hi } else { tr.t0 - w.lo };
+                    nav.apply(s, pan_win(tr.t0, tr.t1, w, by));
+                    tx.instant();
+                })
+                .on_key(nav.shift_key(part)),
+            _ => {
+                let start = part == BrushPart::Start;
+                let at = if start { win.lo } else { win.hi };
+                el.label(if start {
+                    strings::brush_start()
+                } else {
+                    strings::brush_end()
+                })
+                .a11y_value(date(at))
+                .range_value(days_from_start(at), 0.0, total_days)
+                .range_step(1.0)
+                .on_step(move |s: &mut App, delta: i32, tx: &mut Tx| {
+                    nav.step_edge(s, part, delta as f64, None);
+                    tx.instant();
+                })
+                .on_step_limit(move |s: &mut App, max: bool, tx: &mut Tx| {
+                    let to = if max { nav.track.t1 } else { nav.track.t0 };
+                    nav.step_edge(s, part, 0.0, Some(to));
+                    tx.instant();
+                })
+                .on_key(nav.shift_key(part))
+            }
+        }
     };
-    let limiter = |x: f32, which: BrushPart| {
-        let start = which == BrushPart::Start;
-        let at = if start { win.lo } else { win.hi };
-        let active = held == Some(which);
-        el().key(format!(
-            "brush-traveller-{v}-{}",
-            if start { "start" } else { "end" }
-        ))
-        .absolute(x - GRAB, 0.0)
-        .size(2.0 * GRAB, H)
-        .cursor(Cursor::ResizeColumn)
-        .role("slider")
-        .label(if start {
-            strings::brush_start()
-        } else {
-            strings::brush_end()
-        })
-        .a11y_value(date(at))
-        .range_value(days_from_start(at), 0.0, total_days)
-        .range_step(1.0)
-        .focusable(true)
-        .on_step(move |s: &mut App, delta: i32, tx: &mut Tx| {
-            nav.step_edge(s, which, delta as f64, None);
-            tx.instant();
-        })
-        .on_step_limit(move |s: &mut App, max: bool, tx: &mut Tx| {
-            nav.step_edge(
-                s,
-                which,
-                0.0,
-                Some(if max { nav.track.t1 } else { nav.track.t0 }),
-            );
-            tx.instant();
-        })
-        .on_key(nav.shift_key(which))
-        .on_drag(nav.drag(which))
-        .on_double_press(reset)
-        .child(
-            el().absolute(if start { grip_s } else { grip_e }, (H - GRIP_H) / 2.0)
-                .size(GRIP_W, GRIP_H)
-                .radius(GRIP_W / 2.0)
-                .fill(if active { edge } else { tk.background })
-                .border(1.0, edge)
-                .inert(),
-        )
-    };
-    let window_held = held == Some(BrushPart::Window);
-    let window = el()
-        .key(format!("brush-window-{v}"))
-        .absolute(body_l, 0.0)
-        .size((body_r - body_l).max(0.0), H)
-        .cursor(if window_held {
-            Cursor::Grabbing
-        } else {
-            Cursor::Grab
-        })
-        .role("slider")
-        .label(strings::brush_window())
-        .a11y_value(format!("{} \u{2013} {}", date(win.lo), date(win.hi)))
-        .range_value(
-            days_from_start(win.lo),
-            0.0,
-            (total_days - days_from_start(win.hi) + days_from_start(win.lo)).max(0.0),
-        )
-        .range_step(1.0)
-        .focusable(true)
-        // Left / Right slide a tenth of the window (Page Up / Down a whole one), Shift half;
-        // Home / End to either end of the history.
-        .on_step(move |s: &mut App, delta: i32, tx: &mut Tx| {
-            nav.step_window(s, delta as f64 * 0.1);
-            tx.instant();
-        })
-        .on_step_limit(move |s: &mut App, max: bool, tx: &mut Tx| {
-            let w = nav.win;
-            nav.apply(
-                s,
-                pan_win(
-                    nav.track.t0,
-                    nav.track.t1,
-                    w,
-                    if max {
-                        nav.track.t1 - w.hi
-                    } else {
-                        nav.track.t0 - w.lo
-                    },
-                ),
-            );
-            tx.instant();
-        })
-        .on_key(nav.shift_key(BrushPart::Window))
-        .on_drag(nav.drag(BrushPart::Window))
-        .on_double_press(reset);
-    // The rest of the track: a press there brings the window to it. Until the pointer moves
-    // away it stays on top of the window it brought, so the second click of a double-click
-    // lands on it too (a double-click pairs presses on one element) and resets the range.
-    let pressed = app.chart.track_press[v].is_some();
-    let rest = el()
-        .key(format!("brush-track-{v}"))
-        .absolute(x0, 0.0)
-        .size(tw, H)
-        .cursor(if pressed {
-            Cursor::Grab
-        } else {
-            Cursor::Pointer
-        })
-        .a11y_hidden()
-        .on_drag(nav.drag(BrushPart::Track))
-        .on_double_press(reset);
     let mut root = el()
         .key(key)
         .w_full()
@@ -457,57 +336,9 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing:
             }
         })
         .child(track_el);
-    root = if pressed {
-        root.child(window)
-            .child(limiter(gs, BrushPart::Start))
-            .child(limiter(ge, BrushPart::End))
-            .child(rest)
-    } else {
-        root.child(rest)
-            .child(window)
-            .child(limiter(gs, BrushPart::Start))
-            .child(limiter(ge, BrushPart::End))
-    };
-    // The window's dates while it is hovered or held: small pills beside each edge, outside
-    // the window where there is room, else just inside it.
+    root = root.children(navigator::controls(tk, &v.to_string(), &frame, attach));
     if app.chart.brush_hover[v] || drag.is_some() {
-        let st = tk.t2xs(500.0).features("'tnum' 1");
-        let pill = |label: String, x: f32| {
-            row()
-                .absolute(x, (H - 16.0) / 2.0)
-                .h(16.0)
-                .px(6.0)
-                .center_y()
-                .radius(8.0)
-                .fill(tk.popover)
-                .border(1.0, tk.border)
-                .inert()
-                .child(text(label).font(st).color(tk.fg))
-        };
-        let (la, lb) = (date(win.lo), date(win.hi));
-        let pw = |l: &str| l.chars().count() as f32 * st.size * 0.58 + 14.0;
-        let (wa, wb) = (pw(&la), pw(&lb));
-        let ax = if sx - x0 >= wa + GRAB + 2.0 {
-            sx - GRAB - wa
-        } else {
-            sx + GRAB + 2.0
-        };
-        let bx = if x1 - ex >= wb + GRAB + 2.0 {
-            ex + GRAB
-        } else {
-            ex - GRAB - 2.0 - wb
-        };
-        if bx > ax + wa + 4.0 || bx + wb < ax - 4.0 {
-            root = root.child(pill(la, ax)).child(pill(lb, bx));
-        } else {
-            // No room for two: one pill with the span, over the window's middle.
-            let both = format!("{la} \u{2013} {lb}");
-            let w = pw(&both);
-            root = root.child(pill(
-                both,
-                ((sx + ex) / 2.0 - w / 2.0).clamp(x0, (x1 - w).max(x0)),
-            ));
-        }
+        root = root.children(navigator::pills(tk, &frame, date(win.lo), date(win.hi)));
     }
     root
 }

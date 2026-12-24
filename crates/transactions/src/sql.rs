@@ -24,7 +24,7 @@ pub fn error(error: kassiber_store::rusqlite::Error) -> AppError {
 
 pub fn rows(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>> {
     let mut stmt = conn.prepare(sql).map_err(error)?;
-    let names: Vec<_> = stmt.column_names().iter().map(|x| x.to_string()).collect();
+    let names: Vec<_> = stmt.column_names().map(|x| x.to_string()).collect();
     let mut cursor = stmt.query(params).map_err(error)?;
     let mut result = Vec::new();
     while let Some(row) = cursor.next().map_err(error)? {

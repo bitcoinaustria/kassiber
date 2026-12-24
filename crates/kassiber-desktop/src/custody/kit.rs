@@ -254,6 +254,23 @@ pub fn rail_icon(app: &App, cx: &Cx<App>, tk: &Tk, rail: Rail) -> El {
     crate::logos::rail(app, cx, tk, logo, rail.label())
 }
 
+/// The network a named wallet is on: its store plugin's when it holds its bitcoin there, else
+/// the rail the movement used.
+pub fn wallet_logo(app: &App, wallet: &str, rail: Rail) -> crate::logos::RailLogo {
+    crate::wallets::common::wallet_plugin_named(app, wallet).unwrap_or(match rail {
+        Rail::Lightning => crate::logos::RailLogo::Lightning,
+        Rail::Liquid => crate::logos::RailLogo::Liquid,
+        Rail::Onchain => crate::logos::RailLogo::Onchain,
+    })
+}
+
+/// [`rail_icon`] for a named wallet.
+pub fn wallet_icon(app: &App, cx: &Cx<App>, tk: &Tk, wallet: &str, rail: Rail) -> El {
+    let logo = wallet_logo(app, wallet, rail);
+    let title = crate::wallets::common::plugin_label(logo);
+    crate::logos::rail(app, cx, tk, logo, title.as_deref().unwrap_or(rail.label()))
+}
+
 /// A wallet name on one line, cut in the middle so the words that tell wallets apart stay
 /// (`WalletName` / `RouteSide`'s split name).
 pub fn wallet_name(_tk: &Tk, name: &str, style: TextStyle, color: Color, hidden: bool) -> El {
@@ -326,9 +343,9 @@ pub fn wallet_name_fit(name: &str, style: TextStyle, color: Color, hidden: bool,
         .child(text(tail).font(style).color(color).truncate().w(tail_w))
 }
 /// A transfer's two sides stacked, from over to, so each name gets the cell's whole width: the
-/// rail logos sit in one column in the table kit's leading slot, joined by a thin line with an
-/// arrowhead into the lower logo (an owner request: the direction reads as one connected route,
-/// not a loose corner arrow), and each wallet name is fitted to what is left (cut in the
+/// logos sit in one column in the table kit's leading slot, joined by pixels in both networks'
+/// colours with an arrowhead into the lower logo (an owner request: the direction reads as one
+/// connected route, not a loose corner arrow; dashed while the link is only `possible`), and each wallet name is fitted to what is left (cut in the
 /// middle, the whole name in a tooltip). `cell_w` is the cell's inner width.
 #[allow(clippy::too_many_arguments)]
 pub fn route_stack(
@@ -340,43 +357,56 @@ pub fn route_stack(
     from_rail: Rail,
     to_rail: Rail,
     strong: bool,
+    possible: bool,
     cell_w: f32,
 ) -> El {
+    use crate::ui::pixels;
     use crate::ui::table::{LEAD, LEAD_GAP};
     let hidden = app.prefs.hide_sensitive();
     let style = if strong { tk.tsm(500.0) } else { tk.tsm(400.0) };
-    let (slot, gap) = (tk.r(LEAD), tk.r(0.375));
+    let (slot, gap) = (tk.r(LEAD), tk.r(0.625));
     let name_w = (cell_w - slot - tk.r(LEAD_GAP)).max(tk.r(2.5));
-    let logo = |rail: Rail| {
+    let logo = |wallet: &str, rail: Rail| {
         row()
             .size(slot, slot)
             .center()
-            .child(rail_icon(app, cx, tk, rail))
+            .child(wallet_icon(app, cx, tk, wallet, rail))
     };
-    // The connector runs from the upper logo's centre to the lower one's, behind both logos, so
-    // only the stretch between them shows; the arrowhead sits just above the lower logo.
-    let ink = tk.muted_fg.alpha(0.7);
-    let line_w = 1.5_f32;
-    let head = tk.r(0.625);
+    // The strip fills the space between the logos, the arrowhead its lower end.
+    let strip = pixels::Strip {
+        colors: [(from, from_rail), (to, to_rail)]
+            .map(|(wallet, rail)| pixels::rail(tk, wallet_logo(app, wallet, rail))),
+        pitch: tk.r(0.125),
+        columns: 5,
+        dense: true,
+        vertical: true,
+        reverse: false,
+        clear: None,
+        dashed: possible,
+        frame: None,
+    };
+    let (strip_w, _) = strip.size();
+    let head = tk.r(0.5);
+    let edge = tk.r(0.125);
     let rails = col()
         .w(slot)
         .h(2.0 * slot + gap)
         .child(
-            el().absolute((slot - line_w) / 2.0, slot / 2.0)
-                .size(line_w, slot + gap - head * 0.35)
-                .fill(ink)
+            strip
+                .view(tk)
+                .absolute((slot - strip_w) / 2.0, slot - edge)
                 .a11y_hidden(),
         )
         .child(
             row()
-                .absolute((slot - head) / 2.0, slot + gap - head * 0.55)
+                .absolute((slot - head) / 2.0, slot + gap - head * 0.75)
                 .size(head, head)
                 .center()
-                .child(ic(&I::CHEVRON_DOWN, head, ink))
+                .child(ic(&I::CHEVRON_DOWN, head, tk.muted_fg))
                 .a11y_hidden(),
         )
-        .child(logo(from_rail).absolute(0.0, 0.0))
-        .child(logo(to_rail).absolute(0.0, slot + gap));
+        .child(logo(from, from_rail).absolute(0.0, 0.0))
+        .child(logo(to, to_rail).absolute(0.0, slot + gap));
     let line = |name: &str| {
         row()
             .h(slot)

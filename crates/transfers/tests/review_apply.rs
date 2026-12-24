@@ -145,7 +145,6 @@ fn snapshot(conn: &Connection) -> Value {
             .unwrap();
         let names = statement
             .column_names()
-            .iter()
             .map(|name| name.to_string())
             .collect::<Vec<_>>();
         let rows = statement

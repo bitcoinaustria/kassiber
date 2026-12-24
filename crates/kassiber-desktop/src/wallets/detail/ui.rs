@@ -554,7 +554,9 @@ pub fn dialog_header(tk: &Tk, title: &str, desc: &str) -> El {
             text(title.to_owned())
                 .font(tk.tlg(600.0).lh(tk.r(1.125)))
                 .color(tk.fg)
-                .role("heading"),
+                .role("heading")
+                .wrap_anywhere()
+                .w_full(),
         )
         .child(
             text(desc.to_owned())

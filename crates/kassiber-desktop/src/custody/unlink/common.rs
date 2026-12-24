@@ -1156,7 +1156,7 @@ pub fn move_leg(
         .mt(tk.r(0.375))
         .gap(tk.r(0.375))
         .center_y()
-        .child(kit::rail_icon(app, cx, tk, rail))
+        .child(kit::wallet_icon(app, cx, tk, &wallet, rail))
         .child(kit::wallet_name(tk, &wallet, tk.tsm(500.0), tk.fg, hidden));
     let big = tk.tbase(600.0);
     let amount = match (leg, fallback.and_then(|f| f.amount_msat)) {
@@ -1215,6 +1215,7 @@ pub fn move_leg(
         .min_h(tk.r(1.5))
         .mt(tk.r(0.375))
         .gap(tk.r(0.25))
+        .flex_wrap()
         .center_y();
     let txid = leg.and_then(|l| l.external_id.clone());
     if loading {

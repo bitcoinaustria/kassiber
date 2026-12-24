@@ -4,7 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use super::{Activity, Index, Scale, Slot, Timeline, index::Column};
+use super::{
+    Activity, Index, Scale, Slot, Timeline,
+    index::{Column, Goal},
+};
 use crate::{
     app::{App, Reply, Ticket},
     transactions::{ListState, model::Row},
@@ -55,6 +58,9 @@ struct Bucket {
     count: usize,
     gaps: usize,
     reviews: usize,
+    questions: usize,
+    matches: usize,
+    missing: usize,
 }
 #[derive(Clone, PartialEq)]
 enum Read {
@@ -73,8 +79,14 @@ struct Page {
 #[derive(Default)]
 pub(super) struct Calendar {
     generation: u64,
+    /// The list query it belongs to.
+    key: String,
+    /// Payments that came back, for the daemon to count within the filters.
+    detours: Vec<String>,
     snapshot: String,
     buckets: Vec<Bucket>,
+    /// Every wallet of the selection, loaded or not. Rows must not come and go.
+    wallets: BTreeSet<String>,
     pub total: usize,
     pub ready: bool,
     pub failed: bool,
@@ -86,7 +98,7 @@ pub(super) struct Calendar {
     pub previews: Vec<Row>,
     slice: Option<(Slot, String, usize)>,
     events: Vec<Row>,
-    next: Vec<(Option<usize>, Option<usize>)>,
+    next: Vec<[Option<usize>; 5]>,
     pub wanted: Option<usize>,
 }
 
@@ -103,11 +115,66 @@ impl Calendar {
         self.events.get(pos.checked_sub(*start)?)
     }
 
-    pub fn next_event(&self, selection: &(Slot, String), pos: usize, gaps: bool) -> Option<usize> {
+    pub fn next_event(&self, selection: &(Slot, String), pos: usize, goal: Goal) -> Option<usize> {
         self.event(selection, pos)?;
         let offset = self.slice.as_ref()?.2;
-        let next = self.next.get(pos - offset)?;
-        if gaps { next.0 } else { next.1 }
+        self.next.get(pos - offset)?[goal as usize]
+    }
+
+    /// A usable replacement for the calendar on screen.
+    fn loaded(&self) -> bool {
+        self.ready && (self.buckets.is_empty() || !self.window.is_empty())
+    }
+
+    /// Reflects a saved answer until the next read confirms it.
+    pub fn answered(
+        &mut self,
+        id: &str,
+        selection: &(Slot, String),
+        pos: usize,
+        scale: Scale,
+        goal: Goal,
+    ) {
+        // One that came back is both a question and a gap.
+        let back = goal != Goal::Match && self.detours.iter().any(|d| d == id);
+        let goals = if back {
+            vec![Goal::Question, Goal::Missing]
+        } else {
+            vec![goal]
+        };
+        for row in self.previews.iter_mut().chain(&mut self.events) {
+            if row.id == id {
+                row.question = false;
+            }
+        }
+        if let Ok(i) = self
+            .buckets
+            .binary_search_by_key(&selection.0, |bucket| bucket.slot)
+        {
+            let b = &mut self.buckets[i];
+            for goal in &goals {
+                let open = match goal {
+                    Goal::Match => &mut b.matches,
+                    Goal::Missing => &mut b.missing,
+                    _ => &mut b.questions,
+                };
+                *open = open.saturating_sub(1);
+            }
+        }
+        let slot = selection.0.key(scale);
+        for goal in goals {
+            let next = self.next_event(selection, pos, goal);
+            let first = match goal {
+                Goal::Match => "firstMatch",
+                Goal::Missing => "firstMissing",
+                _ => "firstQuestion",
+            };
+            for cell in &mut self.cells {
+                if cell["slot"] == slot && cell["lane"] == selection.1 && cell[first] == pos {
+                    cell[first] = json!(next);
+                }
+            }
+        }
     }
 
     pub fn index(&self, scale: Scale) -> Index {
@@ -117,6 +184,9 @@ impl Calendar {
             total += b.count;
             index.gaps += b.gaps;
             index.reviews += b.reviews;
+            index.questions += b.questions;
+            index.matches += b.matches;
+            index.missing += b.missing;
             index.columns.push(Column {
                 slot: b.slot,
                 through_events: total,
@@ -124,12 +194,7 @@ impl Calendar {
                 lanes: BTreeMap::new(),
             });
         }
-        let labels = self
-            .cells
-            .iter()
-            .filter_map(|c| c["lane"].as_str())
-            .collect::<BTreeSet<_>>();
-        index.wallets = labels.into_iter().map(str::to_owned).collect();
+        index.wallets = self.wallets.iter().cloned().collect();
         let ids = self
             .previews
             .iter()
@@ -156,6 +221,9 @@ impl Calendar {
                 total: number(&cell["count"]).unwrap_or(1).max(1),
                 review: cell["review"] == 1,
                 first_gap: number(&cell["firstGap"]),
+                first_question: number(&cell["firstQuestion"]),
+                first_match: number(&cell["firstMatch"]),
+                first_missing: number(&cell["firstMissing"]),
                 ..Default::default()
             };
             activity.rows.push(row);
@@ -166,6 +234,15 @@ impl Calendar {
             }
             if let Some(pos) = number(&cell["jumpReview"]) {
                 index.review.push((slot, lane, pos));
+            }
+            if let Some(pos) = number(&cell["firstQuestion"]) {
+                index.question_targets.push((slot, lane, pos));
+            }
+            if let Some(pos) = number(&cell["firstMatch"]) {
+                index.match_targets.push((slot, lane, pos));
+            }
+            if let Some(pos) = number(&cell["firstMissing"]) {
+                index.missing_targets.push((slot, lane, pos));
             }
         }
         // Unloaded dates are navigable immediately. Resolve the wallet only
@@ -180,9 +257,21 @@ impl Calendar {
             if b.reviews > 0 {
                 index.review.push((b.slot, usize::MAX, 0));
             }
+            if b.questions > 0 {
+                index.question_targets.push((b.slot, usize::MAX, 0));
+            }
+            if b.matches > 0 {
+                index.match_targets.push((b.slot, usize::MAX, 0));
+            }
+            if b.missing > 0 {
+                index.missing_targets.push((b.slot, usize::MAX, 0));
+            }
         }
         index.gap_targets.sort_unstable();
         index.review.sort_unstable();
+        index.question_targets.sort_unstable();
+        index.match_targets.sort_unstable();
+        index.missing_targets.sort_unstable();
         index
     }
 
@@ -193,7 +282,14 @@ impl Calendar {
         if self.buckets.is_empty() {
             return None;
         }
-        let index = h.index.get()?;
+        // The columns on screen can still belong to the calendar this one replaces.
+        let own;
+        let index = if h.retained.is_some() {
+            own = self.index(h.scale);
+            &own
+        } else {
+            h.index.get()?
+        };
         let visible = h.visible.get().clamp(1, 12).min(index.columns.len());
         let position = h.position(index, visible);
         let first = position.floor() as usize;
@@ -204,6 +300,9 @@ impl Calendar {
             return Some(Read::Window(
                 first.saturating_sub(3)..(end + 3).min(index.columns.len()),
             ));
+        }
+        if h.retained.is_some() {
+            return None;
         }
         let selection = h.selected.as_ref()?;
         let activity = h.activity()?;
@@ -244,6 +343,9 @@ impl Calendar {
                 opts["offset"] = json!(offset);
                 args["limit"] = json!(SLICE);
             }
+        }
+        if !self.detours.is_empty() {
+            opts["detours"] = json!(self.detours);
         }
         if !self.snapshot.is_empty() {
             opts["snapshot"] = json!(self.snapshot);
@@ -290,9 +392,14 @@ impl Calendar {
                     let count = number(&item["count"])?;
                     let gaps = number(&item["gaps"])?;
                     let reviews = number(&item["reviews"])?;
+                    let questions = number(&item["questions"]).unwrap_or(0);
+                    let matches = number(&item["matches"]).unwrap_or(0);
+                    let missing = number(&item["missing"]).unwrap_or(0);
                     if count == 0
                         || gaps > reviews
                         || reviews > count
+                        || questions + matches > count
+                        || missing > count
                         || buckets.last().is_some_and(|b: &Bucket| b.slot >= slot)
                     {
                         return None;
@@ -303,14 +410,25 @@ impl Calendar {
                         count,
                         gaps,
                         reviews,
+                        questions,
+                        matches,
+                        missing,
                     });
                 }
                 self.buckets = buckets;
+                self.wallets = data["wallets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|w| Some(w.as_str()?.to_owned()))
+                    .collect();
                 self.total = total;
                 self.ready = true;
             }
             Read::Window(range) => {
                 self.cells = page.records;
+                let lanes = self.cells.iter().filter_map(|c| c["lane"].as_str());
+                self.wallets.extend(lanes.map(str::to_owned));
                 self.previews = page.rows;
                 self.window = range;
             }
@@ -330,7 +448,16 @@ impl Calendar {
                         return None;
                     }
                     events.push(rows.remove(item["id"].as_str()?)?);
-                    next.push((number(&item["nextGap"]), number(&item["nextReview"])));
+                    next.push(
+                        [
+                            "nextGap",
+                            "nextReview",
+                            "nextQuestion",
+                            "nextMatch",
+                            "nextMissing",
+                        ]
+                        .map(|name| number(&item[name])),
+                    );
                 }
                 if events.is_empty() {
                     return None;
@@ -344,16 +471,31 @@ impl Calendar {
     }
 }
 
+/// Sets the calendar aside. A re-read of the same query keeps the old one on
+/// screen until its replacement can show the same dates.
+fn retire(h: &mut Timeline, same: Option<&str>) {
+    let old = h.calendar.take();
+    if same.is_none() && h.retained.take().is_some() || old.is_some() {
+        h.invalidate();
+    }
+    if let Some(old) = old
+        && old.loaded()
+        && same == Some(old.key.as_str())
+        && h.retained.is_none()
+    {
+        h.retained = Some(old);
+    }
+}
+
 pub(in crate::transactions) fn poll(app: &mut App) -> bool {
     let ui = &mut app.txs;
     let h = &mut ui.timeline;
-    if (!ui.has_more
+    if !ui.has_more
         || h.calendar
             .as_ref()
-            .is_some_and(|c| c.generation != ui.generation))
-        && h.calendar.take().is_some()
+            .is_some_and(|c| c.generation != ui.generation || c.detours != h.detours())
     {
-        h.invalidate();
+        retire(h, ui.has_more.then_some(ui.list_key.as_str()));
     }
     if !h.open
         || ui.expanded
@@ -372,6 +514,15 @@ pub(in crate::transactions) fn poll(app: &mut App) -> bool {
     {
         return false;
     }
+    if app
+        .txs
+        .timeline
+        .retained
+        .as_ref()
+        .is_some_and(|c| c.key != app.txs.list_key)
+    {
+        retire(&mut app.txs.timeline, None);
+    }
     let ui = &app.txs;
     let h = &ui.timeline;
     // A composite wallet breakdown or two chart constraints can require
@@ -384,8 +535,8 @@ pub(in crate::transactions) fn poll(app: &mut App) -> bool {
                 || (c.external && c.segment.is_none() && f.quick.is_some())
         });
     if local_filter || h.calendar.as_ref().is_some_and(|c| c.fallback) {
-        if local_filter && app.txs.timeline.calendar.take().is_some() {
-            app.txs.timeline.invalidate();
+        if local_filter {
+            retire(&mut app.txs.timeline, None);
         }
         return super::navigation::prefetch(app);
     }
@@ -404,8 +555,11 @@ pub(in crate::transactions) fn poll(app: &mut App) -> bool {
         .calendar
         .as_ref()
         .map_or(Some(Read::Overview), |c| c.request(h));
+    let detours = h.detours().to_vec();
     let c = h.calendar.get_or_insert_with(|| Calendar {
         generation: ui.generation,
+        key: ui.list_key.clone(),
+        detours,
         ..Default::default()
     });
     let Some(page) = c.continuation.take().or_else(|| {
@@ -440,8 +594,8 @@ pub(in crate::transactions) fn reply(app: &mut App, r: &Reply) {
     let (_, page) = c.pending.take().unwrap();
     let slice = matches!(page.read, Read::Slice(..));
     if r.error_detail["code"] == "stale_timeline" {
-        h.calendar = None;
-        h.invalidate();
+        let key = c.key.clone();
+        retire(h, Some(&key));
         app.txs.list_key.clear();
         return;
     }
@@ -451,20 +605,23 @@ pub(in crate::transactions) fn reply(app: &mut App, r: &Reply) {
         } else {
             c.failed = true;
         }
+        h.retained = None;
+        h.invalidate();
         return;
+    }
+    if c.loaded() {
+        h.retained = None;
     }
     if slice || c.continuation.is_some() {
         return;
     }
     h.invalidate();
-    if let Some((date, gaps)) = h.pending_jump {
+    if h.retained.is_none()
+        && let Some((date, goal)) = h.pending_jump
+    {
         let index = app.txs.timeline.index(&app.txs);
-        let targets = if gaps {
-            &index.gap_targets
-        } else {
-            &index.review
-        };
-        if let Some(&(_, lane, pos)) = targets
+        if let Some(&(_, lane, pos)) = index
+            .targets(goal)
             .iter()
             .find(|(slot, lane, _)| *slot == date && *lane < index.wallets.len())
         {

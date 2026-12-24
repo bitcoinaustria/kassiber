@@ -280,11 +280,13 @@ mod tests {
                 "plain"
             });
             let mut book = book(&root, passphrase);
-            let conn = book.connection();
 
             // Count busy-handler calls instead of timing: a waiting opener
             // runs the handler, a refused upgrade never does.
-            conn.busy_handler(Some(count_wait)).unwrap();
+            book.connection_mut()
+                .busy_handler(Some(count_wait))
+                .unwrap();
+            let conn = book.connection();
 
             // The race: a deferred savepoint that reads first is refused at
             // once, without waiting for the writer.

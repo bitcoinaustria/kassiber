@@ -368,6 +368,7 @@ impl Daemon {
             kind,
             "daemon.lock"
                 | "daemon.shutdown"
+                | "ui.profiles.separate"
                 | "ui.profiles.switch"
                 | "ui.backup.apply"
                 | "ui.projects.create"
@@ -386,6 +387,7 @@ impl Daemon {
                     | "ui.node.stop"
                     | "ui.network.offline"
                     | "ui.network.offline.set"
+                    | crate::connections::CANCEL
                     | "ui.freshness.cancel"
                     | "ui.freshness.pause"
                     | "ui.freshness.resume"

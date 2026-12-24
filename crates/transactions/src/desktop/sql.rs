@@ -85,6 +85,13 @@ pub(super) const PAYMENT: &str = r#"CASE
               'silent-payment', 'ledgerlive'
             )
             THEN 'On-chain'
+          WHEN lower(w.kind) = 'coinosv3' AND json_valid(t.raw_json)
+            AND json_extract(t.raw_json, '$.source') = 'coinosv3_csv'
+            THEN CASE json_extract(t.raw_json, '$.rail')
+              WHEN 'ark' THEN 'Ark'
+              WHEN 'lightning' THEN 'Lightning'
+              ELSE 'On-chain'
+            END
           WHEN lower(w.kind) = 'custom' AND json_valid(t.raw_json)
             AND json_extract(t.raw_json, '$.source') = 'btcpay_bark_wallet'
             THEN CASE
@@ -103,6 +110,8 @@ pub(super) const PAYMENT: &str = r#"CASE
                 THEN 'Lightning'
               WHEN upper(COALESCE(json_extract(t.raw_json, '$.payment_method_id'), '')) LIKE '%ARK%'
                 THEN 'Ark'
+              WHEN upper(COALESCE(json_extract(t.raw_json, '$.payment_method_id'), '')) LIKE '%CASHU%'
+                THEN 'Ecash'
               ELSE 'On-chain'
             END
           WHEN lower(w.kind) = 'custom' AND json_valid(w.config_json)
@@ -184,3 +193,43 @@ pub(super) const FIAT_VALUE: &str = r#"(CASE
     ))"#;
 
 pub(super) const FEE: &str = r#"COALESCE(t.fee, 0)"#;
+
+/// A payment nobody has explained yet. The desktop asks about exactly these.
+/// Any name, note, tag, classification, loan mark or commercial link counts
+/// as an explanation. A quarantined row already has its own review question.
+/// No index leads with a commercial link's transaction, so read them once.
+pub(super) const QUESTION: &str = r#"(CASE
+          WHEN t.excluded=0 AND jq.reason IS NULL AND COALESCE(t.amount,0)>0
+            AND trim(COALESCE(t.kind_override,''))=''
+            AND lower(trim(COALESCE(t.kind,''))) IN
+                ('','deposit','withdrawal','receive','received','send','sent')
+            AND t.taxability_override IS NULL
+            AND trim(COALESCE(t.at_regime_override,''))='' AND trim(COALESCE(t.at_category_override,''))=''
+            AND trim(COALESCE(t.counterparty,''))='' AND trim(COALESCE(t.note,''))=''
+            AND (trim(COALESCE(t.description,''))=''
+              OR t.description GLOB 'Synced from *'
+              OR t.description GLOB 'Silent Payment sync from *')
+            AND NOT EXISTS(SELECT 1 FROM transaction_tags x WHERE x.transaction_id=t.id)
+            AND NOT EXISTS(SELECT 1 FROM loan_legs x WHERE x.profile_id=t.profile_id AND x.transaction_id=t.id AND x.deleted_at IS NULL)
+            AND t.id NOT IN (SELECT x.transaction_id FROM commercial_links x WHERE x.transaction_id IS NOT NULL AND x.state!='rejected')
+            THEN 1 ELSE 0
+        END)"#;
+
+/// Paid out by an exchange, with nothing in the book that received it. The
+/// importer's own wording is no explanation here: it names the exchange.
+/// Bisq's payouts leave a trade escrow and are matched by its import.
+pub(super) const UNARRIVED: &str = r#"(CASE
+          WHEN t.excluded=0 AND jq.reason IS NULL AND COALESCE(t.amount,0)>0
+            AND t.direction='outbound' AND lower(trim(COALESCE(t.kind,'')))='withdrawal'
+            AND lower(w.kind) IN (
+              'kraken', 'bitstamp', 'coinbase', 'bitpanda', 'bitvavo', 'bitfinex', 'bitcoinde', 'river', 'binance',
+              'bullbitcoin', 'coinfinity', 'strike', 'exchange', '21bitcoin', 'pocketbitcoin')
+            AND trim(COALESCE(t.kind_override,''))=''
+            AND t.taxability_override IS NULL
+            AND trim(COALESCE(t.at_regime_override,''))='' AND trim(COALESCE(t.at_category_override,''))=''
+            AND trim(COALESCE(t.note,''))=''
+            AND NOT EXISTS(SELECT 1 FROM transaction_tags x WHERE x.transaction_id=t.id)
+            AND NOT EXISTS(SELECT 1 FROM loan_legs x WHERE x.profile_id=t.profile_id AND x.transaction_id=t.id AND x.deleted_at IS NULL)
+            AND t.id NOT IN (SELECT x.transaction_id FROM commercial_links x WHERE x.transaction_id IS NOT NULL AND x.state!='rejected')
+            THEN 1 ELSE 0
+        END)"#;

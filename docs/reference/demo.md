@@ -123,11 +123,13 @@ the user's books and cannot be selected into one. `--data-root` and
 `--project` are refused on `projects demo`.
 
 The command then opens the copy like any book, which runs the schema
-migrations, so a payload written by an older build opens on a newer schema. It
-also builds the local analysis index (about 3 seconds), so the first
-investigation does not pay for it. Each copy has a fresh
-`database_instance_id`. Building the index grows the business database
-from 25 MB to about 108 MB.
+migrations, so a payload written by an older build opens on a newer schema.
+From the CLI, it also builds the local analysis index (about 1.3 seconds), so
+the first investigation does not pay for it; building the index grows the
+business database from 25 MB to about 108 MB. When launched from the desktop
+app (`KASSIBER_DEMO_HANDOFF=1`), the analysis index is deferred until the
+first Chain Analysis or Privacy Mirror read so opening the demo does not wait
+on the index write. Each copy has a fresh `database_instance_id`.
 
 ## Privacy
 
@@ -142,7 +144,7 @@ none of them is added on open. It also removed the generator's wallet
 names have no server configuration, credentials or live connection.
 
 - live wallet sync in the business example cannot reach a server;
-- the desktop's title-bar **Outbound connections** dropdown lists three
+- the desktop's title-bar **Connections** dropdown lists three
   sample rows (an Electrum/Fulcrum server and Explorer API/Esplora for Bitcoin
   and Liquid, on made-up regtest hosts), each tagged **Sample**, with no
   **Check connections** button. They exist only in the desktop view, are never

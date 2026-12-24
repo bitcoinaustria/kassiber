@@ -34,11 +34,7 @@ fn tables(conn: &Connection) -> BTreeMap<String, String> {
         .into_iter()
         .map(|name| {
             let mut statement = conn.prepare(&format!("SELECT * FROM \"{name}\"")).unwrap();
-            let columns: Vec<_> = statement
-                .column_names()
-                .iter()
-                .map(|n| n.to_string())
-                .collect();
+            let columns: Vec<_> = statement.column_names().map(|n| n.to_string()).collect();
             let mut rows = statement
                 .query_map([], |row| {
                     Ok(dict(columns.iter().enumerate().map(|(i, name)| {

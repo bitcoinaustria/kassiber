@@ -255,6 +255,30 @@ pub const SCENES: &[Scene] = &[
         super::open(a, fx("liquid"), "details");
         super::settle(a);
     }),
+    // SYNTHETIC: a 2-of-3 payment checked once, signed in two versions, and not yet checked.
+    ("txd-signatures", |a| {
+        open(a, fx("full"));
+        super::signatures::scene(a, false, false);
+    }),
+    ("txd-signatures-versions-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        open(a, fx("full"));
+        super::signatures::scene(a, true, false);
+    }),
+    ("txd-signatures-none", |a| {
+        open(a, fx("full"));
+        super::signatures::scene(a, false, true);
+    }),
+    // SYNTHETIC: the raw bytes with an amount selected, and an input with its witness.
+    ("txd-raw", |a| {
+        open(a, fx("full"));
+        super::raw::scene(a, 14);
+    }),
+    ("txd-raw-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        open(a, fx("full"));
+        super::raw::scene(a, 23);
+    }),
     // Full local graph: lookup not needed, no explorer for regtest.
     ("txd-src-local", |a| open(a, fx("full"))),
     // Partial graph, online: the lookup is offered, with what it adds and whom it asks.
@@ -398,6 +422,30 @@ pub const SCENES: &[Scene] = &[
         .unwrap();
         graph::scene_local(a, id, Entry::Ready(Rc::new(p)));
     }),
+    // SYNTHETIC: an Ark receipt. Its reference is a VTXO, not a transaction.
+    ("txd-ark", |a| {
+        let id = fx("graphless");
+        open(a, id);
+        if let Some(r) = a.detail.open.as_mut().and_then(|o| o.record.as_mut()) {
+            r["paymentMethod"] = json!("Ark");
+            r["externalId"] = Value::Null;
+            r["explorerId"] = Value::Null;
+            r["account"] = json!("Café · Bark");
+            r["counter"] = Value::Null;
+            r["kind"] = json!("income");
+            r["type"] = json!("Income");
+            r["amountSat"] = json!(18400);
+            r["feeSat"] = json!(0);
+            r["eur"] = Value::Null;
+            r["rate"] = Value::Null;
+        }
+        let p = Payload::parse(&json!({"supportLevel":"graphless","transaction":{
+            "id":id,"asset":"BTC","direction":"inbound","amountMsat":18_400_000,
+            "feeMsat":0,"wallet":{"label":"Café · Bark","kind":"custom"}
+        }}))
+        .unwrap();
+        graph::scene_local(a, id, Entry::Ready(Rc::new(p)));
+    }),
     // Privacy mode: explorer links hidden.
     ("txd-src-hidden", |a| {
         a.prefs.privacy = crate::app::Privacy::HideAmounts;
@@ -505,6 +553,28 @@ pub const SCENES: &[Scene] = &[
     ("xfer-trade-hidden", |a| {
         xfer_trade(a, fx("strike_sell"), false);
         a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    }),
+    // SYNTHETIC: an exchange withdrawal nothing is linked to, and one linked to the wallet that
+    // received it, whose chain graph stays below the link.
+    ("xfer-exchange", |a| {
+        let id = fx("strike_sell");
+        xfer_trade(a, id, false);
+        if let Some(r) = a.detail.open.as_mut().and_then(|o| o.record.as_mut()) {
+            r["kind"] = json!("withdrawal");
+            r["type"] = json!("Withdrawal");
+        }
+    }),
+    ("xfer-exchange-linked", |a| {
+        xfer_linked(a, false);
+        let id = fx("linked_in");
+        if let Some(p) = local(a, id) {
+            let mut q = (*p).clone();
+            if let Some(route) = &mut q.swap_route {
+                route.out_leg.wallet.label = Some("Kraken".into());
+                route.out_leg.wallet.kind = Some("kraken".into());
+            }
+            super::graph::scene_local(a, id, Entry::Ready(Rc::new(q)));
+        }
     }),
     // The route card's ⋯ menu (Unlink) on the owner's swap link.
     ("xfer-swap-menu", |a| {

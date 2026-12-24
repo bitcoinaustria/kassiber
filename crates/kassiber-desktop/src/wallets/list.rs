@@ -2476,8 +2476,13 @@ fn table(
     let stacked =
         w.iter().sum::<f32>() > available + 0.5 || app.wallets.list.popup == Some(Popup::Sort);
     if stacked {
-        let balance = *w.last().unwrap();
-        w = vec![(available - balance).max(tk.r(9.)), balance];
+        // Stacked rows show `compact_sort` instead of column headers, so the
+        // balance column only needs room for its values and cell padding. Keep
+        // the name floor at 7.5 rem so wide balances and wider Linux/Windows
+        // fonts still fit at 440 pt without horizontal overflow, while ultra-
+        // narrow widths (360 pt) still scroll horizontally.
+        let balance = (balance_width + 2.0 * tk.r(0.5) + 1.0).max(tk.r(5.0));
+        w = vec![(available - balance).max(tk.r(7.5)), balance];
     }
     let table_w = fitted_width(available, &w) + actions_w;
     let overflow = table_w > (card_w - 2.0 * pad_x) + 0.5;
@@ -4425,6 +4430,35 @@ mod tests {
             assert!(rt.state.wallets.list.collapsed.contains("shop"));
             rt.update(|a, _| a.wallets.list.row_menu = None);
         }
+        // A 6-digit summed balance (wider on macOS than 5-digit sums on wider
+        // Linux/Windows fonts) still fits at 440 pt without pushing the stacked
+        // store toggle past the scroll viewport.
+        rt.update(|a, _| {
+            set_rows(
+                a,
+                serde_json::json!([
+                    {"id":"cold","kind":"custom","label":"Wallet","balance":92345.12345678},
+                    {"id":"warm","kind":"custom","label":"Wallet 2","balance":80000.0}
+                ]),
+            );
+        });
+        rt.set_viewport((440., 1200.), 1.);
+        rt.update(|a, _| a.prefs.scale = 1.);
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+        let els = rt.elements();
+        let keyed = |key: &str| {
+            els.iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key} for wide balance"))
+        };
+        let [left, _, table_w, _] = keyed("wallets-table-scroll").rect;
+        let [x, _, w, _] = keyed("wallets-group-shop").rect;
+        let [mx, _, _, _] = keyed("wallets-methods-shop").rect;
+        let [ax, _, aw, _] = keyed("wallets-more-shop").rect;
+        assert!(x >= left && x + w <= left + table_w + 0.5);
+        assert!(mx >= left && ax + aw <= left + table_w + 0.5);
     }
 
     #[test]

@@ -127,7 +127,7 @@ connection can reach). Each row lists the opener as it now stands.
 | Site | Function | Opener | Class |
 | --- | --- | --- | --- |
 | `ai/src/providers/mod.rs` | `atomically` | `BEGIN IMMEDIATE` (was `BEGIN`) | write |
-| `imports/src/lib.rs` | `rollback` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
+| `imports/src/lib.rs` | `plan`, `rollback` | `WriteLock::begin` | stage preview IDs in temp, recheck scope and delete on confirmation |
 | `journals/src/comparison.rs` | `read_comparison` | `unchecked_transaction`, rolled back | read |
 | `journals/src/comparison.rs` | `dispatch` when saving a revision | `write_transaction` | write |
 | `journals/src/prebuild.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; nested in the caller's writer) | write |

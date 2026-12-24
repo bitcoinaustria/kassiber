@@ -113,8 +113,9 @@ fn read_model(
     Ok(model)
 }
 
-/// Retain the established section identifiers for the included content.
-const SECTIONS: [&str; 9] = [
+/// The sections Python's envelope lists for its own layout, kept so the
+/// envelope stays Python's. `bestandsuebersicht` needs the appendix.
+const SECTIONS: [&str; 8] = [
     "steuerpflichtige_gesamtuebersicht",
     "steuerpflichtige_detailuebersicht",
     "steuerfreie_gesamtuebersicht",
@@ -123,7 +124,6 @@ const SECTIONS: [&str; 9] = [
     "erlaeuterungen",
     "transaktionsuebersicht",
     "steuerformulare",
-    "faq",
 ];
 
 pub(super) fn pdf_document(

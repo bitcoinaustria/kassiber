@@ -5,7 +5,7 @@
 //! key material (`CoreClient` refuses it).
 use super::*;
 use crate::bitcoin_records::{self, sorted_json};
-use kassiber_chain::CoreClient;
+use kassiber_chain::{split, CoreClient};
 use kassiber_pydecimal::{Context as DecimalContext, Decimal, Rounding};
 use serde_json::Map;
 use sha2::{Digest, Sha256};
@@ -705,6 +705,11 @@ pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Va
             "Wait for the node to catch up in Settings → Bitcoin, then sync this wallet again.",
         )
         .retryable(true));
+    }
+    // Before the node watches or reports anything: its chain name cannot tell
+    // Bitcoin from the chain that split off in 2026.
+    if split::applies(input.chain, input.network) {
+        split::verify_core(node.call("getblockhash", json!([split::HEIGHT]), None))?;
     }
     let (wallet, created) = node.wallet(input.wallet_id)?;
     // A recreated node wallet has no history, whatever the checkpoint says.
@@ -2175,8 +2180,10 @@ fn outputs(
             .mul(&Decimal::from(100_000_000_u64), &CONTEXT)
             .and_then(|d| d.to_fixed_places(0, Rounding::HalfEven))
             .map_err(|_| invalid_decimal(&raw["amount"]))?;
+        // A rounded zero keeps its sign; the stored integer has one zero.
+        let sats = if sats == "-0" { "0" } else { &sats };
         let mut output = json!({"txid": raw["txid"], "vout": raw["vout"], "asset": "BTC",
-            "amount_sats": serde_json::from_str::<Value>(&sats).map_err(|_| invalid_decimal(&raw["amount"]))?,
+            "amount_sats": serde_json::from_str::<Value>(sats).map_err(|_| invalid_decimal(&raw["amount"]))?,
             "confirmation_status": if confirmations > 0 {"confirmed"} else {"mempool"},
             "confirmations": confirmations, "block_height": found["block_height"],
             "block_time": found["block_time"], "chain": input.chain, "network": input.network});

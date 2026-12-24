@@ -12,20 +12,23 @@
 //! - `dialogs`: the More actions menu and the edit / reveal / remove / rollback dialogs.
 //! - `ui`: shadcn pieces drawn locally.
 
-mod actions;
+pub(super) mod actions;
 mod addresses;
 mod archive;
 mod coins;
 mod descriptor;
 mod dialogs;
-mod hero;
-mod history;
+pub(super) mod hero;
+pub(super) mod history;
 mod info;
+pub(crate) use info::rollback_warnings;
+mod keys;
 pub(crate) mod menu;
 mod notices;
 mod overview;
 mod pages;
-mod txs;
+pub(crate) mod signers;
+pub(super) mod txs;
 pub mod ui;
 
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, row, text};
@@ -42,8 +45,6 @@ pub const RECENT_LIMIT: usize = 100;
 /// The daemon's balance-history row cap (`HISTORY_ROW_LIMIT`).
 pub const HISTORY_LIMIT: usize = 500;
 pub const MAX_GAP_LIMIT: i64 = 5000;
-pub const CHANGE_ACK: &str = "CHANGE LOCAL DATA";
-pub const DELETE_ACK: &str = "DELETE LOCAL DATA";
 pub const REVEAL_ACK: &str = "COPY LOCAL SECRET";
 pub const CLEAR_BACKEND: &str = "__kassiber_clear_backend__";
 pub(crate) const WALLET_ONLY_SYNC: &str = "wallets.detail.sync_only";
@@ -187,8 +188,6 @@ pub struct EditForm {
     /// when its request was sent from this opening.
     pub serial: u64,
     pub label: TextEdit,
-    pub passphrase: TextEdit,
-    pub ack: TextEdit,
     pub material: TextEdit,
     pub script_types: Vec<String>,
     pub gap: TextEdit,
@@ -218,9 +217,9 @@ pub struct DeleteForm {
     /// Which opening of the dialog this is (`State::dialogs`); a reply belongs to it only
     /// when its request was sent from this opening.
     pub serial: u64,
-    pub passphrase: TextEdit,
-    pub ack: TextEdit,
-    pub confirm: TextEdit,
+    pub wallet: String,
+    pub label: String,
+    pub scope: Value,
     pub error: Option<String>,
     pub pending: bool,
 }
@@ -294,6 +293,9 @@ pub struct State {
     pub generation: u64,
     pub tab: Tab,
     addresses: addresses::State,
+    signers: signers::State,
+    keys: keys::State,
+    source_changes: Vec<keys::InFlight>,
     address_index: Option<u32>,
     pages: pages::State,
     pub txs: Read<Vec<Value>>,
@@ -420,10 +422,15 @@ pub fn backend_required(app: &App, c: &Conn) -> bool {
 
 /// `isWalletSyncRunning`: this page's sync, a book refresh touching it, or an exchange sync.
 pub fn sync_running(app: &App) -> bool {
+    sync_running_for(app, &app.wallets.detail.wallet)
+}
+
+/// The cached exchange card can belong to a page we already left.
+pub(super) fn sync_running_for(app: &App, wallet: &str) -> bool {
     app.wallets.detail.syncing
         || app.wallets.detail.reconnect.is_some()
         || app.busy.syncing
-        || crate::wallets::add::exchange::sync_pending(app)
+        || crate::wallets::add::exchange::pending_for(app, wallet)
 }
 
 /// The Status card's Sync now (network egress, only from a press): an exchange wallet syncs
@@ -514,6 +521,7 @@ impl State {
             dialogs: k.dialogs,
             asked: k.asked,
             archives: k.archives,
+            source_changes: k.source_changes,
             tx_visible: txs::PAGE,
             utxo_visible: coins::PAGE,
             ..State::default()
@@ -565,6 +573,7 @@ fn reset_target(app: &mut App, id: &str) {
         dialogs: old.dialogs,
         asked: old.asked,
         archives: old.archives,
+        source_changes: old.source_changes,
         ..State::default()
     };
 }
@@ -805,6 +814,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= super::sources::poll(app, &c);
     changed |= super::checks::poll(app, &c);
+    changed |= signers::poll(app);
+    changed |= keys::poll(app);
     if app.wallets.detail.tab == Tab::Addresses && !addresses::available(app, &c) {
         addresses::clear(app);
         changed = true;
@@ -886,6 +897,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.detail.txs" => txs::on_first(app, r),
         "wallets.detail.txs_more" => txs::on_more(app, r),
         addresses::TAG => addresses::reply(app, r),
+        signers::TAG => signers::reply(app, r),
+        keys::TAG => keys::reply(app, r),
         addresses::exposure::TAG => addresses::exposure::reply(app, r),
         addresses::export::TAG => addresses::export::reply(app, r),
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
@@ -925,6 +938,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(ev.key, Key::Escape) && app.wallets.detail.cert.open {
         // The trust dialog is the innermost overlay (it stays while a request runs).
         crate::settings::certtrust::close(app, &CERT_HOST);
+        return true;
+    }
+    if matches!(ev.key, Key::Escape) && keys::close(app) {
         return true;
     }
     let d = &mut app.wallets.detail;
@@ -1001,6 +1017,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     let quiet =
         rows.len() == usize::from(header.is_some()) && !super::sources::needs_attention(app, c);
     rows.extend(archive::status_rows(app, tk, c));
+    rows.extend(keys::status_rows(app, tk));
     // Keep sync failures, certificate checks and backend setup actionable
     // directly on the tab where the user tried to refresh.
     let details = workspace && tab == Tab::Details;
@@ -1085,6 +1102,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     addresses::exposure::mount(app, tk, layer);
     addresses::export::mount(app, tk, layer);
     archive::mount(app, tk, layer, c);
+    keys::mount(app, tk, layer, c);
     super::sources::mount(app, tk, layer);
     super::checks::mount(app, tk, layer);
     page
@@ -1252,7 +1270,10 @@ fn open_by_label(a: &mut App, label: &str) {
 /// (`super::ScenePage`).
 #[cfg(test)]
 pub fn scene_wallet(scene: &str) -> Option<&'static str> {
-    (scene.starts_with("wallets-detail-long") || scene == "wallets-detail-spending-exposure")
+    (scene.starts_with("wallets-detail-long")
+        || scene.starts_with("wallets-detail-signers")
+        || scene.starts_with("wallets-detail-sources")
+        || scene == "wallets-detail-spending-exposure")
         .then_some(SPENDING)
 }
 
@@ -1433,6 +1454,30 @@ fn cert_failure(a: &mut App, problem: crate::settings::certtrust::Problem) {
     }
 }
 
+/// The bundled demo uses an address list for Spending. Give only the
+/// synthetic scene's connection the descriptor tabs its sample rows need.
+fn open_as_descriptor(a: &mut App) {
+    open_wallet(a, SPENDING);
+    if let Some(wallet) = a
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data["connections"].as_array_mut())
+        .and_then(|rows| rows.iter_mut().find(|c| c["id"] == a.wallets.detail.wallet))
+    {
+        wallet["kind"] = json!("descriptor");
+    }
+}
+
+fn sources_scene(a: &mut App, missing: bool, twice: bool) {
+    open_as_descriptor(a);
+    keys::scene(a, missing, twice);
+}
+
+fn signers_scene(a: &mut App) {
+    open_as_descriptor(a);
+    signers::scene(a);
+}
+
 pub const SCENES: &[crate::app::Scene] = &[
     // The real flow's starting point: a watch-only address wallet on `local-tls` (a local
     // self-signed TLS server); nothing is contacted until a script presses Refresh.
@@ -1477,17 +1522,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         addresses::scene(a);
     }),
     ("wallets-detail-spending-exposure", |a| {
-        open_wallet(a, SPENDING);
-        // The bundled demo uses an address list for Spending. Give only the
-        // synthetic scene's connection the descriptor tab its sample rows need.
-        if let Some(wallet) = a
-            .reads
-            .get_mut("ui.overview.snapshot")
-            .and_then(|r| r.data["connections"].as_array_mut())
-            .and_then(|rows| rows.iter_mut().find(|c| c["id"] == a.wallets.detail.wallet))
-        {
-            wallet["kind"] = json!("descriptor");
-        }
+        open_as_descriptor(a);
         addresses::exposure::scene(a);
     }),
     ("wallets-detail-spending-address-export", |a| {
@@ -1500,6 +1535,25 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-detail-spending-details", |a| {
         with_tab(a, SPENDING, Tab::Details)
+    }),
+    // SYNTHETIC: the demo wallet as a 2-of-3 descriptor account.
+    ("wallets-detail-signers", signers_scene),
+    ("wallets-detail-signers-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        signers_scene(a);
+    }),
+    // SYNTHETIC: the demo wallet as a Wasabi wallet with a history and keys.
+    ("wallets-detail-sources", |a| sources_scene(a, false, false)),
+    ("wallets-detail-sources-missing", |a| {
+        sources_scene(a, true, true)
+    }),
+    ("wallets-detail-sources-add", |a| {
+        sources_scene(a, true, false);
+        keys::open_add(a);
+    }),
+    ("wallets-detail-sources-merge", |a| {
+        sources_scene(a, false, true);
+        keys::open_merge(a);
     }),
     ("wallets-detail-liquid", |a| open_by_label(a, LIQUID)),
     ("wallets-detail-liquid-coins", |a| {
@@ -1602,9 +1656,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         let mut batch = a.wallets.detail.imports.last().cloned().unwrap_or_default();
         batch["source_filename"] =
             "KrakenLedgerExport_FullYearStatement_Account0042_NotaryVaultVienna_2025.csv".into();
+        batch["import_review"] = json!({"reason":"csv_bom", "rows":1});
         a.wallets.detail.rollback = Some(Rollback {
             batch,
-            plan: None,
+            plan: Some(json!({"custody_legs_detached": 2, "reimport_ranges_cleared": 1})),
             plan_pending: false,
             pending: false,
             error: None,
@@ -1860,12 +1915,14 @@ mod transient_tests {
             "id": "x", "label": "Kraken", "kind": "kraken", "backend": {"name": "kraken"}
         })]);
         sync_now(&mut app);
-        let ex = &app.wallets.add.exchange;
         assert!(
-            ex.syncs.iter().any(|(w, _, _)| w == "x"),
+            app.sent.iter().any(|(kind, args)| kind == "ui.connections.exchange.sync" && args["wallet"] == "x"),
             "the exchange sync was sent"
         );
         assert!(!app.wallets.detail.syncing, "not the generic wallet sync");
+        assert!(sync_running(&app));
+        app.wallets.detail.wallet = "another".into();
+        assert!(!sync_running(&app), "another wallet is still usable");
     }
 
     /// A book refresh re-reads the open wallet once and starts no refresh of its own (which

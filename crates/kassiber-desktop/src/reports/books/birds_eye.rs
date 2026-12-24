@@ -1317,21 +1317,7 @@ fn recent_row(
             .min_w(0.0),
         );
     }
-    let cur = r.fiat_currency.clone().unwrap_or_else(|| s.fiat_currency());
-    let (primary, secondary) = match app.prefs.currency {
-        Currency::Btc => (
-            format::btc(r.amount_btc, 8, true),
-            r.amount_fiat
-                .map(|v| format::fiat(v.abs(), &cur))
-                .unwrap_or_else(|| t("common:state.unpriced")),
-        ),
-        Currency::Fiat => (
-            r.amount_fiat
-                .map(|v| format::signed_fiat(v, &cur))
-                .unwrap_or_else(|| t("common:state.unpriced")),
-            format::btc(r.amount_btc, 8, false),
-        ),
-    };
+    let (primary, secondary) = crate::overview::recent::amounts(app, s, r);
     let ink = match (r.flow, tk.dark) {
         (Flow::Incoming, false) => h("#047857"),
         (Flow::Incoming, true) => h("#6ee7b7"),

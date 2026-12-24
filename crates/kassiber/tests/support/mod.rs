@@ -413,11 +413,7 @@ impl Desk {
         let mut tables = BTreeMap::new();
         for name in names {
             let mut statement = conn.prepare(&format!("SELECT * FROM \"{name}\"")).unwrap();
-            let columns: Vec<String> = statement
-                .column_names()
-                .iter()
-                .map(|c| c.to_string())
-                .collect();
+            let columns: Vec<String> = statement.column_names().map(|c| c.to_string()).collect();
             let mut rows = Vec::new();
             let mut query = statement.query([]).unwrap();
             while let Some(row) = query.next().unwrap() {
@@ -1019,6 +1015,14 @@ impl Daemon {
 
     pub fn close_stdin(&mut self) {
         self.stdin.take();
+    }
+
+    pub fn end_with_unterminated_line(&mut self, line: &str) {
+        self.stdin
+            .take()
+            .unwrap()
+            .write_all(line.as_bytes())
+            .unwrap();
     }
 
     /// Wait for the exit: (status code, stderr).

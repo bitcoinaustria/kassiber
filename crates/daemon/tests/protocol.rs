@@ -220,7 +220,7 @@ fn expected_scope_guards_the_book() {
 }
 
 #[test]
-fn guarded_exclusion_undo_rejects_missing_scope_wrong_book_and_malformed_requests() {
+fn guarded_undo_rejects_missing_scope_wrong_book_and_malformed_requests() {
     let scope = r#""expected_scope":{"workspace_id":"ws-1","profile_id":"pf-1"}"#;
     for (fields, code) in [
         (r#""field":"excluded","require_current_exclusion":true"#.into(), "validation"),
@@ -233,6 +233,12 @@ fn guarded_exclusion_undo_rejects_missing_scope_wrong_book_and_malformed_request
         (format!(r#""field":"note","require_current_exclusion":true,"check_pricing_revision":"complete",{scope}"#), "validation"),
         // Both desktop guards pass validation and reach the fake store.
         (format!(r#""field":"excluded","require_current_exclusion":true,"check_pricing_revision":"complete",{scope}"#), "not_implemented"),
+        (r#""require_current":true"#.into(), "validation"),
+        (r#""require_current":true,"expected_scope":{"workspace_id":"ws-1","profile_id":"other"}"#.into(), "stale_context"),
+        (format!(r#""require_current":false,{scope}"#), "validation"),
+        (format!(r#""field":"kind","require_current":true,{scope}"#), "validation"),
+        // One request names one guard.
+        (format!(r#""require_current":true,"require_current_exclusion":true,{scope}"#), "validation"),
     ] {
         let input = format!(r#"{{"request_id":"undo","kind":"ui.transactions.history.revert","args":{{"transaction":"tx","event":"event",{fields}}}}}"#);
         let (_, lines, _) = run(FakeConfig::default(), &input);
@@ -336,4 +342,31 @@ fn plaintext_sensitive_actions_require_the_exact_typed_acknowledgement() {
     assert!(lines[1].contains("requires plaintext acknowledgement"));
     assert!(lines[2].contains("requires plaintext acknowledgement"));
     assert!(lines[3].contains("not_implemented"));
+}
+
+#[test]
+fn book_move_authorizes_the_source_even_after_unlock() {
+    let input = r#"{"kind":"daemon.unlock","args":{"auth_response":{"passphrase_secret":"old fixture"}}}
+{"kind":"ui.profiles.separate_plan","args":{}}
+{"kind":"ui.profiles.separate","args":{"expected_scope":{"profile_id":"pf-1","workspace_id":"ws-1"},"confirm_profile":"Main","confirm":"MOVE","new_passphrase_secret":"new fixture key"}}
+{"kind":"ui.profiles.separate","args":{"expected_scope":{"profile_id":"pf-1","workspace_id":"ws-1"},"confirm_profile":"Main","confirm":"MOVE","new_passphrase_secret":"new fixture key","auth_response":{"passphrase_secret":"new fixture key"}}}
+{"kind":"ui.profiles.separate","args":{"expected_scope":{"profile_id":"pf-1","workspace_id":"ws-1"},"confirm_profile":"Main","confirm":"MOVE","new_passphrase_secret":"new fixture key","auth_response":{"passphrase_secret":"old fixture"}}}
+"#;
+    let (_, lines, events) = run(
+        FakeConfig {
+            encrypted: true,
+            passphrase: Some("old fixture".into()),
+            ..Default::default()
+        },
+        input,
+    );
+    assert!(lines[2].contains("validation"));
+    assert_eq!(text(&parse(&lines[3]), "kind"), "auth_required");
+    assert!(lines[4].contains("local_auth_denied"));
+    assert!(lines[5].contains("not_implemented")); // fake has no move service
+    assert!(events.contains(&"verify move_book false".to_owned()));
+    assert!(events.contains(&"verify move_book true".to_owned()));
+    assert!(!lines
+        .iter()
+        .any(|line| line.contains("new fixture key") || line.contains("old fixture")));
 }
