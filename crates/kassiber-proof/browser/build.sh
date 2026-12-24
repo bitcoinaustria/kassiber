@@ -33,11 +33,16 @@ cp "$here/../../../rust-toolchain.toml" "$work/"
 sed -i.bak 's/^members = .*/members = []/' "$work/crates/kassiber-proof/Cargo.toml"
 
 unset CARGO_ENCODED_RUSTFLAGS
-export RUSTFLAGS="--remap-path-prefix=$work=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 cd "$work/crates/kassiber-proof"
+# The page is public, so no folder of this computer may end up in it.
+export RUSTFLAGS="--remap-path-prefix=$work=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$(rustc --print sysroot)=/rust"
 # A length that still does not fit stops the check instead of wrapping.
 cargo --config "$work/patch.toml" --config profile.release.overflow-checks=true \
   build --release --no-default-features --features browser \
   --target wasm32-wasip1 --target-dir "${CARGO_TARGET_DIR:-$work/target}"
 cp "${CARGO_TARGET_DIR:-$work/target}/wasm32-wasip1/release/kassiber-proof.wasm" "$out/"
+if grep -aqF "$HOME/" "$out/kassiber-proof.wasm"; then
+  echo "kassiber-proof.wasm names a folder of this computer" >&2
+  exit 1
+fi
 cp "$here/kassiber-proof.js" "$out/"
