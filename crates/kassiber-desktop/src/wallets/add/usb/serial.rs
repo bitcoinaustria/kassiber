@@ -82,6 +82,8 @@ pub(super) fn read(model: Device, account: &Account, wait: &Wait) -> Result<Stri
 fn receive(port: &mut impl Read, buffer: &mut Vec<u8>) -> Result<(), Problem> {
     let mut chunk = [0; 1024];
     match port.read(&mut chunk) {
+        // The end of the stream: the device is gone.
+        Ok(0) => return Err(Problem::NotFound),
         Ok(n) => buffer.extend_from_slice(&chunk[..n]),
         Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
         Err(_) => return Err(Problem::NotFound),
@@ -464,6 +466,11 @@ mod tests {
             jade_call(&mut Fake::new([endless]), 1, "get_xpub", None, wait)
         });
         assert_eq!(flood.unwrap_err(), Problem::Other);
+        // An unplugged device ends the read at once.
+        let gone = with(ANSWER, |wait| {
+            specter_line(&mut io::empty(), &mut Vec::new(), wait)
+        });
+        assert_eq!(gone.unwrap_err(), Problem::NotFound);
         // A cancelled job stops waiting.
         let gone = AtomicBool::new(false);
         let mut jade = Fake::new([]);
