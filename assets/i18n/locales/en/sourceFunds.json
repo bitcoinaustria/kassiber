@@ -1041,6 +1041,7 @@
       "namesExchange": "counterparty or reference names {{exchange}}",
       "exchangeWallet": "matches the purchase's {{exchange}} wallet",
       "explicit": "accepted as an explicit pairing, not a suggestion"
-    }
+    },
+    "retention": "Import saves the entire statement file outside the encrypted database. For a local preview, open Review → Tools → Match payment."
   }
 }

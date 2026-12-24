@@ -393,6 +393,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.documents.import_statement",
     "ui.source_funds.bank_lines.list",
     "ui.source_funds.bank_lines.suggest",
+    "ui.source_funds.bank_lines.p2p",
     "ui.source_funds.bank_lines.accept",
     "ui.source_funds.bank_lines.reject",
     "ui.logs.snapshot",
@@ -485,6 +486,12 @@ pub(crate) fn exchange_stream(kind: &str) -> bool {
         && is_streaming(kind)
 }
 
+/// An explicit, book-bound read. Keep its reply private and never replay
+/// its payment details during a refresh.
+pub fn is_private_read(kind: &str) -> bool {
+    kind == "ui.source_funds.bank_lines.p2p"
+}
+
 /// Idempotent reads (supervisor.rs `timeout_is_safe_to_retry`, plus `status` and `.get`): the
 /// reads a book refresh cycle holds back until the whole screen can swap at once.
 pub fn is_read(kind: &str) -> bool {
@@ -559,6 +566,7 @@ const NOT_BOOK_BOUND: &[&str] = &[
 /// A write bound to the open book: it carries `expected_scope` (`crate::app::scope_args`).
 pub fn is_book_mutation(kind: &str) -> bool {
     !is_read(kind)
+        && !is_private_read(kind)
         // Explicit and ticket-bound. Never retry these private reads on a refresh.
         && !matches!(kind, "ui.reports.private_origins" | "ui.transactions.raw")
         && !ALLOWED_WHILE_LOCKED.contains(&kind)

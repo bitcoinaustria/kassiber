@@ -387,6 +387,36 @@ pub(super) fn view(tk: &Tk, marks: AssetMarks<'_>, v: &Value, data: &Value, widt
                 .children(sources.into_iter().map(|s| hint(tk, s)));
         }
     }
+    if v["estimated"] == true
+        && let Some(version) = data["input_version"].as_u64()
+    {
+        let mut actions = row().flex_wrap().gap(tk.r(0.5));
+        for retract in [false, true] {
+            let tx = s(v, "transaction_id").to_owned();
+            let title = t(if retract {
+                "review:payments.retract"
+            } else {
+                "review:payments.addPayment"
+            });
+            actions = actions.child(
+                button(
+                    tk,
+                    format!("economics-estimate-{retract}"),
+                    if retract {
+                        Variant::Ghost
+                    } else {
+                        Variant::Outline
+                    },
+                    Size::Sm,
+                    None,
+                    &title,
+                    true,
+                )
+                .on_press(move |a: &mut App| super::super::open_estimate(a, &tx, retract, version)),
+            );
+        }
+        detail = detail.child(actions);
+    }
     detail
 }
 

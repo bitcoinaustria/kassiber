@@ -16,6 +16,25 @@ use std::collections::{BTreeMap, BTreeSet};
 const DAY: i64 = 86_400_000_000;
 const LIMIT: usize = 200;
 
+/// Rows a payment picker may show. Keep all banking text and account
+/// identifiers out of it.
+pub(super) fn picker(lines: &[super::StatementLine]) -> Value {
+    Value::List(
+        lines
+            .iter()
+            .take(250)
+            .map(|line| {
+                dict([
+                    ("position", Value::Int(line.position.into())),
+                    ("booking_date", s(line.booking_date.as_str())),
+                    ("amount", s(line.amount.canonical())),
+                    ("currency", s(line.currency.as_str())),
+                ])
+            })
+            .collect(),
+    )
+}
+
 #[derive(Clone, Copy)]
 enum PaymentValue {
     Known(Money),

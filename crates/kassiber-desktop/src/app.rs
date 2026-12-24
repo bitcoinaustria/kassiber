@@ -493,7 +493,9 @@ pub fn scope_args(kind: &str, args: Value, scope: &Value) -> Value {
     if kind == "ui.transactions.history.revert" {
         map.insert("check_pricing_revision".into(), json!("complete"));
     }
-    if map.contains_key("expected_scope") || !kinds::is_book_mutation(kind) {
+    if map.contains_key("expected_scope")
+        || !(kinds::is_book_mutation(kind) || kinds::is_private_read(kind))
+    {
         return Value::Object(map);
     }
     // Book management (`ui.profiles.*`) addresses its book by `profile_id`; other kinds act on the
@@ -1500,6 +1502,8 @@ impl App {
                     | "wallets.detail.txs"
                     | "wallets.detail.txs_more"
             )
+            && !tag.starts_with("review.payments.")
+            && !kinds::is_private_read(&kind)
             && !kind.starts_with("ui.wallets.inbox_")
             && kind != "ui.reports.preview_layout"
             && kind != "ui.wallets.read_public_export"
@@ -2892,6 +2896,13 @@ pub(crate) mod tests {
         );
         assert!(
             scope_args("ui.transactions.list", json!({}), &scope)
+                .get("expected_scope")
+                .is_none()
+        );
+        // Only the inspection ticket can bind a Private Origins comparison.
+        // A missing binding must reach the daemon as a missing binding.
+        assert!(
+            scope_args("ui.reports.private_origins", json!({}), &scope)
                 .get("expected_scope")
                 .is_none()
         );

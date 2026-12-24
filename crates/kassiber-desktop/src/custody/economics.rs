@@ -623,7 +623,16 @@ fn actions(app: &App, tk: &Tk) -> Option<El> {
     Some(
         actions
             .children(chart)
-            .child(transfers("economics-tools").on_press(super::open_transfers)),
+            .child(transfers("economics-tools").on_press(super::open_transfers))
+            .child(
+                ui::icon_button(
+                    tk,
+                    "economics-payment",
+                    &I::LANDMARK,
+                    &t("review:payments.title"),
+                )
+                .on_press(super::open_payment),
+            ),
     )
 }
 
@@ -741,6 +750,12 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             tk,
             tr("review:economics.skipped", &[("n", &n.to_string())]),
         ))
+    }
+    if let Some(n) = data["inactive_count"].as_u64().filter(|n| *n > 0) {
+        page = page.child(hint(
+            tk,
+            crate::i18n::tc("review:payments.inactive", n as usize, &[]),
+        ));
     }
     let limited = data["wallet_search"]["limited"] == true && p.group.is_none();
     if limited && total > 0 {
@@ -1164,6 +1179,7 @@ mod tests {
             });
             let has = |key| items.iter().any(|e| e.key.as_deref() == Some(key));
             assert_eq!(has("economic-chart"), mode == Privacy::Normal);
+            assert_eq!(has("economics-payment"), mode == Privacy::Normal);
             assert_eq!(has("economics-private-tools"), mode != Privacy::Normal);
         }
         let mut a = book();

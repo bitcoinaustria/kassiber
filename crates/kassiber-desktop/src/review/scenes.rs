@@ -279,6 +279,30 @@ pub const SCENES: &[crate::app::Scene] = &[
         synthetic_unlinked(a);
     }),
     ("review-reconcile", |a| reconcile(a, false)),
+    ("review-reconcile-payments", |a| {
+        a.navigate(super::payments::ROUTE);
+        crate::custody::prime(a);
+    }),
+    ("review-p2p-batch", super::payments::batch_scene),
+    ("review-p2p-batch-light", |a| {
+        a.prefs.theme = ThemeMode::Light;
+        super::payments::batch_scene(a);
+    }),
+    ("review-p2p-batch-hidden", |a| {
+        super::payments::batch_scene(a);
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+        super::payments::poll(a);
+    }),
+    ("review-p2p-estimate-light", |a| {
+        a.prefs.theme = ThemeMode::Light;
+        super::payments::estimate_scene(a, true);
+    }),
+    ("review-p2p-estimate", |a| {
+        super::payments::estimate_scene(a, false)
+    }),
+    ("review-p2p-estimate-result", |a| {
+        super::payments::estimate_scene(a, true)
+    }),
     ("review-reconcile-tools", |a| reconcile(a, true)),
     ("review-reconcile-light", |a| {
         a.prefs.theme = ThemeMode::Light;

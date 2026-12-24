@@ -87,6 +87,14 @@ fn open_transfer_tab(app: &mut App, tab: Option<page::StatusTab>) {
     }
 }
 
+pub fn open_payment(app: &mut App) {
+    app.navigate(route::PAYMENT);
+}
+
+pub fn open_estimate(app: &mut App, tx_id: &str, retract: bool, input_version: u64) {
+    crate::review::payments::open_estimate(app, tx_id, retract, input_version);
+}
+
 /// The router's redirects for `/transfers`, `/swaps` and `/custody-gaps` (called by
 /// `shell::redirect`): the canonical target, or None to navigate as asked.
 pub fn redirect(app: &App, path: &str, query: &str) -> Option<String> {
@@ -104,6 +112,7 @@ pub fn current_view(app: &App) -> route::View {
 /// it answers.
 pub fn on_leave(app: &mut App) {
     app.custody.seen.clear();
+    crate::review::payments::close(app);
     app.custody.economics = Default::default();
     page::leave(app);
     if !app.custody.link.preview.applying {
@@ -138,6 +147,7 @@ pub fn select(app: &mut App, s: route::Search) {
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     match app.route.0.as_str() {
         route::HOME => economics::view(app, cx, tk),
+        route::PAYMENT | route::STATEMENT => crate::review::payments::view(app, cx, tk),
         _ => page::view(app, cx, tk, layer),
     }
 }
@@ -164,7 +174,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         }
     }
     let path = app.route.path().to_owned();
-    if !owns(&path) {
+    if !owns(&path) || crate::review::payments::active(app) {
         if !app.custody.seen.is_empty() {
             app.custody.seen.clear();
             page::leave(app);
@@ -252,6 +262,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 
 /// Key presses before the shell sees them; true when handled.
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::review::payments::active(app) {
+        return ev.key == Key::Escape && crate::review::payments::escape(app);
+    }
     if !owns(app.route.path()) {
         return false;
     }
@@ -272,6 +285,10 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// Headless runs: load what the current route needs before the first frame (block on the
 /// daemon, as `transactions::prime` does). Called by the `route` scene after navigating.
 pub fn prime(app: &mut App) {
+    if crate::review::payments::active(app) {
+        crate::review::payments::poll(app);
+        return;
+    }
     app.custody.scope = app.expected_scope().to_string();
     app.custody.seen = app.route.0.clone();
     app.custody.generation = app.book_generation;
@@ -338,7 +355,7 @@ pub fn processing(app: &App) -> bool {
 
 /// The journals were recalculated (ours or the shell's): every read on the screen is stale.
 pub fn invalidate(app: &mut App) {
-    if !owns(app.route.path()) {
+    if !owns(app.route.path()) || crate::review::payments::active(app) {
         app.custody.seen.clear();
         return;
     }

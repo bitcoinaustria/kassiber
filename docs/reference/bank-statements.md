@@ -121,6 +121,17 @@ lines even when the target transaction ID is included.
 Use one signed payment to investigate a missing trade export. A debit looks
 for receipts and a credit looks for sends. Choose one input per search.
 
+On desktop, open **Matches** and choose the bank button, or **Review → Tools →
+Match payment**. Enter the signed amount, select a saved payment, or preview a
+CSV or CAMT.053 statement. The statement picker uses a local dry run and can
+require an account label for a CSV. It compares up to 250 rows. Check the
+selection, inspect any ambiguous rows individually, then preview the proposed
+bookings and their effects before confirming. When the preview reaches 250
+rows, check for competing payments outside the preview and select the trades
+explicitly. **Matches** lists active bookings and estimates with their average
+premium per year and platform. Open an estimate there to add its payment or
+withdraw it. The app reads the estimate again before either action.
+
 ```sh
 kassiber --machine source-funds bank-lines p2p --amount -1000 --currency EUR --booking-date 2025-03-03 --days 3
 kassiber --machine source-funds bank-lines p2p --line LINE_ID

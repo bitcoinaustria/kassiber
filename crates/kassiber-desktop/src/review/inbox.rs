@@ -218,6 +218,12 @@ fn checks(
                 "/transfers?link=new",
             ),
             (
+                "rv-payment",
+                &I::ARROW_LEFT_RIGHT,
+                "review:payments.title",
+                crate::custody::route::PAYMENT,
+            ),
+            (
                 "rv-address",
                 &I::FINGERPRINT,
                 "review:checks.address",

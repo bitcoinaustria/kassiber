@@ -1041,6 +1041,7 @@
       "namesExchange": "Empfänger oder Verwendungszweck nennt {{exchange}}",
       "exchangeWallet": "passt zur {{exchange}}-Wallet des Kaufs",
       "explicit": "als ausdrückliche Zuordnung bestätigt, kein Vorschlag"
-    }
+    },
+    "retention": "Beim Import wird der vollständige Kontoauszug außerhalb der verschlüsselten Datenbank gespeichert. Für eine lokale Vorschau öffne „Prüfen → Werkzeuge → Zahlung zuordnen“."
   }
 }
