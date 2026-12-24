@@ -3008,6 +3008,7 @@
       "notFound": "{{device}} nicht gefunden. Schließe das Gerät an, entsperre es und versuche es erneut.",
       "multiple": "Mehrere Geräte vom Typ {{device}} sind angeschlossen. Lass nur eines angeschlossen.",
       "busy": "{{device}} lässt sich nicht öffnen. Schließe andere Wallet-Apps und prüfe die USB-Berechtigungen.",
+      "pending": "Auf {{device}} ist noch eine frühere Anfrage offen. Beantworte sie dort oder schließe das Gerät neu an und versuche es dann erneut.",
       "app": "Entsperre deinen {{device}} und öffne die Bitcoin-App, im Testnetzwerk „Bitcoin Test“.",
       "refused": "Die Anfrage wurde auf {{device}} abgelehnt.",
       "network": "{{device}} oder dieses Buch verwendet ein anderes Bitcoin-Netzwerk. Prüfe beide und versuche es erneut.",
