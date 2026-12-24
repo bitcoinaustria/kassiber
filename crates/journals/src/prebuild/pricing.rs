@@ -6,7 +6,10 @@ struct Transaction {
     occurred_at: String,
     confirmed_at: Option<String>,
     asset: String,
+    direction: String,
     amount: Sql,
+    fee: Sql,
+    includes_fee: bool,
     currency: Option<String>,
     rate: Sql,
     value: Sql,
@@ -300,6 +303,27 @@ const MARKET: &str = "'fmv_provider','manual_rate_cache'";
 /// A stored rate and value, either of which may be absent.
 type Valuation = (Option<Price>, Option<Price>);
 
+fn priced_amount_sql(row: &Transaction) -> Sql {
+    let fee = match &row.fee {
+        Sql::Integer(f) => Some(*f),
+        Sql::Null => Some(0),
+        _ => None,
+    };
+    if let (Sql::Integer(amt), Some(fee)) = (&row.amount, fee) {
+        let priced = kassiber_pydecimal::RowAmounts::from_row(
+            &row.direction,
+            i128::from(*amt),
+            i128::from(fee),
+            row.includes_fee,
+        )
+        .priced;
+        if let Ok(priced) = i64::try_from(priced) {
+            return Sql::Integer(priced);
+        }
+    }
+    row.amount.clone()
+}
+
 /// The rate and value `auto_price_transactions_from_rates_cache` stores, or
 /// `None` where `finite_decimal` or `validate_transaction_price` refuses them
 /// with `validation`. Other failures still abort the whole pass.
@@ -308,6 +332,7 @@ fn valuation(
     cached: &CachedRate,
     context: Context,
 ) -> Result<Option<Valuation>, Refusal> {
+    let priced_sql = priced_amount_sql(row);
     let mut rate = first(&[&row.rate_exact, &cached.rate_exact, &row.rate, &cached.rate])?;
     if let Some(found) = rate {
         let Some(bounded) = bounded(found) else {
@@ -318,7 +343,7 @@ fn valuation(
     let mut value = first(&[&row.value_exact])?;
     if value.is_none() {
         if let Some(rate) = &rate {
-            if let Some(quantity) = quantity(&row.amount, context)? {
+            if let Some(quantity) = quantity(&priced_sql, context)? {
                 value = Some(rate.multiply(&quantity, context)?);
             }
         }
@@ -328,7 +353,7 @@ fn valuation(
     }
     if rate.is_none() {
         if let Some(value) = &value {
-            if let Some(quantity) = quantity(&row.amount, context)? {
+            if let Some(quantity) = quantity(&priced_sql, context)? {
                 rate = Some(value.divide(&quantity, context)?);
             }
         }
@@ -352,7 +377,7 @@ fn valuation(
     let value_exact = exact(&value)?;
     match kassiber_pydecimal::validate_transaction_price(
         "pricing input",
-        &msat(&row.amount)?,
+        &msat(&priced_sql)?,
         rate_exact.as_deref(),
         value_exact.as_deref(),
         &context,
@@ -464,7 +489,7 @@ pub(super) fn run(
     expire(conn, scope.profile_id, window, rebuild)?;
     let derived = clear_counter_legs(conn, scope.profile_id)?;
     let mut statement = conn.prepare_cached(
-        "SELECT id,occurred_at,confirmed_at,asset,amount,fiat_currency,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,pricing_method IS 'stale_rate'
+        "SELECT id,occurred_at,confirmed_at,asset,direction,amount,fee,COALESCE(amount_includes_fee,0),fiat_currency,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,pricing_method IS 'stale_rate'
          FROM transactions WHERE profile_id=? AND excluded=0 AND (
             ((fiat_rate IS NULL OR fiat_rate<=0)
              AND (fiat_rate_exact IS NULL OR CAST(fiat_rate_exact AS REAL)<=0)
@@ -475,11 +500,11 @@ pub(super) fn run(
     )?;
     let transactions = statement
         .query_map([scope.profile_id], |r| {
-            let mut amount = r.get(4)?;
+            let mut amount = r.get(5)?;
             // Old books may have kept a serialized integer (e.g. "1_000")
             // with their cached valuation. Reprice the exact integer, never
             // SQLite's numeric prefix. Leave the observed amount untouched.
-            if r.get::<_, bool>(10)? {
+            if r.get::<_, bool>(13)? {
                 if let Sql::Text(raw) = &amount {
                     if let Some(n) = kassiber_pytext::parse_int(raw)
                         .ok()
@@ -494,12 +519,15 @@ pub(super) fn run(
                 occurred_at: r.get(1)?,
                 confirmed_at: r.get(2)?,
                 asset: r.get(3)?,
+                direction: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
                 amount,
-                currency: r.get(5)?,
-                rate: r.get(6)?,
-                value: r.get(7)?,
-                rate_exact: r.get(8)?,
-                value_exact: r.get(9)?,
+                fee: r.get(6)?,
+                includes_fee: r.get::<_, i64>(7)? != 0,
+                currency: r.get(8)?,
+                rate: r.get(9)?,
+                value: r.get(10)?,
+                rate_exact: r.get(11)?,
+                value_exact: r.get(12)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -709,7 +737,7 @@ fn counter_legs(
     // The coins' rows that may take a value: unpriced, or priced by the cache.
     let open = conn
         .prepare_cached(&format!(
-            "SELECT id,occurred_at,confirmed_at,asset,amount,fiat_currency,fiat_price_source='rates_cache'
+            "SELECT id,occurred_at,confirmed_at,asset,direction,amount,fee,COALESCE(amount_includes_fee,0),fiat_currency,fiat_price_source='rates_cache'
              FROM transactions WHERE profile_id=? AND excluded=0
                 AND upper(trim(asset)) NOT IN ('BTC','LBTC','L-BTC')
                 AND ((fiat_rate IS NULL AND fiat_value IS NULL AND fiat_rate_exact IS NULL AND fiat_value_exact IS NULL)
@@ -722,14 +750,17 @@ fn counter_legs(
                     occurred_at: r.get(1)?,
                     confirmed_at: r.get(2)?,
                     asset: r.get(3)?,
-                    amount: r.get(4)?,
-                    currency: r.get(5)?,
+                    direction: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    amount: r.get(5)?,
+                    fee: r.get(6)?,
+                    includes_fee: r.get::<_, i64>(7)? != 0,
+                    currency: r.get(8)?,
                     rate: Sql::Null,
                     value: Sql::Null,
                     rate_exact: Sql::Null,
                     value_exact: Sql::Null,
                 },
-                r.get::<_, Option<bool>>(6)? == Some(true),
+                r.get::<_, Option<bool>>(9)? == Some(true),
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -813,7 +844,10 @@ fn counter_legs(
             occurred_at: row.occurred_at.clone(),
             confirmed_at: row.confirmed_at.clone(),
             asset: row.asset.clone(),
+            direction: row.direction.clone(),
             amount: row.amount.clone(),
+            fee: row.fee.clone(),
+            includes_fee: row.includes_fee,
             currency: row.currency.clone(),
             rate: Sql::Null,
             value: Sql::Null,

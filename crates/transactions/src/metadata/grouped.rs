@@ -332,7 +332,8 @@ fn pricing(
     }
     let mut rate = decimal(&input.fiat_rate, "fiat_rate")?;
     let mut total = decimal(&input.fiat_value, "fiat_value")?;
-    let amount = Decimal::from(priced_msat(tx)?)
+    let priced = priced_msat(tx)?;
+    let amount = Decimal::from(priced)
         .div(&Decimal::from(100_000_000_000i64), &CONTEXT)
         .map_err(arithmetic)?;
     if amount.is_positive() {
@@ -385,7 +386,7 @@ fn pricing(
             .transpose()
     };
     validate_transaction_price("pricing input", &|field| match field {
-        "amount" => value(tx, "amount"),
+        "amount" => Value::Int(priced.into()),
         "fiat_rate_exact" => exact(&rate).ok().flatten().map_or(Value::Null, s),
         "fiat_value_exact" => exact(&total).ok().flatten().map_or(Value::Null, s),
         _ => Value::Null,
