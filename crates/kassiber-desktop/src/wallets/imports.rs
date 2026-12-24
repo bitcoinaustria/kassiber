@@ -1,34 +1,23 @@
-//! The Imports page is Smart Import (`inbox`): files dropped anywhere on it become one list with
-//! one import. Sources set up by hand live in the Add wallet dialog, one quiet link away.
+//! The Imports page is Smart Import (`inbox`): files dropped anywhere on it are imported at once
+//! and listed with what they brought. Below the drop area stand all sources, for a setup by hand. Sources set up by hand live in the Add wallet dialog, one quiet link away.
 
 use rune::{Cx, El, KeyEvent, Tx, col, row, text};
 
-use super::add::meta::meta;
 use crate::app::{App, Reply};
 use crate::i18n::t;
 use crate::icons as I;
-use crate::overview::add_connection::Source;
-use crate::overview::catalog::SOURCES;
 use crate::theme::Tk;
-use crate::ui::button::{self, Size, Variant, button};
+use crate::ui::button::{self, Variant};
 
 mod inbox;
+mod sources;
 
 #[derive(Default)]
 pub struct State {
     inbox: inbox::State,
 }
 
-/// The visible sources (dev-only ones need developer tools).
-fn items(app: &App) -> Vec<&'static Source> {
-    SOURCES
-        .iter()
-        .filter(|s| app.prefs.developer_tools || !s.dev_only)
-        .filter(|s| !crate::wallets::add::meta::history_only(s.id))
-        .collect()
-}
-
-pub(crate) use inbox::finished;
+pub(crate) use inbox::{dropping_on_list, finished};
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let back = button::icon_button(
@@ -69,20 +58,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .fill(tk.background)
         .child(header)
         .child(inbox::view(app, cx, tk, layer))
-        .child(
-            row().w_full().justify_center().child(
-                button(
-                    tk,
-                    "imports-manual",
-                    Variant::Link,
-                    Size::Sm,
-                    None,
-                    &t("connections:inbox.manual"),
-                    true,
-                )
-                .on_press(|a: &mut App| super::add::open(a, None)),
-            ),
-        );
+        .children((!inbox::listing(app)).then(|| sources::view(app, cx, tk)));
     inbox::dropping(app, tk, page)
 }
 
@@ -90,12 +66,13 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
     inbox::poll(app)
 }
 
+/// The column page of one of its files opened: the list stays, the go ends.
+pub(super) fn pause(app: &mut App) {
+    app.wallets.imports.inbox.pause();
+}
+
 pub(super) fn leave(app: &mut App) {
-    // Drop private paths and unconfirmed plans on navigation. A submitted
-    // write still needs its journal result and a local refresh in this book.
-    let applying = app.wallets.imports.inbox.applying.take();
-    app.wallets.imports = State::default();
-    app.wallets.imports.inbox.applying = applying;
+    app.wallets.imports.inbox.leave();
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -115,13 +92,20 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-smart-import-twelve", inbox::scene_twelve),
     ("wallets-smart-import-many", inbox::scene_many),
     ("wallets-smart-import-long", inbox::scene_long),
-    ("wallets-smart-import-planning", inbox::scene_planning),
+    ("wallets-smart-import-importing", inbox::scene_importing),
+    ("wallets-smart-import-opened", inbox::scene_opened),
+    (
+        "wallets-smart-import-opened-wallet",
+        inbox::scene_opened_wallet,
+    ),
+    ("wallets-smart-import-undone", inbox::scene_undone),
+    ("wallets-smart-import-changed", inbox::scene_changed),
+    ("wallets-smart-import-lost", inbox::scene_lost),
     ("wallets-smart-import-menu", inbox::scene_menu),
     ("wallets-smart-import-zone", inbox::scene_zone),
     ("wallets-smart-import-rename", inbox::scene_rename),
     ("wallets-smart-import-statement", inbox::scene_statement),
     ("wallets-smart-import-result", inbox::scene_result),
-    ("wallets-smart-import-done", inbox::scene_done),
     ("wallets-smart-import-failed", inbox::scene_failed),
     ("wallets-smart-import-hidden", |a| {
         inbox::scene(a);
@@ -131,12 +115,32 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.prefs.theme = crate::app::ThemeMode::Light;
         inbox::scene(a);
     }),
+    ("wallets-smart-import-result-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        inbox::scene_result(a);
+    }),
+    ("wallets-smart-import-opened-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        inbox::scene_opened(a);
+    }),
+    ("wallets-smart-import-undone-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        inbox::scene_undone(a);
+    }),
+    ("wallets-smart-import-importing-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        inbox::scene_importing(a);
+    }),
     ("wallets-imports-light", |a| {
         a.prefs.theme = crate::app::ThemeMode::Light;
         super::scene_route(a, "/imports");
     }),
     ("wallets-imports-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
+        super::scene_route(a, "/imports");
+    }),
+    ("wallets-imports-early", |a| {
+        a.prefs.developer_tools = true;
         super::scene_route(a, "/imports");
     }),
     ("wallets-imports-setup", |a| {

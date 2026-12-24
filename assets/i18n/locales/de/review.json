@@ -1149,7 +1149,10 @@
     "maskAmounts": "Größenordnung ausblenden"
   },
   "imports": {
-    "connections": "Wallets & Quellen"
+    "connections": "Wallets & Quellen",
+    "actionPlanned": "Geplant",
+    "early": "Im Aufbau",
+    "statementHint": "CSV oder CAMT.053, als Beleg für deine Käufe"
   },
   "inbox": {
     "updating": "Buchhaltung wird aktualisiert…",

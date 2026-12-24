@@ -966,7 +966,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     super::store_link::mount_menu(app, tk, layer);
     super::store_link::mount_dialog(app, cx, tk, layer);
     super::store_methods::mount(app, tk, layer);
-    page.child(header(app, tk))
+    let page = page
+        .child(header(app, tk))
         .child(summary)
         .children(super::account_groups::panel(
             app,
@@ -981,7 +982,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .clip_rounded(tk.r(0.75))
                 .child(filter_header)
                 .child(table(app, cx, tk, &prepared, layer)),
-        )
+        );
+    super::imports::dropping_on_list(app, tk, page)
 }
 
 /// The sync line on the header's left (an owner request; the web's header holds only `Add wallet`):

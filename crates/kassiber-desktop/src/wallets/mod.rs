@@ -166,7 +166,9 @@ pub fn on_leave(app: &mut App, from: &str) {
         }
     } else if from == "/imports" {
         // Its files are still there on the way back from one's columns.
-        if app.route.path() != columns::ROUTE {
+        if app.route.path() == columns::ROUTE {
+            imports::pause(app);
+        } else {
             imports::leave(app);
         }
     } else if from == "/connections" {

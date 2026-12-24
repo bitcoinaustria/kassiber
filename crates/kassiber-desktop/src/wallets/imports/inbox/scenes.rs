@@ -51,28 +51,40 @@ fn show(app: &mut App, files: Vec<Value>, items: Vec<Value>, decisions: Vec<Valu
     assert!(st.preview.is_some() && st.plan.is_some(), "synthetic plan");
 }
 
+/// Puts what the plan holds for `files` into the book, as an import does.
+fn import(app: &mut App, files: &[usize]) {
+    let st = &mut app.wallets.imports.inbox;
+    let mut keys = Vec::new();
+    for entry in st.plan.iter().flat_map(|p| &p.items) {
+        if files.contains(&entry.index) {
+            let mut entry = entry.clone();
+            entry
+                .wallet_id
+                .get_or_insert_with(|| format!("new-{}", entry.label));
+            let key = format!("scene-{}", entry.index);
+            st.results.insert(key.clone(), Some(entry));
+            keys.push(key);
+        }
+    }
+    st.runs.push(batch::Run {
+        undo: "scene".into(),
+        files: keys,
+    });
+}
+
 fn one(app: &mut App, name: &str) {
-    show(
-        app,
-        vec![file(
-            1,
-            name,
-            "cointracking_csv",
-            362,
-            "2019-01-03",
-            "2022-10-12",
-        )],
-        vec![item(1, "cointracking_csv", "CoinTracking", None, 362)],
-        vec![],
-    );
+    let source = file(1, name, "cointracking_csv", 362, "2019-01-03", "2022-10-12");
+    let brought = item(1, "cointracking_csv", "CoinTracking", None, 362);
+    show(app, vec![source], vec![brought], vec![]);
 }
 
 pub(in crate::wallets::imports) fn scene_one(app: &mut App) {
     one(app, "cointracking-trades.csv");
+    import(app, &[1]);
 }
 
-/// Every kind of row at once.
-pub(in crate::wallets::imports) fn scene(app: &mut App) {
+/// Every kind of row at once, planned and not imported.
+fn mixed(app: &mut App) {
     let needs = |reason: &str| json!({"status":"needs_input","reason":reason,"coverage":null});
     let out = |status: &str, reason: &str| json!({"status":status,"reason":reason,"rows":null,"coverage":null,"digest":null});
     let files = vec![
@@ -162,11 +174,12 @@ pub(in crate::wallets::imports) fn scene(app: &mut App) {
     let items = vec![
         with(
             item(5, "cointracking_csv", "CoinTracking", None, 362),
-            json!({"left_out":[{"reason":"cancelled","count":3}]}),
+            json!({"skipped":179,"in_book":179,"in_book_wallets":["Bitstamp","Cold Storage 2024"],
+                "left_out":[{"reason":"cancelled","count":3}]}),
         ),
         with(
             item(6, "bitstamp_csv", "Bitstamp", Some("w1"), 123),
-            json!({"updated":4,"skipped":416}),
+            json!({"updated":4,"skipped":416,"held":3}),
         ),
         with(
             item(7, "bitvavo_csv", "Bitvavo 2", None, 107),
@@ -181,6 +194,148 @@ pub(in crate::wallets::imports) fn scene(app: &mut App) {
         json!({"index":10,"need":"rows","detail":{"row":14,"reason":"amount"}}),
     ];
     show(app, files, items, decisions);
+}
+
+/// Three files imported, the others ask.
+pub(in crate::wallets::imports) fn scene(app: &mut App) {
+    mixed(app);
+    import(app, &[5, 6, 7]);
+}
+
+/// The drop as it is imported.
+pub(in crate::wallets::imports) fn scene_importing(app: &mut App) {
+    few(app);
+    let scope = app.expected_scope();
+    app.wallets.imports.inbox.go = Some(scope);
+}
+
+/// Five files, nothing to ask: new and known wallets, one with nothing new, prices only.
+fn few(app: &mut App) {
+    let files = vec![
+        file(
+            1,
+            "cointracking-2019-2022.csv",
+            "cointracking_csv",
+            544,
+            "2019-01-03",
+            "2022-10-12",
+        ),
+        file(
+            2,
+            "bitstamp-transactions.csv",
+            "bitstamp_csv",
+            543,
+            "2023-01-02",
+            "2025-12-01",
+        ),
+        file(
+            3,
+            "bitvavo-export.csv",
+            "bitvavo_csv",
+            119,
+            "2024-01-02",
+            "2025-12-01",
+        ),
+        file(
+            4,
+            "river-activity.csv",
+            "river_csv",
+            58,
+            "2023-05-04",
+            "2025-10-30",
+        ),
+        file(
+            5,
+            "pocket-orders.csv",
+            "pocketbitcoin_csv",
+            12,
+            "2024-02-01",
+            "2025-01-01",
+        ),
+    ];
+    let items = vec![
+        with(
+            item(1, "cointracking_csv", "CoinTracking", None, 362),
+            json!({"skipped":179,"in_book":179,"in_book_wallets":["Bitstamp","Cold Storage 2024"],
+                "left_out":[{"reason":"cancelled","count":3}]}),
+        ),
+        with(
+            item(2, "bitstamp_csv", "Bitstamp", Some("w1"), 123),
+            json!({"updated":4,"skipped":416,"held":3}),
+        ),
+        with(
+            item(3, "bitvavo_csv", "Bitvavo 2", None, 107),
+            json!({"save_sync_path":true,"crypto":true,"left_out":[{"reason":"fiat_only","count":12}]}),
+        ),
+        with(
+            item(4, "river_csv", "River", Some("w6"), 0),
+            json!({"skipped":58}),
+        ),
+        with(
+            item(5, "pocketbitcoin_csv", "Pocket Bitcoin", None, 0),
+            json!({"updated":12,"new_wallet":false}),
+        ),
+    ];
+    show(app, files, items, vec![]);
+}
+
+pub(in crate::wallets::imports) fn scene_result(app: &mut App) {
+    few(app);
+    import(app, &[1, 2, 3, 4]);
+    // Prices only: no wallet, before and after.
+    let st = &mut app.wallets.imports.inbox;
+    let entry = st
+        .plan
+        .as_ref()
+        .and_then(|p| p.items.iter().find(|e| e.index == 5));
+    let entry = entry.cloned();
+    st.results.insert("scene-5".into(), entry);
+}
+
+fn opened(app: &mut App, index: usize) {
+    scene_result(app);
+    app.wallets.imports.inbox.opened = Some(format!("scene-{index}"));
+}
+
+pub(in crate::wallets::imports) fn scene_opened(app: &mut App) {
+    opened(app, 1);
+}
+
+pub(in crate::wallets::imports) fn scene_opened_wallet(app: &mut App) {
+    opened(app, 2);
+}
+
+pub(in crate::wallets::imports) fn scene_rename(app: &mut App) {
+    opened(app, 3);
+    app.wallets.imports.inbox.edit = Some(super::list::Edit {
+        index: 3,
+        zone: false,
+        text: TextEdit::new("Bitvavo archive"),
+    });
+}
+
+/// After Undo.
+pub(in crate::wallets::imports) fn scene_undone(app: &mut App) {
+    few(app);
+    let st = &mut app.wallets.imports.inbox;
+    st.stopped = (1..=5).map(|n| format!("scene-{n}")).collect();
+    st.opened = Some("scene-3".into());
+}
+
+/// Undo came too late.
+pub(in crate::wallets::imports) fn scene_changed(app: &mut App) {
+    scene_result(app);
+    let wallets = ["w1".to_owned()].into();
+    app.wallets.imports.inbox.notice = Some(batch::Notice::Changed(wallets));
+}
+
+/// The answer to an import was lost and the book has nothing of it.
+pub(in crate::wallets::imports) fn scene_lost(app: &mut App) {
+    scene_undone(app);
+    let st = &mut app.wallets.imports.inbox;
+    st.opened = None;
+    st.behind = true;
+    st.notice = Some(batch::Notice::Lost);
 }
 
 fn batch_of(app: &mut App, count: usize) {
@@ -212,6 +367,7 @@ fn batch_of(app: &mut App, count: usize) {
         items.push(item(index, format, &label, wallet, 40 + index * 7));
     }
     show(app, files, items, vec![]);
+    import(app, &(1..=count).collect::<Vec<_>>());
 }
 
 pub(in crate::wallets::imports) fn scene_twelve(app: &mut App) {
@@ -228,20 +384,16 @@ pub(in crate::wallets::imports) fn scene_long(app: &mut App) {
         "2024-12-31_full-year-statement_export_account-0042_multisig-vault-at-the-notary_final_v2.csv",
     );
     let st = &mut app.wallets.imports.inbox;
+    st.opened = Some("scene-1".into());
     if let Some(entry) = st.plan.as_mut().and_then(|p| p.items.first_mut()) {
         entry.label = "CoinTracking export kept for the notary's office in Vienna".into();
     }
-}
-
-/// Between the preview and its first plan.
-pub(in crate::wallets::imports) fn scene_planning(app: &mut App) {
-    batch_of(app, 3);
-    app.wallets.imports.inbox.plan = None;
+    import(app, &[1]);
 }
 
 pub(in crate::wallets::imports) fn scene_menu(app: &mut App) {
     scene(app);
-    app.wallets.imports.inbox.menu = Some(super::list::Menu::Wallet(6));
+    app.wallets.imports.inbox.menu = Some(super::list::Menu::Wallet(8));
 }
 
 pub(in crate::wallets::imports) fn scene_zone(app: &mut App) {
@@ -249,53 +401,13 @@ pub(in crate::wallets::imports) fn scene_zone(app: &mut App) {
     app.wallets.imports.inbox.menu = Some(super::list::Menu::Zone(4));
 }
 
-pub(in crate::wallets::imports) fn scene_rename(app: &mut App) {
-    scene(app);
-    app.wallets.imports.inbox.edit = Some(super::list::Edit {
-        index: 5,
-        zone: false,
-        text: TextEdit::new("CoinTracking archive"),
-    });
-}
-
 pub(in crate::wallets::imports) fn scene_statement(app: &mut App) {
     scene(app);
     app.wallets.imports.inbox.statement = Some(statement::Form::new(1));
 }
 
-fn receipt(imported: usize, wallet: Option<&str>) -> batch::Receipt {
-    batch::Receipt {
-        counts: batch::Counts {
-            imported,
-            updated: 4,
-            skipped: 416,
-        },
-        held: 0,
-        warning: false,
-        wallet: wallet.map(str::to_owned),
-    }
-}
-
-/// Three files imported, the others still there.
-pub(in crate::wallets::imports) fn scene_result(app: &mut App) {
-    scene(app);
-    let st = &mut app.wallets.imports.inbox;
-    for index in [5, 6, 7] {
-        st.complete(format!("scene-{index}"));
-    }
-    st.receipt = Some(receipt(592, None));
-}
-
-/// Everything imported.
-pub(in crate::wallets::imports) fn scene_done(app: &mut App) {
-    scene_one(app);
-    let st = &mut app.wallets.imports.inbox;
-    st.complete("scene-1".into());
-    st.receipt = Some(receipt(362, Some("CoinTracking")));
-}
-
 pub(in crate::wallets::imports) fn scene_failed(app: &mut App) {
-    scene_one(app);
+    one(app, "cointracking-trades.csv");
     let st = &mut app.wallets.imports.inbox;
     st.plan = None;
     st.paths = vec!["example".into()];

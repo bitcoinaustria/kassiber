@@ -1,14 +1,19 @@
 //! The plan is private screen state. The daemon proposes destinations, says what it cannot
-//! decide and computes effects; the user picks which whole files to include and, per file, what
-//! [`Choice`] holds. Any change asks for a new plan, whose token binds the import.
+//! decide and computes effects; the user answers only what it asks ([`Choice`]). With the user's
+//! go ([`State::go`]) every planned file is imported as soon as its plan is there, bound by the
+//! plan's token. A refusal, a lost answer or an Undo stops the files until the user acts again.
 use super::*;
 use crate::app::ToastTone;
 use crate::shell::maint;
 
 const PLAN: &str = "ui.wallets.inbox_plan";
 const APPLY: &str = "ui.wallets.inbox_apply";
+const UNDO: &str = "ui.wallets.inbox_undo";
+const RENAME: &str = "ui.wallets.update";
 const PLAN_TAG: &str = "wallets.inbox.plan";
 const APPLY_TAG: &str = "wallets.inbox.apply";
+const UNDO_TAG: &str = "wallets.inbox.undo";
+const RENAME_TAG: &str = "wallets.inbox.rename";
 
 #[derive(Clone, Deserialize)]
 pub(super) struct Entry {
@@ -19,6 +24,10 @@ pub(super) struct Entry {
     pub wallet_id: Option<String>,
     pub new_wallet: bool,
     pub save_sync_path: bool,
+    /// Its wallet stopped reading its saved file: a refresh would book rows twice.
+    #[serde(default)]
+    pub sync_stopped: bool,
+    /// Files imported only together with this one.
     #[serde(default)]
     pub export_group: Vec<usize>,
     #[serde(default)]
@@ -26,6 +35,11 @@ pub(super) struct Entry {
     /// Imported rows that wait for review and count nothing yet.
     #[serde(default)]
     pub held: usize,
+    /// Rows of accounts the book has already, and the wallets they are in. They stay out.
+    #[serde(default)]
+    pub in_book: usize,
+    #[serde(default)]
+    pub in_book_wallets: Vec<String>,
     #[serde(flatten)]
     pub counts: Counts,
 }
@@ -34,6 +48,11 @@ impl Entry {
     /// It only adds prices to transactions the book has.
     pub(super) fn prices(&self) -> bool {
         self.wallet_id.is_none() && !self.new_wallet
+    }
+
+    /// Nothing in it is new.
+    pub(super) fn idle(&self) -> bool {
+        self.counts.imported + self.counts.updated + self.held == 0
     }
 
     fn same_wallet(&self, other: &Self) -> bool {
@@ -121,21 +140,39 @@ pub(super) struct Asked {
     args: Value,
 }
 
-pub(super) struct Receipt {
-    pub counts: Counts,
-    pub held: usize,
-    pub warning: bool,
-    /// The one wallet everything went to, for its own transactions.
-    pub wallet: Option<String>,
+/// One import and what takes it back.
+pub(super) struct Run {
+    pub undo: String,
+    pub files: Vec<String>,
+}
+
+/// A new wallet's name on its way.
+pub(super) struct Renaming {
+    ticket: Ticket,
+    wallet: String,
+    label: String,
+}
+
+/// Why the last import or Undo did not go through.
+#[derive(Clone, PartialEq, Debug)]
+pub(super) enum Notice {
+    /// The import was refused as a whole.
+    Refused,
+    /// No answer came: the files are read again and show what the book has.
+    Lost,
+    /// The book changed since: nothing more was undone. The wallets with the import runs.
+    Changed(BTreeSet<String>),
+    /// The import can no longer be undone here.
+    Gone(BTreeSet<String>),
 }
 
 /// What a row shows about its file.
 pub(super) enum Status<'a> {
+    /// Imported, with what it brought unless a setup of its own did it.
+    Done(Option<&'a Entry>),
     Planned(&'a Entry),
     Needs(Need, Option<&'a Decision>),
     Waiting,
-    /// Nothing to do with it here.
-    Out,
 }
 
 impl Plan {
@@ -166,8 +203,8 @@ impl Plan {
 
 impl State {
     pub(super) fn status(&self, item: &Item) -> Status<'_> {
-        if !item.candidate() {
-            return Status::Out;
+        if let Some(result) = self.results.get(&item.key()) {
+            return Status::Done(result.as_ref());
         }
         if let Some(plan) = &self.plan {
             if let Some(entry) = plan.items.iter().find(|e| e.index == item.index) {
@@ -180,13 +217,8 @@ impl State {
         if let Some(need) = item.apart() {
             return Status::Needs(need, None);
         }
-        let waiting = item.binding().is_some()
-            && !self.failed
-            && !self
-                .plan
-                .as_ref()
-                .is_some_and(|p| p.about.contains(&item.index));
-        if waiting {
+        let asked = self.plan.as_ref();
+        if item.binding().is_some() && !asked.is_some_and(|p| p.about.contains(&item.index)) {
             Status::Waiting
         } else {
             Status::Needs(Need::Setup, None)
@@ -205,17 +237,77 @@ impl State {
             .collect()
     }
 
-    /// Those the import takes.
-    pub(super) fn selected(&self) -> Vec<&Entry> {
-        let mut planned = self.planned();
-        planned.retain(|e| {
-            self.item(e.index)
-                .is_some_and(|i| !self.off.contains(&i.key()))
-        });
-        planned
+    /// Those a go imports: all but the stopped files and what is linked to one.
+    fn selected(&self) -> Vec<usize> {
+        let stopped = |i: usize| {
+            let item = self.item(i);
+            item.is_some_and(|i| self.stopped.contains(&i.key()))
+        };
+        let planned = self.planned().into_iter();
+        let mut selected: Vec<_> = planned
+            .filter(|e| !self.linked(e.index).into_iter().any(stopped))
+            .map(|e| e.index)
+            .collect();
+        selected.sort_unstable();
+        selected
     }
 
-    /// The files confirmed together with this one: they fill one wallet, or one leaves out what
+    /// Planned files with something to add that nothing imports by itself any more.
+    pub(super) fn left(&self) -> usize {
+        self.planned().iter().filter(|e| !e.idle()).count()
+    }
+
+    /// What the files of this list brought.
+    pub(super) fn total(&self) -> Counts {
+        let mut total = Counts::default();
+        for entry in self.results.values().flatten() {
+            total.imported += entry.counts.imported;
+            total.updated += entry.counts.updated;
+        }
+        total
+    }
+
+    /// Rows that wait in the review.
+    pub(super) fn held(&self) -> usize {
+        self.results.values().flatten().map(|e| e.held).sum()
+    }
+
+    /// The plan on screen no longer holds; the rows keep showing it until the next one.
+    pub(super) fn expire(&mut self) {
+        self.planning = None;
+        self.failed = false;
+        if let Some(plan) = &mut self.plan {
+            plan.args = Value::Null;
+        }
+    }
+
+    /// Files shown as not imported wait for Import: the go for another file is not theirs.
+    pub(super) fn hold(&mut self) {
+        let planned = self.planned().iter().map(|e| e.index).collect();
+        self.stopped.extend(self.keys(planned));
+    }
+
+    /// `files` are not in the book: they stay in the list and wait for the user.
+    fn stop(&mut self, files: Vec<String>) {
+        for key in files {
+            if let Some(Some(entry)) = self.results.remove(&key)
+                && entry.new_wallet
+                && entry.wallet_id.is_some()
+            {
+                // The wallet this import made is gone, and with it any choice of it.
+                self.choices.retain(|_, c| c.wallet != entry.wallet_id);
+            }
+            self.stopped.insert(key);
+        }
+    }
+
+    /// The wallets `files` went to, whose pages list the import runs.
+    fn wallets_of(&self, files: &[String]) -> BTreeSet<String> {
+        let entries = files.iter().filter_map(|k| self.results.get(k)?.as_ref());
+        entries.filter_map(|e| e.wallet_id.clone()).collect()
+    }
+
+    /// The files imported together with this one: they fill one wallet, or one leaves out what
     /// another brings.
     fn linked(&self, index: usize) -> BTreeSet<usize> {
         let items = self.plan.iter().flat_map(|p| &p.items);
@@ -223,6 +315,18 @@ impl State {
             .filter(|e| e.index == index)
             .flat_map(|e| e.export_group.iter().copied());
         group.chain([index]).collect()
+    }
+
+    /// The files that ask for the same time zone: a program's exports are written on one computer.
+    fn same_zone(&self, index: usize) -> BTreeSet<usize> {
+        let asks = |i: &&Item| matches!(self.status(i), Status::Needs(Need::Timezone, _));
+        let Some(item) = self.item(index).filter(asks) else {
+            return BTreeSet::new();
+        };
+        let rows = self.rows().into_iter().filter(asks);
+        rows.filter(|i| i.format == item.format)
+            .map(|i| i.index)
+            .collect()
     }
 
     /// Those of them that share its wallet, so a choice is for all of them.
@@ -247,11 +351,11 @@ impl State {
 
 fn args(app: &App) -> Option<Value> {
     let inbox = &app.wallets.imports.inbox;
-    if !active(app) || app.prefs.hide_sensitive() || inbox.busy() || inbox.paths.is_empty() {
+    if !active(app) || inbox.busy() || inbox.paths.is_empty() {
         return None;
     }
     let (mut files, mut choices) = (Vec::new(), Vec::new());
-    for item in inbox.rows() {
+    for item in inbox.rows().into_iter().filter(|i| !inbox.done(i)) {
         let Some(digest) = item.binding() else {
             continue;
         };
@@ -299,14 +403,8 @@ pub(super) fn request(app: &mut App) -> bool {
     true
 }
 
-/// The plan on screen no longer holds; the rows keep showing it until the next one.
 pub(super) fn renew(app: &mut App) {
-    let st = &mut app.wallets.imports.inbox;
-    st.planning = None;
-    st.failed = false;
-    if let Some(plan) = &mut st.plan {
-        plan.args = Value::Null;
-    }
+    app.wallets.imports.inbox.expire();
 }
 
 /// The plan is for another book.
@@ -315,41 +413,58 @@ pub(super) fn moved(app: &App) -> bool {
     plan.is_some_and(|p| p.current() && p.args["expected_scope"] != app.expected_scope())
 }
 
-/// Changes a file's choice (and that of the files in the same wallet) and asks again.
+/// Changes a file's choice (and that of the files in the same wallet) and asks again. An answer
+/// to its question is the user's go; a stopped file waits for Import again.
 pub(super) fn choose(app: &mut App, index: usize, change: impl Fn(&mut Choice)) {
+    let scope = app.expected_scope();
     let st = &app.wallets.imports.inbox;
-    if !active(app) || app.prefs.hide_sensitive() || st.busy() {
+    if !active(app) || st.working() {
         return;
     }
-    let Some(key) = st.item(index).map(Item::key) else {
+    let Some(item) = st.item(index).filter(|i| !st.done(i)) else {
         return;
     };
-    let linked = st.keys(st.together(index));
+    let answer = st.asks(item);
+    let mut linked = st.together(index);
+    linked.extend(st.same_zone(index));
+    let linked = st.keys(linked);
     let st = &mut app.wallets.imports.inbox;
     let before = st.choices.clone();
-    for key in linked {
-        change(st.choices.entry(key).or_default());
+    for key in &linked {
+        change(st.choices.entry(key.clone()).or_default());
     }
-    if st.choices == before {
+    if answer {
+        st.hold();
+        st.stopped.retain(|key| !linked.contains(key));
+        st.go = Some(scope);
+    } else if st.choices == before {
         return;
     }
-    st.undo = Some(before);
-    st.changed = Some(key);
+    st.before = Some(before);
     renew(app);
     request(app);
 }
 
-pub(super) fn apply(app: &mut App) {
-    let st = &app.wallets.imports.inbox;
-    if !active(app) || app.prefs.hide_sensitive() || st.busy() || st.planning.is_some() {
+/// Whether the user's go still stands: for this book, with the page in view.
+pub(super) fn may_go(app: &App) -> bool {
+    let go = app.wallets.imports.inbox.go.as_ref();
+    active(app) && go.is_some_and(|scope| *scope == app.expected_scope())
+}
+
+/// Imports what the plan holds if the user's go still stands. It takes the go either way.
+fn proceed(app: &mut App) {
+    let may = may_go(app);
+    let st = &mut app.wallets.imports.inbox;
+    st.go = None;
+    if !may || st.busy() || st.planning.is_some() || moved(app) {
         return;
     }
-    let mut selected: Vec<_> = st.selected().iter().map(|e| e.index).collect();
-    selected.sort_unstable();
+    let st = &app.wallets.imports.inbox;
+    let selected = st.selected();
     let Some(plan) = st.plan.as_ref().filter(|p| p.current()) else {
         return;
     };
-    if selected.is_empty() || moved(app) {
+    if selected.is_empty() {
         return;
     }
     let mut req = plan.args.clone();
@@ -357,11 +472,163 @@ pub(super) fn apply(app: &mut App) {
     req["token"] = json!(plan.token);
     req["confirm"] = json!(true);
     let ticket = app.send_ticket(APPLY, req, APPLY_TAG);
-    // Consume on dispatch. A refusal or lost response always needs a new plan.
+    // Consume on dispatch. A refusal or lost response always needs a new plan and a new go.
     renew(app);
     let st = &mut app.wallets.imports.inbox;
-    st.receipt = None;
+    st.notice = None;
     st.applying = Some(ticket);
+}
+
+/// Import (again): the user's go for every file in the list.
+pub(super) fn go(app: &mut App) {
+    if !active(app) || app.wallets.imports.inbox.working() {
+        return;
+    }
+    let scope = app.expected_scope();
+    let st = &mut app.wallets.imports.inbox;
+    st.stopped.clear();
+    st.go = Some(scope);
+    if st.planning.is_none() && st.plan.as_ref().is_some_and(Plan::current) {
+        proceed(app);
+    } else if app.wallets.imports.inbox.planning.is_none() && !request(app) {
+        app.wallets.imports.inbox.go = None;
+    }
+}
+
+/// Takes back everything this list imported.
+pub(super) fn undo(app: &mut App) {
+    if active(app) && !app.wallets.imports.inbox.working() {
+        app.wallets.imports.inbox.undoing = true;
+        take_back(app);
+    }
+}
+
+/// Undoes the newest import.
+fn take_back(app: &mut App) {
+    let scope = app.expected_scope();
+    let Some(run) = app.wallets.imports.inbox.runs.last() else {
+        return;
+    };
+    let args = json!({"undo":run.undo,"expected_scope":scope,"confirm":true});
+    let ticket = app.send_ticket(UNDO, args, UNDO_TAG);
+    renew(app);
+    let st = &mut app.wallets.imports.inbox;
+    st.notice = None;
+    st.applying = Some(ticket);
+}
+
+fn undone(app: &mut App, r: &Reply) {
+    let visible = active(app);
+    let st = &mut app.wallets.imports.inbox;
+    st.applying = None;
+    let Some(run) = st.runs.pop() else { return };
+    if lost(r, UNDO) {
+        // The daemon forgot every id with its session.
+        st.undoing = false;
+        st.notice = Some(Notice::Lost);
+        let mut files = run.files;
+        files.extend(st.runs.drain(..).flat_map(|run| run.files));
+        st.stop(files);
+        return look_again(app);
+    }
+    if r.error.is_some() {
+        // Refused as a whole: these files are in the book as before.
+        st.undoing = false;
+        if r.error_detail["details"]["cause"] == "changed_since" {
+            st.notice = Some(Notice::Changed(st.wallets_of(&run.files)));
+            st.runs.push(run);
+        } else {
+            let mut files = run.files;
+            files.extend(st.runs.drain(..).flat_map(|run| run.files));
+            st.notice = Some(Notice::Gone(st.wallets_of(&files)));
+        }
+        renew(app);
+        request(app);
+        return;
+    }
+    st.stop(run.files);
+    st.behind = maint::journal_step_needs_attention(&r.data["journals"]);
+    let more = !st.runs.is_empty();
+    if let Some(journals) = r.data.get("journals") {
+        maint::record_journal_step(app, journals);
+    }
+    app.refresh_reads_only();
+    if more && visible {
+        return take_back(app);
+    }
+    app.wallets.imports.inbox.undoing = false;
+    renew(app);
+    request(app);
+}
+
+/// Whether a write's answer never came: it may be in the book or not.
+fn lost(r: &Reply, kind: &str) -> bool {
+    let code = r.error_detail["code"].as_str();
+    match &r.error {
+        None => r.kind != kind,
+        Some(_) => code.is_some_and(|code| code.starts_with("daemon_")),
+    }
+}
+
+/// After an answer that leaves the book's state open: read the files again and show what the
+/// book has. Nothing is written.
+fn look_again(app: &mut App) {
+    app.wallets.imports.inbox.plan = None;
+    app.refresh_reads_only();
+    super::again(app);
+}
+
+/// Names a wallet this list created.
+pub(super) fn rename(app: &mut App, index: usize, label: &str) {
+    let st = &app.wallets.imports.inbox;
+    let Some(entry) = st
+        .item(index)
+        .and_then(|i| st.results.get(&i.key())?.as_ref())
+    else {
+        return;
+    };
+    let Some(wallet) = entry.wallet_id.clone().filter(|_| entry.new_wallet) else {
+        return;
+    };
+    if !active(app) || st.working() || st.renaming.is_some() || entry.label == label {
+        return;
+    }
+    let args = json!({"wallet":wallet,"label":label,"expected_wallet_id":wallet,
+        "expected_scope":app.expected_scope()});
+    let ticket = app.send_ticket(RENAME, args, RENAME_TAG);
+    app.wallets.imports.inbox.renaming = Some(Renaming {
+        ticket,
+        wallet,
+        label: label.to_owned(),
+    });
+}
+
+fn renamed(app: &mut App, r: &Reply) {
+    let st = &mut app.wallets.imports.inbox;
+    let Some(done) = st.renaming.take() else {
+        return;
+    };
+    if let Some(error) = &r.error {
+        return app.toast(
+            ToastTone::Error,
+            &t("connections:inbox.renameFailed"),
+            Some(error.clone()),
+            Some("inbox-rename"),
+        );
+    }
+    for (key, entry) in &mut st.results {
+        let Some(entry) = entry else { continue };
+        if entry.wallet_id.as_ref() == Some(&done.wallet) {
+            entry.label.clone_from(&done.label);
+            // The name also holds when the files are imported again after an Undo.
+            let choice = st.choices.entry(key.clone()).or_default();
+            choice.wallet = Some("new".into());
+            choice.label = Some(done.label.clone());
+        }
+    }
+    app.refresh_reads_only();
+    renew(app);
+    request(app);
 }
 
 fn checked_plan(app: &App, r: &Reply, args: Value) -> Option<Plan> {
@@ -404,95 +671,111 @@ fn checked_plan(app: &App, r: &Reply, args: Value) -> Option<Plan> {
 
 pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) -> bool {
     let st = &app.wallets.imports.inbox;
+    let writes = st.applying.as_ref().is_some_and(|t| t.answers(app));
     match tag {
         PLAN_TAG if st.planning.as_ref().is_some_and(|p| p.ticket.answers(app)) => {
-            let Some(asked) = app.wallets.imports.inbox.planning.take() else {
-                return true;
-            };
-            // Hidden or covered meanwhile: `poll` asks again once the page is back.
-            if !active(app) || app.prefs.hide_sensitive() {
-                return true;
-            }
-            if app.wallets.imports.inbox.cut_off(r) {
-                request(app);
-                return true;
-            }
-            let plan = checked_plan(app, r, asked.args);
-            let st = &mut app.wallets.imports.inbox;
-            st.changed = None;
-            let undo = st.undo.take();
-            match (plan, undo) {
-                (Some(plan), _) => st.plan = Some(plan),
-                (None, Some(before)) => {
-                    st.choices = before;
-                    app.toast(
-                        ToastTone::Error,
-                        &t("connections:inbox.choiceRefused"),
-                        None,
-                        Some("inbox-choice"),
-                    );
-                    request(app);
-                }
-                (None, None) => st.failed = true,
-            }
+            planned(app, r);
         }
-        APPLY_TAG if st.applying.as_ref().is_some_and(|t| t.answers(app)) => applied(app, r),
+        APPLY_TAG if writes => applied(app, r),
+        UNDO_TAG if writes => undone(app, r),
+        RENAME_TAG if st.renaming.as_ref().is_some_and(|n| n.ticket.answers(app)) => {
+            renamed(app, r);
+        }
         _ => return false,
     }
     true
 }
 
-fn applied(app: &mut App, r: &Reply) {
-    app.wallets.imports.inbox.applying = None;
-    if r.error.is_some() || r.kind != APPLY {
-        app.toast(
-            ToastTone::Error,
-            &t("connections:inbox.failed"),
-            None,
-            Some("inbox-batch"),
-        );
-        // What the book holds now decides: read the files again for a new plan.
-        app.wallets.imports.inbox.plan = None;
-        if active(app) && !app.prefs.hide_sensitive() {
-            again(app);
-        } else {
-            app.wallets.imports.inbox.clear();
-        }
+fn planned(app: &mut App, r: &Reply) {
+    let visible = active(app);
+    let st = &mut app.wallets.imports.inbox;
+    let Some(asked) = st.planning.take() else {
+        return;
+    };
+    // Hidden or covered meanwhile: `poll` asks again once the page is back, without the go.
+    if !visible {
+        st.go = None;
         return;
     }
+    if st.cut_off(r) {
+        request(app);
+        return;
+    }
+    let plan = checked_plan(app, r, asked.args);
+    let st = &mut app.wallets.imports.inbox;
+    match (plan, st.before.take()) {
+        (Some(plan), _) => {
+            st.plan = Some(plan);
+            if st.go.is_some() {
+                proceed(app);
+            }
+        }
+        (None, Some(before)) => {
+            st.go = None;
+            st.choices = before;
+            app.toast(
+                ToastTone::Error,
+                &t("connections:inbox.choiceRefused"),
+                None,
+                Some("inbox-choice"),
+            );
+            request(app);
+        }
+        (None, None) => {
+            st.go = None;
+            st.failed = true;
+        }
+    }
+}
+
+fn applied(app: &mut App, r: &Reply) {
+    let visible = active(app);
+    let st = &mut app.wallets.imports.inbox;
+    st.applying = None;
+    if r.error.is_some() || r.kind != APPLY {
+        let (notice, words) = if lost(r, APPLY) {
+            (Notice::Lost, "connections:inbox.lost")
+        } else {
+            (Notice::Refused, "connections:inbox.refused")
+        };
+        st.notice = Some(notice);
+        // What the book holds now decides. Nothing goes again by itself.
+        let files = st.selected().into_iter().collect();
+        st.stop(st.keys(files));
+        if !visible {
+            app.toast(ToastTone::Error, &t(words), None, Some("inbox-batch"));
+        }
+        return look_again(app);
+    }
+    let answers = r.data["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut files = Vec::new();
+    // All of an import or nothing: every file it was sent for is done.
+    for index in st.selected() {
+        let Some(key) = st.item(index).map(Item::key) else {
+            continue;
+        };
+        let mut plans = st.plan.iter().flat_map(|p| &p.items);
+        let known = plans.find(|e| e.index == index).cloned();
+        let new = known.as_ref().is_some_and(|e| e.new_wallet);
+        let answer = answers.iter().find(|i| i["index"] == index);
+        let mut entry = answer.and_then(|i| Entry::deserialize(i).ok()).or(known);
+        if let Some(entry) = &mut entry {
+            entry.new_wallet |= new;
+        }
+        st.results.insert(key.clone(), entry);
+        files.push(key);
+    }
+    if let Some(undo) = r.data["undo"].as_str() {
+        st.runs.push(Run {
+            undo: undo.to_owned(),
+            files,
+        });
+    }
+    st.behind = maint::journal_step_needs_attention(&r.data["journals"]);
     if let Some(journals) = r.data.get("journals") {
         maint::record_journal_step(app, journals);
     }
-    let st = &mut app.wallets.imports.inbox;
-    let items = r.data["items"].as_array().map_or(&[][..], Vec::as_slice);
-    let done: Vec<usize> = items
-        .iter()
-        .filter_map(|i| usize::try_from(i["index"].as_u64()?).ok())
-        .collect();
-    if st.preview.is_some() {
-        let entries = st.plan.iter().flat_map(|p| &p.items);
-        let labels: BTreeSet<_> = entries
-            .filter(|e| done.contains(&e.index))
-            .map(|e| (!e.prices()).then(|| e.label.clone()))
-            .collect();
-        let keys: Vec<_> = done
-            .iter()
-            .filter_map(|i| Some(st.item(*i)?.key()))
-            .collect();
-        keys.into_iter().for_each(|key| st.complete(key));
-        st.receipt = Counts::deserialize(&r.data).ok().map(|counts| Receipt {
-            counts,
-            held: items
-                .iter()
-                .filter_map(|i| usize::try_from(i["held"].as_u64()?).ok())
-                .sum(),
-            warning: maint::journal_step_needs_attention(&r.data["journals"]),
-            wallet: (labels.len() == 1)
-                .then(|| labels.into_iter().next())
-                .flatten()
-                .flatten(),
-        });
-    } else {
+    if !visible {
         app.toast(
             ToastTone::Success,
             &t("connections:inbox.finished"),
@@ -503,33 +786,4 @@ fn applied(app: &mut App, r: &Reply) {
     app.wallets.imports_done += 1;
     app.refresh_reads_only();
     request(app);
-}
-
-/// Ticks or unticks a file with its linked versions, or (`None`) every file.
-pub(super) fn toggle(app: &mut App, index: Option<usize>) {
-    let st = &app.wallets.imports.inbox;
-    if !active(app) || app.prefs.hide_sensitive() || st.applying.is_some() {
-        return;
-    }
-    let planned = st.planned();
-    let on = match index {
-        Some(i) => st.selected().iter().any(|e| e.index == i),
-        None => st.selected().len() == planned.len(),
-    };
-    let keys: Vec<String> = match index {
-        Some(i) if planned.iter().any(|e| e.index == i) => st.keys(st.linked(i)),
-        Some(_) => return,
-        None => planned
-            .iter()
-            .filter_map(|e| Some(st.item(e.index)?.key()))
-            .collect(),
-    };
-    let st = &mut app.wallets.imports.inbox;
-    for key in keys {
-        if on {
-            st.off.insert(key);
-        } else {
-            st.off.remove(&key);
-        }
-    }
 }

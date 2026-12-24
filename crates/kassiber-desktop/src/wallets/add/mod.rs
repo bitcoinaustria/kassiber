@@ -657,6 +657,15 @@ pub(super) fn open_inbox_file(app: &mut App, source_id: &'static str, file: Opti
     }
 }
 
+/// The setup of a hardware wallet brand, as the picker's own tile opens it.
+pub(super) fn open_brand(app: &mut App, id: &'static str) {
+    if submitting(app) {
+        return;
+    }
+    open(app, None);
+    picker::open_device(app, id);
+}
+
 /// Whether [`open_addresses`] can take this address.
 pub(crate) fn takes_address(address: &str) -> bool {
     !libs::address_list::parse(address).valid.is_empty()

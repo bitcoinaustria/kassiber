@@ -40,7 +40,7 @@ fn close(app: &mut App) {
 pub(super) fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let st = &app.wallets.imports.inbox;
     let Some(form) = &st.statement else { return };
-    let Some(item) = st.item(form.index).filter(|_| !app.prefs.hide_sensitive()) else {
+    let Some(item) = st.item(form.index) else {
         return;
     };
     let title = t("connections:inbox.statement");
@@ -153,7 +153,7 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) -> bool {
     if let Some(form) = inbox.statement.take()
         && let Some(key) = inbox.item(form.index).map(super::Item::key)
     {
-        inbox.complete(key);
+        inbox.results.insert(key, None);
     }
     batch::renew(app);
     // The bank statements panel keeps its reads while another page is open.

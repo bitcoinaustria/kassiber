@@ -1,7 +1,10 @@
-//! Smart Import: one screen, one list. Dropped or chosen files are read locally
-//! (`ui.wallets.inbox_preview`), then the plan is asked for at once (`batch`), and every file is
-//! one row (`list`) that says where it goes and what it adds, or the one thing it still needs.
-//! Native selections stay in this screen until navigation or Clear.
+//! Smart Import: one screen that imports by itself. Dropped or chosen files are read locally
+//! (`ui.wallets.inbox_preview`), planned and imported at once (`batch`), and every file is one row
+//! (`list`) that says what it brought and where, or the one thing it still needs.
+//!
+//! The book is written only on the user's go (`State::go`): dropping or choosing files, answering
+//! a file's question, or pressing Import. One go is one import, for the book it was given in, and
+//! it ends with the page, a dialog over it or privacy mode.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,10 +13,11 @@ use rune::{FileDialogOptions, Tx};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{items, meta};
+use super::sources::available;
 use crate::app::{App, Reply, Ticket};
 use crate::i18n::t;
-use crate::wallets::{add, columns};
+use crate::wallets::add::{self, meta::meta};
+use crate::wallets::columns;
 
 mod batch;
 mod list;
@@ -22,7 +26,8 @@ mod statement;
 #[cfg(test)]
 mod tests;
 
-pub(super) use list::{actions, dropping, view};
+pub(crate) use list::dropping_on_list;
+pub(super) use list::{actions, dropping, listing, view};
 pub(super) use scenes::*;
 
 const KIND: &str = "ui.wallets.inbox_preview";
@@ -31,36 +36,51 @@ const TAG: &str = "wallets.inbox.preview";
 #[derive(Default)]
 pub(super) struct State {
     picker: Option<Arc<()>>,
-    /// The preview being read, and the paths it is for.
-    ticket: Option<(Ticket, Vec<String>)>,
+    ticket: Option<Reading>,
     paths: Vec<String>,
     preview: Option<Preview>,
     plan: Option<batch::Plan>,
     planning: Option<batch::Asked>,
-    /// What the user decided, by file ([`Item::key`]), so adding files keeps it.
+    /// The user's go for the next plan: the book it was given in. Importing takes it.
+    go: Option<Value>,
+    /// What the user decided, by file ([`Item::key`]). It outlives the import, for after an Undo.
     choices: BTreeMap<String, Choice>,
     /// The choices before the last change, taken back when the daemon refuses it.
-    undo: Option<BTreeMap<String, Choice>>,
-    /// The file whose choice changed last: only its row shows the new plan loading.
-    changed: Option<String>,
-    /// Files the user unticked.
-    off: BTreeSet<String>,
-    completed: BTreeSet<String>,
-    receipt: Option<batch::Receipt>,
-    /// An import the owner confirmed: its answer still counts after leaving.
-    pub(super) applying: Option<Ticket>,
+    before: Option<BTreeMap<String, Choice>>,
+    /// What each imported file brought. None: it went through a setup of its own.
+    results: BTreeMap<String, Option<batch::Entry>>,
+    /// Files of an import that was refused or undone: they wait for the user.
+    stopped: BTreeSet<String>,
+    /// The imports of this list that can be taken back, oldest first.
+    runs: Vec<batch::Run>,
+    /// An import or its undo on its way: the answer still counts after leaving.
+    applying: Option<Ticket>,
+    /// The user pressed Undo: every run goes, newest first.
+    undoing: bool,
+    renaming: Option<batch::Renaming>,
+    notice: Option<batch::Notice>,
+    /// The journals did not follow the last import.
+    behind: bool,
     statement: Option<statement::Form>,
     menu: Option<list::Menu>,
     edit: Option<list::Edit>,
+    /// The file whose row is opened.
+    opened: Option<String>,
     shown: usize,
-    /// Only the files that wait for the user.
-    undecided: bool,
     failed: bool,
     hover: bool,
-    /// A read the daemon's exit cut off was sent again.
+    /// A request the daemon's exit cut off was sent again.
     repeated: bool,
     /// The Add wallet dialog is over the page: what it does can change the plan.
     away: bool,
+}
+
+/// A preview on its way.
+struct Reading {
+    ticket: Ticket,
+    paths: Vec<String>,
+    /// It takes the place of a finished list.
+    fresh: bool,
 }
 
 /// One file's own settings, as the plan takes them. Absent: Kassiber proposes.
@@ -103,7 +123,6 @@ struct Item {
 struct Coverage {
     first_date: String,
     last_date: String,
-    asset_count: usize,
 }
 
 #[derive(Deserialize)]
@@ -126,13 +145,17 @@ enum Need {
 }
 
 fn active(app: &App) -> bool {
-    app.route.path() == "/imports"
-        && !app.locked
+    app.route.path() == "/imports" && free(app)
+}
+
+/// Nothing is over the page and nothing is hidden.
+fn free(app: &App) -> bool {
+    !app.locked
         && !app.switching()
         && !app.ov.add_open
         && !add::submitting(app)
         && !app.shell.settings_open
-        && !app.prefs.hide_shares()
+        && !app.prefs.hide_sensitive()
 }
 
 impl State {
@@ -140,48 +163,39 @@ impl State {
         self.picker.is_some() || self.ticket.is_some() || self.applying.is_some()
     }
 
+    /// From the user's go to its result: more files and answers wait for it.
+    fn working(&self) -> bool {
+        self.busy() || self.go.is_some()
+    }
+
     fn item(&self, index: usize) -> Option<&Item> {
         let files = &self.preview.as_ref()?.files;
         files.iter().find(|i| i.index == index)
     }
 
-    /// The files still in the list, in the order it shows them: what needs the user, what can be
-    /// imported, then what cannot. The order comes from the preview alone, so a new plan never
-    /// moves a row.
+    /// The files in the list: those with a question first.
     fn rows(&self) -> Vec<&Item> {
         let files = self.preview.iter().flat_map(|p| &p.files);
-        let mut rows: Vec<_> = files.filter(|i| !self.done(i)).collect();
-        rows.sort_by_key(|i| match i.status.as_str() {
-            _ if !i.candidate() => 2,
-            "needs_input" => 0,
-            _ => 1,
-        });
+        let mut rows: Vec<_> = files.filter(|i| i.candidate()).collect();
+        rows.sort_by_key(|i| !self.asks(i));
         rows
     }
 
-    /// Imported, or a copy of a file that is.
+    fn asks(&self, item: &Item) -> bool {
+        matches!(self.status(item), batch::Status::Needs(..))
+    }
+
     fn done(&self, item: &Item) -> bool {
-        let same = item.duplicate_of.and_then(|i| self.item(i));
-        self.completed.contains(&item.key())
-            || same.is_some_and(|i| self.completed.contains(&i.key()))
+        self.results.contains_key(&item.key())
     }
 
     /// Files that can still be imported or set up.
     fn open(&self) -> bool {
-        self.rows().iter().any(|i| i.candidate())
+        self.rows().iter().any(|i| !self.done(i))
     }
 
-    /// Everything but an import on its way, whose answer still counts.
-    fn clear(&mut self) {
-        let applying = self.applying.take();
-        *self = State {
-            applying,
-            ..State::default()
-        };
-    }
-
-    /// Whether the daemon went away before it answered this read, for the first time in a row. An
-    /// import ends its session, so what is asked right behind it is asked once more.
+    /// Whether the daemon went away before it answered this request, for the first time in a row.
+    /// An import ends its session, so what is asked right behind it is asked once more.
     fn cut_off(&mut self, r: &Reply) -> bool {
         let exited = r.error_detail["code"] == "daemon_exited";
         let again = exited && !self.repeated;
@@ -189,24 +203,56 @@ impl State {
         again
     }
 
-    fn complete(&mut self, key: String) {
-        self.choices.remove(&key);
-        self.completed.insert(key);
+    pub(super) fn pause(&mut self) {
+        self.go = None;
+        self.ticket = None;
+        self.expire();
+    }
+
+    /// Another page came up: the go and everything still being read or asked end. An import on
+    /// its way, what was imported and what waits for the user stay for coming back.
+    pub(super) fn leave(&mut self) {
+        let writes = self.applying.is_some() && self.statement.is_none();
+        let old = std::mem::take(self);
+        if !writes && old.results.is_empty() && old.stopped.is_empty() {
+            self.applying = old.applying;
+            return;
+        }
+        *self = State {
+            paths: old.paths,
+            preview: old.preview,
+            plan: old.plan,
+            choices: old.choices,
+            results: old.results,
+            stopped: old.stopped,
+            runs: old.runs,
+            statement: old.statement.filter(|_| old.applying.is_some()),
+            applying: old.applying,
+            undoing: old.undoing,
+            renaming: old.renaming,
+            notice: old.notice,
+            behind: old.behind,
+            shown: old.shown,
+            ..State::default()
+        };
+        self.expire();
     }
 }
 
-/// Escape: stops an edit, the file dialog's answer or a read. The list itself goes with Clear.
+/// Escape: stops an edit, the file dialog's answer, a read or an import not sent yet.
 pub(super) fn dismiss(app: &mut App) -> bool {
     let st = &mut app.wallets.imports.inbox;
     if app.route.path() != "/imports" {
         return false;
     }
-    st.edit.take().is_some() | st.picker.take().is_some() | st.ticket.take().is_some()
+    let go = st.go.take().is_some();
+    st.edit.take().is_some() | st.picker.take().is_some() | st.ticket.take().is_some() | go
 }
 
-/// Reads `paths` along with the files already in the list; once those are done, instead of them.
+/// Dropped or chosen files, the user's go for them. They join a list that still waits for the
+/// user and take the place of a finished one.
 fn inspect(app: &mut App, paths: &[PathBuf]) {
-    if !active(app) || app.wallets.imports.inbox.busy() || paths.is_empty() {
+    if !active(app) || app.wallets.imports.inbox.working() || paths.is_empty() {
         return;
     }
     // Never use lossy conversion for a path. It could name another file.
@@ -214,39 +260,68 @@ fn inspect(app: &mut App, paths: &[PathBuf]) {
         .iter()
         .map(|p| p.to_str().map(str::to_owned))
         .collect::<Option<Vec<_>>>();
+    let scope = app.expected_scope();
     let st = &mut app.wallets.imports.inbox;
     let Some(paths) = paths else {
         st.failed = true;
         return;
     };
-    if !st.open() {
-        st.clear();
+    let fresh = !st.open();
+    let mut all = if fresh { Vec::new() } else { st.paths.clone() };
+    // A stopped file goes only when it was dropped again itself, or the whole list was.
+    let whole = all.iter().all(|p| paths.contains(p));
+    let again: Vec<_> = st
+        .rows()
+        .into_iter()
+        .filter(|i| whole || own_path(st, i).is_some_and(|p| paths.contains(p)))
+        .map(Item::key)
+        .collect();
+    st.hold();
+    for key in again {
+        st.stopped.remove(&key);
     }
-    let mut all = st.paths.clone();
     for path in paths {
         if !all.contains(&path) {
             all.push(path);
         }
     }
-    read(app, all);
+    st.go = Some(scope);
+    read(app, all, fresh);
 }
 
-fn read(app: &mut App, paths: Vec<String>) {
+fn read(app: &mut App, paths: Vec<String>, fresh: bool) {
     let ticket = app.send_ticket(KIND, json!({"paths": paths}), TAG);
     let st = &mut app.wallets.imports.inbox;
-    st.ticket = Some((ticket, paths));
+    st.ticket = Some(Reading {
+        ticket,
+        paths,
+        fresh,
+    });
     st.planning = None;
     st.failed = false;
     st.menu = None;
     st.edit = None;
 }
 
-/// Reads the same selection again: a file was fixed, or changed since.
+/// Reads the same selection again, without a go.
 fn again(app: &mut App) {
     let st = &app.wallets.imports.inbox;
-    if active(app) && !st.busy() && !st.paths.is_empty() {
+    if active(app) && !st.working() && !st.paths.is_empty() {
         let paths = st.paths.clone();
-        read(app, paths);
+        read(app, paths, false);
+    }
+}
+
+/// Try again: a file was fixed or the read failed. That is the go for what was not planned yet.
+fn retry(app: &mut App) {
+    let scope = app.expected_scope();
+    if !app.wallets.imports.inbox.working() {
+        app.wallets.imports.inbox.hold();
+    }
+    again(app);
+    let st = &mut app.wallets.imports.inbox;
+    if st.ticket.is_some() && st.go.is_none() {
+        st.go = Some(scope);
     }
 }
 
@@ -265,8 +340,8 @@ fn picked(app: &mut App, token: Arc<()>, selection: rune::FileDialogFilesResult)
     }
 }
 
-fn pick(app: &mut App, tx: &mut Tx, folder: bool) {
-    if !active(app) || app.wallets.imports.inbox.busy() {
+pub(super) fn pick(app: &mut App, tx: &mut Tx, folder: bool) {
+    if !active(app) || app.wallets.imports.inbox.working() {
         return;
     }
     let token = Arc::new(());
@@ -333,7 +408,7 @@ impl Item {
 /// anywhere else.
 fn selection(app: &App, index: usize) -> Option<Value> {
     let inbox = &app.wallets.imports.inbox;
-    if !active(app) || app.prefs.hide_sensitive() || inbox.busy() {
+    if !active(app) || inbox.working() {
         return None;
     }
     let digest = inbox.item(index)?.digest.as_deref()?;
@@ -362,7 +437,7 @@ fn own_path<'a>(st: &'a State, item: &Item) -> Option<&'a String> {
 /// with this file already in it.
 fn open_file(app: &mut App, index: usize) {
     let st = &app.wallets.imports.inbox;
-    let Some(item) = st.item(index).filter(|_| active(app) && !st.busy()) else {
+    let Some(item) = st.item(index).filter(|_| active(app) && !st.working()) else {
         return;
     };
     let (key, format) = (item.key(), item.format.clone());
@@ -412,14 +487,18 @@ fn open_file(app: &mut App, index: usize) {
 pub(crate) fn finished(app: &mut App, key: &str) {
     let st = &mut app.wallets.imports.inbox;
     if st.preview.is_some() {
-        st.complete(key.to_owned());
+        st.results.insert(key.to_owned(), None);
         batch::renew(app);
     }
 }
 
 /// The plan follows what it depends on: files just read, a choice, privacy mode turned off, a
-/// setup that changed the book. True when it asked for a new one.
+/// setup that changed the book. True when it asked for a new one. A go that lost its page, its
+/// book or its privacy ends here, so nothing is imported once they are back.
 pub(super) fn poll(app: &mut App) -> bool {
+    if app.wallets.imports.inbox.go.is_some() && !batch::may_go(app) {
+        app.wallets.imports.inbox.go = None;
+    }
     if app.route.path() != "/imports" || app.wallets.imports.inbox.preview.is_none() {
         return false;
     }
@@ -436,39 +515,53 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     let st = &app.wallets.imports.inbox;
-    if !st.ticket.as_ref().is_some_and(|(t, _)| t.answers(app)) {
+    if !st.ticket.as_ref().is_some_and(|t| t.ticket.answers(app)) {
         return;
     }
-    if !active(app) {
-        app.wallets.imports.inbox.clear();
-        return;
-    }
+    let visible = active(app);
     let st = &mut app.wallets.imports.inbox;
-    let Some((_, paths)) = st.ticket.take() else {
+    let Some(Reading { paths, fresh, .. }) = st.ticket.take() else {
         return;
     };
+    if !visible {
+        st.go = None;
+        return;
+    }
     if st.cut_off(r) {
-        return read(app, paths);
+        return read(app, paths, fresh);
     }
     let preview = (r.error.is_none() && r.kind == KIND)
         .then(|| Preview::deserialize(&r.data).ok())
         .flatten();
     // What was there before stays when the new selection cannot be read.
     st.failed = preview.is_none();
-    let Some(preview) = preview else { return };
-    st.receipt = None;
-    if let Some(plan) = &mut st.plan {
+    let Some(preview) = preview else {
+        st.go = None;
+        return;
+    };
+    if fresh {
+        *st = State {
+            go: st.go.take(),
+            ..State::default()
+        };
+    } else if let Some(plan) = &mut st.plan {
         plan.keep(st.preview.as_ref(), &preview);
     }
     st.preview = Some(preview);
-    st.paths = if st.open() { paths } else { Vec::new() };
-    batch::request(app);
+    st.paths = if st.rows().is_empty() {
+        Vec::new()
+    } else {
+        paths
+    };
+    if !batch::request(app) {
+        app.wallets.imports.inbox.go = None;
+    }
 }
 
 /// Resolve only through the user's available catalog. A status or format sent by the daemon
 /// can never select an arbitrary action or a network source.
 fn source(app: &App, format: &str) -> Option<&'static crate::overview::add_connection::Source> {
-    items(app).into_iter().find(|src| {
+    available(app).find(|src| {
         !src.planned
             && match format {
                 "bip329" => src.id == "bip329",
