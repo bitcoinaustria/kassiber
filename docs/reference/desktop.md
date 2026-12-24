@@ -786,6 +786,18 @@ or the page. With the diagram focused, use Left and Right for one period,
 Shift with an arrow for half a window, or Home and End for the first and
 last active periods. Use + and − to zoom and 0 to restore the default zoom.
 
+Both scales can be dragged, as on a price chart. Drag the dates above the
+diagram to squeeze or stretch time: the date under the pointer follows it and
+the last one stays. Drag the wallet names to squeeze or stretch the rows, down
+to one line for each wallet. A double-click on either restores its usual size.
+The diagram follows the hand smoothly and comes to rest on whole periods.
+A pinch or the mouse wheel over the wallet names changes the row height too,
+and so do Alt+Up and Alt+Down with the diagram focused. When the rows need to
+scroll, dragging the diagram moves through them and through time at once.
+Keep pinching or turning the wheel past the last zoom step and days become
+months, or months days, at the date under the pointer. The end of a pinch or
+one step of the wheel does not cross that limit.
+
 For large selections, the timeline first reads counts for all matching
 periods from the book. Scroll or jump directly to an old date without
 loading the intervening transactions. The app reads wallet previews around
@@ -799,21 +811,111 @@ An ellipsis skips periods without matching transactions. Undated rows,
 including placeholder timestamps, have a separate column. Neither an
 empty interval nor the end of the list establishes wallet coverage.
 
-When dates extend beyond the window, drag the highlighted range in the
-navigator below the wallet lanes. Select a year to jump to it. A dot marks
-a group with a history gap. Selecting it opens the first affected transaction.
-For a single year or when year labels would not fit, the navigator groups
-active periods into smaller intervals. Undated rows keep their own target.
-The bars show transaction counts on a square-root scale. Hover or focus a
-group for its exact count across all filtered wallets.
+Every wallet of the selection keeps its row at all dates as long as all of
+them fit. With more wallets the diagram shows those active in the visible
+dates and scrolls. Its height never changes under a drag.
 
-The **history gaps** count covers matching transactions with a journal
-reason for missing wallet or acquisition history. It skips excluded rows
+A navigator below the wallet lanes shows the whole filtered history. It has
+the look and controls of the one under the Overview chart. Its bars count
+transactions on a square-root scale. Drag the window to move through time and
+the handles at its edges to choose how much the diagram shows. Press anywhere
+else to bring the window there, and double-click to return to the default
+zoom at the latest dates. If you pull a handle past what fits, days become
+months and months become years. A very short window changes to shorter
+periods. With a handle or the window focused, use the arrow keys, Shift with
+an arrow, Home and End. Hover over the navigator to read the dates of the
+window. A dot marks a stretch with a history gap. For a single year or when
+year labels would not fit, the bars group active periods into smaller
+intervals.
+
+History gaps are part of the **gaps** count. They cover matching transactions with a journal
+reason for missing wallet or acquisition history. They skip excluded rows
 and reasons that need more evidence to interpret. Use the count to step
 through affected transactions. The explanation offers **Import history** or
 **Connect wallet**. Choose the source and target in setup. Closing setup
 keeps your place. **Next review** appears when it reaches additional
 transactions to review or when gap details are hidden.
+
+A payment is **unexplained** without a name, note, tag, classification,
+commercial match or link to another own wallet. Among these the core looks
+for likely transfers between own wallets: the same asset, at most 72 hours
+apart, a plausible fee, and no second payment that fits either side. An
+arrival up to 30 days later still counts if next to nothing is missing beside
+the recorded fee. The card then asks more carefully whether the
+payment arrived here. A payment nothing fits on its own can also have arrived
+in two or three parts, if they add up to exactly what was sent within 72 hours
+and in no second way. The
+timeline draws such a match as a dashed arrow without waiting for the
+pointer, and a button counts them, because without the link the payment
+books as a sale.
+
+Select either end or use the button to open a card beside the payment. It
+names the wallets and amounts, every part of a split arrival included, gives the reasons for the match and shows
+what a link would change in the estimated tax or gain, calculated on a copy
+of the book. **That's right** links them all. **No** declines the match for
+good, and each payment asks on its own again. For two payments **Details**
+opens **Link manually** with every figure. A match is never booked without an answer.
+
+**May be missing** is an extra lane for coins that seem to have gone to a
+wallet Kassiber does not know. It appears for two findings. An exchange paid
+out Bitcoin and no matching receipt was found in any wallet. Or coins left for an unknown
+address and came back, and observed spends prove the way there and back. The
+dashed box then spans the time in between. The card asks **Is a wallet
+missing here?** and offers to add that wallet, to find the receipt yourself
+or to record a payment. For a proven way back you can also join both ends if
+you no longer have the wallet. The card names the difference that then
+counts as network fees and shows the effect before you confirm.
+
+**Follow the coins** looks up what happened to a sent Bitcoin payment
+afterwards, without a time limit. The card first names the server it would
+ask and says what that server learns. Only **Look it up** sends anything. The
+lookup runs in the background and can be cancelled. Its answer is kept, also
+when the card is closed, and shown with its date until you **Look again**.
+Kassiber follows just the outputs that make up the payment, three spends
+deep, and six with **Look further**:
+
+| Finding | What the card offers |
+| --- | --- |
+| **All of it came back** | Join both ends. The fees on the way and the effect are shown first |
+| **Part of it came back** | How much is still elsewhere, and adding the missing wallet |
+| **The coins are still there** | Adding that wallet, or recording a payment |
+| **Nothing came back** | Recording a payment, or looking further |
+
+A new wallet starts with every address on the way filled in. Remove the ones
+that are not yours. After its first sync the two ends link by themselves.
+
+It stops at payments to many people and at coinjoins, because from there the
+coins could be anybody's. Once other coins join on the way, an amount is only
+an upper limit and nothing can be joined. The way proves where coins went,
+not whose wallet held them, so Kassiber never books it by itself.
+
+A lane is hatched after the last row of an imported file. An empty stretch
+there means that nobody knows, not that nothing happened. Select it to
+import a newer file or to note that nothing has happened since. Live
+connections and wallets sharing a name are not hatched.
+
+The **gaps** button counts and steps through likely own transfers first,
+then missing wallets, then missing history. Hatched stretches are not
+counted.
+
+Other unexplained payments ask quietly beside their arrow, **From?** or
+**To?**. The tag button goes through them one after another. The card shows
+the payment's value at the time, says how it is booked now and what each
+answer would change:
+
+| Answer | What happens |
+| --- | --- |
+| **Bought**, **Paid**, **Sold** | Saved at once as the recorded kind |
+| **Earned** | The core previews it first. Changed yearly figures are shown for confirmation. Without a change it applies directly |
+| **From / To my other wallet** | Search for the other payment, or add the missing wallet |
+| **I don't remember** | Leaves a remark so the payment stops asking. The books stay as they are |
+
+The notification after an answer offers **Undo** as long as nobody has
+changed the same fields again. Undoing a link removes it, including any
+change made to it since. Until the journals have been recalculated,
+the timeline keeps the links of the last run. A quarantined payment is not
+part of this because Review already explains it. The timeline asks nothing
+before the first journal run, and nothing in either privacy mode.
 
 Select a card or an individual incoming or outgoing label to inspect
 events in chronological order. A card previews the first gap if present,

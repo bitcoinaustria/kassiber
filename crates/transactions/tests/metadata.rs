@@ -1837,3 +1837,69 @@ fn revisions_are_atomic_paged_and_scoped_to_the_enrolled_book() {
         .unwrap();
     assert!(lineage(c).is_err());
 }
+
+#[test]
+fn guarded_undo_restores_a_whole_answer_until_one_of_its_fields_changes() {
+    let (tmp, book) = book();
+    let other = Book::open(tmp.path(), Default::default()).unwrap();
+    let answer = |name: &str| {
+        let result = run(
+            &book,
+            Command::Update(Box::new(kassiber_transactions::metadata::GroupedUpdate {
+                kind: Some(s("buy")),
+                note: Some(s(name)),
+                ..grouped()
+            })),
+        );
+        kassiber_envelope::py_str(get(&result, "history_event_id").unwrap())
+    };
+    let undo = |event: &str| Command::UndoEdit {
+        transaction: "tx".into(),
+        event: event.into(),
+        source: "gui".into(),
+        reason: None,
+    };
+    let event = answer("Kraken");
+    // Another field on the same transaction does not block it.
+    run(
+        &other,
+        Command::Update(Box::new(kassiber_transactions::metadata::GroupedUpdate {
+            tags: Some(Value::List(vec![s("travel")])),
+            ..grouped()
+        })),
+    );
+    let result = run(&book, undo(&event));
+    let tx = get(&result, "transaction").unwrap();
+    assert_eq!(get(tx, "note"), Some(&s("")));
+    assert_eq!(
+        get(&result, "reverted_fields"),
+        Some(&Value::List(vec![s("kind"), s("note")]))
+    );
+    let kind = || -> Option<String> {
+        book.connection()
+            .query_row(
+                "SELECT kind_override FROM transactions WHERE id='tx'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(kind(), None);
+
+    let event = answer("Bisq");
+    note(&other, Some("Corrected elsewhere"));
+    let before = count(&book, "transaction_edit_events");
+    let error = execute(book.connection(), &scope(), &undo(&event)).unwrap_err();
+    assert_eq!(error.code, "conflict");
+    // An import writes a note without an event of its own.
+    let imported = answer("Strike");
+    let sql = "UPDATE transactions SET note='From the file' WHERE id='tx'";
+    book.connection().execute_batch(sql).unwrap();
+    let before = before + 1;
+    let error = execute(book.connection(), &scope(), &undo(&imported)).unwrap_err();
+    assert_eq!(error.code, "conflict");
+    let error = execute(book.connection(), &scope(), &undo("missing")).unwrap_err();
+    assert_eq!(error.code, "conflict");
+    assert_eq!(kind().as_deref(), Some("buy"));
+    assert_eq!(count(&book, "transaction_edit_events"), before);
+}

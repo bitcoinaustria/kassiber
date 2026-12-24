@@ -8,11 +8,13 @@ use crate::descriptors::normalize_network;
 use kassiber_setup::networks;
 
 mod apply;
+mod follow;
 mod legs;
 mod reader;
 mod runner;
 pub(super) use super::sources::MAX_RESPONSE_BYTES;
 pub(super) use apply::apply;
+pub(super) use follow::{apply as follow, check as check_follow, plan as plan_follow};
 pub(super) use runner::run_due;
 
 pub(super) const MAX_TOTAL_BYTES: i64 = 64 * 1024 * 1024;

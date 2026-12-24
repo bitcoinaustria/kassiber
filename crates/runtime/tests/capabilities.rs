@@ -265,6 +265,14 @@ fn tables_match_python() {
         ("ui.backends.certificate.trust", "ui.backends.delete"),
         // Which ways two transactions may be linked: a read beside the pair list.
         ("ui.transfers.pair_options", "ui.transfers.list"),
+        (
+            "ui.chain_analysis.follow.plan",
+            "ui.chain_analysis.acquire.plan",
+        ),
+        (
+            "ui.chain_analysis.follow.start",
+            "ui.chain_analysis.acquire.apply",
+        ),
         // Any book's settings and choices: a read beside the books snapshot.
         ("ui.profiles.settings", "ui.profiles.snapshot"),
         ("ui.projects.rename", "ui.projects.create"),

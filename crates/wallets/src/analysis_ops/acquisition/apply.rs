@@ -521,11 +521,12 @@ pub(in super::super) fn apply(
         }
         let observed = sources.now();
         for (txid, (raw, status)) in &observations {
-            conn.execute(
-                "INSERT INTO chain_analysis_observations VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(profile_id,chain,network,txid) DO UPDATE SET payload_json=excluded.payload_json,status_json=excluded.status_json,source_name=excluded.source_name,observed_at=excluded.observed_at",
-                params![profile, chain, network, txid, canonical(raw)?, canonical(status)?, py_text(field(&backend, "name")), observed],
-            )
-            .map_err(database_error)?;
+            save(
+                conn,
+                (profile, &chain, &network, txid),
+                (raw, status),
+                (&py_text(field(&backend, "name")), &observed),
+            )?;
         }
         Ok(())
     })?;
@@ -556,6 +557,21 @@ pub(in super::super) fn apply(
         ("backend", safe),
         ("snapshot_id", field(&snapshot, "snapshot_id").clone()),
     ]))
+}
+
+/// Keeps one sanitized reference observation, the latest per transaction.
+pub(super) fn save(
+    conn: &Connection,
+    (profile, chain, network, txid): (&str, &str, &str, &str),
+    (raw, status): (&Value, &Value),
+    (source, observed): (&str, &str),
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO chain_analysis_observations VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(profile_id,chain,network,txid) DO UPDATE SET payload_json=excluded.payload_json,status_json=excluded.status_json,source_name=excluded.source_name,observed_at=excluded.observed_at",
+        params![profile, chain, network, txid, canonical(raw)?, canonical(status)?, source, observed],
+    )
+    .map_err(database_error)?;
+    Ok(())
 }
 
 type Observations = Vec<(String, (Value, Value))>;
