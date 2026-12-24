@@ -70,6 +70,8 @@ fn field_input(
     )
 }
 
+const ADDRESS_LIST: &str = "connection-address-list";
+
 /// shadcn `Textarea` (`min-h-N rounded-md border border-input px-3 py-2`, `font-mono text-xs`),
 /// with hard-wrap for spaceless descriptors/exports, full-box click targeting, Enter newlines,
 /// and bounded vertical scrolling inside the field.
@@ -115,6 +117,9 @@ fn textarea(
                 c(a);
             }
         });
+    if key == ADDRESS_LIST {
+        f = f.replace_ranges(crate::ui::address::list_ranges(&edit.text));
+    }
     if let Some(p) = placeholder {
         f = f.placeholder(p.to_owned(), tk.muted_fg);
     }
@@ -1143,7 +1148,7 @@ fn descriptor_preview(app: &App, tk: &Tk) -> Option<El> {
                         .w(tk.r(8.0)),
                 )
                 .child(
-                    text(address.clone())
+                    crate::ui::address::text(address)
                         .font(tk.txs(400.0).mono())
                         .color(tk.fg)
                         .truncate()
@@ -1230,10 +1235,10 @@ fn review_card(a: &App, tk: &Tk, account: &public::Account) -> El {
                 .gap(tk.r(0.15))
                 .child(text(name).font(tk.txs(400.)).color(tk.muted_fg))
                 .child(
-                    text(addr.address.clone())
+                    crate::ui::address::text(&addr.address)
                         .font(tk.tsm(500.).mono())
                         .color(tk.fg)
-                        .wrap_anywhere(),
+                        .wrap(),
                 ),
         );
     }
@@ -1642,7 +1647,7 @@ fn address_list_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let mut c = col().w_full().gap(tk.r(0.5)).child(textarea(
         app,
         tk,
-        "connection-address-list",
+        ADDRESS_LIST,
         "addressList",
         &name,
         |a| &mut stm(a).form.address_list,
@@ -1762,6 +1767,7 @@ fn address_list_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
 
 /// `applyAddressInput`: scrub pasted key material out of the address list.
 fn apply_address_input(a: &mut App) {
+    crate::ui::address::join_groups(&mut stm(a).form.address_list);
     let raw = stm(a).form.address_list.text.clone();
     let stripped = address_list::strip_key_material(&raw);
     let removed = stripped.private_keys + stripped.public_keys > 0;
@@ -1773,6 +1779,18 @@ fn apply_address_input(a: &mut App) {
     } else if raw.trim().is_empty() {
         s.purged = None;
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_grouped_address_joins_the_list_as_one_entry() {
+    let address = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+    let mut a = crate::app::tests::quiet_app();
+    stm(&mut a).form.address_list = TextEdit::new(crate::ui::address::grouped(address));
+    apply_address_input(&mut a);
+    let parsed = address_list::parse(&st(&a).form.address_list.text);
+    assert_eq!(parsed.valid, [address]);
+    assert!(parsed.invalid.is_empty());
 }
 
 fn silent_payment_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {

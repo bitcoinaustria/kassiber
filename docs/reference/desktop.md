@@ -1241,8 +1241,12 @@ receive and change branches independently. This requires a bound book, matching
 account branches and a fresh local BDK observation from an Electrum sync.
 The tab is hidden while sensitive details are hidden. Enter an index such as
 `42` or `#42` to jump both lists to that row. Clear the field to start at zero.
-Scrolling loads 50 more entries on that branch. The display groups characters
-in fours. Selection, Copy and CSV export keep the full address without spaces.
+Scrolling loads 50 more entries on that branch. Bitcoin addresses are shown in
+groups of four characters, here and wherever the app lists them: coins, key
+exposure, the transaction graph, Chain Analysis, address checks and wallet
+setup. Selection, Copy and CSV export keep the full address without spaces.
+An address pasted in groups into an address check, a wallet's address list or
+the search is read as the address.
 **Not observed** means the local snapshot has no output for that address.
 An address beyond the scan horizon may already have been used. Browsing
 neither reserves addresses nor changes the sync range.

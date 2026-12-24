@@ -20,7 +20,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self as btn, Size, Variant};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{address, ic, sensitive, surface};
 
 #[derive(Default)]
 pub struct State {
@@ -784,6 +784,8 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
         .rows(if side_by_side { 16 } else { 8 })
         .width(None)
         .spellcheck(false)
+        .replace_ranges(address::list_ranges(&rc.input.text))
+        .on_change(|a: &mut App, _| address::join_groups(&mut a.review.rc.input))
         .on_edit(crate::ui::editor_lens(hidden, |a: &mut App| {
             &mut a.review.rc.input
         }))
@@ -1251,7 +1253,14 @@ fn results_column(
                             .truncate_middle()
                             .min_w(0.0)
                     } else {
-                        tb::cell_text(input.clone(), tk.txs(400.0).mono(), tk.fg).truncate_middle()
+                        let cell = tb::cell_text(input.clone(), tk.txs(400.0).mono(), tk.fg)
+                            .truncate_middle();
+                        if matches!(s(r, "type").as_str(), "address" | "silent_payment_address") {
+                            address::spaced(cell, &input)
+                                .help_when_truncated(address::grouped(&input))
+                        } else {
+                            cell
+                        }
                     })
                     .child(
                         btn::icon_button(
@@ -1516,4 +1525,39 @@ fn legs_breakdown(tk: &Tk, legs: &[Value], hidden: bool) -> El {
         .child(column(t("review:reconcile.legs.inputs"), "input"))
         .child(ic(&I::ARROW_RIGHT, tk.r(1.0), tk.muted_fg).self_center())
         .child(column(t("review:reconcile.legs.outputs"), "output"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Privacy;
+
+    /// The daemon must get the address itself, whatever the page draws.
+    #[test]
+    fn a_grouped_address_is_checked_without_its_spaces() {
+        const ADDRESS: &str = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
+        for privacy in [Privacy::Normal, Privacy::HideAmounts] {
+            let size = (640., 480.);
+            let mut rt = rune::App::new(rune::AppSpec::new(
+                "reconcile",
+                size,
+                crate::app::tests::quiet_app,
+                |a: &App, _: &mut Cx<App>| {
+                    let hidden = a.prefs.hide_sensitive();
+                    rune_kit::root(input_section(a, &a.tk(), hidden, false, false), vec![])
+                },
+            ))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+            rt.update(|a, _| a.prefs.privacy = privacy);
+            rt.frame(1. / 60.);
+            let (x, y) = rt.find("rc-input").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.paste(&address::grouped(ADDRESS));
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.review.rc.input.text, ADDRESS);
+            let tree = rt.accessibility_json().to_string().replace(' ', "");
+            assert_eq!(tree.contains(ADDRESS), privacy == Privacy::Normal);
+        }
+    }
 }
