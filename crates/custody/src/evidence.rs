@@ -1048,7 +1048,7 @@ fn enrich_with_keys<R: RowRecord>(
                     let movement = kassiber_pydecimal::RowAmounts::from_row(
                         "outbound",
                         amount,
-                        fee,
+                        fee.into(),
                         includes_fee,
                     )
                     .wallet_movement;

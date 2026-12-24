@@ -772,7 +772,7 @@ pub(super) fn build(
         act.count += 1;
         let flow = flows.entry(key).or_default();
         if outbound {
-            *flow.entry("outflow".into()).or_default() += amounts.principal;
+            *flow.entry("outflow".into()).or_default() += amounts.principal.clone();
             *flow.entry("fee".into()).or_default() += amounts.fee;
         } else {
             *flow.entry("inflow".into()).or_default() += amounts.wallet_movement;
@@ -822,7 +822,7 @@ pub(super) fn build(
             "classification",
             s(classify(fact, swaps.contains(tx.as_str()))),
         );
-        let principal = number(&amounts, "principal_msat");
+        let principal = amounts.principal;
         a.add_quantity(&mut output, "amount", &principal)?;
         a.add_quantity(&mut output, "fee", &number(source, "fee"))?;
         a.add_quantity(&mut output, "net_change", &delta)?;

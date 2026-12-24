@@ -1,7 +1,6 @@
 //! Advisory candidates create independent boundary holds, never transfer edges.
 use super::{array, delta, exact, number};
 use crate::codec;
-use crate::python_text::PythonText;
 use kassiber_pyjson::BigInt;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
