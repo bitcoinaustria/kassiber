@@ -2342,6 +2342,38 @@ impl kassiber_transactions::metadata::Ownership for Bip329Ownership {
     }
 }
 
+/// A wallet that owns an address or coin, with the address index when known.
+pub(crate) type Owner = (String, Option<u32>);
+
+/// The wallets of the book that own an address or, with `true`, an outpoint,
+/// each once with its address index. Coverage follows each wallet's own
+/// configuration and history.
+pub(crate) fn owners(
+    conn: &Connection,
+    profile: &str,
+) -> Result<impl Fn(bool, &str) -> Vec<Owner>> {
+    let wallets = load_wallets(conn, profile, &[])?;
+    let (index, _) = build_index(conn, profile, &wallets, 0)?;
+    Ok(move |coin: bool, reference: &str| {
+        let matches = if coin {
+            index.lookup_outpoint(reference, None)
+        } else {
+            sorted(&address_matches(&index, reference))
+        };
+        let mut out: Vec<Owner> = vec![];
+        for m in matches {
+            if out.iter().all(|(wallet, _)| *wallet != m.wallet_id) {
+                let index = match &m.address_index {
+                    Value::Int(n) => n.to_string().parse().ok(),
+                    _ => None,
+                };
+                out.push((m.wallet_id, index));
+            }
+        }
+        out
+    })
+}
+
 /// Register the derived ownership index with BIP329 label matching.
 pub fn register_bip329_ownership() {
     kassiber_transactions::metadata::register_bip329_ownership(|conn, profile| {

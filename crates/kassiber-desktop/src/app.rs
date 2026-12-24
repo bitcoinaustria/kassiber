@@ -1506,6 +1506,7 @@ impl App {
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"
             && kind != "ui.wallets.addresses"
+            && kind != "ui.wallets.labels"
             && !kind.starts_with("ui.transactions.signatures")
             && !kind.starts_with("ui.wallets.signers")
             && kind != "ui.wallets.keys"

@@ -333,6 +333,9 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         Tab::Overview | Tab::Details | Tab::Addresses => return,
     }
     d.pages.failed = None;
+    if tab == Tab::Coins {
+        super::labels::ask(a, &r.data["utxos"]);
+    }
 }
 
 pub(super) fn more_coins(a: &mut App) -> bool {

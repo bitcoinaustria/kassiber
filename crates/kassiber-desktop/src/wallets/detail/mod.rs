@@ -8,6 +8,7 @@
 //! - `notices`: backend required, sync error, reconciliation and attention notices.
 //! - `txs`: the tabs and `WalletTransactionsTable`.
 //! - `coins`: `WalletCoinsBreakdown` and `UtxosInventoryPanel`.
+//! - `labels`: imported address and coin labels for the rows shown.
 //! - `info`: the Details tab (connection details, `ImportRunsPanel`, Samourai, BTCPay).
 //! - `dialogs`: the More actions menu and the edit / reveal / remove / rollback dialogs.
 //! - `ui`: shadcn pieces drawn locally.
@@ -23,6 +24,7 @@ pub(super) mod history;
 mod info;
 pub(crate) use info::rollback_warnings;
 mod keys;
+pub(crate) mod labels;
 pub(crate) mod menu;
 mod notices;
 mod overview;
@@ -293,6 +295,7 @@ pub struct State {
     pub generation: u64,
     pub tab: Tab,
     addresses: addresses::State,
+    labels: labels::State,
     signers: signers::State,
     keys: keys::State,
     source_changes: Vec<keys::InFlight>,
@@ -511,6 +514,7 @@ impl State {
             tx_cursor: k.tx_cursor,
             dash: k.dash,
             utxos: k.utxos,
+            labels: k.labels,
             history: k.history.leave(),
             imports: k.imports,
             wallets: k.wallets,
@@ -632,6 +636,18 @@ pub(crate) fn open_exposure(a: &mut App, id: &str) {
         load(a, &c);
         select_tab(a, Tab::Addresses);
         addresses::exposure::enable_for_visit(a);
+    }
+}
+
+/// Open a wallet on the address with this index (a label found in the search). Without one,
+/// or in a wallet without an address list, its coins show the label.
+pub(crate) fn open_address(a: &mut App, id: &str, index: Option<u32>) {
+    a.navigate(&format!("/connections/{id}"));
+    if let Some(c) = current(a).filter(|c| c.id == id) {
+        load(a, &c);
+        a.wallets.detail.address_index = index;
+        let listed = index.is_some() && addresses::available(a, &c);
+        select_tab(a, if listed { Tab::Addresses } else { Tab::Coins });
     }
 }
 
@@ -898,6 +914,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.detail.txs" => txs::on_first(app, r),
         "wallets.detail.txs_more" => txs::on_more(app, r),
         addresses::TAG => addresses::reply(app, r),
+        labels::TAG => labels::reply(app, r),
         signers::TAG => signers::reply(app, r),
         keys::TAG => keys::reply(app, r),
         addresses::exposure::TAG => addresses::exposure::reply(app, r),
@@ -908,6 +925,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.detail.utxos" => {
             d.pages.reset_coins();
             d.utxos = read_of(r, Value::clone);
+            labels::ask(app, &r.data["utxos"]);
         }
         "wallets.detail.imports" if r.error.is_none() => {
             d.imports = r
@@ -1527,6 +1545,35 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-detail-spending-addresses", |a| {
         open_by_label(a, SPENDING);
         addresses::scene(a);
+    }),
+    ("wallets-detail-spending-address-labels", |a| {
+        open_by_label(a, SPENDING);
+        addresses::scene(a);
+        let long =
+            "Deposit for the flat in the Liechtensteinstrasse, back in March 2027 (synthetic)";
+        for (branch, index, label) in [
+            (0, 2, "Rent March"),
+            (0, 3, "Invoice 2025-014, not paid yet"),
+            (1, 1, long),
+        ] {
+            let address = format!("bcrt1qdemo{branch}{index:04}");
+            a.wallets.detail.labels.name(&address, label);
+        }
+    }),
+    ("wallets-detail-coin-labels", |a| {
+        with_tab(a, SPENDING, Tab::Coins);
+        a.wallets.detail.utxos = Read::Loading;
+        long_utxos(a);
+        let coin = |a: &App, i: usize, key: &str| {
+            let coins = a.wallets.detail.utxos.ready().map(|v| &v["utxos"][i][key]);
+            coins.and_then(Value::as_str).unwrap_or_default().to_owned()
+        };
+        let (outpoint, address) = (coin(a, 0, "outpoint"), coin(a, 1, "address"));
+        a.wallets.detail.labels.name(&outpoint, "Rent March");
+        a.wallets
+            .detail
+            .labels
+            .name(&address, "Deposit for the flat, back in 2027");
     }),
     ("wallets-detail-spending-exposure", |a| {
         open_as_descriptor(a);
