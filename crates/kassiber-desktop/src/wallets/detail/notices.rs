@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::ui::{self, amber, h, red};
 use super::{btc, s};
 use crate::app::App;
-use crate::i18n::{t, tc};
+use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
@@ -103,28 +103,30 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
             ],
         ));
     }
-    if let Some(msg) = &app.wallets.detail.sync_error {
+    let detail = &app.wallets.detail;
+    let failed = match &detail.sync_error {
+        Some(msg) => Some((msg.clone(), detail.cert_problem)),
+        None => crate::wallets::live::failure(app, &c.id).map(|why| {
+            let named = [("wallet", c.label.as_str()), ("detail", why)];
+            (
+                tr("chrome:syncProgress.result.failedDetail", &named),
+                crate::settings::certtrust::problem_from_text(Some(why)),
+            )
+        }),
+    };
+    if let Some((msg, problem)) = failed {
         let (_, _, ink) = red(tk);
         // "Check certificate…" beside an error an untrusted or changed certificate caused.
         let backend = super::wallet_detail(app, c).and_then(|w| w.get("backend"));
         let named = backend.and_then(|b| s(b, "name").zip(Some(s(b, "kind").unwrap_or(""))));
-        let offer = crate::settings::certtrust::offer(
-            tk,
-            &super::CERT_HOST,
-            app.wallets.detail.cert_problem,
-            named,
-        );
+        let offer = crate::settings::certtrust::offer(tk, &super::CERT_HOST, problem, named);
         out.sync_rows.push(
             ui::status_row(
                 tk,
                 "wd-status-sync-error",
                 &I::TRIANGLE_ALERT,
                 ink,
-                text(msg.clone())
-                    .font(tk.tsm(400.0))
-                    .color(ink)
-                    .wrap()
-                    .w_full(),
+                text(msg).font(tk.tsm(400.0)).color(ink).wrap().w_full(),
                 offer.into_iter().collect(),
                 vec![],
             )

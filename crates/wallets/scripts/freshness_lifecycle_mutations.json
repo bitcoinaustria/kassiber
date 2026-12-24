@@ -20,10 +20,30 @@
     "rule": "An early request cancellation must prevent queue writes and transport."
   },
   {
+    "id": "freshness-lifecycle-live-recovers-its-own",
+    "file": "crates/wallets/src/freshness/planning.rs",
+    "find": ".recover(Some(&id), only.as_deref())?;",
+    "replace": ".recover(Some(&id), only.as_deref().and(None))?;",
+    "expect_failing": [
+      "a_live_sync_gives_way_and_leaves_nothing_behind"
+    ],
+    "rule": "A live sync leaves the interrupted jobs of other wallets alone, so it cannot make them block reports."
+  },
+  {
+    "id": "freshness-lifecycle-cancel-ends-the-wait",
+    "file": "crates/daemon/src/freshness.rs",
+    "find": "self.cancel.cancel();\n        if let Some(consent) = &self.consent {",
+    "replace": "self.cancel.cancel();\n        if let Some(consent) = None::<&Consent> {",
+    "expect_failing": [
+      "cancel_ends_a_sync_that_waits_for_an_answer"
+    ],
+    "rule": "The user's Cancel withdraws the consent, so it does not wait for a server that never answers."
+  },
+  {
     "id": "freshness-lifecycle-request-cancel",
     "file": "crates/daemon/src/freshness.rs",
-    "find": "} else {\n                active.cancel.cancel();\n            }",
-    "replace": "} else {\n                let _ = &active.cancel;\n            }",
+    "find": "} else {\n                active.stop();\n            }",
+    "replace": "} else {\n                let _ = active;\n            }",
     "expect_failing": [
       "test_live_freshness_controls_remain_available_during_fetch"
     ],

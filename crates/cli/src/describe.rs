@@ -227,6 +227,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "wallets.import-21bitcoin",
     "wallets.import-strike",
     "wallets.import-bisq",
+    "wallets.import-bitpanda",
     "wallets.import-bitvavo",
     "wallets.import-bitstamp",
     "wallets.import-bitfinex",

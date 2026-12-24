@@ -56,6 +56,10 @@ fn money(format: Format, name: &str) -> bool {
             "cost.amount" | "value.amount" | "fee.amount" | "price.amount"
         ),
         Format::BinanceHistory => name == "change",
+        Format::Bitpanda => matches!(
+            name,
+            "amount fiat" | "amount asset" | "asset market price" | "fee"
+        ),
         Format::Binance => matches!(name, "amount" | "fee"),
         Format::Bitstamp => matches!(name, "amount" | "value" | "fee" | "rate"),
         Format::Bitvavo => matches!(

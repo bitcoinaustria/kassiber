@@ -82,6 +82,17 @@ fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     })
 }
 
+impl Active {
+    /// Cancelled, and nothing it still waits for has a consent any more: that
+    /// ends a connection attempt or an unanswered request at once.
+    fn stop(&self) {
+        self.cancel.cancel();
+        if let Some(consent) = &self.consent {
+            consent.revoke();
+        }
+    }
+}
+
 impl Requests {
     #[cfg(feature = "test-kinds")]
     pub(crate) fn graph_pending(&self) -> usize {
@@ -107,10 +118,7 @@ impl Requests {
     fn take(&mut self, stop: bool) -> Option<Active> {
         if stop {
             if let Some(active) = &self.active {
-                active.cancel.cancel();
-                if let Some(consent) = &active.consent {
-                    consent.revoke();
-                }
+                active.stop();
             }
         }
         if self
@@ -136,7 +144,7 @@ impl Requests {
                     consent.revoke();
                 }
             } else {
-                active.cancel.cancel();
+                active.stop();
             }
             return Ok(dict([
                 ("cancelled", Value::Bool(true)),

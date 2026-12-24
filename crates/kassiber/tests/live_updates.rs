@@ -211,6 +211,12 @@ fn a_live_sync_gives_way_and_leaves_nothing_behind() {
         rows
     };
     let fresh = state();
+    // The user's sync of another wallet, cut off by a crash.
+    desk.change(
+        "INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,
+         status,phase,payload_json,created_at,updated_at) VALUES('cut','p','onchain_wallet_history',
+         'onchain_wallet:two','onchain_wallet','Two','running','backend_fetch','{}','2025','2025')",
+    );
 
     silent.store(true, SeqCst);
     asked.lock().unwrap().clear();
@@ -249,8 +255,42 @@ fn a_live_sync_gives_way_and_leaves_nothing_behind() {
     let failed = ask(&mut daemon, SYNC, sync(Some(&binding)), &mut events);
     assert_eq!(failed["data"]["results"][0]["status"], "error", "{failed}");
     assert_eq!(state(), fresh);
+    let states = desk.tables()["freshness_source_states"].join("");
+    assert!(!states.contains("onchain_wallet:two"), "{states}");
     ask(&mut daemon, SYNC, sync(None), &mut events);
     assert_ne!(state(), fresh);
+    daemon.close_stdin();
+    daemon.exit_cleanly();
+}
+
+/// The user's Cancel does not wait for a server that never answers.
+#[test]
+fn cancel_ends_a_sync_that_waits_for_an_answer() {
+    let silent = Arc::new(AtomicBool::new(true));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let server = server(asked.clone(), silent.clone());
+    let desk = desk(server.url());
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let mut args = sync(None);
+    args["expected_scope"] = json!({"workspace_id": "w", "profile_id": "p"});
+    daemon.request(SYNC, "hangs", Some(&args.to_string()));
+    let patience = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while asked.lock().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < patience, "{:#?}", daemon.rows);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let started = std::time::Instant::now();
+    let target = json!({"target_request_id": "hangs"}).to_string();
+    daemon.request("ui.freshness.cancel", "stop", Some(&target));
+    let ended = loop {
+        let reply = parsed(&daemon.read());
+        if reply["request_id"] == "hangs" && reply["kind"] == SYNC {
+            break reply;
+        }
+    };
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    silent.store(false, SeqCst);
+    assert_eq!(ended["data"]["results"][0]["code"], "cancelled", "{ended}");
     daemon.close_stdin();
     daemon.exit_cleanly();
 }
