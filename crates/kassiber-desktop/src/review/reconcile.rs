@@ -1553,7 +1553,7 @@ mod tests {
             let (x, y) = rt.find("rc-input").unwrap();
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
-            rt.paste(&address::grouped(ADDRESS));
+            rt.paste(address::grouped(ADDRESS));
             rt.frame(1. / 60.);
             assert_eq!(rt.state.review.rc.input.text, ADDRESS);
             let tree = rt.accessibility_json().to_string().replace(' ', "");
