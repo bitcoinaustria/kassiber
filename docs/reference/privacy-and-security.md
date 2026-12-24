@@ -23,7 +23,10 @@ are private inputs. The optional calculation discloses summary rows and
 settings for all years and wallets. Treat the original PNG as financial
 data too. Proof generation uses local memory. No remote prover, upload,
 per-report signature or online registry participates. Only an explicit save
-reads release metadata beside the executable. Verification uses the pinned
+reads the public release metadata beside the executable or, if both
+files are absent, checks the existing local update cache for that release.
+It sends no update request. Only the matching public manifest and detached
+signature can be included from that cache. Verification uses the pinned
 public key offline. On Linux, `scripts/check-packaged-cli-no-egress.sh`
 blocks network sockets and monitors DNS calls during a packaged transaction
 export and verification of its proof.
@@ -44,7 +47,13 @@ separate PNG. Keeping the PNG private does not remove a code inside the
 PDF. Use `--no-verify-qr` at export to omit both. Creation and desktop
 PDF and QR comparison are offline and never contact a verifier. The desktop
 decodes the selected PNG in memory and reads only the file or folder the
-recipient selects next. It never follows the decoded URL. The separate
+recipient selects next. It never follows the decoded URL. For a calculated
+export the app sends the receipt and selected bytes over a local pipe to
+the bundled CLI with network access disabled. The worker starts before
+book initialization, receives no paths and returns only the report check
+result. It uses a 1 MiB receipt limit, a 20 MiB report limit and a 30 second
+deadline. The result is cleared when leaving Reports, switching books or
+locking the app. No amounts go to notification history. The separate
 [experimental tool](../../dev/report-proof/README.md) can also create codes.
 The preview draws static artwork. The links to the verification guide and
 the GitHub repository are ordinary PDF links. Rendering the report makes
@@ -500,7 +509,8 @@ CLI-only users manage it locally with `kassiber update --enable-checks`,
 
 The CLI cache at `<state-root>/config/update-check.json` contains only the public
 release version, URL, prerelease flag, and check time, plus the release's
-public signed manifest and signature when the check verified them; it is
+public signed manifest and signature when the check verified them, and those of
+the installed version if a newer release took their place; it is
 written mode `0600` where supported. A sibling owner-only `.attempt` file contains only the last
 automatic-attempt time so an unavailable GitHub endpoint cannot turn every CLI
 invocation into another request. `KASSIBER_DISABLE_UPDATE_CHECK=1` is an

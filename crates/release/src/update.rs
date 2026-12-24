@@ -26,8 +26,6 @@ const LATEST_URL: &str = "https://api.github.com/repos/bitcoinaustria/kassiber/r
 const RELEASES_PAGE: &str = "https://github.com/bitcoinaustria/kassiber/releases";
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PREFERENCE_BYTES: usize = 1024;
-/// The cache holds the signed manifest too (bounded by the manifest limits).
-const MAX_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const CASK_COMMAND: &str = "brew upgrade --cask bitcoinaustria/kassiber/kassiber";
 const FORMULA_COMMAND: &str = "brew upgrade bitcoinaustria/kassiber/kassiber-cli";
 
@@ -94,7 +92,7 @@ pub fn preference_path(context: &Context) -> Result<PathBuf> {
 }
 /// `cache_path()`.
 pub fn cache_path(context: &Context) -> Result<PathBuf> {
-    state_file(context, "KASSIBER_UPDATE_CACHE_FILE", "update-check.json")
+    kassiber_paths::release_cache::path(context).map_err(|e| AppError::new(e.code, e.message))
 }
 
 /// `KASSIBER_DISABLE_UPDATE_CHECK`: stops every check, one-off ones too.
@@ -371,12 +369,9 @@ fn release_notes(payload: &Value, tag: &str) -> String {
 }
 
 /// The GitHub GET, through the consent-bound gate and the process ledger: the
-/// selected release, its signature status and, when verified, its manifest.
-fn fetch(
-    context: &Context,
-    build: &Build<'_>,
-    once: bool,
-) -> Result<(Value, &'static str, Option<SignedManifest>)> {
+/// selected release, its signature status and the verified manifests of that
+/// release and of the running version, as far as the answer carries them.
+fn fetch(context: &Context, build: &Build<'_>, once: bool) -> Result<Fetched> {
     require_enabled(context, once)?;
     let url = if build.stable() {
         LATEST_URL
@@ -450,13 +445,71 @@ fn fetch(
     let tag = py_str(get(&release, "release_tag").unwrap_or(&Value::Null));
     let version = tag.strip_prefix('v').unwrap_or(&tag).to_owned();
     let (status, signed) = notes_status(&release_notes(&releases, &tag), &version);
-    Ok((release, status, signed))
+    let current = build.current();
+    let (_, installed) = notes_status(&release_notes(&releases, &format!("v{current}")), &current);
+    Ok(Fetched {
+        release,
+        status,
+        signed,
+        installed,
+    })
+}
+
+struct Fetched {
+    release: Value,
+    status: &'static str,
+    signed: Option<SignedManifest>,
+    installed: Option<SignedManifest>,
+}
+
+fn manifest_fields(signed: &SignedManifest) -> [(&'static str, Value); 3] {
+    let text = |bytes: &[u8]| s(String::from_utf8_lossy(bytes).as_ref());
+    [
+        ("manifest", text(&signed.manifest)),
+        ("manifest_name", s(signed.name.as_str())),
+        ("manifest_signature", text(&signed.signature)),
+    ]
+}
+
+/// The manifests the cache keeps after a check. An unsigned newer release keeps the manifest an
+/// earlier check verified, so a download of that release can still be checked against it. The
+/// running version's own manifest stays when a newer one takes its place: a proof this version
+/// makes names it as the official program.
+fn keep_manifests(
+    context: &Context,
+    build: &Build<'_>,
+    signed: Option<SignedManifest>,
+    installed: Option<SignedManifest>,
+    cache: &mut Value,
+) {
+    let name = format!("kassiber-{}-manifest.txt", build.current());
+    let installed = installed
+        .or_else(|| kassiber_paths::release_cache::find(context, &name).map(signed_manifest));
+    let signed = signed.or_else(|| cached_manifest(context));
+    let Value::Dict(items) = cache else { return };
+    let mut push = |key: &str, value| items.push((kassiber_pyjson::Key::Str(key.into()), value));
+    if let Some(installed) =
+        installed.filter(|own| signed.as_ref().is_none_or(|signed| signed.name != own.name))
+    {
+        push(
+            kassiber_paths::release_cache::INSTALLED,
+            dict(manifest_fields(&installed)),
+        );
+    }
+    for (key, value) in signed.iter().flat_map(manifest_fields) {
+        push(key, value);
+    }
 }
 
 /// `check_for_update()`: consent (or `once`), one fetch, then the local cache.
 pub fn check(context: &Context, build: &Build<'_>, once: bool) -> Result<Value> {
     require_enabled(context, once)?;
-    let (release, status, signed) = fetch(context, build, once)?;
+    let Fetched {
+        release,
+        status,
+        signed,
+        installed,
+    } = fetch(context, build, once)?;
     let checked = result(context, build, &release, checked_at(), status);
     let mut cache = dict([
         ("checked_at", get(&checked, "checked_at").cloned().unwrap()),
@@ -471,19 +524,7 @@ pub fn check(context: &Context, build: &Build<'_>, once: bool) -> Result<Value> 
         ),
         ("schema_version", Value::Int(1.into())),
     ]);
-    // An unsigned newer release keeps the manifest an earlier check verified, so a download of
-    // that release can still be checked against it.
-    let signed = signed.or_else(|| cached_manifest(context));
-    if let (Some(signed), Value::Dict(items)) = (signed, &mut cache) {
-        let text = |bytes: &[u8]| s(String::from_utf8_lossy(bytes).as_ref());
-        for (key, value) in [
-            ("manifest", text(&signed.manifest)),
-            ("manifest_name", s(signed.name.as_str())),
-            ("manifest_signature", text(&signed.signature)),
-        ] {
-            items.push((kassiber_pyjson::Key::Str(key.into()), value));
-        }
-    }
+    keep_manifests(context, build, signed, installed, &mut cache);
     let text = kassiber_pyjson::dumps(&cache, &Default::default())
         .map_err(|e| AppError::new("internal_error", e.to_string()))?;
     kassiber_store::layout::write_private_preference(
@@ -497,17 +538,15 @@ pub fn check(context: &Context, build: &Build<'_>, once: bool) -> Result<Value> 
 /// The signed manifest the last check kept, for `verify-download`. The
 /// signature is checked again where it is used; this only reads the file.
 pub fn cached_manifest(context: &Context) -> Option<SignedManifest> {
-    let raw = kassiber_paths::read_small_regular_file(&cache_path(context).ok()?, MAX_CACHE_BYTES)?;
-    let cache = kassiber_pytext::loads(std::str::from_utf8(&raw).ok()?).ok()?;
-    let field = |key| match get(&cache, key) {
-        Some(Value::Str(text)) => text.as_str().map(str::to_owned),
-        _ => None,
-    };
-    Some(SignedManifest {
-        name: field("manifest_name")?,
-        manifest: field("manifest")?.into_bytes(),
-        signature: field("manifest_signature")?.into_bytes(),
-    })
+    kassiber_paths::release_cache::read(context).map(signed_manifest)
+}
+
+fn signed_manifest(cached: kassiber_paths::release_cache::CachedManifest) -> SignedManifest {
+    SignedManifest {
+        name: cached.manifest_name,
+        manifest: cached.manifest.into_bytes(),
+        signature: cached.manifest_signature.into_bytes(),
+    }
 }
 
 /// `render_update_status(result, color)`.
@@ -699,6 +738,54 @@ mod tests {
         )
         .unwrap();
         assert_eq!(cached_manifest(&context), Some(signed));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A proof made by the installed version needs that version's manifest long after a newer
+    /// release came out.
+    #[test]
+    fn a_newer_release_leaves_the_installed_versions_manifest_in_the_cache() {
+        use kassiber_paths::release_cache::find;
+        let (dir, context) = scratch("installed");
+        let of = |version: &str| SignedManifest {
+            name: format!("kassiber-{version}-manifest.txt"),
+            manifest: format!("manifest {version}").into_bytes(),
+            signature: format!("signature {version}").into_bytes(),
+        };
+        let name = |version: &str| of(version).name;
+        let build = Build {
+            version: "v1.0.0",
+            channel: Some("release"),
+        };
+        let store = |build: &Build<'_>, signed, installed| {
+            let mut cache = dict::<&str>([]);
+            keep_manifests(&context, build, signed, installed, &mut cache);
+            let text = kassiber_pyjson::dumps(&cache, &Default::default()).unwrap();
+            std::fs::write(dir.join("update-check.json"), text).unwrap();
+        };
+        let kept = |version: &str| find(&context, &name(version)).map(signed_manifest);
+
+        store(&build, Some(of("1.0.0")), Some(of("1.0.0")));
+        assert_eq!(kept("1.0.0"), Some(of("1.0.0")));
+        // Newer releases, also one whose signature is missing, keep both.
+        for signed in [Some(of("1.1.0")), Some(of("1.2.0")), None] {
+            store(&build, signed, None);
+            assert_eq!(kept("1.0.0"), Some(of("1.0.0")));
+        }
+        assert_eq!(cached_manifest(&context), Some(of("1.2.0")));
+        // After the update the newest manifest is the installed version's own.
+        let updated = Build {
+            version: "1.2.0",
+            channel: Some("release"),
+        };
+        store(&updated, Some(of("1.2.0")), None);
+        assert_eq!(kept("1.2.0"), Some(of("1.2.0")));
+        assert_eq!(kept("1.0.0"), None);
+        // An answer that lists the running version supplies it on the first check.
+        std::fs::remove_file(dir.join("update-check.json")).unwrap();
+        store(&build, Some(of("1.2.0")), Some(of("1.0.0")));
+        assert_eq!(kept("1.0.0"), Some(of("1.0.0")));
+        assert_eq!(cached_manifest(&context), Some(of("1.2.0")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

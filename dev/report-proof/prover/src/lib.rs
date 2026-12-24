@@ -15,7 +15,7 @@ pub fn program(user: &[u8]) -> Result<(Vec<u8>, Digest)> {
 #[cfg(feature = "cpu")]
 mod cpu;
 #[cfg(feature = "cpu")]
-pub use cpu::{measure, pdf, prove, release_files, Files};
+pub use cpu::{has_release, measure, pdf, prove, release_files, Files};
 
 #[cfg(feature = "cpu")]
 pub static EMBEDDED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ledger.elf"));

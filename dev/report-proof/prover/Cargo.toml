@@ -9,9 +9,10 @@ edition = "2021"
 
 [features]
 default = ["cpu"]
-cpu = ["risc0-zkvm/prove", "dep:rayon"]
+cpu = ["risc0-zkvm/prove", "dep:rayon", "dep:kassiber-paths"]
 
 [dependencies]
+kassiber-paths = { path = "../../../crates/paths", optional = true }
 kassiber-verify = { path = "../../../crates/kassiber-verify", default-features = false, features = ["ledger", "qr"] }
 risc0-zkvm = { version = "=3.2.0", default-features = false, features = ["disable-dev-mode"] }
 risc0-binfmt = "=3.0.6"
