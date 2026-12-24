@@ -216,7 +216,7 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         a,
         tk,
         layer,
-        "wa-message",
+        "wa-message-dialog",
         tk.r(32.),
         &title,
         body.key("wa-message-body"),
