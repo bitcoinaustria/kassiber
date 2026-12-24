@@ -362,7 +362,19 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
     if target(s).is_none() {
         tools = tools.child(crate::ui::error_line(tk, t("connections:explorer.invalid")));
     }
-    let tools = exposure::tools(a, tk, tools.child(rune::el().grow(1.))).child(b);
+    let check = crate::ui::button::button(
+        tk,
+        "wa-message",
+        Variant::Ghost,
+        crate::ui::button::Size::Sm,
+        Some(&I::FILE_CHECK),
+        &t("connections:message.open"),
+        true,
+    )
+    .on_press(crate::shell::message_check::open);
+    let tools = exposure::tools(a, tk, tools.child(rune::el().grow(1.)))
+        .child(check)
+        .child(b);
     col()
         .w_full()
         .gap(tk.r(0.75))

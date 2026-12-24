@@ -88,6 +88,10 @@
     "change-passphrase": {
       "title": "Change passphrase",
       "subtitle": "Open lock and encryption settings"
+    },
+    "check-message": {
+      "title": "Check a signed message",
+      "subtitle": "Does a signature fit an address? BIP322 and the older format"
     }
   },
   "settings": {
