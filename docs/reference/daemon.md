@@ -1733,6 +1733,31 @@ before adding a kind. Do not add generic shell/filesystem dispatch or
 stored wallet material and credentials. Explicit setup requests can carry
 locally entered wallet material; that does not authorize later disclosure.
 
+### Matching a table
+
+`ui.wallets.table_match` (Rust only, a read) shows how any table reads as ledger
+rows ([rules](imports.md#matching-the-columns-of-any-table)). It writes nothing.
+
+- **File:** `source_file`, `filename` with `source_bytes_base64`, or `inbox` with
+  a Smart Import preview's `paths`, `index` and `digest`. A request line holds
+  1,000,000 characters, so a file over about 700 KB needs `source_file`.
+- **`plan`** (optional): `sheet`, `header_row` (1-based, 0 for none), `columns`
+  (`[{index, field, unit?}]`, 0-based), `kinds` (row label to ledger Type or
+  `skip`), `date_order`, `decimal`, `timezone`, `no_type`,
+  `amount_includes_fee`. What is absent is suggested.
+- **`limit`** (optional): sample rows, 50 by default, at most 200.
+
+The answer has `file`, `header_row`, `digest`, the effective `plan`,
+`remembered`, `columns`, `rows`, `booked`, `questions`, `counts` and, while a
+date or amount column is missing, `blocked`. A question names its `column`
+where one is meant. The answer to `unit` and `currency` is that column's `unit`;
+`fee_included` takes the options `false` and `true`.
+
+`ui.wallets.import_file` takes the same `plan` with `source_format:
+"generic_ledger"`, and optionally the answer's `digest`: another file is then
+refused with `import_preview_stale`. Its result adds `left_out:
+[{reason, count}]`. The kind is no chat or MCP tool.
+
 ### Extension pages
 
 `ui.extensions.inspect` accepts `module_base64` and returns the validated

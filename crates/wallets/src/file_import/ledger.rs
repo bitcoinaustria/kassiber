@@ -111,7 +111,7 @@ fn canonical(value: &str) -> &str {
         value
     }
 }
-fn btc(value: PriceNumber, asset: &str) -> Result<PriceNumber, AppError> {
+pub(super) fn btc(value: PriceNumber, asset: &str) -> Result<PriceNumber, AppError> {
     let value = abs(value)?;
     if ["SAT", "SATS"].contains(&asset) {
         arithmetic(&value, &PriceNumber::parse("100000000")?, '/')
@@ -164,9 +164,9 @@ fn get<'a>(row: &'a csv::Row, names: &[&str]) -> &'a Json {
 /// [`record`] takes it off the stored row and hands it on as
 /// `ledger_rate_given`, so a fee-inclusive send keeps the rate and reprices
 /// its principal.
-const RATE_GIVEN: &str = "__rate_given";
+pub(super) const RATE_GIVEN: &str = "__rate_given";
 
-fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
+pub(super) fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
     let rate_given = row
         .data
         .as_object_mut()
@@ -839,7 +839,7 @@ fn remap(row: csv::Row, plan: &Json) -> Result<csv::Row, AppError> {
         original: None,
     })
 }
-fn fixed(value: &PriceNumber) -> String {
+pub(super) fn fixed(value: &PriceNumber) -> String {
     match value {
         PriceNumber::Finite(n) => n.to_fixed_string().unwrap_or_else(|_| repr(value)),
         _ => repr(value),

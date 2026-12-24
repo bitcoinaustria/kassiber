@@ -203,20 +203,22 @@ pub fn execute(
             );
         }
         "import-ledger" => {
-            return book.import_ledger_file(
-                kassiber_wallets::file_import::Request {
-                    profile_id,
-                    wallet,
-                    file: namespace.text("file").unwrap_or_default().into(),
-                    format: kassiber_wallets::file_import::Format::Ledger,
-                    mode: None,
-                    companion: None,
-                    timezone: None,
-                    changed_rows: changed_rows(namespace)?,
-                    amount_includes_fee: amount_includes_fee(namespace),
-                },
-                column_map,
-            )
+            let plan = table_plan(namespace)?;
+            let request = kassiber_wallets::file_import::Request {
+                profile_id,
+                wallet,
+                file: namespace.text("file").unwrap_or_default().into(),
+                format: kassiber_wallets::file_import::Format::Ledger,
+                mode: None,
+                companion: None,
+                timezone: None,
+                changed_rows: changed_rows(namespace)?,
+                amount_includes_fee: amount_includes_fee(namespace),
+            };
+            return match plan {
+                Some(plan) => book.import_matched_file(request, plan),
+                None => book.import_ledger_file(request, column_map),
+            };
         }
         "import-csv"
         | "import-json"
@@ -371,6 +373,34 @@ pub fn execute(
     book.wallets(operation)
 }
 
+/// `--plan`: a matching for any table, inline or from an `@file`.
+fn table_plan(
+    namespace: &Namespace,
+) -> Result<Option<kassiber_wallets::file_import::table_match::Plan>, AppError> {
+    let raw = kassiber_pytext::strip(namespace.text("plan").unwrap_or_default());
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if namespace.text("column_map").is_some() {
+        return Err(AppError::new(
+            "validation",
+            "Pass either --plan or --column-map",
+        ));
+    }
+    let raw = match raw.strip_prefix('@') {
+        Some(file) => kassiber_wallets::file_import::ledger::read_map(file)?,
+        None => raw.into(),
+    };
+    let value = kassiber_pytext::loads(&raw).map_err(|_| {
+        AppError::new("validation", "plan must be valid JSON")
+            .with_hint("Start from the plan of wallets analyze-file --plan '{}'.")
+    })?;
+    // The whole answer of `analyze-file --plan` works as well as its plan.
+    let plan = kassiber_envelope::get(&value, "data").unwrap_or(&value);
+    let plan = kassiber_envelope::get(plan, "plan").unwrap_or(plan);
+    kassiber_wallets::file_import::table_match::Plan::from_python(plan).map(Some)
+}
+
 fn column_map(
     namespace: &Namespace,
 ) -> Result<Option<kassiber_wallets::file_import::ledger::ColumnMap>, AppError> {
@@ -486,6 +516,9 @@ pub fn material_text(namespace: &Namespace, payload: &Value) -> Result<String, A
 /// local only, no book, no AI call and no network access.
 pub fn analyze_file(namespace: &Namespace) -> Result<Value, AppError> {
     use kassiber_wallets::file_import::analysis;
+    if let Some(plan) = table_plan(namespace)? {
+        return match_table(namespace, &plan, "sample_rows");
+    }
     let mapping = column_map(namespace)?;
     let rows = match namespace.get("sample_rows") {
         Some(Value::Int(rows)) if *rows > 0.into() => usize::try_from(rows.clone())
@@ -501,6 +534,26 @@ pub fn analyze_file(namespace: &Namespace) -> Result<Value, AppError> {
     )
 }
 
+/// `--plan` without an import: the answer of `ui.wallets.table_match`, with
+/// no book, so without its currency and its remembered matchings.
+fn match_table(
+    namespace: &Namespace,
+    plan: &kassiber_wallets::file_import::table_match::Plan,
+    limit: &str,
+) -> Result<Value, AppError> {
+    use kassiber_wallets::file_import::{ledger, table_match};
+    let path = ledger::map_path(namespace.text("file").unwrap_or_default())?;
+    if !path.is_file() {
+        return Err(AppError::new("not_found", "File not found").with_hint("Check the path."));
+    }
+    let path = path.to_string_lossy();
+    let limit = match namespace.get(limit) {
+        Some(Value::Int(rows)) => Some(usize::try_from(rows.clone()).unwrap_or(0)),
+        _ => None,
+    };
+    table_match::answer(&path, plan, limit, &table_match::Memory::default())
+}
+
 /// `write_generic_ledger_template(args.file)`: `.csv` by extension, else
 /// `.xlsx`. No book is opened.
 pub fn ledger_template(namespace: &Namespace) -> Result<Value, AppError> {
@@ -514,6 +567,9 @@ pub fn ledger_template(namespace: &Namespace) -> Result<Value, AppError> {
 }
 
 pub fn preview_ledger(namespace: &Namespace) -> Result<Value, AppError> {
+    if let Some(plan) = table_plan(namespace)? {
+        return match_table(namespace, &plan, "limit");
+    }
     let mapping = column_map(namespace)?;
     let limit = namespace
         .get("limit")

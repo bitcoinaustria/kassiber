@@ -162,6 +162,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.source_funds.evidence.inspect",
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
+    onboarding::TABLE_MATCH,
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_plan",
     "ui.wallets.inbox_apply",
@@ -362,6 +363,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push("ui.wallets.import_samourai");
     kinds.push("ui.wallets.ledger_preview");
     kinds.push("ui.wallets.import_preview");
+    kinds.push(onboarding::TABLE_MATCH);
     kinds.push("ui.wallets.analyze_file");
     kinds.extend(imports::KINDS);
     kinds.extend(wallets::KINDS.iter().copied().filter(|k| {
