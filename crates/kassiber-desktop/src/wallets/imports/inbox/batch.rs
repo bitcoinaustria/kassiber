@@ -733,23 +733,21 @@ fn applied(app: &mut App, r: &Reply) {
         }
         return look_again(app);
     }
-    let items = r.data["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let answers = r.data["items"].as_array().map_or(&[][..], Vec::as_slice);
     let mut files = Vec::new();
-    for item in items {
-        let Some(index) = item["index"].as_u64().and_then(|i| usize::try_from(i).ok()) else {
+    // All of an import or nothing: every file it was sent for is done.
+    for index in st.selected() {
+        let Some(key) = st.item(index).map(Item::key) else {
             continue;
         };
         let mut plans = st.plan.iter().flat_map(|p| &p.items);
         let known = plans.find(|e| e.index == index).cloned();
-        let Some(key) = st.item(index).map(Item::key) else {
-            continue;
-        };
         let new = known.as_ref().is_some_and(|e| e.new_wallet);
-        let mut entry = Entry::deserialize(item).ok().or(known);
+        let answer = answers.iter().find(|i| i["index"] == index);
+        let mut entry = answer.and_then(|i| Entry::deserialize(i).ok()).or(known);
         if let Some(entry) = &mut entry {
             entry.new_wallet |= new;
         }
-        st.stopped.remove(&key);
         st.results.insert(key.clone(), entry);
         files.push(key);
     }

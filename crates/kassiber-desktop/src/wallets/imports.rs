@@ -66,6 +66,11 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
     inbox::poll(app)
 }
 
+/// The column page of one of its files opened: the list stays, the go ends.
+pub(super) fn pause(app: &mut App) {
+    app.wallets.imports.inbox.pause();
+}
+
 pub(super) fn leave(app: &mut App) {
     app.wallets.imports.inbox.leave();
 }

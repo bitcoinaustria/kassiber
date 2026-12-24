@@ -836,6 +836,23 @@ pub trait Book: Send {
     ) -> Result<Value, AppError> {
         Err(not_implemented("wallets", "generic ledger import"))
     }
+    /// A generic ledger file matched by a plan
+    /// (docs/reference/imports.md#matching-the-columns-of-any-table).
+    fn import_matched_file(
+        &mut self,
+        _request: kassiber_wallets::file_import::Request,
+        _plan: kassiber_wallets::file_import::table_match::Plan,
+    ) -> Result<Value, AppError> {
+        Err(not_implemented("wallets", "matched table import"))
+    }
+    /// What the active book knows about matching a table: its currency and
+    /// its remembered matchings.
+    fn table_memory(
+        &self,
+        _profile_id: &str,
+    ) -> Result<kassiber_wallets::file_import::table_match::Memory, AppError> {
+        Err(not_implemented("wallets", "table matching"))
+    }
     fn document_target(
         &self,
         _profile_id: &str,

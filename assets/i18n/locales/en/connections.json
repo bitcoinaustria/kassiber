@@ -1381,9 +1381,8 @@
       "optionalHelper": "Only needed when sends in the file carry a fee: is the amount the whole debit with the fee in it (most wallet exports write it so), or was the fee paid on top? A file with such sends and no answer is not imported."
     },
     "genericLedger": {
-      "templateHint": "New here? Download the template, fill in your transactions, then import the file.",
-      "downloadXlsx": "Download Excel template",
-      "downloadCsv": "CSV instead",
+      "downloadXlsx": "Download a blank template",
+      "downloadCsv": "As CSV",
       "templateWorking": "Preparing…",
       "saveTemplateTitle": "Save ledger template",
       "templateReadyTitle": "Template ready",
@@ -1401,8 +1400,6 @@
         "colValue": "Value",
         "problemRow": "Row {{row}}: {{message}}",
         "detected": "Recognized: {{columns}}",
-        "notRecognized": "Couldn't recognize these columns.",
-        "notRecognizedHint": "Download the template, fill it in, and import that instead.",
         "submitBlocked": "Resolve the preview issues before importing this ledger."
       }
     },
@@ -2760,9 +2757,9 @@
       },
       "generic-ledger": {
         "title": "Generic ledger",
-        "description": "Fill-in spreadsheet import for manual transactions.",
+        "description": "Any Excel or CSV table, or the blank template filled in.",
         "details": [
-          "Download the template, fill in your transactions, import the file",
+          "Kassiber matches the columns and asks only what is unclear",
           "One Bitcoin leg per row; Buy/Sell/Income/Mining/Gift and more",
           "Amounts in BTC (or SATS); fiat columns in your book's currency"
         ]
@@ -3080,6 +3077,124 @@
       "app": "Unlock it and open the Bitcoin app",
       "busy": "In use by another app",
       "multiple": "Disconnect all but one device of this type and search again."
+    }
+  },
+  "columns": {
+    "title": "Table",
+    "back": "Imports",
+    "reading": "Reading the file…",
+    "unreadable": "This file cannot be read as a table.",
+    "hidden": "Show amounts and names to match columns.",
+    "table": "{{file}}: scroll sideways for more columns",
+    "unnamed": "Column {{index}}",
+    "pill": "Column {{column}}: {{field}}",
+    "sheet": "Sheet: {{sheet}}",
+    "open_one": "{{count}} open",
+    "open_other": "{{count}} open",
+    "left_one": "{{count}} left out",
+    "left_other": "{{count}} left out",
+    "rows_one": "{{count}} row",
+    "rows_other": "{{count}} rows",
+    "import_one": "Import {{count}} row",
+    "import_other": "Import {{count}} rows",
+    "importNone": "Import",
+    "importing": "Importing…",
+    "into": "Import into: {{wallet}}",
+    "newNamed": "New: {{name}}",
+    "newWallet": "New wallet",
+    "wallet": "Wallet",
+    "rename": "Rename",
+    "remembered": "Columns as last time",
+    "show": "Show",
+    "choose": "Choose",
+    "other": "Other",
+    "more_one": "{{count}} more",
+    "more_other": "{{count}} more",
+    "settled_one": "Settled: {{count}}",
+    "settled_other": "Settled: {{count}}",
+    "booked": "How it will be booked",
+    "sample": "{{shown}} of {{all}} rows shown",
+    "fee": "{{fee}} fee",
+    "at": "Row {{row}}: {{reason}}",
+    "done": "Imported into {{wallet}}: {{counts}}",
+    "finished": "Table imported",
+    "failed": "The table was not imported",
+    "transactions": "Show transactions",
+    "leftOut": "Not imported",
+    "again": "Back to the columns",
+    "missing": {
+      "date": "No column is the date yet.",
+      "amount": "No column is the amount yet."
+    },
+    "status": {
+      "open": "Open",
+      "skipped": "Left out",
+      "error": "Not readable"
+    },
+    "ask": {
+      "label": "What does “{{value}}” mean?",
+      "date_order": "What comes first in “{{example}}”?",
+      "decimal": "What does the sign in “{{example}}” separate?",
+      "unit": "Which unit is “{{value}}” in?",
+      "unitBare": "Which unit are the amounts in?",
+      "currency": "Which currency is “{{value}}” in?",
+      "currencyBare": "Which currency are the prices in?",
+      "no_type": "What are these rows?",
+      "fee_included": "Is the fee already in the amount?"
+    },
+    "option": {
+      "skip": "Leave out",
+      "day": "Day",
+      "month": "Month",
+      "year": "Year",
+      "decimals": "Decimals",
+      "thousands": "Thousands",
+      "sign": "Plus is in, minus is out",
+      "yes": "Yes",
+      "no": "No"
+    },
+    "rest": "More",
+    "kind": {
+      "salary": "Salary",
+      "lending_interest": "Lending interest",
+      "fork": "Fork",
+      "gift_received": "Gift received",
+      "gift_sent": "Gift sent"
+    },
+    "reason": {
+      "label": "Meaning not settled",
+      "date": "Date not readable",
+      "amount": "Amount missing or not readable",
+      "asset": "Coin not readable",
+      "unsupported_asset": "Another coin",
+      "zero": "Amount is zero",
+      "no_direction": "In or out is not clear",
+      "currency": "Currency unknown",
+      "fee": "Fee not readable",
+      "skip": "Left out by you",
+      "void": "Cancelled, failed or a total",
+      "other": "Cannot be booked"
+    },
+    "field": {
+      "date": "Date",
+      "time": "Time",
+      "type": "Type",
+      "amount": "Amount",
+      "received": "Received",
+      "sent": "Sent",
+      "asset": "Coin",
+      "received_asset": "Received coin",
+      "sent_asset": "Sent coin",
+      "pair": "Pair",
+      "price": "Price",
+      "total": "Total",
+      "currency": "Currency",
+      "fee": "Fee",
+      "fee_asset": "Fee currency",
+      "txid": "Transaction ID",
+      "note": "Note",
+      "counterparty": "Counterparty",
+      "ignore": "Ignore"
     }
   },
   "icon": {

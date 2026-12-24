@@ -1381,9 +1381,8 @@
       "optionalHelper": "Nur nötig, wenn Ausgänge in der Datei eine Gebühr haben: Ist der Betrag die ganze Abbuchung samt Gebühr (so schreiben es die meisten Wallet-Exporte), oder wurde die Gebühr zusätzlich bezahlt? Eine Datei mit solchen Ausgängen ohne Antwort wird nicht importiert."
     },
     "genericLedger": {
-      "templateHint": "Neu hier? Lade die Vorlage herunter, trag deine Transaktionen ein und importier die Datei.",
-      "downloadXlsx": "Excel-Vorlage herunterladen",
-      "downloadCsv": "Lieber CSV",
+      "downloadXlsx": "Leere Vorlage herunterladen",
+      "downloadCsv": "Als CSV",
       "templateWorking": "Wird vorbereitet…",
       "saveTemplateTitle": "Journal-Vorlage speichern",
       "templateReadyTitle": "Vorlage bereit",
@@ -1401,8 +1400,6 @@
         "colValue": "Wert",
         "problemRow": "Zeile {{row}}: {{message}}",
         "detected": "Erkannt: {{columns}}",
-        "notRecognized": "Diese Spalten wurden nicht erkannt.",
-        "notRecognizedHint": "Lade die Vorlage herunter, fülle sie aus und importiere stattdessen diese.",
         "submitBlocked": "Behebe die Probleme in der Vorschau, bevor du dieses Journal importierst."
       }
     },
@@ -2760,9 +2757,9 @@
       },
       "generic-ledger": {
         "title": "Allgemeines Journal",
-        "description": "Tabellenvorlage zum Ausfüllen für manuelle Transaktionen.",
+        "description": "Jede Excel- oder CSV-Tabelle, oder die ausgefüllte Vorlage.",
         "details": [
-          "Lade die Vorlage herunter, trag deine Transaktionen ein und importier die Datei",
+          "Kassiber ordnet die Spalten zu und fragt nur, was unklar ist",
           "Eine Bitcoin-Buchung pro Zeile; Buy/Sell/Income/Mining/Gift und mehr",
           "Beträge in BTC (oder SATS); Fiat-Spalten in der Währung deines Buchs"
         ]
@@ -3080,6 +3077,124 @@
       "app": "Entsperren und Bitcoin-App öffnen",
       "busy": "Wird von einer anderen App verwendet",
       "multiple": "Lass nur ein Gerät dieses Typs angeschlossen und suche erneut."
+    }
+  },
+  "columns": {
+    "title": "Tabelle",
+    "back": "Importe",
+    "reading": "Datei wird gelesen…",
+    "unreadable": "Diese Datei lässt sich nicht als Tabelle lesen.",
+    "hidden": "Blende Beträge und Namen ein, um Spalten zuzuordnen.",
+    "table": "{{file}}: seitlich scrollen für weitere Spalten",
+    "unnamed": "Spalte {{index}}",
+    "pill": "Spalte {{column}}: {{field}}",
+    "sheet": "Blatt: {{sheet}}",
+    "open_one": "{{count}} offen",
+    "open_other": "{{count}} offen",
+    "left_one": "{{count}} ausgelassen",
+    "left_other": "{{count}} ausgelassen",
+    "rows_one": "{{count}} Zeile",
+    "rows_other": "{{count}} Zeilen",
+    "import_one": "{{count}} Zeile importieren",
+    "import_other": "{{count}} Zeilen importieren",
+    "importNone": "Importieren",
+    "importing": "Wird importiert…",
+    "into": "Importieren in: {{wallet}}",
+    "newNamed": "Neu: {{name}}",
+    "newWallet": "Neue Wallet",
+    "wallet": "Wallet",
+    "rename": "Umbenennen",
+    "remembered": "Spalten wie beim letzten Mal",
+    "show": "Anzeigen",
+    "choose": "Auswählen",
+    "other": "Andere",
+    "more_one": "{{count}} weitere",
+    "more_other": "{{count}} weitere",
+    "settled_one": "Geklärt: {{count}}",
+    "settled_other": "Geklärt: {{count}}",
+    "booked": "So wird es gebucht",
+    "sample": "{{shown}} von {{all}} Zeilen angezeigt",
+    "fee": "{{fee}} Geb.",
+    "at": "Zeile {{row}}: {{reason}}",
+    "done": "In {{wallet}} importiert: {{counts}}",
+    "finished": "Tabelle importiert",
+    "failed": "Die Tabelle wurde nicht importiert",
+    "transactions": "Transaktionen anzeigen",
+    "leftOut": "Nicht importiert",
+    "again": "Zurück zu den Spalten",
+    "missing": {
+      "date": "Noch ist keine Spalte das Datum.",
+      "amount": "Noch ist keine Spalte die Menge."
+    },
+    "status": {
+      "open": "Offen",
+      "skipped": "Ausgelassen",
+      "error": "Nicht lesbar"
+    },
+    "ask": {
+      "label": "Was bedeutet „{{value}}“?",
+      "date_order": "Was steht in „{{example}}“ zuerst?",
+      "decimal": "Was trennt das Zeichen in „{{example}}“?",
+      "unit": "In welcher Einheit ist „{{value}}“?",
+      "unitBare": "In welcher Einheit sind die Mengen?",
+      "currency": "In welcher Währung ist „{{value}}“?",
+      "currencyBare": "In welcher Währung sind die Beträge?",
+      "no_type": "Was sind diese Zeilen?",
+      "fee_included": "Ist die Gebühr schon in der Menge enthalten?"
+    },
+    "option": {
+      "skip": "Weglassen",
+      "day": "Tag",
+      "month": "Monat",
+      "year": "Jahr",
+      "decimals": "Dezimalstellen",
+      "thousands": "Tausender",
+      "sign": "Plus ist Eingang, Minus ist Ausgang",
+      "yes": "Ja",
+      "no": "Nein"
+    },
+    "rest": "Weitere",
+    "kind": {
+      "salary": "Gehalt",
+      "lending_interest": "Kreditzinsen",
+      "fork": "Fork",
+      "gift_received": "Geschenk erhalten",
+      "gift_sent": "Geschenk gegeben"
+    },
+    "reason": {
+      "label": "Bedeutung noch offen",
+      "date": "Datum nicht lesbar",
+      "amount": "Menge fehlt oder ist nicht lesbar",
+      "asset": "Coin nicht lesbar",
+      "unsupported_asset": "Anderer Coin",
+      "zero": "Menge ist null",
+      "no_direction": "Eingang oder Ausgang unklar",
+      "currency": "Währung unbekannt",
+      "fee": "Gebühr nicht lesbar",
+      "skip": "Von dir weggelassen",
+      "void": "Storniert, fehlgeschlagen oder eine Summe",
+      "other": "Nicht buchbar"
+    },
+    "field": {
+      "date": "Datum",
+      "time": "Uhrzeit",
+      "type": "Art",
+      "amount": "Menge",
+      "received": "Erhalten",
+      "sent": "Gesendet",
+      "asset": "Coin",
+      "received_asset": "Erhaltener Coin",
+      "sent_asset": "Gesendeter Coin",
+      "pair": "Paar",
+      "price": "Kurs",
+      "total": "Betrag",
+      "currency": "Währung",
+      "fee": "Gebühr",
+      "fee_asset": "Gebührenwährung",
+      "txid": "Transaktions-ID",
+      "note": "Notiz",
+      "counterparty": "Gegenpartei",
+      "ignore": "Ignorieren"
     }
   },
   "icon": {

@@ -1084,11 +1084,15 @@ fn summary(app: &App, tk: &Tk) -> El {
         st.undoing.then_some("connections:inbox.undoing")
     };
     if let Some(key) = running {
-        return line
-            .gap(tk.r(0.625))
-            .role("status")
-            .child(crate::ui::loading(tk.r(1.), tk.muted_fg).a11y_hidden())
-            .child(title(t(key)));
+        return line.child(
+            row()
+                .key("inbox-running")
+                .center_y()
+                .gap(tk.r(0.625))
+                .role("status")
+                .child(crate::ui::loading(tk.r(1.), tk.muted_fg).a11y_hidden())
+                .child(title(t(key))),
+        );
     }
     let left = if st.planning.is_some() { 0 } else { st.left() };
     let asked = st.rows().iter().filter(|i| st.asks(i)).count();
@@ -1104,20 +1108,20 @@ fn summary(app: &App, tk: &Tk) -> El {
         tc("connections:inbox.count", st.rows().len(), &[])
     };
     let held = st.held();
-    let mut line = line.child(
+    let line = line.child(
         row()
+            .key("inbox-done")
             .center_y()
             .flex_wrap()
             .gap(tk.r(0.75))
             .child(title(words).role("status"))
-            .children((imported && left > 0).then(|| muted(tk, waiting)))
+            .children((imported && left > 0).then(|| muted(tk, waiting).key("inbox-left")))
             .children((held > 0).then(|| {
                 let label = tc("connections:inbox.held", held, &[]);
                 review(tk, "inbox-review".into(), &label)
             })),
     );
-    line = line.child(row().grow(1.));
-    let mut actions = row().center_y().gap(tk.r(0.75));
+    let mut actions = row().key("inbox-actions").center_y().gap(tk.r(0.75));
     let idle = !st.working();
     if imported && st.total().imported > 0 {
         actions = actions.child(transactions(st, tk));
@@ -1155,7 +1159,7 @@ fn summary(app: &App, tk: &Tk) -> El {
             .on_press(batch::go),
         );
     }
-    line.child(actions)
+    line.child(row().key("inbox-gap").grow(1.)).child(actions)
 }
 
 /// The way to what was imported: the one wallet's transactions, or all.

@@ -8,6 +8,7 @@
 //! - `live`: live updates over the wallet's own Electrum server (Rust only).
 //! - `list`: routes/Connections.tsx (+ components/kb/wallets/Wallets*).
 //! - `imports`: routes/Imports.tsx (+ shadcnblocks/settings-integrations4).
+//! - `columns`: any table's columns matched to the book's fields (Rust only).
 //! - `detail`: routes/ConnectionDetail.tsx (wallet detail and its panels).
 //! - `coverage`, `sources`: lib/sourceCoverage.ts and the Coverage card (SourceCoverageCard.tsx);
 //!   `behind`: the `sources.behind` Needs attention read.
@@ -28,6 +29,7 @@ pub mod assets;
 pub mod behind;
 mod bulk;
 pub mod checks;
+pub mod columns;
 pub mod common;
 pub mod conn;
 pub mod coverage;
@@ -58,6 +60,7 @@ pub struct Ui {
     // A submitted edit can commit after the editor or the entire list closes.
     group_write: Option<account_groups::Submitted>,
     pub imports: imports::State,
+    pub columns: columns::State,
     pub detail: detail::State,
     pub node: node::State,
     pub live: live::State,
@@ -89,7 +92,10 @@ impl Ui {
 
 /// Whether this area renders `path` (the route without its query).
 pub fn owns(path: &str) -> bool {
-    path == "/connections" || path.starts_with("/connections/") || path == "/imports"
+    path == "/connections"
+        || path.starts_with("/connections/")
+        || path == "/imports"
+        || path == columns::ROUTE
 }
 
 /// The connection id of a `/connections/<id>` route.
@@ -106,6 +112,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let path = app.route.path();
     let page = if path == "/imports" {
         imports::view(app, cx, tk, layer)
+    } else if path == columns::ROUTE {
+        columns::view(app, tk, layer)
     } else if account_groups::route(app).is_some() {
         account_groups::view(app, cx, tk, layer)
     } else if let Some(id) = route_id(app) {
@@ -141,6 +149,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed |= account_groups::poll(app);
     changed |= list::poll(app, tx);
     changed |= imports::poll(app, tx);
+    changed |= columns::poll(app, tx);
     changed |= detail::poll(app, tx);
     changed |= node::poll(app, tx);
     changed
@@ -150,9 +159,18 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 /// in `useState` starts over; the reads (React Query's cache), the remembered sort and the
 /// Add connection dialog (mounted over every Wallets route, closed by its own controls) stay.
 pub fn on_leave(app: &mut App, from: &str) {
-    if from == "/imports" {
-        // `selectedId`, the dialog's source.
-        imports::leave(app);
+    if from == columns::ROUTE {
+        columns::leave(app);
+        if app.route.path() != "/imports" {
+            imports::leave(app);
+        }
+    } else if from == "/imports" {
+        // Its files are still there on the way back from one's columns.
+        if app.route.path() == columns::ROUTE {
+            imports::pause(app);
+        } else {
+            imports::leave(app);
+        }
     } else if from == "/connections" {
         account_groups::leave(app);
         // `kindFilter`, `statusFilter`, open menus.
@@ -204,6 +222,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     store_link::on_reply(app, tag, r);
     store_methods::on_reply(app, tag, r);
     imports::on_reply(app, tag, r);
+    columns::on_reply(app, tag, r);
     detail::on_reply(app, tag, r);
     node::on_reply(app, tag, r);
     sources::on_reply(app, tag, r);
@@ -273,6 +292,7 @@ use crate::app::Scene;
 pub const SCENES: &[Scene] = &join(&[
     list::SCENES,
     imports::SCENES,
+    columns::SCENES,
     detail::SCENES,
     node::SCENES,
     add::SCENES,
@@ -283,6 +303,7 @@ pub const SCENES: &[Scene] = &join(&[
 
 const N_SCENES: usize = list::SCENES.len()
     + imports::SCENES.len()
+    + columns::SCENES.len()
     + detail::SCENES.len()
     + node::SCENES.len()
     + add::SCENES.len()

@@ -232,6 +232,13 @@ Provider fields have their own units. Wasabi history uses seconds and
 Binance dividend `divTime` uses milliseconds. Both reject epoch conversions
 before 3 January 2009, including seconds supplied as Binance milliseconds.
 
+Binance supplemental, Bull Bitcoin, Coinfinity, Ledger Live, Pocket Bitcoin,
+River, Strike and 21bitcoin files write amounts with a decimal point. A comma
+counts only as a thousands separator, as in `1,234.50`. `0,01`, and a lone
+`1,234` that could mean either, stop the import. This happens when a
+spreadsheet saves the export with its own number format. Import the
+provider's original file. Bull Bitcoin's whole-satoshi columns accept `1,234`.
+
 ## Generic transaction imports
 
 The [extension SDK](extensions.md#produce-a-crypto-draft) can prepare generic
@@ -793,7 +800,7 @@ Rows without an explicit type become `Buy`/`Sell` when a cash counterleg is
 present, or `Deposit`/`Withdrawal` by direction when only a valuation price/value
 is present. When the columns can't
 be recognized the import returns a `ledger_unrecognized` error (the desktop
-preview shows it and points you back at the template); the dry-run/preview
+opens the file's [columns](desktop.md) to match them); the dry-run/preview
 returns `confident: false` with the detected columns instead of raising. Template
 files are unaffected — they still take the native path.
 
@@ -820,13 +827,71 @@ rather than importing a satoshi column 1e8 too high. Headers that do name the
 unit (`BTC Amount`, `Sats Amount`, `L-BTC Amount`) are believed and converted;
 otherwise map an asset column or pass `amount_header_asset`.
 
-**A file that opens with a preamble cannot be mapped.** Kassiber takes the first
+**A file that opens with a preamble cannot be mapped by name.** Kassiber takes the first
 non-empty row as the header, so a bank-style export whose first line is the
 account holder or a date range has its columns misread. `analyze-file` detects
 this structurally (the row is narrower than the rows below it), reports
 `header_is_preamble: true` with `next_step.action = strip_preamble`, and withholds
 that row from an off-device model — its cells are a person's name and an account
-number, not column names. Delete the lines above the real header and re-run.
+number, not column names. Delete the lines above the real header and re-run,
+or [match the columns](#matching-the-columns-of-any-table), which looks below them.
+
+### Matching the columns of any table
+
+`ui.wallets.table_match` ([daemon](daemon.md#matching-a-table)) and `--plan` on
+the CLI read any CSV, TSV or XLSX table. Kassiber suggests what every column
+is, asks what the file leaves open, and shows each row as it would be booked.
+
+```
+kassiber wallets analyze-file --file export.csv --plan '{}' > match.json      # suggest, no DB
+kassiber wallets import-ledger ... --file export.csv --plan @match.json --dry-run
+kassiber wallets import-ledger ... --file export.csv --plan @match.json
+```
+
+It finds the sheet, the delimiter, the encoding and the header row below a
+title by itself. Columns are matched by their header (English and German) and
+by their cells. The figures go through the same normalizer as the template.
+
+**Asked, never assumed.** Rows stay `open` and out of the import until the plan
+answers:
+
+| Question | When |
+| --- | --- |
+| `date_order` | `03/04/2025`, and no day past the 12th in the column |
+| `decimal` | `1.820`, and neither the column nor another one's marks settle it |
+| `unit` | whole amounts from 21 up without a sats header, sats below 1, or a fee that could be coins or money |
+| `currency` | money without a currency |
+| `label` | a row type Kassiber does not know, or a transfer without a sign |
+| `no_type` | no column says what a row is |
+| `fee_included` | nothing shows whether an amount has its fee in it |
+
+A price per coin settles `fee_included` for fees in money: 0.01 x 60,000 is
+600, so a total of 601.20 has the fee of 1.20 in it. A plan that is sent back
+holds only what is settled, so it never answers a question by accident.
+
+**Left out**, and counted in `left_out`:
+
+- other coins and rows against a stablecoin (`unsupported_asset`);
+- rows priced in another currency than the book's (`currency`). Set the total,
+  the price and the fee to `ignore` to import them without a price;
+- a sign against the row's type (`no_direction`);
+- cancelled, failed and pending rows of a status column, and closing totals.
+
+Times without an offset are read as UTC unless the plan names a `timezone`.
+
+**Counted once.** Importing the file again, or after answering a question, adds
+only the missing rows. Every booked row keeps a digest of its file row. The
+same row under another reading (sats for BTC, day for month) is met as a
+[changed row](#re-importing-a-newer-export): nothing is imported until the user
+decides. To take the new reading, roll back the first import.
+
+**Remembered.** A finished import keeps the matching in the encrypted book,
+under the names and order of the header: columns, units and labels, no rows.
+The next file with these columns asks nothing, unless its figures contradict
+it. The last 64 are kept; wiping a book's data deletes them.
+
+Files with keys or recovery words are refused. A column that only repeats a
+few words (`Deposit`, `Sell`) is not taken for a phrase here.
 
 ### Mapping the columns yourself (`--column-map`)
 

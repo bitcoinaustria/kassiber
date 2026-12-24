@@ -2532,6 +2532,21 @@ computer and planned at once, and every file becomes one row of one list:
 Privacy mode shows only each file's provider and asks for no plan. **Set up a
 source by hand** opens the same source picker as **Add wallet**.
 
+A table that is not the ledger template opens **its columns** (`/imports/columns`,
+`src/wallets/columns/`) from the Generic ledger setup. The page shows the file as it is, with a
+pill above every column for what Kassiber reads it as; the pill's menu holds the likely fields and
+units first and the others under **More**. The date column stays in place while the rest scrolls
+sideways. Below are the questions only you can settle and the rows as they will be booked. Every
+change sends the whole plan to `ui.wallets.table_match`, a local read: the page keeps the old rows
+until the answer is in, drops answers to earlier changes, and parses no cell itself. A suggested
+answer books nothing until it is pressed.
+
+**Import N rows** takes the ready rows and leaves open ones out, counted. They go into the wallet the
+same file or the same columns went into before, else into a new one named after the file; the pill
+beside the button changes that. When a remembered matching leaves nothing open, the table folds into
+one line. The matcher sends `ui.wallets.create` for a new wallet and then `ui.wallets.import_file`
+with the plan on screen; leaving the page drops the file but not a running import.
+
 The balance card shows BTC and its fiat value when a market rate is available.
 Select the amount to switch the main currency. The second card shows transaction
 counts, the tax-free split when available, and any sync or coverage issues.

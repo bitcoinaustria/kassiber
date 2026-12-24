@@ -12,6 +12,8 @@ fn start() -> App {
     let mut a = quiet_app();
     a.route = Route("/imports".into());
     a.locked = false;
+    // The shell knows the page, as after its first frame.
+    crate::shell::on_leave(&mut a);
     a.sent.clear();
     a
 }
@@ -25,18 +27,26 @@ fn drop_in(a: &mut App, paths: &[&str]) {
     inspect(a, &paths);
 }
 
-fn pending(a: &App, kind: &str) -> String {
-    a.pending
-        .iter()
-        .find(|(_, (_, k, _))| k == kind)
-        .unwrap()
-        .0
-        .clone()
+/// The requests of a kind on their way, oldest first.
+fn waiting(a: &App, kind: &str) -> Vec<String> {
+    let ids = a.pending.iter().filter(|(_, (_, k, _))| k == kind);
+    let mut ids: Vec<_> = ids.map(|(id, _)| id.clone()).collect();
+    ids.sort_by_key(|id| (id.len(), id.clone()));
+    ids
 }
 
+fn pending(a: &App, kind: &str) -> String {
+    waiting(a, kind).pop().unwrap()
+}
+
+/// Answers the newest request. The daemon answers in order: those given up come first.
 fn deliver(a: &mut App, kind: &str, data: Value) {
-    let id = pending(a, kind);
+    let mut ids = waiting(a, kind);
+    let id = ids.pop().unwrap();
     drop_answers(a);
+    for old in ids {
+        answer(a, &old, kind, json!({}));
+    }
     answer(a, &id, kind, data);
     a.pump();
     assert!(a.read(kind).is_none());
@@ -138,6 +148,18 @@ fn imported() -> App {
     a
 }
 
+/// The first imported, the second asks for its wallet.
+fn half() -> App {
+    let mut a = start();
+    drop_in(&mut a, &["/exports"]);
+    let files = json!([ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let first = planned(1, "bitstamp_csv", "Bitstamp", None);
+    let question = json!({"index":2,"need":"wallet","wallets":["w1"]});
+    deliver(&mut a, PLAN, plan(vec![first], vec![question]));
+    a
+}
+
 /// One file read, its plan on its way.
 fn planning() -> App {
     let mut a = start();
@@ -228,14 +250,30 @@ fn files_dropped_on_wallets_and_sources_go_to_smart_import() {
     assert_eq!(sent(&a, APPLY).len(), 1);
 }
 
+/// The column page keeps the list, not a go: nothing is written there or on the way back.
+#[test]
+fn the_column_page_ends_the_go_and_keeps_the_list() {
+    let mut a = planning();
+    a.onboarding.identity = Some(Default::default());
+    columns::open_row(
+        &mut a,
+        columns::Source::File("/one.csv".into()),
+        "hash-1".into(),
+    );
+    assert_eq!(a.route.path(), columns::ROUTE);
+    a.navigate("/imports");
+    assert!(st(&mut a).go.is_none() && st(&mut a).rows().len() == 1);
+    writes_nothing(&mut a);
+}
+
 /// Neither an opened setup nor one closed undone keeps the other files from their import.
 #[test]
 fn a_setup_neither_blocks_nor_clears_the_list() {
     let mut a = start();
     drop_in(&mut a, &["/private"]);
-    let table = json!({"index":2,"name":"otc.csv","format":"generic_ledger","status":"needs_input",
-        "reason":"map_columns","digest":"hash-2"});
-    let files = json!([ready(1, "bitstamp_csv"), table]);
+    let labels = json!({"index":2,"name":"labels.jsonl","format":"bip329","status":"needs_input",
+        "reason":"match_labels","digest":"hash-2"});
+    let files = json!([ready(1, "bitstamp_csv"), labels]);
     deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
     let question = || json!({"index":1,"need":"wallet","wallets":["w1"]});
     deliver(&mut a, PLAN, plan(vec![], vec![question()]));
@@ -275,10 +313,8 @@ fn coming_back_to_the_page_writes_nothing() {
     deliver(&mut a, PLAN, one_item());
     writes_nothing(&mut a);
     // Left with a file that waits: it is there again, still waiting.
-    let mut a = two();
-    let mut one = done(&[1], "u1");
-    one["items"][0]["index"] = json!(1);
-    deliver(&mut a, APPLY, one);
+    let mut a = half();
+    deliver(&mut a, APPLY, done(&[1], "u1"));
     crate::wallets::on_leave(&mut a, "/imports");
     poll(&mut a);
     let item = planned(2, "cointracking_csv", "CoinTracking", None);
@@ -522,7 +558,7 @@ fn undo_takes_back_the_import_and_nothing_goes_again_by_itself() {
 /// A drop with a question is two imports; one Undo takes both back, the newest first.
 #[test]
 fn undo_takes_back_every_import_of_the_list() {
-    let mut a = two();
+    let mut a = half();
     deliver(&mut a, APPLY, done(&[1], "u1"));
     let question = json!({"index":2,"need":"wallet","wallets":["w1"]});
     deliver(&mut a, PLAN, plan(vec![], vec![question]));
@@ -580,6 +616,19 @@ fn an_undo_does_not_go_on_behind_privacy_mode() {
     assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
 }
 
+/// All of an import or nothing: a file its answer leaves out, as one without a new row, is done.
+#[test]
+fn every_file_of_an_import_is_done() {
+    let mut a = two();
+    deliver(&mut a, APPLY, done(&[2], "u1"));
+    assert!(!st(&mut a).open());
+    let known = st(&mut a).results["hash-1"].as_ref().unwrap();
+    assert_eq!(known.label, "Bitstamp");
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({"removed":3}));
+    assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
+}
+
 /// A core that says nothing to undo, or that knows no Undo yet, leaves the button away.
 #[test]
 fn an_import_without_an_undo_id_cannot_be_undone() {
@@ -619,7 +668,7 @@ fn a_new_wallet_is_named_in_its_row() {
 
 #[test]
 fn an_import_reports_its_result_and_what_the_journals_did() {
-    let mut a = two();
+    let mut a = half();
     let mut answer = done(&[1], "u1");
     answer["items"][0]["held"] = json!(2);
     answer["journals"] = json!({"status":"failed","error":{"message":"Journal unavailable"}});
@@ -997,15 +1046,6 @@ fn a_sparrow_wallet_file_opens_an_empty_descriptor_form_and_is_never_sent() {
 #[test]
 fn a_setup_opens_with_the_file_already_in_it() {
     let mut a = reviews();
-    open_file(&mut a, 4);
-    let picked = json!({"paths":["/private"],"index":4,"digest":"hash-4"});
-    assert_eq!(a.wallets.add.form_for, "generic-ledger");
-    assert_eq!(a.wallets.add.form.source_file.text, "otc.csv");
-    assert_eq!(
-        sent(&a, "ui.wallets.ledger_preview"),
-        vec![&json!({"inbox":picked})]
-    );
-    let mut a = reviews();
     open_file(&mut a, 5);
     assert_eq!(a.wallets.add.form_for, "bip329");
     assert_eq!(a.wallets.add.form.bip329_file.text, "labels.jsonl");
@@ -1023,6 +1063,33 @@ fn a_setup_opens_with_the_file_already_in_it() {
     st(&mut a).paths = vec!["/a/labels.jsonl".into(), "/b/labels.jsonl".into()];
     open_file(&mut a, 5);
     assert_eq!(a.wallets.add.form.bip329_file.text, "labels.jsonl");
+}
+
+/// An unknown table opens the column page with the file already read, and its import takes it off
+/// the list.
+#[test]
+fn an_unknown_table_opens_its_columns_and_leaves_the_list_once_imported() {
+    const MATCH: &str = "ui.wallets.table_match";
+    let mut a = reviews();
+    a.onboarding.identity = Some(Default::default());
+    open_file(&mut a, 4);
+    assert_eq!(a.route.path(), columns::ROUTE);
+    let picked = json!({"paths":["/private"],"index":4,"digest":"hash-4"});
+    assert_eq!(sent(&a, MATCH), vec![&json!({"inbox":picked})]);
+    assert!(!a.ov.add_open);
+    // Back undone: it still waits.
+    a.navigate("/imports");
+    assert!(st(&mut a).item(4).is_some() && !st(&mut a).results.contains_key("hash-4"));
+    // Chosen directly, the daemon reads the path itself, whatever the size.
+    st(&mut a).paths = vec!["/private/otc.csv".into(), "/other".into()];
+    a.sent.clear();
+    open_file(&mut a, 4);
+    assert_eq!(
+        sent(&a, MATCH),
+        vec![&json!({"source_file":"/private/otc.csv"})]
+    );
+    finished(&mut a, "hash-4");
+    assert!(st(&mut a).results.contains_key("hash-4"));
 }
 
 /// A file found in a folder has no path to sync from: its setup creates the wallet, imports the

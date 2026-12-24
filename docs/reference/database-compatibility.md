@@ -14,6 +14,11 @@ Policy history and saved comparison revisions stay with the original book.
 A reset that keeps decisions preserves them. A full data wipe deletes
 them, while the active settings survive.
 
+Remembered column matchings use the settings key
+`import.table_match.profile.<id>`, with no new table or column. Older builds
+ignore it. It moves with a separated book. A full data wipe and deleting the
+book remove it.
+
 This matrix defines the database-upgrade stop state for the custody-lineage
 overhaul. “Tested” means an automated test opens the fixture with current code
 and asserts the resulting behavior, not merely that schema creation succeeds.

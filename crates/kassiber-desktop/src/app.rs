@@ -1506,6 +1506,7 @@ impl App {
                     | "wallets.detail.txs_more"
             )
             && !kind.starts_with("ui.wallets.inbox_")
+            && kind != "ui.wallets.table_match"
             && kind != "ui.reports.preview_layout"
             && kind != "ui.wallets.read_public_export"
             && kind != "ui.reports.private_origins"

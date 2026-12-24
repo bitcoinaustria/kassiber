@@ -206,7 +206,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.freshness.status
     ui.workspace.health ui.projects.list ui.next_actions ui.review.badges
     ui.wallets.inbox_preview ui.wallets.inbox_plan ui.source_funds.bank_lines.p2p_statement
-    ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.analyze_file ui.wallets.preview_descriptor
+    ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.table_match ui.wallets.analyze_file ui.wallets.preview_descriptor
     ui.imports.list
     ui.wallets.detect_script_types ui.connections.sources ui.connections.btcpay.key_guide
     ui.connections.exchange.status ui.connections.coinos.key_guide
