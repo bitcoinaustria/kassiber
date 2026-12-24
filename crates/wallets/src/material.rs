@@ -67,38 +67,6 @@ pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
     if lines.len() != 4 {
         return Err(AppError::new("validation","Incomplete BSMS descriptor record").with_hint("Paste the plaintext coordinator descriptor record, not an encrypted .dat payload.").into());
     }
-    // The address is part of the BSMS record. Verify it before any caller
-    // discards the original text, including CLI and desktop normalization.
-    let checked = |record: Value| -> Result<Option<Value>> {
-        let mut config = validate(record.clone())?;
-        let expected = &lines[3];
-        let change = d::field(options, "change_descriptor");
-        if !change.is_empty() && change != d::field(&record, "change_descriptor") {
-            return Err(validation("BSMS change descriptor override"));
-        }
-        let chain = d::field(options, "chain");
-        if !chain.is_empty() && d::normalize_chain(&chain)? != "bitcoin" {
-            return Err(validation("BSMS requires a Bitcoin wallet"));
-        }
-        let network = d::field(options, "network");
-        if !network.is_empty() {
-            config["network"] = json!(network);
-        } else if expected.starts_with("bcrt1") {
-            config["network"] = json!("regtest");
-        } else if expected.starts_with("tb1") || expected.starts_with(['m', 'n', '2']) {
-            config["network"] = json!("test");
-        }
-        let plan = d::load(&config)?.ok_or_else(|| validation("Invalid BSMS descriptor"))?;
-        let rows = plan.derive(Some(0), 0, 1)?;
-        if plan.chain != "bitcoin"
-            || rows.first().and_then(|row| row["address"].as_str()) != Some(expected)
-        {
-            return Err(validation(
-                "BSMS first address does not match the descriptor",
-            ));
-        }
-        Ok(Some(record))
-    };
     let descriptor = if let Some((body, supplied)) = lines[1].split_once('#') {
         if miniscript::descriptor::checksum::desc_checksum(body)
             .ok()
@@ -111,6 +79,44 @@ pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
     } else {
         lines[1].as_str()
     };
+    let record = expand_bsms(descriptor, &lines[2], BsmsUse::Intake)?;
+    // Verify the coordinator's address before any caller discards the text.
+    let mut config = validate(record.clone())?;
+    let expected = &lines[3];
+    let change = d::field(options, "change_descriptor");
+    if !change.is_empty() && change != d::field(&record, "change_descriptor") {
+        return Err(validation("BSMS change descriptor override"));
+    }
+    let chain = d::field(options, "chain");
+    if !chain.is_empty() && d::normalize_chain(&chain)? != "bitcoin" {
+        return Err(validation("BSMS requires a Bitcoin wallet"));
+    }
+    let network = d::field(options, "network");
+    if !network.is_empty() {
+        config["network"] = json!(network);
+    } else {
+        // An address or tpub cannot distinguish the test-family environments.
+        config["network"] = json!("main");
+    }
+    let plan = d::load(&config)?.ok_or_else(|| validation("Invalid BSMS descriptor"))?;
+    let rows = plan.derive(Some(0), 0, 1)?;
+    if plan.chain != "bitcoin"
+        || rows.first().and_then(|row| row["address"].as_str()) != Some(expected)
+    {
+        return Err(validation(
+            "BSMS first address does not match the descriptor",
+        ));
+    }
+    Ok(Some(record))
+}
+
+#[derive(PartialEq)]
+enum BsmsUse {
+    Intake,
+    StoredPolicyComparison,
+}
+
+fn expand_bsms(descriptor: &str, paths: &str, usage: BsmsUse) -> Result<Value> {
     if !looks_like(descriptor) {
         return Err(
             AppError::new("validation", "BSMS key records are not wallet descriptors")
@@ -118,20 +124,20 @@ pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
                 .into(),
         );
     }
-    if lines[2].to_lowercase() == "no path restrictions" {
+    if paths.to_lowercase() == "no path restrictions" {
         if descriptor.contains("/**") {
             return Err(validation(
                 "BSMS descriptor template requires path restrictions",
             ));
         }
-        return checked(
+        return Ok(
             json!({"descriptor":descriptor,"descriptor_source":"bsms","synthesize_change":false}),
         );
     }
-    let restrictions: Vec<_> = lines[2]
+    let restrictions: Vec<_> = paths
         .split(',')
         .map(kassiber_pytext::strip)
-        .filter(|s| !s.is_empty())
+        .filter(|s| usage == BsmsUse::Intake || !s.is_empty())
         .collect();
     if restrictions.is_empty() {
         return Err(validation(
@@ -156,76 +162,152 @@ pub fn bsms_for(text: &str, options: &Value) -> Result<Option<Value>> {
             "BSMS records with more than receive/change path restrictions are not supported",
         ));
     }
+    if (usage == BsmsUse::Intake && restrictions.first() == restrictions.get(1))
+        || descriptor
+            .matches("/**")
+            .count()
+            .saturating_mul(paths.len())
+            > 65536
+    {
+        return Err(validation("Invalid BSMS path restrictions"));
+    }
     let mut result = json!({"descriptor":descriptor.replace("/**",restrictions[0]),"descriptor_source":"bsms","synthesize_change":false});
     if restrictions.len() > 1 {
         result["change_descriptor"] = json!(descriptor.replace("/**", restrictions[1]));
     }
-    checked(result)
+    Ok(result)
 }
+
+/// Older direct config writes could retain an unchecked coordinator record.
+/// Only recover its plan fingerprint for comparing an explicit repair. Never
+/// pass the legacy expansion to intake, storage, derivation or sync.
+pub(crate) fn rejected_bsms_fingerprint(stored: &Value) -> Result<Option<String>> {
+    let Some(raw) = stored["descriptor"].as_str() else {
+        return Ok(None);
+    };
+    if bsms_for(raw, stored).is_ok() {
+        return Ok(None);
+    }
+    let record = lines(raw);
+    if record.len() < 4 {
+        return Err(validation("Incomplete stored BSMS record"));
+    }
+    d::assert_watch_only(raw)?;
+    let expanded = expand_bsms(&record[1], &record[2], BsmsUse::StoredPolicyComparison)?;
+    let mut previous = stored.clone();
+    previous["descriptor"] = expanded["descriptor"].clone();
+    previous["synthesize_change"] = json!(false);
+    // Before address verification, an explicit change descriptor took
+    // precedence over the coordinator's second path.
+    if kassiber_pytext::strip(&d::field(stored, "change_descriptor")).is_empty() {
+        previous["change_descriptor"] = expanded["change_descriptor"].clone();
+    }
+    let plan = d::load(&previous)?.ok_or_else(|| validation("Invalid stored BSMS policy"))?;
+    Ok(Some(plan.fingerprint))
+}
+
+const RECEIVE: &[&str] = &[
+    "descriptor",
+    "recv_descriptor",
+    "receive_descriptor",
+    "external_descriptor",
+    "receive",
+    "external",
+];
+const CHANGE: &[&str] = &[
+    "change_descriptor",
+    "internal_descriptor",
+    "change",
+    "internal",
+];
+
 fn unique_field(payload: &Value, keys: &[&str]) -> Result<Option<String>> {
-    let mut values = keys.iter().filter_map(|key| {
-        payload
-            .get(key)
-            .and_then(Value::as_str)
+    let mut field = None;
+    for key in keys {
+        let Some(value) = payload.get(key).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let text = value
+            .as_str()
             .map(kassiber_pytext::strip)
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    });
-    let field = values.next();
-    if values.next().is_some() {
-        return Err(validation("Ambiguous descriptor fields"));
+            .ok_or_else(|| validation("Invalid descriptor field"))?;
+        if field.replace(text.to_owned()).is_some() {
+            return Err(validation("Ambiguous descriptor fields"));
+        }
     }
     Ok(field)
 }
-fn from_json(payload: &Value) -> Result<Option<Value>> {
-    let receive = unique_field(
-        payload,
-        &[
-            "descriptor",
-            "recv_descriptor",
-            "receive_descriptor",
-            "external_descriptor",
-            "receive",
-            "external",
-        ],
-    )?;
-    let change = unique_field(
-        payload,
-        &[
-            "change_descriptor",
-            "internal_descriptor",
-            "change",
-            "internal",
-        ],
-    )?;
+// An export can confirm the caller's selection, never supply it. In particular,
+// "main" and "test" have different meanings on Bitcoin and Liquid.
+fn check_scope(payload: &Value, chain: &str, network: &str) -> Result<()> {
+    let mismatch = || validation("Wallet export does not match the selected chain or network");
+    for key in ["chain", "network", "chain_network", "bitcoin_network"] {
+        let Some(value) = payload.get(key) else {
+            continue;
+        };
+        let declared = value
+            .as_str()
+            .filter(|s| !kassiber_pytext::strip(s).is_empty())
+            .ok_or_else(mismatch)?;
+        let matches = match key {
+            "chain" => d::normalize_chain(declared).is_ok_and(|c| c == chain),
+            "bitcoin_network" if chain != "bitcoin" => false,
+            _ => d::normalize_network(chain, declared).is_ok_and(|n| n == network),
+        };
+        if !matches {
+            return Err(mismatch());
+        }
+    }
+    Ok(())
+}
+
+fn from_json(payload: &Value, options: &Value) -> Result<Vec<Value>> {
+    let invalid = || validation("Invalid wallet chain or network selection");
+    let selected = |key: &str| match options.get(key) {
+        None | Some(Value::Null) => Ok(""),
+        Some(v) => v.as_str().ok_or_else(invalid),
+    };
+    let chain = d::normalize_chain(selected("chain")?).map_err(|_| invalid())?;
+    let network = d::normalize_network(&chain, selected("network")?).map_err(|_| invalid())?;
+    check_scope(payload, &chain, &network)?;
+    if payload.get("xpub").is_some()
+        || (payload.get("keystore").is_some() && payload.get("wallet_type").is_none())
+    {
+        return Err(validation("Mixed wallet formats"));
+    }
+    check_json_secrets(payload, chain == "liquid")?;
+    let receive = unique_field(payload, RECEIVE)?;
+    let change = unique_field(payload, CHANGE)?;
     if payload.get("extendedPublicKeys").is_some() || payload.get("wallet_type").is_some() {
-        if receive.is_some() || change.is_some() || payload.get("descriptors").is_some() {
+        if chain != "bitcoin"
+            || receive.is_some()
+            || change.is_some()
+            || payload.get("descriptors").is_some()
+        {
             return Err(validation("Mixed wallet formats"));
         }
-        return crate::interchange::json_wallet(payload).map(Some);
+        return Ok(vec![crate::interchange::json_wallet(payload)?]);
     }
     if let Some(rows) = payload
         .get("descriptors")
         .or_else(|| payload.is_array().then_some(payload))
     {
-        if receive.is_some() || change.is_some() {
+        if chain != "bitcoin" || receive.is_some() || change.is_some() {
             return Err(validation("Mixed wallet formats"));
         }
-        let mut pairs = crate::interchange::core(
-            rows.as_array()
-                .ok_or_else(|| validation("Invalid descriptor list"))?,
-        )?;
-        if pairs.len() != 1 {
-            return Err(validation(
-                "Select one account from the descriptor list before importing",
-            ));
+        let rows = rows
+            .as_array()
+            .ok_or_else(|| validation("Invalid descriptor list"))?;
+        for row in rows {
+            check_scope(row, &chain, &network)?;
         }
-        let mut v = pairs.remove(0);
-        v.as_object_mut().unwrap().remove("kind");
-        v.as_object_mut().unwrap().remove("origin");
-        return Ok(Some(v));
+        return crate::interchange::core(rows);
     }
-    Ok(receive.map(|receive| pair(receive, change)))
+    Ok(vec![pair(
+        receive.ok_or_else(|| validation("Unsupported wallet configuration"))?,
+        change,
+    )])
 }
 fn pair(receive: String, change: Option<String>) -> Value {
     let mut result = json!({"descriptor":receive});
@@ -246,6 +328,9 @@ fn from_text(text: &str) -> Result<Option<Value>> {
         .any(|l| l.to_ascii_lowercase().starts_with("policy:"))
     {
         return crate::interchange::multisig_file(text).map(Some);
+    }
+    if !text.contains('(') {
+        return Ok(None);
     }
     let mut receive = None;
     let mut change = None;
@@ -287,9 +372,13 @@ fn from_text(text: &str) -> Result<Option<Value>> {
                 continue;
             }
         }
-        if looks_like(&line) {
-            descriptors.push(line);
+        if !looks_like(&line) {
+            return Err(validation("Unsupported wallet export format"));
         }
+        descriptors.push(line);
+    }
+    if receive.is_none() && change.is_none() && descriptors.is_empty() {
+        return Ok(None);
     }
     if (!descriptors.is_empty() && (receive.is_some() || change.is_some())) || descriptors.len() > 3
     {
@@ -303,9 +392,10 @@ fn from_text(text: &str) -> Result<Option<Value>> {
         .map(|receive| pair(receive, change.or_else(|| descriptors.get(1).cloned()))))
 }
 fn decode(key: &str) -> Result<Vec<u8>> {
-    if key
-        .chars()
-        .any(|c| !"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".contains(c))
+    if key.len() > 120
+        || key
+            .chars()
+            .any(|c| !"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".contains(c))
     {
         return Err(validation("Invalid base58 extended public key"));
     }
@@ -321,24 +411,115 @@ fn decode(key: &str) -> Result<Vec<u8>> {
         }
     }
 }
-fn contains_secret(value: &Value) -> bool {
+// Do not let a later JSON member shadow a policy, network or secret field.
+fn public_json(text: &str) -> Result<Value> {
+    use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
+    struct Checked;
+    impl<'de> Deserialize<'de> for Checked {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+            d.deserialize_any(Checked)
+        }
+    }
+    impl<'de> Visitor<'de> for Checked {
+        type Value = Checked;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("wallet JSON")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, mut m: M) -> std::result::Result<Checked, M::Error> {
+            let mut keys = std::collections::BTreeSet::new();
+            while let Some(k) = m.next_key::<String>()? {
+                if !keys.insert(k) {
+                    return Err(M::Error::custom("duplicate field"));
+                }
+                m.next_value::<Checked>()?;
+            }
+            Ok(self)
+        }
+        fn visit_seq<S: SeqAccess<'de>>(
+            self,
+            mut seq: S,
+        ) -> std::result::Result<Checked, S::Error> {
+            while seq.next_element::<Checked>()?.is_some() {}
+            Ok(self)
+        }
+        fn visit_bool<E>(self, _: bool) -> std::result::Result<Checked, E> {
+            Ok(self)
+        }
+        fn visit_i64<E>(self, _: i64) -> std::result::Result<Checked, E> {
+            Ok(self)
+        }
+        fn visit_u64<E>(self, _: u64) -> std::result::Result<Checked, E> {
+            Ok(self)
+        }
+        fn visit_f64<E>(self, _: f64) -> std::result::Result<Checked, E> {
+            Ok(self)
+        }
+        fn visit_str<E>(self, _: &str) -> std::result::Result<Checked, E> {
+            Ok(self)
+        }
+        fn visit_unit<E>(self) -> std::result::Result<Checked, E> {
+            Ok(self)
+        }
+    }
+    let invalid = |_| validation("Invalid or ambiguous wallet JSON");
+    serde_json::from_str::<Checked>(text).map_err(invalid)?;
+    serde_json::from_str(text).map_err(invalid)
+}
+
+fn check_tokens(text: &str) -> Result<()> {
+    for token in text.split(|ch: char| !ch.is_ascii_alphanumeric()) {
+        if matches!(token.len(), 51 | 52 | 111 | 112) {
+            d::assert_standalone_watch_only(token)?;
+        }
+    }
+    Ok(())
+}
+
+fn confidential(text: &str) -> bool {
+    text.starts_with("ct(") || text.starts_with("blinded(")
+}
+
+fn check_json_secrets(value: &Value, liquid: bool) -> Result<()> {
     match value {
-        Value::Object(o) => o.iter().any(|(k, v)| {
-            (!v.is_null()
+        Value::Object(o) => o.iter().try_for_each(|(k, v)| {
+            // A Liquid view key precedes the first comma. Keep scanning
+            // everything after it, including any suffix the descriptor
+            // parser strips. validate also checks both spending expressions.
+            if liquid && (RECEIVE.contains(&k.as_str()) || CHANGE.contains(&k.as_str())) {
+                if let Some((_, rest)) = v
+                    .as_str()
+                    .map(kassiber_pytext::strip)
+                    .filter(|s| confidential(s))
+                    .and_then(|s| s.split_once(','))
+                {
+                    return check_tokens(rest);
+                }
+            }
+            if !v.is_null()
                 && matches!(
-                    k.to_ascii_lowercase().as_str(),
+                    k.to_ascii_lowercase().replace(['-', '_', ' '], "").as_str(),
                     "xprv"
                         | "seed"
                         | "mnemonic"
                         | "passphrase"
-                        | "private_key"
+                        | "privatekey"
+                        | "password"
+                        | "seedphrase"
+                        | "recoveryphrase"
+                        | "encryptedseed"
+                        | "encryptedsecret"
                         | "xpriv"
                         | "privkey"
-                ))
-                || contains_secret(v)
+                )
+            {
+                return Err(validation("Only public wallet configurations are accepted"));
+            }
+            check_tokens(k)?;
+            check_json_secrets(v, false)
         }),
-        Value::Array(a) => a.iter().any(contains_secret),
-        _ => false,
+        Value::Array(a) => a.iter().try_for_each(|v| check_json_secrets(v, false)),
+        Value::String(s) => check_tokens(s),
+        _ => Ok(()),
     }
 }
 fn validate(value: Value) -> Result<Value> {
@@ -347,7 +528,7 @@ fn validate(value: Value) -> Result<Value> {
     d::assert_watch_only(&d::field(&value, "change_descriptor"))?;
     let r = d::field(&value, "descriptor");
     let c = d::field(&value, "change_descriptor");
-    if !r.starts_with("ct(") && !r.starts_with("el") && !r.starts_with("blinded(") {
+    if !confidential(&r) && !r.starts_with("el") {
         for text in [&r, &c] {
             if let Some((body, checksum)) = text.split_once('#') {
                 if miniscript::descriptor::checksum::desc_checksum(body)
@@ -367,6 +548,28 @@ fn validate(value: Value) -> Result<Value> {
 }
 
 pub fn normalize(input: &str, options: &Value) -> Result<Value> {
+    let mut accounts = public_accounts(input, options)?;
+    if accounts.len() != 1 {
+        return Err(validation(
+            "Select one account from the descriptor list before importing",
+        ));
+    }
+    let account = accounts.remove(0);
+    if account["synthesize_change"] == false {
+        for key in ["descriptor", "change_descriptor"] {
+            let supplied = d::field(options, key);
+            if !supplied.is_empty() && supplied != d::field(&account, key) {
+                return Err(validation("Wallet export descriptor override"));
+            }
+        }
+    }
+    Ok(account)
+}
+
+pub(crate) fn public_accounts(input: &str, options: &Value) -> Result<Vec<Value>> {
+    if input.len() > 1024 * 1024 {
+        return Err(validation("Wallet export is too large"));
+    }
     let material = kassiber_pytext::strip(input);
     if material.is_empty() {
         return Err(AppError::new("validation", "Wallet export is required")
@@ -374,14 +577,50 @@ pub fn normalize(input: &str, options: &Value) -> Result<Value> {
             .into());
     }
     d::assert_standalone_watch_only(material)?;
-    if let Ok(payload) = serde_json::from_str::<Value>(material) {
-        if contains_secret(&payload) {
-            return Err(validation("Only public wallet configurations are accepted"));
-        }
-        if let Some(parsed) = from_json(&payload)? {
-            return validate(parsed);
+    if !confidential(material) {
+        let mut words = 0;
+        for word in material.split(|ch: char| !ch.is_ascii_alphabetic()) {
+            if word.is_empty() {
+                continue;
+            }
+            if word.len() <= 8
+                && bip39::Language::English
+                    .find_word(&word.to_ascii_lowercase())
+                    .is_some()
+            {
+                words += 1;
+                if words >= 12 {
+                    return Err(d::spending_error().into());
+                }
+            } else {
+                words = 0;
+            }
         }
     }
+    if material.starts_with('{')
+        || material.starts_with('[')
+            // A quoted value means a JSON list whose first descriptor has an
+            // origin, never an `[origin]xpub` line.
+            && !material.split_once(']').is_some_and(|(origin, key)| {
+                !origin.contains('"')
+                    && ["xpub", "tpub", "zpub", "vpub"]
+                        .iter()
+                        .any(|prefix| key.starts_with(prefix))
+            })
+    {
+        let payload = public_json(material)?;
+        return from_json(&payload, options)?
+            .into_iter()
+            .map(validate)
+            .collect();
+    }
+    if !confidential(material) {
+        check_tokens(material)?;
+    }
+    Ok(vec![single(material, options)?])
+}
+
+fn single(material: &str, options: &Value) -> Result<Value> {
     if material.starts_with('[') && material.contains(']') {
         return validate(crate::interchange::origin_account(material)?);
     }
@@ -394,7 +633,14 @@ pub fn normalize(input: &str, options: &Value) -> Result<Value> {
     let prefix = material.get(..4).unwrap_or(material);
     if ["ypub", "zpub", "upub", "vpub"].contains(&prefix) {
         let mut raw = decode(material)?;
-        if raw.len() < 4 {
+        let version: u32 = match prefix {
+            "ypub" => 0x049d7cb2,
+            "zpub" => 0x04b24746,
+            "upub" => 0x044a5262,
+            "vpub" => 0x045f1cf6,
+            _ => unreachable!(),
+        };
+        if raw.len() != 78 || raw[..4] != version.to_be_bytes() {
             return Err(validation("Invalid extended public key"));
         }
         let main = prefix == "ypub" || prefix == "zpub";
@@ -403,7 +649,9 @@ pub fn normalize(input: &str, options: &Value) -> Result<Value> {
         } else {
             &[0x04, 0x35, 0x87, 0xcf]
         });
-        let key = bitcoin::base58::encode_check(&raw);
+        let key = bitcoin::bip32::Xpub::decode(&raw)
+            .map_err(|_| validation("Invalid extended public key"))?
+            .to_string();
         let kind = if prefix == "ypub" || prefix == "upub" {
             "p2sh-p2wpkh"
         } else {
@@ -420,14 +668,16 @@ pub fn normalize(input: &str, options: &Value) -> Result<Value> {
         let types = script_types(&options["script_types"])?;
         let network = if prefix == "xpub" { "main" } else { "test" };
         if !types.is_empty() {
-            decode(material)?;
+            bitcoin::bip32::Xpub::decode(&decode(material)?)
+                .map_err(|_| validation("Invalid extended public key"))?;
             return validate(json!({"xpub":material,"script_types":types,"network":network}));
         }
         if let Some(kind) = options["script_type"].as_str().filter(|s| !s.is_empty()) {
             if !d::SCRIPT_TYPES.contains(&kind) {
                 return Err(invalid_script(kind));
             }
-            decode(material)?;
+            bitcoin::bip32::Xpub::decode(&decode(material)?)
+                .map_err(|_| validation("Invalid extended public key"))?;
             let mut result = pair(
                 d::template(kind, material, "0"),
                 Some(d::template(kind, material, "1")),
@@ -492,6 +742,104 @@ pub(crate) fn bsms_vector(
 #[cfg(test)]
 mod tests {
     use super::*;
+    const PUBLIC: &str = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+
+    #[test]
+    fn descriptor_json_confirms_scope_without_selecting_it() {
+        let descriptor = format!("wpkh({PUBLIC})");
+        let parse = |options, mut export: Value| {
+            export["descriptor"] = json!(descriptor);
+            normalize(&export.to_string(), &options)
+        };
+        for (options, export) in [
+            (
+                json!({}),
+                json!({"chain":" BTC ", "bitcoin_network":"mainnet"}),
+            ),
+            (
+                json!({"chain":"onchain","network":"testnet"}),
+                json!({"network":"test","bitcoin_network":"testnet"}),
+            ),
+            (
+                json!({"chain":"liquid"}),
+                json!({"network":"mainnet","chain_network":"liquidv1"}),
+            ),
+            (
+                json!({"chain":" LBTC ","network":"test"}),
+                json!({"chain":"Elements","network":"liquidtestnet"}),
+            ),
+            (
+                json!({"chain":"elements","network":"elementsregtest"}),
+                json!({"chain":"liquid","chain_network":"regtest"}),
+            ),
+        ] {
+            assert_eq!(
+                parse(options, export).ok(),
+                Some(json!({"descriptor":descriptor}))
+            );
+        }
+        for export in [
+            json!({"chain":"bitcoin"}),
+            json!({"chain":"PRIVATE_MARKER"}),
+            json!({"chain":null}),
+            json!({"chain":"  "}),
+            json!({"chain":true}),
+            json!({"bitcoin_network":"main"}),
+            json!({"bitcoin_network":"liquidv1"}),
+            json!({"network":"liquidv1", "chain_network":"test"}),
+            json!({"network":"PRIVATE_MARKER"}),
+            json!({"network":"signet"}),
+            json!({"network":"testnet4"}),
+            json!({"network":null}),
+            json!({"network":" "}),
+            json!({"chain_network":[]}),
+        ] {
+            let err = parse(json!({"chain":"liquid"}), export).err().unwrap();
+            assert!(!err.projection().to_string().contains("PRIVATE_MARKER"));
+        }
+        assert!(parse(json!({}), json!({"chain":"elements"})).is_err());
+        assert!(parse(json!({}), json!({"network":"liquidv1"})).is_err());
+        assert!(parse(
+            json!({"network":"testnet4"}),
+            json!({"bitcoin_network":"test"})
+        )
+        .is_err());
+        let rows = json!({"descriptors":[{"desc":descriptor,"chain":"liquid"}]});
+        assert!(normalize(&rows.to_string(), &Value::Null).is_err());
+    }
+
+    #[test]
+    fn liquid_json_allows_private_view_keys_only_in_the_blinding_slot() {
+        let key = bitcoin::PrivateKey::new(
+            bitcoin::secp256k1::SecretKey::from_slice(&[13; 32]).unwrap(),
+            bitcoin::Network::Bitcoin,
+        )
+        .to_wif();
+        let descriptor = format!("ct({key},elwpkh({PUBLIC}))");
+        let options = json!({"chain":"liquid"});
+        let export = json!({"descriptor":descriptor}).to_string();
+        assert!(normalize(&export, &Value::Null).is_err());
+        for network in ["liquidv1", "liquidtestnet", "elementsregtest"] {
+            let args = json!({"chain":"liquid","network":network,"wallet_material":export});
+            let preview = crate::preview(&args).ok().unwrap();
+            assert_eq!(
+                kassiber_envelope::get(&preview, "network"),
+                Some(&kassiber_envelope::s(network))
+            );
+            assert!(!format!("{preview:?}").contains(&key));
+        }
+        for invalid in [
+            json!({"descriptor":format!("ct({key},elwpkh({key}))")}),
+            json!({"descriptor":descriptor,"change_descriptor":format!("blinded({key},wpkh({key}))")}),
+            json!({"descriptor":descriptor, "metadata":{"descriptor":descriptor}}),
+            json!({"descriptor":descriptor, "note":key}),
+            json!({"descriptor":format!("{descriptor}#{key}")}),
+        ] {
+            let err = normalize(&invalid.to_string(), &options).err().unwrap();
+            assert!(!err.projection().to_string().contains(&key));
+        }
+    }
+
     #[test]
     fn python_material_vectors() {
         let vectors: Value =

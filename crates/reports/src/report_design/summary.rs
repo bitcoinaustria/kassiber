@@ -783,18 +783,7 @@ pub fn summary(model: &Value) -> Document {
             )),
         ));
     }
-    let blocks = vec![
-        Block::Facts(method),
-        Block::Note {
-            text: t(if austria {
-                "method.review_gate"
-            } else {
-                "method.disclaimer"
-            })
-            .into(),
-            accent: false,
-        },
-    ];
+    let blocks = vec![Block::Facts(method)];
     sections.push(Section {
         id: "method",
         title: t("method.title").into(),
@@ -804,6 +793,7 @@ pub fn summary(model: &Value) -> Document {
         blocks,
     });
 
+    open_with_coverage(&mut sections);
     Document {
         kind: "summary",
         title: t("summary.title").into(),

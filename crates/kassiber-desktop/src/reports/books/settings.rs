@@ -25,7 +25,7 @@ mod profile;
 pub(crate) mod sale;
 pub(super) use comparison::preview as preview_comparison;
 pub(super) use comparison::toggle_entries;
-pub(crate) use comparison::{Tab, show_tab};
+pub(crate) use comparison::{Tab, refused, show_tab};
 pub(crate) use profile::{Panel, reveal as reveal_profile};
 
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
@@ -147,7 +147,16 @@ pub fn open_page(app: &mut App, ws: &str, profile_id: &str, name: &str) {
     b.form.page = true;
 }
 
-/// Leaves Settings › Book: its unsaved edits go, as a closed dialog's do.
+/// The same edits that enable the Book page's review or rename action.
+pub(crate) fn page_changed(app: &App) -> bool {
+    let b = &app.reports.books;
+    b.form.page
+        && b.form.base.as_ref().is_some_and(|base| {
+            profile::settings_changed(app, base) || b.name.text.trim() != base.label
+        })
+}
+
+/// Leaves Settings › Book after any discard confirmation.
 pub fn close_page(app: &mut App) {
     if app.reports.books.form.page && !app.reports.books.submitting {
         super::dialogs::close(app);
@@ -216,6 +225,16 @@ fn seeded(s: &Settings) -> Seeded {
 /// refreshes every field the user has not edited since the last read; edited fields stay, so a
 /// re-read never overwrites edits and a review never proposes reverting an outside change.
 fn seed(app: &mut App, s: Settings) {
+    let b = &mut app.reports.books;
+    if !s.label.trim().is_empty()
+        && b.form
+            .base
+            .as_ref()
+            .is_none_or(|old| b.name.text.trim() == old.label)
+        && b.name.text != s.label
+    {
+        b.name = te(&s.label);
+    }
     let f = form(app);
     let new = seeded(&s);
     let old = f.base.as_ref().map(seeded);
@@ -461,6 +480,10 @@ pub fn review(app: &mut App) {
     let f = &app.reports.books.form;
     let Some(base) = f.base.clone() else { return };
     let Some(c) = choices(f) else { return };
+    if label != base.label && !crate::book_name::supported(&label) {
+        app.reports.books.error = Some(t("onboarding:books.unsupportedName"));
+        return;
+    }
     let switched = f.country != base.tax_country;
     let mut invalid: Vec<&'static str> = Vec::new();
     if label.is_empty() {
@@ -2225,6 +2248,77 @@ mod reseed_tests {
             timezone: "UTC".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn saved_rename_reopens_clean_and_a_later_read_keeps_a_new_draft() {
+        let mut a = crate::app::tests::quiet_app();
+        let mut base = saved("FIFO");
+        base.label = "Old".into();
+        base.max_rate_age = 60;
+        a.reports.books.cache.insert("p".into(), base.clone());
+        open_page(&mut a, "w", "p", "Old");
+        a.reports.books.name = te("New");
+        review(&mut a);
+        assert_eq!(a.reports.books.form.rename.as_deref(), Some("New"));
+        super::super::dialogs::on_reply(
+            &mut a,
+            "reports.books.rename_profile",
+            &crate::scene_reply(json!({}), None),
+        );
+        assert_eq!(a.reports.books.name.text, "New");
+        assert!(!page_changed(&a));
+        base.label = "New".into();
+        seed(&mut a, base.clone());
+        assert!(!page_changed(&a));
+        base.label = "External".into();
+        seed(&mut a, base.clone());
+        assert_eq!(a.reports.books.name.text, "External");
+        a.reports.books.name = te("Draft");
+        base.label = "External again".into();
+        seed(&mut a, base);
+        assert_eq!(a.reports.books.name.text, "Draft");
+        assert!(page_changed(&a));
+    }
+
+    #[test]
+    fn leaving_book_settings_keeps_the_draft_until_discard_and_resumes_the_link() {
+        use crate::settings::{self, subpage};
+
+        let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
+        settings::open_section(&mut a, "book");
+        form(&mut a).page = true;
+        seed(&mut a, saved("FIFO"));
+        assert!(!page_changed(&a));
+        a.reports.books.name = te("Draft");
+        settings::open_section(&mut a, "book#bookCostBasis");
+        assert!(a.settings.discard.is_none());
+        assert_eq!(a.reports.books.name.text, "Draft");
+        form(&mut a).preview = Some(Default::default());
+        a.go_back();
+        assert!(form(&mut a).preview.is_none());
+        a.go_back();
+        assert_eq!(a.settings.discard, Some(subpage::After::Close));
+        a.go_back();
+        assert!(settings::showing(&a));
+        assert_eq!(a.reports.books.name.text, "Draft");
+        a.reports.books.name = te("");
+        form(&mut a).method = "HIFO".into();
+        a.reports.books.submitting = true;
+        settings::open_section(&mut a, "privacy#clearClipboard");
+        assert!(a.settings.discard.is_none());
+        assert_eq!(settings::current(&a), settings::BOOK);
+        a.reports.books.submitting = false;
+        settings::open_section(&mut a, "privacy#clearClipboard");
+        assert!(matches!(a.settings.discard, Some(subpage::After::Link(_))));
+        subpage::discard_confirmed(&mut a);
+        assert!(!a.reports.books.form.page);
+        assert_eq!(settings::current(&a), settings::PRIVACY);
+        assert_eq!(
+            a.settings.pending_anchor.map(|p| p.0),
+            Some("clearClipboard")
+        );
     }
 
     #[test]

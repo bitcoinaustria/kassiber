@@ -153,6 +153,9 @@ numbered tabs, and an explanatory notes sheet. The CSV bundle mirrors that
 layout as separate files because the sections do not all share one table
 schema.
 
+In the section overview, 1.1 is the net result: gains less losses. The form
+fields stay separate, with losses as a positive amount in KZ 176.
+
 One taxable event can split across multiple gain/loss rows in the engine, so
 Kassiber groups Austrian realized journal rows by `(taxable_event,
 at_category)` rather than by transaction id alone. That keeps mixed Alt

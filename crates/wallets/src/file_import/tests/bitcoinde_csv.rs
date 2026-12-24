@@ -96,7 +96,7 @@ fn bitcoinde_csv_refuses_what_it_cannot_map_exactly() {
         (row("\"04.01.2024 00:00\";Einzahlung;BTC;R-1;;;;;;;;;;0.50000000;0.50000000"), "has the date '04.01.2024 00:00': a Date or Time Kassiber cannot read"),
         (row("\"2024-01-04 00:00:00\";Einzahlung;BTC;R-1;;;;;;;;;;0.50000000;0.50000000;extra"), "CSV line 2 has more fields than the heading"),
         ("Datum;Typ;Währung;Referenz;Notiz\n\"2024-01-04 00:00:00\";Einzahlung;BTC;R-1;x\n".to_owned(), "Bitcoin.de CSV has an unknown column 'Notiz'"),
-        ("Datum;Typ;Typ\n1;2;3\n".to_owned(), "Bitcoin.de CSV has a repeated column 'Typ'"),
+        ("Datum;Typ;Typ\n1;2;3\n".to_owned(), "Duplicate column"),
         ("Datum;Typ;Währung;Referenz\n\"2024-01-04 00:00:00\";Einzahlung;BTC;R-1\n".to_owned(), "Bitcoin.de CSV is missing required columns: btc_before, btc_after, fiat_after, fiat_after_unit, cashflow, balance"),
     ];
     for (content, message) in cases {

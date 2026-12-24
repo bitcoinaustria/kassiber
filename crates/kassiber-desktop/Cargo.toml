@@ -56,7 +56,7 @@ zeroize = "1.8"
 # BBQR wallet-material scans (src/wallets/add/bbqr.rs): the `Z` encoding is raw DEFLATE, which the
 # web inflates with pako.
 miniz_oxide = "0.8.9"
-# Publish receipt PDFs without overwriting an existing file.
+# Publish receipt PDFs and descriptor text without overwriting an existing file.
 tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]

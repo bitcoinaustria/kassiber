@@ -242,6 +242,16 @@ fn inspect_store(
                 set(&mut method, "wallet_history_error", error);
             }
         }
+        if field(&method, "payment_method_id") == &s(methods::CASHU_PAYMENT_METHOD_ID)
+            && truthy(field(&method, "enabled"))
+        {
+            // The mode decides whether the store's Lightning books the money too.
+            let mode = match super::fetch::cashu_mode(reads, &store_id) {
+                Err(error) if error.retryable => super::fetch::CashuMode::Unknown,
+                mode => mode?,
+            };
+            set(&mut method, "cashu_mode", s(mode.as_str()));
+        }
         let previewable = field(&method, "rail") == &s(methods::RAIL_ONCHAIN)
             && truthy(field(&method, "bitcoin_asset"))
             && truthy(field(&method, "enabled"));

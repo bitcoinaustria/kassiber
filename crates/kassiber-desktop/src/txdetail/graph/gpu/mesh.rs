@@ -1,5 +1,5 @@
 //! Triangle meshes for the glass scene, built once per layout (glassScene.ts):
-//! ribbons as a stadium cross-section swept along the centre line (depth 0.07, both ends capped),
+//! ribbons as a rounded rectangle swept along the centre line (depth 0.07, both ends capped),
 //! satin edge lines on wide ribbons, rounded-box coins, the tube collar, and highlight sleeves.
 //! Coordinates are scene units (1 = 100 virtual px), y up, z toward the viewer.
 

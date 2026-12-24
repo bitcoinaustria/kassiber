@@ -376,7 +376,7 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
     for (rid, rounds) in [("r3", 3), ("r4", 2), ("r5", 2)] {
         let receipt = &records[rid].last().unwrap()["data"]["provenance"]["privacy_receipt"];
         assert_eq!(receipt["egress_records"], rounds);
-        assert_eq!(receipt["advertised_tool_count"], 197);
+        assert_eq!(receipt["advertised_tool_count"], 207);
     }
     t.section("provider requests", &sandbox.scrub(&sent));
     t.changes(&sandbox, &before, "after the session");

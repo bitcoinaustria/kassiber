@@ -127,8 +127,7 @@ pub fn open_touch_id(app: &mut App) {
     );
 }
 
-/// Escape: the topmost overlay over the modal closes (the small confirmations; the rebuild
-/// confirmation). Sub-pages are left through `subpage::leave`.
+/// Escape closes the topmost confirmation. Sub-pages leave through `subpage::leave`.
 pub fn close_top(app: &mut App) -> bool {
     // The certificate trust dialog over the backend page (stays while a request runs).
     if app.settings.backend.open && app.settings.backend.cert.open {
@@ -149,8 +148,7 @@ pub fn close_top(app: &mut App) -> bool {
     false
 }
 
-/// The small dialogs that overlay the page: the rate-rebuild and yes/no confirmations
-/// and the discard prompt of a sub-page.
+/// Rate rebuild, yes/no confirmations and discard prompts overlay the page.
 pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if app.settings.market.rebuild_open {
         super::market::rebuild_dialog(app, tk, layer);

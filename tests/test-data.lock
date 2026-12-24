@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit 9e104240a5992b3af925dd4a4584fa03e891df4d
+commit ab53084e8e5bc558b19b5e2a04a0c157a71b7e85
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -112,7 +112,7 @@ f2dc0da08919ec120726e388ef05c2b196147762 crates/release/tests/data/sshsig_vector
 9fbdd1661e36e6ec3a691d4824d183468e4b11f2 crates/reports/tests/data/austrian_xlsx.json
 84c2cd408dd01285af39366d6e68f9a1cbb22b4a crates/reports/tests/data/commercial.json
 213a5f03d06a7eb5b7a64cf780a7944e20932a11 crates/reports/tests/data/completion.json
-5be5427df6cbe664fcb979dce86f1fc8aa114007 crates/reports/tests/data/cross_check.json
+df819e18d4e0e28b77a740538b6562f9e32a77c8 crates/reports/tests/data/cross_check.json
 27733703edbe5e0a61ceb9a4972a8b8e33fdd73f crates/reports/tests/data/csv_write.json
 43865a0e5f0a6526331915654558770cfbaef131 crates/reports/tests/data/exit_tax.json
 15df978faf5dee323bdb6e05180c5187b88bf108 crates/reports/tests/data/export_requests.json
@@ -124,7 +124,7 @@ f6a67a55b5b0cc474ccbdd422fd403a22818aaef crates/reports/tests/data/legacy_privac
 d6807280592737a32393687126461fc5359f7ae6 crates/reports/tests/data/lightning.json
 6ed2d79352994ae54326465afb0e63f9a5f2b341 crates/reports/tests/data/liquid_confirmations.json
 8114f9739e33ced0b07f6ea50c0b7c81b468baae crates/reports/tests/data/mirror_integration.json
-318e6eba6eefea2b1b4029a3519473635a84db20 crates/reports/tests/data/platform_csv.json
+7765e4f62d89fad8a97c9f8e593d7e557c7e1151 crates/reports/tests/data/platform_csv.json
 ade45ba95bff5108157d66aab208f5850d2de155 crates/reports/tests/data/privacy_hygiene.json
 135a46dfeab3b936032f15c4216f0941f73c71a7 crates/reports/tests/data/privacy_hygiene_seed.sql
 445d64285da61fdb60b8a3c6c1c6504f3ac1d8bc crates/reports/tests/data/psbt_history.json
@@ -292,7 +292,7 @@ e2376cf1eb42dcb792cd79adefd8c56acc0699cc crates/wallets/tests/vectors/python_btc
 ee73fde12cfb70c68823d2a44e3a46d7425651ed crates/wallets/tests/vectors/python_bull_imports.json
 88a474aea7fb43fc0cc9082e96e9e13b4d397ade crates/wallets/tests/vectors/python_bull_wallet_imports.json
 9693b0d20f8d601dbae57bf7a66234c1120ad245 crates/wallets/tests/vectors/python_coinfinity_imports.json
-06767573a1c783411bd041282433d5b4bb000cb1 crates/wallets/tests/vectors/python_cointracking_imports.json
+2da581a687aa7e0caffe954f71d062e590f220e1 crates/wallets/tests/vectors/python_cointracking_imports.json
 ae70ccae7071038d515ddc7fcd2325be7f78df63 crates/wallets/tests/vectors/python_descriptors.json
 d5b0e6c1215a23fd9bc15022175b530d2a99baec crates/wallets/tests/vectors/python_document_providers.json
 9802571af1afb0b83d46b51ddf3ca5e5d52e76d9 crates/wallets/tests/vectors/python_document_review.json

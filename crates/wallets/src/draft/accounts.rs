@@ -90,27 +90,6 @@ fn memberships(
         .map_err(database_error)
 }
 
-// Keep the shared CLI, desktop and AI list free of keys, derivation paths,
-// signing data and configuration. Old books retain exactly their old shape.
-pub(crate) fn annotate(conn: &Connection, profile: &str, rows: &mut [Py]) -> Result<()> {
-    let links = memberships(conn, profile, None)?;
-    if links.is_empty() {
-        return Ok(());
-    }
-    for row in rows {
-        let Some(m) = get(row, "id").and_then(|v| links.get(&py_str(v))) else {
-            continue;
-        };
-        if let Py::Dict(fields) = row {
-            fields.push((
-                kassiber_pyjson::Key::Str("wallet_group".into()),
-                projection(&json!({"id":m.group,"label":m.label})),
-            ));
-        }
-    }
-    Ok(())
-}
-
 struct Account {
     id: String,
     name: String,

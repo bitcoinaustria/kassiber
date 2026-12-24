@@ -7,6 +7,8 @@ pub const KINDS: &[&str] = &[
     "ui.profiles.update",
     "ui.profiles.switch",
     "ui.profiles.reset_data",
+    "ui.profiles.separate_plan",
+    "ui.profiles.separate",
 ];
 pub fn execute(
     book: &mut dyn kassiber_runtime::store::Book,

@@ -67,6 +67,55 @@ pub fn request_book_settings(app: &mut App, ws: &Workspace, p: &Profile) {
     super::settings::open(app, &ws.id, &p.id, &p.name);
 }
 
+pub fn request_rename_book(app: &mut App, id: &str) {
+    if app.locked || app.reports.books.submitting || app.reports.books.pending_open.is_some() {
+        return;
+    }
+    let profiles = super::snapshot(app);
+    let Some(book) = profiles
+        .workspaces
+        .iter()
+        .flat_map(|w| &w.profiles)
+        .find(|p| p.id == id)
+    else {
+        return;
+    };
+    let b = &mut app.reports.books;
+    b.popup = None;
+    b.error = None;
+    b.name = fresh_name(&book.name);
+    b.dialog = Some(Dialog::RenameBook {
+        id: book.id.clone(),
+        previous: book.name.clone(),
+    });
+}
+
+pub fn request_rename_set(app: &mut App) {
+    if app.locked
+        || app.demo.active.is_some()
+        || app.onboarding.seed_explicit
+        || app.reports.books.submitting
+    {
+        return;
+    }
+    let Some(set) = super::list::active_set(app) else {
+        return;
+    };
+    let (Some(id), Some(name)) = (set["id"].as_str(), set["name"].as_str()) else {
+        return;
+    };
+    let dialog = Dialog::RenameSet {
+        id: id.to_owned(),
+        previous: name.to_owned(),
+    };
+    let edit = fresh_name(name);
+    let b = &mut app.reports.books;
+    b.popup = None;
+    b.error = None;
+    b.name = edit;
+    b.dialog = Some(dialog);
+}
+
 /// `requestRenameWorkspace`.
 pub fn request_rename_workspace(app: &mut App, ws: &Workspace) {
     let b = &mut app.reports.books;
@@ -91,6 +140,7 @@ pub fn close(app: &mut App) {
         return;
     }
     b.dialog = None;
+    b.separate = Default::default();
     b.popup = None;
     b.error = None;
     b.name = TextEdit::new("");
@@ -148,7 +198,14 @@ pub fn submit(app: &mut App) {
     let Some(d) = app.reports.books.dialog.clone() else {
         return;
     };
+    if matches!(&d, Dialog::CreateProfile { .. } | Dialog::RenameBook { .. })
+        && !crate::book_name::supported(&label)
+    {
+        app.reports.books.error = Some(t("onboarding:books.unsupportedName"));
+        return;
+    }
     match d {
+        Dialog::Separate => {}
         Dialog::CreateProfile {
             ws,
             source,
@@ -177,6 +234,45 @@ pub fn submit(app: &mut App) {
             );
         }
         Dialog::Settings { .. } => super::settings::review(app),
+        Dialog::RenameBook { id, previous } => {
+            if label == previous {
+                close(app);
+                return;
+            }
+            if label.is_empty() {
+                app.reports.books.error = Some(t("onboarding:books.renameProfile.errorEmptyName"));
+                return;
+            }
+            let ticket = app.send_ticket(
+                "ui.profiles.rename",
+                json!({"profile_id":id, "label":label}),
+                "reports.books.rename_book",
+            );
+            let b = &mut app.reports.books;
+            b.error = None;
+            b.rename_ticket = Some(ticket);
+            b.submitting = true;
+        }
+        Dialog::RenameSet { id, previous } => {
+            if label == previous {
+                close(app);
+                return;
+            }
+            if label.is_empty() || label.chars().count() > 80 || label.chars().any(char::is_control)
+            {
+                app.reports.books.error = Some(t("onboarding:books.renameSet.invalid"));
+                return;
+            }
+            let ticket = app.send_ticket(
+                "ui.projects.rename",
+                json!({"project_id":id, "expected_name":previous,"name":label}),
+                "reports.books.rename_set",
+            );
+            let b = &mut app.reports.books;
+            b.error = None;
+            b.rename_ticket = Some(ticket);
+            b.submitting = true;
+        }
         Dialog::RenameWorkspace { ws } => {
             if label.is_empty() {
                 app.reports.books.error =
@@ -239,6 +335,50 @@ fn finish(app: &mut App) {
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    if matches!(
+        tag,
+        "reports.books.rename_set" | "reports.books.rename_book"
+    ) {
+        if !app
+            .reports
+            .books
+            .rename_ticket
+            .as_ref()
+            .is_some_and(|ticket| ticket.answers(app))
+        {
+            return;
+        }
+        let b = &mut app.reports.books;
+        b.submitting = false;
+        b.rename_ticket = None;
+        if tag == "reports.books.rename_book" {
+            if r.error.is_some() {
+                b.error = Some(error_text(r, "onboarding:books.renameProfile.errorGeneric"));
+            } else {
+                if let Some(Dialog::RenameBook { id, .. }) = &b.dialog
+                    && let Some(saved) = b.cache.get_mut(id)
+                {
+                    saved.label = b.name.text.trim().to_owned();
+                }
+                close(app);
+                app.send("ui.profiles.snapshot", Value::Null, "app.profiles");
+                app.refresh_reads_only();
+            }
+            return;
+        }
+        if r.error.is_some() {
+            b.error = Some(t(match r.error_detail["code"].as_str() {
+                Some("project_exists") => "onboarding:books.renameSet.taken",
+                Some("validation") => "onboarding:books.renameSet.invalid",
+                _ => "onboarding:books.renameSet.failed",
+            }));
+        } else {
+            b.query = TextEdit::default();
+            close(app);
+        }
+        app.send("ui.projects.list", Value::Null, "app.projects");
+        return;
+    }
     let fallback = match tag {
         "reports.books.create_profile" => "onboarding:books.create.errorGeneric",
         "reports.books.update" | "reports.books.rename_profile" => {
@@ -277,6 +417,15 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             "reports.books.rename_profile",
         );
         return;
+    }
+    // The Book page reopens from this cache before its fresh read arrives.
+    if tag == "reports.books.rename_profile" {
+        let b = &mut app.reports.books;
+        if let Some(label) = b.form.rename.take()
+            && let Some(saved) = b.cache.get_mut(&b.form.profile_id)
+        {
+            saved.label = label;
+        }
     }
     finish(app);
 }
@@ -459,6 +608,7 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
     let busy = b.submitting;
     let mut inner: Vec<El> = Vec::new();
     let (key, title, desc, body) = match d {
+        Dialog::Separate => return super::separate::mount(app, tk, layer),
         Dialog::CreateProfile {
             ws,
             source,
@@ -486,67 +636,63 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
                 .w_full()
                 .gap(tk.r(1.0))
                 .child(dialog_header(tk, &title, &desc));
-            if let Some(w) = w {
-                body = body.child(identity_box(tk, &w.name, &model::workspace_meta(w, false)));
-                if !w.profiles.is_empty() {
-                    let mut opts = vec![(
-                        DEFAULT_SOURCE.to_owned(),
-                        t("onboarding:books.create.defaultSettings"),
-                        false,
-                    )];
-                    opts.extend(
-                        w.profiles
-                            .iter()
-                            .map(|p| (p.id.clone(), p.name.clone(), false)),
+            if let Some(w) = w
+                && !w.profiles.is_empty()
+            {
+                let mut opts = vec![(
+                    DEFAULT_SOURCE.to_owned(),
+                    t("onboarding:books.create.defaultSettings"),
+                    false,
+                )];
+                opts.extend(
+                    w.profiles
+                        .iter()
+                        .map(|p| (p.id.clone(), p.name.clone(), false)),
+                );
+                let cur = source.clone().unwrap_or_else(|| DEFAULT_SOURCE.into());
+                let value = src
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| t("onboarding:books.create.defaultSettings"));
+                let mut block = col().w_full().gap(tk.r(0.5)).child(select_field(
+                    app,
+                    tk,
+                    &mut inner,
+                    "source",
+                    &t("onboarding:books.create.startFrom"),
+                    &value,
+                    false,
+                    opts,
+                    &cur,
+                    !busy,
+                    true,
+                    set_source,
+                ));
+                if let Some(s) = src {
+                    block = block.child(
+                        text(t("onboarding:books.create.copyHint"))
+                            .font(tk.txs(400.))
+                            .color(tk.muted_fg)
+                            .wrap()
+                            .w_full(),
                     );
-                    let cur = source.clone().unwrap_or_else(|| DEFAULT_SOURCE.into());
-                    let value = src
-                        .map(|s| s.name.clone())
-                        .unwrap_or_else(|| t("onboarding:books.create.defaultSettings"));
-                    let mut block = col()
-                        .w_full()
-                        .gap(tk.r(0.5))
-                        .child(select_field(
-                            app,
-                            tk,
-                            &mut inner,
-                            "source",
-                            &t("onboarding:books.create.startFrom"),
-                            &value,
-                            false,
-                            opts,
-                            &cur,
-                            !busy,
-                            true,
-                            set_source,
-                        ))
-                        .child(
-                            text(t("onboarding:books.create.copyHint"))
-                                .font(tk.txs(400.0).lh(tk.r(1.25)))
-                                .color(tk.muted_fg)
-                                .wrap()
-                                .w_full(),
-                        );
-                    if let Some(s) = src {
-                        block = block.child(
-                            row()
-                                .w_full()
-                                .px(tk.r(0.5))
-                                .py(tk.r(0.25))
-                                .radius(tk.r(0.375))
-                                .border(1.0, tk.border)
-                                .fill(tk.muted.alpha(0.25))
-                                .child(
-                                    text(s.tax_policy.clone())
-                                        .font(tk.txs(400.0))
-                                        .color(tk.fg)
-                                        .wrap()
-                                        .w_full(),
-                                ),
-                        );
-                    }
-                    body = body.child(block);
+                    block = block.child(
+                        row()
+                            .w_full()
+                            .px(tk.r(0.5))
+                            .py(tk.r(0.25))
+                            .radius(tk.r(0.375))
+                            .border(1.0, tk.border)
+                            .fill(tk.muted.alpha(0.25))
+                            .child(
+                                text(s.tax_policy.clone())
+                                    .font(tk.txs(400.0))
+                                    .color(tk.fg)
+                                    .wrap()
+                                    .w_full(),
+                            ),
+                    );
                 }
+                body = body.child(block);
             }
             body = body.child(labelled(
                 tk,
@@ -641,6 +787,42 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
             )
         }
         Dialog::Settings { .. } => return,
+        Dialog::RenameBook { .. } | Dialog::RenameSet { .. } => {
+            let (key, title, desc, label) = if matches!(d, Dialog::RenameBook { .. }) {
+                (
+                    "books-rename-book",
+                    t("onboarding:books.renameProfile.renameTitle"),
+                    t("onboarding:books.renameProfile.renameHint"),
+                    t("onboarding:books.renameProfile.nameLabel"),
+                )
+            } else {
+                (
+                    "books-rename-set",
+                    t("onboarding:books.renameSet.title"),
+                    t("onboarding:books.renameSet.description"),
+                    t("onboarding:books.renameSet.label"),
+                )
+            };
+            let body = col()
+                .w_full()
+                .gap(tk.r(1.))
+                .child(dialog_header(tk, &title, &desc))
+                .child(labelled(
+                    tk,
+                    &label,
+                    name_input(app, tk, &format!("{key}-name"), &label, None),
+                ))
+                .child_opt(b.error.as_ref().map(|e| error_box(tk, e)))
+                .child(footer(
+                    app,
+                    tk,
+                    key,
+                    &t("common:actions.cancel"),
+                    close,
+                    &t("onboarding:books.renameWorkspace.submit"),
+                ));
+            (key, title, desc, body)
+        }
         Dialog::RenameWorkspace { ws } => {
             let title = t("onboarding:books.renameWorkspace.title");
             let desc = t("onboarding:books.renameWorkspace.description");

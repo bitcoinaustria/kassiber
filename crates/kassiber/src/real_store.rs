@@ -7,9 +7,11 @@ mod coinos;
 mod connections;
 mod demo;
 mod exchange;
+mod exchange_read;
 mod journals;
 mod lightning;
 mod onboarding;
+mod rates_history;
 mod rates_rebuild;
 mod replay;
 mod reproduce;
@@ -490,6 +492,9 @@ impl BookStore for RealStore {
             *self.demo_writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer);
             return Ok(payload);
         }
+        if operation.starts_with("node.") {
+            return kassiber_node::cli::execute(operation, args);
+        }
         if operation.starts_with("offline.") || operation.starts_with("ui.network.offline") {
             return kassiber_setup::offline::execute(&context()?, operation, args);
         }
@@ -852,6 +857,9 @@ impl BookStore for RealStore {
             backend_kinds,
             report_read_attempts: Default::default(),
             exchange_syncs: Default::default(),
+            connection_reads: Default::default(),
+            wasabi_read: None,
+            sale_plan: None,
             opened: OPENED_BOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }))
     }
@@ -972,11 +980,6 @@ impl BookStore for RealStore {
                 ))
             }
             ProjectCatalog::Get(id) => catalog::get_project(&context, id)?,
-            ProjectCatalog::Create {
-                name,
-                project_id,
-                select,
-            } => catalog::create_for_desktop(&context, name, project_id, select)?,
             ProjectCatalog::Opened {
                 project_id,
                 data_root,
@@ -989,17 +992,38 @@ impl BookStore for RealStore {
                 stamp.then(timestamp).transpose()?.as_deref(),
                 select,
             )?,
+            ProjectCatalog::Rename {
+                project_id,
+                data_root,
+                expected_name,
+                name,
+            } => catalog::rename(
+                &context,
+                project_id,
+                Path::new(data_root),
+                expected_name,
+                name,
+            )?,
             ProjectCatalog::Select(id) => catalog::set_selected(&context, id, Some(&timestamp()?))?,
         };
         Ok(catalog::payload(&entry))
     }
-    fn create_encrypted_database(
+    fn create_project(
         &self,
-        database: &str,
-        passphrase: &Secret,
-    ) -> Result<(), AppError> {
-        kassiber_store::encryption::create_empty_database(Path::new(database), passphrase.expose())
-            .map_err(error)
+        name: &str,
+        project_id: Option<&str>,
+        select: bool,
+        passphrase: Option<&Secret>,
+    ) -> Result<Value, AppError> {
+        use kassiber_setup::projects as catalog;
+        let entry = catalog::create_for_desktop(
+            &context()?,
+            name,
+            project_id,
+            select,
+            passphrase.map(Secret::expose),
+        )?;
+        Ok(catalog::payload(&entry))
     }
     fn runtime_config_for(&self, data_root: &str) -> Result<RuntimeConfig, AppError> {
         let resolved = context()?
@@ -1108,6 +1132,19 @@ struct RealBook {
     /// desktop sync besides the counts stored on the wallet, by wallet id.
     /// Never stored.
     exchange_syncs: std::collections::HashMap<String, Value>,
+    connection_reads: std::collections::HashMap<std::thread::ThreadId, exchange_read::Active>,
+    /// The last history read from Wasabi, until it is imported, another one
+    /// is read or the book closes. Never stored.
+    wasabi_read: Option<WasabiRead>,
+    /// The book a planned sale loaded, for the next question about it. It holds
+    /// transactions, so it goes when the book closes or locks. Never stored.
+    sale_plan: Option<kassiber_journals::comparison::Prepared>,
+}
+
+struct WasabiRead {
+    id: String,
+    profile_id: String,
+    bundle: Value,
 }
 
 struct NativeJournalReply<'a> {
@@ -1246,6 +1283,61 @@ fn wallet_identity() -> Option<kassiber_wallets::CreationIdentity> {
 }
 
 impl RealBook {
+    /// Keeps the responses for the import and answers with their id: a long
+    /// history is larger than one daemon request may be.
+    fn hold_wasabi_read(&mut self, answer: &mut serde_json::Value) -> Result<(), AppError> {
+        let profile_id = self.context()?.profile_id;
+        let bundle = answer["bundle"].take();
+        answer["same"] =
+            kassiber_wallets::file_import::wasabi_same_wallet(self.conn()?, &profile_id, &bundle)?;
+        let id: String = self
+            .conn()?
+            .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
+            .map_err(|e| error(map_sqlite_error(e)))?;
+        if let Some(answer) = answer.as_object_mut() {
+            answer.remove("bundle");
+            answer.insert("read".into(), id.clone().into());
+        }
+        let bundle = kassiber_pytext::loads(&bundle.to_string())
+            .map_err(|_| AppError::new("validation", "Wasabi's answer could not be read"))?;
+        self.wasabi_read = Some(WasabiRead {
+            id,
+            profile_id,
+            bundle,
+        });
+        Ok(())
+    }
+    /// Adds the accounts Wasabi named to the wallet `into`. The reply says how
+    /// many were new and contains no key.
+    fn store_wasabi_keys(
+        &self,
+        args: &serde_json::Value,
+        answer: &serde_json::Value,
+    ) -> Result<serde_json::Value, AppError> {
+        let into = args["into"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| AppError::new("validation", "Wallet is required"))?;
+        let keys = answer["keys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|account| {
+                let text = |name: &str| account[name].as_str().unwrap_or_default();
+                kassiber_wallets::key_material(text("key"), Some(text("script_type")), Some("main"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let stored = self.execute_wallet(kassiber_wallets::Operation::CompleteKeys {
+            profile_id: self.context()?.profile_id,
+            wallet: into.into(),
+            keys,
+        })?;
+        let added = match kassiber_envelope::get(&stored, "added") {
+            Some(Value::Int(n)) => i64::try_from(n.clone()).unwrap_or_default(),
+            _ => 0,
+        };
+        Ok(serde_json::json!({"state": "ready", "added": added}))
+    }
     /// `ui.backends.query`: one fixed network question for one Bitcoin
     /// backend (the named one, else the book's default). Reached only for one
     /// explicit registered daemon request (the desktop's action, or a
@@ -1485,6 +1577,110 @@ impl RealBook {
             .map_err(|_| AppError::new("internal_error", "Invalid spending estimate"))
     }
 
+    /// `ui.reports.plan_sale`: one future sale for the assistant and MCP
+    /// (docs/reference/tax-variants.md#planning-a-sale). The desktop's own
+    /// read, with wallets named by label as in the other wallet tools.
+    fn plan_sale(&mut self, args: &Value) -> Result<Value, AppError> {
+        use kassiber_envelope::{get, py_str, set};
+        let mut sell = Vec::new();
+        for key in ["amount", "price", "at", "wallet"] {
+            match get(args, key) {
+                None | Some(Value::Null) => {}
+                Some(value @ Value::Str(_)) => sell.push((key, value.clone())),
+                Some(_) => {
+                    return Err(AppError::new(
+                        "validation",
+                        format!("plan_sale takes {key} as text"),
+                    ))
+                }
+            }
+        }
+        let mut sell = dict(sell);
+        let mut kept = self.sale_plan.take();
+        let conn = self.conn()?;
+        let (_, profile) = kassiber_setup::references::scope(conn, &dict::<&str>([]))?;
+        let profile = py_str(get(&profile, "id").unwrap_or(&Value::Null));
+        if let Some(wallet) = get(&sell, "wallet").map(py_str) {
+            let wallet = kassiber_wallets::resolve(conn, &profile, wallet.trim())?;
+            set(&mut sell, "wallet", Value::from(wallet.id.as_str()));
+        }
+        let report = kassiber_journals::comparison::dispatch_with(
+            conn,
+            "ui.profiles.settings",
+            &dict([
+                ("profile_id", Value::from(profile.as_str())),
+                ("compare", dict([("sell", sell)])),
+            ]),
+            &kassiber_setup::SystemSources,
+            &mut kept,
+        );
+        self.sale_plan = kept;
+        let report = report.map_err(|error| match error.code.as_str() {
+            "comparison_blocked"
+            | "journals_stale"
+            | "nothing_to_sell"
+            | "booked_result_changes"
+            | "validation" => error,
+            // An engine refusal can quote a whole transaction.
+            _ => AppError::new(
+                error.code,
+                "This sale cannot be planned on the current book.",
+            ),
+        })?;
+        let mut plan = get(&report, "planned_sale").cloned().unwrap_or(Value::Null);
+        // Wallets by name only, as in the other wallet tools.
+        let named = |rows: Vec<Value>| -> Vec<Value> {
+            rows.into_iter()
+                .map(|row| match row {
+                    Value::Dict(fields) => Value::Dict(
+                        fields
+                            .into_iter()
+                            .filter(|(field, _)| *field != kassiber_pyjson::Key::from("wallet_id"))
+                            .collect(),
+                    ),
+                    other => other,
+                })
+                .collect()
+        };
+        // A model needs the best few of a book with hundreds of wallets.
+        const SHOWN: usize = 12;
+        for key in ["options", "holdings"] {
+            if let Some(Value::List(mut rows)) = get(&plan, key).cloned() {
+                if key == "holdings" {
+                    let size = |row: &Value| match get(row, "available_msat") {
+                        Some(Value::Int(msat)) => u64::try_from(msat.clone()).unwrap_or(0),
+                        _ => 0,
+                    };
+                    rows.sort_by_key(|row| std::cmp::Reverse(size(row)));
+                }
+                let omitted = rows.len().saturating_sub(SHOWN);
+                rows.truncate(SHOWN);
+                if omitted > 0 {
+                    set(
+                        &mut plan,
+                        &format!("{key}_omitted"),
+                        Value::from(omitted as i64),
+                    );
+                }
+                set(&mut plan, key, Value::List(named(rows)));
+            }
+        }
+        if let Some(mut best) = get(&plan, "best").cloned() {
+            if let Some(Value::List(legs)) = get(&best, "legs").cloned() {
+                let mut legs = legs;
+                let omitted = legs.len().saturating_sub(SHOWN);
+                legs.truncate(SHOWN);
+                if omitted > 0 {
+                    set(&mut best, "legs_omitted", Value::from(omitted as i64));
+                }
+                set(&mut best, "legs", Value::List(named(legs)));
+                set(&mut plan, "best", best);
+            }
+        }
+        set(&mut plan, "planning_only", Value::Bool(true));
+        Ok(plan)
+    }
+
     /// Workspace shell reads (`kassiber-workspace`); `None` for other operations.
     fn workspace_read(&self, operation: &str, args: &Value) -> Option<Result<Value, AppError>> {
         use kassiber_envelope::{get, truthy};
@@ -1548,11 +1744,55 @@ impl RealBook {
             })
         })())
     }
+    fn execute_wallet(&self, operation: kassiber_wallets::Operation) -> Result<Value, AppError> {
+        #[cfg(feature = "test-harness")]
+        if let (Ok(id), Ok(created_at)) = (
+            std::env::var("KASSIBER_RUST_TEST_WALLET_ID"),
+            std::env::var("KASSIBER_RUST_TEST_WALLET_TIME"),
+        ) {
+            return kassiber_wallets::execute_with_creation_identity(
+                self.conn()?,
+                operation,
+                Some(&kassiber_wallets::CreationIdentity { id, created_at }),
+            );
+        }
+        kassiber_wallets::execute(self.conn()?, operation)
+    }
     fn conn(&self) -> Result<&Connection, AppError> {
         self.book
             .as_ref()
             .map(StoredBook::connection)
             .ok_or_else(|| AppError::new("internal_error", "book is closed"))
+    }
+
+    /// Stored bytes first. Only an explicit `lookup` can ask the wallet's own
+    /// Electrum server, and only while the same setting that covers the
+    /// graph's wallet-backend lookup allows it. The gate checks both again
+    /// for every request.
+    fn raw_transaction(&mut self, args: &Value) -> Result<Value, AppError> {
+        let invalid = || AppError::new("validation", "Invalid raw transaction request");
+        let raw = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
+        let request: serde_json::Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        let allowed = || {
+            context().is_ok_and(|ctx| {
+                !wallet_backend_offline(&ctx)
+                    && kassiber_setup::wallet_backend_lookup::enabled_for(&ctx)
+            })
+        };
+        let gate = kassiber_net::Gate::new(
+            move || {
+                if allowed() {
+                    kassiber_net::Offline::Online
+                } else {
+                    kassiber_net::Offline::Offline
+                }
+            },
+            kassiber_net::Ledger::process(),
+        );
+        let grant =
+            (request.get("lookup").is_some() && allowed()).then_some((&self.backends, &gate));
+        let data = kassiber_wallets::transaction_bytes::read(self.conn()?, &request, grant)?;
+        kassiber_pytext::loads(&data.to_string()).map_err(|_| invalid())
     }
 }
 
@@ -1821,13 +2061,30 @@ impl Book for RealBook {
         if command == "ui.rates.rebuild" {
             return self.rates_rebuild(args);
         }
+        if command == rates_history::STATUS {
+            return self.history_status();
+        }
+        let source = kassiber_envelope::get(args, "source").map(py_str);
+        if command == "sync"
+            && source.is_some_and(|v| {
+                v == kassiber_rates::history::PROVIDER
+                    || v == kassiber_rates::history::approximate::PROVIDER
+            })
+        {
+            // `rates sync` never recalculates; its caller does.
+            return self.history_request(args, None, false)?.run(self);
+        }
         if command == "ui.rates.coverage" {
             return kassiber_journals::report_blockers::rates_coverage(self.conn()?, args);
         }
         if command.starts_with("ui.") {
             return kassiber_rates::desktop_command(self.conn()?, command, args, &self.rates);
         }
-        let consent = if ["sync", "rebuild"].contains(&command) {
+        // A local archive needs no network grant, and knows more pairs than one covers.
+        let local = kassiber_envelope::get(args, "source")
+            .map(py_str)
+            .is_some_and(|source| source.trim().eq_ignore_ascii_case("kraken-csv"));
+        let consent = if !local && ["sync", "rebuild"].contains(&command) {
             let source = kassiber_envelope::get(args, "source")
                 .map(py_str)
                 .unwrap_or_else(|| "coinbase-exchange".into())
@@ -1855,12 +2112,45 @@ impl Book for RealBook {
     fn current_default_backend(&self) -> Option<String> {
         Some(self.backends.default_backend.clone())
     }
+    fn connection_request(
+        &mut self,
+        kind: &str,
+        args: &Value,
+        expected: Option<&BookContext>,
+    ) -> Result<ConnectionReply, AppError> {
+        let step = if exchange::COMMANDS.contains(&kind) {
+            self.exchange_request(kind, args, expected)?
+        } else if coinos::COMMANDS.contains(&kind) {
+            self.coinos_request(kind, args, expected)?
+        } else if kind == rates_history::FETCH {
+            self.history_request(args, expected, true)?
+        } else {
+            return self.service(kind, args).map(ConnectionReply::Ready);
+        };
+        step.start(self)
+    }
+
+    fn interrupt_connection(&mut self, id: std::thread::ThreadId, reason: AppError) {
+        if let Some(read) = self.connection_reads.get_mut(&id) {
+            read.interrupt(reason);
+        }
+    }
+
+    fn finish_connection(
+        &mut self,
+        id: std::thread::ThreadId,
+        mode: FinishRead,
+    ) -> Option<Result<Value, AppError>> {
+        self.end_read(id, mode)
+    }
+
     fn service(&mut self, operation: &str, args: &Value) -> Result<Value, AppError> {
         if matches!(
             operation,
             "ui.profiles.switch"
                 | "ui.profiles.create"
                 | "ui.profiles.reset_data"
+                | "ui.profiles.separate"
                 | "ui.workspace.create"
                 | "ui.workspace.delete"
                 | "ui.onboarding.complete"
@@ -1895,6 +2185,7 @@ impl Book for RealBook {
             "ui.profiles.switch"
                 | "ui.profiles.create"
                 | "ui.profiles.reset_data"
+                | "ui.profiles.separate"
                 | "ui.workspace.create"
                 | "ui.workspace.delete"
                 | "ui.onboarding.complete"
@@ -1950,7 +2241,7 @@ impl Book for RealBook {
             let args = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
             let args = serde_json::from_str(&args).map_err(|_| invalid())?;
             let draft = match operation {
-                "ui.wallets.signers" => draft::signers::dispatch(self.conn()?, &args),
+                "ui.wallets.signing" => draft::signers::dispatch(self.conn()?, &args),
                 "ui.wallets.policy" => draft::setup::preview(self.conn()?, &args),
                 "ui.wallets.draft" => draft::prepare(self.conn()?, &args),
                 "ui.wallets.peer" => {
@@ -2001,27 +2292,54 @@ impl Book for RealBook {
         if variant.is_some_and(|key| {
             kassiber_envelope::get(args, key).is_some_and(|v| !matches!(v, Value::Null))
         }) {
-            return kassiber_journals::comparison::dispatch(
+            let mut kept = self.sale_plan.take();
+            let answer = kassiber_journals::comparison::dispatch_with(
                 self.conn()?,
                 operation,
                 args,
                 &SetupSources,
+                &mut kept,
             );
+            self.sale_plan = kept;
+            return answer;
+        }
+        if kassiber_wallets::account_groups::KINDS.contains(&operation) {
+            return kassiber_wallets::account_groups::execute(
+                self.conn()?,
+                operation,
+                args,
+                &self.backends,
+            );
+        }
+        if kassiber_wallets::signature_checks::KINDS.contains(&operation) {
+            let invalid = || AppError::new("validation", "Invalid signature request");
+            let raw = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
+            let request = serde_json::from_str(&raw).map_err(|_| invalid())?;
+            let data =
+                kassiber_wallets::signature_checks::execute(self.conn()?, operation, &request)?;
+            return kassiber_pytext::loads(&data.to_string()).map_err(|_| invalid());
         }
         if connections::COMMANDS.contains(&operation) {
             return self.connection_service(operation, args);
         }
         if exchange::COMMANDS.contains(&operation) {
-            return self.exchange_service(operation, args);
+            return self.exchange_request(operation, args, None)?.run(self);
         }
         if coinos::COMMANDS.contains(&operation) {
-            return self.coinos_service(operation, args);
+            return self.coinos_request(operation, args, None)?.run(self);
         }
         if sources::COMMANDS.contains(&operation) {
             return self.sources_service(operation, args);
         }
         if let Some(result) = self.workspace_read(operation, args) {
             return result;
+        }
+        if operation == "ui.wallets.addresses" {
+            let invalid = || AppError::new("validation", "Invalid Bitcoin address request");
+            let raw = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
+            let request = serde_json::from_str(&raw).map_err(|_| invalid())?;
+            let data = kassiber_wallets::addresses::page(self.conn()?, &request)?;
+            return kassiber_pytext::loads(&data.to_string()).map_err(|_| invalid());
         }
         // Balance checkpoints (docs/reference/balance-checkpoints.md): the
         // CLI names its scope, the daemon uses the active book. Local only.
@@ -2136,6 +2454,18 @@ impl Book for RealBook {
         if operation == "ui.wallets.identify" {
             return self.identify_wallets(args);
         }
+        if operation == kassiber_wallets::transaction_bytes::KIND {
+            return self.raw_transaction(args);
+        }
+        if operation == "ui.wallets.output_descriptor" {
+            let conn = self.conn()?;
+            let mut output = kassiber_wallets::descriptors::output_descriptor(conn, args)?;
+            // The optional export history belongs to this account and policy.
+            for (key, value) in kassiber_wallets::draft::signers::export_record(conn, args)? {
+                kassiber_envelope::set(&mut output, key, value);
+            }
+            return Ok(output);
+        }
         if kassiber_chain::probes::KINDS.contains(&operation) {
             use kassiber_net::{Gate, Ledger};
             let args = serde_json::from_str::<serde_json::Value>(
@@ -2163,7 +2493,29 @@ impl Book for RealBook {
                 saved,
                 Some(&consent),
             )?;
+            let mut value = value;
+            if operation == "ui.backends.wasabi.history" {
+                self.wasabi_read = None;
+                if value["state"] == "ready" {
+                    self.hold_wasabi_read(&mut value)?;
+                }
+            }
+            if operation == "ui.backends.wasabi.keys" && value["state"] == "ready" {
+                value = self.store_wasabi_keys(&args, &value)?;
+            }
             return Ok(kassiber_chain::probes::python_payload(operation, &value));
+        }
+        if matches!(
+            operation,
+            "ui.profiles.separate_plan" | "ui.profiles.separate"
+        ) {
+            return kassiber_setup::projects::separate::execute(
+                self.conn()?,
+                &context()?,
+                Path::new(&self.data_root),
+                args,
+                operation == "ui.profiles.separate",
+            );
         }
         if operation == "ui.profiles.reset_data" {
             let attachments = context()?
@@ -2185,6 +2537,9 @@ impl Book for RealBook {
         }
         if operation == "ui.wallets.spend_cost" {
             return self.spend_cost(args);
+        }
+        if operation == "ui.reports.plan_sale" {
+            return self.plan_sale(args);
         }
         if matches!(
             operation,
@@ -3183,11 +3538,10 @@ impl Book for RealBook {
                 &mut AnalysisSources::default(),
             );
         }
-        if lightning::COMMANDS.contains(&command) {
+        if command == lightning::SNAPSHOT {
             return lightning::execute(
                 self.conn()?,
                 &self.backends,
-                command,
                 args,
                 self.lightning_gate.clone(),
                 crate::version::current(),
@@ -3479,7 +3833,7 @@ impl Book for RealBook {
         kind: &str,
         changed_rows: Option<kassiber_wallets::file_import::ChangedRows>,
     ) -> Result<Value, AppError> {
-        self.exchange_import(profile, wallet, backend, kind, changed_rows, None)
+        self.exchange_import(profile, wallet, backend, kind, changed_rows)
     }
     fn import_ledger_file(
         &mut self,
@@ -3671,7 +4025,7 @@ impl Book for RealBook {
     fn import_journal_step(&mut self, payload: Value, profile_id: &str) -> Result<Value, AppError> {
         self.finish_import(payload, profile_id)
     }
-    fn desktop_inbox_batch(&mut self, args: &Value, apply: bool) -> Result<Value, AppError> {
+    fn inbox_batch(&mut self, args: &Value, apply: bool) -> Result<Value, AppError> {
         let (_, profile) = self.resolve_scope(None, None)?;
         let conn = self.conn()?;
         // Simulate with the real provider readers on a private copy. No
@@ -3687,11 +4041,6 @@ impl Book for RealBook {
             Ok(result)
         }
     }
-    fn desktop_inbox_select(&self, args: &Value) -> Result<Value, AppError> {
-        let (_, profile) = self.resolve_scope(None, None)?;
-        kassiber_wallets::smart_import::select(self.conn()?, &profile, args)
-    }
-
     fn desktop_import(
         &mut self,
         import: kassiber_wallets::file_import::DesktopImport,
@@ -3699,14 +4048,6 @@ impl Book for RealBook {
         use kassiber_wallets::file_import::DesktopImport;
         let profile_id = self.context()?.profile_id;
         let payload = match import {
-            DesktopImport::Reviewed { request, reviewed } => {
-                kassiber_wallets::file_import::execute_reviewed(
-                    self.conn()?,
-                    request,
-                    reviewed,
-                    import_identity().as_ref(),
-                )?
-            }
             DesktopImport::File {
                 request,
                 column_map,
@@ -3719,23 +4060,33 @@ impl Book for RealBook {
                     import_identity().as_ref(),
                 )?
             }
+            DesktopImport::WasabiRead { request, read } => {
+                let held = self
+                    .wasabi_read
+                    .as_ref()
+                    .filter(|held| held.id == read && held.profile_id == profile_id)
+                    .ok_or_else(|| {
+                        AppError::new(
+                            "wasabi_read_expired",
+                            "The history read from Wasabi is no longer available",
+                        )
+                        .with_hint("Choose the wallet again to read its history.")
+                    })?;
+                let imported = kassiber_wallets::file_import::execute_wasabi_payload(
+                    self.conn()?,
+                    request,
+                    held.bundle.clone(),
+                    import_identity().as_ref(),
+                )?;
+                self.wasabi_read = None;
+                imported
+            }
             DesktopImport::Samourai(request) => self.import_samourai(request)?,
         };
         self.finish_import(payload, &profile_id)
     }
     fn wallets(&mut self, operation: kassiber_wallets::Operation) -> Result<Value, AppError> {
-        #[cfg(feature = "test-harness")]
-        if let (Ok(id), Ok(created_at)) = (
-            std::env::var("KASSIBER_RUST_TEST_WALLET_ID"),
-            std::env::var("KASSIBER_RUST_TEST_WALLET_TIME"),
-        ) {
-            return kassiber_wallets::execute_with_creation_identity(
-                self.conn()?,
-                operation,
-                Some(&kassiber_wallets::CreationIdentity { id, created_at }),
-            );
-        }
-        kassiber_wallets::execute(self.conn()?, operation)
+        self.execute_wallet(operation)
     }
     fn freshness_plan(
         &self,
@@ -4087,6 +4438,7 @@ impl Book for RealBook {
             self.peer = Default::default();
             self.exchange = None;
         }
+        self.sale_plan = None;
         if let Some(book) = self.book.take() {
             if let Err(failure) = book.close() {
                 self.book = Some(*failure.resource);
@@ -4236,31 +4588,15 @@ mod selected_data_root_tests {
 }
 
 impl RealBook {
-    /// `wallets sync-<kind>`, and the desktop's sync after the asset question
-    /// (`preview_token`: only the history the user answered for imports).
-    /// Every sync, CLI or desktop, leaves its outcome on the wallet it ran
-    /// for (the importer names it, also when no `--wallet` did) so source
-    /// coverage and the desktop sync card survive a restart
-    /// (docs/reference/desktop.md#sources-live-sync-and-file-snapshots).
-    pub(crate) fn exchange_import(
-        &mut self,
+    /// Persist only the outcome's counts or error class. An unresolved
+    /// command can still name an existing wallet by label.
+    fn record_exchange_sync(
+        &self,
         profile: &str,
         wallet: &str,
-        backend: &str,
-        kind: &str,
-        changed_rows: Option<kassiber_wallets::file_import::ChangedRows>,
-        preview_token: Option<&str>,
-    ) -> Result<Value, AppError> {
-        let mut resolved = None;
-        let result = self.run_exchange_api(
-            profile,
-            wallet,
-            backend,
-            kind,
-            changed_rows,
-            preview_token,
-            &mut resolved,
-        );
+        resolved: Option<String>,
+        result: &Result<Value, AppError>,
+    ) -> Result<(), AppError> {
         // A run that failed before it had a wallet has nothing to record, nor
         // has one refused for the wallet's kind: that wallet belongs to
         // another provider and keeps its own last sync result.
@@ -4269,7 +4605,7 @@ impl RealBook {
             .as_ref()
             .is_err_and(|e| e.code == kassiber_wallets::file_import::WALLET_KIND_MISMATCH)
         {
-            return result;
+            return Ok(());
         }
         let target = match resolved {
             Some(id) => Some(id),
@@ -4280,7 +4616,7 @@ impl RealBook {
         };
         if let Some(target) = target {
             let at = kassiber_setup::Sources::now(&SetupSources, conn)?;
-            let outcome = match &result {
+            let outcome = match result {
                 Ok(payload) => {
                     let mut record = vec![("status", s("ok"))];
                     for key in ["imported", "updated", "fetched", "skipped"] {
@@ -4303,28 +4639,11 @@ impl RealBook {
             };
             kassiber_wallets::coverage::record_exchange_sync(conn, &target, &at, &outcome)?;
         }
-        result
+        Ok(())
     }
 
-    /// One exchange API sync under the user's explicit grant for this route.
-    #[allow(clippy::too_many_arguments)]
-    fn run_exchange_api(
-        &mut self,
-        profile: &str,
-        wallet: &str,
-        backend: &str,
-        kind: &str,
-        changed_rows: Option<kassiber_wallets::file_import::ChangedRows>,
-        preview_token: Option<&str>,
-        resolved: &mut Option<String>,
-    ) -> Result<Value, AppError> {
-        use kassiber_net::{Consent, Gate, Ledger};
-        use kassiber_wallets::file_import::{exchange_api, Identity};
-        // backends.resolve_backend(runtime_config, name) over the merged view.
-        let mut backends = self.backends.clone();
-        backends.merge(self.conn()?)?;
-        let config = backends.resolve_configured(self.conn()?, Some(backend))?;
-        let gate = Gate::new(live_offline_state, Ledger::process());
+    fn import_identity() -> Option<kassiber_wallets::file_import::Identity> {
+        use kassiber_wallets::file_import::Identity;
         #[cfg(feature = "test-harness")]
         let identity = std::env::var("KASSIBER_RUST_TEST_IMPORT_IDS")
             .ok()
@@ -4336,21 +4655,6 @@ impl RealBook {
             });
         #[cfg(not(feature = "test-harness"))]
         let identity: Option<Identity> = None;
-        // This command is the user's explicit request for exactly this
-        // backend's signed history; the grant covers only the reported route.
-        exchange_api::execute_recording(
-            self.conn()?,
-            profile,
-            wallet,
-            &config,
-            kind,
-            &gate,
-            crate::version::current(),
-            &mut |route| Some(Consent::explicit_trigger(route.request())),
-            identity.as_ref(),
-            changed_rows,
-            preview_token,
-            resolved,
-        )
+        identity
     }
 }

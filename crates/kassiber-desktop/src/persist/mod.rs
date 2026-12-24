@@ -167,6 +167,8 @@ pub struct Store {
     in_demo: bool,
     /// Per-book periods of every book, this one's updated as it changes.
     book_periods: std::collections::BTreeMap<String, String>,
+    pinned_books: Arc<std::collections::BTreeSet<String>>,
+    demo_pins: std::collections::BTreeSet<String>,
     /// The chart's and the table's period as last seen (the web keeps one shared value; Rune
     /// has one per screen, so the one changed last is the book's).
     seen_periods: Option<(String, String)>,
@@ -210,6 +212,7 @@ fn restore_loaded(app: &mut App, l: &Loaded) {
     store.read_only = l.read_only;
     store.book = book;
     store.book_periods = p.book_periods.clone();
+    store.pinned_books = p.pinned_books.clone();
     store.window = l.window;
     store.adopt_first = std::env::args().any(|a| a == "--scene");
     // What the file holds, normalized: a later state that differs is written (a migrated or
@@ -328,6 +331,8 @@ fn apply(app: &mut App, p: &UiPrefs) {
     for (table, sort) in &p.table_sorts {
         apply_sort(app, table, sort.as_ref());
     }
+    app.chart.lens = p.chart_lens;
+    app.chart.vis = p.chart_series;
     app.ov.holdings = p.holdings_view.clone();
     app.ov.layout = p.overview_layout.clone();
     app.star.prompt = p.star_prompt.clone();
@@ -526,7 +531,10 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             .collect(),
         book_periods: store.book_periods.clone(),
         wallet_options: a.wallet_options.clone(),
+        pinned_books: store.pinned_books.clone(),
         table_sorts,
+        chart_lens: app.chart.lens,
+        chart_series: app.chart.vis,
         holdings_view: app.ov.holdings.clone(),
         overview_layout: app.ov.layout.clone(),
         // The demo book is never remembered (`crate::demo`): the real book's route and launch target
@@ -677,6 +685,29 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     false
 }
 
+pub(crate) fn book_pinned(app: &App, profile: &str) -> bool {
+    let pins = if app.demo.active.is_some() {
+        &app.persist.demo_pins
+    } else {
+        &*app.persist.pinned_books
+    };
+    !pins.is_empty() && pins.contains(&model::pin_key(app.daemon.data_root(), profile))
+}
+
+pub(crate) fn set_book_pinned(app: &mut App, profile: &str, pinned: bool) {
+    let key = model::pin_key(app.daemon.data_root(), profile);
+    let pins = if app.demo.active.is_some() {
+        &mut app.persist.demo_pins
+    } else {
+        Arc::make_mut(&mut app.persist.pinned_books)
+    };
+    if pinned {
+        pins.insert(key);
+    } else {
+        pins.remove(&key);
+    }
+}
+
 /// The open book changed (an imported book opened after launch, the demo, a book set picked
 /// from the menu): its remembered period applies, and later changes are filed under it.
 pub(crate) fn follow_book(app: &mut App, store: &mut Store) {
@@ -686,6 +717,9 @@ pub(crate) fn follow_book(app: &mut App, store: &mut Store) {
     }
     let key = model::book_key(app.daemon.launch.data_root.as_deref());
     let left_demo = std::mem::take(&mut store.in_demo);
+    if left_demo {
+        store.demo_pins.clear();
+    }
     if key == store.book && !left_demo {
         return;
     }
@@ -777,64 +811,6 @@ mod tests {
         assert!(!opted_in(&path));
         std::fs::write(&path, "true\nextra").unwrap();
         assert!(!opted_in(&path));
-    }
-
-    #[test]
-    fn an_upgrade_scrubs_identity_on_disk_before_unlock_and_preserves_the_target() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prefs.json");
-        let key = model::book_key(Some(&dir.path().join("book")));
-        let mut app = crate::app::tests::quiet_app();
-        file::write(&path, &json!({
-            "schemaVersion": 1, "lastRoute": "/transactions",
-            "ui": {
-                "identity": {
-                    "name":"PrivateLabel", "workspace":"PersonalGroup", "profile":"PrivateLabel",
-                    "databaseMode":"sqlcipher", "country":"AT", "taxCountry":"at",
-                    "taxLongTermDays":365, "gainsAlgorithm":"MOVING_AVERAGE_AT", "fiatCurrency":"EUR",
-                    "importedProject":{"bookKey":key}, "backendSetupMode":"custom"
-                },
-                "touchIdSaved":[key], "firstSyncDone":{(key.clone()):true,"id:PersonalGroup/PrivateLabel":true}
-            }
-        })).unwrap();
-        let m = model::migrate(None, file::read(&path));
-        assert!(m.rewrite);
-        restore_loaded(
-            &mut app,
-            &Loaded {
-                prefs: UiPrefs::read(&m.doc),
-                path: Some(path.clone()),
-                window: None,
-                rewrite: m.rewrite,
-                read_only: m.read_only,
-            },
-        );
-        assert_eq!(app.route.path(), "/transactions");
-        assert!(!crate::onboarding::is_first_sync(&app));
-        let id = app.onboarding.identity.as_mut().unwrap();
-        assert_eq!(id.imported.as_ref(), Some(&key));
-        assert!(id.is_encrypted());
-        assert_eq!(id.backend_setup_mode.as_deref(), Some("custom"));
-        assert!(id.workspace.is_empty() && id.tax_country.is_none());
-        flush(&mut app);
-        let doc = file::read(&path).unwrap();
-        assert_eq!(doc["ui"]["touchIdSaved"], json!([key]));
-        assert_eq!(doc["ui"]["launchBook"]["target"], key);
-        assert!(doc["ui"].get("identity").is_none());
-        for secret in [
-            "PrivateLabel",
-            "PersonalGroup",
-            "taxCountry",
-            "taxLongTermDays",
-            "fiatCurrency",
-            "gainsAlgorithm",
-            "MOVING_AVERAGE_AT",
-        ] {
-            assert!(!doc.to_string().contains(secret));
-        }
-        let reloaded = UiPrefs::read(&doc);
-        assert_eq!(reloaded.launch_book, crate::demo::persisted_book(&app));
-        assert_eq!(reloaded.first_sync_done.len(), 1);
     }
 
     #[test]
@@ -999,6 +975,76 @@ mod tests {
         app.assistant.providers = book_rows(serde_json::json!([server, app_row]));
         crate::assistant::picker::poll(&mut app, &mut rune::Tx::default());
         assert_eq!(sel(&app), Some(("codex-cli", "gpt-6.2-sol")));
+    }
+
+    #[test]
+    fn an_upgrade_scrubs_identity_on_disk_before_unlock_and_preserves_the_target() {
+        use crate::app::tests::{answer, inject, quiet_app};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.json");
+        let key = model::book_key(Some(&dir.path().join("book")));
+        let mut app = quiet_app();
+        file::write(&path, &json!({
+            "schemaVersion": 1, "lastRoute": "/transactions",
+            "ui": {
+                "identity": {
+                    "name":"PrivateLabel", "workspace":"PersonalGroup", "profile":"PrivateLabel",
+                    "databaseMode":"sqlcipher", "country":"AT", "taxCountry":"at",
+                    "taxLongTermDays":365, "gainsAlgorithm":"MOVING_AVERAGE_AT", "fiatCurrency":"EUR",
+                    "importedProject":{"bookKey":key}, "backendSetupMode":"custom"
+                },
+                "touchIdSaved":[key], "firstSyncDone":{(key.clone()):true,"id:PersonalGroup/PrivateLabel":true}
+            }
+        })).unwrap();
+        let m = model::migrate(None, file::read(&path));
+        assert!(m.rewrite);
+        restore_loaded(
+            &mut app,
+            &Loaded {
+                prefs: UiPrefs::read(&m.doc),
+                path: Some(path.clone()),
+                window: None,
+                rewrite: m.rewrite,
+                read_only: m.read_only,
+            },
+        );
+        assert_eq!(app.route.path(), "/transactions");
+        assert!(!crate::onboarding::is_first_sync(&app));
+        let id = app.onboarding.identity.as_ref().unwrap();
+        assert_eq!(id.imported.as_ref(), Some(&key));
+        assert!(id.is_encrypted());
+        assert_eq!(id.backend_setup_mode.as_deref(), Some("custom"));
+        assert!(id.workspace.is_empty() && id.tax_country.is_none());
+        let request = inject(&mut app, "ui.overview.snapshot", "app.overview");
+        answer(
+            &mut app,
+            &request,
+            "auth_required",
+            json!({"scope": "unlock_database"}),
+        );
+        app.pump();
+        assert!(app.locked && app.passphrase_required());
+        flush(&mut app);
+        let doc = file::read(&path).unwrap();
+        assert_eq!(doc["schemaVersion"], model::SCHEMA_VERSION);
+        assert_eq!(doc["ui"]["touchIdSaved"], json!([key]));
+        assert_eq!(doc["ui"]["launchBook"]["target"], key);
+        assert!(doc["ui"].get("identity").is_none());
+        for secret in [
+            "PrivateLabel",
+            "PersonalGroup",
+            "taxCountry",
+            "taxLongTermDays",
+            "fiatCurrency",
+            "gainsAlgorithm",
+            "MOVING_AVERAGE_AT",
+        ] {
+            assert!(!doc.to_string().contains(secret));
+        }
+        let reloaded = UiPrefs::read(&doc);
+        assert_eq!(reloaded.launch_book, crate::demo::persisted_book(&app));
+        assert_eq!(reloaded.first_sync_done.len(), 1);
     }
 
     #[test]

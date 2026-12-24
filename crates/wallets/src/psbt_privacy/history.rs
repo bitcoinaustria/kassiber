@@ -53,6 +53,50 @@ pub fn capture(conn: &Connection, profile: &str) -> Result<Baseline> {
 
 /// Accept an already captured shared index only from native composition code.
 pub fn project(conn: &Connection, profile: &str, index: &AnalysisIndex) -> Result<Baseline> {
+    project_for(conn, profile, index, Purpose::Proposal)
+}
+
+pub(super) enum Purpose {
+    Proposal,
+    Origins,
+}
+
+fn walk_bounded(physical: &Value, purpose: Purpose) -> bool {
+    let coverage = &physical["coverage"];
+    let frontier = array(&physical["frontier"]);
+    // A depth stop doesn't spend the node/edge budget. An omitted frontier
+    // entry could also conceal one. Both limit every observer projection.
+    if coverage["budget_exhausted"] != false
+        || coverage["frontier_omitted_count"] != 0
+        || frontier.iter().any(|stop| stop["reason"] == "depth_limit")
+    {
+        return true;
+    }
+    // The reduced PSBT report describes analysis limits on the retained graph.
+    // A private pair also needs historical evidence without observation gaps.
+    if matches!(purpose, Purpose::Proposal) || coverage["complete"] == true {
+        return false;
+    }
+    // A two-way walk records every unspent tip as an unobserved successor.
+    // Those tips alone say nothing about missing *earlier* links.
+    coverage["complete"] != false
+        || coverage["stale"] != false
+        || coverage["invalid_observations"] != 0
+        || !coverage["missing_tables"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+        || frontier.is_empty()
+        || frontier
+            .iter()
+            .any(|stop| stop["reason"] != "unobserved_successor")
+}
+
+pub(super) fn project_for(
+    conn: &Connection,
+    profile: &str,
+    index: &AnalysisIndex,
+    purpose: Purpose,
+) -> Result<Baseline> {
     let snapshot = json_value(index.snapshot())?;
     let mut baseline = Baseline {
         nodes: vec![],
@@ -127,8 +171,8 @@ pub fn project(conn: &Connection, profile: &str, index: &AnalysisIndex) -> Resul
             &json!({"observer":"public","chain":"bitcoin","network":network,"include_hypotheses":true,"include_relations":false,"node_limit":2000,"edge_limit":6000,"depth":12}),
         ))?;
         let public = index.observer("public")?;
-        let result = traversal::query_index(&public, &query)?;
-        let selected: BTreeSet<String> = array(&json_value(&result)?["nodes"])
+        let physical = json_value(&traversal::query_index(&public, &query)?)?;
+        let selected: BTreeSet<String> = array(&physical["nodes"])
             .iter()
             .map(|n| text(&n["id"]))
             .collect();
@@ -138,7 +182,7 @@ pub fn project(conn: &Connection, profile: &str, index: &AnalysisIndex) -> Resul
             "_subject_node_ids",
             get(public.snapshot(), "profile_seeds").unwrap().clone(),
         );
-        let edge_ids = array(&json_value(&result)?["edges"])
+        let edge_ids = array(&physical["edges"])
             .iter()
             .map(|n| n["id"].clone())
             .collect::<Vec<_>>();
@@ -152,8 +196,7 @@ pub fn project(conn: &Connection, profile: &str, index: &AnalysisIndex) -> Resul
             &analytics_query,
             &selected,
         )?)?;
-        let physical = json_value(&result)?;
-        baseline.historical_linkage_bounded = truth(&physical["coverage"]["budget_exhausted"])
+        baseline.historical_linkage_bounded = walk_bounded(&physical, purpose)
             || array(&analysis["coverage"]["stopped_reasons"])
                 .iter()
                 .any(|r| r == "hypothesis_budget");

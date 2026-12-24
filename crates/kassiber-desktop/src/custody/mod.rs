@@ -213,7 +213,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         }
     }
     if app.route.0 == route::HOME {
-        changed |= economics::poll(app);
+        changed |= economics::poll(app) | economics::animate(app, tx);
     }
     if route::task(&app.route.0) == route::TOOLS {
         changed |= page::poll(app, tx);

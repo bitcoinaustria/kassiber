@@ -44,6 +44,10 @@ fn tables_match_python() {
     // Rust-only commands (docs/reference/rust-shell.md#rust-only-commands)
     // carry their siblings' capability; Python has no entry for them.
     let rust_only = [
+        ("node.status", "offline.status"),
+        ("node.start", "offline.on"),
+        ("node.stop", "offline.on"),
+        ("node.sign-in", "offline.on"),
         ("ext.new", "wallets.ledger-template"),
         ("ext.install", "wallets.ledger-template"),
         ("ext.uninstall", "imports.rollback"),
@@ -59,6 +63,9 @@ fn tables_match_python() {
         ("ext.upgrade", "wallets.ledger-template"),
         ("ext.erase", "imports.rollback"),
         ("ext.report", "transactions.list"),
+        ("wallets.inbox-preview", "wallets.analyze-file"),
+        ("wallets.inbox-plan", "wallets.list"),
+        ("wallets.inbox-apply", "wallets.import-bitstamp"),
         ("wallets.sync-bitpanda", "wallets.sync-binance"),
         ("wallets.import-bisq", "wallets.import-strike"),
         ("wallets.import-coinosv3", "wallets.import-phoenix"),
@@ -78,6 +85,10 @@ fn tables_match_python() {
         // Source coverage (docs/reference/desktop.md#sources-live-sync-and-file-snapshots).
         ("wallets.coverage", "wallets.list"),
         ("wallets.attest-coverage", "loans.mark"),
+        ("wallets.keys", "wallets.list"),
+        ("wallets.add-key", "wallets.update"),
+        ("wallets.remove-key", "wallets.update"),
+        ("wallets.merge", "wallets.update"),
         ("journals.verify", "journals.list"),
         // One quarantined row's explanation, a read like `quarantine show`.
         ("journals.quarantine.explain", "journals.quarantine.show"),
@@ -114,7 +125,7 @@ fn tables_match_python() {
         ("reports.export-wealth-csv", "reports.export-csv"),
         // Address reuse and key exposure: a local read beside the mirror.
         ("reports.key-exposure", "reports.privacy-mirror"),
-        ("reports.private-origins", "reports.psbt-privacy"),
+        ("reports.private-origins", "reports.privacy-mirror"),
         // Balance checkpoints (docs/reference/balance-checkpoints.md): listing is a
         // read beside the wallets list; the writes and the export are operator.
         ("wallets.checkpoints.list", "wallets.list"),
@@ -152,7 +163,7 @@ fn tables_match_python() {
         #[cfg(feature = "pro")]
         ("ui.wallets.signatures", "wallets.reveal_descriptor"),
         #[cfg(feature = "pro")]
-        ("ui.wallets.signers", "wallets.reveal_descriptor"),
+        ("ui.wallets.signing", "wallets.reveal_descriptor"),
         #[cfg(feature = "pro")]
         ("ui.wallets.broadcast", "wallets.reveal_descriptor"),
         #[cfg(feature = "pro")]
@@ -186,12 +197,18 @@ fn tables_match_python() {
             "ui.connections.exchange.preview",
             "ui.connections.btcpay.test",
         ),
+        // Only a live desktop test, discovery or preview can be cancelled.
+        (
+            "ui.connections.exchange.cancel",
+            "ui.wallets.identify_onchain.cancel",
+        ),
         // The asset preview of a provider file before its wallet exists.
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
-        ("ui.wallets.inbox_preview", "ui.wallets.ledger_preview"),
-        ("ui.wallets.inbox_select", "ui.wallets.ledger_preview"),
-        ("ui.wallets.inbox_plan", "ui.wallets.ledger_preview"),
-        ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
+        ("ui.wallets.read_public_export", "wallets.reveal_descriptor"),
+        ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
+        // A desktop-only read that can ask the wallet's own server.
+        ("ui.transactions.raw", "wallets.reveal_descriptor"),
+        ("ui.wallets.sync_checked", "ui.wallets.sync"),
         (
             "ui.connections.exchange.create",
             "ui.connections.btcpay.create",
@@ -211,8 +228,16 @@ fn tables_match_python() {
             "ui.connections.coinos.create",
             "ui.connections.btcpay.create",
         ),
+        // Price history (docs/reference/price-history.md).
+        ("ui.rates.history.status", "ui.rates.coverage"),
+        ("ui.rates.history.fetch", "ui.rates.kraken_csv.import"),
+        ("ui.wallets.inbox_preview", "ui.wallets.ledger_preview"),
+        ("ui.wallets.inbox_plan", "ui.wallets.ledger_preview"),
+        ("ui.wallets.inbox_select", "ui.wallets.ledger_preview"),
+        ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),
+        ("ui.report.blockers.snapshot", "ui.journals.snapshot"),
         // Linking an existing wallet to a BTCPay store: operator, like its setup.
         (
             "ui.connections.btcpay.attach",
@@ -228,12 +253,23 @@ fn tables_match_python() {
         ("ui.journals.verify", "ui.journals.snapshot"),
         // Backend certificate trust (docs/reference/backends.md#self-signed-certificates):
         // fetching is an explicit connection test, trusting is admin.
+        // Reading the Wasabi on this computer, like finding its Bitcoin Core.
+        ("ui.backends.wasabi.find", "ui.backends.detect_core"),
+        ("ui.backends.wasabi.keys", "ui.wallets.update"),
+        ("ui.wallets.keys", "ui.wallets.list"),
+        ("ui.wallets.add_key", "ui.wallets.update"),
+        ("ui.wallets.remove_key", "ui.wallets.update"),
+        ("ui.wallets.merge", "ui.wallets.update"),
+        ("ui.backends.wasabi.history", "ui.backends.detect_core"),
         ("ui.backends.certificate.fetch", "ui.backends.electrum.test"),
         ("ui.backends.certificate.trust", "ui.backends.delete"),
         // Which ways two transactions may be linked: a read beside the pair list.
         ("ui.transfers.pair_options", "ui.transfers.list"),
         // Any book's settings and choices: a read beside the books snapshot.
         ("ui.profiles.settings", "ui.profiles.snapshot"),
+        ("ui.projects.rename", "ui.projects.create"),
+        ("ui.profiles.separate_plan", "ui.profiles.reset_data"),
+        ("ui.profiles.separate", "ui.profiles.reset_data"),
         (
             "ui.documents.import_statement",
             "ui.documents.import_report",
@@ -280,13 +316,27 @@ fn tables_match_python() {
         ),
         ("ui.reports.export_wealth_csv", "ui.reports.export_csv"),
         ("ui.reports.key_exposure", "ui.reports.privacy_mirror"),
-        ("ui.reports.private_origins", "ui.reports.psbt_privacy"),
+        ("ui.reports.private_origins", "ui.reports.privacy_mirror"),
         // A backend's network answers: an explicit probe like a connection test.
         ("ui.backends.query", "ui.backends.electrum.test"),
         // Project-wide recovery requires the same authority as backup preview and apply.
         ("ui.backup.checkpoints", "ui.backup.preview"),
         ("ui.backup.checkpoint_remove", "ui.backup.apply"),
+        ("ui.wallets.groups.activity", "ui.wallets.list"),
+        ("ui.wallets.groups.list", "ui.wallets.list"),
+        ("ui.wallets.groups.options", "ui.wallets.list"),
+        ("ui.wallets.groups.save", "ui.attachments.add"),
+        ("ui.wallets.groups.dissolve", "ui.attachments.add"),
+        // Agents read checks and names; checking and naming stay in the desktop.
+        ("ui.transactions.signatures", "ui.wallets.addresses"),
+        (
+            "ui.transactions.signatures.verify",
+            "wallets.reveal_descriptor",
+        ),
+        ("ui.wallets.signers", "ui.wallets.addresses"),
+        ("ui.wallets.signers.rename", "wallets.reveal_descriptor"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
+        ("ui.wallets.addresses", "ui.wallets.utxos"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),
         ("ui.wallets.checkpoints.remove", "ui.attachments.remove"),
         ("ui.wallets.checkpoints.import", "ui.attachments.add"),

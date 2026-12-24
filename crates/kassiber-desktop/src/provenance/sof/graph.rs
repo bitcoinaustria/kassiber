@@ -15,7 +15,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
-use crate::ui::reveal::Reveal;
+use crate::ui::oneline::{Cut, line};
 
 const HEIGHT: f32 = 360.0;
 const PHYSICAL: &str = "#168ca6";
@@ -484,14 +484,6 @@ fn hiding_graph_amounts_also_clears_the_accessible_and_hover_text() {
     assert!(!g.edges[0].title.contains("23456"));
 }
 
-fn trunc(s: &str, max: usize) -> String {
-    if s.chars().count() > max {
-        format!("{}…", s.chars().take(max - 1).collect::<String>())
-    } else {
-        s.to_owned()
-    }
-}
-
 /// Samples a cubic Bézier into a polyline.
 fn cubic(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], n: usize) -> Vec<[f32; 2]> {
     (0..=n)
@@ -576,6 +568,14 @@ fn dashes(pts: &[[f32; 2]], on: f32, off: f32) -> Vec<Vec<[f32; 2]>> {
     out
 }
 
+fn highlight_group(element: El, key: String) -> El {
+    let fade = rune::Curve::tween(0.14, rune::Easing::EASE_IN_OUT);
+    element
+        .hover_group_shared(key)
+        .hover_motion(fade, fade)
+        .hover_motion_within(fade, fade)
+}
+
 /// A stroke can brighten from either station or its midpoint. Keep the
 /// animated layers inside the visible stroke bounds, even while zoomed.
 fn edge_highlights(
@@ -603,12 +603,18 @@ fn edge_highlights(
     let local: Vec<_> = pts.iter().map(|[u, v]| [u - x, v - y]).collect();
     let stroke = edge_stroke(Shape::new(), &local, scale, pattern, 2.5 * scale, ink);
     for key in keys {
-        layers.push(crate::ui::reveal::overlay(
-            key,
-            x,
-            y,
-            canvas(stroke.clone()).size(width, height),
-        ));
+        // The group has no hit area. Only its drawing is inert so that
+        // Rune still follows keyboard focus and hover on the named control.
+        let group = highlight_group(el().absolute(x, y).size(0., 0.).a11y_hidden(), key);
+        layers.push(
+            group.child(
+                canvas(stroke.clone())
+                    .absolute(0., 0.)
+                    .size(width, height)
+                    .inert()
+                    .group_opacity(0., 1.),
+            ),
+        );
     }
 }
 
@@ -639,7 +645,11 @@ fn station_focus_traces_only_direct_edges_without_selecting_or_reading() {
     let spec = rune::AppSpec::new(
         "trace",
         size,
-        crate::app::tests::quiet_app,
+        || {
+            let mut app = crate::app::tests::quiet_app();
+            app.provenance.sof.case = Some(super::Case::new(&super::Draft::default(), "c"));
+            app
+        },
         |app: &App, cx| {
             let flow = serde_json::json!({
                 "levels":[{"nodes":[{"id":"a"},{"id":"b"},{"id":"c"}]}],
@@ -655,6 +665,7 @@ fn station_focus_traces_only_direct_edges_without_selecting_or_reading() {
     let hidden =
         |rt: &rune::Runtime<App>| rt.elements().iter().filter(|e| e.opacity < 0.01).count();
     let rest = hidden(&rt);
+    let before = super::preview_args(rt.state.provenance.sof.case.as_ref().unwrap());
     let origin = rt.find("sof-g-trace-n-b").unwrap();
     for (key, edges) in [
         ("sof-g-trace-n-a", 1),
@@ -667,6 +678,9 @@ fn station_focus_traces_only_direct_edges_without_selecting_or_reading() {
         assert_eq!(hidden(&rt) + edges, rest, "{key}");
         assert_eq!(rt.find("sof-g-trace-n-b"), Some(origin));
         assert!(rt.state.pending.is_empty());
+        let case = rt.state.provenance.sof.case.as_ref().unwrap();
+        assert!(case.graph.is_empty());
+        assert_eq!(super::preview_args(case), before);
     }
 }
 
@@ -1127,7 +1141,7 @@ pub fn view(
             edge_highlights(&mut highlights, keys, &pts, cam.s, pattern, head, [w, h]);
         }
         hotspots.push(
-            el().reveal_shared(edge_key.clone())
+            highlight_group(el(), edge_key.clone())
                 .key(edge_key)
                 .absolute(mid[0] - 10.0, mid[1] - 10.0)
                 .size(20.0, 20.0)
@@ -1781,8 +1795,7 @@ fn node_card(
         label = format!("{label} · {}", t("sourceFunds:journey.roles.target"));
     }
     let station_key = format!("sof-g-{key}-n-{}", n.id);
-    let mut station = el()
-        .reveal_shared(station_key.clone())
+    let mut station = highlight_group(el(), station_key.clone())
         .key(station_key)
         .absolute(sx - 99.0, sy - 29.0)
         .size(198.0, 58.0)
@@ -1810,14 +1823,16 @@ fn node_card(
     }
     station
         .child(
-            text(trunc(&n.label, 26))
+            line(&n.label, Cut::of(&n.label))
+                .w(198. - x - 12.)
                 .font(tk.px(14.0, 500.0))
                 .color(tk.fg)
                 .absolute(x, 15.0 - 4.0)
                 .a11y_hidden(),
         )
         .child(
-            text(trunc(&n.detail, 30))
+            line(&n.detail, Cut::End)
+                .w(198. - x - 12.)
                 .font(kit::tnum(tk.px(13.0, 400.0)))
                 .color(tk.muted_fg)
                 .group_color(tk.fg)

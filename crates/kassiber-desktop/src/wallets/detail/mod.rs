@@ -10,9 +10,12 @@
 //! - `coins`: `WalletCoinsBreakdown` and `UtxosInventoryPanel`.
 //! - `info`: the Details tab (connection details, `ImportRunsPanel`, Samourai, BTCPay).
 //! - `dialogs`: the More actions menu and the edit / reveal / remove / rollback dialogs.
+//! - `signers`: the Signers card; `roster` the key workspace it opens, `local` its saved checks.
+//! - `proofs`: the signature marks of the transaction rows; `files` the card of a saved file.
+//! - `draft`: Send, Receive and the signing queue (Pro only).
 //! - `ui`: shadcn pieces drawn locally.
 
-mod actions;
+pub(super) mod actions;
 mod addresses;
 mod archive;
 mod coins;
@@ -28,16 +31,19 @@ pub(crate) use draft::{accelerate_transaction, reveal_input, reveal_output};
 pub(super) use draft::{
     payment_active, payment_page, previous as payment_back, receive_active, receive_page,
 };
-mod hero;
-mod history;
+pub(super) mod hero;
+pub(super) mod history;
 mod info;
+pub(crate) use info::rollback_warnings;
+mod keys;
 pub(crate) mod menu;
 mod notices;
 mod overview;
 mod pages;
 mod proofs;
-mod signers;
-mod txs;
+mod roster;
+pub(crate) mod signers;
+pub(super) mod txs;
 pub mod ui;
 
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, row, text};
@@ -62,7 +68,7 @@ pub(crate) fn open_status(app: &mut App, tx: &mut Tx) {
     {
         return;
     }
-    overview::select(app, Tab::Details);
+    select_tab(app, Tab::Details);
     tx.scroll_to_instant("app-main", 0., 0.);
 }
 
@@ -70,8 +76,8 @@ pub(super) fn picker_balance(a: &App, c: &Conn) -> Option<String> {
     if a.prefs.hide_sensitive() || !overview::active(c) {
         return None;
     }
-    match super::accounts::parent(a, &c.id) {
-        Some((_, account)) => account.balance_msat.map(super::accounts::value),
+    match super::account_groups::member(a, &c.id) {
+        Some((_, account)) => account.balance_msat.map(super::account_groups::value),
         None => Some(hero::asset_amount(c)),
     }
 }
@@ -83,9 +89,9 @@ pub(super) fn watch_only(a: &App, c: &Conn) -> bool {
         || c.chain.as_deref().is_some_and(|v| v != "bitcoin")
         || c.deprecated
         || (a.wallets.detail.wallet == c.id
-            && signers::visible(a)
+            && roster::visible(a)
             && (a.wallets.detail.watch_script.is_some()
-                || matches!(a.wallets.detail.policy, signers::Policy::Unsupported)))
+                || matches!(a.wallets.detail.policy, roster::Policy::Unsupported)))
 }
 const INSPECTION: &str = "ui.wallets.inspection";
 pub(crate) fn write_new(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -110,10 +116,22 @@ pub(crate) fn sats(value: u64) -> String {
 /// The daemon's balance-history row cap (`HISTORY_ROW_LIMIT`).
 pub const HISTORY_LIMIT: usize = 500;
 pub const MAX_GAP_LIMIT: i64 = 5000;
-pub const CHANGE_ACK: &str = "CHANGE LOCAL DATA";
-pub const DELETE_ACK: &str = "DELETE LOCAL DATA";
 pub const REVEAL_ACK: &str = "COPY LOCAL SECRET";
 pub const CLEAR_BACKEND: &str = "__kassiber_clear_backend__";
+pub(crate) const WALLET_ONLY_SYNC: &str = "wallets.detail.sync_only";
+
+/// Switches from the books pages can leave the previous wallet mounted
+/// until the daemon replies, without setting the shell's switch marker.
+pub(super) fn switching_book(a: &App) -> bool {
+    a.switching()
+        || a.shell.switching_profile.is_some()
+        || a.pending.values().any(|(_, kind, _)| {
+            matches!(
+                kind.as_str(),
+                "ui.profiles.switch" | "ui.projects.select" | "ui.projects.create"
+            )
+        })
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -126,7 +144,20 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Transactions, Tab::Coins, Tab::Details];
+    pub const ALL: [Tab; 5] = [
+        Tab::Overview,
+        Tab::Transactions,
+        Tab::Coins,
+        Tab::Addresses,
+        Tab::Details,
+    ];
+    pub(super) fn for_connection(self, c: &Conn) -> Self {
+        if self == Tab::Overview && !overview::active(c) {
+            Tab::Transactions
+        } else {
+            self
+        }
+    }
     pub fn key(self) -> &'static str {
         match self {
             Tab::Overview => "overview",
@@ -228,8 +259,6 @@ pub struct EditForm {
     /// when its request was sent from this opening.
     pub serial: u64,
     pub label: TextEdit,
-    pub passphrase: TextEdit,
-    pub ack: TextEdit,
     pub material: TextEdit,
     pub script_types: Vec<String>,
     pub gap: TextEdit,
@@ -259,9 +288,9 @@ pub struct DeleteForm {
     /// Which opening of the dialog this is (`State::dialogs`); a reply belongs to it only
     /// when its request was sent from this opening.
     pub serial: u64,
-    pub passphrase: TextEdit,
-    pub ack: TextEdit,
-    pub confirm: TextEdit,
+    pub wallet: String,
+    pub label: String,
+    pub scope: Value,
     pub error: Option<String>,
     pub pending: bool,
 }
@@ -318,14 +347,12 @@ pub struct State {
     // View state only. Never carry spend selections or unmasked address data
     // into another view to restore its reading position.
     offsets: std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<&'static str, f32>>>,
-    address_index: Option<u32>,
-    addresses: addresses::State,
     #[cfg(feature = "pro")]
     draft: Option<draft::Form>,
-    signers: Option<signers::History>,
-    roster: signers::Roster,
+    /// The key workspace, while it is open over the Details tab.
+    roster: Option<roster::History>,
     local: local::State,
-    policy: signers::Policy,
+    policy: roster::Policy,
     #[cfg(feature = "pro")]
     reminder_policy: Option<String>,
     taproot: bool,
@@ -333,14 +360,19 @@ pub struct State {
     proofs: proofs::State,
     #[cfg(feature = "pro")]
     queue: draft::queue::State,
-    pages: pages::State,
-    recent: Vec<Value>,
+    /// Coins picked for a payment, by outpoint.
     selected: std::collections::BTreeMap<String, u64>,
     /// Counts dialog openings (edit, delete, reveal), for `EditForm::serial` and the like.
     pub dialogs: u64,
     /// Local reads for an edit opened over the list. Dropping these tickets
     /// on dismissal keeps an earlier response out of a later dialog.
     list_reads: Vec<crate::app::Ticket>,
+    /// Only the current wallet's latest batch can populate the page or the shared cache.
+    page_reads: Vec<crate::app::Ticket>,
+    /// Returning to the same wallet after leaving with reads still pending.
+    resume_reads: bool,
+    /// A list dialog sets the wallet id without loading the detail page.
+    list_only: bool,
     /// Each edit, delete or reveal in flight, oldest first: kept across a wallet change and
     /// leaving the page, so its answer reaches the wallet and dialog it was sent from.
     pub asked: std::collections::VecDeque<Asked>,
@@ -350,8 +382,15 @@ pub struct State {
     /// `App::book_generation` of the reads; a book refresh (an exclusion, a sync) reads again.
     pub generation: u64,
     pub tab: Tab,
-    after_policy: Option<PolicyView>,
+    addresses: addresses::State,
+    signers: signers::State,
+    keys: keys::State,
+    source_changes: Vec<keys::InFlight>,
+    address_index: Option<u32>,
+    pages: pages::State,
     pub txs: Read<Vec<Value>>,
+    tx_first: Option<crate::app::Ticket>,
+    tx_interrupted: bool,
     pub dash: Read<Value>,
     pub utxos: Read<Value>,
     history: history::History,
@@ -371,7 +410,6 @@ pub struct State {
     pub range: Range,
     pub hist_hover: Option<usize>,
     pub menu: bool,
-    pub(super) view_menu: bool,
     pub select: Option<Select>,
     pub date_picker: Option<crate::ui::date_picker::PickerState>,
     pub edit: Option<EditForm>,
@@ -382,14 +420,17 @@ pub struct State {
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
     pub rollback: Option<Rollback>,
-    /// `ui.wallets.sync` in flight (a user's Refresh / Full rescan).
+    /// A user request survives same-book refetches. Leaving the wallet or
+    /// resetting the book drops its ticket before any sync can be sent.
+    reconnect: Option<Box<actions::Reconnect>>,
+    /// `ui.wallets.sync_checked` in flight (menu sync, Refresh or Full rescan).
     pub syncing: bool,
     /// The wallet that sync is for: after navigating to another, its answer only notifies.
     pub sync_wallet: Option<String>,
     /// The pre-rescan Bitcoin Core coverage probe in flight.
     pub core_testing: bool,
-    /// The wallet that probe is for: its reply continues a rescan only for that wallet.
-    pub core_test_wallet: Option<String>,
+    /// Only the wallet and backend checked by the probe can use its result.
+    core_test_wallet: Option<Box<actions::SyncTarget>>,
     pub sync_error: Option<String>,
     /// An untrusted or changed backend certificate behind the last sync error: offers the
     /// explicit trust dialog for the wallet's backend.
@@ -489,14 +530,20 @@ pub fn editing_or_reviewing(a: &App) -> bool {
         || d.addresses.export.is_some()
         || addresses::exposure::modal(&d.addresses)
         || !d.selected.is_empty()
-        || d.signers.is_some()
+        || d.roster.is_some()
 }
 
 pub fn sync_running(app: &App) -> bool {
+    sync_running_for(app, &app.wallets.detail.wallet)
+}
+
+/// The cached exchange card can belong to a page we already left.
+pub(super) fn sync_running_for(app: &App, wallet: &str) -> bool {
     super::watch::running(app)
         || app.wallets.detail.syncing
+        || app.wallets.detail.reconnect.is_some()
         || app.busy.syncing
-        || crate::wallets::add::exchange::sync_pending(app)
+        || crate::wallets::add::exchange::pending_for(app, wallet)
 }
 
 /// The Status card's Sync now (network egress, only from a press): an exchange wallet syncs
@@ -524,21 +571,14 @@ pub fn fiat(app: &App) -> (String, f64) {
     }
 }
 
-/// `eurRateMissing`.
+/// List, store subtotals and detail must use the same quote as the displayed amount.
 pub fn rate_missing(app: &App) -> bool {
-    app.snapshot()
-        .map(|s| {
-            let book = s
-                .market_rate
-                .as_ref()
-                .and_then(|m| m.fiat_currency.clone())
-                .unwrap_or_else(|| "EUR".into())
-                .to_uppercase();
-            s.price_eur <= 0.0
-                || s.price_eur.is_nan()
-                || (book == "EUR" && s.fiat.completeness.market_rate_missing)
-        })
-        .unwrap_or(true)
+    let Some(s) = app.snapshot() else { return true };
+    let book = s.book_currency();
+    s.fiat_currency() != book
+        || crate::overview::assets::btc_rate(s).is_none()
+        // Only EUR and USD have dedicated fallback prices in the snapshot.
+        || (!matches!(book.as_str(), "EUR" | "USD") && s.market_rate_value().is_none())
 }
 
 /// `formatBtc`: `₿ X.XXXXXXXX`, optionally signed with `+ ` / `− `.
@@ -558,20 +598,29 @@ pub fn count(n: f64) -> String {
 }
 
 impl State {
+    pub(super) fn invalidate_page_reads(&mut self) {
+        self.page_reads.clear();
+        self.tx_first = None;
+        self.tx_fetch = None;
+        self.pages.cancel();
+        self.history.cancel_pending();
+    }
+
     /// Leaving the wallet's page: `ConnectionDetail`'s `useState`s (tab, paging, sort, range,
     /// menus, the edit / delete / reveal / rollback dialogs, the last sync error and its
-    /// certificate offer) start over. The reads stay (React Query shows them on the next visit
-    /// while refetching), as do the flags of a sync or probe still in flight.
+    /// certificate offer) start over. Keep completed reads and the flags of a sync or probe
+    /// still in flight. Drop outstanding page reads and retry them on return.
     pub fn leave(&mut self) {
         let k = std::mem::take(self);
         *self = State {
-            pages: k.pages.without_request(),
             wallet: k.wallet,
+            list_only: k.list_only,
             generation: k.generation,
-            recent: k.recent,
+            resume_reads: k.resume_reads || !k.page_reads.is_empty(),
+            pages: k.pages.without_request(),
             txs: k.txs,
+            tx_interrupted: k.tx_interrupted || k.tx_first.is_some(),
             tx_cursor: k.tx_cursor,
-            tx_fetch: k.tx_fetch,
             dash: k.dash,
             utxos: k.utxos,
             history: k.history.leave(),
@@ -582,10 +631,10 @@ impl State {
             syncing: k.syncing,
             sync_wallet: k.sync_wallet,
             core_testing: k.core_testing,
-            core_test_wallet: k.core_test_wallet,
             dialogs: k.dialogs,
             asked: k.asked,
             archives: k.archives,
+            source_changes: k.source_changes,
             tx_visible: txs::PAGE,
             utxo_visible: coins::PAGE,
             ..State::default()
@@ -605,9 +654,9 @@ pub(crate) fn mode_changed(a: &mut App) {
     d.queue = Default::default();
     d.selected.clear();
     d.policy = Default::default();
-    d.roster = Default::default();
+    d.roster = None;
     d.proofs = Default::default();
-    signers::request_policy(a);
+    roster::request_policy(a);
 }
 
 // ---- Reads -----------------------------------------------------------------------------------
@@ -618,136 +667,173 @@ fn send_reads(app: &mut App, id: &str) {
         draft::close(app);
         app.wallets.detail.queue = Default::default();
     }
-    app.wallets.detail.saved = None;
-    app.wallets.detail.after_policy = None;
-    app.wallets.detail.address_index = None;
-    app.wallets.detail.offsets = Default::default();
-    app.wallets.detail.recent.clear();
-    addresses::clear(app);
-    app.wallets.detail.selected.clear();
-    app.wallets.detail.signers = None;
-    app.wallets.detail.output = None;
-    app.wallets.detail.policy = Default::default();
-    app.wallets.detail.roster = Default::default();
-    app.wallets.detail.pages = Default::default();
-    app.wallets.detail.proofs = Default::default();
-    signers::request_policy(app);
+    // A payment, picked coins and signature marks belong to the inventory they were read from.
+    let d = &mut app.wallets.detail;
+    d.saved = None;
+    d.offsets = Default::default();
+    d.selected.clear();
+    d.policy = Default::default();
+    d.roster = None;
+    d.proofs = Default::default();
+    roster::request_policy(app);
     app.send("ui.wallets.list", Value::Null, "wallets.detail.wallets");
-    app.send(
-        "ui.transactions.list",
-        json!({"wallet": id, "limit": RECENT_LIMIT}),
-        "wallets.detail.txs",
-    );
-    app.send(
+    txs::load(app);
+    let dashboard = app.send_ticket(
         "ui.transactions.dashboard",
         json!({"wallet": id, "period": "all", "timezone": "UTC"}),
         "wallets.detail.dash",
     );
     history::load(app);
-    app.send(
+    let utxos = app.send_ticket(
         "ui.wallets.utxos",
         json!({"wallet": id}),
         "wallets.detail.utxos",
     );
-    app.send(
+    let imports = app.send_ticket(
         "ui.imports.list",
         json!({"wallet": id}),
         "wallets.detail.imports",
     );
+    let d = &mut app.wallets.detail;
+    d.page_reads = vec![dashboard, utxos, imports];
+    d.resume_reads = false;
+    super::sources::read(app, id);
     super::checks::read_card(app, id);
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum PolicyView {
-    Addresses,
-    Signers,
-}
-
-pub(super) fn switch_view(a: &App) -> (Tab, Option<PolicyView>) {
-    if !signers::visible(a) || super::focused(a) {
-        return (Tab::Overview, None);
-    }
-    if signers::inline(a) {
-        (Tab::Overview, Some(PolicyView::Signers))
-    } else if a.wallets.detail.tab == Tab::Addresses {
-        (Tab::Overview, Some(PolicyView::Addresses))
-    } else {
-        (a.wallets.detail.tab, None)
-    }
-}
-
-/// Carry only the selected view. The target gets fresh reads and no prior task state.
-pub(super) fn switch(a: &mut App, c: &Conn, (tab, private): (Tab, Option<PolicyView>)) {
-    load(a, c);
-    if matches!(tab, Tab::Transactions | Tab::Details) || (tab == Tab::Coins && overview::active(c))
-    {
-        overview::select(a, tab);
-    } else if c.kind == "descriptor" && wallet_chain(a, c) == "bitcoin" {
-        a.wallets.detail.after_policy = private;
-    }
-}
-
-/// Starts every read the page makes on mount for `c` (all local).
-fn load(app: &mut App, c: &Conn) {
-    let id = c.id.clone();
-    // A sync or probe still out keeps its flags and its wallet: its answer then lands on the
-    // wallet it was for, and nothing new starts before it.
+/// Drop all reads and cursors together before assigning another wallet id.
+fn reset_target(app: &mut App, id: &str) {
+    // Keep an active sync bound to its wallet. A probe stays busy until its
+    // reply, but leaving its wallet cancels the rescan that would follow.
     let old = std::mem::take(&mut app.wallets.detail);
     app.wallets.detail = State {
-        wallet: id.clone(),
+        wallet: id.into(),
         generation: app.book_generation,
         tx_visible: txs::PAGE,
         utxo_visible: coins::PAGE,
         syncing: old.syncing,
         sync_wallet: old.sync_wallet,
         core_testing: old.core_testing,
-        core_test_wallet: old.core_test_wallet,
         dialogs: old.dialogs,
         asked: old.asked,
         archives: old.archives,
+        source_changes: old.source_changes,
         ..State::default()
     };
+}
+
+/// Starts every read the page makes on mount for `c` (all local).
+pub(super) fn load(app: &mut App, c: &Conn) {
+    reset_target(app, &c.id);
     app.send("status", Value::Null, "wallets.detail.status");
     app.send(
         "ui.backends.options",
         Value::Null,
         "wallets.detail.backends",
     );
-    send_reads(app, &id);
+    send_reads(app, &c.id);
 }
 
 /// The book was refreshed since the shown reads: read the wallet again, keeping the page's
 /// state. Only its own reads: starting a book refresh here would bump the generation again
 /// and loop.
 fn follow_generation(app: &mut App) -> bool {
-    if app.wallets.detail.wallet.is_empty() || app.wallets.detail.generation == app.book_generation
-    {
+    let d = &app.wallets.detail;
+    if d.wallet.is_empty() || (!d.resume_reads && d.generation == app.book_generation) {
         return false;
     }
+    addresses::clear(app);
     app.wallets.detail.generation = app.book_generation;
     let id = app.wallets.detail.wallet.clone();
     send_reads(app, &id);
     true
 }
 
-/// Re-reads after a mutation (the web invalidates every daemon query), keeping the UI state.
-pub fn reload(app: &mut App) {
-    let id = app.wallets.detail.wallet.clone();
-    if id.is_empty() {
+pub(super) fn export_open(app: &App) -> bool {
+    let d = &app.wallets.detail;
+    d.output.is_some() || d.addresses.export.is_some() || addresses::exposure::modal(&d.addresses)
+}
+
+pub(crate) fn exposure_target(a: &App, id: &str) -> bool {
+    !a.locked
+        && !a.prefs.hide_sensitive()
+        && !switching_book(a)
+        && !a.shell.settings_open
+        && !a.ov.add_open
+        && !id.is_empty()
+        && !id.contains(['/', '?', '#'])
+        && super::conn::find(a, id).is_some_and(|c| addresses::supported(a, &c))
+}
+
+/// Open the report's wallet for this visit without changing the saved switch.
+pub(crate) fn open_exposure(a: &mut App, id: &str) {
+    if a.route.path() != crate::provenance::key_exposure::ROUTE || !exposure_target(a, id) {
         return;
     }
-    if app.route.path() != "/connections" {
+    a.navigate(&format!("/connections/{id}"));
+    if let Some(c) = current(a).filter(|c| c.id == id) {
+        load(a, &c);
+        select_tab(a, Tab::Addresses);
+        addresses::exposure::enable_for_visit(a);
+    }
+}
+
+pub(super) fn select_tab(app: &mut App, tab: Tab) {
+    // Send and Receive keep the tabs: pressing one leaves the unsigned payment.
+    #[cfg(feature = "pro")]
+    if navigable(app) {
+        draft::close(app);
+    }
+    #[cfg(feature = "pro")]
+    if app.wallets.detail.tab != tab {
+        app.wallets.detail.queue.collapse();
+    }
+    addresses::clear(app);
+    let d = &mut app.wallets.detail;
+    d.hist_hover = None;
+    d.roster = None;
+    d.focused_coin = None;
+    if tab != Tab::Coins {
+        d.selected.clear();
+    }
+    if tab == Tab::Addresses {
+        if current(app).is_some_and(|c| addresses::available(app, &c)) {
+            addresses::open(app);
+        } else {
+            app.wallets.detail.tab = Tab::Transactions;
+        }
+    } else {
+        app.wallets.detail.tab = tab;
+    }
+}
+
+/// Re-reads after a mutation (the web invalidates every daemon query), keeping the UI state.
+pub fn reload(app: &mut App) {
+    if app.wallets.detail.wallet.is_empty() {
+        return;
+    }
+    reread_page(app);
+    app.refresh_reads();
+}
+
+fn reread_page(app: &mut App) {
+    let id = app.wallets.detail.wallet.clone();
+    if !id.is_empty() && app.route.path() != "/connections" {
+        addresses::clear(app);
         send_reads(app, &id);
     }
-    app.refresh_reads();
 }
 
 /// Use the same forms over the overview. Never hydrate the wallet page's
 /// transaction, graph or history views just to change a setting.
 fn list_target(app: &mut App, id: &str) {
+    if app.wallets.detail.wallet != id {
+        reset_target(app, id);
+    } else {
+        app.wallets.detail.leave();
+    }
     let d = &mut app.wallets.detail;
-    d.leave();
-    d.wallet = id.into();
+    d.list_only = true;
     d.encrypted = app.encrypted;
     d.wallets = Read::Loading;
     d.backends.clear();
@@ -765,27 +851,6 @@ pub(crate) fn review_import(app: &mut App, id: &str, batch: Value) {
         load(app, &c)
     }
     actions::open_rollback(app, batch);
-}
-/// A link from the report opens the same watch-only explorer as a wallet
-/// search. It does not change the default for later wallet visits.
-pub(crate) fn exposure_target(a: &App, id: &str) -> bool {
-    !a.locked
-        && !a.prefs.hide_sensitive()
-        && !id.is_empty()
-        && !id.contains(['/', '?', '#'])
-        && super::conn::find(a, id).is_some_and(|c| {
-            c.kind == "descriptor" && c.chain.as_deref().is_none_or(|v| v == "bitcoin")
-        })
-}
-
-pub(crate) fn open_exposure(a: &mut App, id: &str) {
-    if !exposure_target(a, id) || a.route.path() != crate::provenance::key_exposure::ROUTE {
-        return;
-    }
-    search_hit(a, id, Some(0), None);
-    if super::route_id(a).as_deref() == Some(id) && a.wallets.detail.wallet == id {
-        addresses::exposure::enable_for_visit(a);
-    }
 }
 
 /// A palette result changes the view only. It never picks coins for a payment.
@@ -807,10 +872,11 @@ pub(crate) fn search_hit(app: &mut App, id: &str, index: Option<u32>, point: Opt
     if app.wallets.detail.wallet != id || app.wallets.detail.generation != app.book_generation {
         load(app, &c);
     }
-    if point.is_none() && c.kind == "descriptor" && index.is_some() {
+    if point.is_none() && index.is_some() && addresses::available(app, &c) {
+        select_tab(app, Tab::Overview);
         addresses::open_at(app, index);
     } else {
-        overview::select(app, Tab::Coins);
+        select_tab(app, Tab::Coins);
         app.wallets.detail.focused_coin = point;
         pages::seek_coin(app);
     }
@@ -920,14 +986,22 @@ pub(crate) fn navigable(a: &App) -> bool {
 
 /// Send and Receive keep the wallet's views; a review or a signing step does not.
 #[cfg(feature = "pro")]
-fn task_views(a: &App, tk: &Tk, c: &Conn) -> Option<El> {
-    navigable(a).then(|| overview::tabs(a, tk, c, None))
+fn task_views(a: &App, cx: &Cx<App>, tk: &Tk, c: &Conn) -> Option<El> {
+    navigable(a).then(|| {
+        let width = rune::memo::layout_size("wd-strip").map_or(f32::INFINITY, |[w, _]| w);
+        col()
+            .w_full()
+            .gap(tk.section_gap())
+            .child(hero::identity(a, cx, tk, c, width, None))
+            .child(views(a, tk, c, width, None))
+    })
 }
 
-/// The wallet's name inside a task, unless the title bar already shows it.
+/// The wallet's name inside a review or a signing step, unless the title bar shows it. Send and
+/// Receive have the page's header.
 #[cfg(feature = "pro")]
 fn task_wallet(a: &App, tk: &Tk, c: &Conn) -> Option<El> {
-    (!super::named_in_title(a, c)).then(|| {
+    (!navigable(a) && !super::named_in_title(a, c)).then(|| {
         text(c.label.clone())
             .font(tk.tsm(600.))
             .color(tk.fg)
@@ -950,28 +1024,25 @@ pub(super) fn focus_proposal(a: &mut App, wallet: &str, revision: &str) -> bool 
     let d = &a.wallets.detail;
     if d.wallet != wallet
         || d.generation != a.book_generation
-        || matches!(
-            d.policy,
-            signers::Policy::Idle | signers::Policy::Pending(_)
-        )
+        || matches!(d.policy, roster::Policy::Idle | roster::Policy::Pending(_))
     {
         return false;
     }
-    overview::select(a, Tab::Transactions);
+    select_tab(a, Tab::Transactions);
     draft::queue::focus(a, revision);
     true
 }
 
+/// Reads the rows' signature marks again after a payment of this wallet was checked.
 pub(crate) fn refresh_proofs(a: &mut App, wallet: &Value) {
     if *wallet == a.wallets.detail.wallet {
         a.wallets.detail.proofs = Default::default();
-        signers::refresh(a);
     }
 }
+
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    if !signers::visible(app) {
+    if !roster::visible(app) {
         app.wallets.detail.saved = None;
-        app.wallets.detail.after_policy = None;
         app.wallets.detail.address_index = None;
     }
     #[cfg(feature = "pro")]
@@ -981,23 +1052,30 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         draft::close(app);
         return true;
     }
-    if addresses::poll(app, tx) || descriptor::poll(app, tx) || signers::poll(app, tx) {
+    if roster::poll(app, tx) {
         return true;
     }
-    let Some(c) = current(app) else { return false };
+    let mut changed = descriptor::poll(app, tx);
+    let Some(c) = current(app) else {
+        return changed;
+    };
     actions::take_pending_copy(app, tx);
-    let mut changed = false;
     #[cfg(feature = "pro")]
     {
         changed |= app.prefs.experimental_pro && draft::poll(app, tx);
     }
-    if app.wallets.detail.wallet != c.id {
+    if app.wallets.detail.list_only || app.wallets.detail.wallet != c.id {
         load(app, &c);
         changed = true;
     } else {
         changed |= follow_generation(app) || history::resume(app);
+        let detail = &app.wallets.detail;
+        if (detail.tx_interrupted || detail.txs.loading()) && detail.tx_first.is_none() {
+            txs::load(app);
+            changed = true;
+        }
     }
-    changed |= signers::request_policy(app);
+    changed |= roster::request_policy(app);
     changed |= proofs::poll(app, &c);
 
     if let Some((_, until)) = app.wallets.detail.copied
@@ -1021,6 +1099,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= super::sources::poll(app, &c);
     changed |= super::checks::poll(app, &c);
+    changed |= signers::poll(app);
+    changed |= keys::poll(app);
+    if app.wallets.detail.tab == Tab::Addresses && !addresses::available(app, &c) {
+        addresses::clear(app);
+        changed = true;
+    } else {
+        changed |= addresses::poll(app, tx);
+    }
     changed
 }
 
@@ -1047,14 +1133,26 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("wallets.detail.") {
         return;
     }
+    if matches!(
+        tag,
+        "wallets.detail.dash" | "wallets.detail.utxos" | "wallets.detail.imports"
+    ) {
+        let Some(i) = app
+            .wallets
+            .detail
+            .page_reads
+            .iter()
+            .position(|t| t.answers(app))
+        else {
+            return;
+        };
+        app.wallets.detail.page_reads.swap_remove(i);
+    }
     let d = &mut app.wallets.detail;
     match tag {
-        "wallets.detail.policy" => signers::policy_reply(app, r),
+        "wallets.detail.policy" => roster::policy_reply(app, r),
         descriptor::TAG => descriptor::reply(app, r),
         proofs::TAG => proofs::reply(app, r),
-        addresses::TAG => addresses::reply(app, r),
-        addresses::exposure::TAG => addresses::exposure::reply(app, r),
-        addresses::export::TAG => addresses::export::reply(app, r),
         "wallets.detail.list_edit" => list_edit_reply(app, r),
         // A late wallet-page read must not replace the list dialog's own data.
         "wallets.detail.status" | "wallets.detail.backends" | "wallets.detail.wallets"
@@ -1082,42 +1180,31 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .unwrap_or_default()
             })
         }
-        "wallets.detail.txs" => {
-            d.proofs = Default::default();
-            d.txs = read_of(r, |v| {
-                v.get("txs")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default()
-            });
-            d.recent = d
-                .txs
-                .ready()
-                .into_iter()
-                .flatten()
-                .take(4)
-                .cloned()
-                .collect();
-            d.tx_cursor = next_cursor(r);
-            // A page asked for after the rows this read replaced would follow the old ones.
-            d.tx_fetch = None;
-        }
-        "wallets.detail.txs_more" => txs::on_more(app, r),
         "wallets.detail.page" => {
             pages::reply(app, r);
             pages::seek_coin(app);
         }
+        "wallets.detail.txs" => {
+            d.proofs = Default::default();
+            txs::on_first(app, r)
+        }
+        "wallets.detail.txs_more" => txs::on_more(app, r),
         #[cfg(feature = "pro")]
         draft::TAG | draft::RATE_TAG | draft::POOL_TAG if app.prefs.experimental_pro => {
             draft::on_reply(app, r)
         }
-        signers::TAG => signers::on_reply(app, r),
-        signers::ROSTER => signers::roster_reply(app, r),
+        roster::TAG => roster::on_reply(app, r),
+        addresses::TAG => addresses::reply(app, r),
+        signers::TAG => signers::reply(app, r),
+        keys::TAG => keys::reply(app, r),
+        addresses::exposure::TAG => addresses::exposure::reply(app, r),
+        addresses::export::TAG => addresses::export::reply(app, r),
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
         "wallets.detail.archive" => archive::on_reply(app, r),
         history::TAG => history::reply(app, r),
         "wallets.detail.utxos" => {
             d.selected.clear();
+            d.pages.reset_coins();
             d.utxos = read_of(r, Value::clone);
             #[cfg(feature = "pro")]
             d.queue.can_send.take();
@@ -1155,6 +1242,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         crate::settings::certtrust::close(app, &CERT_HOST);
         return true;
     }
+    if matches!(ev.key, Key::Escape) && keys::close(app) {
+        return true;
+    }
     let d = &mut app.wallets.detail;
     if matches!(ev.key, Key::Escape) {
         #[cfg(feature = "pro")]
@@ -1166,20 +1256,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if d.draft.take().is_some() {
             return true;
         }
-        if addresses::exposure::dismiss(&mut d.addresses) {
+        if d.addresses.export.take().is_some() || addresses::exposure::dismiss(&mut d.addresses) {
             return true;
-        }
-        if d.addresses.export.take().is_some() || d.output.take().is_some() {
-            return true;
-        }
-        if d.view_menu {
-            d.view_menu = false;
-            return true;
-        }
-        if d.signers.take().is_some() {
-            return true;
-        }
-        if let Some(p) = d.date_picker.take() {
+        } else if let Some(p) = d.date_picker.take() {
             tx.focus(p.key, true);
         } else if d.select.is_some() {
             d.select = None;
@@ -1193,9 +1272,14 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             d.delete = None;
         } else if d.archive.is_some() {
             d.archive = None;
+        } else if d.output.is_some() {
+            d.output = None;
         } else if d.reveal.is_some() {
             d.reveal = None;
         } else {
+            if d.roster.take().is_some() {
+                return true;
+            }
             #[cfg(feature = "pro")]
             if d.queue.collapse() {
                 return true;
@@ -1208,7 +1292,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn position_key(a: &App) -> &'static str {
-    if signers::inline(a) {
+    if roster::inline(a) {
         "signers"
     } else {
         a.wallets.detail.tab.key()
@@ -1216,7 +1300,7 @@ fn position_key(a: &App) -> &'static str {
 }
 
 pub(crate) fn track_position(a: &App, main: El) -> El {
-    if !signers::visible(a) || a.wallets.detail.wallet.is_empty() || signers::editing(a) {
+    if !roster::visible(a) || a.wallets.detail.wallet.is_empty() || roster::editing(a) {
         return main;
     }
     let offsets = a.wallets.detail.offsets.clone();
@@ -1247,8 +1331,8 @@ pub fn prime(app: &mut App, c: &Conn) {
     super::sources::poll(app, c);
     super::common::settle(app);
     if crate::app::flag(rune::extra_args(), "--tab").as_deref() == Some("details") {
-        overview::select(app, Tab::Details);
-        if signers::request_roster(app) {
+        select_tab(app, Tab::Details);
+        if signers::poll(app) {
             super::common::settle(app);
         }
     }
@@ -1268,45 +1352,21 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         .padding(tk.page_pad())
         .gap(tk.section_gap())
         .fill(tk.background);
+    let tab = app.wallets.detail.tab.for_connection(c);
     let workspace = overview::active(c);
-    let home = workspace && app.wallets.detail.tab == Tab::Overview && !signers::inline(app);
-    let show_source = workspace && !signers::inline(app) && app.wallets.detail.tab == Tab::Details;
-    let tabs = !c.is_backend() && super::tree::allowed(app);
-    if tabs {
-        let more = show_source.then(|| hero::more(app, tk, layer, c));
-        page = page.child(overview::tabs(app, tk, c, more));
-    }
-    // Details already shows the network, last sync and balance evidence.
-    if !tabs || !show_source {
-        let heading = hero::header(app, cx, tk, layer, c, width);
-        page = page.child(if home {
-            overview::summary(app, tk, c, width, heading)
-        } else {
-            heading
-        });
-    }
-    if app.wallets.detail.tab == Tab::Addresses && !signers::inline(app) {
-        page = page.children(files::card(
-            app,
-            tk,
-            &[files::Kind::Addresses, files::Kind::SignedAddresses],
-        ));
-    }
-    if !workspace {
-        page = page.child(hero::hero(app, tk, c, width));
-    }
-    // The bell collects issues. Keep their explanations and recovery actions in Details.
+    page = page.child(hero::header(app, cx, tk, layer, c, width));
+    // Status: how far the source reaches and the one action that fixes it, then each item that
+    // needs attention (no backend, the sync error, a balance check, review and prices) as one
+    // row; a matching stored balance check adds a quiet row. Only the reconciliation's figures
+    // keep a card of their own.
     let archived = actions::is_deprecated(app, c);
     // Refresh all still includes an archived wallet until its first sync (and after a book
     // reset clears it): until then it keeps the no-backend row and Sync now.
     let retired = archived && retired_from_sync(c);
-    let mut notes = notices::all(app, tk, c, retired, width);
+    let notes = notices::all(app, tk, c, retired, width);
     let mut rows: Vec<El> = Vec::new();
-    // Keep source coverage and its attestation controls with the connection
-    // details. The balance itself keeps a compact discrepancy indicator.
-    let coverage = (!workspace || show_source)
-        .then(|| super::sources::section(app, tk, c, !notes.backend_missing && !retired, archived))
-        .flatten();
+    let coverage =
+        super::sources::section(app, tk, c, !notes.backend_missing && !retired, archived);
     let header = coverage.map(|(header, row)| {
         rows.push(row);
         header
@@ -1315,25 +1375,58 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     // panel above already says when the wallet last synced.
     let quiet =
         rows.len() == usize::from(header.is_some()) && !super::sources::needs_attention(app, c);
-    if !workspace || show_source {
+    rows.extend(archive::status_rows(app, tk, c));
+    rows.extend(keys::status_rows(app, tk));
+    // Keep sync failures, certificate checks and backend setup actionable
+    // directly on the tab where the user tried to refresh.
+    let details = workspace && tab == Tab::Details;
+    let sync = if workspace && !details && !notes.sync_rows.is_empty() {
+        Some(status_card(tk, None, notes.sync_rows))
+    } else {
         rows.extend(notes.sync_rows);
-        if app.wallets.detail.tab != Tab::Details {
-            rows.extend(
-                super::checks::notice(app, tk, c, show_checks)
-                    .or_else(|| super::checks::confirmed(app, tk, c, show_checks)),
-            );
-        }
-        rows.extend(notes.attention_rows);
+        None
+    };
+    let notice = super::checks::notice(app, tk, c, show_checks);
+    if !workspace || details {
+        rows.extend(notice.or_else(|| super::checks::confirmed(app, tk, c, show_checks)));
+    } else {
+        rows.extend(notice);
     }
-    // On the overview the quiet pending count sits beside recent transactions.
-    if !workspace && let Some(label) = notes.pending.take() {
-        rows.push(notices::pending_row(tk, label));
-    }
+    rows.extend(notes.attention_rows);
     let quiet = quiet && rows.len() == usize::from(header.is_some());
     let mut status =
-        (!rows.is_empty() && (!quiet || show_source)).then(|| status_card(tk, header, rows));
-    if !show_source {
-        page = page.children(status.take());
+        (!rows.is_empty() && (!quiet || details)).then(|| status_card(tk, header, rows));
+    let keys_open = roster::inline(app);
+    if workspace {
+        let shortcut = (!details && (status.is_some() || !notes.cards.is_empty())).then(|| {
+            // What the coverage row on Details says, on hover.
+            let coverage = super::sources::coverage_warning(app, c).map(|(text, _)| text);
+            let label = if !notes.cards.is_empty() {
+                t("connections:detail.balanceGap")
+            } else {
+                t("connections:detail.statusShortcut")
+            };
+            crate::ui::button::button(
+                tk,
+                "wd-status-link",
+                crate::ui::button::Variant::Ghost,
+                crate::ui::button::Size::Sm,
+                Some(&I::TRIANGLE_ALERT),
+                &label,
+                true,
+            )
+            .help(coverage.unwrap_or(label))
+            .on_press(show_checks)
+        });
+        page = page.child(views(app, tk, c, width, shortcut));
+        if tab == Tab::Overview {
+            page = page.child(overview::summary(app, tk, c, width));
+        }
+        page = page.children(sync);
+    } else {
+        page = page
+            .child(hero::hero(app, tk, c, width).key("wd-wallet-balance"))
+            .children(status.take());
     }
     if exchange_kind(app, c).is_some() {
         page = page.child(crate::wallets::add::exchange::sync_card(
@@ -1344,45 +1437,72 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
             sync_running(app) && !crate::wallets::add::exchange::sync_pending(app),
         ));
     }
-    if !workspace || show_source || app.wallets.detail.tab == Tab::Addresses {
+    if !workspace || (details && !keys_open) {
         page = page.children(notes.cards);
     }
-    if c.is_backend() {
-        page = page.child(txs::tabs(app, tk, c));
+    if !overview::active(c) {
+        page = page.child(txs::tabs(app, tk, c, width));
     }
-    let view = position_key(app);
-    let section = col()
-        .key(format!("wd-section-{view}"))
-        .w_full()
-        .gap(tk.section_gap());
-    let section = if let Some(keys) = signers::mount(app, tk, layer, width) {
-        section.child(keys)
-    } else {
-        match app.wallets.detail.tab {
-            Tab::Overview if home => section
-                .child(overview::activity(app, tk, c, width, notes.pending).key("wd-activity")),
-            Tab::Overview | Tab::Transactions => {
-                section.child(txs::panel(app, tk, c, width).key("wd-transactions"))
-            }
-            Tab::Coins => section.children(coins::panel(app, tk, width)),
-            Tab::Addresses => section.child(addresses::panel(app, tk, width).key("wd-addresses")),
-            Tab::Details => section.children(info::panel(app, tk, c, width, status)),
-        }
+    #[cfg(feature = "pro")]
+    if tab == Tab::Addresses {
+        page = page.children(files::card(app, tk, &[files::Kind::SignedAddresses]));
+    }
+    page = match tab {
+        // The open key workspace takes the place of the Details tab.
+        _ if keys_open => page.children(roster::panel(app, tk, layer)),
+        Tab::Overview => page.child(overview::activity(app, tk, c, width, notes.pending)),
+        Tab::Transactions => page.child(txs::panel(app, tk, c, width).key("wd-transactions")),
+        Tab::Coins => page.children(coins::panel(app, tk, width)),
+        Tab::Addresses => page.child(addresses::panel(app, tk, width)),
+        Tab::Details => page.children(info::panel(app, tk, c, width, status)),
     };
-    page = page.child(section);
     dialogs::mount(app, tk, layer, c);
+    descriptor::dialog(app, tk, layer, c);
     addresses::exposure::mount(app, tk, layer);
     addresses::export::mount(app, tk, layer);
     #[cfg(feature = "pro")]
-    {
-        if app.prefs.experimental_pro {
-            draft::mount(app, tk, layer);
-        }
+    if app.prefs.experimental_pro {
+        draft::mount(app, tk, layer);
     }
     archive::mount(app, tk, layer, c);
+    keys::mount(app, tk, layer, c);
     super::sources::mount(app, tk, layer);
     super::checks::mount(app, tk, layer);
     page
+}
+
+/// The tabs with what stands beside them: Receive and Send in Pro, and the way to Details while
+/// something there needs a look.
+fn views(app: &App, tk: &Tk, c: &Conn, width: f32, shortcut: Option<El>) -> El {
+    #[cfg(feature = "pro")]
+    let payments = overview::payment_actions(app, tk, c);
+    #[cfg(not(feature = "pro"))]
+    let payments: Option<El> = None;
+    if width >= tk.r(58.) {
+        // The tabs split onto a second line before they run into the buttons.
+        let room = if payments.is_some() {
+            width - tk.r(15.)
+        } else {
+            width
+        };
+        row()
+            .key("wd-strip")
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.5))
+            .child(txs::tabs(app, tk, c, room).w(0.).grow(1.))
+            .children(shortcut)
+            .children(payments)
+    } else {
+        col()
+            .key("wd-strip")
+            .w_full()
+            .items_start()
+            .gap(tk.r(0.35))
+            .child(txs::tabs(app, tk, c, width))
+            .children(payments)
+            .children(shortcut)
+    }
 }
 
 /// Whether Refresh all skips an archived wallet: only once it has synced
@@ -1413,7 +1533,7 @@ fn status_card(tk: &Tk, header: Option<El>, rows: Vec<El>) -> El {
 
 /// Where the Status card's balance rows lead: the Details tab lists every check.
 fn show_checks(a: &mut App) {
-    overview::select(a, Tab::Details);
+    select_tab(a, Tab::Details);
 }
 
 /// `ScreenSkeleton titleWidth="w-44"` while the snapshot loads.
@@ -1545,18 +1665,21 @@ fn open_by_label(a: &mut App, label: &str) {
 #[cfg(test)]
 pub fn scene_wallet(scene: &str) -> Option<&'static str> {
     (scene.starts_with("wallets-detail-long")
-        || matches!(scene, "wallets-local-checks" | "wallets-local-metadata")
+        || scene.starts_with("wallets-detail-signers")
+        || scene.starts_with("wallets-detail-sources")
         || matches!(
             scene,
-            "wallets-pro-addresses"
-                | "wallets-address-exposure"
-                | "wallets-pro-change"
-                | "wallets-pro-address-export"
-                | "wallets-workspace-addresses"
+            "wallets-detail-spending-exposure" | "wallets-local-checks" | "wallets-local-metadata"
         )
         || matches!(
             scene,
-            "wallets-pro-rbf" | "wallets-pro-rbf-sign" | "wallets-pro-cpfp" | "wallets-pro-spend"
+            "wallets-pro-addresses"
+                | "wallets-pro-change"
+                | "wallets-pro-address-export"
+                | "wallets-pro-rbf"
+                | "wallets-pro-rbf-sign"
+                | "wallets-pro-cpfp"
+                | "wallets-pro-spend"
         ))
     .then_some(SPENDING)
 }
@@ -1710,26 +1833,11 @@ pub(super) fn scene_policy(a: &mut App) {
     scene_policy_for(a, SPENDING, "Treasury");
 }
 
-pub(crate) fn scene_spending_history(a: &mut App, empty: bool, proposal: bool) -> Option<String> {
-    scene_policy_for(a, "Treasury 2020", "Treasury 2020");
-    a.wallets.detail.tab = Tab::Transactions;
-    if !empty {
-        proofs::scene_markers(a, proposal);
-    }
-    a.wallets
-        .detail
-        .txs
-        .ready()?
-        .iter()
-        .find_map(super::payment_identity)
-        .map(|(id, _)| id.to_owned())
-}
-
 pub(super) fn scene_account_activity(a: &mut App, rows: Vec<Value>) {
     let d = &mut a.wallets.detail;
-    d.txs = Read::Ready(rows.clone());
+    d.pages.reset_transactions(&rows, None);
+    d.txs = Read::Ready(rows);
     d.tx_cursor = None;
-    d.recent = rows;
     d.dash = Read::Ready(json!({"summary":{}}));
     d.history = history::History::scene(json!({"rows":[
             {"asset":"BTC","period_start":"2026-10-01","quantity":0.03379734},
@@ -1768,7 +1876,7 @@ fn scene_policy_for(a: &mut App, label: &str, shown: &str) {
     a.wallets.sources.read = Read::Ready(
         json!({"sources":[{"wallet_id":id,"freshness_state":"current","source_mode":"live","covered_from":"2017-08-31","covered_through":"2026-12-12","live":{}}]}),
     );
-    d.policy = signers::Policy::Ready {
+    d.policy = roster::Policy::Ready {
         required: 2,
         total: 3,
     };
@@ -1841,6 +1949,30 @@ fn cert_failure(a: &mut App, problem: crate::settings::certtrust::Problem) {
             }
         }
     }
+}
+
+/// The bundled demo uses an address list for Spending. Give only the
+/// synthetic scene's connection the descriptor tabs its sample rows need.
+fn open_as_descriptor(a: &mut App) {
+    open_wallet(a, SPENDING);
+    if let Some(wallet) = a
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data["connections"].as_array_mut())
+        .and_then(|rows| rows.iter_mut().find(|c| c["id"] == a.wallets.detail.wallet))
+    {
+        wallet["kind"] = json!("descriptor");
+    }
+}
+
+fn sources_scene(a: &mut App, missing: bool, twice: bool) {
+    open_as_descriptor(a);
+    keys::scene(a, missing, twice);
+}
+
+fn signers_scene(a: &mut App) {
+    open_as_descriptor(a);
+    signers::scene(a);
 }
 
 pub const SCENES: &[crate::app::Scene] = &[
@@ -1955,14 +2087,6 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_policy(a);
         proofs::scene(a);
     }),
-    ("wallets-workspace-tx", |a| {
-        scene_policy(a);
-        signers::scene_transaction(a);
-    }),
-    ("wallets-workspace-verified", |a| {
-        scene_policy(a);
-        signers::scene_result(a);
-    }),
     ("wallets-local-checks", |a| {
         scene_policy(a);
         local::scene(a, false);
@@ -1973,25 +2097,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-workspace-signers", |a| {
         scene_policy(a);
-        signers::scene_manage(a, false);
+        roster::scene_manage(a, false);
     }),
     #[cfg(feature = "pro")]
     ("wallets-pro-signer-test", |a| {
         scene_policy(a);
-        signers::health::scene(a);
-    }),
-    ("wallets-workspace-history", |a| {
-        scene_policy(a);
-        signers::scene(a);
-    }),
-    ("wallets-address-exposure", |a| {
-        scene_policy(a);
-        addresses::exposure::scene(a);
-    }),
-    ("wallets-workspace-addresses", |a| {
-        scene_policy(a);
-        a.prefs.experimental_pro = false;
-        addresses::scene(a);
+        roster::health::scene(a);
     }),
     ("wallets-workspace-switch", |a| {
         scene_policy(a);
@@ -2068,20 +2179,15 @@ pub const SCENES: &[crate::app::Scene] = &[
     #[cfg(feature = "pro")]
     ("wallets-pro-manage", |a| {
         scene_policy(a);
-        signers::scene_manage(a, false);
+        roster::scene_manage(a, false);
     }),
     ("wallets-config-device", |a| {
         scene_policy(a);
-        signers::scene_device(a);
+        roster::scene_device(a);
     }),
     ("wallets-pro-config", |a| {
         scene_policy(a);
-        signers::scene_manage(a, true);
-    }),
-    #[cfg(feature = "pro")]
-    ("wallets-pro-history", |a| {
-        scene_policy(a);
-        signers::scene(a);
+        roster::scene_manage(a, true);
     }),
     #[cfg(feature = "pro")]
     ("wallets-pro-recipient", |a| {
@@ -2258,11 +2364,43 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_payment(a, 3);
     }),
     ("wallets-detail-spending", |a| open_by_label(a, SPENDING)),
+    ("wallets-detail-spending-addresses", |a| {
+        open_by_label(a, SPENDING);
+        addresses::scene(a);
+    }),
+    ("wallets-detail-spending-exposure", |a| {
+        open_as_descriptor(a);
+        addresses::exposure::scene(a);
+    }),
+    ("wallets-detail-spending-address-export", |a| {
+        open_by_label(a, SPENDING);
+        addresses::scene(a);
+        addresses::export::open(a);
+    }),
     ("wallets-detail-spending-coins", |a| {
         with_tab(a, SPENDING, Tab::Coins)
     }),
     ("wallets-detail-spending-details", |a| {
         with_tab(a, SPENDING, Tab::Details)
+    }),
+    // SYNTHETIC: the demo wallet as a 2-of-3 descriptor account.
+    ("wallets-detail-signers", signers_scene),
+    ("wallets-detail-signers-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        signers_scene(a);
+    }),
+    // SYNTHETIC: the demo wallet as a Wasabi wallet with a history and keys.
+    ("wallets-detail-sources", |a| sources_scene(a, false, false)),
+    ("wallets-detail-sources-missing", |a| {
+        sources_scene(a, true, true)
+    }),
+    ("wallets-detail-sources-add", |a| {
+        sources_scene(a, true, false);
+        keys::open_add(a);
+    }),
+    ("wallets-detail-sources-merge", |a| {
+        sources_scene(a, false, true);
+        keys::open_merge(a);
     }),
     ("wallets-detail-liquid", |a| open_by_label(a, LIQUID)),
     ("wallets-detail-liquid-coins", |a| {
@@ -2365,9 +2503,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         let mut batch = a.wallets.detail.imports.last().cloned().unwrap_or_default();
         batch["source_filename"] =
             "KrakenLedgerExport_FullYearStatement_Account0042_NotaryVaultVienna_2025.csv".into();
+        batch["import_review"] = json!({"reason":"csv_bom", "rows":1});
         a.wallets.detail.rollback = Some(Rollback {
             batch,
-            plan: None,
+            plan: Some(json!({"custody_legs_detached": 2, "reimport_ranges_cleared": 1})),
             plan_pending: false,
             pending: false,
             error: None,
@@ -2522,54 +2661,7 @@ mod transient_tests {
     use super::*;
 
     #[test]
-    fn private_tabs_wait_for_the_destination_and_respect_later_navigation() {
-        use crate::app::{
-            Privacy, Route,
-            tests::{answer, inject_ticket},
-        };
-        for case in ["addresses", "signers", "cancel", "mask", "other"] {
-            let mut a = crate::app::tests::quiet_app();
-            a.locked = false;
-            a.prefs.privacy = Privacy::Normal;
-            a.route = Route("/connections/w".into());
-            a.reads.insert("ui.overview.snapshot".into(), crate::scene_reply(
-                serde_json::json!({"connections":[{"id":"w","kind":"descriptor","label":"Test"}]}),None));
-            let (id, ticket) = inject_ticket(&mut a, INSPECTION, "wallets.detail.policy");
-            let d = &mut a.wallets.detail;
-            d.wallet = "w".into();
-            d.generation = a.book_generation;
-            d.policy = signers::Policy::Pending(ticket);
-            d.after_policy = Some(if case == "signers" {
-                PolicyView::Signers
-            } else {
-                PolicyView::Addresses
-            });
-            if case == "cancel" {
-                overview::select(&mut a, Tab::Overview);
-            }
-            if case == "mask" {
-                a.prefs.privacy = Privacy::HideAll;
-            }
-            let wallet = if case == "other" { "wrong" } else { "w" };
-            answer(
-                &mut a,
-                &id,
-                INSPECTION,
-                serde_json::json!({"wallet":wallet,"required":1,"total":1}),
-            );
-            a.pump();
-            assert_eq!(
-                a.wallets.detail.tab == Tab::Addresses,
-                case == "addresses",
-                "{case}"
-            );
-            assert_eq!(signers::inline(&a), case == "signers", "{case}");
-            assert!(a.wallets.detail.after_policy.is_none());
-        }
-    }
-
-    #[test]
-    fn switching_wallets_never_carries_over_selected_coins_or_address_index() {
+    fn another_wallet_never_gets_the_picked_coins_or_the_address_index() {
         let mut a = crate::app::tests::quiet_app();
         a.wallets.detail.selected.insert("coin:0".into(), 10000);
         a.wallets.detail.address_index = Some(42);
@@ -2578,10 +2670,24 @@ mod transient_tests {
             kind: "address".into(),
             ..Default::default()
         };
-        switch(&mut a, &c, (Tab::Coins, None));
+        load(&mut a, &c);
+        select_tab(&mut a, Tab::Coins);
         assert_eq!(a.wallets.detail.tab, Tab::Coins);
         assert!(a.wallets.detail.selected.is_empty());
         assert_eq!(a.wallets.detail.address_index, None);
+    }
+
+    #[test]
+    fn another_tab_drops_the_picked_coins_and_closes_the_key_workspace() {
+        let mut a = crate::app::tests::quiet_app();
+        a.wallets.detail.selected.insert("a:0".into(), 12);
+        roster::scene_manage(&mut a, false);
+        select_tab(&mut a, Tab::Coins);
+        assert!(a.wallets.detail.roster.is_none());
+        assert_eq!(a.wallets.detail.selected.len(), 1);
+        select_tab(&mut a, Tab::Overview);
+        assert!(a.wallets.detail.selected.is_empty());
+        assert_eq!(a.wallets.detail.tab, Tab::Overview);
     }
 
     /// Codex on #1002: Edit from the row menu opens the Edit form only once the wallet's
@@ -2686,12 +2792,14 @@ mod transient_tests {
             "id": "x", "label": "Kraken", "kind": "kraken", "backend": {"name": "kraken"}
         })]);
         sync_now(&mut app);
-        let ex = &app.wallets.add.exchange;
         assert!(
-            ex.syncs.iter().any(|(w, _, _)| w == "x"),
+            app.sent.iter().any(|(kind, args)| kind == "ui.connections.exchange.sync" && args["wallet"] == "x"),
             "the exchange sync was sent"
         );
         assert!(!app.wallets.detail.syncing, "not the generic wallet sync");
+        assert!(sync_running(&app));
+        app.wallets.detail.wallet = "another".into();
+        assert!(!sync_running(&app), "another wallet is still usable");
     }
 
     /// A book refresh re-reads the open wallet once and starts no refresh of its own (which

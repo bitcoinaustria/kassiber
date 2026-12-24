@@ -68,9 +68,14 @@ pub(crate) fn notice(
             .on_press(move |app: &mut App| match &action {
                 Action::Route(path) => app.navigate(path),
                 Action::Collateral(id) => {
+                    if app.locked || app.switching() {
+                        return;
+                    }
                     app.navigate("/transactions");
-                    crate::transactions::open_detail(app, id, "classify");
-                    crate::txdetail::collateral::start(app);
+                    if app.route.path() == "/transactions" {
+                        crate::transactions::open_detail(app, id, "classify");
+                        crate::txdetail::collateral::start(app);
+                    }
                 }
             }),
         );
@@ -128,4 +133,51 @@ pub(crate) fn inbox(tk: &Tk, state: &CoreReadiness) -> Option<El> {
         }
     };
     Some(notice(tk, "rv-report", "", &t(detail), None, None))
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn inbox_opens_only_the_affected_collateral_entry_for_review() {
+    let size = (720., 400.);
+    let desktop = rune::App::new(rune::AppSpec::<App> {
+        fonts: crate::FONTS,
+        families: (crate::sans_stack(), crate::MONO),
+        setup: Some(crate::setup),
+        ..rune::AppSpec::new(
+            "Kassiber",
+            size,
+            || {
+                let mut app = crate::app::tests::quiet_app();
+                app.onboarding.identity = Some(Default::default());
+                app.locked = false;
+                app.route = crate::app::Route("/review".into());
+                app.review.rv.readiness = CoreReadiness::parse(&serde_json::json!({
+                    "ready":false,"blockers":[
+                        {"id":"sync_failed","transaction_id":"unrelated"},
+                        {"id":"loan_return_unresolved","transaction_id":"back","group_count":2}
+                    ]
+                }));
+                app
+            },
+            |app, _| inbox(&app.tk(), &app.review.rv.readiness).unwrap(),
+        )
+    });
+    let mut rt = desktop.headless_runtime(size, rune::Env::new(true, 1.));
+    rt.frame(1. / 60.);
+    assert!(rt.find("rv-report-0-open").is_none());
+    let (x, y) = rt.find("rv-report-1-open").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.route.path(), "/transactions");
+    let detail = rt.state.detail.open.as_ref().unwrap();
+    assert_eq!(detail.query, "back");
+    assert_eq!(detail.tab, crate::txdetail::Tab::Classify);
+    assert!(detail.collateral_first);
+    assert!(
+        !rt.state
+            .sent
+            .iter()
+            .any(|(kind, _)| kind == "ui.loans.apply")
+    );
 }

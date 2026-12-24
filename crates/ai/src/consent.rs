@@ -45,17 +45,35 @@ pub fn once_only(tool: &str) -> bool {
     ONCE_ONLY_CONSENT.contains(&tool) || explicit_confirmation(tool)
 }
 
+/// These two disclosures share the user's decision for one answer.
 pub fn book_set_read(tool: &str) -> bool {
     crate::provenance::CROSS_BOOK_TOOLS.contains(&tool)
 }
 
-/// Sensitive disclosures and ownership decisions always require a click.
+/// Local wallet details a provider sees only with full agent access and the
+/// user's confirmation of each call. MCP also pins the book by its IDs.
+pub const PRIVATE_WALLET_READS: [&str; 3] = [
+    "ui.wallets.addresses",
+    "ui.transactions.signatures",
+    "ui.wallets.signers",
+];
+
+pub fn private_wallet_read(tool: &str) -> bool {
+    PRIVATE_WALLET_READS.contains(&tool)
+}
+
+/// Sensitive disclosures, ownership and account group changes need an explicit answer.
 pub fn explicit_confirmation(tool: &str) -> bool {
     book_set_read(tool)
+        || private_wallet_read(tool)
         || matches!(
             tool,
             "ui.chat_files.wallets.apply"
                 | "ui.chat_files.reference.apply"
+                // Creation can upgrade the project. Replacement and dissolution
+                // can remove memberships without an undo operation.
+                | "ui.wallets.groups.save"
+                | "ui.wallets.groups.dissolve"
                 | "ui.source_funds.evidence.inspect"
         )
 }
@@ -279,7 +297,14 @@ impl ConsentState {
 #[test]
 fn private_confirmations_never_inherit_permission() {
     for name in [
+        "ui.profiles.snapshot",
+        "ui.workspace.overview.snapshot",
         "ui.source_funds.evidence.inspect",
+        "ui.wallets.addresses",
+        "ui.transactions.signatures",
+        "ui.wallets.signers",
+        "ui.wallets.groups.save",
+        "ui.wallets.groups.dissolve",
         "ui.chat_files.wallets.apply",
         "ui.chat_files.reference.apply",
     ] {

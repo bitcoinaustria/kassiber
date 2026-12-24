@@ -75,7 +75,7 @@ pub(super) fn amount_field(c: &super::Case, tk: &Tk) -> El {
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let sof = &app.provenance.sof;
     let c = sof.case.as_ref().expect("case");
-    let width = crate::shell::content_width(app, cx, tk);
+    let width = super::page::content_width(cx, tk);
     let planned = c.purpose == "planned_exchange_sale";
     let viewport = cx
         .layout_size("app-main")
@@ -493,7 +493,7 @@ fn picker(
                         .justify_end()
                         .child(tb::th_text(tk, t("sourceFunds:sourceOrGap.amount"))),
                 )
-                .child(el().w(44.0 - tk.r(0.75)).a11y_hidden()),
+                .child(el().w(tk.r(2.0)).a11y_hidden()),
         );
     }
     let body = if visible.is_empty() && c.next_cursor.is_none() {
@@ -914,6 +914,10 @@ fn bucket_tone(tk: &Tk, name: &str) -> Color {
 
 /// `TracedCoverageHero`.
 fn coverage_hero(app: &App, tk: &Tk, cov: Option<&Value>) -> Option<El> {
+    // The bar lengths and their tooltips reveal the same shares as the legend.
+    if app.prefs.hide_shares() {
+        return None;
+    }
     let cov = cov?;
     let totals = &cov["totals"];
     let count = totals["tx_count"].as_u64().unwrap_or(0);
@@ -928,7 +932,7 @@ fn coverage_hero(app: &App, tk: &Tk, cov: Option<&Value>) -> Option<El> {
             0.0
         }
     };
-    let mut legend = row().gap(tk.r(1.0)).flex_wrap();
+    let mut legend = row().shrink().gap(tk.r(1.0)).flex_wrap();
     for name in model::COVERAGE_BUCKETS {
         if *name != "fully_traced"
             && model::f(&totals["buckets"][*name], "amount").unwrap_or(0.0) <= 0.0
@@ -998,6 +1002,7 @@ fn coverage_hero(app: &App, tk: &Tk, cov: Option<&Value>) -> Option<El> {
                 .flex_wrap()
                 .child(
                     col()
+                        .shrink()
                         .child(
                             text(t("sourceFunds:workstation.inboundHistoryTraced").to_uppercase())
                                 .font(tk.txs(400.0).tracking(0.3))
@@ -1019,7 +1024,9 @@ fn coverage_hero(app: &App, tk: &Tk, cov: Option<&Value>) -> Option<El> {
                                         &[("count", &count.to_string())],
                                     ))
                                     .font(tk.tsm(400.0))
-                                    .color(tk.muted_fg),
+                                    .color(tk.muted_fg)
+                                    .wrap()
+                                    .shrink(),
                                 ),
                         ),
                 )
@@ -1056,7 +1063,6 @@ fn coverage_hero(app: &App, tk: &Tk, cov: Option<&Value>) -> Option<El> {
             .mt(tk.r(0.25)),
         );
     }
-    let _ = app;
     Some(
         crate::ui::surface(tk)
             .w_full()
@@ -1134,7 +1140,7 @@ fn coverage_panel(app: &App, tk: &Tk, cov: Option<&Value>, loading: bool, width:
                     text(t(&format!("sourceFunds:coverageBucket.{name}")).to_uppercase())
                         .font(tk.txs(400.0).tracking(0.3))
                         .color(tk.fg.alpha(0.7))
-                        .truncate(),
+                        .wrap(),
                 )
                 .child(crate::ui::sensitive(
                     format!("{amount:.8}"),
@@ -1143,9 +1149,13 @@ fn coverage_panel(app: &App, tk: &Tk, cov: Option<&Value>, loading: bool, width:
                     hidden,
                 ))
                 .child(
-                    text(format!("{n} tx · {pct:.1}%"))
-                        .font(tk.txs(400.0))
-                        .color(tk.fg.alpha(0.8)),
+                    text(if app.prefs.hide_shares() {
+                        format!("{n} tx")
+                    } else {
+                        format!("{n} tx · {pct:.1}%")
+                    })
+                    .font(tk.txs(400.0))
+                    .color(tk.fg.alpha(0.8)),
                 ),
         );
     }
@@ -1169,6 +1179,48 @@ fn coverage_panel(app: &App, tk: &Tk, cov: Option<&Value>, loading: bool, width:
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn coverage_respects_amount_and_share_privacy_on_screen_and_in_accessibility() {
+        use crate::app::Privacy;
+        let size = (480., 960.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "coverage",
+            size,
+            crate::app::tests::quiet_app,
+            |app: &App, _| {
+                let tk = app.tk();
+                let data = json!({"totals":{"amount":10,"tx_count":2,"buckets":{
+                    "fully_traced":{"amount":3.125,"tx_count":1},
+                    "untraced":{"amount":6.875,"tx_count":1}
+                }}});
+                col()
+                    .w_full()
+                    .children(coverage_hero(app, &tk, Some(&data)))
+                    .child(coverage_panel(app, &tk, Some(&data), false, 480.))
+            },
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.));
+        for mode in [Privacy::Normal, Privacy::HideAmounts, Privacy::HideAll] {
+            rt.update(|app, _| app.prefs.privacy = mode);
+            rt.frame(1. / 60.);
+            let tree = rt.accessibility_json().to_string();
+            let elements = rt.elements();
+            for (value, visible) in [
+                ("3.12500000", mode == Privacy::Normal),
+                ("%", mode != Privacy::HideAll),
+            ] {
+                assert_eq!(tree.contains(value), visible, "{mode:?} {value}");
+                assert_eq!(
+                    elements
+                        .iter()
+                        .any(|e| e.text.as_deref().is_some_and(|s| s.contains(value))),
+                    visible,
+                    "{mode:?} {value}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn picker_shows_the_id_once_and_masks_both_title_and_wallet() {

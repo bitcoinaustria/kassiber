@@ -1052,6 +1052,114 @@ fn history_pages_filter_events_preserve_all_fields_and_redact_values() {
 }
 
 #[test]
+fn exclusion_undo_checks_the_last_field_write_across_clients() {
+    let (tmp, book) = book();
+    let other = Book::open(tmp.path(), Default::default()).unwrap();
+    let edit = |client: &Book, excluded: bool| {
+        let result = run(
+            client,
+            Command::Update(Box::new(kassiber_transactions::metadata::GroupedUpdate {
+                excluded: Some(Value::Bool(excluded)),
+                ..grouped()
+            })),
+        );
+        let Some(Value::Str(id)) = get(&result, "history_event_id") else {
+            panic!("expected an exclusion edit");
+        };
+        id.as_str().unwrap().to_owned()
+    };
+    let undo = |event: &str| Command::UndoExclusion {
+        transaction: "tx".into(),
+        event: event.into(),
+        source: "gui".into(),
+        reason: None,
+    };
+    let first = edit(&book, true);
+    let include = edit(&other, false);
+    let latest = edit(&other, true);
+    // Even identical wall times must preserve append order.
+    book.connection()
+        .execute(
+            "UPDATE transaction_edit_events SET changed_at='2025-01-01T00:00:00Z'",
+            [],
+        )
+        .unwrap();
+    let state = || -> (i64, i64, i64) {
+        book.connection().query_row(
+            "SELECT t.excluded, p.journal_input_version, (SELECT count(*) FROM transaction_edit_events)
+             FROM transactions t JOIN profiles p ON p.id=t.profile_id WHERE t.id='tx'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).unwrap()
+    };
+    let before = state();
+    for (event, scope) in [
+        (&first, scope()),
+        (&include, scope()),
+        (
+            &latest,
+            Scope {
+                workspace_id: "other",
+                ..scope()
+            },
+        ),
+        (
+            &latest,
+            Scope {
+                profile_id: "other",
+                ..scope()
+            },
+        ),
+    ] {
+        let error = execute(book.connection(), &scope, &undo(event)).unwrap_err();
+        assert_eq!(error.code, "conflict");
+        assert_eq!(state(), before);
+    }
+    run(&book, undo(&latest));
+    assert_eq!(state().0, 0);
+    // An explicit choice from the full history can still restore the first event.
+    edit(&other, true);
+    assert_eq!(
+        get(&revert(&book, &first, Some("excluded")), "updated"),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(state().0, 0);
+}
+
+#[test]
+fn exclusion_undo_preserves_other_saved_fields_and_later_notes() {
+    let (_tmp, book) = book();
+    let edit = run(
+        &book,
+        Command::Update(Box::new(kassiber_transactions::metadata::GroupedUpdate {
+            excluded: Some(Value::Bool(true)),
+            tags: Some(Value::List(vec![s("travel")])),
+            ..grouped()
+        })),
+    );
+    let Some(Value::Str(id)) = get(&edit, "history_event_id") else {
+        panic!()
+    };
+    note(&book, Some("later"));
+    let undo = Command::UndoExclusion {
+        transaction: "tx".into(),
+        event: id.as_str().unwrap().to_owned(),
+        source: "gui".into(),
+        reason: None,
+    };
+    let result = run(&book, undo);
+    let tx = get(&result, "transaction").unwrap();
+    assert_eq!(get(tx, "excluded"), Some(&Value::Bool(false)));
+    assert_eq!(get(tx, "note"), Some(&s("later")));
+    assert_eq!(get(tx, "tags"), get(&edit, "tags"));
+    assert_eq!(
+        get(&result, "reverted_fields"),
+        Some(&Value::List(vec![s("excluded")]))
+    );
+    assert_eq!(count(&book, "transaction_edit_events"), 3);
+}
+
+#[test]
 fn reverts_append_one_forward_event_and_repeating_is_a_noop() {
     let (_tmp, book) = book();
     let edit = note(&book, Some("Invoice"));
@@ -1638,7 +1746,7 @@ fn signed_book_history_tracks_edits_and_safe_undo_across_copies() {
     };
     let b = tempfile::tempdir().unwrap();
     let file = b.path().join("copy.sqlite3");
-    conn.backup("main", &file, None).unwrap();
+    conn.backup("main", &file, None::<fn(_)>).unwrap();
     let bob = kassiber_store::rusqlite::Connection::open(file).unwrap();
     assert!(page(&bob, "p", i64::MAX).unwrap()["local"].is_null());
     let remote = Command::Note {

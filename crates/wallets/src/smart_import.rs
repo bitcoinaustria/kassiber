@@ -13,7 +13,7 @@ pub(crate) fn selected_paths(paths: Option<&Value>) -> Result<Vec<PathBuf>, AppE
     let Some(Value::List(items)) = paths else {
         return Err(invalid());
     };
-    if !(1..=512).contains(&items.len()) {
+    if !(1..=crate::inbox::MAX_ENTRIES).contains(&items.len()) {
         return Err(invalid());
     }
     items
@@ -36,19 +36,16 @@ pub fn preview(paths: Option<&Value>) -> Result<Value, AppError> {
         .map_err(|_| AppError::new("internal_error", "Could not prepare the import preview."))
 }
 
-/// Private handoff to the native picker. A fresh scan binds the reviewed
-/// ordinal to its exact bytes or canonical public policy. No file path appears in ordinary preview data.
-pub fn select(
-    conn: &kassiber_store::rusqlite::Connection,
-    profile: &str,
-    args: &Value,
-) -> Result<Value, AppError> {
-    use crate::file_import::Format;
+/// Hand a recognized statement or public wallet policy to its own review. A
+/// fresh scan binds the reviewed ordinal to its exact content. The answer has
+/// no file path. A ready export goes through the import plan.
+pub fn select(args: &Value) -> Result<Value, AppError> {
+    use crate::inbox::Handoff;
     let paths = selected_paths(get(args, "paths"))?;
     let invalid = || {
         AppError::new(
             "validation",
-            "Select a validated export from the current preview.",
+            "Select a statement or wallet file from the current preview.",
         )
     };
     let (Some(Value::Int(index)), Some(Value::Str(digest))) =
@@ -58,46 +55,23 @@ pub fn select(
     };
     let index = usize::try_from(index.clone())
         .ok()
-        .filter(|n| (1..=512).contains(n))
+        .filter(|n| (1..=crate::inbox::MAX_ENTRIES).contains(n))
         .ok_or_else(invalid)?;
     let digest = digest
         .as_str()
-        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .filter(|v| kassiber_store::valid_hex(v, 64))
         .ok_or_else(invalid)?;
-    let file = match crate::inbox::selection(&paths, index, digest)? {
-        crate::inbox::Selection::Public(public) => {
-            return Ok(dict([
-                ("source_format", s("wallet_material")),
-                ("wallet_material", s(public)),
-            ]));
+    Ok(match crate::inbox::handoff(&paths, index, digest)? {
+        Handoff::Public(public) => dict([
+            ("source_format", s("wallet_material")),
+            ("wallet_material", s(public)),
+        ]),
+        Handoff::Statement { format, bytes } => {
+            // A recognized header alone cannot validate a statement. A parse
+            // refusal opens manual recovery without echoing any banking text.
+            let rows = kassiber_transactions::bank_statements::p2p::payment_rows(&bytes)
+                .unwrap_or(Value::Null);
+            dict([("source_format", s(format)), ("payment_rows", rows)])
         }
-        crate::inbox::Selection::File(file) => file,
-    };
-    let name = &file.format;
-    if matches!(name.as_str(), "bank_csv" | "camt053") {
-        // A recognized header alone cannot validate a statement. A parse
-        // refusal opens manual recovery without echoing any banking text.
-        let rows = kassiber_transactions::bank_statements::p2p::payment_rows(&file.bytes)
-            .unwrap_or(Value::Null);
-        return Ok(dict([
-            ("source_format", s(name.as_str())),
-            ("payment_rows", rows),
-        ]));
-    }
-    let format = Format::from_source_format(name)
-        .filter(|&f| crate::inbox::supports_handoff(f))
-        .ok_or_else(invalid)?;
-    let mut result = dict([
-        ("source_file", s(file.path.to_str().ok_or_else(invalid)?)),
-        ("source_format", s(name.as_str())),
-        (
-            "preview_token",
-            s(crate::inbox::token(profile, format, &file.bytes)),
-        ),
-    ]);
-    if let Some((wallet, reason)) = file.suggested_wallet(conn, profile, format, digest)? {
-        kassiber_envelope::set(&mut result, "suggested_wallet", s(wallet));
-        kassiber_envelope::set(&mut result, "match_reason", s(reason));
-    }
-    Ok(result)
+    })
 }

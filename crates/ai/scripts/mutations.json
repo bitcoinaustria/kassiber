@@ -577,8 +577,8 @@
   {
     "id": "R67-cursor-branch",
     "file": "crates/ai/src/chat/registry.rs",
-    "find": "(recorded.as_str() == fingerprint).then(|| cursor.clone())",
-    "replace": "Some(cursor.clone())",
+    "find": "if recorded != fingerprint {",
+    "replace": "if false && recorded != fingerprint {",
     "expect_failing": [
       "provider_resume_cursor_is_bound_to_the_visible_chat_branch"
     ],
@@ -1783,8 +1783,8 @@
   {
     "id": "B-node-snapshot-channel-fields",
     "file": "crates/ai/src/projections.rs",
-    "find": "    const CHANNEL: [&str; 15] = [\n        \"capacitySat\",",
-    "replace": "    const CHANNEL: [&str; 16] = [\n        \"peerAlias\",\n        \"capacitySat\",",
+    "find": "    const CHANNEL: [&str; 13] = [\n        \"capacitySat\",",
+    "replace": "    const CHANNEL: [&str; 14] = [\n        \"peerAlias\",\n        \"capacitySat\",",
     "expect_failing": [
       "egressing_reads_need_a_consent_bound_to_the_call"
     ],

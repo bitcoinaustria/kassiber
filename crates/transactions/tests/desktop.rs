@@ -70,6 +70,102 @@ fn vectors(group: &str) {
 }
 
 #[test]
+fn palette_terms_match_across_fields_before_count_and_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    // A newer payment from the same wallet must not crowd out the tagged one.
+    conn.execute(
+        "UPDATE transactions SET occurred_at='2025-03-01T00:00:00Z' WHERE id='g'",
+        [],
+    )
+    .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let list = |query: &str, all_terms: bool, cursor: Value| {
+        let args = kassiber_envelope::dict([
+            ("query", s(query)),
+            ("match_all_terms", Value::Bool(all_terms)),
+            ("limit", Value::Int(1.into())),
+            ("cursor", cursor),
+        ]);
+        execute(conn, &scope, "ui.transactions.list", Some(&args))
+    };
+    let query = "Cold  LAST merchant first 2025-02";
+    let page = list(query, true, Value::Null).unwrap();
+    assert_eq!(get(&page, "total"), Some(&Value::Int(1.into())));
+    let Some(Value::List(txs)) = get(&page, "txs") else {
+        panic!("missing rows")
+    };
+    assert_eq!(get(&txs[0], "id"), Some(&s("a")));
+    for (q, mode) in [
+        (query, false),
+        ("Cold last 2025-03", true),
+        ("Cold %", true),
+    ] {
+        let page = list(q, mode, Value::Null).unwrap();
+        assert_eq!(get(&page, "total"), Some(&Value::Int(0.into())));
+    }
+    let page = list("Cold", true, Value::Null).unwrap();
+    let cursor = get(&page, "nextCursor").unwrap().clone();
+    assert_ne!(cursor, Value::Null);
+    assert!(list("Cold", true, cursor.clone()).is_ok());
+    assert!(list("Cold", false, cursor).is_err());
+    assert!(list(&"a".repeat(161), true, Value::Null).is_err());
+}
+
+#[test]
+fn palette_matches_unicode_in_notes_and_tags_like_the_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    conn.execute(
+        "UPDATE transactions SET note='MÖBEL Rechnung' WHERE id='a'",
+        [],
+    )
+    .unwrap();
+    conn.execute("UPDATE tags SET label='BÜRO' WHERE id='z'", [])
+        .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    for (query, expected) in [
+        ("MÖBEL Rechnung", 1),
+        ("büro möbel Cold", 1),
+        ("Möbel BÜRO absent", 0),
+        ("mobel", 0),
+    ] {
+        let args =
+            kassiber_envelope::dict([("query", s(query)), ("match_all_terms", Value::Bool(true))]);
+        let page = execute(conn, &scope, "ui.transactions.list", Some(&args)).unwrap();
+        assert_eq!(
+            get(&page, "total"),
+            Some(&Value::Int(expected.into())),
+            "{query}"
+        );
+        let mut calendar_args = args;
+        kassiber_envelope::set(
+            &mut calendar_args,
+            "timeline",
+            kassiber_envelope::dict([("scale", s("day"))]),
+        );
+        let calendar = timeline_read(conn, &calendar_args).unwrap();
+        assert_eq!(
+            records(&calendar, "buckets").len(),
+            expected as usize,
+            "{query}"
+        );
+    }
+}
+
+#[test]
 fn desktop_filters_preserve_wallet_population_query_ids_and_exact_instants() {
     vectors("filters");
 }
@@ -532,7 +628,8 @@ fn timeline_read(
     conn: &kassiber_store::rusqlite::Connection,
     args: &Value,
 ) -> Result<Value, kassiber_envelope::AppError> {
-    execute(
+    let before = (conn.total_changes(), conn.is_autocommit());
+    let result = execute(
         conn,
         &Scope {
             workspace_id: "w",
@@ -540,7 +637,9 @@ fn timeline_read(
         },
         "ui.transactions.list",
         Some(args),
-    )
+    );
+    assert_eq!((conn.total_changes(), conn.is_autocommit()), before);
+    result
 }
 
 fn records<'a>(v: &'a Value, k: &str) -> &'a [Value] {
@@ -548,6 +647,57 @@ fn records<'a>(v: &'a Value, k: &str) -> &'a [Value] {
         panic!("missing {k}")
     };
     list
+}
+
+#[test]
+fn timeline_windows_and_positions_use_full_utc_instants_even_across_years() {
+    use kassiber_envelope::{dict, set};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    conn.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,occurred_at,created_at)
+      VALUES ('z-first','w','p','ln','first','BTC','inbound',1000,'2026-12-31T23:00:01-01:00','2027'),
+      ('y-tie','w','p','ln','tie','BTC','inbound',1000,'2027-01-01T00:00:01Z','2027'),
+      ('b-later','w','p','ln','later','BTC','inbound',1000,'2027-01-01T00:00:01.000001Z','2027'),
+      ('a-last','w','p','ln','last','BTC','inbound',1000,'2027-01-01T00:00:59Z','2027'),
+      ('end','w','p','ln','end','BTC','inbound',1000,'2027-01-02T00:59:59.999999+01:00','2027');").unwrap();
+    for (scale, slot) in [
+        ("year", "2027"),
+        ("month", "2027-01"),
+        ("day", "2027-01-01"),
+    ] {
+        let mut opts = dict([("scale", s(scale))]);
+        let mut args = dict([("timeline", opts.clone()), ("since", s("2027-01-01"))]);
+        let overview = timeline_read(conn, &args).unwrap();
+        let buckets = records(&overview, "buckets");
+        assert_eq!(buckets.len(), 1);
+        assert_eq!(get(&buckets[0], "slot"), Some(&s(slot)));
+        assert_eq!(get(&buckets[0], "count"), Some(&Value::Int(5.into())));
+        set(
+            &mut opts,
+            "snapshot",
+            get(&overview, "snapshot").unwrap().clone(),
+        );
+        set(&mut opts, "slots", Value::List(vec![s(slot)]));
+        set(&mut args, "timeline", opts.clone());
+        let window = timeline_read(conn, &args).unwrap();
+        assert_eq!(get(&records(&window, "cells")[0], "id"), Some(&s("y-tie")));
+        set(&mut opts, "wallet", s("Lightning"));
+        set(&mut args, "timeline", opts);
+        let slice = timeline_read(conn, &args).unwrap();
+        let ids = records(&slice, "events")
+            .iter()
+            .map(|row| get(row, "id").unwrap().clone())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["y-tie", "z-first", "b-later", "a-last", "end"].map(s));
+        let first = records(&slice, "txs")
+            .iter()
+            .find(|r| get(r, "id") == Some(&s("z-first")))
+            .unwrap();
+        assert_eq!(get(first, "timelineAt"), Some(&s("2027-01-01T00:00:01Z")));
+    }
 }
 
 #[test]
@@ -657,4 +807,113 @@ fn timeline_counts_a_reviewed_move_once_across_periods_and_binds_its_cursor() {
     conn.execute_batch("UPDATE profiles SET journal_input_version=3 WHERE id='p'")
         .unwrap();
     assert!(timeline_read(conn, &args).is_err());
+}
+
+#[test]
+fn timeline_validates_window_bounds_even_inside_a_callers_read_transaction() {
+    use kassiber_envelope::dict;
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    let tx = conn.unchecked_transaction().unwrap();
+    let query = |options| timeline_read(&tx, &dict([("timeline", options)]));
+    let overview = query(dict([("scale", s("month"))])).unwrap();
+    let snapshot = get(&overview, "snapshot").unwrap();
+    let slot = get(&records(&overview, "buckets")[0], "slot").unwrap();
+    for opts in [
+        dict([("slots", Value::List(vec![slot.clone()]))]),
+        dict([
+            ("snapshot", snapshot.clone()),
+            ("slots", Value::List(vec![s("2024-13")])),
+        ]),
+        dict([
+            ("snapshot", snapshot.clone()),
+            (
+                "slots",
+                Value::List((1..=21).map(|year| s(format!("20{year:02}-01"))).collect()),
+            ),
+        ]),
+        dict([("wallet", s("Exchange"))]),
+        dict([("offset", Value::Int(1.into()))]),
+        dict([("scale", s("hour"))]),
+        dict([("raw", Value::Bool(true))]),
+    ] {
+        assert_eq!(query(opts).unwrap_err().code, "validation");
+    }
+    tx.rollback().unwrap();
+}
+
+#[test]
+fn a_coinos_spending_row_is_listed_under_the_rail_it_used() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(
+        r#"INSERT INTO workspaces(id,label,created_at) VALUES('w','W','2025');
+        INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','P','2025');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+            VALUES('wal','w','p','Spending','coinosv3','{}','2025');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,raw_json,created_at) VALUES
+            ('a','w','p','wal','a','2025-01-03T00:00:00Z','inbound','BTC',1000,0,'{"source":"coinosv3_csv","rail":"ark"}','2025'),
+            ('l','w','p','wal','l','2025-01-02T00:00:00Z','inbound','BTC',1000,0,'{"source":"coinosv3_csv","rail":"lightning"}','2025'),
+            ('o','w','p','wal','o','2025-01-01T00:00:00Z','inbound','BTC',1000,0,'{"source":"coinosv3_csv","rail":"onchain"}','2025');"#,
+    )
+    .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    for (method, id) in [("Ark", "a"), ("Lightning", "l"), ("On-chain", "o")] {
+        let args = kassiber_envelope::dict([("payment_method", s(method))]);
+        let page = execute(conn, &scope, "ui.transactions.list", Some(&args)).unwrap();
+        let Some(Value::List(txs)) = get(&page, "txs") else {
+            panic!("missing rows")
+        };
+        assert_eq!(txs.len(), 1, "{method}");
+        assert_eq!(get(&txs[0], "id"), Some(&s(id)));
+        assert_eq!(get(&txs[0], "paymentMethod"), Some(&s(method)));
+    }
+}
+
+/// Core Lightning stores a channel id or the paid node's key as the
+/// counterparty and a payment's state as its description: neither names
+/// anyone, what the invoice was for does.
+#[test]
+fn a_core_lightning_row_is_titled_by_its_invoice_and_never_by_a_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    let (channel, node) = ("a1".repeat(32), format!("03{}", "b2".repeat(32)));
+    conn.execute_batch(&format!(
+        r#"INSERT INTO workspaces(id,label,created_at) VALUES('w','W','2025');
+        INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','P','2025');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+            VALUES('wal','w','p','Node','coreln','{{}}','2025');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,kind,description,counterparty,raw_json,created_at) VALUES
+            ('1','w','p','wal','1','2025-01-05T00:00:00Z','inbound','BTC',1000,0,'cln_invoice','Lunch, table 4','{channel}','{{}}','2025'),
+            ('2','w','p','wal','2','2025-01-04T00:00:00Z','inbound','BTC',1000,0,'cln_invoice','paid','{channel}','{{}}','2025'),
+            ('3','w','p','wal','3','2025-01-03T00:00:00Z','outbound','BTC',1000,0,'cln_pay','complete','{node}','{{}}','2025'),
+            ('4','w','p','wal','4','2025-01-02T00:00:00Z','outbound','BTC',1000,0,'cln_pay','complete','Bakery','{{}}','2025'),
+            ('5','w','p','wal','5','2025-01-01T00:00:00Z','inbound','BTC',1000,0,'deposit','complete','{channel}','{{}}','2025');"#
+    ))
+    .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let page = execute(conn, &scope, "ui.transactions.list", None).unwrap();
+    let Some(Value::List(txs)) = get(&page, "txs") else {
+        panic!("missing rows")
+    };
+    let titles: Vec<_> = txs.iter().map(|tx| get(tx, "counter").cloned()).collect();
+    let expected = [
+        "Lunch, table 4",
+        "Core Lightning invoice",
+        "Core Lightning payment",
+        "Bakery",
+        channel.as_str(),
+    ];
+    assert_eq!(titles, expected.map(|title| Some(s(title))));
 }

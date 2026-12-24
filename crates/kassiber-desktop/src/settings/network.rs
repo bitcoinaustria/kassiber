@@ -1059,7 +1059,6 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
                 crate::toastopen::links(tk, &bn.part_saved_actions, |a| {
                     format!("set-split-{}", a.id)
                 })
-                .px(tk.r(1.0))
                 .pb(tk.r(0.75)),
             );
         }

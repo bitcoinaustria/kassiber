@@ -16,6 +16,11 @@ written.
 
 ## Supported import paths
 
+For several local exports or a folder, start with
+[Smart Import](smart-import.md). It checks formats and overlap offline,
+previews the destination of each eligible export in the active book and
+requires explicit confirmation before saving the selected files together.
+
 - generic JSON / CSV transaction files
 - generic ledger: a fill-in Excel (`.xlsx`) or CSV/TSV template for manual entry
 - local-AI photo/PDF OCR drafts (`wallets preview-document` / `wallets import-document`)
@@ -207,6 +212,31 @@ too-narrow range, or another degraded state, Kassiber records partial success,
 blocks report readiness for that source, and does not apply a full UTXO
 snapshot update until the range completes.
 
+## Text files and dates
+
+Wallet transaction CSV and JSON files accept UTF-8 with or without one
+leading byte order mark (BOM). The reader removes it before parsing quotes,
+column names or JSON. The original file and its recorded hash stay unchanged.
+Use unique column names. A repeated name, including differences only in case
+or surrounding or repeated whitespace, can hide a fee or change an asset.
+Kassiber refuses these tables before mapping rows. Empty spacer columns in a
+ledger sheet or CSV are ignored. Multiple unnamed CSV columns containing data
+need unique headings.
+
+The generic ledger also accepts UTF-16LE and UTF-16BE with a BOM. A malformed
+signed file is refused. The workbook evidence viewer can label an unsigned
+file as assumed Windows-1252. For booking, verify the encoding and save a
+UTF-8 copy first.
+
+Generic CSV, JSON and ledger dates accept ISO dates, RFC3339 timestamps and
+day.month.year (for example `31.12.2025`). A date alone keeps day precision
+for exchange transfer matching. A clock without an offset uses UTC.
+Use an explicit offset for local times, especially around daylight saving
+changes. Convert ambiguous slash dates and Unix times to ISO before import.
+Provider fields have their own units. Wasabi history uses seconds and
+Binance dividend `divTime` uses milliseconds. Both reject epoch conversions
+before 3 January 2009, including seconds supplied as Binance milliseconds.
+
 ## Generic transaction imports
 
 The [extension SDK](extensions.md#produce-a-crypto-draft) can prepare generic
@@ -222,6 +252,7 @@ Generic wallet imports accept JSON arrays or CSV files with these fields:
 - `occurred_at`
 - `confirmed_at` (optional)
 - `txid` or `id`
+- `payment_hash` (optional, 64 hexadecimal characters identifying a Lightning payment)
 - `direction`
 - `asset`
 - `amount`
@@ -251,6 +282,19 @@ Generic wallet imports accept JSON arrays or CSV files with these fields:
   ([plan 24](../plan/24-crypto-assets.md))
 
 `amount` should be positive. If you pass a negative amount, Kassiber normalizes it and infers direction when possible.
+
+### Ecash tokens
+
+A Cashu token is money: whoever reads it can spend it. Every import replaces a
+token (`cashuA…`, `cashuB…`) in any field of a row, its stored evidence
+included, with `ecash-token-removed:` and a short fingerprint before anything
+is written, so a file that holds one never makes the book a hot wallet. The
+fingerprint is the same each time, so importing the file again still finds its
+rows. Logs and text sent to an AI provider drop tokens like private keys.
+A row an earlier build stored with a token as its transaction ID is not
+recognised again, so importing that file refuses instead of adding it twice.
+Kassiber does not change the file itself, and a file you attach to a
+transaction is kept as it is: remove tokens from it first.
 
 ### Fees on sends
 
@@ -295,9 +339,9 @@ every export that writes the whole debit, as most wallet exports do.
   invalidates the journals, as in [re-importing a newer export](#re-importing-a-newer-export).
 
 CoinTracking and Blockpit define their own reading; their importers do not
-take the option.
+take the option ([fees in these exports](#fees-in-these-exports)).
 
-A row without `txid`/`id` is identified by its date, direction, asset, amount
+A generic row without `txid`, `id` or a valid payment hash is identified by its date, direction, asset, amount
 and fee, plus its occurrence among identical rows of the file (River's
 reference-less rows the same way). The first occurrence keeps the identity
 earlier builds gave every copy, which merged identical rows into one; a
@@ -399,6 +443,53 @@ never makes its rows an exchange's. To link an exchange account's movements,
 import that account's own export (or a generic file of only its rows into a
 bound `custom` wallet).
 
+### Fees in these exports
+
+The two tools state the same trade differently, and both say so in their help.
+
+| | CoinTracking | Blockpit |
+| --- | --- | --- |
+| A fee in a currency of the row | is already inside the amounts; the fee column only informs | is apart from the amounts |
+| Buying 1 BTC for EUR 500 plus a EUR 5 fee | Sell 505 EUR, Fee 5 EUR | Outgoing 500 EUR, Fee 5 EUR |
+| A sale that pays out EUR 101.40 after a EUR 0.25 fee | Buy 101.40 EUR, Fee 0.25 EUR | Incoming 101.65 EUR, Fee 0.25 EUR |
+| Sending 1 BTC with a 0.001 BTC fee | Withdrawal 1.001 BTC, Fee 0.001 BTC | Outgoing 1 BTC, Fee 0.001 BTC |
+| A fee in a third currency | moves a balance only through its own `Other Fee` row | moves the balance |
+
+Sources, read on 2026-12-23: CoinTracking,
+[Entering fees](https://cointracking.freshdesk.com/en/support/solutions/articles/29000007202-entering-fees)
+and [How fees are handled](https://cointracking.freshdesk.com/en/support/solutions/articles/29000039588-how-fees-are-handled-within-cointracking);
+Blockpit, [Trade](https://intercom.help/blockpit/en/articles/12137158-transaction-label-trade)
+and [filling in the template](https://intercom.help/blockpit/en/articles/18487966-transfer-an-unsupported-exchange-csv-file-into-the-blockpit-excel-template-guide)
+("outgoing, incoming and fee together must exactly match the movement on your
+account"). No real export has confirmed them yet.
+
+Kassiber reads each file by its own tool's rule. A CoinTracking send is stored
+as the wallet debit with `amount_includes_fee`, and a fee larger than its
+amount is refused. An `Other Fee` row in another crypto asset is a fee-only
+spend, like a fee a trade names. If both name the same fee (exchange, time,
+asset and quantity), it is booked once; without such a row the fee the trade
+names is kept. The [export](#moving-to-cointracking-or-blockpit) and
+the [comparison](#checking-cointracking-or-blockpit-against-the-book) follow
+the same rules. A CoinTracking file that Kassiber itself wrote before
+2026-12-23 states a send without its fee: export it again instead of importing
+it. A Bitcoin receipt from which Blockpit takes a fee still books
+the amount before that fee.
+
+**CoinTracking imports from earlier builds** put the fee on top, so a purchase
+cost too much, a sale brought too little and a send left twice its fee.
+Import the complete export again:
+
+- sends take the right reading and trades against fiat the right value, both
+  counted in `updated`; process the journals afterwards. A price you set
+  yourself stays, and a send a custody review anchors is named in
+  `corrections_ignored`;
+- where the earlier reading stored other quantities (in a wallet that holds
+  other crypto assets: a receipt with a fee in the received asset, an
+  `Other Fee` row, a swap with a fee in what was given), the import stops with
+  `import_earlier_fee_reading` and writes nothing, so no transaction is booked
+  twice. [Undo the earlier run](#import-runs-and-rolling-one-back), then import
+  again.
+
 ### Assets: Bitcoin by default, other crypto assets by choice
 
 Which rows import depends on the provider wallet's `asset_scope`
@@ -416,8 +507,8 @@ them) and its `swap_pairs` count.
 - **`crypto`**: every crypto asset imports, in the same 10^-11 unit as BTC.
   Amounts finer than 11 decimals are refused, never rounded.
   - Buys and sells against fiat carry the fiat leg as their exact execution
-    value, as for BTC. A fiat fee in the trade's currency is netted into that
-    value.
+    value, as for BTC, with a fiat fee in the trade's currency read as the
+    [tool defines it](#fees-in-these-exports).
   - Deposits, withdrawals, income, staking, mining, airdrops, forks, gifts
     and losses import as for BTC, unpriced until priced in review.
   - A crypto-to-crypto `Trade` becomes two unpriced `swap` legs (outbound
@@ -432,7 +523,8 @@ them) and its `swap_pairs` count.
   - A fee in either leg's own asset stays on that leg, as a BTC fee does on a
     BTC row. A fee in a third crypto asset becomes its own outbound `fee` row,
     a fee-only spend (amount 0, the quantity as its fee) that the tax engine
-    books under the country's fee rule rather than as a sale.
+    books under the country's fee rule rather than as a sale. In a
+    CoinTracking export an `Other Fee` row for the same fee books it instead.
   - A fiat fee on a crypto-to-crypto trade is refused, because there is no
     fiat leg for it to belong to.
 
@@ -1038,11 +1130,11 @@ these columns have NULLs; coverage then uses only the rows those runs created.
 A run's range counts only as far as the rows that import runs of the same
 wallet and importer (`source_format`, its identity scheme) created still
 reach; rows entered by hand, synced from an API, or created by another
-importer never support it. Rolling a
-run back also clears `first_row_at`, `last_row_at` and `rows_read` of the
-runs of the same file (`file_sha256`) that created no rows of their own, since
-they only re-observed the rows just removed; `profiles reset` clears them on
-every run of the book. The runs themselves, their hash and size stay.
+importer never support it. When rollback removes transactions, it clears
+`first_row_at`, `last_row_at` and `rows_read` on other runs of the same file
+(`file_sha256`) in the same wallet and profile that have no remaining members.
+The runs themselves, their hash and size stay. Removing an empty run leaves
+other runs' ranges intact. `profiles reset` clears the ranges on every run.
 Re-importing an identical file records a run with no new rows, and the desktop
 says "nothing new". Exchange API syncs
 record no run: the next sync re-imports any rolled-back row by its exchange ID,
@@ -1089,38 +1181,102 @@ Bitcoin.de statement rows and Coinbase API fallbacks) likewise stay per-wallet.
   refused (`conflict`) until their scopes match. An API sync compares the
   scope it read the rows for.
 
-Wasabi bundle and document OCR imports currently return before recording a run
-and therefore have no batch rollback token; the
-[Rust parity checkpoint](rust-shell.md#wasabi-core-and-cli-ingestion-r5-continuation)
-and [document checkpoint](rust-shell.md#reviewed-document-core-r5-partial)
-record these retained reference behaviors.
+Wasabi bundle files record runs, and so does a Wasabi history the desktop
+imports. Other callers of `ui.wallets.import_file` ask for a run on an inline
+Wasabi bundle with `record_run: true`. Document OCR imports have no batch
+rollback token.
+
+### Checking older files
+
+Open the connection's Imports panel or run `kassiber imports list --wallet W`.
+The list and rollback preview include `import_review` for suspect runs. Its
+`rows` count covers active transactions created by the run, once each.
+`csv_bom` means an older reader kept a BOM on a top-level source column.
+`dividend_time` means a Binance supplemental row with a dividend timestamp
+was booked before Bitcoin existed. The check is local. It cannot find
+discarded columns, missing raw evidence or runs that only enriched other rows.
+An alert alone does not establish that the booking is wrong. In generic CSV
+files this check covers IDs, dates, direction, asset, quantities, fees,
+fiat values, payment hashes, refund references and raw evidence. A BOM on
+a descriptive heading such as `Memo` or `Label` does not block a repeat,
+even without a transaction ID. Comparison preserves the cell value.
+
+Older books can contain transactions with no recorded import run. The same
+check on active wallet rows also protects these transactions during import
+and sync. Such rows have no run to undo. Compare the original with the book
+and review affected rows individually before excluding any. If a repeat
+import matches an excluded row with a BOM in a source heading, it keeps
+the exclusion and reports it under `corrections_ignored` with field
+`excluded`. Other rows continue importing. Check the original booking
+before including it again.
+
+1. Compare the original first column with the stored direction, asset, fee
+   and transaction ID, or check the dividend date. If you already repeated the
+   import, compare both runs. Multiple movements can share an ID.
+2. Back up the book and preview the **whole** run with
+   `kassiber imports rollback --batch <id>`. Review the dependent data below.
+   The suspect count can be smaller than the number that would be deleted.
+3. If the run can safely be undone, confirm the rollback, correct the source
+   if needed and import once. Otherwise preserve the original evidence and
+   review the affected transactions individually before excluding or replacing
+   any. Recheck balances and journals.
+
+While candidates are active, another file import of that format into the
+same wallet stops with `conflict`, including file sync. This prevents a lost
+identifier, direction or asset from creating a second booking. Listing runs
+and previewing a rollback leave historical transactions unchanged.
 
 For importers that record a run:
 
 ```bash
 kassiber imports list --workspace W --profile P
 kassiber imports rollback --batch <id>            # reports the plan, deletes nothing
-kassiber imports rollback --batch <id> --confirm   # deletes
+kassiber imports rollback --batch <id> --confirm --plan-digest <plan_digest>
 ```
 
-Daemon kinds are `ui.imports.list` and `ui.imports.rollback` (`dry_run` for the
-plan, then `confirm: "DELETE"`); the desktop shows the runs on the connection's
-detail screen with a rollback action. The assistant's rollback is plan-bound
-instead; see [onboarding with the assistant](#onboarding-an-unsupported-exchange-with-the-assistant).
+Use the `plan_digest` from the preview you reviewed. The desktop carries it
+automatically from the rollback dialog on the connection's detail screen.
+The daemon uses `ui.imports.list` and `ui.imports.rollback` (`dry_run` for
+the plan, then `confirm: "DELETE"` with that plan's `plan_digest`).
+Before deleting, the service checks the book input version, run, membership,
+transactions, dependent rows, affected custody legs and other runs whose
+coverage will change under the writer lock. Replacing an attachment or
+changing a custody link invalidates the plan even if counts stay the same.
+On `rollback_plan_stale`, review the fresh preview before confirming again.
+The desktop requests a new preview automatically. The assistant requires
+consent and blocks deletion of reviewed work, detachment of custody links
+and loss of checkpoint evidence links.
+See [onboarding with the assistant](#onboarding-an-unsupported-exchange-with-the-assistant).
 
 What a rollback does and does not remove:
 
 - **Only rows the run created.** An import that *enriched* an existing
   transaction (added pricing, a note, a label) touched a row that predates the
   run, so that row stays. An import that inserted nothing records a run with
-  no members, so its rollback removes nothing.
-- **Everything attached to the deleted rows goes with them** — tags,
-  attachments, metadata history, pairs, custody components — via the schema's
-  `ON DELETE CASCADE`. The plan reports those counts first, which is why
-  rollback is two steps.
+  no members, so rolling it back deletes only the run record.
+- **Dependent deletions.** The preview and receipt report rows removed by
+  `ON DELETE CASCADE` in `also_removed`, including tags, attachments,
+  metadata history, pairs and custody memberships.
+- **Custody links.** When present, `custody_legs_detached` counts legs losing
+  their live transaction reference. The leg and historical anchor survive.
+  The validator flags the anchor as retracted. Review the affected custody
+  components after re-importing because the link is not restored automatically.
+  Incomplete pairs disappear from live transfer lists. Use the original
+  pair ID with `transfers unpair` to remove a review even after rolling back
+  both sides. If other pairs in the same component have also lost a required
+  transaction, review the whole component before superseding it.
+- **Checkpoint evidence.** `checkpoint_attachments_detached` counts balance
+  checkpoints that survive but lose a reference to a deleted attachment.
+  Changing the affected links invalidates the plan even at the same count.
+- **File coverage.** When present, `reimport_ranges_cleared` counts other
+  runs whose date range or row count is cleared. These extra counts appear
+  in the preview and receipt only when positive.
+- **Wasabi coins.** Rolling back a Wasabi run also removes the coins Wasabi
+  listed for that wallet, counted in `wasabi_coins_cleared`. The next read or
+  import lists them again.
 - **A row inserted by run A and later enriched by run B is removed when A is
   rolled back.** It would not exist without A.
-- Journals are invalidated, so reports do not stay on pre-rollback numbers.
+- Deleting transactions invalidates the journals so reports cannot use stale numbers.
 
 The run also stores the confirmed `column_map`, so a recurring export from the
 same platform can be re-imported with the same plan.
@@ -1139,13 +1295,60 @@ a mistake.
 
 ## Re-importing a newer export
 
-Importing the same file again, or a newer export that overlaps the old one,
-adds only the rows the book does not have: a row matches a stored row of the
-same wallet by its provider id (and direction, asset and amount), or, without
-an id, by its date, direction, asset, amount and fee. A matched row is never
-duplicated; the import may add a better price or fill an empty kind,
-description or counterparty, and counts it in `updated` (every format names
-`updated` when it is above zero; the list is always in `updated_records`).
+Choose the original wallet and the same reader for a later version of an
+account statement. Leave the old rows in the file. The importer adds only
+new occurrences and can fill missing details on matched transactions.
+`updated_records` lists those changes and `updated` gives a nonzero count.
+
+For exchange syncs, exchange exports, Ledger Live, CoinTracking, Blockpit
+and generic CSV and JSON files, a repeated quote alone leaves the transaction and
+journal inputs unchanged. A change of pricing source, new evidence or a
+corrected price can still be an update. Mapped ledgers, River, commercial
+reconciliation and reviewed documents have separate refresh rules.
+
+A provider ID is checked alongside direction, asset and amount. For rows
+without a provider ID, Kassiber compares the original records from earlier
+runs in that wallet. The importer can recognize the same precise instant
+with a different UTC offset and the same quantity with extra decimal zeros
+or in scientific notation, even if the rows move. For example, `0.00000010`
+and `1e-7` describe the same amount. A date alone does not establish an
+exact time.
+A payment hash can distinguish otherwise equal payments and attach a
+later price to the right one. In generic CSV and JSON files without a
+transaction ID, a valid Lightning payment hash can also identify the payment
+after a time correction. The wallet, asset, direction, amount and fee must
+agree. The original timestamp stays in the book and the result reports the
+difference in `corrections_ignored`. A changed amount or fee needs the
+correction decision below. Repeated copies with the same payment hash count
+once. Conflicting copies in one file require review.
+
+Two identical payments without a reference within a file keep
+two positions. A later export showing three adds one, even if it writes
+`0.10` as `0.1000`. Readers that reject ambiguous rows within a single file
+still require that ambiguity to be resolved.
+
+In generic CSV and JSON files, an extra column and decimal padding can
+appear together. When an ID and the original quantities still match, the
+importer keeps the original fingerprint. A later price, confirmation or
+privacy marker needs a clear recipient when multiple payments look alike.
+A manual valuation in the book is kept
+when the statement repeats its original price. A change to whether a fee
+was included can be reported in `corrections_ignored`. Check the original
+statement before changing the fee convention.
+
+A generic file can supply its own `raw_json`. The amount written there is
+only a hint. For older BTC payments the stored fingerprint must confirm
+the original quantities before Kassiber treats a reformatted amount as a
+repeat. Two inputs that merely round to the same number of millisatoshis
+can be different payments. The search for missing positions after a
+rollback is bounded. An inconclusive search at the limit stops the import
+for review.
+
+The importer checks all legs of a tax-platform swap including a separate
+fee. Moving a referenced swap to another date or changing the venue or
+price on an otherwise identical ID-less tax purchase can conflict with the
+original evidence. Check the source account and review the earlier run before
+replacing it. A conflict never silently changes the purchase price.
 
 Ledger Live and Phoenix exports state a send's amount as the wallet debit,
 fee included; earlier builds stored that amount with the fee on top, so every
@@ -1170,15 +1373,13 @@ example rows in `details.rows`):
 
 - **Re-identified rows**: the same date, direction, asset, amount and fee as
   a row an earlier run of the same file format stored in this wallet, under
-  another id. An optional id column that appeared or disappeared
-  (CoinTracking's `Tx-ID`, Coinfinity's `Order ID`, River's reference), or a
-  changed date format behind an ID-less row's synthetic id (Coinfinity,
-  Pocket, Ledger Live, Binance supplemental), re-identifies every row of an
-  export: "This export identifies 12 rows differently from the earlier
-  import". Only runs recorded as import batches count, so rows imported before
-  batches existed and API syncs (whose ids are the exchange's own) are not
-  compared this way. A date format that changes the instant (seconds
-  dropped, another time zone) cannot be recognized.
+  another id. For example, a new export might add or drop CoinTracking's
+  `Tx-ID`, Coinfinity's `Order ID` or River's reference. An ID-less row
+  whose generated ID changed needs review when the complete original record
+  cannot establish a repeat. Only prior runs recorded as import batches
+  count. This comparison does not cover API syncs or pre-batch imports.
+  Without a stable reference a change to the actual instant can be
+  indistinguishable from another transaction.
 - **Corrected rows**: the id, direction and asset of a stored row with
   another amount or fee, from a file or an API sync: "1 row has the id of a
   stored row with another amount or fee; first 'bitvavo:dep-btc': amount
@@ -1197,28 +1398,37 @@ Run the import again with the choice:
   remembered for that stored row and that exact incoming row (wallet
   `changed_rows_kept`, see [database compatibility](database-compatibility.md#remembered-re-import-answers)),
   so the same export or the next API sync does not ask again and reports the
-  kept values in `corrections_ignored`. A new difference asks again, and so
-  does the same one after the import run that recorded the answer is rolled
-  back.
-- `--changed-rows import`: the rows are separate transactions (this also
-  overrides a remembered `skip`).
+  kept values in `corrections_ignored`. A new source price, payment hash,
+  kind, account or fee convention requires a fresh decision even if the
+  amounts stayed the same. If the run added rows, rolling it back also
+  retires its answers. A run that added no rows still records coverage,
+  but has nothing to roll back. Its answers remain in effect.
+- Choose `--changed-rows import` only for separate transactions. This
+  answers the open differences and preserves earlier decisions to skip
+  other rows. If no differences are awaiting a decision, an explicit CLI
+  `--changed-rows import` can override remembered skips for this input.
 
 Every identical copy of a row in the export gets the same answer.
 
-To take the export's values instead, roll back the earlier run
-([import runs](#import-runs-and-rolling-one-back)) and import the new file;
-for an exchange API sync, roll back the earlier sync and sync again (the
-refusal's hint names the CLI steps for each).
+For a corrected file, review the [earlier run](#import-runs-and-rolling-one-back)
+before rolling it back and importing the replacement. An API sync leaves
+no file run to roll back. Check the original transaction and the exchange
+statement before deciding. Importing as new keeps both amounts.
 `wallets sync` of a file wallet and the assistant's import have no choice to
 pass and keep refusing; import the file with the choice instead. The result
 of an import that met such rows has `changed_rows` (`action`, `reidentified`,
 `corrected`).
 
-The desktop shows the refusal in the Add connection dialog and on an
-exchange's Sync now card, with the counts and **Keep the book's rows**
-(`skip`) and **Import them as new transactions** (`import`); an answer applies
-only while the dialog still shows the source and wallet it was refused for, and
-changing them drops the question. A refused exchange sync also shows a short
+The Add connection dialog and the exchange's Sync now card show the
+counts and up to three examples with the date, asset, and exact amounts
+or fees in the book and in the import. Privacy mode hides these examples.
+Both **Keep the book's rows** (`skip`) and **Import them as new transactions**
+(`import`) import the other new rows. The decision covers all the unresolved
+differences counted for this wallet, including any beyond the examples.
+Changing the source or target
+drops the question. If the file or provider now reports different amounts,
+the answer is discarded and the current differences need review, even when
+their count stayed the same. A refused exchange sync also shows a short
 "Sync paused" note pointing to the card. Its import summary and sync toasts name
 the new rows, the rows already in the book, the updated rows and, in one line,
 the values the book kept.
@@ -1281,7 +1491,7 @@ wallet to its platform (`wallets update --wallet <wallet> --config
 [custody resolution](custody-resolution.md#platform-bindings)). Books that
 hold API-synced rows in a wallet of another kind keep them as they are. To
 move rows into the provider's wallet instead, roll the file import back
-(`imports rollback --batch <id> --confirm`, see
+(`imports rollback --batch <id> --confirm --plan-digest <plan_digest>`, see
 [import runs](#import-runs-and-rolling-one-back)) or, for API-synced rows,
 delete that wallet (`wallets delete --wallet <wallet> --cascade`), then import
 or sync again into the provider's wallet. Notes, tags and attachments on the
@@ -1397,9 +1607,11 @@ reported as `updates_existing_rows_not_rolled_back`. Errors are
 Each applied import is an ordinary import run. The assistant can list runs
 (`ui.imports.list`), plan a rollback (`ui.imports.rollback.plan`) and, with
 consent, apply it (`ui.imports.rollback`, bound to the rollback plan's digest
-and the input version). A rollback that would also delete reviewed work
-attached to the run's rows is blocked for the assistant
-(`rollback_removes_reviewed_work`); use the connection's Import-runs panel.
+and the input version). If a rollback would delete reviewed work
+(`rollback_removes_reviewed_work`), detach custody links
+(`rollback_detaches_custody_legs`) or detach checkpoint evidence
+(`rollback_detaches_checkpoint_attachments`), the assistant cannot apply it.
+Review the plan in the connection's Import-runs panel.
 Resolving the resulting quarantine, filling
 pricing gaps, and spotting holes in the history are the assistant's existing
 tools (`ui.journals.quarantine`, `ui.rates.coverage`, `ui.report.blockers`,
@@ -1705,6 +1917,16 @@ removed from its settled invoice remains visible as evidence and loses
 its current quote. Verified quotes use the active language and are hidden
 when amounts are hidden.
 
+A [Numo](backends.md#cashu-ecash) sale of items names its rate in the basket
+Numo attaches to the invoice (`posData.bitcoinPrice`, in the basket's
+currency), because the invoice itself is in sats (owner, 2026-12-23). That
+rate counts as the payment's quote and is stored with it as `rateSource`
+`numo_basket`; a tip is priced at it too. It is used only when the invoice is
+in sats, names no order, and asks for at least the basket's sats. The store's
+API key writes the basket: BTCPay's public Point of Sale and pay button do
+not pass one on. Receipts already in the book keep their price: a sync skips
+invoice pages that did not change.
+
 User-entered prices and applied commercial reviews take precedence.
 Wallet sync checks for competing claims across stores before applying a
 quote. It updates corrected quotes and removes automatic prices that no
@@ -1801,17 +2023,73 @@ seeds, encrypted secrets, chain code, xpub/extpub/public keys, full key paths,
 backend URLs, or raw wallet blobs through UI, AI, diagnostics, or public report
 surfaces.
 
-The desktop Add Connection flow asks for the real Wasabi RPC outputs directly:
+The desktop's **Connect to Wasabi** reads the Wasabi running on the same
+computer. Opening the dialog does nothing. **Find Wasabi** opens `Config.json`
+and `network` in Wasabi's data folder (`~/.walletwasabi/client`, on Windows
+`%APPDATA%\WalletWasabi\Client`), takes the RPC address and login from there,
+and asks for `getstatus` and `listwallets`. Pressing a wallet name asks for
+that wallet's `gethistory` and `listcoins`, and for no other wallet. Kassiber
+shows the number of transactions, the period and the CoinJoins before anything
+is imported.
+
+- Only plain HTTP addresses on this computer are used, and only mainnet.
+- The login is used for the requests of that press. It is neither saved nor
+  shown nor part of any reply.
+- Wallet files are not opened, and `listkeys` and `loadwallet` are not called:
+  the user opens the wallet in Wasabi.
+- The public keys of the wallet's accounts are read only when the user ticks
+  **Also take over this wallet's public keys**, and only after the history is
+  in. The daemon then asks for `getwalletinfo`, takes the SegWit and Taproot
+  account keys from it and stores them as sources of that wallet
+  ([several keys in one wallet](chain-observers.md#several-keys-in-one-wallet)).
+  They never reach the app, a log or a reply. A failure leaves the history as
+  it is. Nothing is synced by this; a later refresh shows the wallet's
+  addresses to the server set in Kassiber, and the dialog says so.
+- Kassiber does not switch Wasabi's RPC server on. When it is off, the dialog
+  shows the setting and the user changes it.
+- Kassiber recognises a wallet that is already in the book, and asks nothing.
+  Transactions are stored per wallet, so a second wallet with the same history
+  would count its coins twice. A transaction agrees when its ID, direction and
+  amount do; the other side of a payment between two own wallets does not. It
+  is the same wallet when both list one coin, or when at least two
+  transactions agree, one of them a spend, and they are half of the shorter
+  history. Receipts alone prove nothing: a payout can pay two wallets. One
+  filled from files gets what is missing. One with keys gets labels and CoinJoin
+  marks; if it lacks a key, the import says so. One that watches single
+  addresses or has another live source needs no import, and the dialog says so. Otherwise a new wallet is made.
+- The coin list is left out when Wasabi did not return it or is still loading
+  blocks, so the stored coins stay as they are.
+- The import records a run. Undoing it from the connection's Imports panel
+  removes the transactions it added and the wallet's Wasabi coins. Labels and
+  tags on transactions that were already there stay.
+
+The daemon requests are described under
+[Wasabi on this computer](daemon.md#wasabi-on-this-computer).
+
+Under **Manual**, the flow asks for the real Wasabi RPC outputs instead:
 paste `gethistory` JSON, optionally paste `listcoins` / `listunspentcoins` and
 `getwalletinfo`, and use the advanced additional-sections box for `listkeys`,
 `listpaymentsincoinjoin`, or `wallet_json`. The UI converts those pasted
 responses into the same sanitized bundle shape internally. A prebuilt local
 bundle file is still accepted for advanced/import-script workflows.
-Wasabi RPC is disabled by default, listens locally on `127.0.0.1:37128` when
-enabled, and may be anonymous or protected with `JsonRpcUser` /
-`JsonRpcPassword` Basic Auth in Wasabi's `Config.json`. If Basic Auth is
-enabled, pass `-u user:password` to the local `curl` command before pasting the
-result into Kassiber.
+A file may also contain a bare history list or a successful RPC `result`
+with nonempty Wasabi history rows (`tx`, `datetime`, `amount`). For an empty
+history use `{"gethistory":[]}`. Smart Import recognizes native history rows
+and opens manual file setup. Select the destination wallet and file there.
+Native Wallet.json backups and RPC errors are refused. A failed optional
+`getwalletinfo` alongside usable history sets `wasabi_wallet_info_unavailable`
+in the result. A bundle needs at least one recognized section. Omit
+unavailable sections. Each list must contain only objects, and `wallet_json`
+must be an object. A missing coin list leaves the inventory unchanged.
+A `null` list, malformed entry or conflicting aliases for a coin list
+abort the import. An explicit empty list such as `{"listcoins":[]}`
+reports no remaining coins.
+
+Wasabi RPC is off by default. Its default endpoint is `127.0.0.1:37128`.
+[Wasabi 2.8.2 and later](https://github.com/WalletWasabi/WalletWasabi/blob/v2.8.2/WalletWasabi/Rpc/JsonRpcServer.cs)
+require Basic Auth with `JsonRpcUser` and `JsonRpcPassword`. Older versions
+may allow anonymous access. Keep credentials out of pasted data and shell
+history. Kassiber makes no RPC request when importing these exports.
 
 Import directly:
 
@@ -1825,9 +2103,30 @@ Behavior:
 
 - `gethistory` rows become wallet transactions using Wasabi's signed net wallet
   effect, timestamp/block height, label, txid, and `islikelycoinjoin` evidence
+- Wasabi 2.8 `datetime` accepts a JSON integer in Unix seconds or ISO text.
+  When `datetime` is missing, zero or false, a valid `date` or `time` can
+  supply the event date. The fallback supplies no confirmation time.
+  For example, `1576568069` becomes `2019-12-17T07:34:29Z`. The time also
+  supplies `confirmed_at` for a positive block height, excluding the mempool
+  and unknown height markers (`Mempool`, `Unknown`, 2147483646 and 2147483647).
+  A pending Wasabi snapshot cannot replace a mined Wasabi transaction's
+  height or CoinJoin status. When a matching confirmed CSV row first gains
+  Wasabi CoinJoin evidence, it keeps its confirmation and receives the
+  CoinJoin tags and review flag. Choosing to keep the stored fee or amount
+  also keeps a positive CoinJoin hint for that transaction ID. Skipping a
+  correction preserves notes, existing review flags and the stored confirmation
+  time. If the stored row was already confirmed, the Wasabi tag from a
+  confirmed match prevents an older pending export from reopening it.
+  Without a stored confirmation time, a pending CoinJoin hint can still
+  trigger review. Completed reviews stay completed. Fractional block heights
+  are rejected in both history and coin lists. Each pasted RPC response may
+  start with a BOM.
 - JSON numeric amounts must be integer tokens in satoshis. Decimal or exponent
   tokens, including `1.0` and `1e0`, are refused rather than guessed to be BTC or sats. Legacy
   decimal strings explicitly retain BTC units, while integer strings are sats.
+- In a wallet that syncs from its own backend (`descriptor`, `xpub`,
+  `address`, `samourai`, `silent-payment`), a bundle adds labels, tags and
+  missing transactions. That wallet keeps its own coins and balance source.
 - `listcoins` / `listunspentcoins` refresh the durable Coins/UTXO inventory,
   including amount, confirmations, address label, safe receive/change branch
   and index, anonymity score, spent-by txid, CoinJoin exclusion, key state, and
@@ -1843,6 +2142,18 @@ Behavior:
 - Journal/report readiness marks ambiguous CoinJoin, payment-in-CoinJoin,
   PayJoin, or sweep evidence as `privacy_hop_unresolved` until the user adds
   explicit user-owned provenance
+
+A bundle has no proof of which inputs and outputs of a CoinJoin are yours. Add
+the wallet's public keys to the same wallet to get it
+([several keys](chain-observers.md#several-keys-in-one-wallet)). Wasabi has two,
+SegWit and Taproot:
+
+```bash
+kassiber wallets add-key --wallet wasabi --script-type p2wpkh --descriptor-file segwit-xpub.txt
+kassiber wallets add-key --wallet wasabi --script-type p2tr --descriptor-file taproot-xpub.txt
+kassiber wallets update --wallet wasabi --backend my-server
+kassiber wallets sync --wallet wasabi
+```
 
 You can also create a wallet whose source file is a Wasabi bundle:
 
@@ -2578,6 +2889,12 @@ fee-inclusive (`amount_includes_fee`), its principal the amount less the fee,
 and a fee larger than the amount is refused. An `IN` row has no fee of its
 own.
 
+An operation can pay equal amounts to several accounts. Keep the
+`Account Name` column and the original rows for all of them. The book keeps
+one movement per named account under the original operation hash. It can
+recognize a later export containing only one of those accounts. A missing
+name in a group with several possible accounts stops the import for review.
+
 ```bash
 kassiber wallets import-ledger-live \
   --workspace W --profile P --wallet "Ledger Live" \
@@ -2608,30 +2925,42 @@ Kassiber ports the useful BTC-focused DALI/RP2 row taxonomy natively instead of
 depending on DALI at runtime. Exchange/order evidence stays separate from later
 self-custody wallet sync evidence.
 
-In the desktop (Rust backend), Add connection → Exchanges sets up Kraken,
-Coinbase, Binance, Bitpanda, Bitvavo, Bitstamp, Bitfinex, Bitcoin.de and Coinos with a read-only key, a Test connection and
-Sync now, storing the same backend and wallet the commands below do; see
-[exchange connections in the desktop](exchange-desktop.md).
+In the desktop, **Add connection → Exchanges** sets up Kraken, Coinbase,
+Binance, Bitpanda, Bitvavo, Bitstamp, Bitfinex and Bitcoin.de. Coinos has
+a separate entry under **Merchant**. The desktop and CLI use the same
+backend, wallet and [exchange client](rust-exchange-sync.md). The connection
+test samples a few reads. The full import may take several minutes.
+Temporary errors [retry the affected page](rust-exchange-sync.md#retrying-a-page).
+If the first sync fails after saving, retry from the existing connection
+with **Sync now**. See [desktop setup](exchange-desktop.md).
+
+The shell examples below read two separate inputs, the key from file
+descriptor 3 and the secret from standard input. Use owner-only files or
+equivalent streams from a password manager. Neither value belongs in the
+command line. Unexpected HTTP responses expose the status only.
 
 ### Kraken API
 
-Create a backend with `kind=kraken`; store the API key in `token` and the
-base64 API secret in `auth_header` (or `password`). Raw credentials remain in
-the backend secret boundary and are redacted from output. For all three
-exchange APIs, an error the server returns (Kraken's `kraken_errors`, or any
-non-2xx body) shows `<redacted>` wherever it repeats the API key or secret,
-including percent- or JSON-escaped spellings.
+Use a dedicated [Kraken API key](../exchanges/kraken.md#reading-the-history)
+with the query permissions for closed orders and trades, ledger entries
+and funds. Store the key in `token` and the complete base64 API secret in
+`auth_header` (or `password`).
 
 ```bash
 kassiber backends create kraken-main \
   --kind kraken --url https://api.kraken.com \
-  --token-stdin --auth-header-stdin
+  --token-fd 3 --auth-header-stdin 3<kraken-key.txt <kraken-secret.txt
 
 kassiber wallets sync-kraken \
   --workspace W --profile P --backend kraken-main
 ```
 
-The importer fetches Kraken private `TradesHistory` and `Ledgers`, imports
+The importer follows `cursor.next` on Kraken's private `TradesHistory` and
+`Ledgers`. If a cursor page supplies a positive total, the final row count
+must agree. A contradiction stops the import before writing any rows.
+A JSON throttle inside HTTP 200 retries with a fresh nonce and
+signature. Exhaustion returns `rate_limited` with scrubbed
+`details.kraken_errors`. The importer books
 BTC/LBTC deposits and withdrawals as wallet movement, and imports fiat-quoted
 BTC/LBTC trades as exact `exchange_execution` pricing (`pricing_method =
 "kraken_api"`). BTC trades without matching trade history or without a fiat
@@ -2665,8 +2994,9 @@ a third asset (`KFEE`) is left out and counted, as before. The mapping:
 | `trade` rows sharing a `refid`, two crypto legs (one out, one in) | `crypto` scope: two `swap` rows with `swap_ref` `kraken:<refid>`, paired by the import; unpriced, each with its own fee. `bitcoin` scope: a BTC leg against another crypto asset is refused |
 | `spend` + `receive` (Buy Crypto) sharing a `refid` | a buy valued at the fiat spent, or a sell valued at the fiat received net of its fee; two crypto legs are a swap |
 | a trade row with no amount and a fee in a third asset (`KFEE` fee credits) | `crypto` scope: its own outbound `fee` row in that asset; `bitcoin` scope: left out and counted, unless the fee is in BTC. The scope filters a trade by the assets it trades, never by such a fee row: another asset's trade with a BTC fee row books only that BTC `fee` row in the `bitcoin` scope, the same row the `crypto` scope books next to the trade |
-| `staking`, `earn` with subtype `reward` | `income`, unpriced until reviewed |
-| `transfer` (`spottostaking`, `stakingfromspot`, `stakingtospot`, `spotfromstaking`), `earn` (`allocation`, `deallocation`, `autoallocation`, `migration`) | skipped: moves between the user's own Kraken balances, counted in `skipped.internal_moves`; one that charges a fee is refused |
+| `staking`, `earn` or `transfer` with subtype `reward` | `income`, unpriced until reviewed |
+| `transfer` (`spottostaking`, `stakingfromspot`, `stakingtospot`, `spotfromstaking`, `useraccounttransfer`), `earn` or `transfer` (`allocation`, `deallocation`, `autoallocation`, `migration`) | skipped: moves between the user's own Kraken balances or accounts, counted in `skipped.internal_moves`; one that charges a fee is refused. See [transfers](#kraken-transfers) for a missing or differing side |
+| any other `transfer` (no subtype, `spottofutures`, `spotfromfutures`, a subtype Kassiber does not know) | stored as `unclassified_movement`, not booked, and held for the owner; see [transfers](#kraken-transfers) |
 | fiat rows outside a trade | skipped: fiat is not a holding |
 | `aclass` `tokenized_asset` (xStocks) | never imported, counted in `assets.excluded`; paid for with crypto, the trade is refused |
 
@@ -2678,6 +3008,34 @@ gets the same row in both scopes and turning the scope on re-imports nothing
 that was already stored. A BTC row of a type the table does not map is refused
 with the reference's own message (`Kraken BTC ledger row ... has unsupported
 type ...`).
+
+<a id="kraken-transfers"></a>
+**Transfers (2026-12-22).** Kraken uses `transfer` for airdrops, forks, OTC
+deals and moves to or from its Futures wallet, often without a subtype. The
+sign does not tell them apart: booking a Futures round trip as a withdrawal
+and a deposit would invent a sale at market value. Such a row is stored with
+its amount and the kind `unclassified_movement`, and the rest of the history
+syncs. `journals process` holds it as `exchange_movement_unclassified`, which
+blocks reports until the owner
+
+- records what it was (`metadata records kind set`, or "Recorded as" in the
+  desktop),
+- links it to its other side, for a move between their own accounts (a
+  Futures round trip can be linked to itself), or
+- excludes it.
+
+A later sync keeps that answer. No custody rule links the row by amount and
+time before it is classified. A row that moves nothing and costs nothing is
+counted as an internal move.
+
+Own moves leave the holdings alone, so they are skipped. When a `refid`
+shows both sides and they differ (Kraken redeems `ETH2` one for one for
+`ETH`, so these count as one balance), both rows are stored unclassified
+instead. When the ledger shows one side only, or for a
+`useraccounttransfer` to another of the user's accounts, whose ledger the
+sync does not read, `assets.next_step` names the net amount per asset. The
+first such row marks the project database so
+[older builds refuse it](database-compatibility.md#unclassified-exchange-movements).
 
 **On-chain txids (2026-11-30).** Kraken's ledger does not name the
 transaction a deposit or withdrawal moved in. When the ledger has a BTC
@@ -2757,19 +3115,27 @@ imported.
 
 ### Coinbase API
 
-Create a backend with `kind=coinbase`; store the API key in `token` and the
-API secret in `auth_header` (or `password`).
+Create a [CDP Secret API Key](../exchanges/coinbase.md#api-key) with
+ECDSA (ES256) and View only. Store its full name
+(`organizations/<org>/apiKeys/<id>`) in `token` and its private PEM in
+`auth_header`. The client signs a short-lived JWT locally on each attempt.
 
 ```bash
 kassiber backends create coinbase-main \
   --kind coinbase --url https://api.coinbase.com \
-  --token-stdin --auth-header-stdin
+  --token-fd 3 --auth-header-stdin 3<coinbase-key-name.txt <coinbase-private.pem
 
 kassiber wallets sync-coinbase \
   --workspace W --profile P --backend coinbase-main
 ```
 
-BTC account `buy`, `sell`, `trade`, and `advanced_trade_fill` rows import as
+Only completed trades, fills and rewards contribute amounts or fees.
+Other known states count in `skipped.unsettled_orders`. A partially
+settled conversion refuses the sync until both legs agree.
+If an order or reward is now cancelled, expired or failed, a sync that
+finds its amount or fee still active stops with the local transaction IDs.
+Review those rows before excluding them and retrying.
+Completed `buy`, `sell`, `trade` and `advanced_trade_fill` rows import as
 exact execution evidence when Coinbase supplies a usable fiat native amount;
 the unit rate is that amount over the BTC amount, positive for buys and sells.
 BTC sends, receives and exchange transfers import as wallet movement without
@@ -2798,14 +3164,12 @@ and crypto-quoted Advanced Trade fills as two paired `swap` legs (by
 crypto asset as its own `fee` row. [Coinbase](../exchanges/coinbase.md) lists
 the mapping and refusals.
 
-Coinbase expired the legacy API keys this sync signs with in February 2025;
-see [known gaps](../exchanges/coinbase.md#known-gaps).
-
 ### Bitpanda API
 
-Rust backend only. Create a backend with `kind=bitpanda` and a read-only
-Bitpanda API key (scopes Transaction and Trade (Read)) in `token`; no secret
-is needed. A key that can trade is refused.
+Store a read-only Bitpanda API key with `transaction` and `trading` in
+`token`. No secret is needed. The key check, preview and sync read
+`/v1/api-keys/current` to confirm both grants and reject write or unknown
+scopes.
 
 ```bash
 kassiber backends create bitpanda-main --kind bitpanda \
@@ -2814,8 +3178,9 @@ kassiber backends create bitpanda-main --kind bitpanda \
 kassiber wallets sync-bitpanda --workspace W --profile P --backend bitpanda-main
 ```
 
-The importer reads Bitpanda's public API (`/v1/operations` and the asset and
-currency lookups) and imports BTC buys and sells (including savings plans)
+The importer reads `/v1/operations`, assets and currencies. Only
+`BOOKED_BALANCE_CHANGED` legs count. A missing asset UUID can trigger
+a lookup by ID for delisted holdings. BTC buys and sells (including savings plans) import
 with the cash leg as exact `exchange_execution` pricing (`pricing_method =
 "bitpanda_api"`), BTC deposits, withdrawals and rewards. With the wallet's
 `asset_scope` set to `crypto` ([plan 24](../plan/24-crypto-assets.md)) it
@@ -2950,13 +3315,14 @@ records the token, requests, mapping and refusals.
 
 ### Binance API and Supplemental CSV
 
-Create a backend with `kind=binance`; store the API key in `token` and the API
-secret in `auth_header` (or `password`).
+Use a key with **Enable Reading** only. Store the key in `token` and
+the secret in `auth_header` (or `password`). The key test and each sync
+check the current restrictions before any history read.
 
 ```bash
 kassiber backends create binance-main \
   --kind binance --url https://api.binance.com \
-  --token-stdin --auth-header-stdin
+  --token-fd 3 --auth-header-stdin 3<binance-key.txt <binance-secret.txt
 
 kassiber wallets sync-binance \
   --workspace W --profile P --backend binance-main
@@ -2969,7 +3335,8 @@ one-hour limits:
 
 | Read | Window and paging | Imported as |
 | --- | --- | --- |
-| `/sapi/v1/fiat/payments` (`transactionType=0`) | July 2017 to now, pages of `rows=500` until the answer's `total` is read | completed BTC card buys, priced at the fiat paid; another coin's buy is counted in `assets.unread` |
+| `/sapi/v1/account/apiRestrictions` (first) | one request | confirms read access and refuses extra enabled permissions |
+| `/sapi/v1/fiat/payments` (`transactionType=0`) | July 2017 to now, pages of `rows=500` with distinct IDs until the stable `total` is reached | completed BTC card buys, priced at the fiat paid; another coin's buy is counted in `assets.unread` |
 | `/sapi/v1/capital/deposit/hisrec?coin=BTC` | 89-day windows (Binance allows less than 90) from July 2017, each paged by `offset` with `limit=1000` | settled BTC deposits (status 1, or 6: credited) |
 | `/sapi/v1/capital/withdraw/history?coin=BTC` | as deposits, one read a little over six seconds apart (18,000 of the endpoint's 180,000 UID weight a minute) | completed BTC withdrawals (status 6), fee in BTC |
 | `/sapi/v1/asset/assetDividend?asset=BTC` | 179-day windows, `limit=500`; Binance has no cursor, so a window that comes back full, or whose `total` is more than it returned, is read again as two halves, down to one minute | `income` (or `mining` when Binance says so), unpriced |
@@ -2982,7 +3349,7 @@ Convert reads; a faster scan would run into HTTP 429 part way through. A window 
 paging field (`total` for card buys and dividends, `moreData` for Convert).
 Deposit and withdrawal statuses are read per direction from Binance's tables:
 a pending, rejected or unconfirmed deposit (0, 2, 7, 8) and a withdrawal that
-was not completed (0 to 5, including 1: cancelled) are left out, and a status
+was not completed (0 to 5, or 7 for pending top-up) are left out, and a status
 Binance does not document refuses the sync, naming the transfer. The Python
 reference's words keep their reading where they name a settled transfer
 (`success`, `completed`, and `credited` for a deposit), and so does a row
@@ -3085,7 +3452,11 @@ kassiber wallets import-binance-history --workspace W --profile P \
 ```
 
 The columns must be exactly `User_ID,UTC_Time,Account,Operation,Coin,Change,Remark`
-and `UTC_Time` a `YYYY-MM-DD HH:MM:SS` UTC time. It goes through the
+and `UTC_Time` a `YYYY-MM-DD HH:MM:SS` UTC time. Keep one Binance user
+per wallet. The importer checks `User_ID` within the export and against
+earlier Binance Transaction History rows linked to their import runs
+that still have a readable `User_ID`. Check the account yourself for
+older imports missing that link or ID. It goes through the
 [exchange contract](exchange-contract.md): every asset is read, and the
 wallet's `asset_scope` filters events before their operation is read, so an
 operation Kassiber does not map in another coin never stops a `bitcoin`
@@ -3115,6 +3486,10 @@ API or holds rows of another Binance source (an API sync, also one run with
 an explicit `--backend` that left the wallet's configuration empty, or a
 supplemental CSV), and an API sync in a wallet that holds the export's rows.
 The check reads the wallet's stored rows inside the import's write.
+A wallet configured for `binance_history_csv` also refuses an API key or
+sync while empty. For a single Binance account use the complete export
+on its own. Importing overlapping API history in another wallet would
+duplicate activity.
 
 The export has no rail, fee or address column, only a free `Remark`. A BTC
 `Deposit` or `Withdraw` takes the shared row markers custody reads from its

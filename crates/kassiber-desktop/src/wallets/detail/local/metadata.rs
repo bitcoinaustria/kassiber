@@ -50,7 +50,7 @@ pub(in crate::wallets::detail) fn editor(
         ("role", ROLES, draft.role),
         ("tag", LABELS, draft.label),
     ] {
-        let open = a.wallets.detail.signers.as_ref()?.field == Some(field);
+        let open = a.wallets.detail.roster.as_ref()?.field == Some(field);
         let value = if selected == 0 {
             label("none")
         } else if field == "device" {
@@ -69,7 +69,7 @@ pub(in crate::wallets::detail) fn editor(
                 open,
             )
             .on_press(move |a: &mut App| {
-                if let Some(h) = &mut a.wallets.detail.signers {
+                if let Some(h) = &mut a.wallets.detail.roster {
                     h.field = (!open).then_some(field);
                 }
             }),
@@ -100,7 +100,7 @@ pub(in crate::wallets::detail) fn editor(
                 true,
             )
             .on_press(move |a: &mut App| {
-                if let Some(h) = &mut a.wallets.detail.signers {
+                if let Some(h) = &mut a.wallets.detail.roster {
                     h.field = None;
                     match field {
                         "device" => h.metadata.device = i as u8,

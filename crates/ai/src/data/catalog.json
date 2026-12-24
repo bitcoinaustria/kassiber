@@ -325,6 +325,11 @@
      "wallet": {
       "type": "string",
       "description": "Wallet id or label to read coin inventory for."
+     },
+     "inventory_page": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Zero-based page of the local inventory. Omit for the first page. Check freshness and totals again before combining pages."
      }
     }
    },
@@ -850,7 +855,7 @@
   {
    "name": "ui.reports.lightning_profitability",
    "wire_name": "ui_reports_lightning_profitability",
-   "description": "Read the aggregate routing-profitability summary for a Lightning connection: routing revenue, payment cost, rebalance cost, on-chain cost, net profit, and counts plus window label. AI variant is redacted per docs/reference/lightning-opsec.md Tier 3 — the connection id and per-channel covers-open-cost rows are omitted because per-channel peer aliases and short channel ids identify third parties. Requires a registered Lightning adapter; returns an error envelope when no LND/CLN sync is installed or the adapter does not support routing profitability.",
+   "description": "Read what a Lightning node (LND or Core Lightning) earned and cost over whole UTC days, computed from the book as of the last sync; it does not contact the node. Amounts are integer msat: resultMsat = routingIncomeMsat - rebalanceFeesMsat - onchainFeesMsat (channel opens, closes and sweeps). paymentFeesMsat, the routing fees on the owner's own payments, is stated beside the result and is not part of it. unknownOnchainFees counts mining fees the node has no record of; they are left out of the result, not zero. averageFundsMsat and yearlyRatePercent are null when the book cannot establish them. now holds the balances at the last sync: in channels, on-chain, and what connected channels could send and receive. series states the same fees per calendar step. summary, now and series are null until the node has been synced once. Per-channel rows are left out because they identify third parties.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -862,24 +867,26 @@
       "type": "string",
       "description": "Lightning connection identifier (wallet id or label) to report on."
      },
-     "window_days": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 365,
-      "description": "Routing window in days (default 30)."
+     "start": {
+      "type": "string",
+      "description": "First UTC day to include, YYYY-MM-DD (default: the node's first record)."
+     },
+     "end": {
+      "type": "string",
+      "description": "Last UTC day to include, YYYY-MM-DD (default: the last sync)."
      }
     }
    },
    "kind_class": "read_only",
    "daemon_kind": "ui.reports.lightning_profitability",
    "summary_template": "Read Lightning profitability",
-   "egresses": true,
+   "egresses": false,
    "reversible": false
   },
   {
    "name": "ui.connections.node.snapshot",
    "wire_name": "ui_connections_node_snapshot",
-   "description": "Read an operational Lightning node snapshot: channels with local/remote balances, peer count, on-chain balance, fee policies, and routing window summary. AI variant is redacted per docs/reference/lightning-opsec.md Tier 3 — operator pubkey, channel funding outpoints, short channel ids, peer pubkeys and peer aliases (including on forwards) are omitted; the operator's own connection label is kept. Returns an error envelope when no Lightning adapter is registered for the connection's kind or the adapter does not support node snapshots.",
+   "description": "Read an operational Lightning node snapshot: channels with local/remote balances, peer count, on-chain balance, and fee policies. What the node earned is in ui.reports.lightning_profitability, without contacting it. AI variant is redacted per docs/reference/lightning-opsec.md Tier 3 — operator pubkey, channel funding outpoints, short channel ids, peer pubkeys and peer aliases (including on forwards) are omitted; the operator's own connection label is kept. Returns an error envelope when no Lightning adapter is registered for the connection's kind or the adapter does not support node snapshots.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -895,7 +902,7 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 365,
-      "description": "Routing/forwards window in days (default 30)."
+      "description": "Forwards window in days (default 30)."
      }
     }
    },
@@ -2627,12 +2634,12 @@
      "offset": {
       "type": "integer",
       "minimum": 0,
-      "description": "Only with economics=true. Continue with next_offset. Restart if input_version or wallet_search.graph_revision changes."
+      "description": "Only with economics=true. Continue with next_offset. Compare snapshot on every page. If it changes, discard the page and restart at offset zero without annual_index."
      },
      "annual_index": {
       "type": "integer",
       "minimum": 0,
-      "description": "Only with economics=true. Filter events by the zero-based index of a returned annual group. Keep this index while paging and verify the group still matches. All annual summaries remain visible."
+      "description": "Only with economics=true. Use the zero-based index of a returned annual group. Check snapshot against the summary even on the first drilldown page. Keep the index while paging. If snapshot changes or the group disappears, restart without annual_index at offset zero and reselect from the new summary."
      }
     }
    },
@@ -5806,7 +5813,7 @@
       "type": "string"
      },
      "wallets": {
-      "description": "Wallets for a portfolio summary or wealth statement. Omit for Austrian tax exports.",
+      "description": "Select one or more wallets by ID for summary and wealth reports. Use wallet alone for a single wallet in full, summary or wealth reports. Other reports reject wallet filters.",
       "minItems": 1,
       "type": "array",
       "items": {
@@ -10262,6 +10269,321 @@
    "summary_template": "Save a private document link",
    "egresses": false,
    "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.activity",
+   "wire_name": "ui_wallets_groups_activity",
+   "description": "Read 25 local Bitcoin payments per page across a display group. Use the group and version from ui_wallets_groups_list. Start at page 0. Reload groups after a change. One transaction can have multiple account observations. A null delta means the movement is ambiguous. Grouping establishes no ownership or tax treatment.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "group": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "group",
+     "version",
+     "page"
+    ]
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.groups.activity",
+   "summary_template": "Read Bitcoin account group activity",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.list",
+   "wire_name": "ui_wallets_groups_list",
+   "description": "List named Bitcoin account groups and their last observed balances in msat. A null balance means incomplete or overlapping inventory. Check stale before quoting a total. Each group summarizes existing wallets. Never add it to wallet totals or use its ID as a wallet.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.groups.list",
+   "summary_template": "List Bitcoin account groups",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.options",
+   "wire_name": "ui_wallets_groups_options",
+   "description": "Read the available Bitcoin accounts, current selection, revision and input_version before changing a display group. Omit group to create one. If activates_group_schema is true, explain the permanent database upgrade before saving. Review unavailable members with the user before removing them.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "group": {
+      "type": "string",
+      "description": "Group ID from ui_wallets_groups_list. Omit for a new group."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.groups.options",
+   "summary_template": "Review Bitcoin account group membership",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.save",
+   "wire_name": "ui_wallets_groups_save",
+   "description": "With consent, create or replace a named Bitcoin account group using the complete membership reviewed with the user. Omitted accounts leave the group. Read fresh options for this exact group first. If activates_group_schema is true, saving permanently prevents older Rust versions without groups from opening any book in this project database, even after ungrouping. Accounting stays unchanged.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "revision",
+     "expected_input_version",
+     "label",
+     "members"
+    ],
+    "properties": {
+     "group": {
+      "type": "string",
+      "description": "Group ID from ui_wallets_groups_list. Omit for a new group."
+     },
+     "revision": {
+      "type": "string",
+      "description": "Revision returned by ui_wallets_groups_options for this selection."
+     },
+     "expected_input_version": {
+      "type": "integer",
+      "description": "input_version from the same options."
+     },
+     "label": {
+      "type": "string",
+      "description": "Unique display name, up to 40 characters."
+     },
+     "members": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 2,
+      "maxItems": 256,
+      "description": "Complete replacement set of distinct available wallet IDs."
+     }
+    }
+   },
+   "kind_class": "mutating",
+   "daemon_kind": "ui.wallets.groups.save",
+   "summary_template": "Save a Bitcoin account group. After the first save, older Rust builds without group support can no longer open any book in this project database, even after ungrouping.",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.dissolve",
+   "wire_name": "ui_wallets_groups_dissolve",
+   "description": "With consent, dissolve the reviewed Bitcoin account group. This removes its name and memberships and keeps every account and observation. Read options for this exact group first.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "group",
+     "revision",
+     "expected_input_version"
+    ],
+    "properties": {
+     "group": {
+      "type": "string",
+      "description": "Existing group ID."
+     },
+     "revision": {
+      "type": "string",
+      "description": "Revision returned by ui_wallets_groups_options for this selection."
+     },
+     "expected_input_version": {
+      "type": "integer",
+      "description": "input_version from the same options."
+     }
+    }
+   },
+   "kind_class": "mutating",
+   "daemon_kind": "ui.wallets.groups.dissolve",
+   "summary_template": "Remove the group name and all memberships. Accounts and observations are kept.",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.addresses",
+   "wire_name": "ui_wallets_addresses",
+   "description": "With full agent access and consent, share one Bitcoin wallet's indexed addresses, observed output and unspent coin counts, and balance_msat at the local BDK checkpoint. These rows link addresses to the same wallet. No sync or reservation. Unseen does not mean unused. Never recommend these addresses for payment.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallet",
+     "branch",
+     "index",
+     "count"
+    ],
+    "properties": {
+     "wallet": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Exact wallet ID in the active book."
+     },
+     "branch": {
+      "type": "integer",
+      "enum": [
+       0,
+       1
+      ],
+      "description": "0 for receive, 1 for change."
+     },
+     "index": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "First non-hardened address index."
+     },
+     "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20,
+      "description": "Maximum number of addresses to share."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.addresses",
+   "summary_template": null,
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.rates.history.fetch",
+   "wire_name": "ui_rates_history_fetch",
+   "description": "After explicit consent, load hourly prices for the coins whose transactions have none, from Kraken's public price archive (a few MB per coin), then reprocess journals. Works for any coin Kraken lists, not only Bitcoin, in EUR or USD. Kraken learns the coins asked for and the IP address, never a date, amount or transaction. Prices the user entered and exchange execution prices stay. The answer says per pair whether prices were loaded or Kraken does not list it. For coins still without a price, offer provider defillama: approximate prices, two a day, from DefiLlama, which then learns the same. Only if that has none either, ask the user for the price. Use ui_rates_coverage first to see which coins lack one.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "pair": {
+      "type": "string",
+      "description": "Optional pair such as ETH-EUR. Omit to cover every coin with an unpriced transaction."
+     },
+     "provider": {
+      "type": "string",
+      "enum": [
+       "kraken",
+       "defillama"
+      ],
+      "description": "Omit for Kraken. defillama loads approximate prices for the coins Kraken has none of."
+     }
+    }
+   },
+   "kind_class": "mutating",
+   "daemon_kind": "ui.rates.history.fetch",
+   "summary_template": "Load missing prices from Kraken",
+   "egresses": true,
+   "reversible": false
+  },
+  {
+   "name": "ui.transactions.signatures",
+   "wire_name": "ui_transactions_signatures",
+   "description": "With full agent access and consent, read the saved checks of which keys signed one outgoing Bitcoin payment, newest first. A check proves which keys signed, not who held them, when or in what order. number is the key's place on the wallet's Signers card. versions means checks found different signers. unchecked means the stored transaction has no check yet, not that signatures are missing. source psbt was checked on an unsent proposal. Only the user can run a check, in the payment's details.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "transaction"
+    ],
+    "properties": {
+     "transaction": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Internal transaction id from a transaction read, not a txid."
+     },
+     "through": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "next from the previous page. Omit for the newest."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.transactions.signatures",
+   "summary_template": null,
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.signers",
+   "wire_name": "ui_wallets_signers",
+   "description": "With full agent access and consent, read one Bitcoin wallet's signing rule (required of total keys), the names the user gave its keys and the payments with a saved signature check, 10 per page. Payments without a check are not listed. Only the user can name keys or run checks.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallet"
+    ],
+    "properties": {
+     "wallet": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Exact wallet ID in the active book."
+     },
+     "through": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "next from the previous page. Omit for the newest."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.signers",
+   "summary_template": null,
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.reports.plan_sale",
+   "wire_name": "ui_reports_plan_sale",
+   "description": "Estimate what one future sale of Bitcoin would cost in tax, before it happens. `best` raises the amount from all wallets together, in Austria with the least tax: one sale per entry in `legs`, the tax they add to the year and what the user keeps; it is null when the book holds less. `options` lists what each wallet that holds enough would cost on its own, cheapest first. `stack` says how much of the book sells tax-free. Use it for questions such as how much can be sold tax-free, which wallet to sell from, this year or next (`tax_next_year_eur_cents`), or what a sale at some price would cost. Each option is the book's own tax rules run over the processed journals plus that one sale. In Austria a `regime` or `election` of alt or neu means those holdings are designated for the sale; the user must set that choice on the transaction once it is booked. `sales` 2 means two separate sales: all of the Altbestand, then the rest. A large book lists its 12 best options; `options_omitted` counts the others. `tax_eur_cents` is null where Kassiber has no estimate (every country but Austria): give the gain and never work out a tax yourself. Fees are not included. Say it is an estimate and not tax advice. Local: it books nothing, stores nothing and contacts nothing. Kassiber cannot sell.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "amount": {
+      "type": "string",
+      "maxLength": 24,
+      "description": "BTC to sell as plain decimal text, e.g. \"0.25\". Leave out for everything that sells tax-free."
+     },
+     "price": {
+      "type": "string",
+      "maxLength": 24,
+      "description": "Assumed price of one BTC in the book's currency, e.g. \"90000\". Leave out for the latest price in the book; the answer says which it used."
+     },
+     "at": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "A day such as 2027-01-15, or next_tax_year for the first day of the book's next tax year. Leave out for now."
+     },
+     "wallet": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "Wallet id or label, to look at one wallet only."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.reports.plan_sale",
+   "summary_template": "Estimate the tax on a planned sale",
+   "egresses": false,
+   "reversible": false
   }
  ],
  "aliases": {
@@ -10450,6 +10772,7 @@
    "ui.overview.snapshot",
    "ui.profiles.snapshot",
    "ui.rates.coverage",
+   "ui.rates.history.fetch",
    "ui.rates.rebuild",
    "ui.rates.summary",
    "ui.report.blockers",

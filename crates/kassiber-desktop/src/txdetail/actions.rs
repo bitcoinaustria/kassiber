@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use super::draft::{self, s};
 use super::{
-    Reuse, Target, close, open, panel_mut, reload, reload_to, send_for, send_to, toast_err,
-    toast_ok,
+    Reuse, Target, close, is_active, open, panel_mut, reload, reload_to, send_for, send_to,
+    toast_err, toast_ok,
 };
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
@@ -365,7 +365,11 @@ pub fn attach_links(app: &mut App) {
 
 pub fn start_rename(app: &mut App, att_id: &str, current: &str) {
     if let Some(o) = app.detail.open.as_mut() {
-        o.rename = Some((att_id.to_owned(), None));
+        o.rename = Some(super::Rename {
+            attachment: att_id.to_owned(),
+            error: None,
+            submitted: None,
+        });
     }
     let mut e = rune::TextEdit::new(current.to_owned());
     e.focused = true;
@@ -377,9 +381,10 @@ pub fn commit_rename(app: &mut App) {
     let Some(o) = app.detail.open.as_mut() else {
         return;
     };
-    let Some((att, _)) = o.rename.clone() else {
+    let Some(edit) = o.rename.as_mut() else {
         return;
     };
+    let att = edit.attachment.clone();
     let current = o
         .attachments
         .as_ref()
@@ -396,20 +401,29 @@ pub fn commit_rename(app: &mut App) {
     } else {
         None
     };
-    if let Some(e) = error {
-        o.rename = Some((att, Some(e)));
+    edit.error = error;
+    if edit.error.is_some() {
+        edit.submitted = None;
         return;
     }
-    if label == current {
+    // The displayed label may still be the one before a pending rename.
+    let pending = app.detail.targets.get("txd.rename").is_some_and(|queue| {
+        queue
+            .iter()
+            .any(|to| to.panel == o.serial && to.key["attachment"] == att)
+    });
+    if label == current && !pending {
         o.rename = None;
         return;
     }
+    let submission = super::NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    edit.submitted = Some((submission, app.detail.rename.text.clone()));
     send_for(
         app,
         "ui.attachments.rename",
         json!({ "attachment": att, "label": label }),
         "txd.rename",
-        json!(att),
+        json!({"attachment":att,"submission":submission}),
     );
 }
 
@@ -913,41 +927,47 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             }
         }
         "txd.rename" => {
-            let att = to.key.as_str().unwrap_or_default().to_owned();
+            let mut inline_error = false;
+            let shown = is_active(app, &to).then(|| app.detail.rename.text.clone());
             if let Some(o) = panel_mut(app, &to) {
-                let editing = o.rename.as_ref().is_some_and(|(id, _)| *id == att);
-                match &err {
-                    Some(e) if editing => {
-                        o.rename = Some((
-                            att.clone(),
-                            Some(if e.is_empty() {
+                let text = shown
+                    .as_ref()
+                    .or_else(|| o.parked_rename.as_ref().map(|e| &e.text));
+                if let Some(edit) = &mut o.rename
+                    && let Some((submission, label)) = &edit.submitted
+                    && to.key["submission"] == *submission
+                {
+                    let unchanged = text == Some(label);
+                    edit.submitted = None;
+                    if unchanged {
+                        if let Some(e) = &err {
+                            inline_error = true;
+                            edit.error = Some(if e.is_empty() {
                                 t("transactions:attachments.couldNotRename")
                             } else {
                                 e.clone()
-                            }),
-                        ));
-                    }
-                    Some(_) => {}
-                    None => {
-                        if editing {
+                            });
+                        } else {
                             o.rename = None;
                         }
-                        upsert(o, &r.data);
                     }
                 }
-            } else if let Some(e) = &err {
-                toast_fail(
+                if err.is_none() {
+                    upsert(o, &r.data);
+                }
+            }
+            match &err {
+                Some(e) if !inline_error => toast_fail(
                     app,
                     "transactions:notification.linkTextUpdateFailed.title",
                     e,
-                );
-            }
-            if err.is_none() {
-                toast_ok(
+                ),
+                Some(_) => {}
+                None => toast_ok(
                     app,
                     "transactions:notification.linkTextUpdated.title",
                     Some(t("transactions:notification.linkTextUpdated.body")),
-                );
+                ),
             }
         }
         "txd.remove" => match err {

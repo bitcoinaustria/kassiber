@@ -14,7 +14,7 @@ use super::controls::{
 };
 use super::model::{self, Backend, Net, Owner, Posture, Proxy};
 use super::{certtrust, send};
-use crate::app::{App, Reply, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
@@ -493,8 +493,8 @@ pub struct BackendForm {
     /// The backend Save is waiting to write once its test passes.
     pub save_after_test: bool,
     pub deleting: Option<String>,
-    /// A Core Lightning wallet created once its backend saves.
-    pub pending_wallet: Option<Value>,
+    pub(super) test_run: Option<(Ticket, String)>,
+    pub(super) save_ticket: Option<Ticket>,
     /// The "Ask this backend" card of a saved Bitcoin backend.
     pub node: super::nodecard::Node,
     /// The certificate trust dialog over the page: an edited TLS backend, or a new one whose
@@ -504,6 +504,12 @@ pub struct BackendForm {
     /// for: editing the kind, URL or proxy drops it (and the form's certificate, if it still
     /// names the pin), so the pin never reaches a server nobody reviewed it for.
     pub pinned: Option<Pinned>,
+}
+
+pub(super) struct SaveRun {
+    ticket: Ticket,
+    /// A Core Lightning wallet belongs to the submitted backend, even if the form reopens.
+    pending_wallet: Option<Value>,
 }
 
 /// A pin trusted from the Add backend form.
@@ -852,6 +858,33 @@ pub fn open_add(app: &mut App, initial_type: Option<&'static str>) {
     );
 }
 
+/// The add form for a server the user runs, not one from the list of public ones.
+pub fn open_add_own(app: &mut App, initial_type: &'static str) {
+    open_add(app, Some(initial_type));
+    set_source(app, "custom");
+    app.settings.backend.owner = Some(Owner::Mine);
+    super::subpage::rebase(app);
+}
+
+/// Switches a new backend between the public servers and one of the user's own.
+fn set_source(app: &mut App, source: &str) {
+    let f = &mut app.settings.backend;
+    f.source = if source == "custom" {
+        "custom"
+    } else {
+        "preset"
+    };
+    // The custom endpoint-type choice lists one preset per protocol.
+    if let Some(p) = preset(f).filter(|_| f.source == "custom")
+        && let Some(first) = endpoint_types(ty(f.type_id))
+            .into_iter()
+            .find(|t| t.protocol == p.protocol)
+    {
+        f.preset = first.id.into();
+    }
+    apply_preset(app);
+}
+
 /// `onPickType` plus the preset effect for a new backend.
 fn pick_type(app: &mut App, id: &'static str) {
     let f = &mut app.settings.backend;
@@ -1193,9 +1226,8 @@ fn test_connection(app: &mut App) {
     f.test = "testing";
     let (kind, args, tag) = test_request(app, &d);
     let key = format!("{kind}{args}");
-    if send(app, kind, args, tag) {
-        app.settings.backend_tests.push_back(key);
-    }
+    let ticket = app.send_ticket(kind, args, tag);
+    app.settings.backend.test_run = Some((ticket, key));
 }
 
 /// The test request for the form's current values: (kind, args, reply tag).
@@ -1258,19 +1290,22 @@ fn test_request(app: &App, d: &Derived) -> (&'static str, Value, &'static str) {
 /// Whether a test reply belongs to the form's current values (else the form was edited, or
 /// another form opened, since it was sent: its result says nothing about these values).
 fn test_is_current(app: &mut App) -> bool {
-    let asked = app.settings.backend_tests.pop_front();
+    let Some((_, asked)) = app.settings.backend.test_run.take() else {
+        return false;
+    };
     let d = derive(app);
     let (kind, args, _) = test_request(app, &d);
-    asked.as_deref() == Some(format!("{kind}{args}").as_str())
+    asked == format!("{kind}{args}")
 }
 
 /// `save`: tests first unless the last test of these values passed.
 fn save(app: &mut App) {
     drop_stale_pin(app);
     let d = derive(app);
-    if !can_add(app, &d) {
+    if app.settings.backend.saving || !can_add(app, &d) {
         return;
     }
+    app.settings.select = None;
     let f = &mut app.settings.backend;
     f.saving = true;
     if f.test == "ok" || d.is_cln {
@@ -1358,15 +1393,77 @@ fn save_now(app: &mut App) {
         ..Backend::default()
     };
     let mut payload = model::backend_payload(&backend);
-    match &initial {
+    let kind = match &initial {
         Some(b) => {
             payload["name"] = json!(b.id);
-            send(app, "ui.backends.update", payload, "settings.backend_save");
+            "ui.backends.update"
         }
-        None => {
-            app.settings.backend.pending_wallet = (backend.kind.as_deref() == Some("coreln")).then(|| json!({"label": backend.name, "kind": "coreln", "backend": backend.name, "chain": backend.chain, "network": backend.network}));
-            send(app, "ui.backends.create", payload, "settings.backend_save");
+        None => "ui.backends.create",
+    };
+    let wallet = (initial.is_none() && backend.kind.as_deref() == Some("coreln")).then(|| {
+        json!({
+            "label": backend.name, "kind": "coreln", "backend": backend.name,
+            "chain": backend.chain, "network": backend.network
+        })
+    });
+    submit_save(app, kind, payload, wallet);
+}
+
+pub(super) fn submit_save(
+    app: &mut App,
+    kind: &str,
+    payload: Value,
+    pending_wallet: Option<Value>,
+) -> String {
+    let (id, ticket) = app.send_ticket_id(kind, payload, "settings.backend_save");
+    app.settings.backend.save_ticket = Some(ticket.clone());
+    app.settings.backend_saves.push(SaveRun {
+        ticket,
+        pending_wallet,
+    });
+    id
+}
+
+fn saved_backend(app: &mut App, r: &Reply) {
+    let Some(index) = app
+        .settings
+        .backend_saves
+        .iter()
+        .position(|run| run.ticket.answers(app))
+    else {
+        return;
+    };
+    let run = app.settings.backend_saves.swap_remove(index);
+    // Resuming navigation can start journal processing or a read of the wallet
+    // list. Queue the paired Core Lightning wallet on the daemon first.
+    if r.error.is_none()
+        && let Some(wallet) = run.pending_wallet
+    {
+        send(app, "ui.wallets.create", wallet, "settings.backend_wallet");
+    }
+    let f = &mut app.settings.backend;
+    let owns_editor = f.open && f.save_ticket.as_ref() == Some(&run.ticket);
+    if owns_editor {
+        f.save_ticket = None;
+        f.saving = false;
+        if let Some(error) = &r.error {
+            f.test = "fail";
+            f.test_log = error.clone();
+        } else {
+            super::subpage::saved(app);
         }
+    }
+    if !owns_editor || (r.error.is_some() && app.settings.pending_navigation.is_some()) {
+        let (tone, key) = if r.error.is_some() {
+            (ToastTone::Error, "settings:backendModal.saveError")
+        } else {
+            (ToastTone::Success, "settings:backendModal.saved")
+        };
+        let reason = r.error.clone().filter(|e| !e.trim().is_empty());
+        app.toast(tone, &t(key), reason, None);
+    }
+    if r.error.is_none() {
+        super::refresh_backends(app);
     }
 }
 
@@ -1446,22 +1543,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             };
             after_test(app, ok);
         }
-        "settings.backend_save" => match &r.error {
-            Some(e) => {
-                f.saving = false;
-                f.test = "fail";
-                f.test_log = e.clone();
-            }
-            None => {
-                if let Some(w) = f.pending_wallet.take() {
-                    send(app, "ui.wallets.create", w, "settings.backend_wallet");
-                }
-                let f = &mut app.settings.backend;
-                f.saving = false;
-                f.open = false;
-                super::refresh_backends(app);
-            }
-        },
+        "settings.backend_save" => saved_backend(app, r),
         "settings.cert_fetch" | "settings.cert_trust" => {
             certtrust::on_reply(app, &CERT_HOST, tag, r);
         }
@@ -1484,6 +1566,18 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
+fn test_failure_reason(log: &str) -> Option<String> {
+    // HTTP probes append content type and sample size after the status.
+    let mut lines = log.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines
+        .clone()
+        .find_map(|line| {
+            line.strip_prefix("< HTTP ")
+                .map(|status| format!("HTTP {status}"))
+        })
+        .or_else(|| lines.next_back().map(str::to_owned))
+}
+
 fn after_test(app: &mut App, ok: bool) {
     let f = &mut app.settings.backend;
     if f.save_after_test {
@@ -1492,6 +1586,15 @@ fn after_test(app: &mut App, ok: bool) {
         } else {
             f.save_after_test = false;
             f.saving = false;
+            if app.settings.pending_navigation.is_some() {
+                let reason = test_failure_reason(&f.test_log);
+                app.toast(
+                    ToastTone::Error,
+                    &t("settings:backendModal.saveError"),
+                    reason,
+                    None,
+                );
+            }
         }
     }
 }
@@ -1736,19 +1839,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 ],
                 true,
                 None,
-                |a, v| {
-                    let f = &mut a.settings.backend;
-                    f.source = if v == "custom" { "custom" } else { "preset" };
-                    // The custom endpoint-type choice lists one preset per protocol.
-                    if let Some(p) = preset(f).filter(|_| f.source == "custom")
-                        && let Some(first) = endpoint_types(ty(f.type_id))
-                            .into_iter()
-                            .find(|t| t.protocol == p.protocol)
-                    {
-                        f.preset = first.id.into();
-                    }
-                    apply_preset(a);
-                },
+                set_source,
             );
             g = g.row(srow(
                 app,
@@ -1824,7 +1915,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 
     // Connection: name, then the endpoint.
     let locked = f.source == "preset" && !d.editing;
-    let mut fields = col().w_full().py(tk.r(1.0)).gap(tk.r(0.75)).child(field(
+    let mut fields = col().w_full().py(tk.r(0.9375)).gap(tk.r(0.75)).child(field(
         tk,
         &f.name,
         "set-be-name",
@@ -2771,6 +2862,12 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             t(&format!("{copy_key}.description")),
         ),
     };
+    // Save may resume a pending navigation. Keep this revision fixed from
+    // the connection test through the write, leaving Back and Cancel usable.
+    if f.saving {
+        body = body.inert();
+        side = side.into_iter().map(El::inert).collect();
+    }
     super::subpage::Parts {
         title,
         description: Some(description),
@@ -2967,6 +3064,95 @@ mod new_backend_certificate_tests {
         app.settings.backend.preset = "electrum-emzy".into();
         apply_preset(&mut app);
         app
+    }
+
+    #[test]
+    fn failed_http_test_reports_status_instead_of_sample_size() {
+        let log = "< HTTP 403 Forbidden\n< content-type: text/plain\n< body: 15 bytes sampled";
+        assert_eq!(
+            test_failure_reason(log).as_deref(),
+            Some("HTTP 403 Forbidden")
+        );
+        assert_eq!(test_failure_reason(" \n"), None);
+    }
+
+    #[test]
+    fn unchanged_preset_waits_for_connect_and_save_unless_explicitly_cancelled() {
+        use crate::native::intent::Intent;
+        use crate::settings::subpage::{self, After};
+        for case in ["success", "test failed", "write failed", "cancel"] {
+            let mut app = emzy();
+            app.onboarding.identity = Some(Default::default());
+            app.shell.settings_open = true;
+            app.reads.insert(
+                "ui.profiles.snapshot".into(),
+                reply("ui.profiles.snapshot", json!({"activeProfileId":"p"})),
+            );
+            subpage::rebase(&mut app);
+            assert_eq!(subpage::changes(&app), 0);
+            save(&mut app);
+            let request = |a: &App, tag: &str| {
+                a.pending
+                    .iter()
+                    .find(|(_, (t, _, _))| *t == tag)
+                    .unwrap()
+                    .0
+                    .clone()
+            };
+            let tag = "settings.backend_test_electrum";
+            let id = request(&app, tag);
+            subpage::leave(&mut app, After::Native(Intent::Action("process-journals")));
+            let mut tx = rune::Tx::default();
+            subpage::poll(&mut app, &mut tx);
+            assert!(app.settings.backend.open && app.settings.backend.save_after_test);
+            assert!(!app.busy.processing);
+            if case == "cancel" {
+                subpage::leave(&mut app, After::Back);
+                assert_eq!(
+                    app.toasts.last().unwrap().title,
+                    t("settings:backendModal.saveCancelled")
+                );
+            }
+            app.deliver_as(
+                tag,
+                &id,
+                reply(
+                    "ui.backends.electrum.test",
+                    json!({"ok":case != "test failed", "logs":["Opening connection", "Certificate expired", " "]}),
+                ),
+            );
+            subpage::poll(&mut app, &mut tx);
+            if matches!(case, "cancel" | "test failed") {
+                assert!(
+                    !app.sent
+                        .iter()
+                        .any(|(kind, _)| kind == "ui.backends.create")
+                );
+            } else {
+                assert!(!app.busy.processing);
+                let id = request(&app, "settings.backend_save");
+                app.deliver_as(
+                    "settings.backend_save",
+                    &id,
+                    crate::scene_reply(json!({}), (case == "write failed").then_some("Failed")),
+                );
+                subpage::poll(&mut app, &mut tx);
+            }
+            assert_eq!(app.busy.processing, case != "cancel", "{case}");
+            if case.ends_with("failed") {
+                let toast = app
+                    .toasts
+                    .iter()
+                    .find(|toast| toast.tone == ToastTone::Error)
+                    .unwrap();
+                let reason = if case == "test failed" {
+                    "Certificate expired"
+                } else {
+                    "Failed"
+                };
+                assert_eq!(toast.body.as_deref(), Some(reason));
+            }
+        }
     }
 
     /// The daemon's answer to the dialog's running request, delivered as the app does. The test
@@ -3318,10 +3504,13 @@ mod stale_test_tests {
     #[test]
     fn an_earlier_values_test_saves_nothing() {
         let mut app = crate::app::tests::quiet_app();
-        app.settings
-            .backend_tests
-            .push_back("ui.backends.http.test{\"url\":\"A\"}".into());
+        let (id, ticket) = app.send_ticket_id(
+            "ui.backends.http.test",
+            json!({"url":"A"}),
+            "settings.backend_test_http",
+        );
         let f = &mut app.settings.backend;
+        f.test_run = Some((ticket, "ui.backends.http.test{\"url\":\"A\"}".into()));
         f.test = "testing";
         f.save_after_test = true;
         f.saving = true;
@@ -3332,7 +3521,7 @@ mod stale_test_tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         };
-        on_reply(&mut app, "settings.backend_test_http", &ok);
+        app.deliver_as("settings.backend_test_http", &id, ok);
         let f = &app.settings.backend;
         assert_eq!(f.test, "idle");
         assert!(!f.save_after_test && !f.saving, "nothing saved");

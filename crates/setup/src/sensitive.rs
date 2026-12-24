@@ -4,6 +4,7 @@ use super::*;
 pub const KINDS: &[&str] = &[
     "ui.workspace.delete",
     "ui.profiles.reset_data",
+    "ui.profiles.separate",
     "backends.reveal_token",
     "wallets.reveal_descriptor",
 ];
@@ -17,6 +18,7 @@ pub struct Authorization {
 
 /// Context comes from the currently owned book, never from renderer arguments.
 pub fn prepare(kind: &str, args: &Value, context: &Value) -> Result<Authorization> {
+    let moving = kind == "ui.profiles.separate";
     let (scope, label, reveal) = if ["backends.reveal_token", "wallets.reveal_descriptor"]
         .contains(&kind)
     {
@@ -48,8 +50,10 @@ pub fn prepare(kind: &str, args: &Value, context: &Value) -> Result<Authorizatio
             true,
         )
     } else {
-        let reset = kind == "ui.profiles.reset_data";
-        let (verb, noun, confirmation, scope) = if reset {
+        let reset = kind == "ui.profiles.reset_data" || moving;
+        let (verb, noun, confirmation, scope) = if moving {
+            ("Move", "book", "MOVE", "move_book")
+        } else if reset {
             ("Reset", "book", "RESET", "reset_book_data")
         } else {
             ("Deletion", "books set", "DELETE", "delete_workspace")
@@ -57,7 +61,9 @@ pub fn prepare(kind: &str, args: &Value, context: &Value) -> Result<Authorizatio
         if get(args, "confirm") != Some(&s(confirmation)) {
             return Err(
                 AppError::new("validation", format!("{verb} confirmation is required.")).with_hint(
-                    if reset {
+                    if moving {
+                        "Confirm the move to a new book set."
+                    } else if reset {
                         "Ask the user to confirm the destructive book reset."
                     } else {
                         "Ask the user to confirm the destructive books set deletion."
@@ -70,7 +76,9 @@ pub fn prepare(kind: &str, args: &Value, context: &Value) -> Result<Authorizatio
         if name.is_empty() {
             return Err(
                 AppError::new("validation", format!("No current {noun} is selected.")).with_hint(
-                    if reset {
+                    if moving {
+                        "Select a book before moving it."
+                    } else if reset {
                         "Select a book before resetting its data."
                     } else {
                         "Select a books set before deleting it."
@@ -87,7 +95,9 @@ pub fn prepare(kind: &str, args: &Value, context: &Value) -> Result<Authorizatio
                     "Books set name confirmation is required."
                 },
             )
-            .with_hint(if reset {
+            .with_hint(if moving {
+                "Confirm the current book before moving it."
+            } else if reset {
                 "Ask the user to type the exact current book name before resetting it."
             } else {
                 "Ask the user to type the exact current books set name before deleting it."
@@ -110,7 +120,9 @@ pub fn prepare(kind: &str, args: &Value, context: &Value) -> Result<Authorizatio
         let name = kassiber_pytext::repr_str(&name);
         (
             scope,
-            if reset {
+            if moving {
+                format!("Re-enter database passphrase to move book {name}")
+            } else if reset {
                 format!("Re-enter database passphrase to reset book {name}")
             } else {
                 format!("Re-enter database passphrase to delete books set {name}")
@@ -118,6 +130,15 @@ pub fn prepare(kind: &str, args: &Value, context: &Value) -> Result<Authorizatio
             false,
         )
     };
+    if moving {
+        return Ok(Authorization {
+            scope,
+            label,
+            ack_key: "plaintext_move_ack",
+            ack_value: "MOVE BOOK",
+            ack_hint: "Confirm the verified move and removal from the original set.".into(),
+        });
+    }
     let ack_value = if reveal {
         "COPY LOCAL SECRET"
     } else {

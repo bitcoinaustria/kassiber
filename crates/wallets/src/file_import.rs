@@ -14,6 +14,7 @@ mod coinosv3;
 pub(crate) mod csv;
 pub mod document;
 pub mod document_chat;
+mod ecash;
 mod exchange;
 pub use exchange::WALLET_KIND_MISMATCH;
 mod fee_convention;
@@ -28,10 +29,12 @@ mod generic_json;
 pub(crate) use generic_json::BARK_SYNC;
 pub mod ledger;
 mod ledgerlive;
+pub mod legacy;
 mod markers;
 mod phoenix;
 pub(crate) mod platform_csv;
 mod pocket;
+mod repeat;
 mod river;
 pub mod samourai;
 mod strike;
@@ -40,9 +43,15 @@ mod synthetic;
 pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
-pub use tax_platform::{platform_comparison_legs, ComparisonLeg};
+pub use tax_platform::{platform_booked_fees, platform_comparison_legs, ComparisonLeg};
 mod twentyone;
+mod unclassified;
+pub use unclassified::{
+    quarantines as unclassified_movement_quarantines, KIND as UNCLASSIFIED_MOVEMENT_KIND,
+    REASON as UNCLASSIFIED_MOVEMENT_REASON,
+};
 mod wasabi;
+pub use wasabi::{same_wallet as wasabi_same_wallet, RECORDED as WASABI_RECORDED};
 pub mod workbook;
 use crate::{config, database_error, invalidate_journals, lifecycle, network, resolve};
 use kassiber_envelope::{dict, s, AppError};
@@ -198,11 +207,7 @@ impl Format {
             Self::Json => generic_json::load(file),
             Self::BtcpayCsv | Self::BtcpayJson => btcpay::load(file, self == Self::BtcpayJson),
             Self::Csv => csv::load(file),
-            Self::Binance => binance::parse(
-                csv::rows(&csv::read_sig(file)?)?,
-                None,
-                &mut Default::default(),
-            ),
+            Self::Binance => binance::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Bisq => Err(AppError::new(
                 "internal_error",
                 "Bisq imports read the book for their escrow timeline",
@@ -212,19 +217,11 @@ impl Format {
             Self::River => river::parse(csv::load(file)?),
             Self::Bull => bull::parse(csv::load(file)?, None, &mut Default::default()),
             Self::BullWallet => bull_wallet::parse(csv::load(file)?),
-            Self::Coinfinity => coinfinity::parse(
-                csv::rows(&csv::read_sig(file)?)?,
-                None,
-                &mut Default::default(),
-            ),
+            Self::Coinfinity => coinfinity::parse(csv::load(file)?, None, &mut Default::default()),
             Self::TwentyOne => twentyone::parse(csv::load(file)?),
-            Self::Strike => strike::parse(csv::rows(&csv::read_sig(file)?)?),
+            Self::Strike => strike::parse(csv::load(file)?),
             Self::Pocket => pocket::parse(csv::load(file)?),
-            Self::LedgerLive => ledgerlive::parse(
-                csv::rows(&csv::read_sig(file)?)?,
-                None,
-                &mut Default::default(),
-            ),
+            Self::LedgerLive => ledgerlive::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Ledger => ledger::load(file, None),
         }
     }
@@ -270,11 +267,7 @@ impl Format {
                     _ => ledgerlive::parse,
                 };
                 let mut tally = assets::Tally::default();
-                let rows = parse(
-                    csv::rows(&csv::read_sig(file)?)?,
-                    Some(target.scope),
-                    &mut tally,
-                )?;
+                let rows = parse(csv::load(file)?, Some(target.scope), &mut tally)?;
                 Ok((rows, Some(tally)))
             }
             Self::Bull => {
@@ -595,13 +588,31 @@ fn asset(value: &str) -> String {
         value.to_uppercase()
     }
 }
-fn timestamp(row: &Json, keys: &[&str], required: bool) -> Result<Option<String>, AppError> {
+fn timestamp(
+    row: &Json,
+    keys: &[&str],
+    required: bool,
+    generic: bool,
+) -> Result<Option<String>, AppError> {
     let value = keys
         .iter()
         .map(|key| text(row, key))
         .find(|v| !v.is_empty());
     match value {
-        Some(v) => crate::time::timestamp(&v).map(Some),
+        Some(v) => {
+            let text = kassiber_pytext::strip(&v);
+            // The ISO parser accepts arbitrary separators, including a digit.
+            // A run of digits can only be the declared compact calendar day.
+            if text.len() > 10 && text.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(AppError::new("validation", "Ambiguous numeric date")
+                    .with_hint("Use an ISO date or RFC3339 with an explicit UTC offset."));
+            }
+            if generic && text.contains('.') {
+                crate::time::timestamp(&crate::time::table_date(text)).map(Some)
+            } else {
+                crate::time::timestamp(&v).map(Some)
+            }
+        }
         None if required
             || keys
                 .iter()
@@ -751,11 +762,28 @@ impl Record {
     }
 }
 fn normalize(input: &csv::Row) -> Result<Record, AppError> {
-    normalize_labeled(input, "")
+    normalize_labeled(input, "", false)
 }
 /// `normalize_import_record(record, source_label)`: an unpriced kind is
 /// inferred from the source label when the row names none.
-fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> {
+fn normalize_labeled(input: &csv::Row, label: &str, generic: bool) -> Result<Record, AppError> {
+    let mut record = normalize_row(input, label, generic)?;
+    // Every imported row passes here before it is matched or stored.
+    for (key, value) in record.fields.iter_mut() {
+        if let Sql::Text(text) = value {
+            let safe = if key.as_str() == "raw_json" {
+                ecash::json_without_tokens(text)
+            } else {
+                ecash::without_tokens(text)
+            };
+            if let Some(safe) = safe {
+                *text = safe;
+            }
+        }
+    }
+    Ok(record)
+}
+fn normalize_row(input: &csv::Row, label: &str, generic: bool) -> Result<Record, AppError> {
     if let Some(original) = &input.original {
         let mut prepared = generic_json::prepare(original)?;
         if let (Some(stated), Some(object)) = (
@@ -764,7 +792,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         ) {
             object.insert(fee_convention::FILE_STATEMENT.into(), stated.clone());
         }
-        let mut record = normalize_labeled(&prepared, label)?;
+        let mut record = normalize_row(&prepared, label, generic)?;
         for key in ["kind", "description", "counterparty"] {
             match generic_json::metadata(original, key) {
                 Ok(value) => {
@@ -951,9 +979,9 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         (Ok(None), Some(stated)) => fee_convention::stamp(raw_json, raw, stated)?,
         _ => (raw_json, raw),
     };
-    let occurred = timestamp(row, &["occurred_at", "timestamp", "date"], true)?.unwrap();
-    let confirmed = timestamp(row, &["confirmed_at"], false)?;
-    let pricing_timestamp = timestamp(row, &["pricing_timestamp"], false)?
+    let occurred = timestamp(row, &["occurred_at", "timestamp", "date"], true, generic)?.unwrap();
+    let confirmed = timestamp(row, &["confirmed_at"], false, generic)?;
+    let pricing_timestamp = timestamp(row, &["pricing_timestamp"], false, generic)?
         .or_else(|| priced.then(|| confirmed.clone().unwrap_or_else(|| occurred.clone())));
     let kind = if priced {
         let label = kassiber_pytext::lower(kassiber_pytext::strip(label));
@@ -1045,7 +1073,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
     if let Some(v) = &amount_special {
         return Err(integer_error(v));
     }
-    let fetched_at = timestamp(row, &["pricing_fetched_at"], false)?;
+    let fetched_at = timestamp(row, &["pricing_fetched_at"], false, generic)?;
     // `pricing_payload(amount_msat=...)` bounds the valuation each price
     // implies for the row's quantity before anything is stored.
     let exact = |v: &Option<PriceNumber>| v.as_ref().map(PriceNumber::exact).transpose();
@@ -1299,15 +1327,34 @@ fn change(id: &str, wallet: &str, r: &Record, fields: Vec<String>) -> Py {
         ),
     ])
 }
+
+/// Decode column names only for hits. A new export performs several
+/// lookups per row, most of which find nothing in a fresh wallet.
+fn read_fields(
+    row: &kassiber_store::rusqlite::Row<'_>,
+) -> kassiber_store::rusqlite::Result<Fields> {
+    let stmt = row.as_ref();
+    (0..stmt.column_count())
+        .map(|i| Ok((stmt.column_name(i)?.to_owned(), row.get(i)?)))
+        .collect()
+}
+
+fn query_fields(
+    conn: &Connection,
+    sql: &str,
+    params: impl kassiber_store::rusqlite::Params,
+) -> Result<Vec<Fields>, AppError> {
+    let mut statement = conn.prepare_cached(sql).map_err(database_error)?;
+    let rows = statement
+        .query_map(params, read_fields)
+        .map_err(database_error)?;
+    rows.collect::<Result<_, _>>().map_err(database_error)
+}
+
 fn find(conn: &Connection, wallet: &str, r: &Record, fp: &str) -> Result<Option<Fields>, AppError> {
     let routing = string(&r.fields, "kind") == "routing_income";
     let relax = string(&r.fields, "pricing_source_kind") == "exchange_execution" || r.ignore_fee;
-    let mut statement=conn.prepare("SELECT *, (SELECT authority_version FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_authority_version, (SELECT graph_hash FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_graph_hash, (SELECT quantity_hash FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_quantity_hash FROM transactions WHERE fingerprint=? OR (wallet_id=? AND external_id=? AND ?!='' AND direction=? AND asset=? AND ((? AND kind='routing_income') OR (amount=? AND (fee=? OR ?)) OR ?)) ORDER BY (fingerprint=?) DESC,CASE WHEN ? AND kind='routing_income' THEN 2 WHEN fee=? THEN 1 ELSE 0 END DESC,created_at DESC LIMIT 1").map_err(database_error)?;
-    let columns = statement
-        .column_names()
-        .iter()
-        .map(|v| v.to_string())
-        .collect::<Vec<_>>();
+    let mut statement=conn.prepare_cached("SELECT *, (SELECT authority_version FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_authority_version, (SELECT graph_hash FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_graph_hash, (SELECT quantity_hash FROM chain_observation_provenance WHERE transaction_id=transactions.id) AS observation_quantity_hash FROM transactions WHERE fingerprint=? OR (wallet_id=? AND external_id=? AND ?!='' AND direction=? AND asset=? AND ((? AND kind='routing_income') OR (amount=? AND (fee=? OR ?)) OR ?)) ORDER BY (fingerprint=?) DESC,CASE WHEN ? AND kind='routing_income' THEN 2 WHEN fee=? THEN 1 ELSE 0 END DESC,created_at DESC LIMIT 1").map_err(database_error)?;
     statement
         .query_row(
             params![
@@ -1326,13 +1373,7 @@ fn find(conn: &Connection, wallet: &str, r: &Record, fp: &str) -> Result<Option<
                 routing,
                 r.fields["fee"],
             ],
-            |row| {
-                columns
-                    .iter()
-                    .enumerate()
-                    .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
-                    .collect()
-            },
+            read_fields,
         )
         .optional()
         .map_err(database_error)
@@ -1427,22 +1468,9 @@ fn stored_by_importer(conn: &Connection, id: &str, format: Option<&str>) -> Resu
 
 /// Stored transaction `id` as `find` reads it.
 fn stored_row(conn: &Connection, id: &str) -> Result<Option<Fields>, AppError> {
-    let mut statement = conn
-        .prepare("SELECT * FROM transactions WHERE id=?")
-        .map_err(database_error)?;
-    let columns = statement
-        .column_names()
-        .iter()
-        .map(|v| v.to_string())
-        .collect::<Vec<_>>();
-    statement
-        .query_row([id], |row| {
-            columns
-                .iter()
-                .enumerate()
-                .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
-                .collect()
-        })
+    conn.prepare_cached("SELECT * FROM transactions WHERE id=?")
+        .map_err(database_error)?
+        .query_row([id], read_fields)
         .optional()
         .map_err(database_error)
 }
@@ -1509,6 +1537,15 @@ fn merge(
             .is_ok_and(|v| kassiber_envelope::truthy(&v))
             && Some(source) == raw_incoming.get("source")
     });
+    let wasabi_history = same_source && raw["source"] == "wasabi_gethistory";
+    // A prior mempool export cannot revise a mined row's evidence or
+    // restore an older CoinJoin classification.
+    if wasabi_history
+        && truthy(existing.get("confirmed_at"))
+        && !truthy(incoming.get("confirmed_at"))
+    {
+        return Ok(updates);
+    }
     if string(incoming, "kind") == "routing_income"
         && (existing.get("amount") != incoming.get("amount")
             || existing.get("fee") != incoming.get("fee"))
@@ -1680,8 +1717,7 @@ fn merge(
             );
     for key in ["kind", "description", "counterparty"] {
         let refresh_kind = key == "kind"
-            && same_source
-            && raw.get("source") == Some(&json!("wasabi_gethistory"))
+            && wasabi_history
             && ["coinjoin", "deposit", "withdrawal"].contains(&string(existing, key).as_str());
         if (!truthy(existing.get(key))
             || exchange_overrides && import_authored(key)
@@ -1816,10 +1852,19 @@ fn merge(
         && (r.bark_sync || !(bark_payload(&raw) || bark_payload(&raw_incoming)))
         && !(settling && !settled);
     let stored_text = string(existing, "raw_json");
+    let repair_height = wasabi_history
+        && truthy(incoming.get("confirmed_at"))
+        && !raw["height"]
+            .as_i64()
+            .is_some_and(|h| (1..2147483646).contains(&h))
+        && raw_incoming["height"]
+            .as_i64()
+            .is_some_and(|h| (1..2147483646).contains(&h));
     let written = if !may_write {
         None
     } else if (!updates.is_empty()
         || graph_upgrade
+        || repair_height
         || bark_provenance_upgrade
         || btcpay_provenance_upgrade
         || settled)
@@ -2071,20 +2116,20 @@ fn update(conn: &Connection, table: &str, id: &str, fields: &Fields) -> Result<(
         .join(",");
     let mut values = fields.values().cloned().collect::<Vec<_>>();
     values.push(Sql::Text(id.into()));
-    conn.execute(
-        &format!("UPDATE {table} SET {assignments} WHERE id=?"),
-        params_from_iter(values),
-    )
-    .map_err(database_error)?;
+    conn.prepare_cached(&format!("UPDATE {table} SET {assignments} WHERE id=?"))
+        .map_err(database_error)?
+        .execute(params_from_iter(values))
+        .map_err(database_error)?;
     Ok(())
 }
 fn insert(conn: &Connection, table: &str, fields: &Fields) -> Result<(), AppError> {
     let columns = fields.keys().cloned().collect::<Vec<_>>().join(",");
     let placeholders = vec!["?"; fields.len()].join(",");
-    conn.execute(
-        &format!("INSERT INTO {table}({columns}) VALUES({placeholders})"),
-        params_from_iter(fields.values()),
-    )
+    conn.prepare_cached(&format!(
+        "INSERT INTO {table}({columns}) VALUES({placeholders})"
+    ))
+    .map_err(database_error)?
+    .execute(params_from_iter(fields.values()))
     .map_err(database_error)?;
     Ok(())
 }
@@ -2123,24 +2168,6 @@ pub fn execute_ledger_table(
     run(conn, request, column_map, table, None, None, identity)
 }
 
-pub fn execute_reviewed(
-    conn: &Connection,
-    request: Request,
-    reviewed: inbox::Reviewed,
-    identity: Option<&Identity>,
-) -> Result<Py, AppError> {
-    reviewed.check(&request)?;
-    run(
-        conn,
-        request,
-        None,
-        &ledger::Table::default(),
-        None,
-        Some(&reviewed),
-        identity,
-    )
-}
-
 /// `import_wasabi_bundle_payload_into_wallet`: the desktop's inline Wasabi
 /// bundle. Only the reply's source differs from a bundle file.
 pub fn execute_wasabi_payload(
@@ -2172,7 +2199,13 @@ pub fn execute_wasabi_payload(
 /// export the registry marks so, Bull Bitcoin), offers no choice. When neither scope can read the file the
 /// `bitcoin` scope's error is returned, as the import would.
 pub fn preview_assets(file: &str, format: Format, label: &str) -> Result<Py, AppError> {
-    asset_preview(format, |scope| {
+    let source = ("source_format", format.name());
+    let reads_bitcoin_only =
+        format == Format::Bull || exchange_api::file_reads_bitcoin_only(format);
+    if !format.scoped() {
+        return Ok(assets::Preview::default().envelope(source));
+    }
+    let load = |scope| {
         format.load_for(
             file,
             tax_platform::Target {
@@ -2180,19 +2213,7 @@ pub fn preview_assets(file: &str, format: Format, label: &str) -> Result<Py, App
                 wallet: label,
             },
         )
-    })
-}
-
-fn asset_preview(
-    format: Format,
-    load: impl Fn(assets::Scope) -> Result<(Vec<csv::Row>, Option<assets::Tally>), AppError>,
-) -> Result<Py, AppError> {
-    let source = ("source_format", format.name());
-    let reads_bitcoin_only =
-        format == Format::Bull || exchange_api::file_reads_bitcoin_only(format);
-    if !format.scoped() {
-        return Ok(assets::Preview::default().envelope(source));
-    }
+    };
     let crypto = (!reads_bitcoin_only).then(|| load(assets::Scope::Crypto));
     // A file the `crypto` scope cannot read says why, so the other assets
     // are not dropped from the question silently.
@@ -2270,17 +2291,13 @@ pub fn file_preview_token(profile: &str, format: Format, file: &str) -> Result<S
         AppError::new("not_found", format!("Source file not found: {file}"))
             .with_hint("Choose an existing local export file.")
     })?;
-    Ok(bytes_preview_token(profile, format, &bytes))
-}
-
-pub(crate) fn bytes_preview_token(profile: &str, format: Format, bytes: &[u8]) -> String {
     let bound = json!([
         "kassiber.import_preview.file.v1",
         profile,
         format.name(),
-        sha256_hex(bytes)
+        sha256_hex(&bytes)
     ]);
-    sha256_hex(bound.to_string().as_bytes())
+    Ok(sha256_hex(bound.to_string().as_bytes()))
 }
 
 /// Refuses a file that is no longer the one `token` previewed.
@@ -2290,9 +2307,7 @@ pub fn check_file_preview(
     file: &str,
     token: &str,
 ) -> Result<(), AppError> {
-    if inbox::is_inbox_token(token) {
-        inbox::Reviewed::capture(profile, format, file, token).map(|_| ())
-    } else if file_preview_token(profile, format, file)? == token {
+    if file_preview_token(profile, format, file)? == token {
         Ok(())
     } else {
         Err(preview_stale("file"))
@@ -2302,10 +2317,6 @@ pub fn check_file_preview(
 /// What the desktop's `ui.wallets.import_file` and `ui.wallets.import_samourai`
 /// ask the book to import before the local journal step.
 pub enum DesktopImport {
-    Reviewed {
-        request: Request,
-        reviewed: inbox::Reviewed,
-    },
     File {
         request: Request,
         column_map: Option<ledger::ColumnMap>,
@@ -2313,6 +2324,11 @@ pub enum DesktopImport {
     WasabiPayload {
         request: Request,
         payload: Py,
+    },
+    /// The history the book read from Wasabi and still holds, by its id.
+    WasabiRead {
+        request: Request,
+        read: String,
     },
     Samourai(samourai::Request),
 }
@@ -2323,7 +2339,7 @@ fn run(
     column_map: Option<&ledger::ColumnMap>,
     table: &ledger::Table,
     inline: Option<Py>,
-    reviewed: Option<&inbox::Reviewed>,
+    reviewed: Option<&inbox::SelectedFile>,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
     let mut ids = Ids { identity, at: 0 };
@@ -2377,11 +2393,17 @@ fn run(
         }
     }
     let from_file = inline.is_none();
-    // The file as it was before its rows were read: the run records this
-    // snapshot only if the file is unchanged once the rows are in (Codex
-    // 4660357770), so a run never pairs one file's rows with another's hash.
-    let parsed_file = from_file
-        .then(|| reviewed.map_or_else(|| file_snapshot(&request.file), inbox::Reviewed::snapshot));
+    // Ordinary readers open a path, so check it before and after parsing.
+    // Smart Import already captured the confirmed bytes during its fresh scan.
+    let before;
+    let parsed_file = if let Some(file) = reviewed {
+        Some(ParsedFile::Screened(file))
+    } else if from_file {
+        before = file_snapshot(&request.file);
+        Some(ParsedFile::Path(&before))
+    } else {
+        None
+    };
     let bundle = match inline {
         Some(payload) => Some(wasabi::load_payload(payload)?),
         None if request.format == Format::Wasabi => Some(wasabi::load(&request.file)?),
@@ -2433,7 +2455,7 @@ fn run(
             scope,
             wallet: &wallet.label,
         };
-        if let Some(reviewed) = &reviewed {
+        if let Some(reviewed) = reviewed {
             reviewed.check_scope(target.scope)?;
             reviewed.load(target)?
         } else {
@@ -2470,7 +2492,10 @@ fn run(
     let mut records = if mode == Some("relevant") {
         Vec::new()
     } else {
-        rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?
+        let generic = matches!(request.format, Format::Csv | Format::Json);
+        rows.iter()
+            .map(|row| normalize_labeled(row, "", generic))
+            .collect::<Result<Vec<_>, _>>()?
     };
     fee_convention::settle(request.format, &mut records)?;
     own_hash_sources(request.format, &mut records);
@@ -2522,6 +2547,7 @@ fn run(
                 exchange::require_platform(&lock, wallet, label, kind)?;
             }
         }
+        tax_platform::refuse_earlier_fee_reading(&lock, &wallet.id, request.format, &records)?;
         // A coinos v3 export books Spending only, into its own wallet: never
         // into the Savings descriptor wallet or another source's.
         if request.format == Format::CoinosV3 {
@@ -2555,6 +2581,7 @@ fn run(
     // Under the lock: the book's network the addresses are checked against
     // cannot change before the rows are stored.
     if let Some(destination) = destination {
+        legacy::guard(&lock, &request, &destination.id)?;
         markers::apply(
             &lock,
             &request.profile_id,
@@ -2563,14 +2590,15 @@ fn run(
             &mut records,
         )?;
     }
-    // A cancelled transaction an earlier import stored, checked under the
-    // write lock so no concurrent import can store one meanwhile; a
-    // redirected import checks the wallet it named as well.
+    // A replacement wallet may share none of the still-active rows.
     if let (false, Some(wallet)) = (voided.is_empty(), &wallet) {
-        exchange_api::guard_voided(&lock, &wallet.id, &voided)?;
-        if let Some(merge) = &merged {
-            exchange_api::guard_voided(&lock, &merge.wallet.id, &voided)?;
-        }
+        exchange_api::guard_voided(
+            &lock,
+            &request.profile_id,
+            &wallet.id,
+            exchange_api::account(request.format, None),
+            &voided,
+        )?;
     }
     let mut selected = vec![];
     let result = if mode == Some("relevant") {
@@ -2586,7 +2614,7 @@ fn run(
             &mut ids,
             ledger::table::stored_plan(column_map, table).as_deref(),
             None,
-            parsed_file.as_ref(),
+            parsed_file,
             &mut selected,
         )
         .and_then(|mut result| {
@@ -2608,16 +2636,26 @@ fn run(
         .and_then(|result| {
             if let Some(bundle) = &bundle {
                 let wallet = wallet.as_ref().expect("wallet import");
-                wasabi::apply(conn, &request, wallet, bundle, &mut ids, result).and_then(|result| {
-                    if from_file {
-                        wasabi::record_batch(conn, &request, wallet, &mut ids, result)
-                    } else {
-                        Ok(result)
-                    }
-                })
+                wasabi::apply(conn, &request, wallet, bundle, &selected, &mut ids, result).and_then(
+                    |result| {
+                        if from_file || request.file == wasabi::RECORDED {
+                            wasabi::record_batch(conn, &request, wallet, &mut ids, result)
+                        } else {
+                            Ok(result)
+                        }
+                    },
+                )
             } else {
                 Ok(result)
             }
+        })
+        .and_then(|result| {
+            let history =
+                [Format::Wasabi, Format::LedgerLive, Format::Csv].contains(&request.format);
+            if let Some(wallet) = wallet.as_ref().filter(|_| history) {
+                crate::lifecycle::keys::remember_history(conn, &wallet.id, request.format.name())?;
+            }
+            Ok(result)
         })
     };
     // Bisq: record held trades, pair legs by the txids Bisq names.
@@ -2786,6 +2824,19 @@ fn import_progress(wallet: &str, processed: usize, total: usize, counts: Option<
     crate::progress::emit(event);
 }
 
+/// A match whose correction was declined can supply a review hint but
+/// cannot retract an earlier review or edit the owner's notes.
+struct Selected {
+    id: String,
+    kept: bool,
+}
+
+impl Selected {
+    fn accepted(id: String) -> Self {
+        Self { id, kept: false }
+    }
+}
+
 /// The rows one import inserted or enriched (`insert_wallet_records`).
 struct Inserted {
     imported: Vec<Py>,
@@ -2795,7 +2846,7 @@ struct Inserted {
     inserted_ids: Vec<String>,
     /// Per record, in order: the transaction it is now, inserted or matched
     /// (`None` for a row left out), so a later step names exactly that row.
-    selected: Vec<Option<String>>,
+    selected: Vec<Option<Selected>>,
     /// `reset_decisions` while the book keeps "Reset book data" records.
     reset: Option<Py>,
     /// Provider values the stored rows kept (`changed::ignored`).
@@ -2811,6 +2862,47 @@ struct Inserted {
     elsewhere: i64,
 }
 
+/// The chain-observed send of this wallet a file states as one debit. The
+/// observation keeps the network fee apart; many wallet exports do not. What
+/// left the wallet is the same, so the file only adds to the observed row.
+fn observed_debit(conn: &Connection, wallet: &str, r: &Record) -> Result<Option<Fields>, AppError> {
+    let debit = |key: &str| match r.fields.get(key) {
+        Some(Sql::Integer(n)) => Some(*n),
+        Some(Sql::Null) | None => Some(0),
+        _ => None,
+    };
+    let (Some(amount), Some(fee), Some(included)) =
+        (debit("amount"), debit("fee"), debit("amount_includes_fee"))
+    else {
+        return Ok(None);
+    };
+    let debit = if included == 0 {
+        amount.saturating_add(fee)
+    } else {
+        amount
+    };
+    if string(&r.fields, "direction") != "outbound" {
+        return Ok(None);
+    }
+    Ok(query_fields(
+        conn,
+        "SELECT t.*,o.authority_version AS observation_authority_version,o.graph_hash AS observation_graph_hash,\
+           o.quantity_hash AS observation_quantity_hash \
+         FROM transactions t JOIN chain_observation_provenance o ON o.transaction_id=t.id \
+         WHERE t.wallet_id=? AND t.external_id=? AND t.direction='outbound' AND t.asset=? \
+           AND t.amount+CASE WHEN coalesce(t.amount_includes_fee,0) THEN 0 ELSE t.fee END=? \
+         ORDER BY t.created_at,t.id LIMIT 1",
+        params![
+            wallet,
+            string(&r.fields, "external_id"),
+            r.fields["asset"],
+            debit,
+        ],
+    )?
+    .into_iter()
+    .next())
+}
+
 /// `find`, then for a row whose provider id is a chain txid the ID-less row
 /// an earlier export of the same history stored.
 fn lookup(
@@ -2819,7 +2911,10 @@ fn lookup(
     r: &Record,
     fp: &str,
 ) -> Result<Option<Fields>, AppError> {
-    let existing = find(conn, wallet, r, fp)?;
+    let mut existing = find(conn, wallet, r, fp)?;
+    if existing.is_none() {
+        existing = observed_debit(conn, wallet, r)?;
+    }
     if existing.is_some()
         || r.fingerprint_identity.is_none()
         || string(&r.fields, "external_id_kind") != "txid"
@@ -2850,6 +2945,37 @@ fn lookup(
         .insert("external_id".into(), Sql::Text(String::new()));
     Ok(find(conn, wallet, &idless, &fingerprint(wallet, &idless))?
         .filter(|row| row.get("external_id").is_none_or(|v| *v == Sql::Null)))
+}
+
+/// Wasabi knows every account of its wallet. A different net change for a
+/// transaction the chain already showed means the wallet lacks a key.
+fn keys_complete(
+    conn: &Connection,
+    wallet: &str,
+    found: &BTreeMap<usize, changed::Found>,
+) -> Result<(), AppError> {
+    for item in found.values() {
+        let changed::Conflict::Corrected(stored) = &item.conflict else {
+            continue;
+        };
+        let observed: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM chain_observation_provenance WHERE transaction_id=? AND wallet_id=?)",
+                [string(stored, "id").as_str(), wallet],
+                |r| r.get(0),
+            )
+            .map_err(database_error)?;
+        if observed {
+            return Err(AppError::new(
+                "wallet_key_missing",
+                "The wallet's keys do not explain all of this history",
+            )
+            .with_hint(
+                "Add the wallet's other key first. Wasabi has one for SegWit and one for Taproot.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `insert_wallet_records`' row loop: enrich a matching transaction or insert
@@ -2903,7 +3029,7 @@ fn insert_settled_records(
     let mut unchanged = 0;
     let mut skipped = 0;
     let mut inserted_ids = Vec::new();
-    let mut selected: Vec<Option<String>> = Vec::with_capacity(records.len());
+    let mut selected = Vec::with_capacity(records.len());
     let reset_active = kassiber_setup::book_reset::has_state(conn, profile)?;
     let mut reset_rebound = 0_i64;
     // Stored ID-less rows match by economic identity and occurrence number,
@@ -2933,7 +3059,7 @@ fn insert_settled_records(
     let mut incoming: BTreeMap<String, i64> = BTreeMap::new();
     // The stored row a record's occurrence names under another external id:
     // the record is that row.
-    let slots: Vec<Option<String>> = records
+    let mut slots: Vec<Option<String>> = records
         .iter()
         .zip(&identities)
         .map(|(r, identity)| {
@@ -2992,6 +3118,9 @@ fn insert_settled_records(
             }
             Ok(None)
         };
+    let mut positions = BTreeMap::new();
+    let mut excluded = BTreeMap::new();
+    let mut resolved = std::borrow::Cow::Borrowed(records);
     let found = match screen {
         Some(screen) => {
             let mut matched = Vec::with_capacity(records.len());
@@ -3017,7 +3146,26 @@ fn insert_settled_records(
                 }
                 matched.push(hit);
             }
-            let mut found = changed::conflicts(conn, &wallet.id, records, &matched, screen)?;
+            let alignment = repeat::align(
+                conn,
+                profile,
+                &wallet.id,
+                &mut resolved,
+                &mut matched,
+                &mut slots,
+                screen.format,
+            )?;
+            positions = alignment.positions;
+            excluded = alignment.excluded;
+            let records = resolved.as_ref();
+            let mut found = changed::conflicts(
+                conn,
+                &wallet.id,
+                records,
+                &matched,
+                screen,
+                alignment.corrections,
+            )?;
             // Screen remaining unmatched rows against other eligible wallets
             // holding the same exchange provider ID (or Coinbase legacy hash
             // row) so a redirect never bypasses `changed_rows` and inserts a
@@ -3067,7 +3215,9 @@ fn insert_settled_records(
                         mask[*index] = None;
                     }
                     let slice = aliased.as_deref().unwrap_or(records);
-                    for (index, item) in changed::conflicts(conn, &other, slice, &mask, screen)? {
+                    for (index, item) in
+                        changed::conflicts(conn, &other, slice, &mask, screen, BTreeMap::new())?
+                    {
                         found.entry(index).or_insert(item);
                     }
                 }
@@ -3076,7 +3226,20 @@ fn insert_settled_records(
         }
         None => BTreeMap::new(),
     };
+    let records = resolved.as_ref();
+    if let Some(screen) = screen {
+        if screen.format == Some(Format::Wasabi.name()) {
+            keys_complete(conn, &wallet.id, &found)?;
+        }
+        changed::review(&wallet.id, screen, records, &found)?;
+    }
     let choice = screen.and_then(|screen| screen.changed_rows);
+    let add_separate = matches!(
+        choice,
+        Some(ChangedRows::Import | ChangedRows::ReviewedImport(_))
+    );
+    let override_kept =
+        choice == Some(ChangedRows::Import) && found.values().all(|item| item.remembered);
     let mut corrections = Vec::new();
     let mut changed = (0_i64, 0_i64);
     // `skip` answers to remember, keyed by the holding wallet id.
@@ -3087,10 +3250,13 @@ fn insert_settled_records(
         let position = index;
         let index = index + 1;
         if let Some(id) = slot {
-            // A hash-less row matched to the row an earlier export stored
-            // under its old positional id still takes the fee inclusion.
+            // A hash-less send matched by its old position still takes
+            // the fee correction unless the owner excluded it.
             let mut repaired = false;
-            if r.fee_inclusive_repair {
+            let notice = excluded.get(id);
+            if let Some(notice) = notice {
+                corrections.push(notice.clone());
+            } else if r.fee_inclusive_repair {
                 if let Some(existing) = stored_row(conn, id)? {
                     let format = screen.and_then(|screen| screen.format);
                     if repairs_fee_inclusion(
@@ -3114,7 +3280,7 @@ fn insert_settled_records(
                     }
                 }
             }
-            selected.push(slot.clone());
+            selected.push(notice.is_none().then(|| Selected::accepted(id.clone())));
             skipped += 1;
             if !repaired {
                 unchanged += 1;
@@ -3127,55 +3293,52 @@ fn insert_settled_records(
         if let Some(item) = found.get(&position) {
             let stored = item.conflict.stored();
             let corrected = matches!(item.conflict, changed::Conflict::Corrected(_));
-            // An earlier `skip` of this very difference answers it again,
-            // unless the user now asks to import it.
-            let remembered = item.remembered && choice != Some(ChangedRows::Import);
-            let decision = if remembered {
-                Some(ChangedRows::Skip)
-            } else {
+            // A question names only the unresolved rows. A previous skip
+            // cannot be overturned by answering a different question.
+            let remembered = item.remembered && !override_kept;
+            if !remembered {
                 if corrected {
                     changed.1 += 1;
                 } else {
                     changed.0 += 1;
                 }
-                choice
-            };
-            match decision {
-                None => {
-                    let sync = screen.is_some_and(|screen| screen.sync);
-                    return Err(changed::refusal(records, &found, sync));
+            }
+            if remembered || !add_separate {
+                let format = screen.and_then(|s| s.format);
+                corrections.extend(legacy::excluded_notice(format, stored));
+                if corrected {
+                    corrections.extend(changed::ignored(stored, r, None));
                 }
-                Some(ChangedRows::Import) => {}
-                Some(ChangedRows::Skip) => {
-                    if corrected {
-                        corrections.extend(changed::ignored(stored, r, None));
+                if !remembered {
+                    let holder_id = string(stored, "wallet_id");
+                    let owner = if holder_id.is_empty() {
+                        wallet.id.clone()
+                    } else {
+                        holder_id
+                    };
+                    let answer = (string(stored, "id"), item.key.clone());
+                    let list = answered.entry(owner).or_default();
+                    if !list.contains(&answer) {
+                        list.push(answer);
                     }
-                    if !remembered {
-                        let holder_id = string(stored, "wallet_id");
-                        let owner = if holder_id.is_empty() {
-                            wallet.id.clone()
-                        } else {
-                            holder_id
-                        };
-                        let answer = (string(stored, "id"), item.key.clone());
-                        let list = answered.entry(owner).or_default();
-                        if !list.contains(&answer) {
-                            list.push(answer);
-                        }
-                    }
-                    selected.push(Some(string(stored, "id")));
-                    skipped += 1;
-                    unchanged += 1;
-                    if index % 200 == 0 || index == total {
-                        import_progress(
-                            &wallet.label,
-                            index,
-                            total,
-                            Some((imported.len(), skipped)),
-                        );
-                    }
-                    continue;
                 }
+                // Keeping the book's quantities does not discard a positive
+                // CoinJoin signal for this txid or permit removing a review.
+                let select = format != Some(Format::Wasabi.name())
+                    || (corrected
+                        && (truthy(r.fields.get("confirmed_at"))
+                            || string(&r.fields, "kind") == "coinjoin")
+                        && !wasabi::stale(conn, stored, r)?);
+                selected.push(select.then(|| Selected {
+                    id: string(stored, "id"),
+                    kept: true,
+                }));
+                skipped += 1;
+                unchanged += 1;
+                if index % 200 == 0 || index == total {
+                    import_progress(&wallet.label, index, total, Some((imported.len(), skipped)));
+                }
+                continue;
             }
         }
         // Python's fingerprint converts the amount to msat, after the
@@ -3183,13 +3346,19 @@ fn insert_settled_records(
         if let Some(error) = &r.deferred {
             return Err(error.clone());
         }
-        let fp = fingerprint(&wallet.id, r);
+        let aligned = positions.remove(&position);
+        let exact_account =
+            aligned.is_some() && screen.and_then(|s| s.format) == Some(Format::LedgerLive.name());
+        let fp = aligned.unwrap_or_else(|| fingerprint(&wallet.id, r));
         for key in ["external_id", "asset"] {
             if let Some(error) = r.binding_errors.get(key) {
                 return Err(error.clone());
             }
         }
-        let mut existing = lookup(conn, &wallet.id, r, &fp)?;
+        // A shared Ledger operation can pay multiple accounts. The ordinary
+        // external-ID fallback would select its sibling after the first insert.
+        let mut existing = lookup(conn, &wallet.id, r, &fp)?
+            .filter(|row| !exact_account || string(row, "fingerprint") == fp);
         // The wallet holding the matched row when it is another wallet of the
         // account: its label, the row's fingerprint there, and an aliased
         // record when matched through a Coinbase legacy hash external_id.
@@ -3217,6 +3386,12 @@ fn insert_settled_records(
         price_currency(r, currency)?;
         if let Some(existing) = existing {
             let id = string(&existing, "id");
+            let format = screen.and_then(|s| s.format);
+            let notice = legacy::excluded_notice(format, &existing);
+            let accepted = notice.is_none()
+                && !(format == Some(Format::Wasabi.name())
+                    && wasabi::stale(conn, &existing, r_for_merge)?);
+            corrections.extend(notice);
             let settlement = settlement_ids.is_some_and(|settled| {
                 settled.contains(&string(&r_for_merge.fields, "external_id"))
                     && string(&existing, "wallet_id") == wallet.id
@@ -3224,28 +3399,22 @@ fn insert_settled_records(
             });
             // A Bull row stating a negative count never changes a transaction
             // the book already holds, not even its metadata.
-            let changes = if r.bull.as_ref().is_some_and(Bull::negative) {
+            let changes = if !accepted || r.bull.as_ref().is_some_and(Bull::negative) {
                 Fields::new()
             } else {
                 merge(
                     &existing,
                     r_for_merge,
-                    &fp,
+                    repeat::merge_fingerprint(format, &existing, r_for_merge, &fp),
                     settlement,
                     &|| reviewed(conn, &string(&existing, "id")),
-                    &|| {
-                        stored_by_importer(
-                            conn,
-                            &string(&existing, "id"),
-                            screen.and_then(|screen| screen.format),
-                        )
-                    },
+                    &|| stored_by_importer(conn, &id, format),
                 )?
             };
             if screen.is_some() {
                 corrections.extend(changed::ignored(&existing, r_for_merge, Some(&changes)));
             }
-            if changes.is_empty() {
+            if repeat::unchanged(screen, &existing, r_for_merge, &changes) {
                 unchanged += 1;
             } else {
                 for key in ["kind", "description", "counterparty"]
@@ -3295,7 +3464,7 @@ fn insert_settled_records(
                 }
                 updated.push(change(&id, label, r, changes.keys().cloned().collect()));
             }
-            selected.push(Some(id));
+            selected.push(accepted.then(|| Selected::accepted(id)));
             skipped += 1;
         } else if match_existing_only || r.bull.as_ref().is_some_and(|b| b.match_only) {
             selected.push(None);
@@ -3383,7 +3552,7 @@ fn insert_settled_records(
                 kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
             }
             imported.push(inserted);
-            selected.push(Some(id.clone()));
+            selected.push(Some(Selected::accepted(id.clone())));
             inserted_ids.push(id);
         }
         if index % 200 == 0 || index == total {
@@ -3508,10 +3677,16 @@ fn apply(
         ids,
         column_map_json,
         None,
-        parsed,
+        parsed.map(ParsedFile::Path),
         &mut vec![],
     )
 }
+
+enum ParsedFile<'a> {
+    Path(&'a FileSnapshot),
+    Screened(&'a inbox::SelectedFile),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_records(
     conn: &Connection,
@@ -3530,9 +3705,9 @@ fn apply_records(
     // (`ledger::table::stored_plan`).
     column_map_json: Option<&str>,
     api_source: Option<&str>,
-    parsed: Option<&FileSnapshot>,
+    parsed: Option<ParsedFile<'_>>,
     // Out: the transaction each record is now (`Inserted::selected`).
-    selected: &mut Vec<Option<String>>,
+    selected: &mut Vec<Option<Selected>>,
 ) -> Result<Py, AppError> {
     let profile = &request.profile_id;
     let (workspace, currency): (String, String) = conn
@@ -3551,7 +3726,7 @@ fn apply_records(
         .map_err(database_error)?;
     let configuration = serde_json::from_str(&configuration).unwrap_or(Json::Null);
     exchange_api::guard_file_wallet(request.format, &configuration)?;
-    exchange_api::guard_sources(request.format, api_source, conn, &wallet.id)?;
+    exchange_api::guard_sources(request.format, api_source, conn, &wallet.id, records)?;
     for r in records {
         let raw = serde_json::from_str(&string(&r.fields, "raw_json")).unwrap_or(Json::Null);
         network::guard_import(
@@ -3605,6 +3780,10 @@ fn apply_records(
         exchange_api::account(request.format, api_source),
     )?;
     *selected = chosen;
+    if !inserted_ids.is_empty() {
+        kassiber_store::semantics::mark_unclassified_movements(conn, profile)
+            .map_err(database_error)?;
+    }
     if exchange_api::tags_same_second(request.format) {
         exchange_api::tag_same_second(conn, profile, &wallet.id, &inserted_ids, false, ids)?;
     }
@@ -3737,7 +3916,10 @@ fn apply_records(
     let batch = if !matches!(request.format, Format::Wasabi | Format::Document) {
         let batch = ids.next(conn)?;
         let snapshot = match parsed {
-            Some(before) => parsed_snapshot(&request.file, before)?,
+            Some(ParsedFile::Path(before)) => parsed_snapshot(&request.file, before)?,
+            // Hash the same bytes as the provider reader. Reopening the path
+            // here could leave the selected tree if a parent has changed.
+            Some(ParsedFile::Screened(file)) => file.snapshot(),
             None => FileSnapshot::default(),
         };
         let run = RunCoverage::of(records, snapshot);
@@ -3745,11 +3927,18 @@ fn apply_records(
         kassiber_store::revisions::file(conn, profile, &batch, false).map_err(database_error)?;
         // Each row's place among the run's created rows is its source
         // position among same-time rows (`kassiber_store::transaction_order`).
-        let created = !inserted_ids.is_empty();
-        for (position, id) in (1_i64..).zip(inserted_ids) {
-            conn.execute("INSERT OR IGNORE INTO import_batch_transactions(batch_id,transaction_id,source_position) VALUES(?,?,?)",params![batch,id,position]).map_err(database_error)?;
-        }
-        if created {
+        if !inserted_ids.is_empty() {
+            let mut add = conn.prepare_cached(
+                "INSERT OR IGNORE INTO import_batch_transactions(batch_id,transaction_id,source_position) VALUES(?,?,?)",
+            ).map_err(database_error)?;
+            for (position, id) in (1_i64..).zip(inserted_ids) {
+                add.execute(params![batch, id, position])
+                    .map_err(database_error)?;
+            }
+            if request.format == Format::LedgerLive {
+                kassiber_store::semantics::mark_ledger_account_legs(conn, &batch)
+                    .map_err(database_error)?;
+            }
             result.push(("import_batch_id", s(batch.as_str())));
             Some(batch)
         } else {
@@ -3758,7 +3947,7 @@ fn apply_records(
     } else {
         None
     };
-    // A `skip` answer stands while the run that recorded it is in the book.
+    // Only runs with rollback members bind answers to a batch.
     for (owner, items) in &answered {
         changed::remember(conn, owner, items, batch.as_deref())?;
     }
@@ -3956,7 +4145,7 @@ pub(crate) fn import_records(
     };
     let records = rows
         .iter()
-        .map(|row| normalize_labeled(row, spec.label))
+        .map(|row| normalize_labeled(row, spec.label, false))
         .collect::<Result<Vec<_>, _>>()?;
     let configuration = serde_json::from_str(&configuration).unwrap_or(Json::Null);
     for r in &records {

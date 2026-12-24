@@ -66,8 +66,8 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
     if rows.len() > MAX_ROWS {
         return Err(limit());
     }
-    if let Some(count) = integer(at(&page, "count")) {
-        if count != rows.len() as i64 {
+    if let Some(count) = get(&page, "count") {
+        if integer(count) != Some(rows.len() as i64) {
             return Err(protocol("Coinos listed another count than its payments"));
         }
     }
@@ -225,9 +225,18 @@ fn read(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
 fn read_json(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
     let bearer = format!("Bearer {}", client.key);
     let url = format!("{}{path}", client.base);
-    // Every status comes back here, so no part of an error body (which could
-    // name a webhook or other payment data) reaches an error: only the status.
-    let response = client.response(&url, &headers(&bearer), &ANY_STATUS)?;
+    // Keep only the route and status. An error body could name a webhook.
+    let response = client
+        .response(&url, &headers(&bearer), REFUSED)
+        .map_err(|mut error| {
+            if let Some(Py::Int(status)) =
+                error.details.as_ref().and_then(|d| get(d, "http_status"))
+            {
+                let route = path.split('?').next().unwrap_or(path);
+                error.message = format!("Coinos answered HTTP {status} for {route}");
+            }
+            error
+        })?;
     if REFUSED.contains(&response.status) {
         // Coinos answers a refused token with its own text: never shown.
         return Err(AppError::new(
@@ -240,34 +249,8 @@ fn read_json(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
             Py::from(i64::from(response.status)),
         )])));
     }
-    if !(200..300).contains(&response.status) {
-        let route = path.split('?').next().unwrap_or(path);
-        return Err(AppError::new(
-            "app_error",
-            format!("Coinos answered HTTP {} for {route}", response.status),
-        )
-        .with_details(dict([(
-            "http_status",
-            Py::from(i64::from(response.status)),
-        )])));
-    }
-    std::str::from_utf8(&response.body)
-        .ok()
-        .and_then(|text| kassiber_pytext::loads(text).ok())
-        .ok_or_else(|| protocol("Coinos response was not JSON"))
+    json_body(&response).ok_or_else(|| protocol("Coinos response was not JSON"))
 }
-
-/// Every HTTP status, so the transport returns each to [`read_json`]
-/// instead of quoting the body (429 and 503 are still retried there).
-static ANY_STATUS: [u16; 500] = {
-    let mut statuses = [0u16; 500];
-    let mut at = 0;
-    while at < 500 {
-        statuses[at] = 100 + at as u16;
-        at += 1;
-    }
-    statuses
-};
 
 /// A JSON integer, exactly.
 fn integer(value: &Py) -> Option<i64> {

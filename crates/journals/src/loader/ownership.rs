@@ -532,7 +532,7 @@ fn derive(plan: &descriptors::Plan, ceiling: u32) -> Batch {
                     .iter()
                     .map(|target| Target {
                         branch_label: target["branch_label"].as_str().unwrap_or("").to_owned(),
-                        script_pubkey: target["script_pubkey"].as_str().map(str::to_owned),
+                        script_pubkey: target["script_pubkey"].as_str().map(str::to_lowercase),
                         address: target["address"].as_str().unwrap_or("").to_owned(),
                         unconfidential_address: target["unconfidential_address"]
                             .as_str()
@@ -616,17 +616,18 @@ fn build(
             highest.entry(wallet_id).or_default().entry(branch).and_modify(|n|*n=n.clone().max(value.clone())).or_insert(value.clone());
         } }
     }
-    // Legacy address-list observations turn an address into outpoint evidence.
-    // Keep ALL address owners when a requested outpoint may depend on one,
-    // including conflicting owners and retired policies.
+    // A legacy observation can identify an outpoint only through an
+    // independently owned address. If any requested outpoint might need this
+    // fallback, keep all address owners, including retired and competing ones.
     let mut lists = query(conn,"SELECT external_id,wallet_id,raw_json FROM transactions WHERE profile_id=? AND external_id IS NOT NULL AND raw_json IS NOT NULL AND substr(ltrim(raw_json, ' ' || char(9) || char(10) || char(13)), 1, 1)='['",[profile_id])?;
     if let Some(keys) = references {
+        let parents: BTreeSet<_> = keys
+            .iter()
+            .filter_map(|key| key.rsplit_once(':').map(|(id, _)| id))
+            .collect();
         lists.retain(|row| {
             let id = text(get(row, "external_id"));
-            let prefix = format!("{}:", kassiber_pytext::strip(&id).to_lowercase());
-            keys.range(prefix.clone()..)
-                .next()
-                .is_some_and(|key| key.starts_with(&prefix))
+            parents.contains(kassiber_pytext::strip(&id).to_lowercase().as_str())
         });
     }
     let script_filter = references.filter(|_| lists.is_empty());
@@ -749,7 +750,7 @@ fn build(
                     if !target
                         .script_pubkey
                         .as_ref()
-                        .is_some_and(|s| keys.contains(&s.to_lowercase()))
+                        .is_some_and(|script| keys.contains(script))
                     {
                         continue;
                     }
@@ -843,7 +844,6 @@ mod tests {
             )
             .unwrap()
         };
-        insert("a");
         let txid = "ab".repeat(32);
         let point = format!("{txid}:7");
         let raw = serde_json::json!([{"txid":txid,"address":target["address"],"vout":7}]);
@@ -860,10 +860,27 @@ mod tests {
             assert_eq!(index, full);
             truth(get(get(&index, section), key))
         };
-        assert!(matches("by_script", script));
-        assert!(matches("by_outpoint", &point));
-        insert("b");
+        // The observed address and exact transaction alone grant no ownership.
         assert!(!matches("by_outpoint", &point));
+        insert("a");
+        assert!(matches("by_script", script));
+        assert!(!matches("by_script", "00"));
+        assert!(!matches("by_outpoint", &format!("{txid}:8")));
+        assert!(matches("by_outpoint", &point));
+        // A competing retired policy must suppress the legacy inference even
+        // when this lookup doesn't request the matching script.
+        db.execute(
+            "INSERT INTO wallets VALUES('b','b','descriptor','{}',NULL,'p')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO wallet_policy_epochs VALUES(?,'p','b','retired',0,1)",
+            [cfg.to_string()],
+        )
+        .unwrap();
+        assert!(!matches("by_outpoint", &point));
+        assert!(matches("by_script", script));
     }
 
     #[test]

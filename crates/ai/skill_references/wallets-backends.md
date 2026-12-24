@@ -2,6 +2,13 @@
 
 Use this reference for wallet onboarding, descriptor setup, backend selection, wallet imports, and wallet sync.
 
+## Smart Import
+
+For mixed exports, direct the user to **Wallets & sources → Smart Import**.
+They choose local files or a folder, check overlapping records and review
+the proposed wallets before confirming. The assistant and MCP have no
+access to these paths or plans. Never request keys or wallet backups.
+
 ## Local extensions
 
 The CLI can run offline WebAssembly extensions. Settings → Extensions can
@@ -98,6 +105,12 @@ backend; if none exists, route to Settings/backends. For CLI-only handoff, use
 placeholders or `--*-stdin` / `--*-fd FD` forms for secrets; do not ask users
 to paste descriptors, tokens, or credentials into chat.
 
+For a public Bitcoin export, direct the user to Add wallet in the desktop.
+They can select Hardware wallet, open an export or scan a QR code, then
+compare the first addresses on the original wallet before saving. A bare
+account key requires choosing the address type. Never request an account
+key, QR image, descriptor or backup in chat. The local review is desktop-only.
+
 The Connections modal should ask for one wallet export / descriptor field, not
 separate receive and change descriptors. The daemon normalizes common formats
 such as Bitcoin Core descriptor JSON, two-line descriptor text, key/value
@@ -109,6 +122,29 @@ in balances and the UTXO list without a separate change descriptor. This covers
 single-sig, multisig, and Liquid. Supply `--change-descriptor` /
 `--change-descriptor-file` (or a `<0;1>` multipath descriptor) only for a
 non-standard change chain.
+
+## Indexed Bitcoin addresses
+
+For a requested address lookup, use `ui_wallets_addresses` if offered.
+Pass the exact wallet ID, branch (0 receive or 1 change), first index and
+a count of 1–20. Ask only for the range needed. Sharing it links the
+addresses, observed outputs and balances to this wallet. Each chat call
+needs separate approval. This reads the local checkpoint and never
+reserves an address. Zero observed outputs cannot establish that an address
+is unused. Never recommend the result for payment. For a CSV, direct the
+user to the wallet's Addresses tab.
+
+## Who signed a Bitcoin payment
+
+For "who signed this?" use `ui_transactions_signatures` with the internal
+transaction id. For a wallet's signers, or everything one signer approved, use
+`ui_wallets_signers` with the exact wallet ID and page with `through`. Each
+chat call needs separate approval. Both read saved checks only. If a payment
+has none, say that it has not been checked and point the user to **Check
+signatures** in the payment's details. Never infer signers from other data.
+A check proves which keys signed the transaction, not who held a key, when or
+in what order. Refer to a key without a name as "key" plus its `number`.
+`supported: false` means the wallet type or row is not covered.
 
 ## Descriptor wallets
 
@@ -271,6 +307,13 @@ kassiber wallets identify --txid <64-hex> --verify-on-chain --verify-backend mem
 ## Imports
 
 Import into an existing wallet when the file represents the same real wallet.
+Use the same reader and leave overlapping rows intact. A repeated amount alone cannot identify a
+payment. Keep Ledger Live account names and all rows sharing an operation
+hash. Generic CSV and JSON payments without a transaction ID can match by
+payment hash across timestamp changes. A different amount or fee requires
+review. A prior skip covers only the specific correction, including its
+source price and payment hash. Let the user resolve conflicting account or transaction evidence
+and confirm any expansion of a Bitcoin-only wallet in the desktop.
 
 BTCPay (Greenfield API) requires HTTPS for remote servers, including LAN
 servers. HTTP is allowed for loopback and onion services through local Tor.
@@ -430,6 +473,27 @@ observed trades are held, write nothing, and quarantine the transactions they
 name (`bisq_trade_review_required`) until a custody review covers them.
 Altcoin and BSQ markets refuse the import by name.
 
+Only the user can test, save and sync an exchange API connection.
+Keep keys and tokens out of chat. Direct the user to the desktop's
+read-only connection form for Kraken, Coinbase, Binance, Bitpanda,
+Bitvavo, Bitstamp, Bitfinex, Bitcoin.de or Coinos. Coinbase needs a
+CDP Secret API Key with ECDSA (ES256), View only, the full key name and
+the private PEM. Bitpanda needs `trading` and `transaction` read scopes.
+Testing samples the API. A full history can still hit a provider limit.
+If the wallet was saved, wait for the indicated delay and use **Sync
+now** on that wallet to resume.
+
+The Binance API reads BTC activity and omits spot trades. For spot trades
+use the complete Transaction History export as the account's source in a
+Binance wallet with `source_format` set to `binance_history_csv` and no
+backend. Never combine it with API history for the same account and period,
+even across wallets. Their IDs cannot be matched and would duplicate
+activity. The user can import the unchanged CSV with the CLI.
+
+```bash
+kassiber wallets import-binance-history --wallet Binance --file /path/to/binance-transaction-history.csv
+```
+
 Bitvavo transaction-history export (custodial ledger):
 
 ```bash
@@ -536,6 +600,13 @@ review, and leaves provider-only history active. CoinTracking needs an English
 Transactions CSV; Blockpit needs an unfiltered Transactions CSV. A prior report
 is archived evidence only and does not create transactions.
 
+If an import run has `import_review`, compare the original export locally
+with the book. Check the first column for `csv_bom` or Binance dividend
+milliseconds for `dividend_time`. Avoid repeating the import. Show the
+rollback plan including dependent deletions, detached custody and checkpoint links and
+cleared file ranges before asking for a decision.
+The warning counts suspect rows. Rollback affects the entire run.
+
 Generic files:
 
 ```bash
@@ -603,8 +674,9 @@ user attached — same loop, same `column_map`. Once the analysis reaches
    `ui.imports.rollback` with its `plan_digest` and `input_version`.
 
 Blockers name their remedy. `desktop_only` ones (unstated amount unit, a
-preamble row, a rollback that would delete reviewed work) need the user in the
-desktop or CLI. Set `transfers_only_confirmed` only after the user said the file
+preamble row, a rollback that would delete reviewed work or detach custody or checkpoint
+links) need the user in the desktop or CLI. Re-importing does not reconnect
+custody legs automatically. Set `transfers_only_confirmed` only after the user said the file
 holds transfers only.
 
 Never create descriptor, xpub, address, Silent Payments, node or exchange-API

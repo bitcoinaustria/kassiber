@@ -225,10 +225,7 @@ mod audit_tests {
             (json!("\"\n🔥"), "\"\\\"\\n\\ud83d\\udd25\""),
             (json!(i64::MIN), "-9223372036854775808"),
             (json!(u64::MAX), "18446744073709551615"),
-            (
-                Value::Number(serde_json::Number::from_string_unchecked("-0".into())),
-                "0",
-            ),
+            (serde_json::from_str("-0").unwrap(), "0"),
         ] {
             let mut out = String::from("prefix");
             assert_eq!(scalar(&value, &mut out, &options), Some(()));

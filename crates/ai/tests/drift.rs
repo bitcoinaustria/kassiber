@@ -139,7 +139,10 @@ fn embedded_catalog_has_every_definition() {
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
     // ui.wallets.checkpoints.check, ui.wallets.spend_cost, ui.profiles.settings
     // and ui.source_funds.evidence.inspect.
-    assert_eq!(tools().len(), 205);
+    // Plus five Bitcoin account group tools, the address range read, the
+    // price history download, the two signature reads, ui.reports.plan_sale
+    // and the P2P payment preview.
+    assert_eq!(tools().len(), 215);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -150,7 +153,9 @@ fn embedded_catalog_has_every_definition() {
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
     // ui.wallets.spend_cost, ui.profiles.settings and ui.source_funds.evidence.inspect.
-    assert_eq!(reads, 131);
+    // Plus group listing, activity, membership options, address ranges, signatures
+    // and planned sales.
+    assert_eq!(reads, 138);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)
@@ -159,7 +164,6 @@ fn embedded_catalog_has_every_definition() {
     assert_eq!(
         egressing,
         [
-            "ui.reports.lightning_profitability",
             "ui.connections.node.snapshot",
             "ui.rates.rebuild",
             "ui.wallets.sync",
@@ -170,6 +174,7 @@ fn embedded_catalog_has_every_definition() {
             "ui.chain_analysis.sources.run",
             "ui.backends.query",
             "ui.wallets.checkpoints.check",
+            "ui.rates.history.fetch",
         ]
     );
     // `REVERSIBLE_TOOLS` is the one place reversibility is assigned.
@@ -215,6 +220,7 @@ fn embedded_catalog_has_every_definition() {
                 == (tool.kind_class == KindClass::Mutating
                     || tool.egresses
                     || tool.name == "ui.source_funds.evidence.inspect"
+                    || kassiber_ai::consent::PRIVATE_WALLET_READS.contains(&tool.name.as_str())
                     || matches!(
                         tool.name.as_str(),
                         "ui.profiles.snapshot" | "ui.workspace.overview.snapshot"

@@ -1,5 +1,6 @@
 //! `NodeSnapshot` (`core/lightning/types.py`) as the adapters build it, and its
-//! two wire projections. The types only hold fields the reference keeps after
+//! two wire projections: what the node holds and does now. What it earned is
+//! read from the synced book (`earnings`). The types only hold fields the reference keeps after
 //! its discard policy; Tier-1 material never reaches them.
 use super::*;
 
@@ -25,8 +26,6 @@ pub struct NodeChannel {
     pub opened_at: Option<String>,
     pub closed_at: Option<String>,
     pub close_kind: Option<&'static str>,
-    pub forward_count: Option<BigInt>,
-    pub earned_routing_sat: Option<BigInt>,
     pub htlc_count: Option<BigInt>,
 }
 
@@ -64,7 +63,6 @@ pub struct NodeSnapshot {
     pub total_capacity_sat: BigInt,
     pub channels: Vec<NodeChannel>,
     pub closed_channels: Vec<NodeChannel>,
-    pub routing: Option<Routing>,
     pub forwards: Vec<NodeForward>,
 }
 
@@ -98,11 +96,6 @@ impl NodeChannel {
             ("openedAt", iso(&self.opened_at)),
             ("closedAt", iso(&self.closed_at)),
             ("closeKind", optional(self.close_kind, Value::from)),
-            ("forwardCount", optional(self.forward_count.as_ref(), int)),
-            (
-                "earnedRoutingSat",
-                optional(self.earned_routing_sat.as_ref(), int),
-            ),
             ("htlcCount", optional(self.htlc_count.as_ref(), int)),
             ("lastActivityAt", Value::Null),
         ]
@@ -170,21 +163,6 @@ impl NodeForward {
     }
 }
 
-/// `routing_to_dict`.
-fn routing_to_dict(routing: &Routing) -> Value {
-    dict([
-        ("windowLabel", Value::from(routing.window_label.as_str())),
-        ("routingRevenueSat", int(&routing.routing_revenue_sat)),
-        ("paymentCostSat", int(&routing.payment_cost_sat)),
-        ("rebalanceCostSat", int(&routing.rebalance_cost_sat)),
-        ("onchainCostSat", int(&routing.onchain_cost_sat)),
-        ("netProfitSat", int(&routing.net_profit_sat)),
-        ("forwardCount", count(routing.forward_count)),
-        ("paymentCount", count(routing.payment_count)),
-        ("rebalanceCount", count(routing.rebalance_count)),
-    ])
-}
-
 impl NodeSnapshot {
     fn wire(
         &self,
@@ -220,7 +198,6 @@ impl NodeSnapshot {
                 "closedChannels",
                 Value::List(self.closed_channels.iter().map(channel).collect()),
             ),
-            ("routing", optional(self.routing.as_ref(), routing_to_dict)),
             (
                 "forwards",
                 Value::List(self.forwards.iter().map(forward).collect()),
@@ -245,30 +222,6 @@ impl NodeSnapshot {
             NodeChannel::to_ai_dict,
             NodeForward::to_ai_dict,
         )
-    }
-
-    /// The fields the profitability report reads: open channels in adapter
-    /// order, the routing summary and the node's public counters.
-    pub fn profitability(self) -> ProfitabilitySnapshot {
-        ProfitabilitySnapshot {
-            channels: self
-                .channels
-                .into_iter()
-                .map(|c| Channel {
-                    id: c.id,
-                    peer_alias: c.peer_alias,
-                    capacity_sat: c.capacity_sat,
-                    earned_routing_sat: c.earned_routing_sat,
-                })
-                .collect(),
-            routing: self.routing,
-            node: NodeInfo {
-                alias: self.alias,
-                network: self.network,
-                block_height: self.block_height,
-                peer_count: self.peer_count,
-            },
-        }
     }
 }
 

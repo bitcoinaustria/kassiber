@@ -41,19 +41,17 @@ pub static CATEGORIES: &[Category] = &[
     },
 ];
 
-// Device-only sources have no historical import format. The picker adds these
-// alongside the existing hardware entries when external signers are available.
 const fn device(id: &'static str, name: &'static str, icon: &'static [u8]) -> Source {
     Source {
         id,
         title: Label::Name(name),
-        description: "connections:pro.launch",
+        description: "connections:walletImport.hardwareHint",
         category: "wallets",
         planned: false,
         dev_only: false,
         path_label: None,
         format_label: None,
-        details: "connections:pro.launch",
+        details: "connections:walletImport.hardwareHint",
         art: Art::File(icon, "svg", true),
         size: Size::Natural,
         frame: Frame::Default,

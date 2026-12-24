@@ -35,14 +35,14 @@ const CLI_READ_PATHS: &str = "
     chain-analysis.sources.plan chain-analysis.sources.list
     chain-analysis.psbt.analyze chain-analysis.psbt.compare chain-analysis.psbt.entropy chain-analysis.datasets.query chain-analysis.datasets.list chain-analysis.datasets.get chain-analysis.datasets.preview
     chain-analysis.overview chain-analysis.trace chain-analysis.path chain-analysis.entropy chain-analysis.cases.list chain-analysis.cases.get chain-analysis.cases.compare chain-analysis.labels.list chain-analysis.acquire.plan
-    status update verify-download offline.status health next-actions commands.describe projects.list projects.show
+    status update verify-download offline.status node.status health next-actions commands.describe projects.list projects.show
     operator.status operator.operation.status operator.touch-id.status
     chats.list chats.show secrets.status
     networks.inventory networks.plan networks.split-plan
     backends.list backends.kinds backends.get context.show context.current
-    workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list
+    workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list wallets.keys
     wallets.kinds wallets.get wallets.preview-document wallets.identify
-    wallets.analyze-file wallets.inbox-preview wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
+    wallets.analyze-file wallets.inbox-preview wallets.inbox-plan wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
     wallets.merchant-evidence
     transactions.list transactions.verify transfers.dismissals.list attachments.list attachments.verify metadata.tags.list
     metadata.bip329.preview metadata.bip329.list metadata.records.list
@@ -78,17 +78,17 @@ const CLI_OPERATOR_PATHS: &str = "
     chain-analysis.sources.authorize chain-analysis.sources.revoke chain-analysis.sources.run
     chain-analysis.datasets.import chain-analysis.datasets.revoke chain-analysis.datasets.discard
     chain-analysis.cases.save chain-analysis.cases.delete chain-analysis.labels.upsert chain-analysis.labels.delete chain-analysis.labels.import chain-analysis.acquire.apply
-    networks.bind networks.split offline.on offline.off
+    networks.bind networks.split offline.on offline.off node.start node.stop node.sign-in
     projects.select chat backends.create backends.update backends.set-default backends.query
     backends.clear-default context.set workspaces.create profiles.create
-    accounts.create wallets.create wallets.update
+    accounts.create wallets.create wallets.update wallets.add-key wallets.remove-key wallets.merge
     wallets.import-json wallets.import-csv wallets.import-btcpay
     wallets.import-phoenix wallets.import-coinosv3 wallets.import-wasabi wallets.import-river
     wallets.import-bull wallets.import-bullbitcoin wallets.import-coinfinity
     wallets.import-21bitcoin wallets.import-pocket wallets.import-pocketbitcoin
     wallets.import-strike wallets.import-bisq wallets.import-bitvavo
     wallets.import-bitstamp wallets.import-bitfinex
-    wallets.import-ledger-live
+    wallets.import-ledger-live wallets.inbox-apply
     wallets.import-cointracking wallets.import-blockpit
     wallets.import-binance-supplemental wallets.import-binance-history
     wallets.import-bitcoinde wallets.sync-kraken
@@ -173,9 +173,12 @@ const DAEMON_READ_KINDS: &str = "
     ui.transactions.graph
     ui.transactions.search ui.transactions.ledger_template
     ui.transactions.history ui.activity.history ui.activity.stale
-    ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.utxos ui.sources.coverage
+    ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.keys ui.wallets.utxos ui.sources.coverage
     ui.sources.groups
+    ui.wallets.groups.activity ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
+    ui.wallets.addresses
+    ui.transactions.signatures ui.wallets.signers
     ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review
     ui.backends.list ui.backends.options ui.backends.public_defaults
     ui.backends.settings.list
@@ -196,14 +199,14 @@ const DAEMON_READ_KINDS: &str = "
     ui.custody.gaps.review_context ui.custody.gaps.history
     ui.custody.review.plan ui.transfers.rules.list ui.saved_views.list
     ui.networks.binding ui.networks.inventory ui.networks.plan ui.networks.partition_plan
-    ui.profiles.snapshot ui.profiles.settings ui.rates.summary ui.rates.coverage
-    ui.audit.changes_since_last_answer
+    ui.profiles.snapshot ui.profiles.settings ui.rates.summary ui.rates.coverage ui.rates.history.status
+    ui.audit.changes_since_last_answer ui.report.blockers.snapshot
     ui.audit.evidence.summary ui.review.worklist ui.maintenance.settings
     ui.review.cases ui.review.request_input ui.review.plan ui.review.receipt
     ui.freshness.status
     ui.workspace.health ui.projects.list ui.next_actions ui.review.badges
-    ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.inbox_preview ui.wallets.inbox_select ui.wallets.inbox_plan
-    ui.wallets.analyze_file ui.wallets.preview_descriptor
+    ui.wallets.inbox_preview ui.wallets.inbox_plan ui.wallets.inbox_select
+    ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.analyze_file ui.wallets.preview_descriptor
     ui.imports.list
     ui.wallets.detect_script_types ui.connections.sources ui.connections.btcpay.key_guide
     ui.connections.exchange.status ui.connections.coinos.key_guide
@@ -229,12 +232,14 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.report.blockers
     ui.rates.latest ui.attachments.add ui.attachments.copy
     ui.attachments.rename ui.attachments.remove ui.wallets.identify_onchain
+    ui.wallets.groups.save ui.wallets.groups.dissolve
     ui.wallets.checkpoints.add ui.wallets.checkpoints.remove
     ui.wallets.checkpoints.import ui.wallets.checkpoints.export ui.wallets.checkpoints.check
     ui.wallets.identify_onchain.cancel
     ui.backends.create ui.backends.update ui.backends.set_default
     ui.backends.bitcoinrpc.test ui.backends.btcpay.test
     ui.backends.detect_core ui.backends.electrum.test ui.backends.http.test
+    ui.backends.wasabi.find ui.backends.wasabi.history
     ui.backends.lightning.test ui.backends.query ui.backends.certificate.fetch ui.reports.export_pdf
     ui.reports.export_summary_pdf ui.reports.export_csv ui.reports.export_xlsx
     ui.reports.export_capital_gains_csv ui.reports.export_austrian_e1kv_pdf
@@ -255,7 +260,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.saved_views.create ui.saved_views.delete ui.onboarding.complete
     ui.networks.bind ui.networks.partition_export
     ui.profiles.create ui.profiles.rename
-    ui.profiles.switch ui.rates.kraken_csv.import ui.rates.rebuild
+    ui.profiles.switch ui.rates.kraken_csv.import ui.rates.history.fetch ui.rates.rebuild
     ui.maintenance.configure ui.maintenance.run ui.freshness.configure
     ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.stop
     ui.freshness.run ui.freshness.cancel ui.freshness.pause
@@ -265,10 +270,11 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.wallets.document_import.import ui.wallets.import_samourai
     ui.connections.btcpay.create ui.connections.btcpay.attach ui.connections.btcpay.detach ui.connections.bullbitcoin_wallet.create
     ui.connections.btcpay.discover ui.connections.btcpay.test
-    ui.connections.exchange.test ui.connections.exchange.preview ui.connections.exchange.create ui.connections.exchange.sync
+    ui.connections.exchange.test ui.connections.exchange.preview ui.connections.exchange.cancel ui.connections.exchange.create ui.connections.exchange.sync
     ui.connections.coinos.test ui.connections.coinos.discover ui.connections.coinos.create
-    ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update
-    ui.wallets.sync ai.chat ai.chat.cancel ai.chat.permission_mode ai.tool_call.consent ui.chat.attachments.upload
+    ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update ui.backends.wasabi.keys ui.wallets.add_key ui.wallets.remove_key ui.wallets.merge
+    ui.wallets.sync ui.wallets.sync_checked
+    ai.chat ai.chat.cancel ai.chat.permission_mode ai.tool_call.consent ui.chat.attachments.upload
 ";
 
 const DAEMON_ACCOUNTING_DECISION_KINDS: &str = "
@@ -288,8 +294,8 @@ const DAEMON_ACCOUNTING_DECISION_KINDS: &str = "
 const DAEMON_ADMIN_KINDS: &str = "
     ui.extensions.erase ui.extensions.recover
     ui.backends.delete ui.backends.certificate.trust
-    ui.workspace.delete ui.profiles.reset_data ui.projects.create
-    ui.projects.select ui.backup.export ui.backup.preview ui.backup.apply ui.backup.cancel
+    ui.workspace.delete ui.profiles.reset_data ui.profiles.separate_plan ui.profiles.separate ui.projects.create
+    ui.projects.select ui.projects.rename ui.backup.export ui.backup.preview ui.backup.apply ui.backup.cancel
     ui.backup.checkpoints ui.backup.checkpoint_remove
     ui.secrets.init ui.secrets.change_passphrase
     ui.secrets.forget_cli_unlock ui.wallets.delete ui.imports.rollback daemon.lock daemon.unlock
@@ -300,6 +306,8 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.chat.sessions.delete ui.chat.sessions.clear ui.chat.history.configure
     ui.agent_access.configure ui.agent_access.unlock ui.agent_access.lock
     ui.agent_access.pairing
+    ui.transactions.signatures.verify ui.wallets.signers.rename
+    ui.wallets.read_public_export ui.wallets.output_descriptor ui.transactions.raw
     wallets.reveal_descriptor backends.reveal_token daemon.shutdown
 ";
 
@@ -347,7 +355,7 @@ fn daemon_registry() -> &'static HashMap<&'static str, Capability> {
             #[cfg(feature = "pro")]
             (
                 Capability::Admin,
-                "ui.wallets.draft ui.wallets.policy ui.wallets.signatures ui.wallets.signers ui.wallets.broadcast ui.wallets.peer ui.books.exchange ui.onboarding.receive",
+                "ui.wallets.draft ui.wallets.policy ui.wallets.signatures ui.wallets.signing ui.wallets.broadcast ui.wallets.peer ui.books.exchange ui.onboarding.receive",
             ),
         ])
     })

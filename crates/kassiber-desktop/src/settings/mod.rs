@@ -1,8 +1,6 @@
-//! Full-window Settings. The shell keeps the caller's route and history while
-//! Settings owns the window. Opening reads backend settings and status. Each
-//! section adds the local reads its React panel makes on mount. Nothing here contacts the
-//! network: connection tests, provider checks, rate rebuilds and agent sessions run only from
-//! their buttons.
+//! Full-window Settings keeps the calling route and history. The rail and the
+//! active section scroll independently. Section reads are local. Connection
+//! tests, provider checks and rate rebuilds run only from their buttons.
 
 pub mod ai;
 pub mod aiform;
@@ -25,6 +23,7 @@ pub mod model;
 pub mod network;
 pub mod nodecard;
 pub mod prefpath;
+pub mod prices;
 pub mod privacy;
 pub mod search;
 pub mod security;
@@ -34,9 +33,7 @@ mod sync_preview;
 
 use std::collections::HashMap;
 
-#[cfg(feature = "pro")]
-use rune::el;
-use rune::{El, Icon, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
+use rune::{El, Icon, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use serde_json::{Value, json};
 
 use crate::app::{App, Reply, ToastTone};
@@ -260,6 +257,7 @@ impl Default for LocalPrefs {
 pub struct Ui {
     pub prefs: LocalPrefs,
     pub query: rune::TextEdit,
+    query_selection: usize,
     /// The open select's trigger key.
     pub select: Option<String>,
     /// A copy button showing its check: (key, until).
@@ -285,6 +283,7 @@ pub struct Ui {
     pub offline_failed: bool,
     pub bn: network::BookNet,
     pub market: market::Market,
+    pub prices: prices::Prices,
     pub backup: data::Backup,
     #[cfg(feature = "pro")]
     devices: devices::State,
@@ -296,9 +295,8 @@ pub struct Ui {
     extensions: extensions::State,
     pub(crate) extension_write: Option<extensions::WriteReceipt>,
     pub backend: backend::BackendForm,
-    /// The request (kind + arguments) of each backend connection test in flight, oldest first;
-    /// kept outside the form, which starts over when it opens.
-    pub backend_tests: std::collections::VecDeque<String>,
+    /// Submitted writes outlive the editor so they can refresh the list on success.
+    backend_saves: Vec<backend::SaveRun>,
     pub aiform: aiform::AiForm,
     /// The form copy and tested values (`aiform::TestRun::target`) of each provider test in
     /// flight, oldest first; kept outside the forms, which start over each time they open.
@@ -312,9 +310,11 @@ pub struct Ui {
     pub sub: Option<subpage::Sub>,
     /// The discard prompt of a sub-page with changes: where leaving goes once confirmed.
     pub discard: Option<subpage::After>,
+    /// The latest destination waiting on a submission, bound to the requesting book.
+    pending_navigation: Option<(subpage::After, Value)>,
     /// A sub-page a deep link asked for, waiting on a read: (anchor, asked at).
     pub pending_page: Option<(&'static str, f64)>,
-    /// What the preferences do outside Settings (idle lock, OS notifications).
+    /// What the preferences do outside the page (idle lock, OS notifications).
     pub fx: effects::Effects,
 }
 
@@ -346,8 +346,8 @@ pub fn toggle_open(app: &mut App, key: &str, default: bool) {
 
 /// The section shown: the requested one, or the default while developer tools hide it.
 pub fn current(app: &App) -> usize {
-    let i = app.shell.settings_section.min(SECTIONS.len() - 1);
-    if !visible(app, i) { APPEARANCE } else { i }
+    let i = app.shell.settings_section;
+    if visible(app, i) { i } else { APPEARANCE }
 }
 
 /// Every frame: the reads the open section needs, the search-jump reveal, timers.
@@ -428,22 +428,21 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 /// The work of `poll` that needs no `Tx` (also run by `prime`).
 fn step(app: &mut App) -> bool {
-    if app.locked
-        || app.prefs.hide_sensitive()
-        || !app.shell.settings_open
-        || current(app) != EXTENSIONS
-    {
+    if app.shell.settings_open && !available(app) {
+        close(app);
+    }
+    if app.prefs.hide_sensitive() || !app.shell.settings_open || current(app) != EXTENSIONS {
         app.settings.extensions.clear_if_active();
     }
     if !app.shell.settings_open {
         if app.settings.was_open {
             app.settings.was_open = false;
-            app.settings.query = Default::default();
+            clear_query(app);
             app.settings.pending_anchor = None;
             if let Some(prev) = app.settings.loaded {
                 leave_section(app, prev);
             }
-            // `SettingsScreen` unmounts on return to the app: its terminal status error goes too.
+            // `SettingsScreen` unmounts with the page: its terminal status error goes too.
             app.settings.terminal.error = None;
             app.settings.loaded = None;
             app.settings.select = None;
@@ -488,7 +487,7 @@ fn step(app: &mut App) -> bool {
     changed
 }
 
-/// A section's panel unmounts when another section shows or Settings closes, so what it keeps
+/// A section's panel unmounts when another section shows or the page closes, so what it keeps
 /// in `useState` starts over: import, rebuild and backup outcomes and their fields, a book
 /// network plan, the exposure filter, provider check errors and drafts. Settings themselves,
 /// cached reads and a request still in flight stay.
@@ -550,6 +549,7 @@ fn load_section(app: &mut App, sec: usize) {
             data::load_points(app);
         }
         TERMINAL => desktop::load_terminal(app),
+        MARKET => prices::load(app),
         BOOK => {
             let profiles = crate::reports::books::model::parse(
                 app.read("ui.profiles.snapshot").unwrap_or(&Value::Null),
@@ -580,7 +580,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         && r.error.is_none()
         && showing(app)
         && current(app) == BOOK
-        && app.settings.loaded == Some(BOOK)
         && !app.reports.books.form.page
     {
         open_book_page(app, &crate::reports::books::model::parse(&r.data));
@@ -639,6 +638,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         _ => {
             network::on_reply(app, tag, r);
             market::on_reply(app, tag, r);
+            prices::on_reply(app, tag, r);
             backend::on_reply(app, tag, r);
             nodecard::on_reply(app, tag, r);
             ai::on_reply(app, tag, r);
@@ -660,8 +660,18 @@ pub fn refresh_backends(app: &mut App) {
     );
 }
 
+// Use the same identity gate as Welcome. The profiles snapshot can still be loading.
+fn available(app: &App) -> bool {
+    app.onboarding.identity.is_some() && !app.locked && app.onboarding.import_root_error.is_none()
+}
+
 pub fn showing(app: &App) -> bool {
-    app.shell.settings_open && !app.locked && app.onboarding.import_root_error.is_none()
+    app.shell.settings_open && available(app)
+}
+
+/// Reopen the last visible section from the shell or command palette.
+pub fn open(app: &mut App) {
+    open_index(app, current(app));
 }
 
 /// Leave one level at a time, keeping the return route and history intact.
@@ -669,8 +679,14 @@ pub fn back(app: &mut App) {
     if app.settings.select.take().is_some() || dialogs::close_top(app) {
         return;
     }
+    if current(app) == BOOK
+        && app.reports.books.form.page
+        && app.reports.books.popup.take().is_some()
+    {
+        return;
+    }
     if !app.settings.query.text.is_empty() {
-        app.settings.query = Default::default();
+        clear_query(app);
     } else if current(app) == BOOK
         && app.reports.books.form.page
         && app.reports.books.form.preview.is_some()
@@ -679,7 +695,7 @@ pub fn back(app: &mut App) {
     } else if subpage::active(app).is_some() {
         subpage::leave(app, subpage::After::Back);
     } else {
-        close(app);
+        subpage::leave(app, subpage::After::Close);
     }
 }
 
@@ -707,43 +723,56 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// `closeSettings`.
 pub fn close(app: &mut App) {
+    app.settings.pending_navigation = None;
     app.settings.extensions = Default::default();
     app.shell.settings_open = false;
-    app.settings.query = Default::default();
+    clear_query(app);
     app.settings.pending_anchor = None;
+    app.settings.pending_page = None;
     app.settings.select = None;
 }
 
 /// `openSettingsSection`: a developer-only category stays shut while developer tools are off;
 /// behind the lock screen a request is dropped.
 pub fn open_index(app: &mut App, i: usize) -> bool {
-    if app.locked || !visible(app, i) {
+    open_target(app, i, None)
+}
+
+/// Check the destination before prompting. Keep the whole link for a
+/// confirmed discard, including any row or form it requested.
+fn open_target(app: &mut App, i: usize, link: Option<&str>) -> bool {
+    if !available(app) || !visible(app, i) || app.settings.discard.is_some() {
         return false;
     }
-    // Another section while a sub-page is open leaves the page first (the discard prompt
-    // when it has changes).
-    if app.shell.settings_open && subpage::parent(app).is_some_and(|p| p != i) {
-        subpage::leave(app, subpage::After::Section(i));
-        return false;
+    if app.shell.settings_open {
+        let destination = || match link {
+            Some(slug) => subpage::After::Link(slug.to_owned()),
+            None => subpage::After::Section(i),
+        };
+        if subpage::parent(app).is_some_and(|p| p != i || link.is_some()) {
+            subpage::leave(app, destination());
+            return false;
+        }
+        // A link within Book can reveal a different field without losing edits.
+        if i != BOOK && current(app) == BOOK && subpage::guard_book(app, destination()) {
+            return false;
+        }
     }
     app.shell.popup = None;
+    app.settings.pending_navigation = None;
     app.shell.settings_open = true;
-    app.settings.query = Default::default();
+    clear_query(app);
     app.settings.pending_anchor = None;
     app.settings.pending_page = None;
+    app.settings.highlight = None;
     app.shell.settings_section = i;
     true
 }
 
-/// Opens Settings on the section a `/settings/<slug>` route names (`settingsSectionForHash`;
+/// Opens the page on the section a `/settings/<slug>` route names (`settingsSectionForHash`;
 /// unknown or empty slugs keep the default section). Also takes `<slug>#<anchor>` (a
 /// setting-level search result) and a bare `#<slug>` (the legacy hash form).
 pub fn open_section(app: &mut App, slug: &str) {
-    // A link while a sub-page is open leaves the page first (asking when it has changes).
-    if app.shell.settings_open && subpage::active(app).is_some() && !app.locked {
-        subpage::leave(app, subpage::After::Link(slug.to_owned()));
-        return;
-    }
     let (path, hash) = slug.split_once('#').unwrap_or((slug, ""));
     let path = path.split('?').next().unwrap_or("").trim_matches('/');
     let (sec, anchor) = if path.is_empty() {
@@ -752,17 +781,42 @@ pub fn open_section(app: &mut App, slug: &str) {
         (section_for_slug(path), Some(hash).filter(|h| !h.is_empty()))
     };
     let sec = sec.unwrap_or(APPEARANCE);
-    if open_index(app, sec) {
+    if open_target(app, sec, Some(slug)) {
         // A sub-page anchor (`#addBackend`, `#addProvider`, `#changePassphrase`) opens that page.
         if let Some(a) = anchor
             && subpage::open_anchor(app, sec, a)
         {
             return;
         }
-        if let Some(a) = anchor.and_then(search::anchor_id) {
+        if let Some(a) = anchor.and_then(search::anchor_id)
+            && search::section_of(a) == Some(sec)
+        {
             app.settings.pending_anchor = Some((a, app.clock));
         }
     }
+}
+
+/// Opens a server's own page in the section `slug`. Unsaved edits there keep the page they are on.
+pub fn open_server(app: &mut App, slug: &str, b: &model::Backend) {
+    if at_section(app, slug) {
+        backend::open_edit(app, b);
+    }
+}
+
+/// Opens the form for adding a server the user runs, on the Bitcoin or Liquid page.
+pub fn add_own_server(app: &mut App, slug: &'static str) {
+    if at_section(app, slug) {
+        backend::open_add_own(app, slug);
+    }
+}
+
+/// Goes to the section `slug`, and says whether it is there with no draft in the way.
+fn at_section(app: &mut App, slug: &str) -> bool {
+    open_section(app, slug);
+    showing(app)
+        && section_for_slug(slug) == Some(current(app))
+        && !app.settings.backend.open
+        && app.settings.discard.is_none()
 }
 
 /// Headless runs: load what the open section needs before the first frame.
@@ -770,6 +824,9 @@ pub fn prime(app: &mut App) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         step(app);
+        if !showing(app) {
+            return;
+        }
         app.pump();
         let settled = app
             .pending
@@ -805,11 +862,8 @@ pub fn prime(app: &mut App) {
 
 // ---- Full-window settings ----
 
-const DRAG_HEIGHT: f32 = 40.;
-
 struct Layout {
     rail: f32,
-    content_x: f32,
     inset: f32,
     width: f32,
 }
@@ -828,36 +882,79 @@ fn layout(app: &App, tk: &Tk) -> Layout {
         .clamp(tk.r(1.25), tk.r(4.))
         .min((w - rail - tk.r(40.)) * 0.5)
         .max(tk.r(1.));
-    let width = (w - rail - 2. * inset).clamp(0., tk.r(54.));
     Layout {
         rail,
         inset,
-        width,
-        content_x: (w + rail - width) * 0.5,
+        width: (w - rail - 2. * inset).clamp(0., tk.r(54.)),
     }
 }
 
-fn intro(tk: &Tk, description: Option<String>) -> El {
-    col().w_full().pt(tk.r(0.25)).children(description.map(|d| {
-        text(d)
-            .font(tk.tsm(400.))
-            .color(tk.muted_fg)
-            .wrap_anywhere()
-            .mb(tk.r(1.25))
-    }))
+/// A nested form shares its heading row with a link to its parent section.
+fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back: Option<El>) -> El {
+    let top = tk.r(if crate::shell::window_h(app) >= 900. {
+        3.75
+    } else {
+        2.75
+    });
+    let key = if back.is_some() {
+        "set-form-heading"
+    } else {
+        "set-heading"
+    };
+    let mut head = col().w_full().mb(tk.r(2.)).pt(top).child(
+        row()
+            .w_full()
+            .min_h(tk.r(2.))
+            .center_y()
+            .gap(tk.r(0.5))
+            .children(back)
+            .child(
+                text(title)
+                    .key(key)
+                    .grow(1.)
+                    .min_w(0.)
+                    .font(tk.px(tk.r(1.5), 500.))
+                    .color(tk.fg)
+                    .role("heading")
+                    .level(1)
+                    .wrap(),
+            ),
+    );
+    if let Some(d) = description {
+        head = head.child(
+            text(d)
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .wrap_anywhere()
+                .mt(tk.r(0.375)),
+        );
+    }
+    head
 }
 
 pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let sec = current(app);
     let metrics = layout(app, tk);
     let body = section_body(app, tk, sec, layer);
-    let (heading, description) = (
-        t(&format!("settings:nav.section.{}.label", SECTIONS[sec].key)),
-        t(&format!(
-            "settings:nav.section.{}.description",
-            SECTIONS[sec].key
-        )),
-    );
+    let book = app
+        .reports
+        .books
+        .form
+        .base
+        .as_ref()
+        .filter(|_| sec == BOOK && app.reports.books.form.page);
+    let (heading, description) = if let Some(book) = book {
+        (
+            t("settings:nav.section.book.label"),
+            crate::i18n::tr("settings:nav.bookHint", &[("name", &book.label)]),
+        )
+    } else {
+        let key = SECTIONS[sec].key;
+        (
+            t(&format!("settings:nav.section.{key}.label")),
+            t(&format!("settings:nav.section.{key}.description")),
+        )
+    };
     #[cfg(feature = "pro")]
     let (heading, description) =
         if sec == SYNC && crate::reports::diag::activity::versions::settings_open(app) {
@@ -881,7 +978,7 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .min_w(0.)
                 .max_w(metrics.width)
-                .child(intro(tk, Some(description)))
+                .child(self::heading(app, tk, heading, Some(description), None))
                 .child(body),
         );
     let mut scroll = col()
@@ -901,30 +998,13 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .role("main")
         .label(t("settings:page.title"));
     // Keep the parent scroll position while editing a nested form.
-    let (key, title, parent) = if let Some(k) = subpage::active(app) {
+    if let Some(k) = subpage::active(app) {
         scroll = scroll.inert().a11y_hidden();
-        let (title, form) = subpage::view(app, tk, k, layer);
-        area = area.child(scroll).child(form);
-        ("set-form-heading", title, Some(subpage::crumb(tk, heading)))
+        area = area.child(scroll).child(subpage::view(app, tk, k, layer));
     } else {
         area = area.child(scroll);
-        ("set-heading", heading, None)
-    };
+    }
     dialogs::mount(app, tk, layer);
-    // Align the pinned title with Back to app below the window controls.
-    let header = row()
-        .key("set-heading-row")
-        .w_full()
-        .h(tk.r(2.))
-        .center_y()
-        .px(metrics.content_x - metrics.rail)
-        .gap(tk.r(0.5))
-        .children(parent)
-        .child(
-            crate::shell::titlebar::page_heading(tk, key, title)
-                .w(0.)
-                .grow(1.),
-        );
     row()
         .key("set-page")
         .w_full()
@@ -936,20 +1016,18 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .grow(1.)
                 .min_w(0.)
                 .h_full()
-                .pt(DRAG_HEIGHT)
+                .pt(40.)
                 .fill(tk.background)
                 .radius(tk.r(0.875))
                 .clip_rounded(tk.r(0.875))
                 .border(1., tk.border.alpha(tk.border.a * 0.6))
-                .child(header)
                 .child(area),
         )
         .child(
-            row()
-                .key("titlebar")
+            el().key("titlebar")
                 .absolute(0., 0.)
                 .w_full()
-                .h(DRAG_HEIGHT)
+                .h(40.)
                 .window_drag(),
         )
 }
@@ -983,8 +1061,7 @@ fn section_body(app: &App, tk: &Tk, sec: usize, layer: &mut Vec<El>) -> El {
 fn navigation(app: &App, tk: &Tk, active: usize) -> El {
     let mut groups = col().w_full().gap(tk.r(1.25));
     for g in GROUPS {
-        let items: Vec<usize> = std::iter::once(BOOK)
-            .chain((0..SECTIONS.len()).filter(|&i| i != BOOK))
+        let items: Vec<usize> = (0..SECTIONS.len())
             .filter(|&i| SECTIONS[i].group == g && visible(app, i))
             .collect();
         if items.is_empty() {
@@ -1077,12 +1154,37 @@ fn jump(app: &mut App, href: &str) {
     }
 }
 
+fn clear_query(app: &mut App) {
+    app.settings.query = Default::default();
+    app.settings.query_selection = 0;
+}
+
+fn search_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if !matches!(ev.key, Key::Up | Key::Down | Key::Enter) {
+        return false;
+    }
+    let hits = matches_query(app);
+    let count = hits.len();
+    if count == 0 {
+        return true;
+    }
+    let selected = app.settings.query_selection.min(count - 1);
+    if ev.key == Key::Enter {
+        jump(app, &hits[selected].href);
+    } else {
+        let step = if ev.key == Key::Down { 1 } else { count - 1 };
+        app.settings.query_selection = (selected + step) % count;
+        tx.scroll_into_view(format!("set-result-{}", app.settings.query_selection));
+    }
+    true
+}
+
 fn results_list(app: &App, tk: &Tk) -> El {
     let hits = matches_query(app);
     let mut list = col().w_full().gap(tk.r(0.25));
     if hits.is_empty() {
         return list.child(
-            text(t("settings:nav.noResults"))
+            text(t("settings:nav.noMatches"))
                 .font(tk.tsm(400.))
                 .color(tk.sidebar_muted_fg)
                 .px(tk.r(0.5))
@@ -1113,7 +1215,7 @@ fn results_list(app: &App, tk: &Tk) -> El {
                     .color(tk.sidebar_muted_fg)
                     .wrap_anywhere(),
             );
-        if n == 0 {
+        if n == app.settings.query_selection {
             item = item.fill(tk.row_active);
         }
         list = list.child(item);
@@ -1122,37 +1224,41 @@ fn results_list(app: &App, tk: &Tk) -> El {
 }
 
 fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
-    use crate::ui::fields;
     let searching = !app.settings.query.text.trim().is_empty();
-    let label = t("settings:nav.search");
-    let mut input = fields::clearable_search(
-        &app.settings.query,
-        |a: &mut App| &mut a.settings.query,
-        None,
-    )
-    .placeholder(label.clone())
-    .label(label)
-    .on_submit(|a: &mut App, _: &mut Tx| {
-        if let Some(hit) = matches_query(a).first() {
-            jump(a, &hit.href);
-        }
-    });
-    if app.settings.query.text.is_empty() && !app.settings.query.focused {
-        input = input.trailing(crate::shell::sidebar::search_shortcut(tk));
+    let mut input = rune_kit::TextInput::new(&app.settings.query)
+        .label(t("settings:nav.findLabel"))
+        .placeholder(t("settings:nav.find"))
+        .on_edit(|a: &mut App| &mut a.settings.query)
+        .on_change(|a: &mut App, tx: &mut Tx| {
+            a.settings.query_selection = 0;
+            tx.scroll_to_instant("set-hits", 0., 0.);
+        })
+        .on_key(search_key);
+    if !app.settings.query.text.is_empty() {
+        input = input
+            .clear_button()
+            .clear_button_label(t("common:actions.reset"))
+            .on_action(|a: &mut App, _| clear_query(a));
+    } else if !app.settings.query.focused {
+        input = input.trailing(
+            text(crate::shell::sidebar::shortcut("K", false))
+                .font(tk.tkbd())
+                .color(tk.sidebar_muted_fg)
+                .a11y_hidden(),
+        );
     }
-    let input = crate::ui::fields::search_input(tk, input)
-        .key("set-search")
-        .w_full();
+    let input = crate::ui::search_input(tk, input).key("set-search");
     col()
         .key("set-rail")
         .w(width)
         .h_full()
-        .pt(DRAG_HEIGHT)
+        .pt(40.)
         .px(tk.r(0.625))
         .role("navigation")
         .label(t("settings:nav.ariaLabel"))
         .child(
-            crate::shell::sidebar::back_button(tk, "set-close", t("settings:nav.back"), false)
+            rail_link(tk, &I::ARROW_LEFT, t("settings:nav.back"), false)
+                .key("set-close")
                 .mb(tk.r(1.))
                 .on_press(|a: &mut App| subpage::leave(a, subpage::After::Close)),
         )
@@ -1286,6 +1392,7 @@ fn add_cert_dialog(
 }
 
 fn open_scene(a: &mut App, i: usize) {
+    a.onboarding.identity.get_or_insert_with(Default::default);
     a.shell.settings_open = true;
     a.shell.settings_section = i;
     prime(a);
@@ -1294,12 +1401,22 @@ fn open_scene(a: &mut App, i: usize) {
 /// Named states for `--scene` (headless snapshots and the parity harness).
 pub const SCENES: &[crate::app::Scene] = &[
     ("settings-appearance", |a| open_scene(a, APPEARANCE)),
-    ("settings-search", |a| {
+    ("settings-search-clipboard", |a| {
         open_scene(a, PRIVACY);
         crate::i18n::set_lang(a.prefs.lang);
         a.settings.query = rune::TextEdit::new(t("settings:privacy.clipboardLabel"));
     }),
     ("settings-market", |a| open_scene(a, MARKET)),
+    ("settings-market-prices", |a| {
+        open_scene(a, MARKET);
+        a.settle(std::time::Duration::from_secs(10));
+        prices::scene(a, 5);
+    }),
+    ("settings-market-prices-many", |a| {
+        open_scene(a, MARKET);
+        a.settle(std::time::Duration::from_secs(10));
+        prices::scene(a, 30);
+    }),
     ("settings-book", |a| {
         open_scene(a, BOOK);
         crate::wallets::common::pump_until(a, |a| a.reports.books.form.base.is_some());
@@ -1359,6 +1476,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.prefs.experimental_sync = true;
         open_scene(a, SYNC);
         a.settings.preview_revision = Some(1);
+    }),
+    ("settings-search", |a| {
+        open_scene(a, BOOK);
+        a.settings.query = rune::TextEdit::new("FIFO");
     }),
     ("settings-bitcoin", |a| open_scene(a, BITCOIN)),
     ("settings-lightning", |a| {
@@ -1481,7 +1602,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         aiform::open_edit(a, "ollama");
         subpage::rebase(a);
     }),
-    // Forms within Settings.
+    // Nested forms replace the section pane.
     ("settings-page-backend-add", |a| {
         open_scene(a, BITCOIN);
         backend::open_add(a, Some("bitcoin"));
@@ -2027,6 +2148,7 @@ mod tests {
         for leave in [false, true] {
             let mut a = crate::app::tests::quiet_app();
             a.locked = false;
+            a.onboarding.identity = Some(Default::default());
             a.reads.remove("ui.profiles.snapshot");
             open_section(&mut a, "book");
             step(&mut a);
@@ -2053,6 +2175,7 @@ mod tests {
     #[test]
     fn search_honours_section_guards_and_unsaved_form_changes() {
         let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
         a.prefs.developer_tools = false;
         a.locked = false;
         open_section(&mut a, "bitcoin#addBackend");
@@ -2064,6 +2187,9 @@ mod tests {
                 .iter()
                 .all(|r| !r.href.starts_with("/settings/lightning"))
         );
+        open_section(&mut a, "lightning#addBackend");
+        assert!(a.settings.discard.is_none());
+        assert_eq!(current(&a), BITCOIN);
         a.settings.query.text = "clipboard".into();
         let hit = matches_query(&a).remove(0);
         assert_eq!(hit.href, "/settings/privacy#clearClipboard");
@@ -2100,23 +2226,25 @@ mod tests {
     }
 
     #[test]
-    fn section_and_form_breadcrumbs_share_the_content_edge_and_baseline() {
-        for size in [(980., 700.), (1440., 960.), (2000., 1255.)] {
+    fn section_and_form_breadcrumbs_share_the_content_edge_and_guard_edits() {
+        for size in [(980., 700.), (1440., 960.)] {
             let mut rt = settings_runtime(size);
             rt.state.prefs.developer_tools = true;
-            rt.state.prefs.experimental_sync = true;
             let heading = |rt: &mut rune::Runtime<App>, key: &str| {
                 for _ in 0..3 {
                     rt.frame(1. / 60.);
                 }
-                rt.presented(key).unwrap().0
+                let [x, y, w, _] = rt
+                    .elements()
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .rect;
+                [x, y, w]
             };
             rt.state.navigate("/settings/appearance");
             let reference = heading(&mut rt, "set-heading");
-            let [_, back_y, _, back_h] = rt.presented("set-close").unwrap().0;
-            assert!(back_y >= DRAG_HEIGHT);
-            assert!((reference[1] + reference[3] / 2. - back_y - back_h / 2.).abs() <= 1.);
-            assert!(rt.find("set-page-back").is_none());
+            assert!(reference[2] > size.0 * 0.5);
             for (i, section) in SECTIONS.iter().enumerate() {
                 if visible(&rt.state, i) {
                     rt.update(|a, _| assert!(open_index(a, i)));
@@ -2133,14 +2261,23 @@ mod tests {
                 backend::open_add(a, Some("electrum"));
             });
             let form = heading(&mut rt, "set-form-heading");
-            let parent = rt.presented("set-page-back").unwrap().0;
+            let parent = heading(&mut rt, "set-page-back");
             assert_eq!(parent[0], reference[0]);
             assert!(form[0] > parent[0] + parent[2]);
             assert_eq!(form[1], reference[1]);
-            assert!((form[0] + form[2] - reference[0] - reference[2]).abs() <= 1.);
-            assert_eq!(rt.presented("set-page-footer").unwrap().0[0], parent[0]);
+            rt.update(|a, _| a.settings.backend.name = rune::TextEdit::new("Draft"));
+            rt.frame(1. / 60.);
             rt.click("set-page-back");
-            assert_eq!(heading(&mut rt, "set-heading"), reference);
+            assert_eq!(rt.state.settings.discard, Some(subpage::After::Back));
+            rt.frame(1. / 60.);
+            rt.click("set-discard-cancel");
+            assert_eq!(rt.state.settings.backend.name.text, "Draft");
+            rt.frame(1. / 60.);
+            rt.click("set-page-back");
+            rt.frame(1. / 60.);
+            rt.click("set-discard-ok");
+            assert!(subpage::active(&rt.state).is_none());
+            assert_eq!(current(&rt.state), BITCOIN);
         }
     }
 
@@ -2148,6 +2285,8 @@ mod tests {
     fn settings_owns_the_window_and_returns_to_the_calling_route() {
         let size = (980., 700.);
         let mut rt = settings_runtime(size);
+        rt.state.back.push(crate::app::Route("/overview".into()));
+        rt.state.forward.push(crate::app::Route("/reports".into()));
         rt.state.navigate("/settings/appearance");
         let frame = |rt: &mut rune::Runtime<App>| {
             for _ in 0..3 {
@@ -2173,6 +2312,14 @@ mod tests {
             });
             frame(rt);
         };
+        key(&mut rt, Key::Command('k'));
+        key(&mut rt, Key::Text("privacy".into()));
+        assert!(rt.state.shell.popup.is_none());
+        let next = matches_query(&rt.state)[1].href.clone();
+        key(&mut rt, Key::Down);
+        key(&mut rt, Key::Enter);
+        let anchor = next.split_once('#').unwrap().1;
+        assert_eq!(rt.state.settings.pending_anchor.map(|p| p.0), Some(anchor));
         key(&mut rt, Key::Command('f'));
         key(&mut rt, Key::Text("clipboard".into()));
         assert_eq!(rt.state.settings.query.text, "clipboard");
@@ -2186,7 +2333,387 @@ mod tests {
         frame(&mut rt);
         assert!(!rt.state.shell.settings_open);
         assert_eq!(rt.state.route.0, "/transactions?test=1");
+        assert_eq!(rt.state.back[0].0, "/overview");
+        assert_eq!(rt.state.forward[0].0, "/reports");
+    }
+
+    fn shortcut(rt: &mut rune::Runtime<App>, key: char, shift: bool) {
+        rt.key(KeyEvent {
+            key: Key::Command(key),
+            mods: rune::Mods {
+                cmd: true,
+                ctrl: !cfg!(target_os = "macos"),
+                logo: cfg!(target_os = "macos"),
+                shift,
+                ..Default::default()
+            },
+        });
+        rt.frame(1. / 60.);
+    }
+
+    #[test]
+    fn backend_save_resumes_only_a_pending_destination_on_success() {
+        use crate::native::intent::{Intent, dispatch};
+
+        for case in ["success", "cancel", "failure"] {
+            let mut a = crate::app::tests::quiet_app();
+            a.onboarding.identity = Some(Default::default());
+            a.reads.insert(
+                "ui.profiles.snapshot".into(),
+                crate::scene_reply(json!({"activeProfileId":"p"}), None),
+            );
+            a.route = crate::app::Route("/transactions".into());
+            open_section(&mut a, "bitcoin#addBackend");
+            a.settings.backend.name.text = "Edited".into();
+            a.settings.backend.saving = true;
+            let id = backend::submit_save(&mut a, "ui.backends.create", json!({}), None);
+            let intent = Intent::Navigate("/reports");
+            dispatch(&mut a, &intent);
+            assert!(a.settings.discard.is_none());
+            assert_eq!(
+                a.settings
+                    .pending_navigation
+                    .as_ref()
+                    .map(|(after, _)| after),
+                Some(&subpage::After::Native(intent))
+            );
+            if case == "cancel" {
+                back(&mut a);
+                assert_eq!(a.settings.discard, Some(subpage::After::Back));
+                back(&mut a);
+                assert!(a.settings.discard.is_none());
+                assert!(a.settings.pending_navigation.is_none());
+            }
+            a.deliver_as(
+                "settings.backend_save",
+                &id,
+                crate::scene_reply(json!({}), (case == "failure").then_some("Failed")),
+            );
+            subpage::poll(&mut a, &mut Tx::default());
+            assert_eq!(a.settings.backend.open, case == "failure");
+            assert_eq!(a.settings.discard.is_some(), case == "failure");
+            assert_eq!(showing(&a), case != "success");
+            assert_eq!(
+                a.route.path(),
+                if case == "success" {
+                    "/reports"
+                } else {
+                    "/transactions"
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn backend_fields_stay_fixed_until_save_finishes() {
+        let mut rt = settings_runtime((980., 700.));
+        rt.state.navigate("/settings/bitcoin#addBackend");
+        rt.frame(1. / 60.);
+        rt.update(|_, tx| tx.focus("set-be-name", true));
+        rt.frame(1. / 60.);
+        let original = rt.state.settings.backend.name.text.clone();
+        rt.update(|a, _| a.settings.backend.saving = true);
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("changed".into()),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.settings.backend.name.text, original);
+        rt.update(|a, tx| {
+            a.settings.backend.saving = false;
+            tx.focus("set-be-name", true);
+        });
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("changed".into()),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.state.settings.backend.name.text.contains("changed"));
+    }
+
+    #[test]
+    fn paired_wallet_precedes_journal_processing_after_a_backend_save() {
+        let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
+        a.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(json!({"activeProfileId":"p"}), None),
+        );
+        open_section(&mut a, "bitcoin#addBackend");
+        a.settings.backend.name.text = "Node".into();
+        a.settings.backend.saving = true;
+        let id = backend::submit_save(
+            &mut a,
+            "ui.backends.create",
+            json!({}),
+            Some(json!({"backend":"Node"})),
+        );
+        subpage::leave(
+            &mut a,
+            subpage::After::Native(crate::native::intent::Intent::Action("process-journals")),
+        );
+        assert!(a.settings.pending_navigation.is_some());
+        assert!(a.settings.discard.is_none());
+        a.sent.clear();
+        a.deliver_as(
+            "settings.backend_save",
+            &id,
+            crate::scene_reply(json!({}), None),
+        );
+        subpage::poll(&mut a, &mut Tx::default());
+        let position = |name| a.sent.iter().position(|(kind, _)| kind == name).unwrap();
+        assert!(position("ui.wallets.create") < position("ui.journals.process"));
+    }
+
+    #[test]
+    fn late_backend_reply_cannot_release_another_editors_navigation() {
+        use crate::native::intent::{Intent, dispatch};
+
+        for error in [None, Some("Old save failed")] {
+            let mut a = crate::app::tests::quiet_app();
+            a.onboarding.identity = Some(Default::default());
+            a.reads.insert(
+                "ui.profiles.snapshot".into(),
+                crate::scene_reply(json!({"activeProfileId":"p"}), None),
+            );
+            let start = |a: &mut App, name: &str| {
+                open_section(a, "bitcoin#addBackend");
+                a.settings.backend.name.text = name.into();
+                a.settings.backend.saving = true;
+                backend::submit_save(
+                    a,
+                    "ui.backends.create",
+                    json!({"name":name}),
+                    Some(json!({"backend":name})),
+                )
+            };
+            let old = start(&mut a, "A");
+            subpage::leave(&mut a, subpage::After::Back);
+            subpage::discard_confirmed(&mut a);
+            let new = start(&mut a, "B");
+            let intent = Intent::Navigate("/reports");
+            dispatch(&mut a, &intent);
+            a.sent.clear();
+            a.deliver_as(
+                "settings.backend_save",
+                &old,
+                crate::scene_reply(json!({}), error),
+            );
+            subpage::poll(&mut a, &mut Tx::default());
+            assert!(a.settings.backend.open && a.settings.backend.saving);
+            assert!(a.settings.backend.test_log.is_empty());
+            assert_eq!(a.toasts.last().unwrap().body.as_deref(), error);
+            assert_eq!(
+                a.toasts.last().unwrap().tone,
+                if error.is_some() {
+                    ToastTone::Error
+                } else {
+                    ToastTone::Success
+                }
+            );
+            assert!(a.settings.discard.is_none());
+            assert_eq!(
+                a.settings
+                    .pending_navigation
+                    .as_ref()
+                    .map(|(after, _)| after),
+                Some(&subpage::After::Native(intent))
+            );
+            let wallet = a.sent.iter().find(|(kind, _)| kind == "ui.wallets.create");
+            assert_eq!(
+                wallet.map(|(_, args)| &args["backend"]),
+                error.is_none().then_some(&json!("A"))
+            );
+            a.deliver_as(
+                "settings.backend_save",
+                &new,
+                crate::scene_reply(json!({}), None),
+            );
+            subpage::poll(&mut a, &mut Tx::default());
+            assert!(!showing(&a));
+            assert_eq!(a.route.path(), "/reports");
+            assert!(a.settings.backend_saves.is_empty());
+        }
+    }
+
+    #[test]
+    fn native_shortcuts_respect_focused_edits_and_wait_for_discard() {
+        use crate::native::intent::Intent;
+
+        let mut rt = settings_runtime((980., 700.));
+        rt.state.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(json!({"activeProfileId":"p"}), None),
+        );
+        rt.state.navigate("/settings/bitcoin#addBackend");
+        rt.frame(1. / 60.);
+        rt.update(|_, tx| tx.focus("set-be-name", true));
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, 'a', false);
+        rt.key(KeyEvent {
+            key: Key::Text("draft".into()),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, 'a', false);
+        assert_eq!(rt.state.settings.backend.name.selected(), "draft");
+        assert!(rt.state.settings.discard.is_none());
+
+        rt.state.busy.syncing = true;
+        shortcut(&mut rt, 'r', false);
+        assert!(!rt.state.shell.sync_card_open);
+        rt.state.busy.syncing = false;
+        shortcut(&mut rt, '1', false);
+        assert_eq!(
+            rt.state.settings.discard,
+            Some(subpage::After::Native(Intent::Navigate("/overview")))
+        );
+        assert_eq!(rt.state.route.path(), "/transactions");
         assert!(rt.state.back.is_empty());
+        rt.click("set-discard-cancel");
+        rt.frame(1. / 60.);
+        assert!(rt.state.settings.discard.is_none());
+        assert_eq!(rt.state.settings.backend.name.text, "draft");
+
+        rt.update(|_, tx| tx.focus("set-be-name", true));
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, 'a', true);
+        assert!(rt.state.wallets.add.deferred.is_none());
+        assert_eq!(rt.state.route.path(), "/transactions");
+        assert_eq!(
+            rt.state.settings.discard,
+            Some(subpage::After::Native(Intent::Action("add-wallet")))
+        );
+        shortcut(&mut rt, '1', false);
+        rt.click("set-discard-ok");
+        rt.frame(1. / 60.);
+        assert!(!showing(&rt.state));
+        assert_eq!(rt.state.route.path(), "/connections");
+        assert_eq!(rt.state.wallets.add.deferred, Some("descriptor"));
+        rt.state.go_back();
+        assert_eq!(rt.state.route.0, "/transactions?test=1");
+
+        rt.state.navigate("/settings/privacy");
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, '1', false);
+        assert_eq!(rt.state.route.path(), "/overview");
+        assert!(!showing(&rt.state));
+    }
+
+    #[test]
+    fn welcome_drops_settings_shortcuts_links_and_menu_even_with_a_cached_profile() {
+        use crate::native::menu;
+
+        let mut rt = settings_runtime((980., 700.));
+        crate::onboarding::enter_welcome_with(&mut rt.state, false);
+        rt.state.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(json!({"activeProfileId":"stale"}), None),
+        );
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, ',', false);
+        shortcut(&mut rt, 'k', false);
+        assert!(rt.state.shell.popup.is_none());
+        assert!(!rt.state.shell.settings_open);
+        assert!(!menu::MenuState::of(&rt.state).enabled(menu::Gate::Workspace));
+        rt.update(|a, tx| {
+            menu::fire(a, tx, menu::OPEN_SETTINGS);
+            menu::fire(a, tx, "kassiber:settings:data");
+            a.navigate("/settings/book");
+        });
+        rt.frame(1. / 60.);
+        assert!(crate::onboarding::shows(&rt.state));
+        assert!(!rt.state.shell.settings_open);
+        assert!(rt.state.settings.pending_anchor.is_none());
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("set-page"))
+        );
+        step(&mut rt.state);
+        assert!(!rt.state.settings.was_open);
+        assert!(rt.state.settings.busy.is_empty());
+        rt.state.onboarding.identity = Some(Default::default());
+        assert!(!showing(&rt.state));
+    }
+
+    #[test]
+    fn history_keys_step_out_of_settings_and_lock_drops_the_draft() {
+        let mut rt = settings_runtime((980., 700.));
+        rt.state.back.push(crate::app::Route("/overview".into()));
+        rt.state.forward.push(crate::app::Route("/reports".into()));
+        rt.state.navigate("/settings/bitcoin#addBackend");
+        rt.state.settings.query = rune::TextEdit::new("market");
+        rt.state.go_forward();
+        assert_eq!(rt.state.route.0, "/transactions?test=1");
+        rt.state.go_back();
+        assert!(rt.state.settings.query.text.is_empty());
+        assert!(rt.state.settings.backend.open);
+        rt.state.go_back();
+        assert!(!rt.state.settings.backend.open);
+        assert!(showing(&rt.state));
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Command('['),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert!(!showing(&rt.state));
+        assert_eq!(rt.state.route.0, "/transactions?test=1");
+        rt.state.navigate("/settings/bitcoin#addBackend");
+        rt.state.settings.backend.name.text = "draft".into();
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Command('l'),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.state.locked);
+        assert!(!rt.state.settings.backend.open);
+        assert!(rt.state.settings.backend.name.text.is_empty());
+        rt.state.navigate("/settings/privacy");
+        assert!(!rt.state.shell.settings_open);
+    }
+
+    #[test]
+    fn a_late_book_snapshot_only_opens_the_requested_page_once() {
+        let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
+        let reply = crate::scene_reply(
+            json!({
+                "activeWorkspaceId":"w", "activeProfileId":"p",
+                "workspaces":[{"id":"w","profiles":[{"id":"p","name":"Example"}]}]
+            }),
+            None,
+        );
+        on_reply(&mut a, "app.profiles", &reply);
+        assert!(!a.reports.books.form.page);
+        open_section(&mut a, "book#bookCostBasis");
+        assert_eq!(
+            a.settings.pending_anchor.map(|(k, _)| k),
+            Some("bookCostBasis")
+        );
+        on_reply(&mut a, "app.profiles", &reply);
+        assert!(a.reports.books.form.page);
+        assert_eq!(a.reports.books.form.profile_id, "p");
+        let count = a.pending.len();
+        on_reply(&mut a, "app.profiles", &reply);
+        assert_eq!(a.pending.len(), count);
+    }
+
+    #[test]
+    fn book_links_wait_for_review_and_save_to_finish() {
+        let mut a = crate::app::tests::quiet_app();
+        a.reports.books.form.page = true;
+        a.reports.books.form.base = Some(Default::default());
+        a.reports.books.form.preview = Some(Default::default());
+        assert!(!search::anchor_ready(&a, "bookCostBasis"));
+        crate::reports::books::settings::back(&mut a);
+        assert!(search::anchor_ready(&a, "bookCostBasis"));
+        a.reports.books.submitting = true;
+        assert!(!search::anchor_ready(&a, "bookCostBasis"));
     }
 
     #[test]

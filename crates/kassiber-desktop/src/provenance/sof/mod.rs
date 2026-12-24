@@ -521,6 +521,8 @@ impl Case {
 
 #[derive(Default)]
 pub struct Sof {
+    /// Keep a pinned or edited sheet available on Back without covering the trace.
+    pub deferred_sheet: Option<u64>,
     /// `App::book_generation` the reads below were last checked against: a book refresh (an
     /// exclusion, reprocessed journals) marks them stale, so the investigation revalidates.
     pub generation: u64,
@@ -1049,6 +1051,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 fn sync(app: &mut App) -> bool {
     let mut changed = false;
     if app.route.path() != ROUTE {
+        app.provenance.sof.deferred_sheet = None;
         if app.provenance.sof.mounted.take().is_some() {
             app.provenance.sof.case = None;
             app.provenance.sof.popup = None;

@@ -14,7 +14,6 @@ use crate::theme::Tk;
 use crate::ui::{ic, reveal::Reveal};
 
 mod inbox;
-pub(super) use inbox::completed;
 
 #[derive(Default)]
 pub struct State {

@@ -93,7 +93,22 @@ struct Leg<'a> {
     to: usize,
     style: &'static str,
     edge: &'a Value,
-    amount: i128,
+}
+
+/// Places along the way, counted from the sources. `None` for a cycle.
+fn places(hops: &[(usize, usize)], stops: usize) -> Option<Vec<usize>> {
+    let mut place = vec![0usize; stops];
+    let mut pending: BTreeSet<_> = hops.iter().flat_map(|h| [h.0, h.1]).collect();
+    while !pending.is_empty() {
+        let g = *pending
+            .iter()
+            .find(|&&g| hops.iter().all(|h| h.1 != g || !pending.contains(&h.0)))?;
+        pending.remove(&g);
+        for h in hops.iter().filter(|h| h.0 == g) {
+            place[h.1] = place[h.1].max(place[g] + 1);
+        }
+    }
+    Some(place)
 }
 
 /// Collapse only directly connected, proven internal movements of one
@@ -104,6 +119,7 @@ pub(super) fn overview(
     lang: Lang,
     sats: bool,
     show_links: bool,
+    amount_label: &str,
 ) -> Option<Section> {
     let flow = value(report, "simplified_flow");
     let target = value(report, "target");
@@ -157,6 +173,12 @@ pub(super) fn overview(
     let shared_to: BTreeSet<_> = shared.iter().map(|(_, b)| b).collect();
     let mut group: Vec<_> = (0..nodes.len()).collect();
     let mut legs = Vec::new();
+    // Received and sent on within one wallet: drawn as one stop, still listed.
+    let mut stays = Vec::new();
+    // Every connection between two entries, for the line.
+    let mut hops = Vec::new();
+    // All that reaches the target, also straight from a source.
+    let mut received = 0i128;
     for e in edges {
         let pair = (text(e, "from"), text(e, "to"));
         let a = *ids.get(&pair.0)?;
@@ -185,6 +207,17 @@ pub(super) fn overview(
             "proven" => "wallet",
             _ => return None,
         };
+        if b == dest {
+            received = received.checked_add(amount)?;
+        }
+        if !source(a) {
+            hops.push(line::Hop {
+                from: a,
+                to: b,
+                style,
+                amount,
+            });
+        }
         if style == "wallet"
             && !shared_from.contains(&pair.0)
             && !shared_to.contains(&pair.1)
@@ -198,6 +231,12 @@ pub(super) fn overview(
                 "self_transfer" | "exchange_transfer"
             )
         {
+            stays.push(Leg {
+                from: a,
+                to: b,
+                style,
+                edge: e,
+            });
             let (left, right) = (group[a], group[b]);
             for g in &mut group {
                 if *g == right {
@@ -210,17 +249,14 @@ pub(super) fn overview(
                 to: b,
                 style,
                 edge: e,
-                amount,
             });
         }
     }
-    if legs.is_empty() || legs.len() > 14 {
+    if legs.is_empty() {
         return None;
     }
     // Do not imply all-to-all connectivity at a many-to-many wallet.
     let groups: BTreeSet<_> = group.iter().copied().collect();
-    let mut rank = vec![0usize; nodes.len()];
-    let mut pending = groups.clone();
     for &g in &groups {
         let incoming: BTreeSet<_> = legs
             .iter()
@@ -239,105 +275,13 @@ pub(super) fn overview(
             return None;
         }
     }
-    while !pending.is_empty() {
-        let g = *pending.iter().find(|&&g| {
-            legs.iter()
-                .filter(|l| group[l.to] == g)
-                .all(|l| !pending.contains(&group[l.from]))
-        })?;
-        pending.remove(&g);
-        for l in legs.iter().filter(|l| group[l.from] == g) {
-            let next = group[l.to];
-            rank[next] = rank[next].max(rank[g] + 1);
-        }
-    }
-    let columns = rank[dest] + 1;
-    if !(2..=8).contains(&columns) {
-        return None;
-    }
-    legs.sort_by_key(|l| (rank[group[l.from]], group[l.from], group[l.to]));
-    let mut lanes = vec![Vec::new(); columns];
-    for &g in &groups {
-        lanes[rank[g]].push(g);
-    }
-    // Give a shorter parallel path its own empty lane through each
-    // intervening column. It cannot pass through an unrelated wallet.
-    let mut segments = Vec::new();
-    for l in &legs {
-        let (mut a, b) = (group[l.from], group[l.to]);
-        for (x, lane) in lanes.iter_mut().enumerate().take(rank[b]).skip(rank[a] + 1) {
-            let spacer = rank.len();
-            rank.push(x);
-            lane.push(spacer);
-            segments.push((a, spacer, l));
-            a = spacer;
-        }
-        segments.push((a, b, l));
-    }
-    let rows = lanes.iter().map(Vec::len).max()?;
-    if rows > 4 {
-        return None;
-    }
-    let mut received = vec![0_i128; rank.len()];
-    let mut sent = received.clone();
-    for &(a, b, l) in &segments {
-        sent[a] = sent[a].checked_add(l.amount)?;
-        received[b] = received[b].checked_add(l.amount)?;
-    }
-    let max = *received.iter().chain(&sent).max()?;
-    let scale = |amount: i128| amount as f64 / max as f64;
-    let mut centers = vec![0.; rank.len()];
-    let mut stops = Vec::new();
-    for (x, lane) in lanes.iter().enumerate() {
-        for (i, &g) in lane.iter().enumerate() {
-            let y = i as f64 + (rows - lane.len()) as f64 / 2.;
-            centers[g] = y;
-            if g >= nodes.len() {
-                continue;
-            }
-            let style = if g == dest {
-                "target"
-            } else if source(g) {
-                "source"
-            } else if legs
-                .iter()
-                .any(|l| l.style == "shared" && (group[l.from] == g || group[l.to] == g))
-            {
-                "shared"
-            } else {
-                "wallet"
-            };
-            stops.push(Stop {
-                x,
-                y,
-                height: scale(received[g].max(sent[g])),
-                style,
-                name: compact_label(&name(g), 22),
-                reference: refs.get(&text(nodes[g], "id"))?.clone(),
-            });
-        }
-    }
-    let mut left: Vec<_> = received.iter().map(|&v| -scale(v) / 2.).collect();
-    let mut right: Vec<_> = sent.iter().map(|&v| -scale(v) / 2.).collect();
-    let mut bands = Vec::new();
-    segments.sort_by(|(a, b, _), (c, d, _)| {
-        rank[*a]
-            .cmp(&rank[*c])
-            .then(centers[*a].total_cmp(&centers[*c]))
-            .then(centers[*b].total_cmp(&centers[*d]))
+    let pairs: Vec<_> = legs.iter().map(|l| (group[l.from], group[l.to])).collect();
+    let place = places(&pairs, nodes.len())?;
+    let mut rows: Vec<_> = legs.iter().chain(&stays).collect();
+    rows.sort_by_key(|l| {
+        let (from, to) = (group[l.from], group[l.to]);
+        (place[from], from, from != to, to, l.from, l.to)
     });
-    for (a, b, l) in segments {
-        let width = scale(l.amount);
-        bands.push(Band {
-            x: rank[a],
-            start: centers[a] + (right[a] + width / 2.) * 0.42,
-            end: centers[b] + (left[b] + width / 2.) * 0.42,
-            width,
-            style: l.style,
-        });
-        right[a] += width;
-        left[b] += width;
-    }
     let t = |key: &str| lang.t(key);
     let endpoint = |i: usize| {
         format!(
@@ -354,12 +298,7 @@ pub(super) fn overview(
         "source" => t("sof.col.source"),
         _ => t("sof.transfer"),
     };
-    let legend = ["source", "wallet", "shared", "confirmed", "gap"]
-        .into_iter()
-        .filter(|&style| legs.iter().any(|l| l.style == style))
-        .map(|style| (style, caption(style)))
-        .collect();
-    let rows_data = legs.iter().map(|l| {
+    let rows_data = rows.iter().map(|l| {
         vec![
             Cell::Text(endpoint(l.from)),
             Cell::Text(endpoint(l.to)),
@@ -367,65 +306,42 @@ pub(super) fn overview(
             Cell::Text(caption(l.style).into()),
         ]
     });
-    let mut milestones = Vec::new();
-    if legs
-        .iter()
-        .all(|l| matches!(l.style, "source" | "shared" | "wallet"))
-    {
-        for &g in lanes
-            .iter()
-            .flatten()
-            .filter(|&&g| g < nodes.len() && !source(g))
-        {
-            for incoming in [true, false] {
-                let branch: Vec<_> = legs
-                    .iter()
-                    .filter(|l| group[if incoming { l.to } else { l.from }] == g)
-                    .collect();
-                if !(2..=3).contains(&branch.len()) {
-                    continue;
-                }
-                let mut wallets = BTreeSet::new();
-                let parts: Vec<_> = branch
-                    .iter()
-                    .map(|l| {
-                        let wallet = compact_label(&name(if incoming { l.from } else { l.to }), 32);
-                        wallets.insert(wallet.clone());
-                        let amount =
-                            exact_quantity(value(l.edge, "amount_msat"), sats).display(lang);
-                        format!("{wallet} ({amount} {unit})")
-                    })
-                    .collect();
-                if wallets.len() != parts.len() {
-                    continue;
-                }
-                let title = lang.tf(
-                    if incoming { "sof.merge" } else { "sof.split" },
-                    &[("wallet", &compact_label(&name(g), 32))],
-                );
-                milestones.push(fact("stage", &title, Cell::Text(parts.join("  ·  "))));
-            }
-        }
-    }
-    let mut blocks = vec![Block::Sankey(Sankey {
-        schematic: false,
-        columns,
-        rows,
-        nodes: stops,
-        bands,
-        legend,
-    })];
+    let year = |i: usize| text(nodes[i], "occurred_at").get(..4)?.parse::<i64>().ok();
+    let entries: Vec<_> = (0..nodes.len())
+        .map(|i| line::Entry {
+            wallet: name(i),
+            years: year(i).map(|y| (y, y)),
+        })
+        .collect();
+    // Money that stays with the holder ends at a wallet; a payment ends outside.
+    let end = if text(nodes[dest], "kind") == "inbound" && truthy(value(nodes[dest], "wallet")) {
+        compact_label(&name(dest), 22)
+    } else {
+        amount_label.to_owned()
+    };
+    let mut way = line::draw(
+        &entries,
+        hops,
+        (dest, end, received),
+        |msat| {
+            let amount = i64::try_from(msat).map_or(Value::Null, |v| Value::Int(v.into()));
+            format!("{} {unit}", exact_quantity(&amount, sats).display(lang))
+        },
+        |count| lang.tf("sof.more_stops", &[("count", &count.to_string())]),
+    )?;
+    let styles = way.styles();
+    way.entry = t("sof.line_entry");
+    way.legend = ["wallet", "shared", "confirmed", "gap"]
+        .into_iter()
+        .filter(|style| styles.contains(style))
+        .map(|style| (style, caption(style)))
+        .collect();
+    let mut blocks = vec![Block::Line(way)];
     if legs.iter().any(|l| l.style == "gap") {
         blocks.push(Block::Note {
             text: t("sof.gap_band").into(),
             accent: true,
         });
-    }
-    if !milestones.is_empty()
-        && ((!show_links || rows <= 2) && milestones.len() <= 4
-            || rows == 3 && milestones.len() <= 3 && legs.len() <= 13)
-    {
-        blocks.push(Block::Facts(milestones));
     }
     if show_links {
         blocks.push(Block::Table(table(
@@ -446,7 +362,6 @@ pub(super) fn overview(
         )));
     }
     Some(Section {
-        page_break: true,
         lead: if legs.len() == 1 {
             String::new()
         } else {

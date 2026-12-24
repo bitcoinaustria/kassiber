@@ -1140,7 +1140,7 @@ fn pump(a: &mut App) {
 /// Opens "Link several" from `one`, picks the first free transaction on that side with at least
 /// `ticks` transactions it can take, ticks them, and with `review` shows the planned check.
 pub fn scene(a: &mut App, one: LegSide, ticks: usize, review_it: bool) {
-    crate::custody::open_tools(a);
+    a.navigate(crate::custody::route::TOOLS);
     super::super::prime(a);
     super::open(a, super::LinkStart::default());
     set_multi(a, true);

@@ -574,6 +574,7 @@ mod bitfinex_api;
 mod bitcoinde_api;
 mod bitpanda_api;
 mod coinbase_api;
+mod coinbase_auth;
 mod coinos_api;
 mod coinos_invoices;
 #[rustfmt::skip]
@@ -582,6 +583,7 @@ mod bitstamp_api;
 mod bitvavo_api;
 mod desktop_api;
 mod kraken_api;
+mod retries;
 
 use loopback::{backend, run, serve};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -848,13 +850,13 @@ fn coinbase_signs_pages_follows_its_collection_and_keeps_coinbase_network_metada
                 r#"{"data":[{"id":"btc 1","currency":{"code":"BTC"}},{"id":"eur","currency":{"code":"EUR"}}],"pagination":{"next_uri":"/v2/accounts?starting_after=eur"}}"#
             }
             "/v2/accounts?starting_after=eur" => {
-                r#"{"data":[{"id":"","currency":"BTC"}],"pagination":{}}"#
+                r#"{"data":[{"id":"usd","currency":"USD"}],"pagination":{}}"#
             }
             "/v2/accounts/btc%201/transactions" => {
-                r#"{"data":[{"id":"b1","type":"buy","created_at":"2024-01-02T03:04:05Z","amount":{"amount":"0.01","currency":"BTC"},"native_amount":{"amount":"-400","currency":"EUR"},"buy":{"commission":"1.5"}}],"pagination":{"next_uri":"/v2/accounts/btc%201/transactions?starting_after=b1"}}"#
+                r#"{"data":[{"id":"b1","type":"buy","status":"completed","created_at":"2024-01-02T03:04:05Z","amount":{"amount":"0.01","currency":"BTC"},"native_amount":{"amount":"-400","currency":"EUR"},"buy":{"commission":"1.5"}}],"pagination":{"next_uri":"/v2/accounts/btc%201/transactions?starting_after=b1"}}"#
             }
             _ => {
-                r#"{"data":[{"id":"s1","type":"send","status":"completed","created_at":"2024-01-03T03:04:05Z","amount":{"amount":"-0.001","currency":"BTC"},"network":{"hash":"tx-hash","status":"confirmed"}},{"id":"x","type":"sell","created_at":"2024-01-04T00:00:00Z","amount":{"amount":"-0.002","currency":"BTC"},"native_amount":{"amount":"-80","currency":"EUR"},"sell":{"commission":"2"}}],"pagination":{"next_uri":null}}"#
+                r#"{"data":[{"id":"s1","type":"send","status":"completed","created_at":"2024-01-03T03:04:05Z","amount":{"amount":"-0.001","currency":"BTC"},"network":{"hash":"tx-hash","status":"confirmed"}},{"id":"x","type":"sell","status":"completed","created_at":"2024-01-04T00:00:00Z","amount":{"amount":"-0.002","currency":"BTC"},"native_amount":{"amount":"-80","currency":"EUR"},"sell":{"commission":"2"}}],"pagination":{"next_uri":null}}"#
             }
         };
         (200, body.into())
@@ -928,6 +930,7 @@ fn binance_body(target: &str, rows: &[(&str, u64, &str)]) -> String {
         .collect();
     let (list, total) = (hits.join(","), hits.len());
     match path {
+        "/sapi/v1/account/apiRestrictions" => r#"{"enableReading":true}"#.into(),
         "/sapi/v1/fiat/payments" => format!(r#"{{"data":[{list}],"total":{total}}}"#),
         "/sapi/v1/capital/deposit/hisrec" | "/sapi/v1/capital/withdraw/history" => {
             format!("[{list}]")
@@ -1018,6 +1021,7 @@ fn binance_signs_each_history_query_in_reference_order() {
     assert_eq!(
         paths,
         [
+            "/sapi/v1/account/apiRestrictions",
             "/sapi/v1/fiat/payments",
             "/sapi/v1/capital/deposit/hisrec",
             "/sapi/v1/capital/withdraw/history",
@@ -1026,7 +1030,7 @@ fn binance_signs_each_history_query_in_reference_order() {
             "/api/v3/account"
         ]
     );
-    assert!(seen[0]
+    assert!(seen[1]
         .target
         .contains("transactionType=0&beginTime=1498867200000&endTime="));
     // Only BTC's own histories are read.
@@ -1183,7 +1187,7 @@ fn a_kraken_error_string_is_one_item_with_its_echoed_key_withheld() {
     let error = run(&backend("kraken", &fake.url), "kraken", "", true, online())
         .result
         .unwrap_err();
-    assert_eq!(error.code, "protocol_error");
+    assert_eq!(error.code, "auth_error");
     let details =
         kassiber_pyjson::dumps(error.details.as_ref().unwrap(), &Default::default()).unwrap();
     assert_eq!(
@@ -1193,9 +1197,9 @@ fn a_kraken_error_string_is_one_item_with_its_echoed_key_withheld() {
 }
 
 #[test]
-fn http_error_bodies_withhold_credentials_before_truncation() {
-    // The secret straddles the 200-character cut: withheld first, it cannot
-    // leave a prefix behind.
+fn exchange_http_errors_disclose_only_the_status() {
+    // Neither arbitrary server text nor a credential crossing a length
+    // limit belongs in this diagnostic.
     let fake = serve("coinbase", |_, _, _| {
         (
             400,
@@ -1211,10 +1215,8 @@ fn http_error_bodies_withhold_credentials_before_truncation() {
     )
     .result
     .unwrap_err();
-    assert!(error
-        .message
-        .starts_with("HTTP 400 from backend for http://<redacted-host>: "));
-    assert!(error.message.ends_with("x<reda"), "{}", error.message);
+    assert_eq!(error.code, "protocol_error");
+    assert_eq!(error.message, "Coinbase refused the request (HTTP 400)");
     assert!(!error.message.contains("synth"), "{}", error.message);
 }
 
@@ -1234,7 +1236,9 @@ fn stored_secret(kind: &str) -> String {
 fn every_exchange_refuses_a_page_that_echoes_a_credential() {
     for kind in ["kraken", "coinbase", "binance", "bitvavo", "bitstamp"] {
         for mapped in [true, false] {
-            let echo = format!("{} {}", loopback::KEY, stored_secret(kind));
+            // In the evidence-only case echo just the stored secret. It
+            // never travels verbatim in a signed request.
+            let echo = stored_secret(kind);
             let id = if mapped { loopback::KEY } else { "row-1" };
             let fake = serve(kind, move |_, _, target| {
                 let body = match (kind, target.split('?').next().unwrap()) {
@@ -1321,7 +1325,10 @@ fn a_kraken_error_echoing_its_signature_withholds_it() {
 fn provider_codes_are_local_values_never_the_providers_string() {
     let bitpanda = serve("bitpanda", |_, _, target| {
         match target.split('?').next().unwrap() {
-            "/v1/trading-limits" => (401, r#"{"error":{"code":"insufficient_scope"}}"#.into()),
+            "/v1/api-keys/current" => (
+                200,
+                r#"{"data":{"scopes":["trading","transaction"]}}"#.into(),
+            ),
             _ => (
                 401,
                 format!(r#"{{"error":{{"code":"{}"}}}}"#, loopback::KEY),

@@ -21,6 +21,17 @@ pub enum Problem {
 }
 
 impl Problem {
+    /// The text after reading an account key: an export is the way around.
+    pub fn read_text(self, model: Device) -> String {
+        match self {
+            Self::Other => tr(
+                "connections:usb.problem.other",
+                &[("device", model.label())],
+            ),
+            _ => self.text(model),
+        }
+    }
+
     pub fn text(self, model: Device) -> String {
         let key = match self {
             Self::NotFound => "notFound",
@@ -80,10 +91,18 @@ impl Problem {
         // Jade's JSON-RPC code for a locked device.
         } else if text.contains("-32002") {
             Self::Locked
+        } else if text == bitbox_abort() {
+            Self::Refused
         } else {
             Self::Other
         }
     }
+}
+
+// Reading a BitBox02 key loses the typed error; its text is the library's own.
+fn bitbox_abort() -> String {
+    use async_hwi::bitbox::api::error::{BitBoxError, Error};
+    Error::BitBox(BitBoxError::UserAbort).to_string()
 }
 
 impl From<async_hwi::bitbox::api::error::Error> for Problem {
@@ -134,6 +153,10 @@ mod tests {
         let jade = HwiError::Device("Error { code: -32002, message: None, data: None }".into());
         assert_eq!(Problem::from(jade), Problem::Locked);
         assert_eq!(Problem::from(HwiError::UserRefused), Problem::Refused);
+        assert_eq!(
+            Problem::from(HwiError::Device(bitbox_abort())),
+            Problem::Refused
+        );
         assert_eq!(Problem::from(HwiError::NetworkMismatch), Problem::Network);
         let other = Problem::from(HwiError::Device("/dev/tty.secret".into()));
         assert!(!other.text(Device::Jade).contains("secret"));
@@ -159,6 +182,7 @@ mod tests {
                 NotFound, Multiple, Busy, Locked, App, NotSetUp, Refused, Network, Timeout, Other,
             ] {
                 assert!(!p.text(model).contains("usb.problem"), "{p:?}");
+                assert!(!p.read_text(model).contains("usb.problem"), "{p:?}");
             }
             for test in [false, true] {
                 assert!(!prepare(model, test).contains("usb.prepare"), "{model:?}");

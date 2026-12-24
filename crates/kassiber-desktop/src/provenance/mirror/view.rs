@@ -358,7 +358,7 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
     let groups = group(rows);
     let summary = &p["summary"];
     let head = headline(summary, rows);
-    let width = crate::shell::content_width(app, cx, tk);
+    let width = crate::provenance::content_width(app, cx, tk);
     let compact = width < tk.r(43.);
     let mut page = shell(tk).key("pm-page").child(header(app, tk, Some(p)));
     if let Some(e) = &s.error {
@@ -399,6 +399,12 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
                 ),
         );
     }
+    let wide = cx
+        .layout_size("pm-page")
+        .is_some_and(|[w, _]| w - 2. * tk.page_pad() >= tk.r(54.));
+    if let Some(panel) = super::origins::panel(app, tk, wide) {
+        page = page.child(panel);
+    }
     if let Some(e) = &s.action_error {
         page = page.child(
             text(e.clone())
@@ -430,9 +436,6 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
     }
     page = page.children(crate::provenance::trail::mirror(app, tk, p, width));
     page = page.child(overview);
-    if let Some(panel) = super::origins::panel(app, tk, width >= tk.r(54.)) {
-        page = page.child(panel);
-    }
     if is_open(app, "coverage") {
         page = page.child(coverage::details(app, tk, p, compact));
     }

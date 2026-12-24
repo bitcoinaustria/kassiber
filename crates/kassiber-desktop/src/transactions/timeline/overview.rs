@@ -1,23 +1,84 @@
 //! A bounded overview of matching active periods, including off-screen wallets.
-//! Each bar is a jump target, never a claim about intervening calendar time.
-use super::{Index, Scale, Slot, Timeline, caption};
+//! Each period is a jump target, never a claim about intervening calendar time.
+use super::{Index, Scale, Slot, Timeline};
 use crate::{
     app::App,
     i18n::{t, tc, tr},
     theme::Tk,
+    ui::{
+        self,
+        navigator::{self, H},
+    },
 };
-use rune::{El, col, el, row};
+use rune::{Cursor, El, Phase, Shape, Tx, el, row, text};
+
+// Years have equal width, but may contain different numbers of active periods.
+// Map both drawing and dragging through the same bounded list of boundaries.
+struct Axis {
+    bounds: Vec<usize>,
+    pitch: f32,
+}
+
+impl Axis {
+    fn x(&self, column: f32) -> f32 {
+        let i = self
+            .bounds
+            .partition_point(|&b| b as f32 <= column)
+            .saturating_sub(1)
+            .min(self.bounds.len() - 2);
+        let fraction =
+            (column - self.bounds[i] as f32) / (self.bounds[i + 1] - self.bounds[i]) as f32;
+        (i as f32 + fraction) * self.pitch
+    }
+
+    fn column(&self, x: f32) -> f32 {
+        let at = (x / self.pitch).clamp(0., (self.bounds.len() - 1) as f32);
+        let i = (at as usize).min(self.bounds.len() - 2);
+        self.bounds[i] as f32 + (at - i as f32) * (self.bounds[i + 1] - self.bounds[i]) as f32
+    }
+
+    // Only the miniature uses a square-root scale. Tooltips show exact counts.
+    fn activity(&self, tk: &Tk, index: &Index) -> Shape {
+        let mut bars = Vec::new();
+        let mut peak = 1;
+        for (i, pair) in self.bounds.windows(2).enumerate() {
+            let len = pair[1] - pair[0];
+            let samples = len.min((self.pitch / 4.).clamp(1., 12.) as usize);
+            let step = self.pitch / samples as f32;
+            for j in 0..samples {
+                let start = pair[0] + j * len / samples;
+                let end = pair[0] + (j + 1) * len / samples;
+                let n = index.counts(start..end).0;
+                peak = peak.max(n);
+                let x = i as f32 * self.pitch + (j as f32 + 0.5) * step;
+                bars.push((x, step, n));
+            }
+        }
+        let mut shape = Shape::new();
+        for (x, step, n) in bars {
+            let height = 3. + 13. * (n as f32 / peak as f32).sqrt();
+            shape = shape.line(
+                [x, H - 3.],
+                [x, H - 3. - height],
+                (step * 0.72).min(9.),
+                rune::LineCap::Butt,
+                tk.chart_btc.alpha(0.8),
+            );
+        }
+        shape
+    }
+}
 
 pub(super) fn strip(
     tk: &Tk,
     h: &Timeline,
     index: &Index,
-    visible: std::ops::Range<usize>,
+    visible: usize,
     width: f32,
     hide: bool,
 ) -> El {
     let count = index.columns.len();
-    let max = (width / tk.r(1.75)).clamp(4., 32.) as usize;
+    let max = (width / tk.r(3.9)).clamp(4., 32.) as usize;
     // Undated observations retain a dedicated jump target at every width.
     let tail = usize::from(
         index
@@ -29,13 +90,14 @@ pub(super) fn strip(
     // target. At narrow widths fall back to compact, equally sized bins.
     let mut years = Vec::new();
     let mut start = 0;
-    let capacity = (width / tk.r(3.4)).min(32.) as usize;
+    let available = width - tail as f32 * tk.r(6.);
+    let capacity = (available / tk.r(3.4)).min(32.) as usize;
     while !hide && start < count - tail && years.len() < capacity {
         let year = index.columns[start].slot.at_scale(Scale::Year);
         years.push(start);
         start += index.columns[start..].partition_point(|c| c.slot.at_scale(Scale::Year) == year);
     }
-    let annual = start == count - tail && years.len() >= 2 && years.len() + tail <= capacity;
+    let annual = start == count - tail && years.len() >= 2;
     let bins = if annual {
         years.len() + tail
     } else {
@@ -60,19 +122,25 @@ pub(super) fn strip(
             index.columns[i].slot.label(h.scale)
         }
     };
-    let edge = |i| {
-        caption(tk, date(i))
-            .truncate()
-            .shrink()
-            .help_when_truncated(date(i))
+    let axis = Axis {
+        bounds: (0..=bins).map(extent).collect(),
+        pitch: width / bins as f32,
     };
-    let mut bars = row().grow(1.).min_w(0.).gap(tk.r(0.125)).items_end();
-    let events = |i: usize| index.counts(extent(i)..extent(i + 1)).0;
-    let peak = (0..bins).map(events).max().unwrap_or(1).max(1);
-    for i in 0..bins {
-        let start = extent(i);
-        let end = extent(i + 1);
-        let active = visible.start < end && visible.end > start;
+    let position = h.position(index, visible);
+    let left = axis.x(position);
+    let right = axis.x(position + visible as f32);
+    let track = navigator::track(tk, axis.activity(tk, index), width, left, right, 15.);
+    let mut strip = el()
+        .key("history-overview")
+        .w_full()
+        .h(H)
+        .instant_changes()
+        .role("group")
+        .label(t("transactions:timeline.periods"))
+        .child(track.absolute(0., 0.));
+    for (i, pair) in axis.bounds.windows(2).enumerate() {
+        let (start, end) = (pair[0], pair[1]);
+        let active = position < end as f32 && position + visible as f32 > start as f32;
         let mut label = date(start);
         if end > start + 1 {
             label.push_str(&format!(" – {}", date(end - 1)));
@@ -99,29 +167,43 @@ pub(super) fn strip(
                 tc("transactions:timeline.gaps", missing, &[])
             ));
         }
-        let color = if gap {
-            tk.warn.text
-        } else if active {
-            tk.chart_value
+        let tick = if annual {
+            Some(slot.label(Scale::Year))
+        } else if !hide && axis.pitch >= tk.r(3.5) {
+            Some(match (slot, h.scale) {
+                (Slot::Dated(day), Scale::Day) => day.month_day_ui(),
+                _ => date(start),
+            })
         } else {
-            tk.muted_fg.alpha(0.5)
+            None
         };
-        let height = 0.25 + n as f32 / peak as f32;
-        let mut bar = col()
+        let item = row()
             .key(format!("history-strip-{start}"))
-            .w(0.)
-            .grow(1.)
-            .min_w(0.)
-            .h(tk.r(if annual { 3.2 } else { 2. }))
-            .justify_end()
-            .gap(tk.r(0.125))
-            .radius(tk.r(0.2))
-            .hover(tk.row_hover)
+            .absolute(i as f32 * axis.pitch, 0.)
+            .size(axis.pitch, H)
+            .pt(3.)
+            .gap(3.)
+            .justify_center()
+            .hover(tk.fg.alpha(0.06))
             .focus_highlight(tk.row_active)
-            .checked(active)
+            .cursor(if h.navigator_drag.is_some() {
+                Cursor::Grabbing
+            } else if active {
+                Cursor::Grab
+            } else {
+                Cursor::Pointer
+            })
             .role("button")
-            .cursor(rune::Cursor::Pointer)
+            .checked(active)
             .focusable(true)
+            .children(tick.map(|label| {
+                text(label)
+                    .font(tk.px(11., 500.).lh(12.))
+                    .color(if active { tk.fg } else { tk.muted_fg })
+                    .truncate()
+                    .shrink()
+            }))
+            .children(gap.then(|| ui::dot(5., tk.warn.text).mt(3.5).a11y_hidden()))
             .label(label.clone())
             .help(label)
             .on_press(move |a: &mut App| {
@@ -134,49 +216,32 @@ pub(super) fn strip(
                     timeline.jump(slot);
                 }
             });
-        if gap {
-            bar = bar.child(
-                row().w_full().center().child(
-                    el().size(tk.r(0.3), tk.r(0.3))
-                        .fill(color)
-                        .radius(tk.r(0.15)),
-                ),
-            );
-        }
-        bar = bar
-            .child(
-                el().w_full()
-                    .h(tk.r(height))
-                    .radius(tk.r(0.125))
-                    .fill(color),
-            )
-            .child(
-                el().w_full()
-                    .h(tk.r(0.125))
-                    .fill(if active { tk.fg } else { tk.border }),
-            );
-        if annual {
-            bar = bar.child(
-                row()
-                    .w_full()
-                    .center()
-                    .child(caption(tk, slot.label(Scale::Year)).truncate().shrink()),
-            );
-        }
-        bars = bars.child(bar);
-    }
-    let mut strip = row()
-        .key("history-overview")
-        .w_full()
-        .min_w(0.)
-        .gap(tk.r(0.65))
-        .center_y()
-        .role("group")
-        .label(t("transactions:timeline.periods"));
-    if !annual && width >= tk.r(36.) {
-        strip = strip.child(edge(0)).child(bars).child(edge(count - 1));
-    } else {
-        strip = strip.child(bars);
+        strip = strip.child(item);
     }
     strip
+        .claims_drag_axis(true)
+        .on_drag(move |a: &mut App, d: &mut rune::Drag, tx: &mut Tx| {
+            let h = &mut a.txs.timeline;
+            match d.phase {
+                Phase::Down => h.navigator_drag = Some(left),
+                Phase::Move => {
+                    if let Some(origin) = h.navigator_drag {
+                        tx.instant();
+                        h.pan(axis.column(origin + d.dx), visible);
+                    }
+                }
+                Phase::Up => {
+                    if let Some(origin) = h.navigator_drag.take() {
+                        // Keep the movement continuous but leave the outer cards readable.
+                        let at = if d.cancelled() {
+                            axis.column(origin)
+                        } else {
+                            axis.column(origin + d.dx).round()
+                        };
+                        tx.instant();
+                        h.pan(at, visible);
+                    }
+                }
+            }
+        })
 }

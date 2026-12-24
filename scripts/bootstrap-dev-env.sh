@@ -49,8 +49,8 @@ EOF
   exit 1
 fi
 
-# The desktop app (crates/kassiber-desktop) links fontconfig and compiles the
-# Wayland client's C shim on Linux.
+# The desktop app (crates/kassiber-desktop) links fontconfig and libudev and
+# compiles the Wayland client's C shim on Linux.
 if [ "$(uname -s)" = Linux ] && command -v pkg-config >/dev/null 2>&1; then
   if ! pkg-config --exists fontconfig wayland-client xkbcommon libudev libusb-1.0 || [ ! -f /usr/include/linux/videodev2.h ]; then
     cat >&2 <<'EOF'

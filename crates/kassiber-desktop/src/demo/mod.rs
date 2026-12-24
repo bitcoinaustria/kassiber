@@ -1,7 +1,8 @@
 //! The local Private and Business examples (docs/reference/demo.md).
 //! The chooser on Welcome and the lock screen, and the book switcher, start
 //! `kassiber projects demo --example …` on a worker thread. The CLI creates
-//! a fresh book and computes its local index. The desktop starts the daemon with the
+//! a fresh book (and defers its local analysis index until first chain-analysis
+//! read on desktop handoff). The desktop starts the daemon with the
 //! demo's own offline and agent-access preference files. While it is open a **Demo** tag sits
 //! beside the book name in the title bar ([`tag`]) and the book switcher offers **Leave demo**
 //! and **Reset demo** ([`switcher_rows`]); a notice says so once, when it opens.
@@ -333,9 +334,13 @@ fn start(app: &mut App, example: Example) {
         return;
     }
     let lang = app.prefs.lang;
+    let wake = crate::native::waker();
     std::thread::spawn(move || {
         crate::i18n::set_lang(lang);
         let _ = send.send(run_create(example, keep.as_deref()));
+        if let Some(wake) = wake {
+            wake();
+        }
     });
     app.demo.job = Some(DemoJob {
         session: app.session,
@@ -590,8 +595,7 @@ fn remove_copy(root: &Path) {
 
 // ---- Views -------------------------------------------------------------------------------
 
-/// The **Demo** tag beside the book name in the title bar while the demo is open (part of the
-/// book crumb, so a press opens the switcher with Leave and Reset). A spinner while switching.
+/// The title bar badge opens the sidebar switcher with Leave and Reset.
 pub fn tag(app: &App, tk: &Tk) -> Option<El> {
     app.demo.active.as_ref()?;
     let amber = amber(tk);
@@ -609,7 +613,12 @@ pub fn tag(app: &App, tk: &Tk) -> Option<El> {
             .center_y()
             .radius(tk.r(0.375))
             .fill(amber.alpha(0.12))
-            .a11y_hidden()
+            .role("button")
+            .label(t("chrome:demo.region"))
+            .help(t("chrome:demo.body"))
+            .no_window_drag()
+            .expanded(app.shell.popup == Some(crate::shell::Popup::Books))
+            .on_press(crate::shell::books::toggle)
             .child(glyph)
             .child(
                 text(t("chrome:demo.badge"))
@@ -1086,6 +1095,24 @@ mod tests {
         ResetWelcome,
         OpenOtherBooks,
         SelectProject,
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_demo_started_from_welcome_leaves_no_launch_target() {
+        let mut app = stub_app();
+        app.onboarding.identity = None;
+        app.route = Route("/".into());
+        let session = copy("welcome");
+        open(&mut app, session.clone(), None);
+        app.settle(Duration::from_secs(20));
+        assert!(app.demo.active.is_some());
+        assert!(persisted_book(&app).is_none());
+        leave(&mut app);
+        app.settle(Duration::from_secs(20));
+        assert!(crate::onboarding::shows(&app));
+        assert!(persisted_book(&app).is_none());
+        remove_copy(&session.state_root);
     }
 
     #[cfg(unix)]

@@ -1044,6 +1044,56 @@ fn bdk_identities_follow_python_source_keys() {
     assert!(keys(json!({"xpub":"x","script_types":[]})).is_empty());
 }
 
+/// Bitcoin's block at the height of the 2026 split, which every mainnet Core
+/// sync asks for first.
+const SPLIT_BLOCK: &str = "00000000000000000000d1e01392faa65ceeaed307f0a3159144b84146ff24ba";
+
+/// A node on the chain that split off in 2026 calls itself `main`. It is
+/// refused before Core creates a wallet, on every sync: a node can change
+/// sides between two syncs. A node still below the split passes.
+#[test]
+fn core_sync_refuses_a_node_on_the_split_chain_before_touching_its_wallets() {
+    let ok = |hash: &str| json!({"result": hash, "error": null, "id": null});
+    let below = json!({"result": null, "error": {"code": -8, "message": "Block height out of range"}, "id": null});
+    for (reply, refused) in [
+        (ok(&"b".repeat(64)), true),
+        (ok(SPLIT_BLOCK), false),
+        (below, false),
+    ] {
+        let conn = book();
+        conn.execute(
+            "UPDATE wallets SET config_json=? WHERE id='a'",
+            [json!({"addresses":["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"],"network":"main","backend":"fixture"}).to_string()],
+        )
+        .unwrap();
+        let server =
+            kassiber_net::test_support::FakeProvider::replies(vec![(200, reply.to_string())])
+                .unwrap();
+        let config = json!({"name":"fixture","kind":"bitcoinrpc","url":server.base(),
+            "username":"u","password":"p","wallet":"w"});
+        let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+        let grant = FetchConsent::explicit_trigger(&action);
+        let gate = Gate::new(|| Offline::Online, Ledger::default());
+        // The provider answers one request, so an accepted node fails later.
+        let error = action
+            .run(
+                &gate,
+                action.scope(),
+                Some(&grant),
+                Instant::now() + Duration::from_secs(3),
+                &Cancellation::default(),
+                100,
+            )
+            .unwrap_err();
+        assert_eq!(error.code == "backend_chain_split", refused, "{error}");
+        let requests = server.requests();
+        assert!(requests[0].contains("getblockhash") && requests[0].contains("961632"));
+        if refused {
+            assert_eq!(requests.len(), 1);
+        }
+    }
+}
+
 /// A Core backend saved for one testnet that reaches a node on the other is
 /// refused before Core watches anything or a record is published, in both
 /// directions. The check reads the `getblockchaininfo` the import already
@@ -1462,6 +1512,104 @@ fn electrum_compatibility_fetch_reuses_connection_statuses_and_skips_null_utxos(
     assert_eq!(fetch["adapter_meta"]["utxos"].as_array().unwrap().len(), 1);
 }
 
+/// The dependency observer holds one receive and one change branch. A wallet
+/// with a second key takes the route that reads its whole plan, so a payment
+/// to that key is found.
+#[test]
+fn electrum_reads_every_key_of_a_wallet() {
+    let conn = book();
+    let account = "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ";
+    let mut config: Value = serde_json::from_str(
+        &conn
+            .query_row("SELECT config_json FROM wallets WHERE id='a'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    config["gap_limit"] = json!(2);
+    config["more_keys"] = json!([{"descriptor": format!("tr({account}/<0;1>/*)")}]);
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id='a'",
+        [config.to_string()],
+    )
+    .unwrap();
+    let preview = Fetch::new(&conn, "p", "a", &backend("electrum"), false, "fixture").unwrap();
+    assert_eq!(preview.reason, "several_keys");
+    let labels = preview.plan.as_ref().unwrap().branches.iter();
+    let labels: Vec<String> = labels.map(|b| b.label.clone()).collect();
+    let used = labels.iter().position(|l| l == "key 2 receive").unwrap();
+    let script = preview
+        .targets
+        .iter()
+        .find(|t| t["branch_label"] == "key 2 receive")
+        .unwrap()["script_pubkey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tx = bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![bitcoin::TxIn::default()],
+        output: vec![bitcoin::TxOut {
+            value: bitcoin::Amount::from_sat(12_000),
+            script_pubkey: bitcoin::ScriptBuf::from_hex(&script).unwrap(),
+        }],
+    };
+    let txid = tx.compute_txid().to_string();
+    let mut id = 0u64;
+    let mut reply = |values: &[Value]| {
+        let lines: String = values
+            .iter()
+            .map(|value| {
+                id += 1;
+                format!("{}\n", json!({"id": id, "result": value}))
+            })
+            .collect();
+        (values.len(), lines)
+    };
+    let tip = json!({"height": 5, "hex": "00".repeat(80)});
+    let mut session = vec![
+        reply(&[json!(["fixture", "1.6"])]),
+        reply(std::slice::from_ref(&tip)),
+    ];
+    for branch in 0..labels.len() {
+        if branch == used {
+            session.push(reply(&[json!("st0"), Value::Null]));
+        }
+        session.push(reply(&[Value::Null, Value::Null]));
+    }
+    for answer in [
+        tip.clone(),
+        json!([{"tx_hash": txid, "height": 3}]),
+        json!(bitcoin::consensus::encode::serialize_hex(&tx)),
+        json!(header(1_700_000_000)),
+        tip,
+        json!([{"tx_hash": txid, "tx_pos": 0, "value": 12_000, "height": 3}]),
+    ] {
+        session.push(reply(&[answer]));
+    }
+    let server = kassiber_net::test_support::FakeElectrum::sessions(vec![session]).unwrap();
+    let mut config = backend("electrum");
+    config["url"] = json!(server.url());
+    config["batch_size"] = json!(2);
+    let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+    let grant = FetchConsent::explicit_trigger(&action);
+    let gate = Gate::new(|| Offline::Online, Ledger::default());
+    let fetch = action
+        .run(
+            &gate,
+            action.scope(),
+            Some(&grant),
+            Instant::now() + Duration::from_secs(10),
+            &Cancellation::default(),
+            100,
+        )
+        .unwrap();
+    assert_eq!(fetch["normalized_records"].as_array().unwrap().len(), 1);
+    assert_eq!(fetch["adapter_meta"]["utxos"][0]["txid"], json!(txid));
+}
+
 #[test]
 fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
     let conn = book();
@@ -1577,6 +1725,7 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
                         json!({"height": 101, "time": 1_700_000_600})
                     }
                 }
+                "getblockhash" => json!(SPLIT_BLOCK),
                 other => panic!("unexpected Core RPC method: {other}"),
             };
             json!({"id": item["id"], "result": result, "error": null})
@@ -1702,7 +1851,7 @@ fn core_rpc_optional_batch_propagates_http_auth_failures() {
                     "getblockchaininfo" => {
                         json!({"chain": "main", "blocks": 100, "headers": 100, "pruned": false})
                     }
-                    "getblockhash" => json!("0".repeat(64)),
+                    "getblockhash" => json!(SPLIT_BLOCK),
                     "getbestblockhash" => json!(blk),
                     "listwallets" => json!(["w"]),
                     "getwalletinfo" => json!({"descriptors": true, "private_keys_enabled": false}),

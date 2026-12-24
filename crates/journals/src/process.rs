@@ -23,6 +23,8 @@ pub trait Prebuild {
 pub struct Repairs {
     pub source_overlap_repair: Option<Value>,
     pub source_overlap_warning: Option<Value>,
+    pub wallets_joined: Vec<Value>,
+    pub counted_once: Option<Value>,
     pub custody_pair_evidence_repairs: usize,
 }
 
@@ -52,6 +54,8 @@ where
         Ok(Repairs {
             source_overlap_repair: repaired.source_overlap_repair,
             source_overlap_warning: repaired.source_overlap_warning,
+            wallets_joined: repaired.wallets_joined,
+            counted_once: repaired.counted_once,
             custody_pair_evidence_repairs: repaired.consolidation.activated,
         })
     }
@@ -306,6 +310,12 @@ fn build_in_transaction<'a>(
                 payload[key] = value;
             }
         }
+        if let Some(once) = repairs.counted_once {
+            payload["counted_once"] = once;
+        }
+        if !repairs.wallets_joined.is_empty() {
+            payload["wallets_joined"] = json!(repairs.wallets_joined);
+        }
         if repairs.custody_pair_evidence_repairs != 0 {
             payload["custody_pair_evidence_repairs"] = json!(repairs.custody_pair_evidence_repairs);
         }
@@ -339,7 +349,7 @@ pub(crate) fn render_loaded<R>(
     snapshot: &Snapshot,
     then: impl FnOnce(&crate::JournalState<'_>) -> Result<R, Refusal>,
 ) -> Result<R, Refusal> {
-    with_ledger(profile, snapshot, |state, _, _| then(state))
+    with_ledger(profile, snapshot, |state, _, _, _| then(state))
 }
 
 /// Comparisons borrow the exact finalized request used to render the baseline.
@@ -350,6 +360,7 @@ pub(crate) fn with_ledger<R>(
         &crate::JournalState<'_>,
         Option<&Value>,
         &kassiber_tax_core::ledger::response::LedgerResponse,
+        &boundary::RenderOperands<'_>,
     ) -> Result<R, Refusal>,
 ) -> Result<R, Refusal> {
     let span = crate::timing::span("custody");
@@ -388,7 +399,7 @@ pub(crate) fn with_ledger<R>(
     let operands = custody.operands(snapshot, &stages);
     let state = boundary::build_operands(profile, &operands, &wallets, &response, String::new)?;
     drop(render_span);
-    let result = then(&state, request, &response);
+    let result = then(&state, request, &response, &operands);
     let span = kassiber_custody::timing::span("drops");
     drop(state);
     drop(response);

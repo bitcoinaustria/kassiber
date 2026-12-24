@@ -174,7 +174,6 @@ impl Reader {
         let mut seen = BTreeSet::new();
         let columns: Vec<_> = statement
             .column_names()
-            .into_iter()
             .enumerate()
             .filter(|(_, name)| seen.insert(*name))
             .filter(|(_, name)| !safe || *name != "_closed_confirmation_observation")
@@ -731,6 +730,11 @@ pub fn load_read_snapshot(
         kassiber_wallets::file_import::fee_reading_quarantines(conn, &profile_id)
             .map_err(app_refusal)?,
     );
+    // Exchange transfers whose source does not say what they were.
+    provider_holds.extend(
+        kassiber_wallets::file_import::unclassified_movement_quarantines(conn, &profile_id)
+            .map_err(app_refusal)?,
+    );
     if !provider_holds.is_empty() {
         let holds = Value::List(provider_holds);
         snapshot.provider_hold_quarantines = Some(native_rows(holds.clone())?);
@@ -740,12 +744,13 @@ pub fn load_read_snapshot(
             .insert("provider_hold_quarantines", holds);
     }
     // Excluded rows are not loaded. A shared transaction also named by
-    // an excluded row cannot be resolved across the book automatically.
+    // an excluded row cannot be resolved across the book automatically. The
+    // copy of a wallet that is in the book twice says nothing new.
     let mut excluded = Vec::new();
     if shared {
         for row in reader.rows(conn, "excluded_observations[]",
-            "SELECT t.id,t.asset,t.external_id,t.external_id_kind,t.raw_json,t.payment_hash,w.kind AS wallet_kind,w.config_json FROM transactions t LEFT JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND (t.excluded IS NULL OR t.excluded<>0)",
-            [&profile_id],true)? {
+            &format!("SELECT t.id,t.asset,t.external_id,t.external_id_kind,t.raw_json,t.payment_hash,w.kind AS wallet_kind,w.config_json FROM transactions t LEFT JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=?1 AND (t.excluded IS NULL OR t.excluded<>0) AND {}<>?2", kassiber_wallets::EXCLUDED_BY),
+            [&profile_id, &kassiber_wallets::COPY_REASON.to_owned()],true)? {
             excluded.extend(kassiber_custody::interpretation::observation_ids(&J::Object(row.into_map())).map(J::String));
         }
     }

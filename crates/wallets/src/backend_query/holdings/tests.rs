@@ -96,6 +96,38 @@ fn core_asks_about_each_coin_the_book_holds() {
     );
 }
 
+/// Coins of the chain that split off in 2026 never become a balance checkpoint.
+#[test]
+fn a_backend_on_the_split_chain_is_refused_before_any_coin_question() {
+    let height = split::HEIGHT;
+    let server = FakeProvider::replies(vec![
+        rpc("getbestblockhash", json!(TIP)),
+        rpc("getblockheader", json!({"hash":TIP,"height":height})),
+        rpc("getblockhash", json!(OTHER_TIP)),
+    ])
+    .unwrap();
+    let mut backend = core(server.base());
+    backend["network"] = json!("main");
+    assert_eq!(
+        ask(&backend, &known()).unwrap_err().code,
+        "backend_chain_split"
+    );
+    assert_eq!(server.requests().len(), 3);
+
+    let server = FakeProvider::replies(vec![
+        (200, TIP.into()),
+        (200, height.to_string()),
+        (200, OTHER_TIP.into()),
+    ])
+    .unwrap();
+    let backend = json!({"name":"esplora","kind":"esplora","url":server.base(),"network":"main"});
+    assert_eq!(
+        ask(&backend, &known()).unwrap_err().code,
+        "backend_chain_split"
+    );
+    assert_eq!(server.requests().len(), 3);
+}
+
 #[test]
 fn a_moving_tip_is_asked_again_then_refused() {
     let round = || {

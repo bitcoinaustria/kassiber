@@ -1144,8 +1144,8 @@ fn summary_options(app: &App, tk: &Tk, layer: &mut Vec<El>, picker: bool) -> El 
         "rep-cover",
         t("reports:files.summary.coverToggle"),
         t("reports:files.snapshotDetail"),
-        ui.summary_snapshot,
-        |a| a.reports.report.summary_snapshot = !a.reports.report.summary_snapshot,
+        !ui.no_cover,
+        |a| a.reports.report.no_cover = !a.reports.report.no_cover,
     ))
 }
 

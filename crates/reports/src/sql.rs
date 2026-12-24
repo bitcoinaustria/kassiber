@@ -31,7 +31,7 @@ pub fn optional_rows(conn: &Connection, query: &str, args: impl Params) -> Resul
 
 pub(super) fn optional_cache_error(error: &rusqlite::Error) -> bool {
     // CPython 3.11 sqlite3's primary-code mapping to OperationalError.
-    matches!(error, rusqlite::Error::SqliteFailure(code, _) if matches!(code.extended_code & 0xff,
+    matches!(error, rusqlite::Error::SqliteFailure(code, _) if matches!(code.extended_code.get() & 0xff,
         ffi::SQLITE_ERROR | ffi::SQLITE_PERM | ffi::SQLITE_ABORT | ffi::SQLITE_BUSY |
         ffi::SQLITE_LOCKED | ffi::SQLITE_READONLY | ffi::SQLITE_INTERRUPT |
         ffi::SQLITE_IOERR | ffi::SQLITE_FULL | ffi::SQLITE_CANTOPEN |
@@ -41,7 +41,7 @@ pub(super) fn optional_cache_error(error: &rusqlite::Error) -> bool {
 
 fn raw_rows(conn: &Connection, query: &str, args: impl Params) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = conn.prepare(query)?;
-    let names: Vec<_> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+    let names: Vec<_> = stmt.column_names().map(|s| s.to_string()).collect();
     let result = stmt
         .query_map(args, |row| row_value(row, &names))?
         .collect::<std::result::Result<Vec<_>, _>>();
@@ -79,7 +79,7 @@ pub fn visit_rows(
     mut visit: impl FnMut(&Value) -> Result<()>,
 ) -> Result<()> {
     let mut stmt = conn.prepare(query).map_err(sql_error)?;
-    let names: Vec<_> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+    let names: Vec<_> = stmt.column_names().map(|s| s.to_string()).collect();
     let mut query = stmt.query(args).map_err(sql_error)?;
     let mut interpreted = Ok(());
     let mut converted = dict(names.iter().map(|name| (name.as_str(), Value::Null)));

@@ -241,10 +241,9 @@ fn kraken_crypto_scope_maps_trades_swaps_rewards_fees_and_internal_moves() {
     let result = run.result.unwrap();
     assert_eq!(at(&result, "imported"), &Py::from(12), "{result:?}");
     assert_eq!(at(&result, "swap_pairs"), &Py::from(1));
-    assert_eq!(
-        dumped(at(&result, "assets")),
-        r#"{"scope": "crypto", "skipped": {}, "excluded": {}}"#
-    );
+    assert_eq!(dumped(at(at(&result, "assets"), "skipped")), "{}");
+    // The allocation's other side is not in the ledger: it is named.
+    assert!(notices(&result).contains("0.001 BTC"), "{result:?}");
     assert_eq!(
         dumped(at(&result, "skipped")),
         r#"{"fiat_only_entries": 1, "other_asset_entries": 0, "internal_moves": 3}"#
@@ -476,24 +475,9 @@ fn kraken_crypto_scope_refuses_rows_it_cannot_map_exactly() {
         "Kraken ledger row 'M1' has unsupported type 'margin'",
     );
     refused(
-        vec![(
-            "F1",
-            with(
-                row("transfer", "XETH", "-1", "0", "", t),
-                "subtype",
-                "spottofutures",
-            ),
-        )],
+        vec![("F1", row("transfer", "XETH", "0", "0.1", "", t))],
         vec![],
-        "unsupported type 'transfer' (subtype 'spottofutures')",
-    );
-    refused(
-        vec![(
-            "F2",
-            with(row("transfer", "XETH", "1", "0", "", t), "subtype", ""),
-        )],
-        vec![],
-        "Kraken ledger row 'F2' has unsupported type 'transfer'",
+        "Kraken ledger row 'F1' has unsupported type 'transfer'",
     );
     refused(
         vec![("U1", row("deposit", "ABC12.S", "1", "0", "", t))],
@@ -716,6 +700,7 @@ fn kraken_preview_falls_back_to_bitcoin_when_only_the_crypto_mapping_refuses() {
         desktop::preview(&conn, &backend("kraken", &fake.url), &gate, "test", consent).unwrap();
     assert_eq!(at(&preview, "bitcoin_only"), &Py::Bool(true), "{preview:?}");
     assert_eq!(at(&preview, "choice"), &Py::Bool(false), "{preview:?}");
+    assert_eq!(fake.seen.lock().unwrap().len(), 2, "one read per history");
     assert!(
         lossy(&text(at(&preview, "crypto_error"))).contains("unsupported type 'margin'"),
         "{preview:?}"
@@ -926,8 +911,8 @@ fn kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid() {
     assert_eq!(
         requests(&fake),
         [
-            "/0/private/TradesHistory ofs=0",
-            "/0/private/Ledgers ofs=0",
+            "/0/private/TradesHistory with_cursor=true&limit=100&ofs=0",
+            "/0/private/Ledgers with_cursor=true&ofs=0",
             "/0/private/WithdrawStatus asset=XBT&cursor=true",
             "/0/private/DepositStatus asset=XBT&cursor=true",
             "/0/private/DepositStatus cursor=c%2B1%2F%3D",
@@ -974,7 +959,12 @@ fn kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid() {
 
 #[test]
 fn kraken_sync_without_funding_permission_imports_every_row_and_says_why() {
-    let fake = funded_kraken(None);
+    // Preserve an optional field from the original ledger even if a later
+    // response omits it. The rail must be learned independently of whether
+    // the provider returned an otherwise byte-for-byte identical record.
+    let mut ledger = funded_ledger();
+    ledger.iter_mut().find(|(id, _)| *id == "LWL").unwrap().1["balance"] = json!("0.01");
+    let fake = funded_kraken_with(ledger, None);
     let run = sync(&fake, "bitcoin");
     let result = run.result.unwrap();
     assert_eq!(at(&result, "imported"), &Py::from(4), "{result:?}");
@@ -1008,6 +998,7 @@ fn kraken_sync_without_funding_permission_imports_every_row_and_says_why() {
     assert_eq!(txid(&run.conn, "kraken:LW1"), Some(TX_OUT.to_lowercase()));
     assert_eq!(txid(&run.conn, "kraken:LD1"), Some(TX_IN.into()));
     assert_eq!(rail(&run.conn, "kraken:LWL"), Some("lightning".into()));
+    assert_eq!(raw(&run.conn, "kraken:LWL")["balance"], "0.01");
 
     // A later sync that no longer gets the status keeps the txids.
     let refused = funded_kraken(None);
@@ -1098,8 +1089,8 @@ fn kraken_funding_status_stops_at_the_row_cap_and_keeps_the_sync() {
     assert_eq!(
         requests(&fake),
         [
-            "/0/private/TradesHistory ofs=0",
-            "/0/private/Ledgers ofs=0",
+            "/0/private/TradesHistory with_cursor=true&limit=100&ofs=0",
+            "/0/private/Ledgers with_cursor=true&ofs=0",
             "/0/private/WithdrawStatus asset=XBT&cursor=true",
             "/0/private/DepositStatus asset=XBT&cursor=true",
             "/0/private/DepositStatus cursor=c%2B1%2F%3D",
@@ -1159,8 +1150,8 @@ fn kraken_withdrawal_status_pages_by_cursor_and_survives_a_refused_deposit_read(
     assert_eq!(
         requests(&fake),
         [
-            "/0/private/TradesHistory ofs=0",
-            "/0/private/Ledgers ofs=0",
+            "/0/private/TradesHistory with_cursor=true&limit=100&ofs=0",
+            "/0/private/Ledgers with_cursor=true&ofs=0",
             "/0/private/WithdrawStatus asset=XBT&cursor=true",
             "/0/private/WithdrawStatus cursor=w2",
             "/0/private/DepositStatus asset=XBT&cursor=true",
@@ -1625,4 +1616,167 @@ fn kraken_resync_keeps_a_reviewed_row_without_the_txid_it_learns() {
     assert_eq!(txid(&run.conn, "kraken:LD1"), Some(TX_IN.into()));
     assert_eq!(txid(&run.conn, "kraken:LWG"), Some(TX_GROSS.into()));
     assert_eq!(rail(&run.conn, "kraken:LWL"), Some("lightning".into()));
+}
+
+fn transfer(subtype: &str, asset: &str, amount: &str, refid: &str, time: i64) -> J {
+    with(
+        row("transfer", asset, amount, "0", refid, time),
+        "subtype",
+        subtype,
+    )
+}
+fn notices(result: &Py) -> String {
+    dumped(at(at(result, "assets"), "next_step"))
+}
+
+/// A `transfer` that does not say what it was never stops the sync and is
+/// never booked by its sign: it is stored for the owner to classify, in both
+/// directions and scopes, and a re-sync keeps the owner's answer.
+#[test]
+fn kraken_transfers_without_a_reason_are_stored_unclassified() {
+    for (scope, asset, code) in [("crypto", "XETH", "ETH"), ("bitcoin", "XXBT", "BTC")] {
+        let t = 1_700_000_000;
+        let fake = kraken(
+            vec![
+                ("D1", row("deposit", "XXBT", "0.02", "0", "", t)),
+                ("T1", row("transfer", asset, "0.5", "0", "", t + 1)),
+                ("T2", transfer("", asset, "-0.5", "R2", t + 2)),
+                ("T3", transfer("spottofutures", asset, "-1", "R3", t + 3)),
+                ("T4", transfer("spotfromfutures", asset, "1", "R4", t + 4)),
+                ("T5", transfer("somethingnew", asset, "0.1", "R5", t + 5)),
+                ("T6", transfer("", asset, "0", "R6", t + 6)),
+            ],
+            vec![],
+        );
+        let run = sync(&fake, scope);
+        let result = run.result.unwrap();
+        assert_eq!(at(&result, "imported"), &Py::from(6), "{result:?}");
+        let conn = &run.conn;
+        let unit = 100_000_000_000;
+        for (id, direction, amount) in [
+            ("T1", "inbound", unit / 2),
+            ("T2", "outbound", unit / 2),
+            ("T3", "outbound", unit),
+            ("T4", "inbound", unit),
+            ("T5", "inbound", unit / 10),
+        ] {
+            assert_eq!(
+                stored(conn, &format!("kraken:{id}")),
+                (
+                    code.into(),
+                    direction.into(),
+                    UNCLASSIFIED_MOVEMENT_KIND.into(),
+                    amount,
+                    0,
+                    None
+                ),
+                "{scope} {id}"
+            );
+        }
+        let held = || unclassified_movement_quarantines(conn, "p").unwrap();
+        assert_eq!(held().len(), 5);
+        assert!(dumped(&held()[2]).contains("spottofutures"));
+        // An older build must not open a book it would book these rows in.
+        assert_eq!(
+            count(
+                conn,
+                "SELECT count(*) FROM schema_migration_audits WHERE id='unclassified-movements-v1'"
+            ),
+            1
+        );
+        conn.execute_batch(
+            "UPDATE transactions SET kind_override='airdrop' WHERE external_id='kraken:T1';
+             UPDATE transactions SET excluded=1 WHERE external_id='kraken:T2'",
+        )
+        .unwrap();
+        let again = loopback::sync(
+            conn,
+            &backend("kraken", &fake.url),
+            "kraken",
+            "",
+            true,
+            online(),
+        )
+        .unwrap();
+        assert_eq!(at(&again, "imported"), &Py::from(0), "{again:?}");
+        assert_eq!(held().len(), 3);
+    }
+    let run = sync(
+        &kraken(
+            vec![("D1", row("deposit", "XXBT", "0.02", "0", "", 1))],
+            vec![],
+        ),
+        "bitcoin",
+    );
+    assert_eq!(
+        count(
+            &run.conn,
+            "SELECT count(*) FROM schema_migration_audits WHERE id='unclassified-movements-v1'"
+        ),
+        0
+    );
+}
+
+/// Kraken files earn moves under `transfer` too. They leave holdings alone
+/// only while both sides agree; a missing side is named, a differing one is
+/// stored for review instead of losing the difference.
+#[test]
+fn kraken_own_moves_are_skipped_only_when_nothing_goes_missing() {
+    let t = 1_700_000_000;
+    let run = sync(
+        &kraken(
+            vec![
+                ("P1", transfer("reward", "XETH", "0.25", "E1", t)),
+                // Balanced, across balance suffixes and Kraken's ETH2.
+                ("A1", transfer("autoallocation", "XETH", "-1", "E1", t)),
+                ("A2", transfer("autoallocation", "ETH.F", "1", "E1", t)),
+                ("B1", transfer("migration", "SOL03.S", "-2", "E2", t)),
+                ("B2", transfer("migration", "SOL.B", "2", "E2", t)),
+                ("S1", transfer("spottostaking", "XETH", "-3", "E5", t)),
+                ("S2", transfer("stakingfromspot", "ETH2.S", "3", "E5", t)),
+                // One side only, and a transfer to another own account.
+                ("C1", transfer("deallocation", "DOT", "0.000004", "E3", t)),
+                (
+                    "U1",
+                    transfer("useraccounttransfer", "XXBT", "-0.00662858", "E4", t),
+                ),
+            ],
+            vec![],
+        ),
+        "crypto",
+    );
+    let result = run.result.unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(1), "{result:?}");
+    assert_eq!(stored(&run.conn, "kraken:P1").2, "income");
+    let named = notices(&result);
+    assert!(named.contains("-0.00662858 BTC"), "{named}");
+    assert!(named.contains("0.000004 DOT"), "{named}");
+    assert!(!named.contains("ETH") && !named.contains("SOL"), "{named}");
+
+    for (out, back) in [
+        (("XETH", "-1"), ("ETH.F", "0.9")),
+        (("XETH", "-1"), ("SOL.F", "1")),
+    ] {
+        for kind in ["transfer", "earn"] {
+            let side = |(asset, amount): (&str, &str)| {
+                with(
+                    row(kind, asset, amount, "0", "E1", t),
+                    "subtype",
+                    "migration",
+                )
+            };
+            let run = sync(
+                &kraken(vec![("O", side(out)), ("I", side(back))], vec![]),
+                "crypto",
+            );
+            assert_eq!(at(&run.result.unwrap(), "imported"), &Py::from(2));
+            assert_eq!(
+                unclassified_movement_quarantines(&run.conn, "p")
+                    .unwrap()
+                    .len(),
+                2,
+                "{kind} {back:?}"
+            );
+        }
+    }
 }

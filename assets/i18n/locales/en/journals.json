@@ -542,6 +542,11 @@
         "why": "More than one of your transactions could be this exchange movement: its exact amount and time fit several transactions in your wallets or other exchange accounts, another exchange row fits the same transaction, or the transaction it names reached several of your imported wallets. Kassiber does not guess which one it was, so tax reports wait until you choose.",
         "provide": "Link it to the right transaction in the matching tools. If none of them is it, dismiss the suggestions."
       },
+      "exchangeMovementUnclassified": {
+        "title": "The exchange does not say what this transfer was",
+        "why": "The exchange only lists that this amount moved. It can be a move to another account of yours, such as Futures, but also an airdrop, a fork or a sale outside the order book. Kassiber does not book it by guesswork, so tax reports wait for your answer.",
+        "provide": "If it moved between your own accounts, link it to its other side. Otherwise classify what it was, for example an airdrop or a sale, or exclude it."
+      },
       "coinbaseMovementRepair": {
         "title": "This Coinbase transfer was stored wrongly by an earlier version",
         "why": "An earlier Kassiber version stored this Coinbase deposit or withdrawal before Coinbase had completed it, or stored a send with its network fee still inside the amount. Kassiber does not book it, so tax reports wait until it is corrected.",

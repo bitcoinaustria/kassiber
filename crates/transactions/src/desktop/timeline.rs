@@ -119,10 +119,15 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     } else {
         offset.unwrap_or(0)
     };
-    // Use the display timestamp's UTC minute, including the list's placeholder.
-    let slot=format!("CASE WHEN substr(t.occurred_at,1,16) IN ('1970-01-01T00:00','1970-01-01 00:00','1970-01-01')
-        OR date(substr(t.occurred_at,1,10),'+0 days') IS NOT substr(t.occurred_at,1,10)
-        THEN '?' ELSE substr(t.occurred_at,1,{width}) END");
+    // Use the same exact UTC instant as since/until. Convert whole seconds
+    // only after flooring positive year-one microseconds, so pre-epoch values
+    // and fractions just before midnight cannot round into the following day.
+    time::install_timestamp_us(conn)?;
+    let epoch = time::instant("1970-01-01").unwrap() / 1_000_000;
+    let slot = format!(
+        "CASE WHEN stamp IS NULL OR stamp/1000000-{epoch} BETWEEN 0 AND 59
+        THEN '?' ELSE substr(date(stamp/1000000-{epoch},'unixepoch'),1,{width}) END"
+    );
     // Most profiles have no reviewed movements. In that case the timestamp
     // index can narrow the read before computing any calendar keys.
     let grouped = q.current && conn.query_row(
@@ -131,22 +136,43 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
                 WHERE profile_id=?1 AND relation_kind='conversion' AND target_transaction_id IS NOT NULL)",
         [scope.profile_id], |r| r.get::<_,bool>(0),
     ).map_err(crate::sql::error)?;
-    if !grouped && !slots.is_empty() && !slots.iter().any(|slot| slot == "?") {
+    if !grouped
+        && !slots.is_empty()
+        && !slots.iter().any(|slot| slot == "?")
+        && !conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM transactions WHERE profile_id=?
+            AND occurred_at NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*')",
+                [scope.profile_id],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(crate::sql::error)?
+    {
+        // Offsets are strictly less than a day. Widen the indexed range by
+        // one local day at each end. Compact and week dates skip this shortcut.
         let first = slots.iter().min().unwrap();
         let last = slots.iter().max().unwrap();
-        q.conditions
-            .push_str(" AND t.occurred_at>=? AND t.occurred_at<?");
+        let (suffix, unit) = match width {
+            4 => ("-01-01", "year"),
+            7 => ("-01", "month"),
+            _ => ("", "day"),
+        };
+        q.conditions.push_str(&format!(
+            " AND t.occurred_at>=date(?,'-1 day')
+            AND t.occurred_at<coalesce(date(?,'+1 {unit}','+1 day'),'~')"
+        ));
         q.bind.extend([
-            SqlValue::Text(first.clone()),
-            SqlValue::Text(format!("{last}~")),
+            SqlValue::Text(format!("{first}{suffix}")),
+            SqlValue::Text(format!("{last}{suffix}")),
         ]);
     }
     let status = sql::STATUS;
     let conditions = &q.conditions;
     let base = format!(
-        "SELECT t.id, t.occurred_at AS stamp, t.created_at AS created, w.label AS wallet,
-        {slot} AS slot, {GAP} AS gap, ({status})='review' AS review, {} AS item_key
-        {FROM} WHERE {conditions}",
+        "SELECT *,{slot} AS slot FROM (
+        SELECT t.id, kassiber_timestamp_us(t.occurred_at) AS stamp, t.created_at AS created, w.label AS wallet,
+        {GAP} AS gap, ({status})='review' AS review, {} AS item_key
+        {FROM} WHERE {conditions})",
         group(grouped)
     );
     // Group before restricting the viewport. A pair straddling New Year
@@ -192,7 +218,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
         }
         if let Some(name) = &wallet {
             sql.push_str(", numbered AS (
-                SELECT *,ROW_NUMBER() OVER (ORDER BY substr(stamp,1,16),id)-1 AS pos FROM lanes WHERE lane=?)
+                SELECT *,ROW_NUMBER() OVER (ORDER BY stamp,id)-1 AS pos FROM lanes WHERE lane=?)
                 SELECT id,slot,lane,pos,
                 MIN(CASE WHEN gap AND principal THEN pos END) OVER following_events AS nextGap,
                 MIN(CASE WHEN review AND principal THEN pos END) OVER following_events AS nextReview
@@ -200,7 +226,7 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
             q.bind.push(SqlValue::Text(name.clone()));
         } else {
             sql.push_str(", numbered AS (
-                SELECT *,ROW_NUMBER() OVER (PARTITION BY slot,lane ORDER BY substr(stamp,1,16),id)-1 AS pos FROM lanes),
+                SELECT *,ROW_NUMBER() OVER (PARTITION BY slot,lane ORDER BY stamp,id)-1 AS pos FROM lanes),
                 cells AS (
                 SELECT slot,lane,COUNT(*) AS count,MAX(review) AS review,
                     MIN(CASE WHEN gap THEN pos END) AS firstGap,

@@ -27,21 +27,30 @@ pub fn execute(
         }
         Some("rollback") => {
             let batch = namespace.text("batch").unwrap_or_default().to_owned();
-            // Python resolves and computes the plan even on a confirmed call.
-            let mut plan = book.import_runs(Operation::Plan {
-                profile_id: profile_id.clone(),
-                batch: batch.clone(),
-            })?;
             if namespace.flag("dry_run") || !namespace.flag("confirm") {
+                let mut plan = book.import_runs(Operation::Plan { profile_id, batch })?;
                 set(&mut plan, "applied", Value::Bool(false));
                 set(
                     &mut plan,
                     "hint",
-                    s("Re-run with --confirm to delete these transactions."),
+                    s("Review all deletions, then repeat with --confirm --plan-digest <plan_digest>."),
                 );
                 Ok(("imports.rollback.plan", plan))
             } else {
-                let result = book.import_runs(Operation::Rollback { profile_id, batch })?;
+                let plan_digest = namespace
+                    .text("plan_digest")
+                    .ok_or_else(|| {
+                        AppError::new("validation", "Confirmation requires --plan-digest.")
+                            .with_hint(
+                                "Preview without --confirm and use the returned plan_digest.",
+                            )
+                    })?
+                    .to_owned();
+                let result = book.import_runs(Operation::Rollback {
+                    profile_id,
+                    batch,
+                    plan_digest,
+                })?;
                 Ok(("imports.rollback", result))
             }
         }

@@ -374,7 +374,9 @@ pub(super) fn table(
         };
         let outbound = kassiber_pytext::lower(kassiber_pytext::strip(&text(source, "direction")))
             == "outbound";
-        let amount_text = asset.exact(&amount(if event == "fee" {
+        // CoinTracking's amounts contain a fee in the same currency; Blockpit
+        // takes it apart (docs/reference/imports.md#fees-in-these-exports).
+        let amount_text = asset.exact(&amount(if event == "fee" || target == "cointracking" {
             "wallet_movement_msat"
         } else {
             "principal_msat"

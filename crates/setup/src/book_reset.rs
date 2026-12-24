@@ -201,11 +201,7 @@ fn raw_rows(
     params: impl rusqlite::Params,
 ) -> Result<(Vec<String>, Vec<Vec<Sql>>)> {
     let mut stmt = conn.prepare(sql).map_err(sql_error)?;
-    let columns: Vec<String> = stmt
-        .column_names()
-        .iter()
-        .map(|c| (*c).to_owned())
-        .collect();
+    let columns: Vec<String> = stmt.column_names().map(|c| (*c).to_owned()).collect();
     let width = columns.len();
     let rows = stmt
         .query_map(params, |r| (0..width).map(|i| r.get::<_, Sql>(i)).collect())

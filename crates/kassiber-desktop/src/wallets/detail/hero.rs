@@ -1,4 +1,4 @@
-//! The page header (back, asset badge, name, kind · network, status, More actions) and
+//! The page header (back, asset badge, name, kind · network, status, Refresh, More actions) and
 //! the hero card: the balance with its fact list beside the balance history.
 
 use rune::{Cx, El, col, row, text};
@@ -10,15 +10,16 @@ use crate::app::{App, Currency};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::button::{Variant, icon_button};
+use crate::ui::button::{Size, Variant, button_busy, icon_button};
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::TriggerExt;
 use crate::ui::sensitive;
 use crate::wallets::conn::Conn;
 
+/// The script of a Bitcoin wallet whose signing rule was read, as BIP names it.
 pub(super) fn script(app: &App, c: &Conn) -> Option<String> {
-    if super::signers::available(app, c)
-        && let super::signers::Policy::Ready { total, .. } = app.wallets.detail.policy
+    if super::roster::available(app, c)
+        && let super::roster::Policy::Ready { total, .. } = app.wallets.detail.policy
     {
         Some(
             app.wallets
@@ -39,7 +40,36 @@ pub(super) fn script(app: &App, c: &Conn) -> Option<String> {
     }
 }
 
-pub(super) fn more(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) -> El {
+pub fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn, width: f32) -> El {
+    let running = super::sync_running(app);
+    let refresh_label = tr(
+        "connections:detail.refreshAction",
+        &[
+            (
+                "action",
+                &t(if running {
+                    "connections:detail.refreshing"
+                } else {
+                    "connections:detail.refresh"
+                }),
+            ),
+            ("label", &c.label),
+        ],
+    );
+    let mut refresh = button_busy(
+        tk,
+        "wd-refresh",
+        Variant::Outline,
+        Size::Sm,
+        running,
+        Some(&I::REFRESH_CW),
+        &t("connections:detail.refresh"),
+        !running,
+    )
+    .label(refresh_label);
+    if !running {
+        refresh = refresh.on_press(|a: &mut App| super::actions::sync(a, false));
+    }
     let more = icon_button(
         tk,
         "wd-more",
@@ -55,16 +85,19 @@ pub(super) fn more(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) -> El {
     if app.wallets.detail.menu {
         super::dialogs::menu(app, tk, layer, c);
     }
-    more
+    let actions = row().gap(tk.r(0.75)).center_y().child(refresh).child(more);
+    identity(app, cx, tk, c, width, Some(actions))
 }
 
-pub fn header(
+/// Back, the wallet and its balance. Send and Receive show it without the page's own actions,
+/// so the tabs below keep their place.
+pub(super) fn identity(
     app: &App,
-    cx: &mut Cx<App>,
+    cx: &Cx<App>,
     tk: &Tk,
-    layer: &mut Vec<El>,
     c: &Conn,
     width: f32,
+    actions: Option<El>,
 ) -> El {
     let detail = super::wallet_detail(app, c);
     let network = crate::wallets::common::network_name(
@@ -89,73 +122,42 @@ pub fn header(
         .flex_wrap()
         .child(text(sub).font(tk.txs(400.0)).color(tk.muted_fg).truncate());
     let archived = super::actions::is_deprecated(app, c);
-    let home = super::overview::active(c)
-        && app.wallets.detail.tab == super::Tab::Overview
-        && !super::signers::inline(app);
-    let warning = home
-        .then(|| crate::wallets::sources::coverage_warning(app, c))
-        .flatten();
     // An archived wallet is not expected to keep up: no Behind beside its name.
-    if let Some(live) = super::super::watch::status(app, tk) {
+    if let Some(live) = crate::wallets::watch::status(app, tk) {
         meta = meta.child(live);
-    } else if !archived
-        && let Some(p) = crate::wallets::common::status_pill(tk, &c.status, warning.is_some())
-    {
+    } else if !archived && let Some(p) = crate::wallets::common::status_pill(tk, &c.status, false) {
         meta = meta.child(p);
     }
-    if archived && !crate::wallets::tree::allowed(app) {
-        meta = meta.child(
-            text(t("connections:detail.archive.rowTitle"))
-                .font(tk.txs(450.))
-                .color(tk.muted_fg),
-        );
-    }
-    if let Some((label, limited)) = warning {
-        let (icon, ink, short) = if limited {
-            (&I::INFO, tk.muted_fg, t("connections:workspace.limited"))
-        } else {
-            (&I::TRIANGLE_ALERT, tk.warn.text, label.clone())
-        };
+    let named_in_title = crate::wallets::named_in_title(app, c);
+    // The title bar flags an archived wallet beside the name it shows (`archive::flag`).
+    if archived && !named_in_title {
         meta = meta.child(
             row()
-                .key("wd-coverage-warning")
-                .role("button")
-                .focusable(true)
-                .label(label.clone())
-                .help(label.clone())
-                .radius(tk.r(0.25))
-                .hover(tk.accent)
+                .h(tk.r(1.25))
+                .px(tk.r(0.375))
+                .radius(tk.r(0.375))
+                .fill(tk.muted)
                 .center_y()
-                .gap(tk.r(0.35))
-                .max_w(tk.r(24.))
-                .shrink()
-                .child(crate::ui::ic(icon, tk.r(0.9), ink))
                 .child(
-                    revealed(short, Cut::End)
-                        .font(tk.txs(500.))
-                        .color(ink)
-                        .shrink(),
-                )
-                .on_press(|a: &mut App| super::overview::select(a, super::Tab::Details)),
+                    text(t("connections:detail.deprecatedBadge"))
+                        .font(tk.t2xs(500.0))
+                        .color(tk.fg),
+                ),
         );
     }
-    {
-        // "last" can be the creation time or last payment, even on a never-synced wallet.
+    let compact = super::overview::active(c) && app.wallets.detail.tab != super::Tab::Overview;
+    if super::overview::active(c) {
         let when = c
             .last_sync_at
             .as_deref()
-            .and_then(|ts| crate::overview::l10n::relative(ts, crate::format::now_secs()))
-            .map(|when| tr("connections:workspace.asOf", &[("when", &when)]))
-            .unwrap_or_default();
-        let backend = detail
-            .and_then(|w| s(&w["backend"], "name"))
-            .unwrap_or_default();
-        let info = [backend, &when]
+            .and_then(|ts| crate::overview::l10n::relative(ts, crate::format::now_secs()));
+        let backend = detail.and_then(|w| s(&w["backend"], "name"));
+        let info = [backend, when.as_deref()]
             .into_iter()
-            .filter(|v| !v.is_empty())
+            .flatten()
             .collect::<Vec<_>>()
             .join(" · ");
-        if !info.is_empty() {
+        if !info.is_empty() && !app.prefs.hide_sensitive() {
             meta = meta.child(
                 revealed(info, Cut::Middle)
                     .font(tk.txs(400.))
@@ -164,6 +166,7 @@ pub fn header(
             );
         }
     }
+    let parent = crate::wallets::account_groups::parent(app, &c.id);
     let back = icon_button(
         tk,
         "wd-back",
@@ -171,78 +174,77 @@ pub fn header(
         tk.r(2.0),
         &I::ARROW_LEFT,
         tk.r(1.0),
-        t("connections:detail.backToWallets"),
+        parent.map_or_else(
+            || t("connections:detail.backToWallets"),
+            |g| g.label.clone(),
+        ),
     )
     .role("link")
-    .on_press(|a: &mut App| a.navigate("/connections"));
-    let named_in_title = crate::wallets::named_in_title(app, c);
+    .on_press(|a: &mut App| {
+        if let Some(id) = crate::wallets::route_id(a)
+            && let Some(group) =
+                crate::wallets::account_groups::parent(a, &id).map(|g| g.group.clone())
+        {
+            crate::wallets::account_groups::open(a, &group);
+        } else {
+            a.navigate("/connections");
+        }
+    });
     let left = row()
-        .key("wd-identity")
         .min_w(0.0)
         .grow(1.0)
         .gap(tk.r(0.75))
         .center_y()
-        .children((c.is_backend() || !crate::wallets::tree::allowed(app)).then_some(back))
+        .child(back)
         .children(
             (!named_in_title)
                 .then(|| crate::wallets::common::asset_badge(app, cx, tk, c, None, true)),
         )
-        .child(
+        .child(if named_in_title {
+            meta.shrink()
+        } else {
+            let title = crate::wallets::account_groups::member(app, &c.id).map_or_else(
+                || c.label.clone(),
+                |(group, _)| format!("{}  /  {}", group.label, c.label),
+            );
             col()
-                .items_start()
                 .shrink()
-                .children((!named_in_title).then(|| {
-                    let title = crate::wallets::accounts::parent(app, &c.id).map_or_else(
-                        || c.label.clone(),
-                        |(g, _)| format!("{}  /  {}", g.label, c.label),
-                    );
-                    let font = tk.tlg(600.).lh(tk.r(1.4));
-                    if c.is_backend() {
-                        revealed(title, Cut::Middle)
-                            .font(font)
-                            .color(tk.fg)
-                            .role("heading")
-                            .level(1)
-                            .shrink()
-                    } else {
-                        super::overview::view_picker(app, tk, c, layer, &title, font)
-                    }
-                }))
-                .children(home.then(|| balance(app, tk, c, BalanceLayout::Summary).0))
-                .child(if named_in_title && !home {
-                    meta
-                } else {
-                    meta.mt(tk.r(0.25))
-                }),
-        );
-    let more = more(app, tk, layer, c);
-    let show_balance = super::overview::active(c)
-        && (app.wallets.detail.tab != super::Tab::Overview || super::signers::inline(app));
-    // Keep room for the name and view selector when the assistant narrows the wallet pane.
-    let narrow = width < tk.r(36.);
+                .child(
+                    revealed(title, Cut::Middle)
+                        .font(tk.tlg(600.0).lh(tk.r(1.4)))
+                        .color(tk.fg)
+                        .role("heading"),
+                )
+                .child(meta.mt(tk.r(0.25)))
+        });
+    let narrow = width < tk.r(45.);
     let heading = row()
-        .key("wd-heading")
         .w_full()
         .gap(tk.r(0.75))
         .center_y()
         .child(left)
-        .children((show_balance && !narrow).then(|| {
+        .children((compact && !narrow).then(|| {
             balance(app, tk, c, BalanceLayout::Right)
                 .0
                 .key("wd-header-balance")
         }))
-        .child(more);
+        .children(actions);
     col()
         .key("wd-header")
         .w_full()
         .child(heading)
-        .children((show_balance && narrow).then(|| balance(app, tk, c, BalanceLayout::Inline).0))
+        .children((compact && narrow).then(|| {
+            balance(app, tk, c, BalanceLayout::Inline)
+                .0
+                .key("wd-header-balance")
+        }))
 }
 
 /// The UTXO fact (`utxoMetric`): value and detail.
-pub(super) fn utxo_metric(app: &App) -> (Option<usize>, Option<String>) {
+fn utxo_metric(app: &App) -> (String, Option<String>) {
     match &app.wallets.detail.utxos {
-        Read::Loading | Read::Failed(_) => (None, None),
+        Read::Loading => ("—".into(), None),
+        Read::Failed(_) => ("—".into(), None),
         Read::Ready(inv) => {
             if inv
                 .get("support")
@@ -250,10 +252,13 @@ pub(super) fn utxo_metric(app: &App) -> (Option<usize>, Option<String>) {
                 .and_then(Value::as_bool)
                 == Some(false)
             {
-                return (None, Some(t("connections:detail.metric.utxosUnsupported")));
+                return (
+                    "—".into(),
+                    Some(t("connections:detail.metric.utxosUnsupported")),
+                );
             }
             let Some(active) = active_count(inv) else {
-                return (None, None);
+                return ("—".into(), None);
             };
             let pending = pending_count(inv);
             let truncated = inv
@@ -270,7 +275,7 @@ pub(super) fn utxo_metric(app: &App) -> (Option<usize>, Option<String>) {
             } else {
                 Some(t("connections:detail.metric.utxosConfirmed"))
             };
-            (Some(active.max(0.0).round() as usize), detail)
+            (count(active), detail)
         }
     }
 }
@@ -365,16 +370,7 @@ fn fact(
         .child(dd)
 }
 
-pub(super) fn asset_amount(c: &Conn) -> String {
-    let amount = btc(c.balance, 8, false);
-    if c.chain.as_deref() == Some("liquid") {
-        amount.replace('₿', "L-BTC")
-    } else {
-        amount
-    }
-}
-
-pub(super) enum BalanceLayout {
+pub(in crate::wallets) enum BalanceLayout {
     Hero,
     Summary,
     Right,
@@ -382,13 +378,36 @@ pub(super) enum BalanceLayout {
 }
 
 pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, layout: BalanceLayout) -> (El, f32) {
+    figure(app, tk, c.balance, asset_amount(c), layout)
+}
+
+/// The wallet's balance in its own asset: bitcoin, or bitcoin on Liquid.
+pub(super) fn asset_amount(c: &Conn) -> String {
+    let amount = btc(c.balance, 8, c.balance < 0.0);
+    if c.chain.as_deref() == Some("liquid") {
+        amount.replace('₿', "L-BTC")
+    } else {
+        amount
+    }
+}
+
+/// `held` bitcoin with its value; a press swaps which of the two is the large one.
+pub(in crate::wallets) fn amount(
+    app: &App,
+    tk: &Tk,
+    held: f64,
+    layout: BalanceLayout,
+) -> (El, f32) {
+    figure(app, tk, held, btc(held, 8, held < 0.0), layout)
+}
+
+fn figure(app: &App, tk: &Tk, held: f64, btc_text: String, layout: BalanceLayout) -> (El, f32) {
     let compact = !matches!(layout, BalanceLayout::Hero | BalanceLayout::Summary);
     let hide = app.prefs.hide_sensitive();
     let (cur, rate) = super::fiat(app);
     let missing = super::rate_missing(app);
     let show_fiat = app.prefs.currency == Currency::Fiat && !missing;
-    let fiat_text = crate::format::fiat(c.balance * rate, &cur);
-    let btc_text = asset_amount(c);
+    let fiat_text = crate::format::fiat(held * rate, &cur);
     let (big, small) = if show_fiat {
         (fiat_text.clone(), btc_text.clone())
     } else {
@@ -463,35 +482,21 @@ pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, layout: BalanceLayout) -> (E
             .mt(tk.r(0.25)),
     );
 
-    let balance = if let Some(label) = super::notices::balance_hint(app, c) {
-        row()
-            .min_w(0.)
-            .shrink()
-            .gap(tk.r(0.25))
-            .center_y()
-            .child(balance)
-            .child(
-                crate::ui::button::surface(
-                    tk,
-                    row()
-                        .key("wd-balance-warning")
-                        .size(tk.r(1.75), tk.r(1.75))
-                        .center(),
-                    Variant::Ghost,
-                )
-                .role("button")
-                .focusable(true)
-                .label(label.clone())
-                .help(label)
-                .child(crate::ui::ic(&I::TRIANGLE_ALERT, tk.r(1.), tk.warn.text))
-                .on_press(super::open_status),
-            )
-    } else {
-        balance
-    };
     (balance, amount_w)
 }
+
+pub(super) fn activity_span(app: &App) -> Option<String> {
+    let history = app.wallets.detail.dash.ready()?.get("history")?;
+    let earliest = s(history, "earliest")?;
+    let latest = s(history, "latest").unwrap_or(earliest);
+    Some(tr(
+        "connections:detail.metric.activitySpan",
+        &[("from", &month_year(earliest)), ("to", &month_year(latest))],
+    ))
+}
+
 pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
+    let hide = app.prefs.hide_sensitive();
     let (balance, amount_w) = balance(app, tk, c, BalanceLayout::Hero);
     let (uv, ud) = utxo_metric(app);
     let tx_count = c.transaction_count.unwrap_or_else(|| {
@@ -502,23 +507,33 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             .map(|v| v.len() as f64)
             .unwrap_or(0.0)
     });
-    let dash_history = app
-        .wallets
-        .detail
-        .dash
-        .ready()
-        .and_then(|d| d.get("history"));
-    let span = match dash_history.and_then(|h| s(h, "earliest")) {
-        Some(e) => {
-            let l = dash_history.and_then(|h| s(h, "latest")).unwrap_or(e);
-            tr(
-                "connections:detail.metric.activitySpan",
-                &[("from", &month_year(e)), ("to", &month_year(l))],
-            )
-        }
-        None => t("connections:detail.metric.noActivity"),
+    let span = activity_span(app).unwrap_or_else(|| t("connections:detail.metric.noActivity"));
+    // The overview's syncMode is backend_descriptor, file_import, btcpay, …; coverage names the
+    // mode itself.
+    let mode = c
+        .coverage
+        .as_ref()
+        .and_then(|v| v["source_mode"].as_str())
+        .map(str::to_owned)
+        .or_else(|| match c.sync_mode.as_deref() {
+            Some("file_import") => Some("file".into()),
+            Some(m) if m.starts_with("backend_") || m == "btcpay" => Some("live".into()),
+            _ => None,
+        });
+    let source = match mode.as_deref() {
+        Some("live" | "hybrid") => t("connections:detail.source.live"),
+        Some("file") => t("connections:detail.source.file"),
+        _ => t("connections:detail.source.wallet"),
     };
-    let has_history = super::history::has_history(app);
+    // A backend name is cut in the middle (two backends often share a prefix); the fallback
+    // says where the data comes from in words, so it cuts at the end.
+    let backend = super::wallet_detail(app, c)
+        .and_then(|w| w.get("backend"))
+        .and_then(|b| s(b, "name"))
+        .map(|n| (n.to_owned(), Cut::Middle))
+        .unwrap_or((source, Cut::End));
+    let has_history =
+        !hide && (super::history::has_history(app) || app.wallets.detail.history.failed());
     // `grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)]`: the fact column takes 19 rem, or what
     // its amount needs (its padding and border around it). An amount that would take the
     // chart's half stacks the chart below instead.
@@ -528,47 +543,35 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         .max(tk.r(16.0))
         .max((amount_w + 2.0 * tk.r(1.0) + 1.0).ceil());
     let wide = width >= tk.r(56.0) && lw <= width * 0.5;
-    let tracks_coins = app
+    let three = !has_history && width >= tk.r(42.0);
+    let mut facts_items = vec![
+        (
+            t("connections:detail.metric.utxos"),
+            uv,
+            ud.map(|d| (d, Some(Cut::End))),
+        ),
+        (
+            t("connections:detail.metric.transactions"),
+            count(tx_count),
+            // A date range: never cut, it wraps below the count.
+            Some((span, None)),
+        ),
+        (
+            t("connections:detail.metric.lastSync"),
+            c.last.clone(),
+            Some((backend.0, Some(backend.1))),
+        ),
+    ];
+    if app
         .wallets
         .detail
         .utxos
         .ready()
-        .is_none_or(|inv| inv["support"]["supported"] != false);
-    if !has_history && !tracks_coins {
-        let transactions = tc("overview:holdings.transactions", tx_count as usize, &[]);
-        let summary = if tx_count > 0. && dash_history.and_then(|h| s(h, "earliest")).is_some() {
-            format!("{transactions} · {span}")
-        } else {
-            transactions
-        };
-        return ui::card(tk).child(
-            col()
-                .w_full()
-                .padding(tk.r(1.))
-                .gap(tk.r(0.65))
-                .child(balance)
-                .child(
-                    text(summary)
-                        .font(tk.txs(400.).features("'tnum' 1"))
-                        .color(tk.muted_fg)
-                        .wrap(),
-                ),
-        );
+        .is_some_and(|v| v["support"]["supported"] == false)
+    {
+        facts_items.remove(0);
     }
-    let mut facts_items = Vec::new();
-    if tracks_coins {
-        facts_items.push((
-            t("connections:detail.metric.utxos"),
-            uv.map(crate::format::count).unwrap_or_else(|| "—".into()),
-            ud.map(|d| (d, Some(Cut::End))),
-        ));
-    }
-    facts_items.push((
-        t("connections:detail.metric.transactions"),
-        count(tx_count),
-        Some((span, None)),
-    ));
-    let facts: El = if !has_history && width >= tk.r(42.) {
+    let facts: El = if three {
         let mut r = row()
             .w_full()
             .gap(tk.r(1.5))

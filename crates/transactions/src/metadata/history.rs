@@ -153,6 +153,50 @@ fn revert_scope(fields: &[Value]) -> Option<&'static str> {
     (load(&value(method, "after_value")) == s("p2p_payment")).then_some("whole")
 }
 
+pub(super) fn undo_exclusion(
+    lock: &kassiber_store::WriteLock<'_>,
+    scope: &Scope<'_>,
+    transaction: &str,
+    event: &str,
+    source: &str,
+    reason: Option<&str>,
+) -> Result<Value> {
+    // History is append-only. A clock timestamp can tie or move backwards,
+    // and a random event ID doesn't order writes. Only this field matters.
+    let latest = rows(
+        lock,
+        "SELECT e.id, f.before_value, f.after_value
+         FROM transaction_edit_events e
+         JOIN transaction_edit_fields f ON f.event_id=e.id
+         JOIN transactions t ON t.id=e.transaction_id
+         WHERE e.workspace_id=? AND e.profile_id=? AND e.transaction_id=?
+           AND t.profile_id=e.profile_id AND t.workspace_id=e.workspace_id
+           AND t.excluded=1 AND f.field='excluded'
+         ORDER BY e.rowid DESC LIMIT 1",
+        [scope.workspace_id, scope.profile_id, transaction],
+    )?;
+    if !latest.first().is_some_and(|row| {
+        text(row, "id") == event
+            && text(row, "before_value") == "false"
+            && text(row, "after_value") == "true"
+    }) {
+        return Err(
+            AppError::new("conflict", "This exclusion is no longer current.").with_hint(
+                "Check the transaction's edit history before changing its report inclusion.",
+            ),
+        );
+    }
+    revert(
+        lock,
+        scope,
+        transaction,
+        event,
+        Some("excluded"),
+        source,
+        reason,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn revert(
     conn: &Connection,

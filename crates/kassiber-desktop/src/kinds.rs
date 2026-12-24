@@ -23,7 +23,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     #[cfg(feature = "pro")]
     "ui.wallets.signatures",
     #[cfg(feature = "pro")]
-    "ui.wallets.signers",
+    "ui.wallets.signing",
     #[cfg(feature = "pro")]
     "ui.wallets.broadcast",
     #[cfg(feature = "pro")]
@@ -88,6 +88,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.transactions.metadata.update",
     "ui.transactions.resolve",
     "ui.transactions.graph",
+    "ui.transactions.raw",
     "ui.transactions.history",
     "ui.transactions.history.revert",
     "ui.activity.history",
@@ -115,6 +116,10 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.backends.certificate.trust",
     "ui.backends.http.test",
     "ui.backends.lightning.test",
+    // Reads a Wasabi Wallet on this computer, only on the dialog's button.
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
+    "ui.backends.wasabi.keys",
     // The backend page's "Ask this backend" card (settings/nodecard.rs).
     "ui.backends.query",
     "ui.profiles.snapshot",
@@ -132,7 +137,10 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.profiles.update",
     "ui.profiles.switch",
     "ui.profiles.reset_data",
+    "ui.profiles.separate_plan",
+    "ui.profiles.separate",
     "ui.report.blockers",
+    "ui.report.blockers.snapshot",
     "ui.reports.capital_gains",
     "ui.reports.explain_capital_gain",
     "ui.reports.summary",
@@ -212,6 +220,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.saved_views.delete",
     "ui.rates.summary",
     "ui.rates.coverage",
+    "ui.rates.history.fetch",
+    "ui.rates.history.status",
     "ui.rates.kraken_csv.import",
     "ui.rates.latest",
     "ui.rates.rebuild",
@@ -226,6 +236,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.workspace.delete",
     "ui.projects.list",
     "ui.projects.create",
+    "ui.projects.rename",
     "ui.projects.select",
     "ui.backup.checkpoints",
     "ui.backup.checkpoint_remove",
@@ -243,6 +254,16 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.review.apply",
     "ui.review.request_input",
     "ui.wallets.utxos",
+    "ui.wallets.groups.activity",
+    "ui.wallets.groups.list",
+    "ui.wallets.groups.options",
+    "ui.wallets.groups.save",
+    "ui.wallets.groups.dissolve",
+    "ui.transactions.signatures",
+    "ui.transactions.signatures.verify",
+    "ui.wallets.signers",
+    "ui.wallets.signers.rename",
+    "ui.wallets.addresses",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.remove",
@@ -275,6 +296,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.imports.list",
     "ui.imports.rollback",
     "ui.wallets.preview_descriptor",
+    "ui.wallets.read_public_export",
+    "ui.wallets.output_descriptor",
     "ui.wallets.detect_script_types",
     "ui.wallets.identify",
     "ui.wallets.identify_onchain",
@@ -293,6 +316,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.connections.exchange.status",
     "ui.connections.exchange.test",
     "ui.connections.exchange.preview",
+    "ui.connections.exchange.cancel",
     "ui.connections.exchange.create",
     "ui.connections.exchange.sync",
     // The one Coinos setup (docs/reference/coinos.md#desktop-setup).
@@ -304,6 +328,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.sources.attest_coverage",
     "ui.sources.groups",
     "ui.connections.node.snapshot",
+    "ui.reports.lightning_profitability",
     "ui.metadata.bip329.preview",
     "ui.metadata.bip329.import",
     "ui.metadata.bip329.export",
@@ -311,7 +336,12 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.reports.cross_check",
     "ui.wallets.update",
     "ui.wallets.delete",
+    "ui.wallets.keys",
+    "ui.wallets.add_key",
+    "ui.wallets.remove_key",
+    "ui.wallets.merge",
     "ui.wallets.sync",
+    "ui.wallets.sync_checked",
     "ui.freshness.status",
     "ui.freshness.configure",
     "ui.freshness.run",
@@ -393,8 +423,17 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
 ];
 
 pub const STREAMING_DAEMON_KINDS: &[&str] = &[
+    "ui.connections.exchange.test",
+    "ui.connections.exchange.preview",
+    "ui.connections.exchange.create",
+    "ui.connections.exchange.sync",
+    "ui.connections.coinos.test",
+    "ui.connections.coinos.discover",
+    "ui.connections.coinos.create",
+    "ui.rates.history.fetch",
     "ai.chat",
     "ui.wallets.sync",
+    "ui.wallets.sync_checked",
     "ui.freshness.run",
     "ui.workspace.freshness.run",
     "ui.journals.process",
@@ -457,7 +496,7 @@ pub fn check_request(
             "ui.wallets.policy"
                 | "ui.wallets.draft"
                 | "ui.wallets.signatures"
-                | "ui.wallets.signers"
+                | "ui.wallets.signing"
                 | "ui.wallets.broadcast"
                 | "ui.wallets.peer"
         )
@@ -508,6 +547,11 @@ pub fn is_private_read(kind: &str) -> bool {
     )
 }
 
+pub(crate) fn exchange_stream(kind: &str) -> bool {
+    (kind.starts_with("ui.connections.exchange.") || kind.starts_with("ui.connections.coinos."))
+        && is_streaming(kind)
+}
+
 /// Idempotent reads (supervisor.rs `timeout_is_safe_to_retry`, plus `status` and `.get`): the
 /// reads a book refresh cycle holds back until the whole screen can swap at once.
 pub fn is_read(kind: &str) -> bool {
@@ -537,11 +581,17 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.transactions.history"
             | "ui.transactions.resolve"
             | "ui.transactions.dashboard"
+            | "ui.transactions.signatures"
+            | "ui.wallets.signers"
+            | "ui.wallets.keys"
             | "ui.review.badges"
             | "ui.transfers.suggest"
             | "ui.workspace.health"
             | "ui.workspace.overview.snapshot"
             | "ui.wallets.utxos"
+            | "ui.wallets.groups.activity"
+            | "ui.wallets.groups.options"
+            | "ui.wallets.addresses"
     ) || kind.ends_with(".list")
         || kind.ends_with(".snapshot")
         || kind.ends_with(".summary")
@@ -576,7 +626,9 @@ const NOT_BOOK_BOUND: &[&str] = &[
 /// A write bound to the open book: it carries `expected_scope` (`crate::app::scope_args`).
 pub fn is_book_mutation(kind: &str) -> bool {
     !is_read(kind)
+        // Explicit and ticket-bound. Never retry these private reads on a refresh.
         && !is_private_read(kind)
+        && kind != "ui.transactions.raw"
         && !ALLOWED_WHILE_LOCKED.contains(&kind)
         && !NOT_BOOK_BOUND.iter().any(|p| kind.starts_with(p))
         && !kind.ends_with(".cancel")

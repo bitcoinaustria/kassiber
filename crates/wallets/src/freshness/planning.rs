@@ -477,6 +477,26 @@ impl Plan {
         self.wallet_sync_compatible
     }
 
+    /// A desktop action on one wallet cannot authorize another wallet
+    /// matching the same reference. Execution revalidates this capture.
+    pub fn require_wallet_id(&self, expected: &Value) -> Result<()> {
+        let mut selected = self.captured.wallets.iter().flatten();
+        if self.request.wallet.is_some()
+            && matches!(expected, Value::Str(id) if id.as_str().is_some_and(|id| !id.is_empty()))
+            && selected
+                .next()
+                .is_some_and(|wallet| field(wallet, "id") == expected)
+            && selected.next().is_none()
+        {
+            return Ok(());
+        }
+        Err(AppError::new(
+            "stale_context",
+            "The sync selection no longer identifies only the requested wallet",
+        )
+        .with_hint("Refresh the wallet list and check the wallet name before syncing again."))
+    }
+
     pub fn validate(
         &self,
         conn: &Connection,

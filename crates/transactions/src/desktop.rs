@@ -250,6 +250,7 @@ fn payment(t: &str) -> String {
         "lightning" => "Lightning".into(),
         "liquid" => "Liquid".into(),
         "ark" => "Ark".into(),
+        "ecash" => "Ecash".into(),
         _ => String::new(),
     }
 }
@@ -682,6 +683,15 @@ pub fn execute(
             ),
         ]));
     }
+    if kind == "ui.transactions.list" && get(args, "timeline").is_some() && conn.is_autocommit() {
+        // Pin freshness, snapshot identity, grouped IDs and their display rows
+        // together even if another connection imports while the page is read.
+        let tx = conn.unchecked_transaction().map_err(crate::sql::error)?;
+        let result = page(&tx, scope, kind, args, false);
+        kassiber_store::debug_assert_no_write(&tx, true, "transaction timeline");
+        tx.rollback().map_err(crate::sql::error)?;
+        return result;
+    }
     page(conn, scope, kind, args, false)
 }
 
@@ -691,6 +701,36 @@ fn bitcoin_filter() -> String {
         "upper(trim(t.asset)) IN ('{}')",
         kassiber_store::assets::BITCOIN.join("','")
     )
+}
+
+/// SQLite lower() is ASCII-only. Match the desktop snapshot's Unicode
+/// lowercase and literal, whitespace-separated terms, once per candidate.
+fn install_palette_match(conn: &Connection) -> Result<()> {
+    use kassiber_store::rusqlite::functions::FunctionFlags;
+
+    let installed: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='kassiber_palette_matches')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(crate::sql::error)?;
+    if !installed {
+        conn.create_scalar_function(
+            "kassiber_palette_matches",
+            2,
+            FunctionFlags::SQLITE_UTF8
+                | FunctionFlags::SQLITE_DETERMINISTIC
+                | FunctionFlags::SQLITE_DIRECTONLY,
+            |ctx| {
+                let query = ctx.get::<String>(0)?;
+                let text = ctx.get::<String>(1)?.to_lowercase();
+                Ok(query.split_whitespace().all(|term| text.contains(term)))
+            },
+        )
+        .map_err(crate::sql::error)?;
+    }
+    Ok(())
 }
 
 fn page(
@@ -713,6 +753,7 @@ fn page(
             "limit",
             "cursor",
             "query",
+            "match_all_terms",
             "txids",
             "candidate_txids",
             "direction",
@@ -737,6 +778,16 @@ fn page(
         ],
     )?;
     let query = optional(args, "query")?.unwrap_or_default();
+    let all_terms = match get(args, "match_all_terms") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        _ => return Err(invalid("match_all_terms must be a boolean")),
+    };
+    if all_terms && !(1..=160).contains(&query.len()) {
+        return Err(invalid(
+            "match_all_terms requires a query of 1 to 160 bytes",
+        ));
+    }
     if query.is_empty() && kind == "ui.transactions.search" {
         return Err(invalid(format!("{kind} query must be a non-empty string")));
     }
@@ -926,14 +977,27 @@ fn page(
         "missing_price"=>conditions.push("(t.fiat_rate IS NULL OR t.fiat_rate<=0 OR lower(COALESCE(t.pricing_quality,''))='missing' OR lower(COALESCE(t.pricing_source_kind,''))='missing')".into()),
         _=>{}
     }
-    if !query.is_empty() {
+    if all_terms {
+        // A term can match a different field or tag from every other term.
+        // Keep one fixed SQL predicate regardless of how many terms are typed.
+        install_palette_match(conn)?;
+        conditions.push(format!(
+            "kassiber_palette_matches(?, concat_ws(' ', t.id, t.external_id, t.kind, t.kind_override,
+                t.description, t.counterparty, t.note, w.label, t.asset,
+                substr(t.occurred_at, 1, 16), {},
+                (SELECT group_concat(tags.label, ' ') FROM transaction_tags tt
+                 JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=t.id)))",
+            sql::PAYMENT
+        ));
+        bind.push(SqlValue::Text(query.to_lowercase()));
+    } else if !query.is_empty() {
         conditions.push("(lower(t.id) LIKE ? OR lower(COALESCE(t.external_id,'')) LIKE ? OR lower(COALESCE(t.kind,'')) LIKE ? OR lower(COALESCE(t.description,'')) LIKE ? OR lower(COALESCE(t.counterparty,'')) LIKE ? OR lower(COALESCE(t.note,'')) LIKE ? OR lower(w.label) LIKE ? OR EXISTS(SELECT 1 FROM transaction_tags tt JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=t.id AND lower(tags.label) LIKE ?))".into());
         bind.extend(std::iter::repeat_n(
             SqlValue::Text(format!("%{}%", lower(&query))),
             8,
         ));
     }
-    let filters = dict([
+    let mut filters = dict([
         ("workspace_id", s(scope.workspace_id)),
         ("profile_id", s(scope.profile_id)),
         ("direction", s(direction.as_str())),
@@ -951,6 +1015,9 @@ fn page(
         ("with_fees", s(if fees { "1" } else { "" })),
         ("quick", s(quick.as_str())),
     ]);
+    if all_terms {
+        set(&mut filters, "match_all_terms", Value::Bool(true));
+    }
     if extremes {
         if asset.is_empty() {
             conditions.push(bitcoin_filter());

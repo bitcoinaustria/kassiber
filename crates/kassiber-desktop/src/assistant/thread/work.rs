@@ -486,7 +486,7 @@ pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
             "assistant:bookScope.checked"
         });
     }
-    if approval::books(&c.name) && !live && c.status == ToolStatus::Done {
+    if crate::assistant::stream::book_set_read(&c.name) && !live && c.status == ToolStatus::Done {
         return t("assistant:bookScope.included");
     }
     if super::message::report_blocked(c) {
@@ -543,7 +543,7 @@ fn decision_label(app: &App, c: &ToolCall, live: bool) -> Option<String> {
     if matches!(c.status, ToolStatus::AwaitingConsent) {
         return None;
     }
-    if approval::books(&c.name) {
+    if crate::assistant::stream::book_set_read(&c.name) {
         return denied_by_user(c).then(|| t("assistant:bookScope.stayed"));
     }
     let decided = app.assistant.thread.decided.get(&c.call_id);
@@ -554,7 +554,7 @@ fn decision_label(app: &App, c: &ToolCall, live: bool) -> Option<String> {
     } else {
         return None;
     };
-    let action = decided.map_or_else(|| call_label(c, live), |d| d.consent.summary.clone());
+    let action = decided.map_or_else(|| call_label(c, live), |d| d.consent.display_summary());
     Some(tr(
         if allowed {
             "assistant:work.allowed"
@@ -632,7 +632,7 @@ fn card(app: &App, tk: &Tk, m: &Msg, call: &ToolCall, layer: &mut Vec<El>) -> El
         return leaving(app, tk, d);
     }
     if pending.is_none()
-        && approval::books(&call.name)
+        && crate::assistant::stream::book_set_read(&call.name)
         && call.status == ToolStatus::AwaitingConsent
     {
         return col();

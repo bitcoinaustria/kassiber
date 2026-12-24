@@ -70,40 +70,12 @@
       "CREATE TABLE bitcoin_proposals (wallet_id TEXT PRIMARY KEY NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, review_id TEXT NOT NULL, revision TEXT NOT NULL, proposal TEXT NOT NULL, progress TEXT NOT NULL, partial BLOB)"
     ]
   ],
-  "bitcoin_signer_lookup": [
-    [
-      "index",
-      "idx_bitcoin_signer_names",
-      "bitcoin_signer_events",
-      "CREATE INDEX idx_bitcoin_signer_names ON bitcoin_signer_events(wallet_id, policy, profile_id, id) WHERE kind='names'"
-    ],
-    [
-      "index",
-      "idx_bitcoin_signer_txid",
-      "bitcoin_signer_events",
-      "CREATE INDEX idx_bitcoin_signer_txid ON bitcoin_signer_events(wallet_id, policy, profile_id, txid, id, kind)"
-    ]
-  ],
   "bitcoin_checks": [
     [
       "table",
       "bitcoin_wallet_checks",
       "bitcoin_wallet_checks",
       "CREATE TABLE bitcoin_wallet_checks (wallet_id TEXT PRIMARY KEY NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, revision TEXT NOT NULL, history TEXT NOT NULL)"
-    ]
-  ],
-  "bitcoin_signers": [
-    [
-      "index",
-      "idx_bitcoin_signer_events_wallet",
-      "bitcoin_signer_events",
-      "CREATE INDEX idx_bitcoin_signer_events_wallet ON bitcoin_signer_events(wallet_id, policy, id)"
-    ],
-    [
-      "table",
-      "bitcoin_signer_events",
-      "bitcoin_signer_events",
-      "CREATE TABLE bitcoin_signer_events (id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, policy TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('names','psbt','witness')), evidence TEXT, txid TEXT, names_json TEXT NOT NULL, recorded_at TEXT NOT NULL, UNIQUE(wallet_id,policy,kind,evidence))"
     ]
   ],
   "bank_statements": [
@@ -202,6 +174,34 @@
       "shared_transaction_answers",
       "shared_transaction_answers",
       "CREATE TABLE shared_transaction_answers (\n    id TEXT PRIMARY KEY,\n    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,\n    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,\n    txid TEXT NOT NULL,\n    revision INTEGER NOT NULL CHECK(typeof(revision) = 'integer' AND revision >= 1),\n    action TEXT NOT NULL CHECK(action IN ('answer', 'undo')),\n    own_inputs_json TEXT NOT NULL DEFAULT '[]',\n    own_outputs_json TEXT NOT NULL DEFAULT '[]',\n    residual_msat INTEGER CHECK(residual_msat IS NULL OR (typeof(residual_msat) = 'integer' AND residual_msat > 0)),\n    classification TEXT CHECK(classification IS NULL OR classification IN ('network_fee', 'service_fee', 'external_payment', 'external_loss')),\n    payment_msat INTEGER CHECK(payment_msat IS NULL OR (typeof(payment_msat) = 'integer' AND payment_msat > 0)),\n    note TEXT,\n    created_at TEXT NOT NULL,\n    UNIQUE (profile_id, txid, revision)\n)"
+    ]
+  ],
+  "bitcoin_signers": [
+    [
+      "index",
+      "idx_bitcoin_signer_events_wallet",
+      "bitcoin_signer_events",
+      "CREATE INDEX idx_bitcoin_signer_events_wallet ON bitcoin_signer_events(wallet_id, policy, id)"
+    ],
+    [
+      "table",
+      "bitcoin_signer_events",
+      "bitcoin_signer_events",
+      "CREATE TABLE bitcoin_signer_events (id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, policy TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('names','psbt','witness')), evidence TEXT, txid TEXT, names_json TEXT NOT NULL, recorded_at TEXT NOT NULL, UNIQUE(wallet_id,policy,kind,evidence))"
+    ]
+  ],
+  "bitcoin_signer_lookup": [
+    [
+      "index",
+      "idx_bitcoin_signer_names",
+      "bitcoin_signer_events",
+      "CREATE INDEX idx_bitcoin_signer_names ON bitcoin_signer_events(wallet_id, policy, profile_id, id) WHERE kind='names'"
+    ],
+    [
+      "index",
+      "idx_bitcoin_signer_txid",
+      "bitcoin_signer_events",
+      "CREATE INDEX idx_bitcoin_signer_txid ON bitcoin_signer_events(wallet_id, policy, profile_id, txid, id, kind)"
     ]
   ]
 }

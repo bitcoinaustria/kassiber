@@ -55,6 +55,9 @@ fn main() -> ExitCode {
     // Worker entry points run before SQLite and book initialization.
     let mut args = std::env::args_os().skip(1);
     if let (Some(flag), None) = (args.next(), args.next()) {
+        if flag == kassiber_wallets::public_reader::WORKER_FLAG {
+            return kassiber_wallets::public_reader::serve_wallet_reader();
+        }
         if flag == kassiber_wallets::inbox::WORKER_FLAG {
             return kassiber_wallets::inbox::serve_wallet_reader();
         }

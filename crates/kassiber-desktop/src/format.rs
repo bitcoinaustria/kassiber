@@ -11,7 +11,6 @@ struct Loc {
     /// Symbol before the number with a no-break space (de-AT `€ 1,00`), or glued (en-US `$1.00`).
     prefix_space: bool,
     /// Plain-number grouping (de-AT uses NBSP for plain numbers, `.` inside currency).
-    plain_group: char,
     /// Standard ISO 4217 fraction digits (0 for JPY/KRW/ISK, 2 for EUR/USD/GBP/CHF/…).
     decimals: usize,
 }
@@ -22,42 +21,36 @@ fn loc(cur: &str) -> Loc {
             group: ',',
             decimal: '.',
             prefix_space: false,
-            plain_group: ',',
             decimals: 2,
         },
         "JPY" | "KRW" => Loc {
             group: ',',
             decimal: '.',
             prefix_space: false,
-            plain_group: ',',
             decimals: 0,
         },
         "ZAR" => Loc {
             group: ',',
             decimal: '.',
             prefix_space: true,
-            plain_group: ',',
             decimals: 2,
         },
         "CHF" => Loc {
             group: '’',
             decimal: '.',
             prefix_space: true,
-            plain_group: '’',
             decimals: 2,
         },
         "ISK" => Loc {
             group: '.',
             decimal: ',',
             prefix_space: true,
-            plain_group: NBSP,
             decimals: 0,
         },
         _ => Loc {
             group: '.',
             decimal: ',',
             prefix_space: true,
-            plain_group: NBSP,
             decimals: 2,
         },
     }
@@ -226,16 +219,11 @@ pub fn fiat_compact_in(value: f64, cur: &str, lang: crate::i18n::Lang) -> String
     }
 }
 
-/// `fiatNumberFormatter(CUR).format(v)`: a plain number in the fiat's locale.
+/// A fiat amount without its symbol, for an axis that names the currency once.
 pub fn plain_number(value: f64, cur: &str) -> String {
     let (int, _) = split(value.round(), 0);
     let sign = if value.round() < 0.0 { "-" } else { "" };
-    format!("{sign}{}", group(&int, loc(cur).plain_group, 0))
-}
-
-/// `formatFiatPrice`: `71 420 EUR`.
-pub fn fiat_price(value: f64, cur: &str) -> String {
-    format!("{} {cur}", plain_number(value, cur))
+    format!("{sign}{}", group(&int, loc(cur).group, 0))
 }
 
 /// `formatBtc(btc, {precision, sign})`: `₿ 1.23400000`, signed `+ ₿ …` / `− ₿ …`.
@@ -283,7 +271,6 @@ pub fn signed_msat_sats(msat: i128) -> String {
 }
 
 /// Localize an exact decimal without grouping or parsing it as a float.
-/// The editor retains every significant and trailing digit.
 pub fn decimal_input(s: &str) -> String {
     decimal_input_in(s, crate::i18n::lang())
 }
@@ -690,8 +677,7 @@ mod tests {
             "2\u{a0}Mio.\u{a0}$"
         );
         assert_eq!(fiat_whole(1_131_296.07, "EUR"), "€\u{a0}1.131.296");
-        assert_eq!(plain_number(71_420.18, "EUR"), "71\u{a0}420");
-        assert_eq!(fiat_price(71_420.18, "EUR"), "71\u{a0}420 EUR");
+        assert_eq!(plain_number(71_420.18, "EUR"), "71.420");
     }
 
     #[test]
@@ -713,6 +699,21 @@ mod tests {
         assert_eq!(count_in(1_234, crate::i18n::Lang::De), "1\u{a0}234");
         assert_eq!(count_in(1_234, crate::i18n::Lang::DeDe), "1.234");
         assert_eq!(count_in(1_234, crate::i18n::Lang::DeCh), "1’234");
+    }
+
+    #[test]
+    fn decimal_input_preserves_precision_and_trailing_zeros() {
+        use crate::i18n::Lang;
+        let exact = "123456789012345678.00000000010";
+        for lang in [Lang::De, Lang::DeDe] {
+            assert_eq!(
+                decimal_input_in(exact, lang),
+                "123456789012345678,00000000010"
+            );
+        }
+        for lang in [Lang::En, Lang::DeCh] {
+            assert_eq!(decimal_input_in(exact, lang), exact);
+        }
     }
 
     /// The stored placeholder time reads "Unconfirmed" (or "Unknown" when confirmed) in every

@@ -275,7 +275,7 @@ class RegtestTapeGoldenTest(unittest.TestCase):
             synced_book.write_bytes(gzip.compress((synced / "kassiber.sqlite3").read_bytes(), mtime=0))
             recorded_on = self.today.date().isoformat()
         else:
-            golden = load_golden(golden_name)
+            golden = mask_app_version(load_golden(golden_name))
             recorded_on = golden["recorded_on"]
         # The post-sync steps start from the frozen synced book.
         start = self.base / "frozen" / "data"
@@ -303,6 +303,7 @@ class RegtestTapeGoldenTest(unittest.TestCase):
         if RECORD:
             write_golden(golden_name, actual)
             self.skipTest(f"recorded {golden_name} from {cli.binary()}")
+        sync = mask_app_version(sync)
         self.assert_same(f"{tape_name} setup", golden["setup"], setup)
         self.assertEqual(sync["steps"], golden["sync"]["steps"], f"{tape_name} sync envelopes differ")
         for table in golden["sync"]["book"]:

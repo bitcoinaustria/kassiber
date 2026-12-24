@@ -25,9 +25,15 @@ mod icons;
 mod kinds;
 mod localtime;
 mod logos;
+#[path = "../../setup/src/book_name.rs"]
+#[rustfmt::skip]
+mod book_name;
 mod model;
 mod native;
 mod nav;
+#[path = "../../store/src/new_export.rs"]
+#[rustfmt::skip]
+mod new_export;
 mod onboarding;
 mod osleaks;
 mod overflow;
@@ -44,6 +50,7 @@ mod star;
 mod tax_calendar;
 mod theme;
 mod toastopen;
+#[cfg(feature = "pro")]
 mod transaction_hex;
 mod transactions;
 mod txdetail;
@@ -285,6 +292,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     {
         tx.wake_after(std::time::Duration::from_secs_f64((next - clock).max(0.05)));
     }
+    changed |= app.lock.poll_retry(clock, tx);
     changed |= shell::on_leave(app);
     changed |= transactions::poll(app, tx);
     changed |= overview::poll(app, tx);
@@ -296,6 +304,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= assistant::poll(app, tx);
     changed |= txdetail::follow_generation(app);
     changed |= txdetail::confirmation::poll(app, tx);
+    changed |= txdetail::raw::poll(app, tx);
     changed |= txdetail::collateral::poll(app);
     changed |= txdetail::graph::poll(app, tx);
     changed |= custody::poll(app, tx);
@@ -348,10 +357,9 @@ fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn on_key_app(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    // The full-window settings page owns keyboard input. A suspended screen
-    // must not react to its shortcuts or consume input meant for a form.
+    // A suspended page must not consume input or run shortcuts behind Settings.
     if settings::showing(app) {
-        return settings::on_key(app, ev, tx);
+        return settings::on_key(app, ev, tx) || native::on_key(app, ev, tx);
     }
     // Innermost first: an open chart dialog or detail sheet takes Escape before the shell.
     onboarding::on_key(app, ev, tx)
@@ -530,6 +538,139 @@ fn scene_visual_hover(a: &mut App, call: &str, chart: &str, index: usize) {
     }
     a.assistant.thread.expanded_visual = Some(format!("asst-visual-{call}"));
     a.assistant.thread.chart_hover = Some((chart.to_owned(), index));
+}
+
+/// The network dropdown with who sees the wallets' queries: one own server, and with `remote`
+/// also someone else's and live prices.
+fn scene_network_privacy(a: &mut App, remote: bool) {
+    a.settle(std::time::Duration::from_secs(20));
+    let status = a.read("status").cloned().unwrap_or_default();
+    let label = |key: &str| status[key].as_str().unwrap_or_default().to_owned();
+    let book = format!(
+        "{}/{}",
+        label("current_workspace"),
+        label("current_profile")
+    );
+    let wallets = ["Alltag", "Tresor"].map(|name| format!("{book}/{name}"));
+    let mut put = |kind: &str, data: serde_json::Value| {
+        let reply = app::Reply {
+            kind: kind.into(),
+            data,
+            error: None,
+            error_detail: serde_json::Value::Null,
+            elapsed: std::time::Duration::ZERO,
+        };
+        a.reads.insert(kind.into(), reply);
+    };
+    let server = |name: &str, kind: &str, url: &str, default: bool| {
+        serde_json::json!({"name": name, "display_name": name, "kind": kind, "chain": "bitcoin",
+            "network": "main", "url": url, "has_url": true, "is_default": default,
+            "wallet_refs": &wallets})
+    };
+    let mut servers = vec![server(
+        "Heim-Node",
+        "electrum",
+        "tcp://192.168.1.20:50001",
+        true,
+    )];
+    if remote {
+        servers.push(server(
+            "mempool.space",
+            "esplora",
+            "https://mempool.space/api",
+            false,
+        ));
+    }
+    put(
+        "ui.network.offline",
+        serde_json::json!({"offline": false, "environment_blocked": false}),
+    );
+    put(
+        "ui.backends.settings.list",
+        serde_json::json!({ "backends": servers }),
+    );
+    put(
+        "ui.maintenance.settings",
+        serde_json::json!({"settings": {"market_rate_provider": "coinbase-exchange",
+            "source_classes": {"market_rates": remote}}}),
+    );
+    a.shell.toggle(shell::Popup::Network);
+}
+
+/// SYNTHETIC: more connections beside those of `scene_network_privacy`, as a check left them.
+fn scene_network_many(a: &mut App) {
+    let more = [
+        (
+            "Büro-Fulcrum",
+            "electrum",
+            "bitcoin",
+            "ssl://10.0.0.4:50002",
+        ),
+        (
+            "Liquid-Esplora",
+            "esplora",
+            "liquid",
+            "https://blockstream.info/liquid/api",
+        ),
+        ("LND Shop", "lnd", "bitcoin", "https://10.0.0.5:8080"),
+        ("Core Lightning", "coreln", "bitcoin", "cln://local"),
+        ("Shop", "btcpay", "bitcoin", "https://pay.example.org"),
+        ("Kraken", "kraken", "bitcoin", "https://api.kraken.com"),
+        (
+            "Bitpanda",
+            "bitpanda",
+            "bitcoin",
+            "https://api.bitpanda.com",
+        ),
+        ("Bitvavo", "bitvavo", "bitcoin", "https://api.bitvavo.com"),
+        (
+            "Coinbase",
+            "coinbase",
+            "bitcoin",
+            "https://api.coinbase.com",
+        ),
+        ("Binance", "binance", "bitcoin", "https://api.binance.com"),
+        (
+            "Bitstamp",
+            "bitstamp",
+            "bitcoin",
+            "https://www.bitstamp.net",
+        ),
+        (
+            "Bitfinex",
+            "bitfinex",
+            "bitcoin",
+            "https://api.bitfinex.com",
+        ),
+        (
+            "Bitcoin.de",
+            "bitcoinde",
+            "bitcoin",
+            "https://api.bitcoin.de",
+        ),
+        ("Coinos", "coinos", "bitcoin", "https://coinos.io"),
+        ("Kraken GmbH", "kraken", "bitcoin", "https://api.kraken.com"),
+    ];
+    if let Some(list) = a.reads.get_mut("ui.backends.settings.list")
+        && let Some(list) = list.data["backends"].as_array_mut()
+    {
+        list.extend(more.iter().map(|(name, kind, chain, url)| {
+            serde_json::json!({"name": name, "display_name": name, "kind": kind, "chain": chain,
+                "network": "main", "url": url, "has_url": true, "is_default": false,
+                "wallet_refs": ["Privat/Privat/Laden"]})
+        }));
+        a.shell.probes = list
+            .iter()
+            .filter_map(|b| b["name"].as_str())
+            .map(|name| {
+                let probe = match name {
+                    "LND Shop" => shell::Probe::Failed("connection refused".into()),
+                    _ => shell::Probe::Ok,
+                };
+                (name.to_owned(), probe)
+            })
+            .collect();
+    }
 }
 
 /// The network dropdown as a demo visitor sees it. SYNTHETIC: `demo.preview` shows the demo's
@@ -739,7 +880,7 @@ static SCENES: &[crate::app::Scene] = &[
     ("books", |a| a.shell.toggle(shell::Popup::Books)),
     ("user-menu", |a| {
         a.prefs.nav_collapsed = true;
-        a.shell.toggle(shell::Popup::Books)
+        a.shell.toggle(shell::Popup::Books);
     }),
     ("refresh-menu", |a| {
         a.shell.toggle(shell::Popup::RefreshMenu)
@@ -769,8 +910,26 @@ static SCENES: &[crate::app::Scene] = &[
         a.shell.toggle(shell::Popup::Notifications);
     }),
     ("privacy-menu", |a| a.shell.toggle(shell::Popup::Privacy)),
-    ("theme-menu", |a| a.shell.toggle(shell::Popup::Theme)),
+    ("theme-menu", |a| a.shell.toggle(shell::Popup::More)),
     ("network", |a| a.shell.toggle(shell::Popup::Network)),
+    // SYNTHETIC: saved servers, injected; nothing is contacted.
+    ("network-privacy", |a| scene_network_privacy(a, true)),
+    ("network-privacy-own", |a| scene_network_privacy(a, false)),
+    // The same with many connections of every kind, checked, one of them down.
+    ("network-many", |a| {
+        scene_network_privacy(a, true);
+        scene_network_many(a);
+    }),
+    // The card the pointer opens beside a line: one server, and a kind with several.
+    ("network-card", |a| {
+        scene_network_privacy(a, true);
+        a.shell.net_line = Some("sh-net-row-mempool.space".into());
+    }),
+    ("network-many-card", |a| {
+        scene_network_privacy(a, true);
+        scene_network_many(a);
+        a.shell.net_line = Some("sh-net-g-lightning".into());
+    }),
     // The demo book's dropdown: three sample rows, tagged, and no Check connections.
     ("network-demo", scene_network_demo),
     ("network-demo-de", |a| {
@@ -913,7 +1072,7 @@ static SCENES: &[crate::app::Scene] = &[
     ("dev-tools", |a| {
         a.prefs.developer_tools = true;
         a.shell.support_open = true;
-        a.shell.analysis_open = true;
+        a.shell.extras_open = true;
     }),
     // Support's "Donate sats" confirmation, before the browser opens the page.
     ("donate-confirm", |a| {

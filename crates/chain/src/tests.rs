@@ -472,7 +472,11 @@ fn every_probe_requires_exact_action_arguments_and_book_and_refuses_offline() {
                     .code,
                 "interaction_required"
             );
-            if offline != Offline::Online && *kind != "ui.backends.detect_core" {
+            if offline != Offline::Online
+                && *kind != "ui.backends.detect_core"
+                // They first read this computer's own settings (`wasabi::tests`).
+                && !kind.starts_with("ui.backends.wasabi.")
+            {
                 let args = match *kind {
                     "ui.backends.electrum.test" => json!({"url":"tcp://127.0.0.1:1"}),
                     "ui.backends.btcpay.test" => {
@@ -540,11 +544,41 @@ fn electrum_probe_checks_the_servers_chain_when_given_a_network() {
         vec![
             json!({"id":3,"result":{}}).to_string(),
             json!({"id":4,"result":mainnet_header}).to_string(),
+            json!({"id":5,"result":{"height":split::HEIGHT - 1}}).to_string(),
         ],
         "main",
     );
     assert_eq!(result["ok"], true, "{result}");
-    assert_eq!(requests, 4);
+    assert_eq!(
+        requests, 5,
+        "a server below the split has no block to compare"
+    );
+    // Past the split the genesis block no longer identifies Bitcoin.
+    for (header, ok, last) in [
+        (
+            split::tests::HEADER,
+            true,
+            "Chain check: the server follows Bitcoin mainnet (main).",
+        ),
+        (
+            mainnet_header,
+            false,
+            "Wrong network: The server does not follow Bitcoin: its chain split off at block 961632.",
+        ),
+    ] {
+        let (result, requests) = run(
+            vec![
+                json!({"id":3,"result":{"genesis_hash":genesis::hash("bitcoin", "main")}})
+                    .to_string(),
+                json!({"id":4,"result":{"height":split::HEIGHT}}).to_string(),
+                json!({"id":5,"result":header}).to_string(),
+            ],
+            "main",
+        );
+        assert_eq!(result["ok"], ok, "{result}");
+        assert_eq!(result["logs"].as_array().unwrap().last().unwrap(), last);
+        assert_eq!(requests, 5);
+    }
     let (result, requests) = run(vec![], "liquidtestnet");
     assert_eq!(result["ok"], true);
     assert_eq!(requests, 2, "no check without a known genesis");
@@ -636,6 +670,44 @@ fn core_probe_preserves_unknown_pruned_coverage_and_single_snapshot() {
     assert_eq!(result["rescan_possible"], Value::Null);
     assert_eq!(result["warnings"], json!(["pruned"]));
     assert_eq!(server.requests().len(), 7);
+}
+
+/// A node on the chain that split off in 2026 calls itself `main` and looks
+/// synchronized; the connection test must not report it as usable.
+#[test]
+fn core_probe_refuses_a_node_on_the_other_side_of_the_split() {
+    let bitcoin = genesis::bitcoin_header_hash(split::tests::HEADER).unwrap();
+    for (hash, reachable) in [(bitcoin.as_str(), true), (split::tests::OTHER, false)] {
+        let mut replies = vec![
+            (200, json!({"result":{"chain":"main","blocks":980_000,"headers":980_000,"pruned":false,"initialblockdownload":false}}).to_string()),
+            (200, json!({"result":hash}).to_string()),
+        ];
+        if reachable {
+            replies.extend([
+                (
+                    200,
+                    json!({"result":{"version":320100,"connections":8}}).to_string(),
+                ),
+                (200, json!({"result":[]}).to_string()),
+                (200, json!({"result":"besthash"}).to_string()),
+                (200, json!({"result":{"filter":"00"}}).to_string()),
+            ]);
+        }
+        let expected = replies.len();
+        let server = FakeProvider::replies(replies).unwrap();
+        let service = probes::Probes::new(gate(Offline::Online), "fixture");
+        let args = json!({"url":server.base(),"username":"u","password":"p"});
+        let kind = "ui.backends.bitcoinrpc.test";
+        let grant = probes::ProbeConsent::explicit(kind, &args, "book");
+        let result = service
+            .run(kind, &args, "book", None, Some(&grant))
+            .unwrap();
+        assert_eq!(result["reachable"], reachable, "{result}");
+        if !reachable {
+            assert_eq!(result["error"]["code"], "backend_chain_split");
+        }
+        assert_eq!(server.requests().len(), expected);
+    }
 }
 
 #[test]
@@ -1024,7 +1096,9 @@ fn detect_drops_candidates_whose_node_follows_another_chain() {
         detection::credential_ref(candidates.iter().find(|c| c["network"] == network).unwrap())
     };
     let service = probes::Probes::new(gate(Offline::Online), "fixture");
-    let found = service.detect(root.path()).unwrap();
+    let found = service
+        .detect(detection::candidates(root.path()).unwrap())
+        .unwrap();
     let found = found["candidates"].as_array().unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["chain"], "testnet4");
@@ -1212,4 +1286,58 @@ fn core_batch_call_bisects_oversized_responses() {
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].as_ref().unwrap()["tx"], "tx0");
     assert_eq!(results[1].as_ref().unwrap()["tx"], "tx1");
+}
+
+#[test]
+fn core_search_reads_each_folder_and_follows_a_moved_datadir() {
+    let temp = tempfile::tempdir().unwrap();
+    let (first, second, drive) = (
+        temp.path().join("first"),
+        temp.path().join("second"),
+        temp.path().join("drive"),
+    );
+    for dir in [&first, &second, &drive] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    std::fs::write(first.join(".cookie"), "__cookie__:a").unwrap();
+    std::fs::write(drive.join(".cookie"), "__cookie__:b").unwrap();
+    std::fs::write(
+        second.join("bitcoin.conf"),
+        format!("rpcport=8339\ndatadir={}\n", drive.display()),
+    )
+    .unwrap();
+    let found = detection::search_in(&[first.clone(), second.clone()]).unwrap();
+    let cookies: Vec<_> = found.iter().map(|c| c["cookiefile"].clone()).collect();
+    assert_eq!(
+        cookies,
+        [json!(first.join(".cookie")), json!(drive.join(".cookie"))]
+    );
+    // One login configured in both folders is one candidate.
+    for dir in [&first, &second] {
+        std::fs::write(
+            dir.join("bitcoin.conf"),
+            "[main]\nrpcuser=u\nrpcpassword=p\n[test]\nrpcconnect=node.example\n",
+        )
+        .unwrap();
+    }
+    let dirs = [first, second.clone()];
+    let basic = || -> Vec<Value> {
+        let mut found = detection::search_in(&dirs).unwrap();
+        found.retain(|c| c["auth_source"] == "basic" && c["network"] == "main");
+        found
+    };
+    assert_eq!(basic().len(), 1);
+    // An outdated password in one folder must not hide the working one.
+    std::fs::write(
+        second.join("bitcoin.conf"),
+        "[main]\nrpcuser=u\nrpcpassword=current\n",
+    )
+    .unwrap();
+    let both = basic();
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[1]["password"], "current");
+    assert_ne!(
+        detection::credential_ref(&both[0]),
+        detection::credential_ref(&both[1])
+    );
 }

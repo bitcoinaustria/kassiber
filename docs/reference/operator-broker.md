@@ -143,8 +143,10 @@ to the peer process id the OS reports for that connection (`SO_PEERCRED`,
 ends it at end of file, after 30 seconds without a frame, or with the lease.
 The open reply carries a random session token that every submit must
 present, together with the matching process id, so a process that reuses the
-id after the server exits is refused. At most 8 sessions
-per project and 16 in total can be open; `status` lists them with their
+id after the server exits is refused. If a terminal unlock replaces the
+agent lease before submission, the broker refuses calls carrying the old
+session token before queueing or returning a prior operation. At most 8
+sessions per project and 16 in total can be open. `status` lists them with their
 state and read counts. Denying closes the session, freeing its slot,
 refuses that process id for the rest of the lease, cancels the reads it still
 has queued, and withholds the results of those that ran (`output_withheld`).
@@ -426,6 +428,8 @@ The authoritative exact-path registry is shared by CLI metadata, daemon
 routing, and broker admission:
 
 1. `read` — status, lists, searches, balances, report reads, and previews.
+   This includes `transfers list --economics` and the optional timeline on
+   `ui.transactions.list`. Both use existing book data and cached prices.
 2. `operator` — imports, connection setup, sync, live-rate acquisition,
    journal processing, note/tag maintenance, and ordinary exports.
 3. `accounting_decisions` — quarantine resolution, reviewed custody/transfer

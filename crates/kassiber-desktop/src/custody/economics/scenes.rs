@@ -62,6 +62,21 @@ pub(in crate::custody) fn sample_move(a: &mut App, payout: bool) {
     data["routes"] = json!([]);
 }
 
+/// Ark: a Bark wallet paying an own on-chain wallet, and moving to Lightning.
+pub(in crate::custody) fn sample_ark(a: &mut App, expanded: Option<usize>) {
+    sample_move(a, false);
+    let p = &mut a.custody.economics;
+    p.expanded = expanded;
+    let data = p.data.as_mut().unwrap();
+    let mut offboard = data["events"][0].clone();
+    offboard["out"]["layer"] = json!("ark");
+    let mut swap = offboard.clone();
+    swap["kind"] = json!("swap");
+    swap["in"]["rail"] = json!("lightning");
+    data["events"] = json!([offboard, swap]);
+    data["total"] = json!(2);
+}
+
 pub(in crate::custody) fn sample_comparison(a: &mut App) {
     sample(a, None);
     let p = &mut a.custody.economics;
@@ -83,6 +98,24 @@ pub(in crate::custody) fn sample_fees(a: &mut App) {
         .as_array_mut()
         .unwrap()
         .push(json!({"asset":"BTC","kind":"provider","amount":"0.00001","msat":"1000000"}));
+}
+
+pub(in crate::custody) fn sample_annual_sale(a: &mut App) {
+    sample(a, Some(0));
+    let p = &mut a.custody.economics;
+    let data = p.data.as_mut().unwrap();
+    p.group = Some(1);
+    p.selected_group = Some(data["annual"][1].clone());
+    let buy = json!({"id":"buy","kind":"buy","next":["sale"],"occurred_at":"2026-03-10T10:00:00Z",
+        "out":{"amount":"1630","asset":"EUR","basis":"payment"},
+        "in":{"transaction_id":"receipt","asset":"BTC","msat":"2000000000"}});
+    let mut sale = data["events"][1].clone();
+    sale["id"] = json!("sale");
+    sale["route_index"] = json!(0);
+    sale["out"]["msat"] = json!("2000000000");
+    data["routes"] = json!([{"status":"possible","steps":[buy,sale]}]);
+    data["events"] = json!([sale]);
+    data["total"] = json!(1);
 }
 
 pub(in crate::custody) fn sample_route(a: &mut App, split: bool, expanded: bool) {

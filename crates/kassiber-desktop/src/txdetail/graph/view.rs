@@ -487,8 +487,8 @@ fn legend(c: &Ctx, keys: &[&'static str], v: View) -> El {
     let swatch = |k: &str| -> (Color, Option<Color>) {
         let h = |s: &str| rune::color::hex(s).expect("colour");
         match k {
-            "known" => (h("#58595b"), Some(h("#9fa0a2"))),
-            "unknown" => (h("#bababb"), Some(h("#9a9a9a"))),
+            "known" => (glass::ribbon_face(tk.dark, false), Some(h("#9fa0a2"))),
+            "unknown" => (glass::ribbon_face(tk.dark, true), Some(h("#9a9a9a"))),
             "own" => (h(glass::OWN), None),
             "other" => (h(glass::OTHER), None),
             _ => (h("#f5b544"), None),

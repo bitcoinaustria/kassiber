@@ -640,7 +640,7 @@ fn card_with(
         .child(texts)
 }
 
-pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
+pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let conds = conditions(app);
     let count = conds.len();
     #[cfg(feature = "pro")]
@@ -650,10 +650,6 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
     let running = app.busy.syncing
         || app.busy.processing
         || crate::wallets::add::exchange::refresh::refresh_running(app).is_some();
-    // Keep the anchor until the user dismisses the popover, including after Clear recent.
-    if !open && count == 0 && !running && app.shell.recent_here().next().is_none() {
-        return None;
-    }
     let label = if count == 0 {
         t("chrome:notifications.label")
     } else {
@@ -700,7 +696,7 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
             false,
         );
     }
-    Some(b)
+    b
 }
 
 fn panel(app: &App, tk: &Tk, conds: Vec<Condition>, running: bool) -> El {

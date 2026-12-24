@@ -22,7 +22,6 @@ use serde_json::{Value, json};
 use crate::app::{App, Reply};
 
 pub(crate) use map::{ink, risk_label};
-pub(crate) use view::proof_body;
 pub use view::view;
 
 pub const ROUTE: &str = "/key-exposure";
@@ -51,6 +50,8 @@ pub struct State {
     pub seen_generation: u64,
     /// The kind the list is narrowed to (a legend entry's press).
     pub filter: Option<Filter>,
+    /// The full list is open in place of the map.
+    pub list: bool,
     /// The list also shows empty addresses (by default it lists funded ones only).
     pub show_empty: bool,
     /// Keyhole's "Count Taproot keys as exposed" switched off: the report counts a Taproot key
@@ -228,10 +229,10 @@ pub fn toggle(app: &mut App, k: &str) {
     }
 }
 
-/// The full-page list is built only on request. Escape uses the shell's
-/// normal expanded-table handling and returns to the dashboard.
+/// The full list is built only on request. Escape or **Overview** returns to
+/// the map.
 fn open_list(app: &mut App, tx: &mut Tx, filter: Option<Filter>) {
-    if app.route.path() != ROUTE || app.locked || app.shell.table_expanded {
+    if app.route.path() != ROUTE || app.locked || app.provenance.key_exposure.list {
         return;
     }
     dismiss(app);
@@ -240,7 +241,13 @@ fn open_list(app: &mut App, tx: &mut Tx, filter: Option<Filter>) {
     s.show_empty = filter.is_none();
     s.shown = 0;
     s.open.retain(|key| key.starts_with("ke-wallet-"));
-    crate::ui::table::toggle_expanded(app, tx);
+    s.list = true;
+    tx.scroll_to_instant("app-main", 0., 0.);
+}
+
+fn close_list(app: &mut App, tx: &mut Tx) {
+    st(app).list = false;
+    tx.scroll_to_instant("app-main", 0., 0.);
 }
 
 fn clear_filter(app: &mut App) {
@@ -339,6 +346,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             s.mounted_for = None;
             s.open.clear();
             s.filter = None;
+            s.list = false;
             s.show_empty = false;
             s.shown = 0;
             s.copied = None;
@@ -415,7 +423,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         && r.error.is_none()
         && r.data["summary"]["address_count"].as_u64().unwrap_or(0) == 0
     {
-        app.shell.table_expanded = false;
+        st(app).list = false;
     }
     let clock = app.clock;
     let s = st(app);
@@ -447,8 +455,19 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 }
 
 /// The page has no shortcuts of its own; disclosures toggle with Enter/Space as buttons do.
-pub fn on_key(_app: &mut App, _ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    false
+pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // An open dialog or menu takes Escape first.
+    if ev.key != rune::Key::Escape
+        || app.route.path() != ROUTE
+        || app.locked
+        || !app.provenance.key_exposure.list
+        || app.shell.popup.is_some()
+        || is_open(app, "why")
+    {
+        return false;
+    }
+    close_list(app, tx);
+    true
 }
 
 /// Headless runs: mount and wait for the report (up to 30 s).
@@ -563,6 +582,19 @@ mod tests {
         rt.click("ke-empty-toggle");
         rt.frame(1. / 60.);
         assert!(rt.find("ke-row-4").is_some());
+        let escape = rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: Default::default(),
+        };
+        // A dialog over the list closes first.
+        rt.update(|a, _| toggle(a, "why"));
+        assert!(!on_key(&mut rt.state, &escape, &mut Tx::default()));
+        rt.update(|a, _| dismiss(a));
+        assert!(on_key(&mut rt.state, &escape, &mut Tx::default()));
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-list").is_none() && rt.find("ke-map").is_some());
+        rt.click("ke-legend-reusedHidden");
+        rt.frame(1. / 60.);
         rt.click("ke-expand");
         rt.frame(1. / 60.);
         assert!(rt.find("ke-list").is_none() && rt.find("ke-map").is_some());

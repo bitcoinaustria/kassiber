@@ -50,6 +50,44 @@ impl Reveal for El {
     }
 }
 
+/// Splits a polyline into dashes of `on` / `off` length.
+pub fn dashes(pts: &[[f32; 2]], on: f32, off: f32) -> Vec<Vec<[f32; 2]>> {
+    let mut out = vec![];
+    let mut cur: Vec<[f32; 2]> = vec![];
+    let mut drawing = true;
+    let mut left = on;
+    for w in pts.windows(2) {
+        let (mut a, b) = (w[0], w[1]);
+        let mut seg = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+        while seg > 0.0 {
+            let step = seg.min(left);
+            let f = step / seg;
+            let m = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+            if drawing {
+                if cur.is_empty() {
+                    cur.push(a);
+                }
+                cur.push(m);
+            }
+            seg -= step;
+            left -= step;
+            a = m;
+            if left <= 0.0 {
+                if drawing && cur.len() > 1 {
+                    out.push(std::mem::take(&mut cur));
+                }
+                cur.clear();
+                drawing = !drawing;
+                left = if drawing { on } else { off };
+            }
+        }
+    }
+    if drawing && cur.len() > 1 {
+        out.push(cur);
+    }
+    out
+}
+
 #[test]
 fn reduced_motion_reveals_only_the_related_inert_layer_without_moving_controls() {
     use rune::{Env, Runtime, el, row};

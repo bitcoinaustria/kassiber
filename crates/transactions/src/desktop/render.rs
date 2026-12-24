@@ -1,5 +1,6 @@
 //! Desktop row presentation from stored projection relations and journal entries.
 use super::*;
+use kassiber_store::semantics::UNCLASSIFIED_MOVEMENT_KIND;
 
 pub(super) fn pairs(
     conn: &Connection,
@@ -126,7 +127,7 @@ fn type_label(row: &Value) -> &'static str {
     if inbound {
         match kind.as_str() {
             "buy" => "Buy",
-            "deposit" => "Deposit",
+            "deposit" | UNCLASSIFIED_MOVEMENT_KIND => "Deposit",
             "income" | "routing_income" => "Income",
             "wages" => "Wages",
             "mining" | "mining_reward" => "Mining",
@@ -141,7 +142,7 @@ fn type_label(row: &Value) -> &'static str {
     } else {
         match kind.as_str() {
             "sell" => "Sell",
-            "withdrawal" => "Withdrawal",
+            "withdrawal" | UNCLASSIFIED_MOVEMENT_KIND => "Withdrawal",
             "spend" => "Spend",
             "gift" => "Gift",
             "donation" => "Donation",
@@ -210,7 +211,18 @@ fn chain_network(row: &Value) -> (String, String) {
     (chain.into(), network.into())
 }
 pub(super) fn row(conn: &Connection, row: &Value, pair: Option<&Value>) -> Result<Value> {
-    row_with(conn, row, pair, true)
+    let mut result = row_with(conn, row, pair, true)?;
+    // A fully loaded table also supplies the local timeline. Keep occurredAt
+    // as stored, but supply an exact UTC key when the retained spelling is
+    // different (notably offsets and compact dates).
+    let raw = text(row, "occurred_at");
+    if let Some(us) = time::instant(raw) {
+        let utc = time::format_timestamp(us)?;
+        if utc != raw && Some(raw) != utc.get(..10) {
+            set(&mut result, "timelineAt", s(utc.as_str()));
+        }
+    }
+    Ok(result)
 }
 /// `_transaction_row_to_ui`; overview activity rows pass no metadata tags and
 /// carry their running balance and cost basis.
@@ -267,7 +279,22 @@ fn present(row: &Value, pair: Option<&Value>, tags: Vec<Value>) -> Value {
     } else {
         description
     };
-    let mut counter = [text(row, "counterparty"), description, text(row, "note")]
+    // Core Lightning names no one: its rows carry the channel or the paid
+    // node's key as counterparty, and a payment's state as description.
+    let raw_id = |s: &str| matches!(s.len(), 64 | 66) && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let (party, description) = match text(row, "kind") {
+        kind @ ("cln_pay" | "cln_invoice") if raw_id(text(row, "counterparty")) => {
+            let said = !["complete", "completed", "paid", ""].contains(&description);
+            let own = match kind {
+                _ if said => description,
+                "cln_pay" => "Core Lightning payment",
+                _ => "Core Lightning invoice",
+            };
+            ("", own)
+        }
+        _ => (text(row, "counterparty"), description),
+    };
+    let mut counter = [party, description, text(row, "note")]
         .into_iter()
         .find(|s| !s.is_empty())
         .unwrap_or_default()
@@ -494,4 +521,21 @@ fn present(row: &Value, pair: Option<&Value>, tags: Vec<Value>) -> Value {
         }
     }
     output
+}
+
+/// The desktop offers "Recorded as" only for a deposit or a withdrawal, so a
+/// held movement must not read as a transfer, before or after journals ran.
+#[cfg(test)]
+#[test]
+fn an_unclassified_movement_stays_classifiable() {
+    for reason in ["", "exchange_movement_unclassified"] {
+        for (direction, label) in [("inbound", "Deposit"), ("outbound", "Withdrawal")] {
+            let row = dict([
+                ("kind", s(UNCLASSIFIED_MOVEMENT_KIND)),
+                ("direction", s(direction)),
+                ("quarantine_reason", s(reason)),
+            ]);
+            assert_eq!(type_label(&row), label);
+        }
+    }
 }

@@ -145,7 +145,7 @@ struct Handles {
     win: Win,
     chip: Win,
     /// The plot's sampling cap, to find the columns of a new window.
-    max: usize,
+    sampling: super::Sampling,
     left: f32,
     right: f32,
     bottom: f32,
@@ -175,7 +175,10 @@ impl Handles {
         if x < self.left - 4.0 || x > self.right + 4.0 {
             return None;
         }
-        let ts: Vec<f64> = super::plot_columns(&self.display, &self.times, next, self.max)
+        let ts: Vec<f64> = self
+            .sampling
+            .columns(&self.display, &self.times, next)
+            .0
             .into_iter()
             .map(|c| c.1)
             .collect();
@@ -202,9 +205,6 @@ impl Handles {
         s.chart.set_zoom(self.view, self.chip, next);
         let v = self.view as usize;
         s.chart.hover[v] = x.and_then(|x| self.col_in(next, x));
-        if self.view == View::Expanded {
-            s.chart.inspect_col = s.chart.hover[v];
-        }
     }
 }
 
@@ -217,7 +217,6 @@ const PINCH_STEP: f32 = 0.05;
 pub fn attach(root: El, c: &Ctx, cols: Rc<Vec<f32>>) -> El {
     let f = c.frame;
     let g = c.geo;
-    let max = data::sample_max(g.resolved, c.view == View::Expanded);
     let h = Handles {
         view: c.view,
         cols,
@@ -226,7 +225,7 @@ pub fn attach(root: El, c: &Ctx, cols: Rc<Vec<f32>>) -> El {
         display: g.display.clone(),
         win: g.win,
         chip: g.chip,
-        max,
+        sampling: g.sampling,
         left: f.left,
         right: f.right,
         bottom: f.bottom,

@@ -277,10 +277,11 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
         &json!({"wallet":"w","action":"export","policy":roster["data"]["policy"],"expected_scope":scope}),
     );
     assert!(cfg["data"]["combined"].is_string());
-    let mut public = json!({"action":"output_descriptor","wallet":"w"});
-    assert_eq!(ask(setup, &public)["error"]["code"], "validation");
+    let descriptor_kind = "ui.wallets.output_descriptor";
+    let mut public = json!({"wallet":"w"});
+    assert_eq!(ask(descriptor_kind, &public)["error"]["code"], "validation");
     public["expected_scope"] = scope.clone();
-    let result = ask(setup, &public);
+    let result = ask(descriptor_kind, &public);
     let account = inspect(&json!({"wallet":"w","action":"transactions","expected_scope":scope}))
         ["data"]["identity"]
         .clone();
@@ -291,7 +292,7 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
         json!({"wallet":"w","account_id":account["account"],"policy_id":roster["data"]["policy"],"descriptor":cfg["data"]["combined"].as_str().unwrap().trim()})
     );
     public["material"] = json!("unexpected");
-    assert!(ask(setup, &public)["error"].is_object());
+    assert!(ask(descriptor_kind, &public)["error"].is_object());
     assert!(cfg["data"]["bsms"].is_string());
     let rows: Value = serde_json::from_str(cfg["data"]["core"].as_str().unwrap()).unwrap();
     let accounts = ask(
@@ -365,8 +366,8 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
         recorded["data"]["checks_history"]
     );
     let descriptor = ask(
-        setup,
-        &json!({"wallet":"w","action":"output_descriptor","expected_scope":scope}),
+        descriptor_kind,
+        &json!({"wallet":"w","expected_scope":scope}),
     );
     assert_eq!(descriptor["data"]["record_exports"], true);
     assert!(descriptor["data"].get("checks_history").is_none());

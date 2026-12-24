@@ -98,7 +98,7 @@ pub struct TxUi {
     pub chart_external: bool,
     pub hover_bar: Option<(String, Segment)>,
     pub route_seen: String,
-    pub confirm_exclude: Option<(String, rune::TextEdit)>,
+    pub confirm_exclude: Option<(String, rune::TextEdit, Value)>,
     pub export: export::ExportUi,
     /// Ids a book refresh brought in, highlighted until `highlight_until`.
     pub highlighted: HashSet<String>,
@@ -564,7 +564,7 @@ pub fn on_leave(app: &mut App) {
 /// Starts whatever the screen needs. Called every frame while Transactions is shown.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if app.route.path() != "/transactions" {
-        return false;
+        return app.txs.timeline.fold.clear();
     }
     if app.txs.scroll_top {
         app.txs.scroll_top = false;
@@ -572,7 +572,21 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     let changed = step(app);
     let prefetched = timeline::poll(app);
-    export::poll(app, tx) || changed || prefetched
+    let paths = timeline::paths::poll(app);
+    let folded = if app.txs.timeline.open
+        && !app.txs.expanded
+        && !app.prefs.hide_sensitive()
+        && !app.locked
+        && !app.txs.refreshing
+    {
+        app.txs
+            .timeline
+            .fold
+            .poll(tx, app.shell.marks.reduced_motion())
+    } else {
+        app.txs.timeline.fold.clear()
+    };
+    export::poll(app, tx) || changed || prefetched || paths || folded
 }
 
 /// Headless runs render on a virtual clock: load the screen's reads before frame 0 (scenes).
@@ -583,6 +597,10 @@ pub fn prime(app: &mut App, all_pages: bool) {
     // once the screen is gone, including after a lock during the wait.
     while app.route.path() == "/transactions" {
         step(app);
+        if app.txs.timeline.open && !all_pages {
+            timeline::poll(app);
+            timeline::paths::poll(app);
+        }
         if all_pages && app.txs.queue.is_empty() && app.txs.has_more {
             load_more(app);
         }
@@ -743,6 +761,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "txs.list" => on_list(app, r),
         "txs.timeline" => timeline::reply(app, r),
+        "txs.timeline.paths" => timeline::paths::reply(app, r),
         "txs.dash" => on_dash(app, r),
         "txs.loans" if r.error.is_none() => {
             app.txs.loans = r.data["marks"]
@@ -799,11 +818,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "txs.undo_exclude" => {
             if let Some(e) = &r.error {
+                let message = if r.error_detail["code"] == "conflict" {
+                    t("transactions:notification.editRevertFailed.exclusionChanged")
+                } else {
+                    e.clone()
+                };
                 app.toast(
                     ToastTone::Error,
                     &t("transactions:notification.editRevertFailed.title"),
-                    Some(e.clone()),
-                    Some("tx-exclude"),
+                    Some(message),
+                    Some("tx-undo-exclude-error"),
                 );
             } else {
                 reload_if_open(app, &r.data["transaction"]);
@@ -996,6 +1020,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         app.txs.export.open = false;
         return true;
     }
+    if app.txs.timeline.fold.clear() {
+        return true;
+    }
     if app.txs.expanded {
         app.txs.expanded = false;
         timeline::restore_filter(app);
@@ -1004,7 +1031,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     false
 }
 
-pub(crate) fn title_actions(app: &App, tk: &Tk) -> Option<El> {
+fn view_actions(app: &App, tk: &Tk) -> Option<El> {
     if app.route.path() != "/transactions"
         || app.locked
         || app.switching()
@@ -1022,7 +1049,7 @@ pub(crate) fn title_actions(app: &App, tk: &Tk) -> Option<El> {
     Some(
         row()
             .center_y()
-            .pl(tk.r(0.35))
+            .gap(tk.r(0.125))
             .child(timeline::toggle(app, tk))
             .child(if app.txs.export.busy {
                 export.disabled(true).focusable(false).opacity(0.4)
@@ -1041,7 +1068,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .pb(tk.page_pad())
         .gap(tk.section_gap())
         .fill(tk.background);
-    // The titlebar can open export while the list is loading or unavailable.
+    // Keep an open export dialog mounted across list state changes.
     if ui.export.open {
         export::dialog(app, tk, layer);
     }
@@ -1051,32 +1078,47 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let timeline = ui.timeline.open && !ui.expanded;
     if !timeline
         && let ListState::Failed(msg) = &ui.list
-        && ui.rows.is_empty()
+        && !ui.refreshing
     {
-        return page.pt(tk.page_pad()).child(
-            surface(tk)
-                .w_full()
-                .padding(tk.r(0.75))
-                .gap(tk.r(0.25))
-                .role("alert")
-                .label(t("transactions:route.unavailable.title"))
-                .child(
-                    text(t("transactions:route.unavailable.title"))
-                        .font(tk.tsm(600.0))
-                        .color(tk.fg),
-                )
-                .child(
-                    text(if msg.is_empty() {
-                        t("transactions:route.unavailable.body")
-                    } else {
-                        msg.clone()
-                    })
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap_anywhere()
-                    .w_full(),
-                ),
-        );
+        return page
+            .pt(tk.page_pad())
+            .children(view_actions(app, tk).map(|actions| actions.w_full().justify_end()))
+            .child(
+                surface(tk)
+                    .w_full()
+                    .padding(tk.r(0.75))
+                    .gap(tk.r(0.25))
+                    .role("alert")
+                    .label(t("transactions:route.unavailable.title"))
+                    .child(
+                        text(t("transactions:route.unavailable.title"))
+                            .font(tk.tsm(600.0))
+                            .color(tk.fg),
+                    )
+                    .child(
+                        text(if msg.is_empty() {
+                            t("transactions:route.unavailable.body")
+                        } else {
+                            msg.clone()
+                        })
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .wrap_anywhere()
+                        .w_full(),
+                    )
+                    .child(
+                        crate::ui::button::button(
+                            tk,
+                            "txs-list-retry",
+                            crate::ui::button::Variant::Outline,
+                            crate::ui::button::Size::Sm,
+                            None,
+                            &t("common:actions.retry"),
+                            true,
+                        )
+                        .on_press(|a: &mut App| a.txs.list_key.clear()),
+                    ),
+            );
     }
     let first_load = ui.rows.is_empty()
         && ui.dash.is_none()
@@ -1086,7 +1128,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         page.child(workbench::period_nav(app, tk, layer))
     };
-    if first_load {
+    if first_load && !timeline {
         let bar = |w: f32, h: f32| row().w(w).h(h).radius(tk.r(0.375)).fill(tk.muted);
         return page.child(
             surface(tk)
@@ -1156,6 +1198,71 @@ mod switch_tests {
     }
 
     #[test]
+    fn changing_row_layout_drops_old_measurements_for_offscreen_transactions() {
+        let extent = |from: f32, to: f32, visit_middle: bool| {
+            let size = (from, 900.);
+            let spec = rune::AppSpec::new(
+                "transactions",
+                size,
+                crate::app::tests::quiet_app,
+                crate::view,
+            );
+            let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+            rt.update(|a, _| {
+                a.onboarding.identity = Some(Default::default());
+                crate::assistant::hide_panel(a);
+                a.route = Route("/transactions".into());
+                a.txs.dash = Some(Default::default());
+                a.txs.expanded = true;
+                let rows = (0..200)
+                    .map(|i| {
+                        json!({
+                            "id": format!("row-{i}"), "date": "2026-01-02",
+                            "account": "Long-term cold storage for family savings",
+                            "amountSat": 123456789, "conf": 0
+                        })
+                    })
+                    .collect();
+                page(a, false, Value::Array(rows));
+            });
+            let settle = |rt: &mut rune::Runtime<App>| {
+                for _ in 0..5 {
+                    rt.frame(1. / 60.);
+                }
+            };
+            settle(&mut rt);
+            assert_eq!(rt.find("txs-head-status").is_some(), from == 1450.);
+            if visit_middle {
+                rt.update(|_, tx| tx.scroll_to_instant("txs-scroll", 0., 8500.));
+                settle(&mut rt);
+                assert!(rt.state.txs.visible_end.unwrap() > 50);
+                rt.update(|_, tx| tx.scroll_to_instant("txs-scroll", 0., 0.));
+                settle(&mut rt);
+            }
+            rt.set_viewport((to, 900.), 1.);
+            settle(&mut rt);
+            assert_eq!(rt.find("txs-head-status").is_some(), to == 1450.);
+            let height = rt
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some("txs-rows"))
+                .unwrap()
+                .rect[3];
+            assert!(height > 10000., "{height}");
+            height
+        };
+        // The narrow pair stays stacked with the same status/amount layout,
+        // but the wallet and date need a second line at the smaller width.
+        for (from, to) in [(560., 465.), (465., 560.), (1450., 560.), (560., 1450.)] {
+            assert_eq!(
+                extent(from, to, false),
+                extent(from, to, true),
+                "{from} to {to}"
+            );
+        }
+    }
+
+    #[test]
     fn chat_reflows_metrics_and_columns_without_changing_the_window() {
         let size = (1600., 1050.);
         let spec = rune::AppSpec::new(
@@ -1220,27 +1327,132 @@ mod switch_tests {
             assert_eq!(rt.find("txs-head-network").is_none(), open);
             assert!(rt.find("txs-head-status").is_some());
         }
-        rt.set_viewport((1040., 1050.), 1.);
+    }
+
+    #[test]
+    fn transaction_columns_follow_chat_expansion_and_text_scale() {
+        let size = (1600., 1050.);
+        let spec = rune::AppSpec::new(
+            "transactions",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Test".into(),
+                ..Default::default()
+            });
+            a.prefs.ai_features = true;
+            crate::assistant::hide_panel(a);
+            a.route = Route("/transactions".into());
+            a.txs.dash = Some(Default::default());
+            page(
+                a,
+                false,
+                json!([{"id":"a","date":"2026-01-02","account":"Cold storage",
+                "amountSat":123456789, "conf":0}]),
+            );
+        });
+        let mut original = None;
+        for open in [false, true, false] {
+            if crate::assistant::panel_shown(&rt.state) != open {
+                rt.click("sh-side-panel");
+            }
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+            assert_eq!(crate::assistant::panel_shown(&rt.state), open);
+            assert_eq!(rt.find("txs-head-network").is_none(), open);
+            assert!(rt.find("txs-head-status").is_some());
+            let width = rt
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some("txs-rows"))
+                .unwrap()
+                .rect[2];
+            if open {
+                assert!(width < original.unwrap());
+            } else {
+                assert_eq!(*original.get_or_insert(width), width);
+            }
+        }
+        for (popup, width) in [(Popup::NetworkHeader, 1030.), (Popup::StatusHeader, 620.)] {
+            rt.update(|a, _| a.txs.popup = Some(popup));
+            rt.frame(1. / 60.);
+            assert!(rt.state.txs.popup.is_some());
+            rt.set_viewport((width, size.1), 1.);
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+            assert!(rt.state.txs.popup.is_none());
+            rt.set_viewport(size, 1.);
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+        }
+        // Switching to a larger font at the same width must also drop optional columns.
         rt.update(|a, _| {
             a.prefs.lang = crate::i18n::Lang::De;
-            a.prefs.scale = 1.15;
-            crate::assistant::open_panel(a);
+            a.prefs.scale = 1.2;
         });
         for _ in 0..5 {
             rt.frame(1. / 60.);
         }
-        let els = rt.elements();
-        let rect = |k: &str| {
-            els.iter()
-                .find(|e| e.key.as_deref() == Some(k))
-                .unwrap_or_else(|| panic!("missing {k}"))
-                .rect
-        };
-        let amount = rect("txs-amt-a");
-        let action = rect("txs-rowmenu-a");
-        let dock = rect("asst-dock");
-        assert!(amount[1] > action[1] && amount[0] + amount[2] <= dock[0]);
-        assert!(rt.find("txs-filters").is_some());
+        assert!(rt.find("txs-head-network").is_none());
+
+        // Expand reclaims the dock and the card insets. Restore brings the dock back.
+        rt.set_viewport((1040., 1050.), 1.);
+        rt.update(|a, _| crate::assistant::open_panel(a));
+        for expanded in [false, true, false] {
+            if rt.state.txs.expanded != expanded {
+                // At the larger scale the dashboard can fill the window above the table.
+                rt.update(|_, tx| tx.scroll_into_view("txs-expand"));
+                rt.frame(1. / 60.);
+                rt.settle_all();
+                rt.frame(1. / 60.);
+                rt.click("txs-expand");
+            }
+            rt.frame(1. / 60.);
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.txs.expanded, expanded);
+            let els = rt.elements();
+            let rect = |k: &str| {
+                els.iter()
+                    .find(|e| e.key.as_deref() == Some(k))
+                    .unwrap_or_else(|| panic!("missing {k}"))
+                    .rect
+            };
+            let [x, _, w, _] = rect("txs-scroll");
+            let [left, _, width, _] = rect("txs-rows");
+            if expanded {
+                assert!(rt.find("asst-dock").is_none());
+                assert_eq!(rect("transactions-table")[2], w);
+            } else {
+                assert!(x + w <= rect("asst-dock")[0] + 1.);
+            }
+            assert_eq!((width - w).abs() < 1., expanded);
+            for k in [
+                "txs-amt-a",
+                "txs-rowmenu-a",
+                "txs-status-a",
+                "txs-sort-amount",
+                "txs-sort-date",
+            ] {
+                let [cx, _, cw, ch] = rect(k);
+                assert!(
+                    cw > 0. && ch > 0. && cx >= left - 1. && cx + cw <= left + width + 1.,
+                    "{k} outside row in expanded={expanded}"
+                );
+            }
+            if !expanded {
+                assert!(rect("txs-amt-a")[1] > rect("txs-rowmenu-a")[1]);
+            }
+            assert!(rt.find("txs-filters").is_some());
+            assert_eq!(rt.find("txs-head-status").is_some(), expanded);
+        }
     }
 
     #[test]

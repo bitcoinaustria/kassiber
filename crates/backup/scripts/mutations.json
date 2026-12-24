@@ -722,12 +722,22 @@
   {
     "id": "D-fingerprint-sidecars",
     "file": "crates/backup/src/desktop.rs",
-    "find": "for (_, target) in targets.iter().skip(1) {",
-    "replace": "for (_, target) in targets.iter().skip(8) {",
+    "find": "for (name, target) in targets.iter().skip(1) {",
+    "replace": "for (name, target) in targets.iter().skip(8) {",
     "expect_failing": [
       "fingerprint_pins_connection_project_database_sidecars_and_sqlite_generations"
     ],
-    "rule": "SQLite journals and all restore sidecars participate in the fingerprint."
+    "rule": "SQLite's WAL and rollback journal and all restore sidecars participate in the fingerprint."
+  },
+  {
+    "id": "D-fingerprint-shared-index",
+    "file": "crates/backup/src/desktop.rs",
+    "find": "if name.ends_with(\"-shm\") {",
+    "replace": "if name.ends_with(\"-gone\") {",
+    "expect_failing": [
+      "reading_the_book_keeps_a_preview_current_and_a_commit_does_not"
+    ],
+    "rule": "Reading alone never makes a restore preview out of date: SQLite's shared index stays out of the fingerprint."
   },
   {
     "id": "D-fingerprint-changes",

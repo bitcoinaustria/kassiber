@@ -38,16 +38,16 @@ pub const SHARED_ANSWERS: &str = "shared_answers";
 /// Opt-in book history for cooperating replicas.
 pub(crate) const REVISION_LOOKUP: &str = "book_revision_lookup";
 pub const BOOK_REVISIONS: &str = "book_revisions";
-/// Explicit Bitcoin account groups. Never a source of funds.
+/// Explicit local Bitcoin account groups.
 pub const BITCOIN_ACCOUNTS: &str = "bitcoin_accounts";
-/// Wallet-local label revisions and signature verification records.
+/// Signer names and saved signature checks.
 pub const BITCOIN_SIGNERS: &str = "bitcoin_signers";
 /// Concurrent offline proposals and wallet-local organization metadata.
 pub const BITCOIN_WORKSPACE: &str = "bitcoin_workspace";
 /// The original offline signing slot, kept for existing books.
 pub const BITCOIN_PROPOSALS: &str = "bitcoin_proposals";
-// A separate index-only group admits earlier books with signer events.
-// It joins on the next explicit signer write, never on a display read.
+/// Indexes for the signer table. A book whose table predates them gets them
+/// on its next signer write.
 const BITCOIN_SIGNER_LOOKUP: &str = "bitcoin_signer_lookup";
 /// Optional wallet checks, export history and key metadata.
 pub const BITCOIN_CHECKS: &str = "bitcoin_checks";
@@ -83,22 +83,15 @@ fn presence_object(group: &str) -> &'static str {
     GROUPS
         .iter()
         .find(|(name, _)| *name == group)
-        .map(|(_, table)| *table)
+        .map(|(_, object)| *object)
         .expect("known optional schema group")
 }
 
 /// Whether this book has started using `group`.
 pub fn present(conn: &Connection, group: &str) -> Result<bool> {
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type=? AND name=?)",
-        [
-            if matches!(group, BITCOIN_SIGNER_LOOKUP | REVISION_LOOKUP) {
-                "index"
-            } else {
-                "table"
-            },
-            presence_object(group),
-        ],
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?)",
+        [presence_object(group)],
         |r| r.get(0),
     )
     .map_err(map_sqlite_error)
@@ -189,10 +182,35 @@ pub(crate) fn expected_objects(conn: &Connection, manifest: &Value) -> Result<Va
 mod tests {
     use super::*;
 
-    fn book() -> (tempfile::TempDir, crate::Book) {
-        let root = tempfile::tempdir().unwrap();
-        let book = crate::Book::create(root.path(), None).unwrap();
-        (root, book)
+    #[test]
+    fn signer_checks_are_opt_in_atomic_and_admit_a_table_without_its_indexes() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        assert!(!present(conn, BITCOIN_SIGNERS).unwrap());
+        {
+            let tx = crate::write_transaction(conn).unwrap();
+            ensure(&tx, BITCOIN_SIGNERS).unwrap();
+        }
+        assert!(!present(conn, BITCOIN_SIGNERS).unwrap());
+        let write = || {
+            let tx = crate::write_transaction(conn).unwrap();
+            ensure(&tx, BITCOIN_SIGNERS).unwrap();
+            ensure(&tx, BITCOIN_SIGNERS).unwrap();
+            tx.commit().unwrap();
+            assert!(present(conn, BITCOIN_SIGNER_LOOKUP).unwrap());
+            crate::schema::verify(conn).unwrap();
+        };
+        write();
+        conn.execute_batch("DROP INDEX idx_bitcoin_signer_names")
+            .unwrap();
+        assert!(crate::schema::verify(conn).is_err(), "half an index group");
+        conn.execute_batch("DROP INDEX idx_bitcoin_signer_txid")
+            .unwrap();
+        crate::schema::verify(conn).unwrap();
+        write();
+        conn.execute_batch("DROP INDEX idx_bitcoin_signer_events_wallet")
+            .unwrap();
+        assert!(crate::schema::verify(conn).is_err());
     }
 
     #[test]
@@ -213,6 +231,12 @@ mod tests {
         conn.execute_batch("DROP INDEX idx_bitcoin_accounts_group")
             .unwrap();
         assert!(crate::schema::verify(conn).is_err());
+    }
+
+    fn book() -> (tempfile::TempDir, crate::Book) {
+        let root = tempfile::tempdir().unwrap();
+        let book = crate::Book::create(root.path(), None).unwrap();
+        (root, book)
     }
 
     #[test]
@@ -265,38 +289,6 @@ mod tests {
                 .unwrap(),
             0
         );
-    }
-
-    #[test]
-    fn signer_history_is_optional_atomic_and_checked_on_reopen() {
-        let (_root, book) = book();
-        let conn = book.connection();
-        assert!(!present(conn, BITCOIN_SIGNERS).unwrap());
-        {
-            let tx = crate::write_transaction(conn).unwrap();
-            ensure(&tx, BITCOIN_SIGNERS).unwrap();
-        }
-        assert!(!present(conn, BITCOIN_SIGNERS).unwrap());
-        let tx = crate::write_transaction(conn).unwrap();
-        ensure(&tx, BITCOIN_SIGNERS).unwrap();
-        ensure(&tx, BITCOIN_SIGNERS).unwrap();
-        tx.commit().unwrap();
-        crate::schema::verify(conn).unwrap();
-        assert!(present(conn, BITCOIN_SIGNER_LOOKUP).unwrap());
-        conn.execute_batch("DROP INDEX idx_bitcoin_signer_names")
-            .unwrap();
-        assert!(crate::schema::verify(conn).is_err());
-        conn.execute_batch("DROP INDEX idx_bitcoin_signer_txid")
-            .unwrap();
-        crate::schema::verify(conn).unwrap();
-        let tx = crate::write_transaction(conn).unwrap();
-        ensure(&tx, BITCOIN_SIGNERS).unwrap();
-        tx.commit().unwrap();
-        assert!(present(conn, BITCOIN_SIGNER_LOOKUP).unwrap());
-        crate::schema::verify(conn).unwrap();
-        conn.execute_batch("DROP INDEX idx_bitcoin_signer_events_wallet")
-            .unwrap();
-        assert!(crate::schema::verify(conn).is_err());
     }
 
     #[test]
@@ -404,6 +396,37 @@ mod tests {
         conn.execute_batch("DROP INDEX idx_merchant_evidence_links_transaction")
             .unwrap();
         assert!(crate::schema::verify(conn).is_err());
+    }
+
+    /// A book holding an unclassified movement is marked once, and still
+    /// opens in this build.
+    #[test]
+    fn an_unclassified_movement_marks_the_book_for_older_builds() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        let marked = || -> i64 {
+            let sql =
+                "SELECT count(*) FROM schema_migration_audits WHERE id='unclassified-movements-v1'";
+            conn.query_row(sql, [], |r| r.get(0)).unwrap()
+        };
+        let mark = || crate::semantics::mark_unclassified_movements(conn, "p");
+        conn.execute_batch(
+            "INSERT INTO workspaces(id,label,created_at) VALUES('ws','Main','2026-01-01');
+             INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','ws','Book','2026-01-01');
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w','ws','p','Kraken','kraken','2026-01-01');",
+        )
+        .unwrap();
+        mark().unwrap();
+        assert_eq!(marked(), 0);
+        conn.execute_batch(
+            "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,kind,raw_json,created_at)
+               VALUES('t','ws','p','w','f','2026-01-01T00:00:00Z','inbound','BTC',1,0,'unclassified_movement','{}','2026-01-01');",
+        )
+        .unwrap();
+        mark().unwrap();
+        mark().unwrap();
+        assert_eq!(marked(), 1);
+        crate::schema::verify(conn).unwrap();
     }
 
     /// Older Rust builds stay out of books with groups they do not know:

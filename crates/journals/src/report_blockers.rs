@@ -43,7 +43,6 @@ pub(crate) fn query(
     let mut statement = conn.prepare(sql)?;
     let names: Vec<String> = statement
         .column_names()
-        .iter()
         .map(|name| (*name).to_owned())
         .collect();
     let mut cursor = statement.query(params)?;
@@ -597,18 +596,37 @@ fn component_blocker(conn: &Connection, scope: &Scope<'_>) -> Result<Option<Valu
 /// still needs its price.
 pub fn rates_coverage(conn: &Connection, args: &Value) -> Result<Value> {
     kassiber_rates::coverage_settling(conn, args, &|profile, missing| {
-        match crate::loader::replaced_among(conn, profile, missing) {
-            Ok(replaced) => Ok(replaced),
-            Err(crate::loader::Error::Database(error)) => Err(sql_error(error)),
-            // Facts the hold stage would refuse settle nothing.
-            Err(_) => Ok(BTreeSet::new()),
-        }
+        replaced(conn, profile, missing)
     })
+}
+
+/// The coins whose transactions journal processing could not price from the
+/// cache, by the same rules: the book's own age limit, and no row that can
+/// never book.
+pub fn price_needs(conn: &Connection, profile: &str) -> Result<Vec<kassiber_rates::history::Need>> {
+    let window = kassiber_setup::book_settings::rate_age_minutes(conn, profile)? * 60_000_000;
+    kassiber_rates::history::needs(conn, profile, window, &|profile, missing| {
+        replaced(conn, profile, missing)
+    })
+}
+
+fn replaced(
+    conn: &Connection,
+    profile: &str,
+    missing: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    match crate::loader::replaced_among(conn, profile, missing) {
+        Ok(replaced) => Ok(replaced),
+        Err(crate::loader::Error::Database(error)) => Err(sql_error(error)),
+        // Facts the hold stage would refuse settle nothing.
+        Err(_) => Ok(BTreeSet::new()),
+    }
 }
 
 /// `build_report_blockers_snapshot(conn)` over the caller's workspace health
 /// and `build_rates_coverage_snapshot(conn, {"limit": 10})`.
 pub fn snapshot(conn: &Connection, health: Value, rates_coverage: Value) -> Result<Value> {
+    let mut twice = vec![];
     let mut blockers = Vec::new();
     let mut custody_quantity = unavailable_custody_quantity();
     let profile = val(&health, "profile");
@@ -734,6 +752,56 @@ pub fn snapshot(conn: &Connection, health: Value, rates_coverage: Value) -> Resu
             set(&mut item, "repair_preview", repair_preview);
             blockers.push(item);
         }
+        let conflicts = kassiber_wallets::counted(conn, &profile_id)?.conflicts;
+        if !conflicts.is_empty() {
+            let mut item = blocker(
+                "wallet_twice_conflict",
+                "blocking",
+                "Two entries of one wallet disagree",
+                s(format!(
+                    "{} transaction(s) are classified, priced or reviewed in one entry and not the same way in the other. State them alike in both, or clear one.",
+                    conflicts.len()
+                )),
+                "ui.transactions.list",
+            );
+            let ids = conflicts.iter().take(20).map(|id| s(id.as_str())).collect();
+            set(&mut item, "transaction_ids", Value::List(ids));
+            blockers.push(item);
+        }
+        for double in kassiber_wallets::duplicate_wallets(conn, &profile_id)? {
+            let label = |key: &str| double[key].as_str().unwrap_or_default().to_owned();
+            // Neither falsifies a report: what both have counts once, and
+            // receipts alone may belong to two wallets paid together.
+            let (title, says) = if double["certain"] == true {
+                (
+                    "A wallet is in the book twice",
+                    "are one wallet. What both have counts once. Merge them to keep one entry.",
+                )
+            } else {
+                (
+                    "A wallet may be in the book twice",
+                    "received exactly the same payments. If they are one wallet, merge them.",
+                )
+            };
+            let mut item = blocker(
+                "wallet_twice",
+                "warning",
+                title,
+                s(format!(
+                    "'{}' and '{}' {says}",
+                    label("same_as"),
+                    label("wallet"),
+                )),
+                "ui.wallets.merge",
+            );
+            set(
+                &mut item,
+                "wallets",
+                kassiber_custody::codec::from_json(&double)
+                    .map_err(|error| AppError::new("internal_error", error.to_string()))?,
+            );
+            twice.push(item);
+        }
         if truthy(&val(&journals, "needs_processing")) {
             let edits = int(&val(&edit_stale, "edit_count"))?;
             let reason = val(&journals, "reason");
@@ -832,6 +900,9 @@ pub fn snapshot(conn: &Connection, health: Value, rates_coverage: Value) -> Resu
         }
     }
     let mut warnings = val(&custody_quantity, "warnings");
+    if let Value::List(items) = &mut warnings {
+        items.extend(twice);
+    }
     if profile != Value::Null {
         let profile_id = py_str(&val(&profile, "id"));
         if let Some(item) = balance_checkpoint_warning(conn, &profile_id)? {

@@ -44,7 +44,7 @@ impl Default for MenuTarget {
 }
 
 /// The tile grid at a page width: columns from the width (four at the 1440 pt window, six from
-/// the 1920 pt one, two at the 980 pt minimum), one gutter, and a height per row. A row is as
+/// the 1920 pt one, down to one beside a wide dock), one gutter, and a height per row. A row is as
 /// tall as the tallest content of the one-row tiles that start in it (each widget says what it
 /// needs, [`natural_h`]), never taller than the square-ish base row; a row only taller tiles
 /// cross keeps the base height.
@@ -68,7 +68,8 @@ impl Geo {
     pub fn new(tk: &Tk, width: f32) -> Geo {
         // The app's card gap (`Tk::card_gap`) between tiles, across and down.
         let gap = tk.card_gap();
-        // A single column on narrow pages, otherwise an even count, so two Medium tiles always fill a row and nothing strands a column.
+        // Use one column when the dock leaves too little room for a pair.
+        // Otherwise use an even count so two Medium tiles always fill a row.
         // Six columns from a 1 510 pt page (the 1 920 pt window, or 1 728 pt with the sidebar
         // collapsed), so the default's right column of Recent transactions over Holdings by
         // Source holds wherever a tile can stay at least 15 rem wide.
@@ -693,7 +694,6 @@ fn widget_entries(app: &App, tk: &Tk, id: WidgetId) -> Vec<Entry> {
             t("overview:treasury.expandChart"),
             |a| {
                 a.chart.expanded = true;
-                a.chart.inspect_col = None;
             },
         )),
         // Needs attention with nothing in it (seen only while editing): nowhere to go.

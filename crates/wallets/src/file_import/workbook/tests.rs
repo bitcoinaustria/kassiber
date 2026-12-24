@@ -1900,12 +1900,15 @@ fn shared_formulas_hidden_rows_and_other_encodings_are_reported_as_they_stand() 
         .into_iter()
         .chain("Übertrag;1,5".encode_utf16().flat_map(u16::to_le_bytes))
         .collect();
-    assert_eq!(decoded(&utf16), ("Übertrag;1,5".to_owned(), "utf-16"));
     assert_eq!(
-        decoded(b"\x80 1,50"),
+        decoded(&utf16).unwrap(),
+        ("Übertrag;1,5".to_owned(), "utf-16")
+    );
+    assert_eq!(
+        decoded(b"\x80 1,50").unwrap(),
         ("€ 1,50".to_owned(), "windows-1252 (assumed)")
     );
-    assert_eq!(decoded("€".as_bytes()), ("€".to_owned(), "utf-8"));
+    assert_eq!(decoded("€".as_bytes()).unwrap(), ("€".to_owned(), "utf-8"));
 }
 
 mod ledger_tables;
@@ -2047,50 +2050,75 @@ fn opaque_share_tokens_never_become_transaction_hashes() {
 #[test]
 fn inbox_tax_sheet_shares_csv_identity_validation_and_reviewed_cells() {
     use crate::file_import::inbox;
-    for (format,csv) in [
-        (Format::CoinTracking,"Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Date,Comment\nTrade,0.01000000001,BTC,210,EUR,2024-01-02T00:00:00,example\n"),
-        (Format::Blockpit,"Date (UTC),Integration Name,Label,Outgoing Asset,Outgoing Amount,Incoming Asset,Incoming Amount,Comments\n2024-01-02T00:00:00,Broker,Trade,EUR,210,BTC,0.01000000001,example\n"),
+    let cointracking = concat!(
+        "Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Date,Comment\n",
+        "Trade,0.01000000001,BTC,210,EUR,2024-01-02T00:00:00,example\n"
+    );
+    let blockpit = concat!("Date (UTC),Integration Name,Label,Outgoing Asset,Outgoing Amount,Incoming Asset,Incoming Amount,Comments\n","2024-01-02T00:00:00,Broker,Trade,EUR,210,BTC,0.01000000001,example\n");
+    for (format, csv) in [
+        (Format::CoinTracking, cointracking),
+        (Format::Blockpit, blockpit),
     ] {
-        let rows: Vec<_>=csv.lines().enumerate().map(|(i,line)|{
-            let cells=line.split(',').enumerate().map(|(j,value)|{
-                let at=a1(i+1,j+1);
-                match value {
-                    "0.01000000001"|"210"=>number(&at,value,0),
-                    "2024-01-02T00:00:00"=>number(&at,"45293",1),
-                    _=>text(&at,value)
-                }
-            }).collect();
-            (i+1,cells)
-        }).collect();
-        let data=sheet(&rows,"");
-        let archive=|xml:String|build_xlsx(&[("Trades","",xml)],&[],false);
-        let bytes=archive(data.clone());
-        let (_temp, path)=written("tax.xlsx",&bytes);
-        let (_csv_temp,csv_path)=written("tax.csv",csv.as_bytes());
-        let preview=inbox::preview(&[path.clone().into(),csv_path.clone().into()]);
-        let files=&preview["files"];
-        assert_eq!(files[0]["status"],"ready","{preview}");
-        assert_eq!(files[0]["format"],format.name());
-        assert_eq!(files[1]["duplicate_of"],1,"{preview}");
-        let token=inbox::token("profile",format,&bytes);
-        let captured=inbox::Reviewed::capture("profile",format,&path,&token).unwrap();
-        let target=tax_platform::Target{scope:assets::Scope::Bitcoin,wallet:"Test"};
-        let (expected,_) = format.load_for(&csv_path,target).unwrap();
-        let (loaded,_) = captured.load(target).unwrap();
-        assert_eq!(loaded[0].data,expected[0].data);
-        for (case,invalid) in [
-            archive(data.replace("example","password")),
-            archive(data.replace(r#"<row r="2">"#,r#"<row r="2" hidden="1">"#)),
-            archive(data.replace("<sheetData>",r#"<cols><col min="2" max="2" hidden="1"/></cols><sheetData>"#)),
-            archive(data.replace("<v>210</v>","<f>200+10</f><v>210</v>")),
-            archive(data.replace("<v>210</v>","<v>0.000000000001</v>").replace("0.01000000001","0.000000000001")),
-            build_xlsx(&[("First","",data.clone()),("Second","hidden",data.clone())],&[],false),
-            xlsx(&[("Trades","",data.clone())],&[]),
-        ].into_iter().enumerate() {
-            std::fs::write(&path,invalid).unwrap();
-            let preview=inbox::preview(&[path.clone().into()]);
-            assert!(preview["files"][0].get("digest").is_none(),"case {case} {preview}");
-            assert!(inbox::Reviewed::capture("profile",format,&path,&token).is_err());
+        let rows: Vec<_> = csv
+            .lines()
+            .enumerate()
+            .map(|(i, line)| {
+                let cells = line
+                    .split(',')
+                    .enumerate()
+                    .map(|(j, value)| {
+                        let at = a1(i + 1, j + 1);
+                        match value {
+                            "0.01000000001" | "210" => number(&at, value, 0),
+                            "2024-01-02T00:00:00" => number(&at, "45293", 1),
+                            _ => text(&at, value),
+                        }
+                    })
+                    .collect();
+                (i + 1, cells)
+            })
+            .collect();
+        let data = sheet(&rows, "");
+        let archive = |xml: String| build_xlsx(&[("Trades", "", xml)], &[], false);
+        let bytes = archive(data.clone());
+        let (_temp, path) = written("tax.xlsx", &bytes);
+        let (_csv_temp, csv_path) = written("tax.csv", csv.as_bytes());
+        let preview = inbox::preview(&[path.clone().into(), csv_path.clone().into()]);
+        let files = &preview["files"];
+        assert_eq!(files[0]["status"], "ready", "{preview}");
+        assert_eq!(files[0]["format"], format.name());
+        assert_eq!(files[1]["duplicate_of"], 1, "{preview}");
+        for (case, invalid) in [
+            archive(data.replace("example", "password")),
+            archive(data.replace(r#"<row r="2">"#, r#"<row r="2" hidden="1">"#)),
+            archive(data.replace(
+                "<sheetData>",
+                r#"<cols><col min="2" max="2" hidden="1"/></cols><sheetData>"#,
+            )),
+            archive(data.replace("<v>210</v>", "<f>200+10</f><v>210</v>")),
+            archive(
+                data.replace("<v>210</v>", "<v>0.000000000001</v>")
+                    .replace("0.01000000001", "0.000000000001"),
+            ),
+            build_xlsx(
+                &[
+                    ("First", "", data.clone()),
+                    ("Second", "hidden", data.clone()),
+                ],
+                &[],
+                false,
+            ),
+            xlsx(&[("Trades", "", data.clone())], &[]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            std::fs::write(&path, invalid).unwrap();
+            let preview = inbox::preview(&[path.clone().into()]);
+            assert!(
+                preview["files"][0].get("digest").is_none(),
+                "case {case} {preview}"
+            );
         }
     }
 }

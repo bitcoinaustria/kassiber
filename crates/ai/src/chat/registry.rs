@@ -208,10 +208,10 @@ impl ActiveChats {
         }
     }
 
-    /// `provider_session(...)`: the cursor recorded for this chat session
-    /// and provider, only while the visible history is the one it saw. A
-    /// request with no resumable branch (`None`) resumes nothing.
-    pub fn provider_session(
+    /// Only one turn can resume a native session. A concurrent turn must
+    /// not inherit hidden tool results, even if both start from the same
+    /// visible history. Only a successful single-book turn returns a cursor.
+    pub fn take_provider_session(
         &self,
         chat_session_id: Option<&str>,
         provider: &str,
@@ -219,20 +219,16 @@ impl ActiveChats {
     ) -> Option<String> {
         let chat_session_id = chat_session_id.filter(|id| !id.is_empty())?;
         let fingerprint = fingerprint?;
-        let state = self.lock();
-        let (cursor, recorded) = state
+        let mut state = self.lock();
+        let key = (chat_session_id.to_owned(), provider.to_owned());
+        let (_, recorded) = state.provider_sessions.get(&key)?;
+        if recorded != fingerprint {
+            return None;
+        }
+        state
             .provider_sessions
-            .get(&(chat_session_id.to_owned(), provider.to_owned()))?;
-        (recorded.as_str() == fingerprint).then(|| cursor.clone())
-    }
-
-    /// A native session can retain hidden tool results beyond the visible
-    /// transcript. Retire the handle before disclosing a second book, even
-    /// when the provider leg subsequently fails or the user cancels.
-    pub(super) fn retire_provider_session(&self, session: &str, provider: &str) {
-        self.lock()
-            .provider_sessions
-            .remove(&(session.to_owned(), provider.to_owned()));
+            .remove(&key)
+            .map(|(cursor, _)| cursor)
     }
 
     /// `remember_provider_session(...)`.
@@ -397,29 +393,30 @@ mod tests {
         let chats = ActiveChats::default();
         chats.remember_provider_session(Some("s1"), "codex", Some("cursor-1"), "fp-a");
         assert_eq!(
-            chats
-                .provider_session(Some("s1"), "codex", Some("fp-a"))
-                .as_deref(),
-            Some("cursor-1")
-        );
-        assert_eq!(
-            chats.provider_session(Some("s1"), "codex", Some("fp-b")),
+            chats.take_provider_session(Some("s1"), "codex", Some("fp-b")),
             None
         );
         assert_eq!(
-            chats.provider_session(Some("s1"), "claude", Some("fp-a")),
+            chats.take_provider_session(Some("s1"), "claude", Some("fp-a")),
             None
         );
-        assert_eq!(chats.provider_session(None, "codex", Some("fp-a")), None);
+        assert_eq!(
+            chats.take_provider_session(None, "codex", Some("fp-a")),
+            None
+        );
         // A request of another shape resumes nothing.
-        assert_eq!(chats.provider_session(Some("s1"), "codex", None), None);
+        assert_eq!(chats.take_provider_session(Some("s1"), "codex", None), None);
         chats.remember_provider_session(None, "codex", Some("cursor-2"), "fp-a");
         chats.remember_provider_session(Some("s1"), "codex", None, "fp-c");
         assert_eq!(
             chats
-                .provider_session(Some("s1"), "codex", Some("fp-a"))
+                .take_provider_session(Some("s1"), "codex", Some("fp-a"))
                 .as_deref(),
             Some("cursor-1")
+        );
+        assert_eq!(
+            chats.take_provider_session(Some("s1"), "codex", Some("fp-a")),
+            None
         );
     }
 }

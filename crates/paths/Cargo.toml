@@ -13,7 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", features = ["user", "fs"] }
+nix = { version = "0.30", features = ["user", "fs", "dir"] }
 
 [target.'cfg(windows)'.dependencies]
 tempfile = "3"

@@ -51,9 +51,9 @@ fn hold_writer(f: &Fixture, release: impl FnOnce() + Send + 'static) -> thread::
 
 #[test]
 fn setup_writes_wait_for_a_held_writer() {
-    let f = Fixture::seed();
+    let mut f = Fixture::seed();
     f.book
-        .connection()
+        .connection_mut()
         .busy_handler(Some(count_write_wait))
         .unwrap();
     let profile = || {
@@ -97,9 +97,9 @@ fn setup_writes_wait_for_a_held_writer() {
 
 #[test]
 fn setup_reads_do_not_wait_behind_a_writer() {
-    let f = Fixture::seed();
+    let mut f = Fixture::seed();
     f.book
-        .connection()
+        .connection_mut()
         .busy_handler(Some(count_read_wait))
         .unwrap();
     let (release, released) = mpsc::channel::<()>();

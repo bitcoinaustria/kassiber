@@ -2,6 +2,7 @@ use super::super::{field, fields, list, AnalysisIndex, Text};
 use super::*;
 use crate::publication::wallet::{Sources, SystemSources};
 use kassiber_pyjson::Value as Py;
+use std::collections::HashSet;
 
 fn first(conn: &Connection, sql: &str, params: impl Params) -> Result<Value, AppError> {
     Ok(read(conn, sql, params)?
@@ -120,8 +121,10 @@ fn assembled_builder<'a>(
     conn: &'a Connection,
     profile: &str,
     sources: &Contributions,
+    base_occurrences: &OccurrenceResolver<'a>,
 ) -> Result<ObservationBuilder<'a>, AppError> {
-    let mut builder = ObservationBuilder::read(conn, profile)?;
+    let mut builder =
+        ObservationBuilder::with_occurrences(conn, profile, base_occurrences.clone_base());
     for ((table, _), row) in sources {
         apply(&mut builder, PHYSICAL[*table], row)?;
     }
@@ -134,6 +137,8 @@ fn assemble(
     mut core: BTreeSet<String>,
     tables: &BTreeSet<String>,
     full: bool,
+    preloaded_sources: Option<Contributions>,
+    base_occurrences: &OccurrenceResolver<'_>,
 ) -> Result<(AnalysisIndex, BTreeSet<String>), AppError> {
     if !full {
         for node in core.clone().iter().filter(|node| node.contains(":out:")) {
@@ -148,12 +153,19 @@ fn assemble(
             );
         }
     }
-    let mut sources = contributors(conn, profile, if full { None } else { Some(&core) })?;
-    let mut builder = assembled_builder(conn, profile, &sources)?;
+    let mut sources = match preloaded_sources {
+        Some(sources) => sources,
+        None => contributors(conn, profile, if full { None } else { Some(&core) })?,
+    };
+    let mut builder = assembled_builder(conn, profile, &sources, base_occurrences)?;
     if full {
         core.extend(builder.nodes.keys().cloned());
     }
-    for row in read(conn,"SELECT source,target FROM chain_index_edges WHERE profile_id=? AND json_extract(payload_json,'$.kind')='custody'",[profile])? { core.extend([text(&row["source"]),text(&row["target"])]); }
+    if !full {
+        for row in read(conn,"SELECT source,target FROM chain_index_edges WHERE profile_id=? AND json_extract(payload_json,'$.kind')='custody'",[profile])? {
+            core.extend([text(&row["source"]),text(&row["target"])]);
+        }
+    }
     relations(conn, profile, tables, &mut builder)?;
     for edge in builder
         .edges
@@ -162,70 +174,76 @@ fn assemble(
     {
         core.extend([text(&edge["source"]), text(&edge["target"])]);
     }
-    let more = contributors(conn, profile, Some(&core))?;
-    if more.keys().any(|key| !sources.contains_key(key)) {
-        sources.extend(more);
-        builder = assembled_builder(conn, profile, &sources)?;
-        relations(conn, profile, tables, &mut builder)?;
-    }
-    let context: Vec<_> = builder
-        .nodes
-        .keys()
-        .filter(|id| !core.contains(*id))
-        .cloned()
-        .collect();
-    for id in context {
-        let stored = first(
-            conn,
-            "SELECT payload_json,output_json FROM chain_index_nodes WHERE profile_id=? AND id=?",
-            params![profile, id],
-        )?;
-        if !stored.is_null() {
-            builder.restore_node(&id, parse(&stored["payload_json"])?);
-            if !stored["output_json"].is_null() {
-                builder.restore_output(&id, parse(&stored["output_json"])?);
-            }
+    if !full {
+        let more = contributors(conn, profile, Some(&core))?;
+        if more.keys().any(|key| !sources.contains_key(key)) {
+            sources.extend(more);
+            builder = assembled_builder(conn, profile, &sources, base_occurrences)?;
+            relations(conn, profile, tables, &mut builder)?;
         }
-    }
-    let endpoints: BTreeSet<_> = builder
-        .edges
-        .values()
-        .flat_map(|edge| [text(&edge["source"]), text(&edge["target"])])
-        .collect();
-    for id in endpoints {
-        if !builder.nodes.contains_key(&id) {
+        let context: Vec<_> = builder
+            .nodes
+            .keys()
+            .filter(|id| !core.contains(*id))
+            .cloned()
+            .collect();
+        for id in context {
             let stored = first(
                 conn,
-                "SELECT payload_json FROM chain_index_nodes WHERE profile_id=? AND id=?",
+                "SELECT payload_json,output_json FROM chain_index_nodes WHERE profile_id=? AND id=?",
                 params![profile, id],
             )?;
             if !stored.is_null() {
                 builder.restore_node(&id, parse(&stored["payload_json"])?);
+                if !stored["output_json"].is_null() {
+                    builder.restore_output(&id, parse(&stored["output_json"])?);
+                }
+            }
+        }
+        let endpoints: BTreeSet<_> = builder
+            .edges
+            .values()
+            .flat_map(|edge| [text(&edge["source"]), text(&edge["target"])])
+            .collect();
+        for id in endpoints {
+            if !builder.nodes.contains_key(&id) {
+                let stored = first(
+                    conn,
+                    "SELECT payload_json FROM chain_index_nodes WHERE profile_id=? AND id=?",
+                    params![profile, id],
+                )?;
+                if !stored.is_null() {
+                    builder.restore_node(&id, parse(&stored["payload_json"])?);
+                }
+            }
+        }
+        for (id, edge) in &mut builder.edges {
+            let output = match edge["kind"].as_str() {
+                Some("creates") => Some(text(&edge["target"])),
+                Some("spends") => Some(text(&edge["source"])),
+                _ => None,
+            };
+            if output.is_some_and(|output| !core.contains(&output)) {
+                let stored = first(
+                    conn,
+                    "SELECT payload_json FROM chain_index_edges WHERE profile_id=? AND id=?",
+                    params![profile, id],
+                )?;
+                if !stored.is_null() {
+                    *edge = parse(&stored["payload_json"])?;
+                }
             }
         }
     }
-    for (id, edge) in &mut builder.edges {
-        let output = match edge["kind"].as_str() {
-            Some("creates") => Some(text(&edge["target"])),
-            Some("spends") => Some(text(&edge["source"])),
-            _ => None,
-        };
-        if output.is_some_and(|output| !core.contains(&output)) {
-            let stored = first(
-                conn,
-                "SELECT payload_json FROM chain_index_edges WHERE profile_id=? AND id=?",
-                params![profile, id],
-            )?;
-            if !stored.is_null() {
-                *edge = parse(&stored["payload_json"])?;
-            }
-        }
-    }
-    Ok((builder.finish()?, core))
+    Ok((builder.finish_for_durable()?, core))
 }
 
 fn encode_py(value: &Py) -> Result<String, AppError> {
-    encoded(&Value::from_py(value))
+    kassiber_pyjson::dumps(
+        value,
+        &Options::new().sort_keys(true).compact().allow_nan(false),
+    )
+    .map_err(|_| super::super::invalid())
 }
 fn optional(value: &Py) -> Result<Option<String>, AppError> {
     if value == &Py::Null {
@@ -235,102 +253,130 @@ fn optional(value: &Py) -> Result<Option<String>, AppError> {
     }
 }
 
+fn py_dict_index(value: &Py) -> HashMap<&str, &Py> {
+    fields(value).collect()
+}
+
 fn save(
     conn: &Connection,
     profile: &str,
     index: &AnalysisIndex,
     core: &BTreeSet<String>,
+    full: bool,
 ) -> Result<(), AppError> {
     let public = index.observer("public")?;
     let owner = index.snapshot();
     let public = public.snapshot();
+    let owner_nodes = py_dict_index(field(owner, "nodes"));
+    let public_nodes = py_dict_index(field(public, "nodes"));
+    let owner_tx_facts = py_dict_index(field(owner, "transaction_facts"));
+    let public_tx_facts = py_dict_index(field(public, "transaction_facts"));
+    let owner_out_facts = py_dict_index(field(owner, "output_facts"));
+    let public_out_facts = py_dict_index(field(public, "output_facts"));
+    let public_edges = py_dict_index(field(public, "edges"));
+    let profile_seeds: HashSet<&str> = list(field(owner, "profile_seeds"))
+        .iter()
+        .filter_map(Text::as_str)
+        .collect();
     for id in core {
-        write(
-            conn,
-            "DELETE FROM chain_index_nodes WHERE profile_id=? AND id=?",
-            params![profile, id],
-        )
-        .map_err(database_error)?;
-        write(
-            conn,
-            "DELETE FROM chain_index_aliases WHERE profile_id=? AND node_id=?",
-            params![profile, id],
-        )
-        .map_err(database_error)?;
-        write(
-            conn,
-            "DELETE FROM chain_index_edges WHERE profile_id=? AND (source=? OR target=?)",
-            params![profile, id, id],
-        )
-        .map_err(database_error)?;
-        for finding in read(
-            conn,
-            "SELECT finding_id FROM chain_index_finding_nodes WHERE profile_id=? AND node_id=?",
-            params![profile, id],
-        )? {
-            let ident = text(&finding["finding_id"]);
-            let stored = first(
+        if !full {
+            write(
                 conn,
-                "SELECT payload_json FROM chain_index_findings WHERE profile_id=? AND id=?",
-                params![profile, ident],
-            )?;
-            if !stored.is_null()
-                && parse(&stored["payload_json"])?["node_ids"]
-                    .as_array()
-                    .and_then(|ids| ids.first())
-                    .is_some_and(|first| !core.contains(&text(first)))
-            {
-                continue;
+                "DELETE FROM chain_index_nodes WHERE profile_id=? AND id=?",
+                params![profile, id],
+            )
+            .map_err(database_error)?;
+            write(
+                conn,
+                "DELETE FROM chain_index_aliases WHERE profile_id=? AND node_id=?",
+                params![profile, id],
+            )
+            .map_err(database_error)?;
+            write(
+                conn,
+                "DELETE FROM chain_index_edges WHERE profile_id=? AND (source=? OR target=?)",
+                params![profile, id, id],
+            )
+            .map_err(database_error)?;
+            for finding in read(
+                conn,
+                "SELECT finding_id FROM chain_index_finding_nodes WHERE profile_id=? AND node_id=?",
+                params![profile, id],
+            )? {
+                let ident = text(&finding["finding_id"]);
+                let stored = first(
+                    conn,
+                    "SELECT payload_json FROM chain_index_findings WHERE profile_id=? AND id=?",
+                    params![profile, ident],
+                )?;
+                if !stored.is_null()
+                    && parse(&stored["payload_json"])?["node_ids"]
+                        .as_array()
+                        .and_then(|ids| ids.first())
+                        .is_some_and(|first| !core.contains(&text(first)))
+                {
+                    continue;
+                }
+                write(
+                    conn,
+                    "DELETE FROM chain_index_findings WHERE profile_id=? AND id=?",
+                    params![profile, ident],
+                )
+                .map_err(database_error)?;
+                write(
+                    conn,
+                    "DELETE FROM chain_index_finding_nodes WHERE profile_id=? AND finding_id=?",
+                    params![profile, ident],
+                )
+                .map_err(database_error)?;
             }
-            write(
-                conn,
-                "DELETE FROM chain_index_findings WHERE profile_id=? AND id=?",
-                params![profile, ident],
-            )
-            .map_err(database_error)?;
-            write(
-                conn,
-                "DELETE FROM chain_index_finding_nodes WHERE profile_id=? AND finding_id=?",
-                params![profile, ident],
-            )
-            .map_err(database_error)?;
         }
-        let node = field(field(owner, "nodes"), id);
-        if node != &Py::Null {
-            let values = [
-                node,
-                field(field(public, "nodes"), id),
-                field(field(owner, "transaction_facts"), id),
-                field(field(public, "transaction_facts"), id),
-                field(field(owner, "output_facts"), id),
-                field(field(public, "output_facts"), id),
-            ]
-            .into_iter()
-            .map(optional)
-            .collect::<Result<Vec<_>, _>>()?;
-            write(
-                conn,
-                "INSERT INTO chain_index_nodes VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                params![
-                    profile,
-                    id,
-                    values[0],
-                    values[1],
-                    values[2],
-                    values[3],
-                    values[4],
-                    values[5],
-                    i64::from(list(field(owner, "profile_seeds")).contains(&Py::from(id.as_str()))),
-                    field(node, "status").as_str(),
-                    field(node, "kind").as_str(),
-                    i64::from(kassiber_envelope::truthy(field(
-                        field(field(owner, "transaction_facts"), id),
-                        "complete"
-                    )))
-                ],
-            )
-            .map_err(database_error)?;
-        }
+        let Some(&node) = owner_nodes.get(id.as_str()) else {
+            continue;
+        };
+        let tx_fact = owner_tx_facts
+            .get(id.as_str())
+            .copied()
+            .unwrap_or(&Py::Null);
+        let values = [
+            node,
+            public_nodes.get(id.as_str()).copied().unwrap_or(&Py::Null),
+            tx_fact,
+            public_tx_facts
+                .get(id.as_str())
+                .copied()
+                .unwrap_or(&Py::Null),
+            owner_out_facts
+                .get(id.as_str())
+                .copied()
+                .unwrap_or(&Py::Null),
+            public_out_facts
+                .get(id.as_str())
+                .copied()
+                .unwrap_or(&Py::Null),
+        ]
+        .into_iter()
+        .map(optional)
+        .collect::<Result<Vec<_>, _>>()?;
+        write(
+            conn,
+            "INSERT INTO chain_index_nodes VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                profile,
+                id,
+                values[0],
+                values[1],
+                values[2],
+                values[3],
+                values[4],
+                values[5],
+                i64::from(profile_seeds.contains(id.as_str())),
+                field(node, "status").as_str(),
+                field(node, "kind").as_str(),
+                i64::from(kassiber_envelope::truthy(field(tx_fact, "complete")))
+            ],
+        )
+        .map_err(database_error)?;
     }
     for (id, edge) in fields(field(owner, "edges")) {
         let source = field(edge, "source")
@@ -339,7 +385,7 @@ fn save(
         let target = field(edge, "target")
             .as_str()
             .ok_or_else(super::super::invalid)?;
-        if core.contains(source) || core.contains(target) {
+        if full || core.contains(source) || core.contains(target) {
             write(
                 conn,
                 "INSERT OR REPLACE INTO chain_index_edges VALUES(?,?,?,?,?,?)",
@@ -349,7 +395,7 @@ fn save(
                     source,
                     target,
                     encode_py(edge)?,
-                    optional(field(field(public, "edges"), id))?
+                    optional(public_edges.get(id).copied().unwrap_or(&Py::Null))?
                 ],
             )
             .map_err(database_error)?;
@@ -363,25 +409,22 @@ fn save(
             let kassiber_pyjson::Key::Str(alias) = alias else {
                 return Err(super::super::invalid());
             };
+            let alias_str = alias.as_str().ok_or_else(super::super::invalid)?;
             for id in list(ids)
                 .iter()
                 .filter_map(Text::as_str)
-                .filter(|id| core.contains(*id))
+                .filter(|id| full || core.contains(*id))
             {
                 write(
                     conn,
                     "INSERT OR IGNORE INTO chain_index_aliases VALUES(?,?,?,?)",
-                    params![
-                        profile,
-                        observer,
-                        alias.as_str().ok_or_else(super::super::invalid)?,
-                        id
-                    ],
+                    params![profile, observer, alias_str, id],
                 )
                 .map_err(database_error)?;
             }
         }
-        for (id, node) in fields(field(view, "nodes")).filter(|(id, _)| core.contains(*id)) {
+        for (id, node) in fields(field(view, "nodes")).filter(|(id, _)| full || core.contains(*id))
+        {
             let kind = field(node, "kind").as_str();
             if matches!(kind, Some("transaction" | "output")) {
                 let alias = format!(
@@ -409,7 +452,9 @@ fn save(
             }
         }
     }
-    write(conn, "DELETE FROM chain_index_findings WHERE profile_id=? AND json_array_length(json_extract(payload_json,'$.node_ids'))=0",[profile]).map_err(database_error)?;
+    if !full {
+        write(conn, "DELETE FROM chain_index_findings WHERE profile_id=? AND json_array_length(json_extract(payload_json,'$.node_ids'))=0",[profile]).map_err(database_error)?;
+    }
     let public_findings: BTreeMap<_, _> = list(field(public, "findings"))
         .iter()
         .map(|v| (field(v, "id").as_str().unwrap(), v))
@@ -681,8 +726,15 @@ pub fn synchronize_with_sources(
             .map_err(database_error)?;
         }
     }
+    let base_occurrences = OccurrenceResolver::read(conn, profile)?;
+    let wallets = if tables.contains("wallets") {
+        Some(preload_wallets(conn)?)
+    } else {
+        None
+    };
+    let mut preloaded_sources = full.then(Contributions::new);
     let mut changed = full || expired || OVERLAYS.iter().any(|table| dirty.contains_key(*table));
-    for table in PHYSICAL {
+    for (position, table) in PHYSICAL.into_iter().enumerate() {
         if !tables.contains(table) {
             continue;
         }
@@ -699,7 +751,7 @@ pub fn synchronize_with_sources(
         let mut selected = keys
             .cloned()
             .unwrap_or_else(|| rows.keys().copied().collect());
-        if keys.is_none() {
+        if keys.is_none() && !full {
             for row in read(
                 conn,
                 "SELECT source_key FROM chain_index_sources WHERE profile_id=? AND source_table=?",
@@ -710,13 +762,20 @@ pub fn synchronize_with_sources(
         }
         changed |= !selected.is_empty();
         for key in selected {
-            core.extend(contribute(
+            let (nodes, stored_row) = contribute_with_context(
                 conn,
                 profile,
                 table,
                 key,
                 rows.get(&key).cloned(),
-            )?);
+                wallets.as_ref(),
+                &base_occurrences,
+                full,
+            )?;
+            core.extend(nodes);
+            if let (Some(sources), Some(stored_row)) = (&mut preloaded_sources, stored_row) {
+                sources.insert((position, key), stored_row);
+            }
         }
     }
     if !changed {
@@ -729,8 +788,16 @@ pub fn synchronize_with_sources(
         state["watermark"] = json!(watermark);
         return Ok(state.py());
     }
-    let (index, core) = assemble(conn, profile, core, &tables, full)?;
-    save(conn, profile, &index, &core)?;
+    let (index, core) = assemble(
+        conn,
+        profile,
+        core,
+        &tables,
+        full,
+        preloaded_sources,
+        &base_occurrences,
+    )?;
+    save(conn, profile, &index, &core, full)?;
     let mut coverage = Value::from_py(field(index.snapshot(), "coverage"));
     coverage["source_rows"] = json!({});
     for table in ["wallets"].into_iter().chain(PHYSICAL).chain([

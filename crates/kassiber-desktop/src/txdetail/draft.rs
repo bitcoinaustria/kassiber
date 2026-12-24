@@ -96,6 +96,35 @@ pub fn btc_amount(v: f64) -> String {
     format!("{v:.8} BTC")
 }
 
+/// Older transaction rows omitted the asset on Bitcoin payments.
+pub fn asset(r: &Value) -> &str {
+    match s(r, "asset").trim() {
+        "" => "BTC",
+        "LBTC" => "L-BTC",
+        code => code,
+    }
+}
+
+/// The desktop row expresses every asset in sat-sized units, down to 0.001.
+/// Preserve that precision independently of the floating-point market quote.
+pub fn row_amount(r: &Value) -> String {
+    use crate::custody::{
+        link_model::msat_from_sats,
+        model::{is_bitcoin, msat_asset, msat_btc},
+    };
+    let msat = match msat_from_sats(&r["amountSat"]) {
+        Some(0) if r["type"] == "Consolidation" => msat_from_sats(&r["feeSat"]).unwrap_or(0),
+        Some(value) => value,
+        None => return t("transactions:details.unknown"),
+    };
+    let unit = asset(r);
+    if is_bitcoin(unit) {
+        format!("{} {unit}", msat_btc(msat).trim_start_matches('₿'))
+    } else {
+        msat_asset(msat, unit, false)
+    }
+}
+
 /// `formatShortTxid`: ids over 18 characters become `first10...last6`.
 pub fn short_txid(id: &str) -> String {
     if id.chars().count() > 18 {

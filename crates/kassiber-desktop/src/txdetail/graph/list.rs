@@ -309,7 +309,6 @@ fn column(c: &Ctx, cx: &mut Cx<App>, p: &Payload, nodes: &[Node], side: Side, v:
     };
     col()
         .key(format!("graph-col-{}-{i}", v as usize))
-        .grow(1.0)
         .min_w(0.0)
         .role("list")
         .label(title.clone())
@@ -330,7 +329,7 @@ fn column(c: &Ctx, cx: &mut Cx<App>, p: &Payload, nodes: &[Node], side: Side, v:
                         .color(tk.muted_fg),
                 ),
         )
-        .child(body)
+        .child(body.key(format!("graph-legs-{}-{i}", v as usize)))
 }
 
 fn totals(c: &Ctx, p: &Payload) -> El {
@@ -380,19 +379,19 @@ pub fn panel(c: &Ctx, cx: &mut Cx<App>, p: &Payload, v: View) -> Option<El> {
     let key = format!("graph-io-{}", v as usize);
     // A dock can be narrow even on a large display.
     let wide = cx.layout_size(&key).is_some_and(|[w, _]| w >= tk.r(40.));
+    // Share width only. In a stack the longer list needs its full viewport
+    // height, otherwise it paints over the next list or the totals.
+    let inputs = column(c, cx, p, &p.inputs, Side::Input, v);
+    let outputs = column(c, cx, p, &p.outputs, Side::Output, v);
     let cols = if wide {
         row()
             .w_full()
             .gap(tk.r(1.0))
             .items_start()
-            .child(column(c, cx, p, &p.inputs, Side::Input, v))
-            .child(column(c, cx, p, &p.outputs, Side::Output, v))
+            .child(inputs.grow(1.0))
+            .child(outputs.grow(1.0))
     } else {
-        col()
-            .w_full()
-            .gap(tk.r(1.0))
-            .child(column(c, cx, p, &p.inputs, Side::Input, v))
-            .child(column(c, cx, p, &p.outputs, Side::Output, v))
+        col().w_full().gap(tk.r(1.0)).child(inputs).child(outputs)
     };
     Some(
         col()

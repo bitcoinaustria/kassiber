@@ -52,6 +52,18 @@ read, whether the event is mapped:
 So a row type Kassiber does not map in another coin never stops a Bitcoin
 wallet's import, and turning the scope on never changes a Bitcoin row.
 
+For a new multi-asset API connection, the desktop preview first maps the
+history in `crypto` scope. On a validation error, `Mapper::map_history`
+can retry that same history locally with a fresh `bitcoin` mapper.
+The preview writes nothing. A sync or file import always uses the
+wallet's chosen scope and propagates any mapping failure.
+
+Bitvavo, Coinbase and Bitpanda can identify earlier bookings that no
+longer represent a balance change. A sync checks those IDs in the same
+write transaction as the import, including both wallets if it redirects.
+Active amounts or fees stop the import with the local transaction IDs
+for review. Only the owner can exclude those rows.
+
 A trade is filtered by the assets it trades, never by a fee row in a third
 asset. Where a parser books such a fee as its own `Fee` row (Kraken, the
 Binance Transaction History CSV), another asset's trade that pays its fee in
@@ -106,6 +118,11 @@ the sync.
 
 ## File exports
 
+[Smart Import](smart-import.md) passes screened CSV contents directly into
+the registered reader. The dedicated import can also supply a file path
+for formats such as Bitfinex archives. Both paths use the same event mapper.
+Voided payments require the dedicated reader's comparison with the wallet.
+
 An exchange's file exports are `FileFormat`s in its `Descriptor`: the import
 format, which assets the parser reads (an export may hold every asset where
 the API reads only BTC, as Binance's Transaction History does) and the
@@ -132,3 +149,6 @@ and refuses when several could
 and Binance keep the Python reference's reading of their BTC rows, pinned by
 `crates/wallets/tests/vectors/python_exchange_api.json`; a vector whose
 output changes on purpose is listed in `python_exchange_api_departures.json`.
+Binance dividend `divTime` and its `time` fallback are milliseconds. As in
+the supplemental CSV importer, a conversion before 3 January 2009 fails
+validation. This catches seconds that would otherwise post in 1970.

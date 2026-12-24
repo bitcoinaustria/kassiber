@@ -60,10 +60,11 @@ fn local_review_does_not_run_enabled_report_sync() {
     let sandbox = book(ON);
     let before = sandbox.dump();
     let responses = sandbox.daemon(&desktop::requests(
-        "ui.report.blockers",
-        &some(vec![json!({"local_only":true})]),
+        "ui.report.blockers.snapshot",
+        &some(vec![json!({})]),
     ));
     let reply: serde_json::Value = serde_json::from_str(&responses[0]).unwrap();
+    assert_eq!(reply["kind"], "ui.report.blockers.snapshot");
     let blockers = reply["data"]["blockers"].as_array().unwrap();
     assert!(blockers.iter().all(|b| b["id"] != "sync_failed"));
     assert_eq!(before, sandbox.dump());

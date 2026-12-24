@@ -141,6 +141,19 @@ pub fn detect(value: &str) -> Detection {
         return d(Kind::Bsms, "bsms", None);
     }
     if lower.starts_with("addwallet ")
+        || [
+            "descriptor",
+            "receive",
+            "external",
+            "receive_descriptor",
+            "external_descriptor",
+        ]
+        .iter()
+        .any(|k| {
+            lower
+                .strip_prefix(k)
+                .is_some_and(|tail| tail.trim_start().starts_with([':', '=']))
+        })
         || lower.lines().any(|line| line.trim().starts_with("policy:"))
         || (lower.starts_with('#')
             && lower.lines().any(|line| {

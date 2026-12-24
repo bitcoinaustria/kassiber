@@ -345,7 +345,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .layout_size("ca-graph-body")
         .map(|[w, _]| w)
         .filter(|w| *w > 0.)
-        .unwrap_or_else(|| crate::shell::content_width(app, cx, tk));
+        .unwrap_or_else(|| crate::provenance::content_width(app, cx, tk));
     let watch_key = format!("result:{}", s.result_version);
     let split = width < tk.r(58.) || busy;
     let mut left = col().min_w(0.).justify_center().gap(tk.r(0.25));
@@ -513,8 +513,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let frame = crate::ui::surface(tk)
         .key("ca-result")
-        .clip_rounded(tk.r(0.75))
         .w_full()
+        .clip_rounded(tk.r(0.75))
         .role("region")
         .label(t("chainAnalysis:workbench.graph"))
         .child(band)
@@ -603,7 +603,7 @@ fn counted(
 /// Query editor and shared actions. A path can fold the editor away.
 fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = &app.provenance.chain;
-    let wide = crate::shell::content_width(app, cx, tk) >= tk.r(60.);
+    let wide = crate::provenance::content_width(app, cx, tk) >= tk.r(60.);
     let mut bar = row().w_full().min_h(tk.r(2.0)).gap(tk.r(0.5)).center_y();
     if s.workspace != Workspace::Graph {
         bar = bar
@@ -971,7 +971,7 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .padding(tk.r(1.0))
         .role("group")
         .label(t("chainAnalysis:filters"));
-    let width = crate::shell::content_width(app, cx, tk);
+    let width = crate::provenance::content_width(app, cx, tk);
     let cols = if width >= tk.r(66.) {
         6
     } else if width >= tk.r(34.) {

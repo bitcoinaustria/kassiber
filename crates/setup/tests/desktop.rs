@@ -78,20 +78,18 @@ fn frozen_python_desktop_responses_and_database_states() {
             let mut stmt = f.book.connection().prepare(&sql).unwrap();
             let values = stmt
                 .query_map([], |r| {
-                    Ok(dict(r.as_ref().column_names().iter().enumerate().map(
-                        |(i, k)| {
-                            (
-                                *k,
-                                match r.get_ref(i).unwrap() {
-                                    ValueRef::Null => Value::Null,
-                                    ValueRef::Integer(n) => Value::Int(n.into()),
-                                    ValueRef::Real(n) => Value::Float(n),
-                                    ValueRef::Text(t) => s(std::str::from_utf8(t).unwrap()),
-                                    _ => panic!(),
-                                },
-                            )
-                        },
-                    )))
+                    Ok(dict(r.as_ref().column_names().enumerate().map(|(i, k)| {
+                        (
+                            k,
+                            match r.get_ref(i).unwrap() {
+                                ValueRef::Null => Value::Null,
+                                ValueRef::Integer(n) => Value::Int(n.into()),
+                                ValueRef::Real(n) => Value::Float(n),
+                                ValueRef::Text(t) => s(std::str::from_utf8(t).unwrap()),
+                                _ => panic!(),
+                            },
+                        )
+                    })))
                 })
                 .unwrap()
                 .collect::<std::result::Result<Vec<_>, _>>()
@@ -125,6 +123,18 @@ fn sensitive_selection_requires_exact_current_names_and_boolean_rate_scope() {
             "DELETE LOCAL DATA"
         );
     }
+    let args = dict([("confirm", s("MOVE")), ("confirm_profile", s("Book"))]);
+    let auth = sensitive::prepare("ui.profiles.separate", &args, &context).unwrap();
+    assert_eq!(
+        (auth.scope, auth.ack_key, auth.ack_value),
+        ("move_book", "plaintext_move_ack", "MOVE BOOK")
+    );
+    assert!(sensitive::prepare(
+        "ui.profiles.separate",
+        &dict([("confirm", s("MOVE")), ("confirm_profile", s("Other"))]),
+        &context
+    )
+    .is_err());
     for flag in [s("false"), Value::Int(1.into()), Value::List(vec![])] {
         let args = dict([
             ("confirm", s("RESET")),
@@ -469,7 +479,7 @@ fn profile_reset_clears_import_run_ranges() {
 }
 
 #[test]
-fn signer_history_survives_reset_but_is_removed_by_wipe() {
+fn account_groups_and_signer_checks_survive_reset_but_are_removed_by_wipe() {
     let f = Fixture::seed();
     let conn = f.book.connection();
     let tx = kassiber_store::write_transaction(conn).unwrap();
@@ -504,38 +514,17 @@ fn signer_history_survives_reset_but_is_removed_by_wipe() {
             &f.sources,
         )
         .unwrap();
-        assert_eq!(
-            conn.query_row(
-                "SELECT COUNT(*) FROM bitcoin_account_memberships",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-            i64::from(!wipe)
-        );
         for table in [
+            "bitcoin_account_memberships",
+            "bitcoin_signer_events",
             "bitcoin_pending",
             "bitcoin_workspace_events",
             "bitcoin_wallet_checks",
+            "bitcoin_proposals",
         ] {
-            assert_eq!(
-                conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
-                    .get::<_, i64>(0))
-                    .unwrap(),
-                i64::from(!wipe)
-            );
+            let sql = format!("SELECT COUNT(*) FROM {table}");
+            let rows: i64 = conn.query_row(&sql, [], |r| r.get(0)).unwrap();
+            assert_eq!(rows, i64::from(!wipe), "{table}");
         }
-        assert_eq!(
-            conn.query_row("SELECT COUNT(*) FROM bitcoin_proposals", [], |r| r
-                .get::<_, i64>(0))
-                .unwrap(),
-            i64::from(!wipe)
-        );
-        assert_eq!(
-            conn.query_row("SELECT COUNT(*) FROM bitcoin_signer_events", [], |r| r
-                .get::<_, i64>(0))
-                .unwrap(),
-            i64::from(!wipe)
-        );
     }
 }

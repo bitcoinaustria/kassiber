@@ -12,8 +12,14 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.utxos",
     "ui.wallets.create",
     "ui.wallets.preview_descriptor",
+    "ui.wallets.read_public_export",
+    "ui.wallets.output_descriptor",
     "ui.wallets.update",
     "ui.wallets.delete",
+    "ui.wallets.keys",
+    "ui.wallets.add_key",
+    "ui.wallets.remove_key",
+    "ui.wallets.merge",
 ];
 
 pub(super) fn handle(
@@ -50,6 +56,69 @@ pub(super) fn handle(
             Some(with_request_id(success(kind, payload), request_id)),
             false,
         ));
+    }
+    if kind == "ui.wallets.read_public_export" {
+        use kassiber_wallets::public_reader;
+        let args = args.unwrap_or(&Value::Null);
+        let invalid = || {
+            AppError::new(
+                "validation",
+                "Select one public wallet export for this Bitcoin network",
+            )
+        };
+        let fields = 1 + usize::from(get(args, "script_type").is_some());
+        if !matches!(args, Value::Dict(pairs) if pairs.len() == fields) {
+            return Err(invalid().into());
+        }
+        let binding = daemon
+            .book_mut()?
+            .service("ui.networks.binding", &dict::<&str>([]))?;
+        let network = if get(&binding, "state") == Some(&s("unbound")) {
+            "main"
+        } else {
+            match get(&binding, "environment") {
+                Some(Value::Str(v)) => v.as_str().ok_or_else(invalid)?,
+                _ => return Err(invalid().into()),
+            }
+        };
+        let file = crate::imports::optional_string(args, "source_file")?;
+        let input = crate::imports::optional_string(args, "wallet_material")?;
+        let script = crate::imports::optional_string(args, "script_type")?;
+        let accounts = match (file, input) {
+            (Some(path), None)
+                if fields == 1 && get(args, "source_file") == Some(&s(path.as_str())) =>
+            {
+                public_reader::read_file(std::path::Path::new(&path), network)
+            }
+            (None, Some(text)) => public_reader::read(text.as_bytes(), network),
+            _ => None,
+        }
+        .ok_or_else(invalid)?;
+        let payload = kassiber_wallets::review_public(accounts, network, script.as_deref())?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            false,
+        ));
+    }
+    if kind == "ui.wallets.output_descriptor" {
+        // Required expected_scope has already checked the unlocked book.
+        let payload = daemon
+            .book_mut()?
+            .service(kind, args.unwrap_or(&Value::Null))?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            false,
+        ));
+    }
+    if [
+        "ui.wallets.keys",
+        "ui.wallets.add_key",
+        "ui.wallets.remove_key",
+        "ui.wallets.merge",
+    ]
+    .contains(&kind)
+    {
+        return keys(daemon, kind, args, request_id);
     }
     if kind != "ui.wallets.preview_descriptor" {
         return lifecycle(daemon, kind, args, request_id);
@@ -183,8 +252,6 @@ fn auth(
     Ok(None)
 }
 /// Whether an update only archives or restores the wallet (sets `deprecated` and nothing else).
-/// It is authenticated like every other update: `deprecated` also decides which of two wallets
-/// claiming the same coins owns them (docs/reference/daemon.md).
 fn archive_only<L>(label: Option<&L>, config: &Json, clear: &[String]) -> bool {
     label.is_none()
         && clear.is_empty()
@@ -193,27 +260,6 @@ fn archive_only<L>(label: Option<&L>, config: &Json, clear: &[String]) -> bool {
             .is_some_and(|c| c.len() == 1 && c.contains_key("deprecated"))
 }
 pub(crate) fn source_file(args: &Value) -> Result<Option<String>, AppError> {
-    // Preserve the selected spelling. Resolving a replacement link here would
-    // defeat the inbox's no-follow check, even for an identical copy.
-    if crate::imports::optional_string(args, "preview_token")?
-        .as_deref()
-        .is_some_and(kassiber_wallets::inbox::is_inbox_token)
-    {
-        let file = crate::imports::optional_string(args, "source_file")?;
-        if let Some(path) = file.as_deref().map(std::path::Path::new) {
-            if !path.is_absolute()
-                || !kassiber_paths::core_storage::local_path(path)
-                || !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
-                || kassiber_paths::canonicalize(path).as_deref().ok() != Some(path)
-            {
-                return Err(AppError::new(
-                    kassiber_wallets::file_import::PREVIEW_STALE,
-                    "Select the export again.",
-                ));
-            }
-        }
-        return Ok(file);
-    }
     local_file(args, "source_file")
 }
 /// The second export some formats read beside `source_file` (Bisq's Funds >
@@ -380,7 +426,8 @@ fn build_config(args: &Value, update: bool) -> Result<Json, AppError> {
     }
     if let Some(material) = material {
         let single = crate::imports::optional_string(args, "script_type")?;
-        let mut options = json!({"script_type":single});
+        let mut options = json!({"script_type":single,"chain":c["chain"],"network":c["network"],
+          "descriptor":c["descriptor"],"change_descriptor":c["change_descriptor"]});
         if let Some(types) = types {
             options["script_types"] = types.clone();
         }
@@ -461,6 +508,65 @@ fn build_config(args: &Value, update: bool) -> Result<Json, AppError> {
     }
     Ok(c)
 }
+/// One wallet's keys. Adding or removing one is bound to the book and wallet
+/// the user has open; no reply contains a key.
+fn keys(daemon: &mut Daemon, kind: &str, args: Option<&Value>, request_id: &RequestId) -> Handled {
+    if let Some(locked) = daemon.open_lazily(request_id)? {
+        return Ok((Some(locked), false));
+    }
+    let empty = dict::<&str>([]);
+    let args = args.unwrap_or(&empty);
+    let wallet = required(args, "wallet", "Wallet")?;
+    let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
+    if kind != "ui.wallets.keys"
+        && (get(args, "expected_scope").is_none()
+            || get(args, "expected_wallet_id") != Some(&s(wallet.as_str())))
+    {
+        return Err(
+            AppError::new("validation", "Expected book scope and wallet are required").into(),
+        );
+    }
+    let operation = match kind {
+        "ui.wallets.keys" => Operation::Keys { profile_id, wallet },
+        "ui.wallets.merge" => Operation::Merge {
+            profile_id,
+            wallet,
+            into: required(args, "into", "Wallet")?,
+        },
+        "ui.wallets.remove_key" => Operation::RemoveKey {
+            profile_id,
+            wallet,
+            key: match get(args, "all") {
+                Some(Value::Bool(true)) => None,
+                _ => Some(required(args, "key", "Key")?),
+            },
+        },
+        _ => {
+            let text = required(args, "wallet_material", "Public key")?;
+            let script = crate::imports::optional_string(args, "script_type")?;
+            Operation::AddKey {
+                profile_id,
+                wallet,
+                material: text,
+                script_type: script,
+            }
+        }
+    };
+    let payload = daemon.book_mut()?.wallets(operation)?;
+    let field = if kind == "ui.wallets.keys" {
+        "sources"
+    } else {
+        "wallet"
+    };
+    Ok((
+        Some(with_request_id(
+            success(kind, dict([(field, payload)])),
+            request_id,
+        )),
+        false,
+    ))
+}
+
 fn lifecycle(
     daemon: &mut Daemon,
     kind: &str,
@@ -610,7 +716,7 @@ fn lifecycle(
                 "validation",
                 "ui.wallets.delete requires the current wallet label",
             )
-            .with_hint("Ask the user to type the exact wallet label before deleting it.")
+            .with_hint("Review the current source name before confirming removal.")
             .with_details(dict([("expected_wallet", s(current_label))]))
             .into());
         }
@@ -623,14 +729,26 @@ fn lifecycle(
             "Re-enter database passphrase to {verb} wallet source {}",
             kassiber_pytext::repr_str(current_label)
         );
-        // A new name alone opens no connection and changes no accounting, so it needs no
-        // passphrase or typed acknowledgement. Anything beside it does, archiving included
-        // (`deprecated` decides custody's owner), and deleting always does.
+        // The desktop confirms the specific source in the already unlocked book.
+        // The dispatcher validated expected_scope before invoking this handler.
+        // Never fall back to resolving a stale id as another wallet's label.
+        let bound = if let Some(expected) = get(args, "expected_wallet_id") {
+            if get(args, "expected_scope").is_none() {
+                return Err(AppError::new("validation", "Expected book scope is required").into());
+            }
+            if expected != &s(wallet.as_str()) || get(&current, "id") != Some(expected) {
+                return Err(AppError::new("stale_context", "The selected source changed").into());
+            }
+            true
+        } else {
+            false
+        };
+        // Preserve the challenge contract for older, unbound requests.
         let name_only = kind == "ui.wallets.update"
             && label.is_some()
             && config.as_object().is_some_and(|o| o.is_empty())
             && clear.is_empty();
-        if !name_only {
+        if !bound && !name_only {
             if let Some(required) = auth(daemon, args, request_id, scope, &prompt)? {
                 return Ok((Some(required), false));
             }

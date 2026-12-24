@@ -1,6 +1,6 @@
 //! One local request at a time covers the account’s scroll window.
 //! No names, descriptors, key identifiers or PSBT bytes are cached here.
-use super::{App, Conn, El, INSPECTION, RECENT_LIMIT, Reply, Tab, Tk, signers};
+use super::{App, Conn, El, INSPECTION, RECENT_LIMIT, Reply, Tab, Tk, roster};
 use crate::{
     app::Ticket,
     i18n::{t, tr},
@@ -51,9 +51,9 @@ struct Status {
 
 pub(super) fn poll(a: &mut App, c: &Conn) -> bool {
     let d = &a.wallets.detail;
-    if !signers::available(a, c)
+    if !roster::available(a, c)
         || !matches!(d.tab, Tab::Overview | Tab::Transactions)
-        || signers::inline(a)
+        || roster::inline(a)
     {
         return false;
     }
@@ -64,7 +64,7 @@ pub(super) fn poll(a: &mut App, c: &Conn) -> bool {
     let Some(rows) = d.txs.ready() else {
         return false;
     };
-    let rows = if preview { &d.recent } else { rows };
+    let rows = if preview { &d.pages.recent } else { rows };
     // Prioritize the newly visible chunk. If scrolling overtook an
     // outstanding read, also schedule its surviving rows with a fresh ticket.
     let first = if preview {
@@ -105,7 +105,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     if !d.proofs.ticket.as_ref().is_some_and(|t| t.answers(a)) {
         return;
     }
-    let valid = signers::visible(a)
+    let valid = roster::visible(a)
         && r.error.is_none()
         && r.data["wallet"] == d.wallet
         && r.data["rows"]
@@ -130,10 +130,10 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
 /// The row's accessible status and its noninteractive visual marker.
 pub(super) fn marker(a: &App, tk: &Tk, record: &Value) -> Option<(String, El)> {
     let d = &a.wallets.detail;
-    let signers::Policy::Ready { required, .. } = d.policy else {
+    let roster::Policy::Ready { required, .. } = d.policy else {
         return None;
     };
-    if !signers::visible(a) || d.proofs.preview != Some(d.tab == Tab::Overview) {
+    if !roster::visible(a) || d.proofs.preview != Some(d.tab == Tab::Overview) {
         return None;
     }
     let (id, txid) = payment_identity(record)?;
@@ -228,7 +228,7 @@ mod tests {
             d.wallet = "w".into();
             d.tab = Tab::Transactions;
             d.generation = a.book_generation;
-            d.policy = signers::Policy::Ready {
+            d.policy = roster::Policy::Ready {
                 required: 2,
                 total: 3,
             };

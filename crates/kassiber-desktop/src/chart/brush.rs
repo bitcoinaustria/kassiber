@@ -8,7 +8,7 @@
 //! the plot following every frame; a plot zoom or pan moves the window; the range chips put it
 //! at their period, and Reset zoom or a double-click returns it there.
 
-use rune::{Color, Cursor, Cx, El, KeyEvent, Phase, Shape, Tx, canvas, el, row, text};
+use rune::{Color, Cursor, Cx, El, KeyEvent, Phase, Shape, Tx, el, row, text};
 
 use super::data::{BRUSH_MIN_WINDOW_MS, DAY_MS, Win};
 use super::interact::pan_win;
@@ -17,11 +17,8 @@ use crate::app::App;
 use crate::format::Day;
 use crate::theme::Tk;
 
-/// The navigator track's muted tint.
-const TRACK_TINT: f32 = 0.28;
-
-/// The navigator's height, the same in the card and the full-window chart.
-pub const H: f32 = 36.0;
+pub use crate::ui::navigator::H;
+use crate::ui::navigator::{self, TRACK_TINT};
 /// Time slices of the mini line (about one per two points of track at full width).
 pub const MINI_BUCKETS: usize = 480;
 /// Half the limiter's grab width.
@@ -29,7 +26,6 @@ const GRAB: f32 = 8.0;
 /// The drawn limiter grip.
 const GRIP_W: f32 = 6.0;
 const GRIP_H: f32 = 18.0;
-const RADIUS: f32 = 6.0;
 
 /// The track's horizontal geometry: the history's first to last moment over `[x0, x1]`,
 /// aligned with the plot's frame.
@@ -191,7 +187,15 @@ impl Nav {
 }
 
 /// The navigator: track, mini line, window and limiters.
-pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing: Color) -> El {
+pub fn brush(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    g: &Geo,
+    frame: super::plot::Frame,
+    view: View,
+    backing: Color,
+) -> El {
     let v = view as usize;
     let key = if view == View::Expanded {
         "chart-brush-x"
@@ -199,10 +203,10 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing:
         "chart-brush"
     };
     let w = cx.layout_size(key).map(|s| s[0]).unwrap_or(900.0);
-    // Edge to edge with the plot's frame (`Frame::left` / `right`).
-    let margin = if view == View::Expanded { 72.0 } else { 68.0 };
     let times = &g.display_times;
-    let (x0, x1) = (margin, (w - margin).max(margin + 2.0));
+    // Edge to edge with the plot's frame.
+    let x0 = frame.left;
+    let x1 = (w - (frame.w - frame.right)).max(x0 + 2.0);
     let track = Track {
         x0,
         x1,
@@ -294,43 +298,9 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing:
                 .inert(),
         );
     }
-    let dim = tk.card.alpha(0.62);
-    let (ls, le) = (sx - x0, ex - x0);
-    if ls > 0.0 {
-        shape = shape.fill(vec![[0.0, 0.0], [ls, 0.0], [ls, H], [0.0, H]], dim);
-    }
-    if le < tw {
-        shape = shape.fill(vec![[le, 0.0], [tw, 0.0], [tw, H], [le, H]], dim);
-    }
     let edge = tk.chart_btc;
-    shape = shape
-        .line([ls, 0.0], [ls, H], 1.5, rune::LineCap::Butt, edge)
-        .line([le, 0.0], [le, H], 1.5, rune::LineCap::Butt, edge);
-    // A hairline along the window's top and bottom closes it into a frame without weight.
-    shape = shape
-        .line(
-            [ls, 0.5],
-            [le, 0.5],
-            1.0,
-            rune::LineCap::Butt,
-            edge.alpha(0.35),
-        )
-        .line(
-            [ls, H - 0.5],
-            [le, H - 0.5],
-            1.0,
-            rune::LineCap::Butt,
-            edge.alpha(0.35),
-        );
-    let track_el = el()
+    let track_el = navigator::track(tk, shape, tw, sx - x0, ex - x0, 0.)
         .absolute(x0, 0.0)
-        .size(tw, H)
-        .radius(RADIUS)
-        .fill(tk.muted.alpha(TRACK_TINT))
-        .border(1.0, tk.border)
-        .clip_rounded(RADIUS)
-        .inert()
-        .child(canvas(shape).absolute(0.0, 0.0).size(tw, H))
         .children(labels);
 
     // A window edge's day (the balance points sit at the end of their day).

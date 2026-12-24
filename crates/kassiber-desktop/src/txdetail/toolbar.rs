@@ -2,7 +2,7 @@
 use super::{
     Open, Select, actions, confirmation, dialogs,
     draft::{opt_s, s},
-    graph, hex,
+    graph,
     widgets::{close_select, toggle_select},
 };
 use crate::{
@@ -30,7 +30,7 @@ pub(super) fn identifier_label(r: &Value) -> (String, Option<String>) {
     if !explorer && opt_s(r, "externalId").is_none() {
         return (t("transactions:sourceRecord.kassiberRow"), None);
     }
-    if r["paymentMethod"] == "Lightning" || (r["paymentMethod"] == "Exchange" && !explorer) {
+    if super::off_chain(r) || (r["paymentMethod"] == "Exchange" && !explorer) {
         (
             t("transactions:details.externalId"),
             Some(t("transactions:details.externalIdHint")),
@@ -74,7 +74,7 @@ fn more_available(app: &App, o: &Open, r: &Value) -> bool {
 pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
     let mut actions = Vec::new();
     actions.extend(graph::analysis_action(app, tk, r));
-    if confirmation::eligible(app, o) || hex::available(app, o) {
+    if confirmation::eligible(app, o) {
         actions.push(trigger(
             icon_button(
                 tk,
@@ -100,7 +100,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
                 tk.r(1.75),
                 &I::ELLIPSIS,
                 tk.r(1.),
-                t("chrome:shell.tools"),
+                t("chrome:header.moreOptions"),
             ),
             o,
             Select::More,
@@ -121,7 +121,7 @@ pub(super) fn mount(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>
     let Some(kind) = o.select else { return };
     let (anchor, title) = match kind {
         Select::Export => ("txd-export", "common:actions.export"),
-        Select::More => ("txd-more", "chrome:shell.tools"),
+        Select::More => ("txd-more", "chrome:header.moreOptions"),
         Select::Attach => ("txd-attach", "transactions:attachments.add"),
         _ => return,
     };
@@ -172,15 +172,6 @@ pub(super) fn mount(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>
                             confirmation::open(a, o.serial);
                         }
                     },
-                );
-            }
-            if hex::available(app, o) {
-                item(
-                    "txd-export-hex",
-                    &I::FILE_TEXT,
-                    t("transactions:detailHeader.viewHex"),
-                    hex::lookup_enabled(app).then(|| t("connections:txHex.lookupHelp")),
-                    hex::show,
                 );
             }
         }

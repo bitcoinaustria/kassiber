@@ -858,6 +858,14 @@ fn card(
         || !price_rows.is_empty()
     {
         let mut r = row().mt(tk.r(0.75)).gap(tk.r(0.5)).flex_wrap();
+        let assets: Vec<&str> = price_rows.iter().map(|i| i.asset.as_str()).collect();
+        let mut prices = None;
+        if !accept
+            && let Some((load, note)) = crate::settings::prices::offer(app, tk, &key_id, &assets)
+        {
+            r = r.child(load);
+            prices = Some(note);
+        }
         if accept {
             let scope = scope.clone().unwrap();
             r = r.child(
@@ -955,7 +963,7 @@ fn card(
                 }),
             );
         }
-        li = li.child(r);
+        li = li.child(r).children(prices);
     }
     li
 }

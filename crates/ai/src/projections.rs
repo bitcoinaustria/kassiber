@@ -316,13 +316,129 @@ pub(crate) fn only(value: &Value, keys: &[&str]) -> Value {
     }
 }
 
+/// The address browser uses sats and includes an internal observer epoch.
+/// Keep the agent surface explicit even when the desktop gains new fields.
+fn wallet_addresses_for_ai(page: Value) -> Result<Value, ToolError> {
+    let Some(Value::List(rows)) = get(&page, "rows") else {
+        return Err(ToolError::Unexpected);
+    };
+    let mut result = only(&page, &["wallet", "network", "branch", "start", "tip"]);
+    let mut projected = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(Value::Int(sats)) = get(row, "balance_sat") else {
+            return Err(ToolError::Unexpected);
+        };
+        let mut item = only(row, &["index", "address", "outputs", "coins"]);
+        set(&mut item, "balance_msat", Value::Int(sats * 1000));
+        projected.push(item);
+    }
+    set(&mut result, "rows", Value::List(projected));
+    Ok(result)
+}
+
+/// The keys of one saved check, without their fingerprints.
+fn signing_keys_for_ai(check: &Value) -> Result<Value, ToolError> {
+    let Some(Value::List(keys)) = get(check, "keys") else {
+        return Err(ToolError::Unexpected);
+    };
+    Ok(Value::List(
+        keys.iter()
+            .map(|key| only(key, &["number", "name", "named_later"]))
+            .collect(),
+    ))
+}
+
+/// The desktop replies identify keys, the wallet policy and each signed
+/// version. Agents get the names, a key's number on the Signers card and
+/// which book rows the checks belong to.
+fn signatures_for_ai(payload: Value) -> Result<Value, ToolError> {
+    if get(&payload, "supported") != Some(&Value::Bool(true)) {
+        return Ok(only(&payload, &["supported"]));
+    }
+    let mut result = only(
+        &payload,
+        &[
+            "supported",
+            "wallet",
+            "required",
+            "total",
+            "count",
+            "next",
+            "versions",
+            "unchecked",
+        ],
+    );
+    if let Some(row) = get(&payload, "row") {
+        set(&mut result, "transaction", row.clone());
+    }
+    if let Some(Value::List(signers)) = get(&payload, "signers") {
+        let signers = signers.iter().map(|key| only(key, &["number", "name"]));
+        set(&mut result, "signers", Value::List(signers.collect()));
+    }
+    for list in ["checks", "payments"] {
+        let Some(Value::List(items)) = get(&payload, list) else {
+            continue;
+        };
+        let mut projected = Vec::with_capacity(items.len());
+        for item in items {
+            let mut check = only(item, &["source", "time", "count"]);
+            if let Some(row) = get(item, "row") {
+                set(&mut check, "transaction", row.clone());
+            }
+            set(&mut check, "keys", signing_keys_for_ai(item)?);
+            projected.push(check);
+        }
+        set(&mut result, list, Value::List(projected));
+    }
+    Ok(result)
+}
+
+fn blocker_summary(item: &Value) -> Value {
+    only(item, &["id", "severity", "title", "detail", "daemon_kind"])
+}
+
+/// Automatic context and the worklist keep the collateral warning and its
+/// action. Only a direct ui.report.blockers call gets the drill-down fields.
+pub fn readiness_summary(mut snapshot: Value, limit: usize) -> Value {
+    if let Some(Value::List(items)) = get(&snapshot, "blockers") {
+        let rows = items
+            .iter()
+            .take(limit)
+            .map(|item| {
+                if get(item, "id") == Some(&s("loan_return_unresolved")) {
+                    blocker_summary(item)
+                } else {
+                    item.clone()
+                }
+            })
+            .collect();
+        set(&mut snapshot, "blockers", Value::List(rows));
+    }
+    snapshot
+}
+
+/// An unrelated read only needs the outcome of its failed refresh. Keep the
+/// full readiness snapshot, including collateral links, for ui.report.blockers.
+pub(crate) fn refresh_failure_for_ai(snapshot: &Value) -> Value {
+    let mut result = only(snapshot, &["ready"]);
+    if let Some(Value::List(items)) = get(snapshot, "blockers") {
+        let failures = items
+            .iter()
+            .filter(|item| get(item, "id") == Some(&s("sync_failed")))
+            .map(blocker_summary)
+            .collect();
+        set(&mut result, "blockers", Value::List(failures));
+    }
+    result
+}
+
 /// `snapshot_to_dict_for_ai(snapshot)` plus the capabilities and the
 /// connection block without its id (`_lightning_node_snapshot_payload_for_ai`),
 /// from the operator's full projection. Fields are kept by name, so the
 /// operator pubkey and every channel and forward identifier (Tier 3 in
 /// docs/reference/lightning-opsec.md) stay out even if the full shape grows.
 pub fn node_snapshot_for_ai(payload: &Value) -> Value {
-    const NODE: [&str; 16] = [
+    const NODE: [&str; 15] = [
         "alias",
         "network",
         "implementationVersion",
@@ -338,9 +454,8 @@ pub fn node_snapshot_for_ai(payload: &Value) -> Value {
         "totalLocalBalanceSat",
         "totalRemoteBalanceSat",
         "totalCapacitySat",
-        "routing",
     ];
-    const CHANNEL: [&str; 15] = [
+    const CHANNEL: [&str; 13] = [
         "capacitySat",
         "localBalanceSat",
         "remoteBalanceSat",
@@ -352,8 +467,6 @@ pub fn node_snapshot_for_ai(payload: &Value) -> Value {
         "openedAt",
         "closedAt",
         "closeKind",
-        "forwardCount",
-        "earnedRoutingSat",
         "htlcCount",
         "lastActivityAt",
     ];
@@ -390,7 +503,6 @@ pub fn node_snapshot_for_ai(payload: &Value) -> Value {
         "totalCapacitySat",
         "channels",
         "closedChannels",
-        "routing",
         "forwards",
     ] {
         let value = match key {
@@ -738,8 +850,8 @@ fn wallet_identify_for_ai(arguments: &Value, book: &mut dyn Book) -> Result<Valu
     Ok(payload)
 }
 
-/// `_profiles_snapshot_for_ai`'s checks before the snapshot is read.
-fn profiles_scope(state: &Value) -> Result<PyStr, ToolError> {
+/// Both book-set reads need the complete scope checked by `assert_scope`.
+fn profiles_scope(state: &Value) -> Result<(&PyStr, &PyStr), ToolError> {
     if get(state, "cross_book_read_allowed") != Some(&Value::Bool(true)) {
         return Err(AppError::new(
             "validation",
@@ -747,20 +859,41 @@ fn profiles_scope(state: &Value) -> Result<PyStr, ToolError> {
         )
         .into());
     }
-    match get(state, "scope_workspace_id") {
-        Some(Value::Str(workspace)) if workspace.code_points().next().is_some() => {
-            Ok(workspace.clone())
+    frozen_book_scope(state)
+}
+
+/// The turn's book for reads that check it again in their own snapshot.
+fn expected_scope(state: &Value) -> Result<Value, ToolError> {
+    let (workspace, profile) = frozen_book_scope(state)?;
+    Ok(dict([
+        ("workspace_id", Value::Str(workspace.clone())),
+        ("profile_id", Value::Str(profile.clone())),
+    ]))
+}
+
+fn frozen_book_scope(state: &Value) -> Result<(&PyStr, &PyStr), ToolError> {
+    match (
+        get(state, "scope_workspace_id"),
+        get(state, "scope_profile_id"),
+    ) {
+        (Some(Value::Str(workspace)), Some(Value::Str(profile)))
+            if !workspace.is("") && !profile.is("") =>
+        {
+            Ok((workspace, profile))
         }
         _ => Err(AppError::new(
             "stale_context",
-            "The AI profile list is missing its original workspace scope",
+            "The AI read is missing its original book scope",
         )
         .into()),
     }
 }
 
 /// `_profiles_snapshot_for_ai`: only the workspace frozen for the turn.
-fn profiles_for_ai(snapshot: &Value, workspace: &PyStr) -> Result<Value, ToolError> {
+fn profiles_for_ai(
+    snapshot: &Value,
+    (workspace, profile): (&PyStr, &PyStr),
+) -> Result<Value, ToolError> {
     let workspaces: Vec<Value> = match get(snapshot, "workspaces") {
         Some(Value::List(items)) => items
             .iter()
@@ -770,22 +903,20 @@ fn profiles_for_ai(snapshot: &Value, workspace: &PyStr) -> Result<Value, ToolErr
             .collect(),
         _ => Vec::new(),
     };
-    if workspaces.len() != 1 {
+    if workspaces.len() != 1
+        || get(snapshot, "activeWorkspaceId") != Some(&Value::Str(workspace.clone()))
+        || get(snapshot, "activeProfileId") != Some(&Value::Str(profile.clone()))
+    {
         return Err(AppError::new(
             "stale_context",
-            "The chat's original workspace is no longer available",
+            "The chat's original book is no longer active",
         )
         .into());
     }
     Ok(dict([
         ("workspaces", Value::List(workspaces)),
         ("activeWorkspaceId", Value::Str(workspace.clone())),
-        (
-            "activeProfileId",
-            get(snapshot, "activeProfileId")
-                .cloned()
-                .unwrap_or(Value::Null),
-        ),
+        ("activeProfileId", Value::Str(profile.clone())),
     ]))
 }
 
@@ -1059,7 +1190,7 @@ pub fn read_for_ai(
     let name = entry.name.as_str();
     let empty = Value::Dict(Vec::new());
     if ARGUMENTLESS.contains(&name) {
-        let workspace = if name == "ui.profiles.snapshot" {
+        let scope = if name == "ui.profiles.snapshot" {
             Some(profiles_scope(state)?)
         } else {
             None
@@ -1078,7 +1209,7 @@ pub fn read_for_ai(
                     "current_profile",
                 ],
             )),
-            "ui.profiles.snapshot" => profiles_for_ai(&payload, &workspace.expect("checked above")),
+            "ui.profiles.snapshot" => profiles_for_ai(&payload, scope.expect("checked above")),
             _ => Ok(payload),
         };
     }
@@ -1176,12 +1307,12 @@ pub fn read_for_ai(
             Err(error) => Err(journal_verify_error(error)),
         },
         "ui.workspace.overview.snapshot" => {
-            let frozen = profiles_scope(state)?;
+            let (frozen, _) = profiles_scope(state)?;
             let requested = match get(arguments, "workspace_id") {
                 Some(Value::Str(text)) => Some(kassiber_pytext::strip_py(text)),
                 _ => None,
             };
-            if requested.as_ref() != Some(&frozen) {
+            if requested.as_ref() != Some(frozen) {
                 return Err(AppError::new(
                     "validation",
                     "The AI book-set overview is limited to the chat's original workspace",
@@ -1295,19 +1426,60 @@ pub fn read_for_ai(
             book.egress_ledger(after_id, limit)
         }),
         "ui.reports.lightning_profitability" => {
-            // `report.to_ai_envelope_payload()`: the routing aggregate only,
-            // never the connection block or per-channel peer rows.
+            // The node's totals only, never the connection block or the
+            // per-channel rows, which name peers and channels.
             let payload = book.read(kind, arguments, "gui")?;
             let field = |key: &str| get(&payload, key).cloned().ok_or(ToolError::Unexpected);
             Ok(dict([
-                ("windowLabel", field("windowLabel")?),
+                ("syncedAt", field("syncedAt")?),
+                ("period", field("period")?),
                 ("summary", field("summary")?),
+                ("now", field("now")?),
+                ("series", field("series")?),
             ]))
         }
         "ui.connections.node.snapshot" => {
             Ok(node_snapshot_for_ai(&book.read(kind, arguments, "gui")?))
         }
-        "ui.wallets.utxos" => Ok(wallet_utxos_for_ai(book.read(kind, arguments, "gui")?)),
+        "ui.wallets.addresses" => {
+            // assert_scope checked the active book. Never accept an unbound
+            // call, a caller-supplied scope or the desktop export mode.
+            let mut args = arguments.clone();
+            set(&mut args, "expected_scope", expected_scope(state)?);
+            set(&mut args, "export", Value::Bool(false));
+            wallet_addresses_for_ai(book.read(kind, &args, "gui")?)
+        }
+        "ui.transactions.signatures" => {
+            // Like addresses: only a call bound to the turn's book.
+            let mut args = only(arguments, &["through"]);
+            set(&mut args, "expected_scope", expected_scope(state)?);
+            let row = get(arguments, "transaction").ok_or(ToolError::Unexpected)?;
+            set(&mut args, "row", row.clone());
+            signatures_for_ai(book.read(kind, &args, "gui")?)
+        }
+        "ui.wallets.signers" => {
+            let mut args = arguments.clone();
+            set(&mut args, "expected_scope", expected_scope(state)?);
+            signatures_for_ai(book.read(kind, &args, "gui")?)
+        }
+        "ui.wallets.utxos" => {
+            let payload = book.read(kind, arguments, "gui")?;
+            if let Some(page) = get(arguments, "inventory_page") {
+                if !matches!(page, Value::Int(_)) || get(&payload, "inventory_page") != Some(page) {
+                    return Err(
+                        AppError::new("validation", "Wallet inventory page unavailable").into(),
+                    );
+                }
+            }
+            Ok(wallet_utxos_for_ai(payload))
+        }
+        // Inline details for repeated observations belong to the desktop.
+        // Agents retain the account, count and unknown aggregate.
+        "ui.wallets.groups.activity" => Ok(filter_keys(
+            &book.read(kind, arguments, "gui")?,
+            &|key| matches!(key, Key::Str(name) if name.is("records")),
+        )),
+        "ui.wallets.groups.list" | "ui.wallets.groups.options" => book.read(kind, arguments, "gui"),
         "ui.wallets.checkpoints.list" => Ok(checkpoints_for_ai(book.read(kind, arguments, "gui")?)),
         // The trace's checkpoints are projected like the list's.
         "ui.wallets.balance_trace" => Ok(balance_trace_for_ai(book.read(kind, arguments, "gui")?)),
@@ -2180,6 +2352,37 @@ mod tests {
 
     fn dumped(value: &Value) -> String {
         dumps(value, &Options::new()).unwrap()
+    }
+
+    #[test]
+    fn worklist_keeps_the_collateral_warning_without_its_drill_down() {
+        let warning = dict([
+            ("id", s("loan_return_unresolved")),
+            ("severity", s("blocking")),
+            ("title", s("Review collateral returns")),
+            ("detail", s("Check unlinked returns")),
+            ("daemon_kind", s("ui.loans.list")),
+        ]);
+        let mut full = warning.clone();
+        set(&mut full, "group_count", 3.into());
+        set(&mut full, "transaction_id", s("collateral-row"));
+        let other = dict([
+            ("id", s("sync_failed")),
+            ("counts", dict([("sources", 2.into())])),
+        ]);
+        let snapshot = dict([
+            ("ready", Value::Bool(false)),
+            (
+                "blockers",
+                Value::List(vec![full, other.clone(), dict([("id", s("third"))])]),
+            ),
+        ]);
+        let result = readiness_summary(snapshot, 2);
+        assert_eq!(get(&result, "ready"), Some(&Value::Bool(false)));
+        assert_eq!(
+            get(&result, "blockers"),
+            Some(&Value::List(vec![warning, other]))
+        );
     }
 
     #[test]

@@ -36,7 +36,7 @@ kassiber-test-support xlsx
 keyring-core
 libc
 mail-parser
-nix user fs feature resource signal
+nix user fs dir feature resource signal
 num-bigint
 num-integer
 num-traits
@@ -56,9 +56,12 @@ serde_yaml
 sha2
 # Book history signatures only. No transport features.
 ed25519-dalek std zeroize
+# Local Coinbase App JWT signing and key decoding. Test keys use alloc.
+# None of these features provides a transport.
+p256 ecdsa pkcs8 alloc
 # In-process OpenSSH release-signature verification (Ed25519 via
 # ed25519-dalek); no I/O, no transport. `signature` is ssh-key's own trait crate.
-ssh-key std ed25519
+ssh-key alloc ed25519
 signature
 tauri
 tauri-build
@@ -68,6 +71,7 @@ tauri-plugin-notification
 tauri-plugin-single-instance deep-link
 tauri-plugin-window-state
 tempfile
+# `rt` runs the desktop's USB reads on their own thread. `net` stays unreviewed.
 tokio io-util process time rt sync macros
 typst
 typst-layout
@@ -174,6 +178,14 @@ rune-notify
 # Graph vertex uploads, BBQR raw-DEFLATE decoder and macOS camera queue.
 bytemuck derive
 miniz_oxide
+# Desktop descriptor QR encoding with no optional features or transport.
+qr_code
+# Public account keys over USB HID. Its HTTP client (jade), serial ports (specter)
+# and polling service stay off. The app never calls its TCP device simulators.
+async-hwi bitbox coldcard ledger
+# Offline, sandboxed public Bitcoin export reader.
+image png jpeg
+quircs
 dispatch2
 # Native USB account reads in both editions, signing in Pro only. No polling service, emulators or online PIN unlock.
 async-hwi bitbox coldcard jade rustls-no-provider ledger specter

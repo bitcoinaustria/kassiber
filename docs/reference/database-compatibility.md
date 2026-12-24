@@ -53,6 +53,7 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Bisq trade holds (`provider_trade_holds`, opt-in) | Not applicable | Not applicable | Tested in `crates/store/src/optional.rs` and the wallet import tests | Created only by the first Bisq import that holds a trade, inside its write transaction; books without a hold keep exactly the manifest's layout. No audit, input-version bump, or semantics bump: writing a hold invalidates the book's journals. Older Rust builds refuse a book with the table; the released Python app (v0.22.78) opens it and ignores the holds, like every correction since its release (see [opt-in schema groups](#opt-in-schema-groups)). |
 | Merchant evidence (`merchant_evidence_records`, `merchant_evidence_links`, opt-in) | Not applicable | Not applicable | Tested in `crates/store/src/optional.rs`, `crates/wallets/src/file_import/exchange_api/tests/coinos_invoices.rs` and `crates/setup/tests/networks.rs` | Created only by the first Coinos sync that reads an invoice, inside its write transaction; books without one keep exactly the manifest's layout. No audit, input-version or semantics bump and no journal invalidation: the records are evidence no journal, custody decision or report reads, and they name rows by external id, not transaction id. Kept by "Reset book data" like BTCPay provenance and deleted by "Wipe everything" ([book reset](book-reset.md)); deleting the wallet or the book deletes them through the foreign keys; a network partition refuses a book that has them. Older Rust builds refuse a book with the tables; the released Python app (v0.22.78) opens it and ignores them (see [opt-in schema groups](#opt-in-schema-groups)). |
 | Shared Bitcoin transactions in previously processed books | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` | `shared-transactions-v1` invalidates affected journals once so the next rebuild checks shared transactions across all wallets. The profile must have an active observed BTC row with a shared boundary or an observed outbound zero amount and zero fee with `implicit_wallet_delta` attribution. Processing records the marker for matching books. Other profiles receive no audit row or input-version change. The calculation semantics version stays the same. |
+| One wallet that is in a previously processed book twice | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` | `same-wallet-history-v1` invalidates once the processed books in which a wallet filled from a file holds a movement that another on-chain wallet holds too, so the next rebuild [counts it once](chain-observers.md#one-wallet-that-arrived-twice). Processing records the marker for matching books. The calculation semantics version stays the same. |
 | Shared-transaction answers (`shared_transaction_answers`, opt-in) | Not applicable | Not applicable | Tested in `crates/store/src/optional.rs` and `crates/journals/tests/shared_transactions.rs` | The first [answer](custody-resolution.md#shared-transactions-across-the-whole-book) creates the table in the same write transaction. Each answer or undo appends a revision and invalidates the book's journals. Only active answers enter the custody snapshot. “Reset book data” keeps answers for resync. “Wipe everything” deletes them. A network partition refuses a book with any answer history. Older Rust builds refuse the table. The released Python app (v0.22.78) opens it and ignores the answers (see [opt-in schema groups](#opt-in-schema-groups)). |
 | Testnet4 book bindings (`book_network_bindings` environment CHECK) | Not applicable | Not applicable | Tested in `crates/store/src/network_bindings.rs` and `crates/setup/tests/networks.rs` | Rebuilt only by the first `networks bind --environment testnet4` (or a partition into testnet4), inside its write transaction; every other book keeps exactly the manifest's table. No audit, input-version or semantics bump. Older Rust builds refuse a book with the wider table (see [testnet4 network bindings](#testnet4-network-bindings)). |
 | Balance checkpoints (`balance_checkpoints`, `idx_balance_checkpoints_wallet`) | Not applicable | Not applicable | Tested by `kassiber-store` creation and open tests and `crates/wallets/src/checkpoints/tests.rs` | Created empty by the base schema on every open, after the reset tables; no audit, no input-version bump, no journal invalidation. Rows are diagnostics only and never journal, custody or tax input, so a book without rows builds exactly as before. Amounts are integer msat (`CHECK(typeof(amount_msat) = 'integer' AND amount_msat >= 0)`). Deleting the wallet or the book deletes its rows through the foreign keys; nothing else removes them except an explicit `checkpoints remove`. A build without the table refuses a book that has it (`requires_python_migration`), as for any newer layout. See [balance checkpoints](balance-checkpoints.md). |
@@ -453,7 +454,13 @@ recorded counterpart: of the other direction and the same principal,
 another platform's row, or a row naming a txid (a
 typed txid, or a raw field mentioning a txid, hash or transaction), never a
 CoinTracking or Blockpit row. The selection does not compare txids or
-times, so some books merely rebuild to the same figures. The audit row, the cleared processing markers, the
+times, so some books merely rebuild to the same figures. Opening a book
+and finishing journal processing use the same test. It counts candidates
+by principal and subtracts rows with the same direction or wallet, counting
+their intersection only once. This avoids scanning all pairs in large
+imports and changes no stored fields or audit criteria.
+
+The audit row, the cleared processing markers, the
 processing-time audit (`mark_exchange_recorded_counterpart_current`), the
 refusal by older Rust builds and the unbumped semantics version behave as
 for `exchange-link-hardening-v1`
@@ -804,13 +811,46 @@ opens it and reads the repaired flag as this build does, but would import
 these exports with the old reading again, like every correction since its
 release.
 
+## Ledger Live movements in multiple accounts
+
+When a Ledger Live import first stores two movements in one wallet with the
+same operation ID, direction, asset, amount and fee, the import records the
+`ledger-account-legs-v1` audit in the same transaction. Older Rust builds
+refuse to open that database because their re-import lookup could update
+the other account's fingerprint. Use the current build for these databases.
+The audit persists after a batch rollback. A single movement or its replay
+does not add it. The marker changes no amounts or journal semantics.
+
+## Several keys in one wallet
+
+Adding a second key to a wallet ([several keys](chain-observers.md#several-keys-in-one-wallet))
+records the `wallet-keys-v1` audit in the same transaction. Older Rust builds
+read only the wallet's first key and would book a payment between its accounts
+as money leaving the wallet, so they refuse to open that database. The audit
+persists after the key is removed. Wallets with one key or none store nothing
+new, except that a wallet with a key remembers the formats of histories
+imported into it (`config_json` `histories`), which older builds ignore.
+
+## Unclassified exchange movements
+
+The first import that stores an `unclassified_movement` row
+([Kraken transfers](imports.md#kraken-transfers)) records the
+`unclassified-movements-v1` audit in the same transaction. Older Rust builds
+do not hold such a row and would book it as a purchase or a disposal, so they
+refuse to open that database. The audit persists after the rows are
+classified. It changes no stored row and needs no semantics bump, because no
+earlier build stored this kind.
+
 ## Remembered re-import answers
 
 A `--changed-rows skip` answer ([re-importing a newer export](imports.md#re-importing-a-newer-export))
 is remembered in the wallet's `config_json` under `changed_rows_kept`:
-`{stored transaction id: [{"key": digest of the incoming row's id, date,
-direction, asset, amount and fee, "batch": the import run that recorded it},
-...]}`, at most 16 per stored row. Rolling that run back (`imports rollback`)
+`{stored transaction id: [{"key": digest, "batch": import run}, ...]}`,
+at most 16 per stored row. The versioned digest covers the incoming ID,
+date, direction, asset, amount, fee, fee convention, kind, payment hash,
+source account where available, fiat currency and exact rate and value.
+Equivalent decimal spellings agree. Older digests lack those extra fields,
+so the next occurrence needs one fresh decision. Rolling the run back (`imports rollback`)
 retires the answer, so the same difference asks again; `batch` is null when
 the run stored no row and so left nothing to roll back. It uses no new
 table, so no schema group, migration or semantics bump: the answer changes no
@@ -969,6 +1009,32 @@ null; this adds no database or product format. See the
 [uncovered numeric paths](r4-journal-pipeline.md#r4-10-uncovered-numeric-paths).
 
 ## Opt-in schema groups
+
+The first successful [Bitcoin account group](desktop.md#bitcoin-account-groups)
+save creates `bitcoin_account_memberships` and `idx_bitcoin_accounts_group`
+atomically. The schema and network-bound account identity hashes match the
+existing `bitcoin_accounts` format. A membership belongs to one wallet and
+cascades on wallet deletion. A network partition copies only selected wallets'
+memberships and includes them in its preview digest. Group edits leave the
+journal input version unchanged. Older Rust builds without this optional
+schema refuse every book in the project database after first use, even
+after the last group is dissolved. The released Python app (v0.22.78)
+ignores the extra table and index. The editor checks whether the table exists to
+warn before the first save. A book-scoped MCP grant cannot enable this
+project-wide schema. The user can authorize the first save in the desktop
+editor or through an individual confirmation in desktop or terminal chat.
+
+The first saved signer name or [signature check](daemon.md#signature-checks)
+creates `bitcoin_signer_events` with its wallet index (group `bitcoin_signers`)
+and two lookup indexes (group `bitcoin_signer_lookup`) atomically. The
+definitions match the experimental Pro build, so either build reads the
+other's records. A table without the lookup indexes is admitted and gets both
+on its next write; a partial group is refused. Records belong to one wallet and
+cascade on wallet deletion. A network partition copies only selected wallets'
+records and includes them in its preview digest. They leave the journal input
+version unchanged. Rust builds without this group refuse the project database
+after first use; reading an unchecked payment or an unnamed wallet does not
+create it.
 
 Some features keep their rows in tables a book gets only on first use
 (`crates/store/fixtures/optional-schema.json`, one key per group;

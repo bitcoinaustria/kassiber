@@ -232,7 +232,7 @@ impl Config {
                 [&name],
                 |row| {
                     let mut result = serde_json::Map::new();
-                    for (index, key) in row.as_ref().column_names().iter().enumerate() {
+                    for (index, key) in row.as_ref().column_names().enumerate() {
                         let value = match row.get_ref(index)? {
                             ValueRef::Null => Value::Null,
                             ValueRef::Integer(n) => json!(n),

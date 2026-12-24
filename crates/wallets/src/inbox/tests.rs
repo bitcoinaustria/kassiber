@@ -25,12 +25,36 @@ impl Drop for Folder {
     }
 }
 
-const STAMP:&str="ID,Account,Type,Subtype,Datetime,Amount,Amount currency,Value,Value currency,Rate,Rate currency,Fee,Fee currency,Order ID\n1,private-account,Market,Buy,2024-01-02T10:00:00Z,0.02,BTC,600.00,EUR,30000.00,EUR,,,9001\n";
-const CT:&str="Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Date,Tx-ID,Comment\nTrade,0.01,BTC,200,EUR,,,2023-04-04,,private-comment\n";
-const BP:&str="Date (UTC),Integration Name,Label,Outgoing Asset,Outgoing Amount,Incoming Asset,Incoming Amount,Fee Asset,Fee Amount,Comments,Trx. ID\n2024-01-02,Bitstamp,Trade,EUR,600,BTC,0.02,,,,1\n2023-04-04,Manual,Trade,EUR,200,BTC,0.01,,,,\n";
-const PUBLIC:&str="wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";
+const STAMP: &str = "ID,Account,Type,Subtype,Datetime,Amount,Amount currency,Value,Value currency,Rate,Rate currency,Fee,Fee currency,Order ID\n1,private-account,Market,Buy,2024-01-02T10:00:00Z,0.02,BTC,600.00,EUR,30000.00,EUR,,,9001\n";
+const CT: &str = "Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Date,Tx-ID,Comment\nTrade,0.01,BTC,200,EUR,,,2023-04-04,,private-comment\n";
+const BP: &str = "Date (UTC),Integration Name,Label,Outgoing Asset,Outgoing Amount,Incoming Asset,Incoming Amount,Fee Asset,Fee Amount,Comments,Trx. ID\n2024-01-02,Bitstamp,Trade,EUR,600,BTC,0.02,,,,1\n2023-04-04,Manual,Trade,EUR,200,BTC,0.01,,,,\n";
+const PUBLIC: &str = "wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";
 const WORDS: &str =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+#[test]
+fn wasabi_history_needs_wallet_review_and_never_projects_payload() {
+    let folder = Folder::new();
+    let row = format!(
+        r#"[{{"tx":"{}","datetime":1576568069,"amount":12345,"height":1,"label":"confidential"}}]"#,
+        "aa".repeat(32)
+    );
+    folder.put("a", format!(r#"{{"gethistory":{row}}}"#));
+    folder.put("b", format!(r#"{{"result":{row}}}"#));
+    folder.put("c", row);
+    folder.put("d", r#"{"HdPubKeys":[],"EncryptedSecret":"confidential"}"#);
+    folder.put("e", r#"{"result":[{"txid":"x","index":0,"amount":1}]}"#);
+    let result = preview(std::slice::from_ref(&folder.0));
+    assert!(!result.to_string().contains("confidential"));
+    let files = &result["files"];
+    for i in 0..3 {
+        assert_eq!(files[i]["format"], "wasabi_bundle");
+        assert_eq!(files[i]["status"], "needs_input");
+        assert_eq!(files[i]["rows"], 1);
+    }
+    assert_eq!(files[3]["reason"], "private_material");
+    assert_ne!(files[4]["format"], "wasabi_bundle");
+}
 
 #[test]
 fn offline_folder_is_ordered_private_and_bound_to_the_reviewed_bytes() {
@@ -58,14 +82,80 @@ fn offline_folder_is_ordered_private_and_bound_to_the_reviewed_bytes() {
     assert_eq!(result["truncated"], false);
     assert!(!result.to_string().contains("private"));
     assert!(!result.to_string().contains("inbox-test"));
-    let digest = rows[0]["digest"].as_str().unwrap();
-    let (format, path, bytes) = reviewed_selection(paths, 1, digest).unwrap();
-    assert_eq!(format, "bitstamp_csv");
-    assert_eq!(path, first);
-    assert_eq!(bytes, STAMP.as_bytes());
-    assert!(reviewed_selection(paths, 2, digest).is_err());
     fs::write(first, STAMP.replace("600", "601")).unwrap();
-    assert!(reviewed_selection(paths, 1, digest).is_err());
+    assert_ne!(preview(paths)["files"][0]["digest"], rows[0]["digest"]);
+}
+
+#[test]
+fn import_run_records_the_screened_bytes_even_if_the_path_disappears() {
+    use super::super as import;
+
+    let dir = Folder::new();
+    let path = dir.put("export", CT);
+    let captured = Scan::run(std::slice::from_ref(&dir.0), true)
+        .batch
+        .unwrap()
+        .remove(&1)
+        .unwrap();
+    // Simulate the path disappearing after the confirmation scan.
+    fs::remove_file(&path).unwrap();
+    let conn = import::tests::fixture();
+    conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE wallets SET kind='cointracking' WHERE id='wallet'",
+        [],
+    )
+    .unwrap();
+    import::run(
+        &conn,
+        import::Request {
+            profile_id: "p".into(),
+            wallet: "Source".into(),
+            file: path.to_str().unwrap().into(),
+            format: captured.format,
+            mode: None,
+            companion: None,
+            timezone: None,
+            changed_rows: None,
+            amount_includes_fee: None,
+        },
+        None,
+        &ledger::Table::default(),
+        None,
+        Some(&captured),
+        None,
+    )
+    .unwrap();
+    let run: (String, i64, i64) = conn
+        .query_row(
+            "SELECT file_sha256,file_size,rows_inserted FROM import_batches",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(run, (import::sha256_hex(CT.as_bytes()), CT.len() as i64, 1));
+}
+
+#[test]
+fn malformed_signatures_and_colliding_columns_never_enter_a_smart_import_batch() {
+    let dir = Folder::new();
+    for original in [CT, STAMP, BP] {
+        let (header, rows) = original.split_once('\n').unwrap();
+        let first = header.split(',').next().unwrap().to_lowercase();
+        let mut duplicate = format!("{header}, {first} \n");
+        for row in rows.lines() {
+            duplicate.push_str(&format!("{row},other\n"));
+        }
+        let paths = [
+            dir.put("bad-signature", format!("\u{feff}\u{feff}{original}")),
+            dir.put("duplicate-column", duplicate),
+        ];
+        let scan = Scan::run(&paths, true);
+        assert_eq!(scan.files[0]["status"], "blocked");
+        assert_ne!(scan.files[1]["status"], "ready");
+        assert!(scan.batch.unwrap().is_empty());
+    }
 }
 
 #[test]
@@ -84,14 +174,28 @@ fn identical_validated_tables_ignore_transport_differences_but_keep_the_original
             assert_eq!(rows[1]["duplicate_of"], 1);
             assert!(rows[1].get("digest").is_none());
             assert!(rows[0].get("overlaps").is_none());
-            let digest = rows[0]["digest"].as_str().unwrap();
-            assert_eq!(
-                reviewed_selection(&order, 1, digest).unwrap().2,
-                fs::read(&order[0]).unwrap()
-            );
-            assert!(reviewed_selection(&order[1..], 1, digest).is_err());
+            let second = preview(&order[1..]);
+            assert_ne!(rows[0]["digest"], second["files"][0]["digest"]);
         }
     }
+}
+
+#[test]
+fn overlap_references_follow_the_direct_copy_without_renumbering_files() {
+    let folder = Folder::new();
+    folder.put("a", STAMP);
+    folder.put("b", BP.replace("2024-01-02,", "2024-01-02T10:00:00Z,"));
+    let direct = folder.put("c", STAMP);
+    let result = preview(&[folder.0.clone(), direct]);
+    let rows = &result["files"];
+    for i in [0, 2] {
+        assert_eq!(rows[i]["duplicate_of"], 4);
+        assert!(rows[i].get("overlaps").is_none());
+        assert!(rows[i].get("coverage").is_none());
+    }
+    assert_eq!(rows[1]["overlaps"][0]["index"], 4);
+    assert_eq!(rows[3]["overlaps"][0]["index"], 2);
+    assert_eq!(rows[3]["suggested_source"], 2);
 }
 
 #[test]
@@ -136,86 +240,37 @@ fn signing_material_is_never_an_import_candidate() {
     folder.put("secret", format!("{PUBLIC}\n{WORDS}"));
     let paths = std::slice::from_ref(&folder.0);
     let result = preview(paths);
+    // The policy is public. Only its canonical form reaches a handoff.
     assert_eq!(result["files"][0]["reason"], "setup_wallet");
     assert_eq!(result["files"][1]["status"], "blocked");
     assert!(result["files"][1].get("digest").is_none());
     for marker in ["xpub", "abandon"] {
         assert!(!result.to_string().contains(marker));
     }
-    assert!(reviewed_selection(paths, 1, &super::super::sha256_hex(PUBLIC.as_bytes())).is_err());
-}
-
-#[test]
-fn sparrow_export_must_agree_on_both_branches_before_prefill() {
-    let both = PUBLIC.replace("/0/*", "/<0;1>/*");
-    let change = PUBLIC.replace("/0/*", "/1/*");
-    let sparrow = format!("# Combined\n{both}\n# Receive\n{PUBLIC}\n# Change\n{change}");
-    let public = detect::classify(sparrow.as_bytes()).public.unwrap();
-    assert_eq!(
-        detect::classify(both.as_bytes()).public.as_deref(),
-        Some(public.as_str())
-    );
-    assert!(
-        detect::classify(format!("{both}\n{PUBLIC}\n{PUBLIC}").as_bytes())
-            .public
-            .is_none()
-    );
-}
-
-#[test]
-fn public_policy_discards_comments_and_deduplicates_before_handoff() {
-    let dir = Folder::new();
-    let input = format!("# password: private-marker\n{PUBLIC}\n# {WORDS}");
-    let file = dir.put("one", &input);
-    let paths = [
-        file.clone(),
-        dir.put("copy", PUBLIC),
-        dir.put("mixed", format!("{PUBLIC}\n{WORDS}")),
-    ];
-    let result = preview(&paths);
-    let rows = &result["files"];
-    assert_eq!(rows[0]["reason"], "setup_wallet");
-    assert_eq!(rows[1]["duplicate_of"], 1);
-    assert_eq!(rows[1]["reason"], "same_descriptor");
-    assert_eq!(rows[2]["status"], "blocked");
-    for marker in ["private-marker", "xpub", "abandon"] {
-        assert!(!result.to_string().contains(marker));
-    }
-    let digest = rows[0]["digest"].as_str().unwrap();
-    let Selection::Public(public) = selection(&paths, 1, digest).unwrap() else {
-        panic!()
-    };
-    assert!(public
-        .parse::<miniscript::Descriptor<miniscript::DescriptorPublicKey>>()
-        .is_ok());
-    assert!(!public.contains("private-marker") && !public.contains("abandon"));
-    assert_eq!(fs::read_to_string(&file).unwrap(), input);
-    assert!(reviewed_selection(&paths, 1, digest).is_err());
-    assert!(selection(&paths, 2, digest).is_err());
-    for invalid in [
-        format!("{PUBLIC}\nseed: {WORDS}"),
-        format!("{PUBLIC}#wrong"),
-        PUBLIC.replace("wpkh(", "pkh("),
-        format!("{PUBLIC}\n{PUBLIC}"),
-        format!("{{\"descriptor\":\"{PUBLIC}\",\"seed\":\"{WORDS}\"}}"),
-    ] {
-        fs::write(&file, invalid).unwrap();
-        assert!(selection(&paths, 1, digest).is_err());
-    }
 }
 
 #[test]
 fn evidence_and_unfamiliar_sheets_are_only_routing_hints() {
-    for (input,format) in [
-        ("{\"type\":\"tx\",\"ref\":\"example\",\"label\":\"private\"}","bip329"),
-        ("Booking Date;Amount;Description\n2024-01-01;50;example","bank_csv"),
-        ("<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.053.001.02\"><BkToCstmrStmt/></Document>","camt053"),
-        ("%PDF-1.6","document"),
-        ("Date,Amount,Custom\n2025-01-01,2,example","generic_ledger"),
-        ("Handels-ID,Datum/Zeit,Käufer-Kaution,Verkäufer-Kaution\n1,2,3,4","bisq_csv"),
+    let statement = r#"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt/></Document>"#;
+    for (input, format) in [
+        (
+            "{\"type\":\"tx\",\"ref\":\"example\",\"label\":\"private\"}",
+            "bip329",
+        ),
+        (
+            "Booking Date;Amount;Description\n2024-01-01;50;example",
+            "bank_csv",
+        ),
+        (statement, "camt053"),
+        ("%PDF-1.6", "document"),
+        ("Date,Amount,Custom\n2025-01-01,2,example", "generic_ledger"),
+        (
+            "Handels-ID,Datum/Zeit,Käufer-Kaution,Verkäufer-Kaution\n1,2,3,4",
+            "bisq_csv",
+        ),
     ] {
-        let item=detect::classify(input.as_bytes());
-        assert_eq!((item.format,item.status),(format,"needs_input"));
+        let item = detect::classify(input.as_bytes());
+        assert_eq!((item.format, item.status), (format, "needs_input"));
     }
     assert_eq!(
         detect::classify(b"PK\x03\x04garbage").reason,
@@ -267,7 +322,6 @@ fn out_of_range_bitcoin_cannot_be_selected_even_with_the_correct_digest() {
     assert_eq!(row["reason"], "review_rows");
     assert!(row.get("digest").is_none());
     assert_eq!(result["truncated"], false);
-    assert!(reviewed_selection(&paths, 1, &super::super::sha256_hex(csv.as_bytes())).is_err());
 }
 
 #[test]
@@ -312,43 +366,6 @@ fn paths_and_walk_are_bounded() {
 }
 
 #[test]
-fn ready_capture_rechecks_profile_format_and_bytes_then_reads_the_snapshot() {
-    let dir = Folder::new();
-    for (format, input) in [
-        (Format::Bitstamp, STAMP),
-        (Format::CoinTracking, CT),
-        (Format::Blockpit, BP),
-    ] {
-        let path = dir.put(format.name(), input);
-        let path = path.to_str().unwrap();
-        let expected = token("first", format, input.as_bytes());
-        let stale = |profile, format| {
-            assert!(matches!(
-                Reviewed::capture(profile, format, path, &expected),
-                Err(error) if error.code == super::super::PREVIEW_STALE
-            ));
-        };
-        stale("other", format);
-        stale("first", Format::Csv);
-        let reviewed = Reviewed::capture("first", format, path, &expected).unwrap();
-        let original = format.load(path).unwrap();
-        fs::write(path, WORDS).unwrap();
-        stale("first", format);
-        let (captured, _) = reviewed
-            .load(tax_platform::Target {
-                scope: assets::Scope::Bitcoin,
-                wallet: "test",
-            })
-            .unwrap();
-        assert_eq!(captured.len(), original.len());
-        for (captured, original) in captured.iter().zip(original) {
-            assert_eq!(captured.data, original.data);
-        }
-        reviewed.preview("test").unwrap();
-    }
-}
-
-#[test]
 fn provider_csv_hints_dont_authorize_imports_and_ambiguous_headers_stay_unresolved() {
     for (format, csv) in [
         (
@@ -381,6 +398,137 @@ fn provider_csv_hints_dont_authorize_imports_and_ambiguous_headers_stay_unresolv
 }
 
 #[test]
+fn complementary_files_cover_a_bridge_in_any_order_but_never_hide_conflicts() {
+    let dir = Folder::new();
+    let early = format!("{CT}Trade,0.01,BTC,200,EUR,,,2022-01-01,,early\n");
+    let late = format!(
+        "{}Trade,0.01,BTC,200,EUR,,,2024-01-01,,late\n",
+        CT.replace("2023-04-04", "2023-05-04")
+    );
+    let bridge = format!("{CT}Trade,0.01,BTC,200,EUR,,,2023-05-04,,middle\n");
+    let paths = [
+        dir.put("early", &early),
+        dir.put("bridge", &bridge),
+        dir.put("late", &late),
+    ];
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let expected: Vec<usize> = (0..3).filter(|&i| order[i] != 1).map(|i| i + 1).collect();
+        let data = preview(&order.map(|i| paths[i].clone()));
+        for file in data["files"].as_array().unwrap() {
+            assert_eq!(file["status"], "ready");
+            assert_eq!(file["suggested_sources"], json!(expected), "{data}");
+            assert!(file.get("suggested_source").is_none());
+        }
+    }
+    let reject = |data: Value| {
+        for file in data["files"].as_array().unwrap() {
+            assert!(
+                file.get("suggested_sources").is_none() && file.get("suggested_source").is_none(),
+                "{data}"
+            );
+        }
+    };
+    let mut truncated = paths.to_vec();
+    truncated.resize(MAX_ENTRIES + 1, dir.0.join("missing"));
+    let data = preview(&truncated);
+    assert_eq!(data["truncated"], true);
+    reject(data);
+    for changed in [
+        bridge.replacen("EUR,,,", "EUR,0.001,BTC,", 1),
+        bridge.replacen("0.01", "0.02", 1),
+        format!("{bridge}Trade,0.01,BTC,200,EUR,,,2023-04-04,,repeat\n"),
+    ] {
+        fs::write(&paths[1], changed).unwrap();
+        let data = preview(&paths);
+        assert_eq!(data["files"][1]["status"], "ready", "{data}");
+        assert_eq!(data["files"][1]["overlaps"][0]["conflicts"], 1, "{data}");
+        reject(data);
+    }
+}
+
+#[test]
+fn known_venues_and_original_ids_can_rule_out_identical_economics() {
+    let dir = Folder::new();
+    let stamp = dir.put("stamp", STAMP);
+    let aligned = BP.replace("2024-01-02,", "2024-01-02T10:00:00Z,");
+    for (reason, changed) in [
+        ("reference", aligned.replace(",,,,1\n", ",,,,2\n")),
+        ("source", aligned.replace("Bitstamp", "Kraken")),
+    ] {
+        let data = preview(&[stamp.clone(), dir.put("history", changed)]);
+        let first = &data["files"][0];
+        assert_eq!(first["overlaps"][0]["reasons"], json!([reason]), "{data}");
+        assert!(first.get("suggested_source").is_none());
+        assert!(!data.to_string().contains("Kraken"));
+    }
+}
+
+#[test]
+fn sparrow_export_must_agree_on_both_branches_before_prefill() {
+    let both = PUBLIC.replace("/0/*", "/<0;1>/*");
+    let change = PUBLIC.replace("/0/*", "/1/*");
+    let sparrow = format!("# Combined\n{both}\n# Receive\n{PUBLIC}\n# Change\n{change}");
+    let public = detect::classify(sparrow.as_bytes()).public.unwrap();
+    assert_eq!(
+        detect::classify(both.as_bytes()).public.as_deref(),
+        Some(public.as_str())
+    );
+    assert!(
+        detect::classify(format!("{both}\n{PUBLIC}\n{PUBLIC}").as_bytes())
+            .public
+            .is_none()
+    );
+}
+
+#[test]
+fn public_policy_discards_comments_and_deduplicates_before_handoff() {
+    let dir = Folder::new();
+    let input = format!("# password: private-marker\n{PUBLIC}\n# {WORDS}");
+    let file = dir.put("one", &input);
+    let paths = [
+        file.clone(),
+        dir.put("copy", PUBLIC),
+        dir.put("mixed", format!("{PUBLIC}\n{WORDS}")),
+    ];
+    let result = preview(&paths);
+    let rows = &result["files"];
+    assert_eq!(rows[0]["reason"], "setup_wallet");
+    assert_eq!(rows[1]["duplicate_of"], 1);
+    assert_eq!(rows[1]["reason"], "same_descriptor");
+    assert_eq!(rows[2]["status"], "blocked");
+    for marker in ["private-marker", "xpub", "abandon"] {
+        assert!(!result.to_string().contains(marker));
+    }
+    let digest = rows[0]["digest"].as_str().unwrap();
+    let Handoff::Public(public) = handoff(&paths, 1, digest).unwrap() else {
+        panic!()
+    };
+    assert!(public
+        .parse::<miniscript::Descriptor<miniscript::DescriptorPublicKey>>()
+        .is_ok());
+    assert!(!public.contains("private-marker") && !public.contains("abandon"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), input);
+    assert!(handoff(&paths, 2, digest).is_err());
+    for invalid in [
+        format!("{PUBLIC}\nseed: {WORDS}"),
+        format!("{PUBLIC}#wrong"),
+        PUBLIC.replace("wpkh(", "pkh("),
+        format!("{PUBLIC}\n{PUBLIC}"),
+        format!("{{\"descriptor\":\"{PUBLIC}\",\"seed\":\"{WORDS}\"}}"),
+    ] {
+        fs::write(&file, invalid).unwrap();
+        assert!(handoff(&paths, 1, digest).is_err());
+    }
+}
+
+#[test]
 fn mixed_wallet_only_releases_public_policy_and_deduplicates_both_ways() {
     let dir = Folder::new();
     let mixed = json!({"descriptor":PUBLIC,"seed":WORDS,"xprv":"secret","passphrase":"secret-phrase","label":"secret-name"}).to_string();
@@ -404,8 +552,7 @@ fn mixed_wallet_only_releases_public_policy_and_deduplicates_both_ways() {
             assert!(!result.to_string().contains(marker));
         }
         let digest = rows[0]["digest"].as_str().unwrap();
-        assert!(reviewed_selection(&order, 1, digest).is_err());
-        let Selection::Public(public) = selection(&order, 1, digest).unwrap() else {
+        let Handoff::Public(public) = handoff(&order, 1, digest).unwrap() else {
             panic!()
         };
         assert_eq!(Some(public), detect::public_export(PUBLIC));
@@ -416,7 +563,7 @@ fn mixed_wallet_only_releases_public_policy_and_deduplicates_both_ways() {
     let digest = result["files"][0]["digest"].as_str().unwrap();
     for changed in [PUBLIC.to_owned(), mixed.replace("wpkh(", "pkh(")] {
         fs::write(&hot, changed).unwrap();
-        assert!(selection(&paths, 1, digest).is_err());
+        assert!(handoff(&paths, 1, digest).is_err());
     }
 }
 
@@ -516,7 +663,7 @@ fn sparrow_recognition_never_produces_a_selection() {
         assert_eq!(row["format"], "sparrow_wallet");
         assert_eq!(row["reason"], *reason);
         assert!(row.get("digest").is_none());
-        assert!(selection(
+        assert!(handoff(
             &paths,
             i + 1,
             &super::super::sha256_hex(&fs::read(&paths[i]).unwrap())
@@ -529,74 +676,17 @@ fn sparrow_recognition_never_produces_a_selection() {
 }
 
 #[test]
-fn complementary_files_cover_a_bridge_in_any_order_but_never_hide_conflicts() {
+fn a_statement_hands_over_only_its_reviewed_bytes_and_an_export_never_does() {
     let dir = Folder::new();
-    let early = format!("{CT}Trade,0.01,BTC,200,EUR,,,2022-01-01,,early\n");
-    let late = format!(
-        "{}Trade,0.01,BTC,200,EUR,,,2024-01-01,,late\n",
-        CT.replace("2023-04-04", "2023-05-04")
-    );
-    let bridge = format!("{CT}Trade,0.01,BTC,200,EUR,,,2023-05-04,,middle\n");
-    let paths = [
-        dir.put("early", &early),
-        dir.put("bridge", &bridge),
-        dir.put("late", &late),
-    ];
-    for order in [
-        [0, 1, 2],
-        [0, 2, 1],
-        [1, 0, 2],
-        [1, 2, 0],
-        [2, 0, 1],
-        [2, 1, 0],
-    ] {
-        let expected: Vec<usize> = (0..3).filter(|&i| order[i] != 1).map(|i| i + 1).collect();
-        let data = preview(&order.map(|i| paths[i].clone()));
-        for file in data["files"].as_array().unwrap() {
-            assert_eq!(file["status"], "ready");
-            assert_eq!(file["suggested_sources"], json!(expected), "{data}");
-            assert!(file.get("suggested_source").is_none());
-        }
-    }
-    let reject = |data: Value| {
-        for file in data["files"].as_array().unwrap() {
-            assert!(
-                file.get("suggested_sources").is_none() && file.get("suggested_source").is_none(),
-                "{data}"
-            );
-        }
+    let statement = "Booking Date;Amount;Currency;Description\n2024-01-01;-50.00;EUR;example\n";
+    let paths = [dir.put("bank.csv", statement), dir.put("trades.csv", CT)];
+    let result = preview(&paths);
+    let digest = |i: usize| result["files"][i]["digest"].as_str().unwrap();
+    let Handoff::Statement { format, bytes } = handoff(&paths, 1, digest(0)).unwrap() else {
+        panic!()
     };
-    let mut truncated = paths.to_vec();
-    truncated.resize(MAX_ENTRIES + 1, dir.0.join("missing"));
-    let data = preview(&truncated);
-    assert_eq!(data["truncated"], true);
-    reject(data);
-    for changed in [
-        bridge.replacen("EUR,,,", "EUR,0.001,BTC,", 1),
-        bridge.replacen("0.01", "0.02", 1),
-        format!("{bridge}Trade,0.01,BTC,200,EUR,,,2023-04-04,,repeat\n"),
-    ] {
-        fs::write(&paths[1], changed).unwrap();
-        let data = preview(&paths);
-        assert_eq!(data["files"][1]["status"], "ready", "{data}");
-        assert_eq!(data["files"][1]["overlaps"][0]["conflicts"], 1, "{data}");
-        reject(data);
-    }
-}
-
-#[test]
-fn known_venues_and_original_ids_can_rule_out_identical_economics() {
-    let dir = Folder::new();
-    let stamp = dir.put("stamp", STAMP);
-    let aligned = BP.replace("2024-01-02,", "2024-01-02T10:00:00Z,");
-    for (reason, changed) in [
-        ("reference", aligned.replace(",,,,1\n", ",,,,2\n")),
-        ("source", aligned.replace("Bitstamp", "Kraken")),
-    ] {
-        let data = preview(&[stamp.clone(), dir.put("history", changed)]);
-        let first = &data["files"][0];
-        assert_eq!(first["overlaps"][0]["reasons"], json!([reason]), "{data}");
-        assert!(first.get("suggested_source").is_none());
-        assert!(!data.to_string().contains("Kraken"));
-    }
+    assert_eq!((format, bytes), ("bank_csv", statement.as_bytes().to_vec()));
+    assert!(handoff(&paths, 2, digest(1)).is_err());
+    fs::write(&paths[0], statement.replace("50.00", "51.00")).unwrap();
+    assert!(handoff(&paths, 1, digest(0)).is_err());
 }

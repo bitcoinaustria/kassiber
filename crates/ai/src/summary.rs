@@ -2,7 +2,7 @@
 //! short consent text. Model-supplied strings are shown unredacted, as in
 //! Python; this is local display only (design doc §7 item 12).
 
-use kassiber_envelope::{get, truthy, AppError};
+use kassiber_envelope::{get, py_str, truthy, AppError};
 use kassiber_pyjson::{Key, PyStr, Value};
 
 use crate::catalog::ToolEntry;
@@ -134,7 +134,34 @@ fn component_effect(name: &str, arguments: &Value, action: &PyStr) -> Result<PyS
 pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr, AppError> {
     let name = tool.name.as_str();
     Ok(match name {
-        "ui.profiles.snapshot" | "ui.workspace.overview.snapshot" => PyStr::from("Include all books in this workspace for this answer only?"),
+        name if crate::consent::book_set_read(name) => PyStr::from("Share the book list and summaries for this workspace with the provider for this answer only?"),
+        "ui.wallets.addresses" => {
+            let invalid = || AppError::new("validation", "Invalid wallet address range");
+            crate::validate::validate_arguments(tool, arguments).map_err(|_| invalid())?;
+            let wallet = string(arguments, "wallet")
+                .filter(|id| id.as_str().is_some_and(|id| !id.chars().any(char::is_control)))
+                .ok_or_else(invalid)?;
+            let branch = if get(arguments, "branch") == Some(&Value::from(0)) { "receive" } else { "change" };
+            let (Some(Value::Int(index)), Some(Value::Int(count))) =
+                (get(arguments, "index"), get(arguments, "count")) else { return Err(invalid()) };
+            Text::default()
+                .push(&format!("Share up to {count} {branch} addresses starting at index {index}, their activity and balances with the provider for wallet "))
+                .py(wallet)
+                .done()
+        }
+        "ui.transactions.signatures" | "ui.wallets.signers" => {
+            let invalid = || AppError::new("validation", "Invalid signature request");
+            crate::validate::validate_arguments(tool, arguments).map_err(|_| invalid())?;
+            let (field, prefix) = if name == "ui.wallets.signers" {
+                ("wallet", "Share the signer names and which of them signed the checked payments with the provider for wallet ")
+            } else {
+                ("transaction", "Share the names of the keys that signed with the provider for transaction ")
+            };
+            let id = string(arguments, field)
+                .filter(|id| id.as_str().is_some_and(|id| !id.chars().any(char::is_control)))
+                .ok_or_else(invalid)?;
+            Text::default().push(prefix).py(id).done()
+        }
         "ui.source_funds.evidence.inspect" => Text::default()
             .push("Compare the managed document locally and share matches and conflicts with the assistant. Attachment ")
             .py(&stripped(arguments,"attachment_id").unwrap_or_default())
@@ -183,6 +210,9 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                 "{verb} {} reviewed accounting change(s)",
                 list_len(operations)
             ))
+        }
+        "ui.wallets.groups.save" if get(arguments, "group").is_some() => {
+            text("Replace the group name and membership. Omitted accounts leave the group.")
         }
         "ui.wallets.sync" => with_target(
             "Refresh source ",
@@ -243,6 +273,21 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                     .done()
             }
         }
+        // The card names who is asked.
+        "ui.rates.history.fetch"
+            if get(arguments, "provider").is_some_and(|name| py_str(name) == "defillama") =>
+        {
+            with_target(
+                "Load approximate prices from DefiLlama for ",
+                stripped(arguments, "pair"),
+                "Load missing approximate prices from DefiLlama and reprocess journals",
+            )
+        }
+        "ui.rates.history.fetch" => with_target(
+            "Load prices from Kraken for ",
+            stripped(arguments, "pair"),
+            "Load missing prices from Kraken and reprocess journals",
+        ),
         "ui.rates.rebuild" => with_target(
             "Fetch spot prices for ",
             stripped(arguments, "pair"),

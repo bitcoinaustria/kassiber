@@ -1,8 +1,7 @@
 //! The desktop's one Coinos setup through the real daemon
 //! (docs/reference/coinos.md#desktop-setup): recognition, the local plan, the
 //! main token refused before any request, and the wallets `create` makes.
-//! The book runs under `KASSIBER_NO_EGRESS`, so a request that did leave
-//! would answer `network_egress_disabled`.
+//! Only the cancellation test enables a synthetic loopback provider.
 
 #![cfg(feature = "test-harness")]
 
@@ -272,6 +271,101 @@ fn treasury(desk: &Desk) {
     desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
 }
 
+#[test]
+fn spending_refresh_follows_the_saved_id_after_its_label_is_reused() {
+    let desk = Desk::new("desktop_coinos_unrecorded");
+    treasury(&desk);
+    let file = export(&desk);
+    let preview = checked(&desk, &file);
+    let created = desk.ask(
+        "ui.connections.coinos.create",
+        &serde_json::json!({"file":file, "preview_token":preview, "sync":true}).to_string(),
+    );
+    let wallets = list(data(&created), "wallets");
+    let id = get(&wallets[0], "id").and_then(text).unwrap();
+    assert_eq!(get(&wallets[0], "role").and_then(text), Some("coinosv3"));
+    desk.change(
+        "UPDATE wallets SET label='Renamed' WHERE kind='coinosv3';
+         UPDATE wallets SET label='coinos v3 Spending' WHERE label='Cold';",
+    );
+    let synced = desk.ask(
+        "ui.wallets.sync_checked",
+        &serde_json::json!({
+            "wallet":id, "expected_wallet_id":id, "process_journals":true,
+            "expected_scope":{"workspace_id":"w","profile_id":"p"}
+        })
+        .to_string(),
+    );
+    let results = list(data(&synced), "results");
+    assert_eq!(results.len(), 1);
+    assert_eq!(get(&results[0], "wallet").and_then(text), Some("Renamed"));
+    assert_eq!(get(&results[0], "status").and_then(text), Some("synced"));
+    assert!(
+        desk.connection()
+            .query_row(
+                "SELECT count(*) FROM transactions WHERE wallet_id=?",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+            > 0
+    );
+}
+
+#[test]
+fn locking_during_account_sync_preserves_the_saved_bundle_and_refresh_targets() {
+    use kassiber_net::test_support::{FakeService, Reply};
+    use std::{sync::mpsc, time::Duration};
+    let mut desk = Desk::new("desktop_coinos_unrecorded");
+    treasury(&desk);
+    let file = export(&desk);
+    let preview = checked(&desk, &file);
+    let (arrived, started) = mpsc::channel();
+    let server = FakeService::start(move |_| {
+        let _ = arrived.send(());
+        Reply::json(200, "[]").chunked(1).held()
+    })
+    .unwrap();
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    let args = serde_json::json!({
+        "token":jwt(r#"{"id":"0wner-ro"}"#), "url":server.origin(),
+        "file":file, "preview_token":preview, "savings_key":ZPUB, "sync":true
+    });
+    daemon.request(
+        "ui.connections.coinos.create",
+        "create",
+        Some(&args.to_string()),
+    );
+    started.recv_timeout(Duration::from_secs(10)).unwrap();
+    daemon.request("daemon.lock", "lock", None);
+    let response = kassiber_pytext::loads(&daemon.terminal("create")).unwrap();
+    let saved = data(&response);
+    assert_eq!(
+        path(saved, &["sync_error", "code"]).and_then(text),
+        Some("cancelled")
+    );
+    let made = list(saved, "wallets");
+    assert_eq!(made.len(), 3);
+    let refresh = list(saved, "refresh");
+    assert_eq!(refresh.len(), 2);
+    for wallet in &made {
+        let label = get(wallet, "label").unwrap();
+        assert_eq!(
+            refresh.contains(label),
+            get(wallet, "role").and_then(text) != Some("coinos")
+        );
+        assert!(wallets(&desk)
+            .iter()
+            .any(|(name, _, _)| Some(name.as_str()) == text(label)));
+    }
+    let lock = kassiber_pytext::loads(&daemon.terminal("lock")).unwrap();
+    assert_eq!(get(data(&lock), "locked"), Some(&Value::Bool(true)));
+    daemon.step("stop", "daemon.shutdown", None);
+    daemon.exit_cleanly();
+    assert_eq!(server.requests().len(), 1);
+}
+
 fn backends(desk: &Desk) -> i64 {
     desk.connection()
         .query_row("SELECT count(*) FROM backends", [], |r| r.get(0))
@@ -328,6 +422,19 @@ fn a_failure_after_a_write_leaves_nothing_behind() {
     let checked = checked(&desk, &file);
     let token = jwt(r#"{"id":"0wner-ro"}"#);
     let before = wallets(&desk);
+    desk.change(
+        r#"INSERT OR REPLACE INTO settings VALUES('bootstrap_backend_tombstones','["coinos"]')"#,
+    );
+    let hidden = |desk: &Desk| {
+        desk.connection()
+            .query_row(
+                "SELECT count(*) FROM settings, json_each(settings.value) AS names
+         WHERE settings.key='bootstrap_backend_tombstones' AND names.value='coinos'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
     for after in ["coinosv3", "savings"] {
         desk.env
             .insert("KASSIBER_RUST_TEST_COINOS_FAIL_AFTER".into(), after.into());
@@ -342,6 +449,11 @@ fn a_failure_after_a_write_leaves_nothing_behind() {
         );
         assert_eq!(wallets(&desk), before, "{after}");
         assert_eq!(backends(&desk), 0, "{after}");
+        assert_eq!(
+            hidden(&desk),
+            1,
+            "failed setup unhid an old backend after {after}"
+        );
     }
     desk.env.remove("KASSIBER_RUST_TEST_COINOS_FAIL_AFTER");
     let created = desk.ask(
@@ -350,4 +462,5 @@ fn a_failure_after_a_write_leaves_nothing_behind() {
     );
     assert_eq!(list(data(&created), "wallets").len(), 3);
     assert_eq!(backends(&desk), 1);
+    assert_eq!(hidden(&desk), 0);
 }

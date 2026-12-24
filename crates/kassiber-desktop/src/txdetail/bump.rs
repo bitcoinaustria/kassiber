@@ -1,6 +1,6 @@
 //! Local acceleration choices for the currently visible Bitcoin observation.
 //! Only a press on Speed up requests options. The display poll only invalidates them.
-use super::{Open, signatures::active};
+use super::{Open, Tab};
 use crate::{
     app::{App, Reply, Ticket},
     i18n::t,
@@ -27,10 +27,15 @@ pub(super) struct State {
     message: Option<&'static str>,
 }
 
+fn active(a: &App, o: &Open) -> bool {
+    o.tab == Tab::Details && o.visible_in_book(a)
+}
+
 fn identity(a: &App, o: &Open) -> Option<Value> {
     let r = o.record.as_ref()?;
     if !a.prefs.experimental_pro
         || !active(a, o)
+        || super::off_chain(r)
         || wallets::focused(a)
         || r["conf"].as_f64() != Some(0.)
         || r["queueStatus"] == "failed"

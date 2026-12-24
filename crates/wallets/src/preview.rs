@@ -199,3 +199,112 @@ pub fn preview(args: &Value) -> Result<Wire, AppError> {
         ),
     ]))
 }
+
+/// Review an already isolated public export against the active book. The
+/// desktop saves this canonical policy, never a path that could change.
+pub fn review_public(
+    accounts: Vec<String>,
+    network: &str,
+    script_type: Option<&str>,
+) -> Result<Wire, AppError> {
+    use miniscript::descriptor::{DescriptorType, ShInner, WshInner};
+    use miniscript::{Descriptor, DescriptorPublicKey, ForEachKey};
+    let invalid = || AppError::new("validation", "Invalid public Bitcoin wallet export");
+    let mut reviews = vec![];
+    for account in accounts {
+        let bare = account.starts_with("xpub") || account.starts_with("tpub");
+        if !bare && script_type.is_some() {
+            return Err(invalid());
+        }
+        if bare && script_type.is_none() {
+            return Ok(dict([("bare_key", s(account))]));
+        }
+        let mut cfg = material::normalize(
+            &account,
+            &json!({"network":network,
+            "script_types":script_type.map(|t| [t])}),
+        )
+        .map_err(|_| invalid())?;
+        cfg["network"] = json!(network);
+        let plan = d::load(&cfg).map_err(|_| invalid())?.ok_or_else(invalid)?;
+        let first = plan.branches.first().ok_or_else(invalid)?;
+        let desc = first
+            .selected_descriptor()
+            .parse::<Descriptor<DescriptorPublicKey>>()
+            .map_err(|_| invalid())?;
+        let script = match desc.desc_type() {
+            DescriptorType::Wpkh => "P2WPKH",
+            DescriptorType::ShWpkh => "P2SH-P2WPKH",
+            DescriptorType::Pkh => "P2PKH",
+            DescriptorType::Wsh | DescriptorType::WshSortedMulti => "P2WSH",
+            DescriptorType::ShWsh | DescriptorType::ShWshSortedMulti => "P2SH-P2WSH",
+            DescriptorType::Tr => "P2TR",
+            DescriptorType::Sh | DescriptorType::ShSortedMulti => "P2SH",
+            DescriptorType::Bare => return Err(invalid()),
+        };
+        let wsh_policy = |w: &miniscript::descriptor::Wsh<DescriptorPublicKey>| match w.as_inner() {
+            WshInner::SortedMulti(m) => Some((m.k(), m.n())),
+            WshInner::Ms(ms) => match &ms.node {
+                miniscript::Terminal::Multi(m) => Some((m.k(), m.n())),
+                _ => None,
+            },
+        };
+        let policy = match &desc {
+            Descriptor::Wsh(w) => wsh_policy(w),
+            Descriptor::Sh(sh) => match sh.as_inner() {
+                ShInner::Wsh(w) => wsh_policy(w),
+                ShInner::SortedMulti(m) => Some((m.k(), m.n())),
+                ShInner::Ms(ms) => match &ms.node {
+                    miniscript::Terminal::Multi(m) => Some((m.k(), m.n())),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut origins = vec![];
+        desc.for_each_key(|key| {
+            let origin = match key {
+                DescriptorPublicKey::Single(x) => &x.origin,
+                DescriptorPublicKey::XPub(x) => &x.origin,
+                DescriptorPublicKey::MultiXPub(x) => &x.origin,
+            };
+            if let Some((fp, path)) = origin {
+                origins.push(s(if path.is_empty() {
+                    fp.to_string()
+                } else {
+                    format!("{fp} · m/{path}")
+                }));
+            }
+            true
+        });
+        let mut addresses = vec![];
+        for branch in &plan.branches {
+            let targets = plan
+                .derive(Some(branch.index), 0, 1)
+                .map_err(|_| invalid())?;
+            let address = targets
+                .first()
+                .and_then(|v| v["address"].as_str())
+                .ok_or_else(invalid)?;
+            addresses.push(dict([
+                ("branch", s(branch.label.as_str())),
+                ("address", s(address)),
+            ]));
+        }
+        reviews.push(dict([
+            ("wallet_material", s(account)),
+            ("script", s(script)),
+            (
+                "policy",
+                policy.map_or(Wire::Null, |(k, n)| s(format!("{k}/{n}"))),
+            ),
+            ("origins", Wire::List(origins)),
+            ("addresses", Wire::List(addresses)),
+        ]));
+    }
+    Ok(dict([
+        ("network", s(network)),
+        ("accounts", Wire::List(reviews)),
+    ]))
+}

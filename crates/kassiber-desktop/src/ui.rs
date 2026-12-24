@@ -13,8 +13,10 @@ pub mod fields;
 pub mod kit_menu;
 mod loading;
 pub mod more;
+pub mod navigator;
 pub mod oneline;
 pub mod pairing;
+pub mod pixels;
 pub mod popup;
 pub mod reveal;
 pub mod table;
@@ -23,6 +25,12 @@ pub use button::{copied, copy_button};
 pub use feedback::{destructive_tint, error_box, error_line, field_error, icon_note, tinted_box};
 pub use loading::loading;
 pub use oneline::Cut;
+
+/// Local search fields share the sidebar search row’s size and focus treatment.
+/// Each screen owns its filtering, clear action and keyboard navigation.
+pub(crate) fn search_input(tk: &Tk, input: rune_kit::TextInput) -> El {
+    fields::search_input(tk, input).w_full()
+}
 
 /// `.kb-surface`: 0.75 rem radius, 1 px border at 70 %, card fill, soft two-layer shadow.
 pub fn surface(tk: &Tk) -> El {
@@ -361,6 +369,25 @@ pub fn chip(tk: &Tk, key: &str, label: &str, active: bool) -> El {
         } else {
             tk.muted_fg
         }))
+}
+
+/// Year menu at the end of the range chips in Overview and Transactions.
+pub fn year_chip(tk: &Tk, key: &str, year: Option<i32>, selected: bool, open: bool) -> El {
+    let name = year.map_or_else(|| crate::i18n::t("common:period.year"), |y| y.to_string());
+    let help = crate::i18n::t("common:period.yearMenuAria");
+    let active = selected || open;
+    let ink = if active { tk.fg } else { tk.muted_fg };
+    chip(tk, key, &name, active)
+        .checked(selected)
+        .pr(tk.r(0.5))
+        .gap(tk.r(0.25))
+        .label(format!("{name} · {help}"))
+        .help(help)
+        .child(ic(
+            &crate::icons::CHEVRON_DOWN,
+            tk.r(0.75),
+            ink.alpha(ink.a * 0.7),
+        ))
 }
 
 /// A removable filter chip: a 1.5 rem soft pill with the filter's label and an X. `name` is the

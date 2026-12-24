@@ -1,7 +1,7 @@
 //! Resolve a destination from another configured descriptor only on request.
 use super::*;
 use crate::wallets::{
-    accounts,
+    account_groups,
     conn::{self, Conn},
 };
 
@@ -413,9 +413,14 @@ pub(super) fn picker(a: &App, tk: &Tk, f: &Form, id: u64, field: El) -> El {
         );
         let mut found = false;
         for (i, c) in peers.into_iter().enumerate() {
-            let label = match accounts::parent(a, &c.id) {
-                Some((group, account)) => {
-                    format!("{} · {} · {}", group.label, c.label, account.policy())
+            let label = match account_groups::parent(a, &c.id) {
+                Some(group) => {
+                    let policy = account_groups::details(a, &c.id).and_then(|d| d.policy());
+                    [Some(group.label.clone()), Some(c.label), policy]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · ")
                 }
                 None => c.label,
             };

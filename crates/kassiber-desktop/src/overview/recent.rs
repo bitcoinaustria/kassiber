@@ -149,18 +149,24 @@ pub(super) fn amount_ink(tk: &Tk, f: Flow) -> Color {
 }
 
 /// The primary and secondary amount of a row in the current display currency.
-pub(super) fn amounts(app: &App, s: &Snapshot, r: &RecentRow) -> (String, String) {
+pub(crate) fn amounts(app: &App, s: &Snapshot, r: &RecentRow) -> (String, String) {
     let cur = r.fiat_currency.clone().unwrap_or_else(|| s.fiat_currency());
     match app.prefs.currency {
         Currency::Btc => (
-            format::btc(r.amount_btc, 8, true),
+            format::btc(r.amount_btc, 8, !r.moved),
             r.amount_fiat
                 .map(|v| format::fiat(v.abs(), &cur))
                 .unwrap_or_else(|| t("common:state.unpriced")),
         ),
         Currency::Fiat => (
             r.amount_fiat
-                .map(|v| format::signed_fiat(v, &cur))
+                .map(|v| {
+                    if r.moved {
+                        format::fiat(v, &cur)
+                    } else {
+                        format::signed_fiat(v, &cur)
+                    }
+                })
                 .unwrap_or_else(|| t("common:state.unpriced")),
             format::btc(r.amount_btc, 8, false),
         ),

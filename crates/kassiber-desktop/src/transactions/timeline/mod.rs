@@ -5,6 +5,7 @@ pub(super) use calendar::{poll, reply};
 mod index;
 mod navigation;
 mod overview;
+pub(super) mod paths;
 #[cfg(test)]
 use navigation::prefetch;
 
@@ -32,20 +33,22 @@ const GRID: &str = "history-grid";
 #[derive(Default)]
 pub(super) struct Timeline {
     pub open: bool,
+    pub(in crate::transactions) fold: board::Fold,
     scale: Scale,
-    zoom: i8,
-    wheel_delta: f32,
+    zoom: f32,
     index: OnceCell<Index>,
     // Calendar and label anchors survive late imports, page overlaps and reordering.
     start: Option<Slot>,
     fraction: f32,
     drag: Option<(Slot, f32, f32)>,
+    navigator_drag: Option<f32>,
     visible: std::cell::Cell<usize>,
     index_version: u64,
     focus_version: u64,
     selected: Option<(Slot, String)>,
     event_pos: usize,
     calendar: Option<calendar::Calendar>,
+    paths: Option<paths::Paths>,
     pending_jump: Option<(Slot, bool)>,
     table_filter: Option<(String, Vec<String>)>,
 }
@@ -97,6 +100,7 @@ impl Timeline {
     }
 
     pub fn invalidate(&mut self) {
+        self.fold.clear();
         self.index.take();
         self.index_version = super::next_version();
     }
@@ -131,8 +135,8 @@ impl Timeline {
         if let Some(activity) = h.activity()
             && let Ok(pos) = activity
                 .rows
-                .binary_search_by_key(&(&ui.rows[row].date, &ui.rows[row].id), |&i| {
-                    (&ui.rows[i].date, &ui.rows[i].id)
+                .binary_search_by_key(&(&ui.rows[row].timeline_at, &ui.rows[row].id), |&i| {
+                    (&ui.rows[i].timeline_at, &ui.rows[i].id)
                 })
         {
             ui.timeline.event_pos = pos;
@@ -149,10 +153,10 @@ impl Timeline {
         self.event_pos = pos;
     }
 
-    fn set_zoom(&mut self, zoom: i8, first: Option<usize>) {
-        self.zoom = zoom;
+    fn set_zoom(&mut self, zoom: f32, first: Option<usize>) {
+        self.fold.clear();
+        self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         self.fraction = 0.;
-        self.wheel_delta = 0.;
         if let Some(col) = first.and_then(|n| self.index.get()?.columns.get(n)) {
             self.start = Some(col.slot);
         }
@@ -215,23 +219,24 @@ fn controls(tk: &Tk) -> El {
 
 fn scales(tk: &Tk, selected: Scale) -> El {
     let items = [
-        (Scale::Year, "history-year", t("transactions:timeline.year")),
+        (Scale::Day, "history-day", t("transactions:timeline.day")),
         (
             Scale::Month,
             "history-month",
             t("transactions:timeline.month"),
         ),
-        (Scale::Day, "history-day", t("transactions:timeline.day")),
+        (Scale::Year, "history-year", t("transactions:timeline.year")),
     ]
     .into_iter()
     .map(|(scale, key, label)| {
-        ui::segment(tk, key, label, scale == selected).on_press(move |a: &mut App| {
+        ui::chip(tk, key, &label, scale == selected).on_press(move |a: &mut App| {
             let h = &mut a.txs.timeline;
             if h.scale != scale {
                 *h = Timeline {
                     open: true,
                     scale,
                     zoom: h.zoom,
+                    paths: h.paths.take(),
                     start: h
                         .selected
                         .as_ref()
@@ -242,21 +247,34 @@ fn scales(tk: &Tk, selected: Scale) -> El {
                 };
             }
         })
-    })
-    .collect();
-    ui::segmented(tk, items)
+    });
+    row()
+        .key("history-scales")
+        .role("group")
+        .label(t("transactions:timeline.periods"))
+        .gap(tk.r(0.125))
+        .center_y()
+        .children(items)
 }
 
-fn capacity(width: f32, label: f32, minimum: f32) -> usize {
-    ((width - label) / minimum).clamp(1., 12.) as usize
+// Spend spare horizontal space on names without losing a period or moving
+// the date axis when different wallets enter the viewport.
+fn columns(width: f32, rem: f32, minimum: f32, count: usize) -> (usize, f32) {
+    let base = rem * if width >= 36. * rem { 6.75 } else { 6. };
+    let visible = (((width - base) / minimum).clamp(1., 12.) as usize).min(count);
+    let limit = (width * 0.2).min(13. * rem).max(base);
+    (
+        visible,
+        (width - minimum * visible as f32).clamp(base, limit),
+    )
 }
 
-fn min_column(tk: &Tk, zoom: i8) -> f32 {
-    tk.r(match zoom {
-        -1 => 7.5,
-        1 => 15.,
-        _ => 10.,
-    })
+const MIN_ZOOM: f32 = -1.;
+const MAX_ZOOM: f32 = 2.;
+const ZOOM_STEP: f32 = 0.5;
+
+fn min_column(rem: f32, zoom: f32) -> f32 {
+    rem * 6.75 * 1.4_f32.powf(zoom)
 }
 
 pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -271,35 +289,39 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .transition(rune::Transition::none())
         .w_full()
         .min_w(0.)
-        .gap(tk.r(0.65))
-        .reveal_group();
+        .gap(tk.r(0.65));
     if app.prefs.hide_shares() {
-        return card.child(
-            caption(tk, t("transactions:timeline.hidden"))
-                .wrap()
-                .w_full(),
-        );
+        return card
+            .children(super::view_actions(app, tk).map(|actions| actions.w_full().justify_end()))
+            .child(
+                caption(tk, t("transactions:timeline.hidden"))
+                    .wrap()
+                    .w_full(),
+            );
     }
     let width = ui::table::viewport_w(GRID).unwrap_or(tk.r(60.));
     let total = h.remote().map_or(ui.filtered.len(), |c| c.total);
     let ready = !ui.refreshing && ui.list == ListState::Ready && total > 0;
-    let mut header = controls(tk)
+    let time = row()
+        .key("history-time")
+        .center_y()
+        .gap(tk.r(0.5))
+        .reveal_group()
+        .child(scales(tk, h.scale))
+        .children(ready.then(|| board::zoom_controls(tk, h)));
+    let header = controls(tk)
         .key("history-toolbar")
         .role("toolbar")
         .label(t("transactions:timeline.title"))
-        .child(scales(tk, h.scale).help(t("transactions:timeline.legend")));
-    let wide = width >= tk.r(36.);
-    if ready && wide {
-        header = header.child(board::zoom_controls(tk, h));
-    }
-    let mut actions = row().gap(tk.r(0.5)).center_y().flex_wrap();
+        .child(time);
+    let mut actions = row().gap(tk.r(0.5)).center_y().justify_end().flex_wrap();
     if ready {
         actions = actions.child(board::tools(tk, h, h.index(ui), hide));
     }
     if !hide {
         actions = actions.child(table::filters_menu(app, tk, layer));
     }
-    card = card.child(header.child(actions));
+    card = card.child(header.child(actions.children(super::view_actions(app, tk))));
     if !hide && let Some(chips) = table::chips(app, tk) {
         let mut filters = row().w_full().gap(tk.r(0.5)).center_y().child(chips);
         if ui.filters.active_count() > 1 {
@@ -399,9 +421,8 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         };
     }
     let index = h.index(ui);
-    let label_w = tk.r(if wide { 8. } else { 7. });
-    let min_w = min_column(tk, h.zoom);
-    let visible = capacity(width, label_w, min_w).min(index.columns.len());
+    let min_w = min_column(tk.r(1.), h.zoom);
+    let (visible, label_w) = columns(width, tk.r(1.), min_w, index.columns.len());
     h.visible.set(visible);
     let position = h.position(index, visible);
     let first = position.floor() as usize;
@@ -413,13 +434,8 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    let mut navigation = controls(tk).child(scope);
-    if !wide {
-        navigation = navigation.child(board::zoom_controls(tk, h));
-    }
-    if index.columns.len() > visible {
-        card = card.child(overview::strip(tk, h, index, first..end, width, hide));
-    }
+    let strip = (index.columns.len() > visible)
+        .then(|| overview::strip(tk, h, index, visible, width, hide));
     if lanes.is_empty() {
         return card
             .child(
@@ -430,7 +446,8 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .center()
                     .child(caption(tk, t("transactions:table.virtual.refreshing")).role("status")),
             )
-            .child(navigation);
+            .children(strip)
+            .child(scope);
     }
     let grid_w = width.max(label_w + min_w);
     let cell_w = (grid_w - label_w) / visible as f32;
@@ -469,27 +486,38 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         width: grid_w,
         label_w,
         cell_w,
-        node_limit: tk.r(17.),
+        node_limit: min_w * 1.12,
     };
     board.fit_amounts();
     board.offset = position.fract() * board.cell_w;
     board.width = board.width.max(label_w + board.cell_w * visible as f32);
-    let (graph, details) = board.render();
+    let (graph, details, vertical) = board.render();
     card = card
-        .child(col().key(GRID).w_full().min_w(0.).child({
-            let plot = navigation::interactive_plot(graph, &board, width, visible);
-            if board.width > width + 0.5 {
-                ui::table::hscroll(
-                    "history-wide-amount",
-                    t("transactions:timeline.title"),
-                    board.width,
-                    plot,
-                )
-            } else {
-                plot
-            }
-        }))
-        .child(navigation);
+        .child(
+            col()
+                .key(GRID)
+                .role("group")
+                .label(t("transactions:timeline.title"))
+                .description(t("transactions:timeline.legend"))
+                .w_full()
+                .min_w(0.)
+                .child({
+                    let plot =
+                        navigation::interactive_plot(graph, &board, width, visible, vertical);
+                    if board.width > width + 0.5 {
+                        ui::table::hscroll(
+                            "history-wide-amount",
+                            t("transactions:timeline.title"),
+                            board.width,
+                            plot,
+                        )
+                    } else {
+                        plot
+                    }
+                }),
+        )
+        .children(strip)
+        .child(scope);
     if let Some(list) = details {
         card = card.child(list.key("history-selection"));
     }
@@ -516,15 +544,24 @@ fn description(r: &Row, hide: bool) -> String {
     parts.join(" · ")
 }
 
-fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) -> El {
+fn events(ui: &TxUi, tk: &Tk, activity: &Activity, name: &str, date: &str, hide: bool) -> El {
     let header = controls(tk)
         .child(
-            text(heading.to_owned())
-                .font(tk.tsm(600.))
-                .color(tk.fg)
-                .truncate()
+            row()
+                .center_y()
+                .gap(tk.r(0.375))
                 .shrink()
-                .help_when_truncated(heading.to_owned()),
+                .child(
+                    text(name.to_owned())
+                        .key("history-selected-wallet")
+                        .font(tk.tsm(600.))
+                        .color(tk.fg)
+                        .max_lines(2)
+                        .elide_middle()
+                        .shrink()
+                        .help_when_truncated(name.to_owned()),
+                )
+                .child(caption(tk, format!("· {date}")).key("history-selected-date")),
         )
         .child(caption(
             tk,
@@ -605,7 +642,7 @@ fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) ->
             .w_full()
             .h(list_h)
             .role("region")
-            .label(heading.to_owned())
+            .label(format!("{name} · {date}"))
             .focusable(true)
             .scroll(rune::ScrollSpec {
                 stick_bottom: false,
@@ -826,6 +863,10 @@ mod tests;
 // SYNTHETIC. Sparse years, a dense Lightning month, paired wallet moves and
 // two independently reported journal gaps. Only the local list is replaced.
 pub(super) fn scene(app: &mut App, focused: bool) {
+    scene_with_wallets(app, focused, &[]);
+}
+
+pub(super) fn scene_with_wallets(app: &mut App, focused: bool, extra: &[&str]) {
     use serde_json::json;
     app.navigate("/transactions?period=all");
     super::prime(app, false);
@@ -841,12 +882,20 @@ pub(super) fn scene(app: &mut App, focused: bool) {
     rows.extend([
         json!({"id":"missing-basis","account":"Vault","amountSat":-11000000,"asset":"BTC","date":"2021-02-02 12:00","queueStatus":"review","quarantineReason":"insufficient_lots"}),
         json!({"id":"buy","account":"Bitstamp","amountSat":5500000,"asset":"BTC","date":"2025-01-11 13:10","counter":"BTC / EUR","paymentMethod":"Exchange","conf":1}),
-        json!({"id":"send","account":"Bitstamp -> Vault","type":"Transfer","asset":"BTC","date":"2025-02-12 08:15","pair":{"type":"transfer","outWallet":"Bitstamp","inWallet":"Vault","outAmountSat":5001000,"inAmountSat":5000000,"outAsset":"BTC","inAsset":"BTC"},"conf":1}),
+        json!({"id":"send","account":"Bitstamp -> Vault","type":"Transfer","asset":"BTC","date":"2025-02-12 08:15","pair":{"type":"transfer","outWallet":"Bitstamp","inWallet":"Vault","outAmountSat":5001000,"inAmountSat":5000000,"feeSat":1000,"outAsset":"BTC","inAsset":"BTC"},"conf":1}),
         json!({"id":"topup","account":"Vault -> Phoenix","type":"Transfer","asset":"BTC","date":"2025-04-04 15:10","pair":{"type":"transfer","outWallet":"Vault","inWallet":"Phoenix","outAmountSat":300100,"inAmountSat":300000,"outAsset":"BTC","inAsset":"BTC"},"conf":1}),
         json!({"id":"missing-source","account":"Vault","amountSat":1730000,"asset":"BTC","date":"2025-05-04 07:33","queueStatus":"review","quarantineReason":"ownership_transfer_source_missing","conf":1}),
         json!({"id":"sale","account":"Bitstamp","amountSat":-500000,"asset":"BTC","date":"2025-06-07 17:20","counter":"BTC / EUR","paymentMethod":"Exchange","conf":1}),
         json!({"id":"lunch","account":"Phoenix","amountSat":-15400,"asset":"BTC","date":"2025-06-12 14:15","counter":"Café","paymentMethod":"Lightning","conf":1}),
     ]);
+    for (i, wallet) in extra.iter().enumerate() {
+        let month = i % 6 + 1;
+        rows.push(json!({
+            "id":format!("savings-{i}"), "account":wallet,
+            "amountSat":(i + 1) * 250000, "asset":"BTC", "counter":"BTC / EUR",
+            "date":format!("2025-{month:02}-12 09:00"), "conf":1
+        }));
+    }
     let fiat = super::fiat_mode(app);
     let ui = &mut app.txs;
     ui.rows = rows.iter().map(Row::parse).collect();
@@ -858,7 +907,6 @@ pub(super) fn scene(app: &mut App, focused: bool) {
     ui.invalidate_wallet_labels();
     ui.refilter(fiat);
     ui.timeline.open = true;
-    ui.timeline.zoom = -1;
     if focused {
         ui.timeline
             .select(Slot::new("2025-05-04", Scale::Month), "Vault".to_owned(), 0);

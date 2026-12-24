@@ -111,6 +111,30 @@ pub fn wallet_plugin(app: &App, id: &str) -> Option<RailLogo> {
         .filter(|logo| matches!(logo, RailLogo::Bark | RailLogo::Arkade))
 }
 
+/// The same for a list that knows a wallet by its name, which is unique in a book.
+pub fn wallet_plugin_named(app: &App, label: &str) -> Option<RailLogo> {
+    app.snapshot()?
+        .extras
+        .conns
+        .values()
+        .find(|c| c.label == label)?
+        .method_rail
+        .filter(|logo| matches!(logo, RailLogo::Bark | RailLogo::Arkade))
+}
+
+/// The logo of the exchange or platform a wallet kind names. None for a kind of wallet.
+pub fn exchange_logo(tk: &Tk, kind: &str) -> Option<crate::logos::Logo> {
+    use crate::wallets::add::meta::meta;
+    if !crate::txdetail::graph::is_exchange(Some(kind)) {
+        return None;
+    }
+    let source = crate::overview::catalog::SOURCES.iter().find(|s| {
+        let m = meta(s.id);
+        !s.planned && (m.wallet_kind == Some(kind) || m.exchange == Some(kind))
+    })?;
+    crate::wallets::add::picker::logo_file(tk, source)
+}
+
 pub fn plugin_label(logo: RailLogo) -> Option<String> {
     match logo {
         RailLogo::Bark => Some(t("connections:groups.method.bark")),

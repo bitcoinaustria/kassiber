@@ -76,16 +76,25 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         .iter()
         .map(event)
         .collect::<Result<Vec<_>, _>>()?;
-    // Every refusal comes before a read the history does not need.
-    let mut mapped = map(events, "bitvavo_api", FeeReading::Unknown, mapper)?;
+    let events = unique(events)?;
+    let mapped = |m: &mut Mapper| map(&events, "bitvavo_api", FeeReading::Unknown, m);
+    if !client.sync {
+        // Building the records also checks the precision of other assets.
+        // Include that check in the preview's local Bitcoin fallback.
+        mapper.map_history(|m| {
+            let records = mapped(m)?;
+            push(m, records)
+        })?;
+        return Ok(None);
+    }
+    let mut mapped = mapped(mapper)?;
     let balance = balance(client)?;
     // Only the user's own sync reads the funding histories; the desktop's
     // asset preview needs no txid.
     for inbound in [true, false] {
-        if client.sync
-            && mapped
-                .iter()
-                .any(|m| m.funding.as_ref().is_some_and(|f| f.inbound == inbound))
+        if mapped
+            .iter()
+            .any(|m| m.funding.as_ref().is_some_and(|f| f.inbound == inbound))
         {
             let entries = funding(client, inbound, &until)?;
             correlate(&mut mapped, inbound, &entries);
@@ -136,26 +145,46 @@ fn read(client: &Client<'_>, endpoint: &str, query: &[(&str, &str)]) -> Result<P
         .split_once("://")
         .map_or(client.base, |(_, rest)| rest);
     let signed = format!("{}{target}", rest.find('/').map_or("", |at| &rest[at..]));
-    let response = client.signed_response(&url, REFUSED, || {
-        let timestamp = now()?.as_millis().to_string();
-        Ok(vec![
-            ("Accept", "application/json".to_owned()),
-            ("Bitvavo-Access-Key", client.key.to_owned()),
-            (
-                "Bitvavo-Access-Signature",
-                signature(client.secret, &timestamp, &signed),
-            ),
-            ("Bitvavo-Access-Timestamp", timestamp),
-            ("Bitvavo-Access-Window", WINDOW.to_owned()),
-        ])
-    })?;
-    let payload = std::str::from_utf8(&response.body)
-        .ok()
-        .and_then(|text| kassiber_pytext::loads(text).ok());
-    if REFUSED.contains(&response.status) {
-        return Err(refused(response.status, payload.unwrap_or(Py::Null)));
-    }
-    payload.ok_or_else(|| AppError::new("protocol_error", "Bitvavo response was not JSON"))
+    client.page(
+        || {
+            client.signed_response(&url, REFUSED, || {
+                let timestamp = now()?.as_millis().to_string();
+                Ok(vec![
+                    ("Accept", "application/json".to_owned()),
+                    ("Bitvavo-Access-Key", client.key.to_owned()),
+                    (
+                        "Bitvavo-Access-Signature",
+                        signature(client.secret, &timestamp, &signed),
+                    ),
+                    ("Bitvavo-Access-Timestamp", timestamp),
+                    ("Bitvavo-Access-Window", WINDOW.to_owned()),
+                ])
+            })
+        },
+        |response| {
+            let payload = json_body(&response);
+            let code = payload
+                .as_ref()
+                .map(|p| at(p, "errorCode"))
+                .unwrap_or(&Py::Null);
+            if *code == Py::from(105) {
+                let reset = HttpClient::exchange_reset_seconds(&response);
+                return Err(client.limited().with_details(dict([
+                    ("bitvavo_error_code", Py::from(105)),
+                    (
+                        "retry_after_seconds",
+                        reset.map_or(Py::Null, |seconds| Py::Int(seconds.into())),
+                    ),
+                ])));
+            }
+            if REFUSED.contains(&response.status)
+                || matches!(code, Py::Int(n) if matches!(i64::try_from(n.clone()), Ok(300..=317)))
+            {
+                return Err(refused(response.status, payload.unwrap_or(Py::Null)));
+            }
+            payload.ok_or_else(|| AppError::new("protocol_error", "Bitvavo response was not JSON"))
+        },
+    )
 }
 
 /// 401/403. Only Kassiber's own values reach the error: the status and a
@@ -166,6 +195,7 @@ fn refused(status: u16, payload: Py) -> AppError {
         _ => None,
     };
     let hint = match number {
+        Some(302 | 304) => "Check that the system clock is correct, then sync again.",
         Some(311) => "This key lacks View access. Create a Bitvavo API key with only View access ticked and store it in this backend.",
         Some(307) => "This key only works from the IP addresses on its whitelist; add this computer's address in Bitvavo, or create a new View-only key.",
         Some(305 | 306) => "Activate the key in Bitvavo (confirm the e-mail Bitvavo sent), then sync again.",
@@ -234,6 +264,9 @@ fn history(client: &Client<'_>, until: &str) -> Result<Vec<Py>, AppError> {
             return Err(protocol(
                 "Bitvavo history changed while it was read; sync again",
             ));
+        }
+        if (pages == 0 && !data.is_empty()) || (pages > 1 && data.is_empty()) {
+            return Err(protocol("Bitvavo history items contradict the page count"));
         }
         rows.extend(data.iter().cloned());
         if rows.len() > MAX_ROWS {
@@ -718,21 +751,8 @@ pub(super) fn push(mapper: &mut Mapper, mapped: Vec<Mapped>) -> Result<(), AppEr
     Ok(())
 }
 
-/// Both sources' transactions to events under the wallet's asset scope. The
-/// contract's filter leaves out and counts one without an asset the scope
-/// keeps, before its type is read; any other is mapped or refuses the whole
-/// import: a partial custodial history would misstate balance and basis.
-pub(super) fn map(
-    events: Vec<Event>,
-    method: &'static str,
-    reading: FeeReading,
-    mapper: &mut Mapper,
-) -> Result<Vec<Mapped>, AppError> {
-    let scope = mapper.scope();
-    let keep = format!(
-        "A wallet whose asset_scope is bitcoin keeps no other crypto asset. To import both sides, run {}, then sync or import again.",
-        mapper.keep_command()
-    );
+/// The same chronological, deduplicated events for every scope.
+pub(super) fn unique(events: Vec<Event>) -> Result<Vec<Event>, AppError> {
     // A page boundary may repeat a transaction; a repeat must be identical.
     let mut unique: Vec<Event> = Vec::with_capacity(events.len());
     let mut index = HashMap::<String, usize>::new();
@@ -754,6 +774,23 @@ pub(super) fn map(
     // the millisecond time, so rows in one second keep the order they
     // happened in. The sort is stable for exact ties.
     unique.sort_by_key(|event| event.at);
+    Ok(unique)
+}
+
+/// Both sources' transactions to events under the wallet's asset scope. The
+/// contract's filter leaves out and counts one without an asset the scope
+/// keeps, before its type is read. An admitted event must map completely.
+pub(super) fn map(
+    unique: &[Event],
+    method: &'static str,
+    reading: FeeReading,
+    mapper: &mut Mapper,
+) -> Result<Vec<Mapped>, AppError> {
+    let scope = mapper.scope();
+    let keep = format!(
+        "A wallet whose asset_scope is bitcoin keeps no other crypto asset. To import both sides, run {}, then sync or import again.",
+        mapper.keep_command()
+    );
     let kept = |code: &str| is_bitcoin(code) || (scope == Scope::Crypto && !is_fiat(code));
     let admitted: Vec<bool> = unique
         .iter()
@@ -774,7 +811,7 @@ pub(super) fn map(
     for (event, _) in unique.iter().zip(&admitted).filter(|(_, kept)| **kept) {
         exact_btc(event)?;
     }
-    let paired = cancellations(&unique, &admitted)?;
+    let paired = cancellations(unique, &admitted)?;
     let mut mapped = vec![];
     for (index, event) in unique.iter().enumerate() {
         if !admitted[index] {

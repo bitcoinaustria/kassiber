@@ -299,7 +299,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 super::dismiss,
             );
         } else if !app.prefs.hide_sensitive()
-            && !app.shell.table_expanded
+            && !app.provenance.key_exposure.list
             && let Some(id) = &st.selected
             && let Some(item) = p["addresses"]
                 .as_array()
@@ -325,7 +325,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
         }
     }
-    payload_view(app, tk, p, crate::shell::content_width(app, cx, tk))
+    payload_view(app, tk, p, super::super::content_width(app, cx, tk))
 }
 
 /// A muted line with a leading glyph (the coverage notes).
@@ -417,7 +417,7 @@ fn payload_view(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
         );
     }
     if n(&summary, "address_count") > 0 {
-        if app.shell.table_expanded {
+        if app.provenance.key_exposure.list {
             return page.child(address_list(app, tk, p, width));
         }
         page = page.child(super::map::coins_card(app, tk, p, width));
@@ -457,14 +457,31 @@ fn address_list(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
     let st = &app.provenance.key_exposure;
     let rows = filtered(p, st.filter, st.show_empty);
     let count = num(rows.len() as u64);
-    let mut heading = explorer::toolbar(
-        tk,
-        app.shell.table_expanded,
-        ic(&I::LIST, tk.r(0.875), tk.muted_fg),
-        t("keyExposure:list.title"),
-        count.clone(),
-        tr("keyExposure:list.titleCount", &[("count", &count)]),
-    );
+    let mut heading = row()
+        .w_full()
+        .pb(tk.r(0.5))
+        .flex_wrap()
+        .gap(tk.r(0.5))
+        .center_y()
+        .child(
+            row()
+                .gap(tk.r(0.375))
+                .center_y()
+                .role("heading")
+                .level(2)
+                .label(tr("keyExposure:list.titleCount", &[("count", &count)]))
+                .child(ic(&I::LIST, tk.r(0.875), tk.muted_fg).a11y_hidden())
+                .child(
+                    text(t("keyExposure:list.title"))
+                        .font(tk.txs(600.))
+                        .color(tk.fg),
+                )
+                .child(
+                    text(count)
+                        .font(tk.txs(500.).features("'tnum' 1"))
+                        .color(tk.muted_fg),
+                ),
+        );
     heading = heading.child(el().grow(1.));
     if let Some(f) = st.filter {
         let label = match f {
@@ -517,7 +534,7 @@ fn address_list(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
             &t("keyExposure:map.overview"),
             true,
         )
-        .on_press(tb::toggle_expanded),
+        .on_press(super::close_list),
     );
     let mut list = col()
         .key("ke-list")
@@ -565,7 +582,7 @@ fn address_list(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
                 ),
         );
     }
-    tb::frame(tk, app.shell.table_expanded)
+    col()
         .key("ke-list-card")
         .w_full()
         .child(heading)
@@ -626,8 +643,8 @@ fn metadata(a: &Value) -> String {
     }
 }
 
-/// The wallet explorer and the map use the same local evidence.
-pub(crate) fn proof_body(app: &App, tk: &Tk, item: &Value, title: &str, complete: bool) -> El {
+/// What the check knows about one address, for the square that was pressed.
+fn proof_body(app: &App, tk: &Tk, item: &Value, title: &str, complete: bool) -> El {
     let mut body = col()
         .w_full()
         .gap(tk.r(0.5))

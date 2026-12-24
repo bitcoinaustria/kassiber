@@ -75,6 +75,73 @@ fn supported() -> BTreeSet<String> {
 }
 
 #[test]
+fn checked_wallet_sync_uses_the_desktop_stream_and_keeps_agent_consent() {
+    let kind = "ui.wallets.sync_checked";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(desktop_list("STREAMING_DAEMON_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_ai::get_tool("ui.wallets.sync")
+        .unwrap()
+        .requires_consent());
+}
+
+#[test]
+fn public_wallet_imports_are_only_for_the_local_desktop() {
+    let kind = "ui.wallets.read_public_export";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+}
+
+#[test]
+fn private_origin_answers_are_not_agent_tools() {
+    let kind = "ui.reports.private_origins";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(!kassiber_mcp::tools::mcp_tools().iter().any(|tool| {
+        tool.entry.daemon_kind.as_deref() == Some(kind) || tool.name == "reports_private_origins"
+    }));
+}
+
+#[test]
+fn public_descriptors_are_only_for_the_local_desktop() {
+    let kind = "ui.wallets.output_descriptor";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+}
+
+#[test]
+fn only_the_local_desktop_names_signers_and_checks_signatures() {
+    use kassiber_wallets::signature_checks::{RENAME, VERIFY};
+    for kind in [RENAME, VERIFY] {
+        assert!(desktop_allowlist().contains(kind), "{kind}");
+        assert!(supported().contains(kind), "{kind}");
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind), "{kind}");
+        assert!(kassiber_ai::get_tool(kind).is_none(), "{kind}");
+        let name = kassiber_pyjson::PyStr::from(kind);
+        assert!(kassiber_mcp::tools::entry_for(&name).is_none(), "{kind}");
+    }
+}
+
+#[test]
+fn raw_transaction_bytes_are_only_for_the_local_desktop() {
+    let kind = kassiber_wallets::transaction_bytes::KIND;
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+}
+
+#[test]
 fn only_the_desktop_can_request_report_layouts() {
     let layout = "ui.reports.preview_layout";
     assert!(desktop_allowlist().contains(layout));
@@ -86,6 +153,29 @@ fn only_the_desktop_can_request_report_layouts() {
         assert!(!supported().contains(kind));
         assert!(!desktop_allowlist().contains(kind));
         assert!(!catalog.contains(kind));
+    }
+}
+
+#[test]
+fn exchange_setup_reads_and_cancellation_belong_only_to_the_desktop() {
+    let allowed = desktop_allowlist();
+    let ai = desktop_list("AI_RUNTIME_KINDS");
+    let catalog = read("crates/ai/src/data/catalog.json");
+    for kind in [
+        "ui.connections.exchange.test",
+        "ui.connections.exchange.preview",
+        "ui.connections.exchange.cancel",
+        "ui.connections.exchange.create",
+        "ui.connections.exchange.sync",
+        "ui.connections.coinos.test",
+        "ui.connections.coinos.discover",
+        "ui.connections.coinos.create",
+    ] {
+        assert!(
+            allowed.contains(kind) && supported().contains(kind),
+            "{kind}"
+        );
+        assert!(!ai.contains(kind) && !catalog.contains(kind), "{kind}");
     }
 }
 
@@ -108,9 +198,12 @@ fn asset_scope_toggle_stays_out_of_ai_tools() {
 }
 
 #[test]
-fn extension_pages_are_local_desktop_only() {
+fn extension_pages_and_book_moves_are_local_desktop_only() {
     let allowed = desktop_allowlist();
     for kind in [
+        "ui.projects.rename",
+        "ui.profiles.separate_plan",
+        "ui.profiles.separate",
         "ui.extensions.inspect",
         "ui.extensions.run",
         "ui.extensions.preview",
@@ -129,6 +222,31 @@ fn extension_pages_are_local_desktop_only() {
 }
 
 #[test]
+fn private_wallet_reads_use_only_the_gated_agent_projection() {
+    for (kind, name) in [
+        ("ui.wallets.addresses", "wallets_addresses"),
+        ("ui.transactions.signatures", "transactions_signatures"),
+        ("ui.wallets.signers", "wallets_signers"),
+    ] {
+        assert!(desktop_allowlist().contains(kind));
+        assert!(supported().contains(kind));
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+        let tool = kassiber_ai::get_tool(kind).unwrap();
+        assert!(tool.requires_consent() && !tool.egresses);
+        assert!(kassiber_ai::consent::explicit_confirmation(kind));
+        let mcp = kassiber_mcp::tools::entry_for(&name.into()).unwrap();
+        assert_eq!(mcp.entry.name, kind);
+        assert!(mcp.read_only() && mcp.full_access_only && mcp.requires_book_ids());
+        assert!(kassiber_mcp::tools::allows(mcp, "read", "full"));
+        assert!(!kassiber_mcp::tools::allows(
+            mcp,
+            "accounting_decisions",
+            "restricted"
+        ));
+    }
+}
+
+#[test]
 fn draft_is_pro_desktop_only() {
     for kind in [
         "ui.wallets.configuration",
@@ -137,7 +255,7 @@ fn draft_is_pro_desktop_only() {
         "ui.wallets.draft",
         "ui.wallets.policy",
         "ui.wallets.signatures",
-        "ui.wallets.signers",
+        "ui.wallets.signing",
         "ui.wallets.broadcast",
         "ui.wallets.peer",
         "ui.books.exchange",
@@ -156,18 +274,22 @@ fn draft_is_pro_desktop_only() {
 }
 
 #[test]
-fn the_inbox_accepts_local_paths_only_from_the_native_picker() {
-    let catalog = read("crates/ai/src/data/catalog.json");
-    for kind in [
-        "ui.wallets.inbox_preview",
-        "ui.wallets.inbox_select",
-        "ui.wallets.inbox_plan",
-        "ui.wallets.inbox_apply",
+fn smart_import_paths_stay_out_of_agent_tools() {
+    for (kind, name) in [
+        ("ui.wallets.inbox_preview", "wallets_inbox_preview"),
+        ("ui.wallets.inbox_plan", "wallets_inbox_plan"),
+        ("ui.wallets.inbox_apply", "wallets_inbox_apply"),
+        ("ui.wallets.inbox_select", "wallets_inbox_select"),
     ] {
-        assert!(supported().contains(kind));
         assert!(desktop_allowlist().contains(kind));
+        assert!(supported().contains(kind));
         assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
-        assert!(!catalog.contains(kind));
-        assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+        assert!(kassiber_ai::get_tool(kind).is_none());
+        assert!(!kassiber_ai::tools()
+            .iter()
+            .any(|entry| entry.daemon_kind.as_deref() == Some(kind)));
+        assert!(!kassiber_mcp::tools::mcp_tools()
+            .iter()
+            .any(|tool| tool.name == name || tool.entry.daemon_kind.as_deref() == Some(kind)));
     }
 }

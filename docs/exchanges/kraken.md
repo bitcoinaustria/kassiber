@@ -14,6 +14,31 @@ provider wallet while self-custody wallet sync remains separate. The wallet's
 event that moves BTC/LBTC and counts every other asset it leaves out; `crypto`
 imports every crypto asset ([plan 24](../plan/24-crypto-assets.md)).
 
+## Reading the history
+
+A key needs **Query closed orders & trades** and **Query ledger entries**.
+Add **Query funds** for funding details. Use a separate key and paste the
+entire base64 secret. The connection test reads only the first page of
+each history. A longer preview may encounter a rate limit later.
+
+Kassiber pages [trades](https://docs.kraken.com/api/docs/rest-api/get-trade-history/)
+and [ledgers](https://docs.kraken.com/api/docs/rest-api/get-ledgers-info/)
+using `with_cursor=true` and `cursor.next`. A cursor page may omit the
+count or return zero or null. A positive total must agree across pages
+and match the number of records at the end of that history. Inconsistent
+counts stop the read with `protocol_error` before any rows are stored.
+The client accepts legacy offset
+counts if the first page has no continuation token. On full offset pages
+Kraken can report a placeholder count of 150,000 trades or 250,000 ledger
+entries, then one beyond the current row count past that threshold.
+A full page ending exactly at either threshold requires one more request
+to establish whether any rows remain.
+Changing actual totals, repeated IDs or cursors and incomplete continuation
+pages refuse the import. HTTP 200 responses
+with a [rate limit](../reference/rust-exchange-sync.md#retrying-a-page)
+retry the same page with a fresh nonce and signature. A preview can reuse
+those pages locally if only Bitcoin can be imported.
+
 ## Implemented rows
 
 - Private `Ledgers` deposit/withdrawal rows: wallet movement. A BTC row
@@ -30,7 +55,10 @@ imports every crypto asset ([plan 24](../plan/24-crypto-assets.md)).
   sells with exact `exchange_execution` pricing.
 - Buy Crypto (`spend`/`receive`) as priced buys and sells; staking and earn
   rewards (BTC in `XBT.M` too) as `income`; moves between spot, staking and
-  earn balances skipped.
+  earn balances and to other accounts of the same user skipped.
+- Any other `transfer` (no subtype, Futures) is stored without booking it and
+  waits for the owner's classification
+  ([transfers](../reference/imports.md#kraken-transfers)).
 - `crypto` scope only: crypto-to-crypto trades as two `swap` rows sharing the
   trade's `refid`; `KFEE` and other third-asset fee rows as `fee` rows.
   An incoming crypto leg whose ledger fee is in the same asset is stored net

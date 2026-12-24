@@ -61,13 +61,13 @@ pub fn leaves(from: &str, to: &str) -> bool {
 /// page was left.
 pub fn on_leave(app: &mut App) -> bool {
     // The pairings workspace has separate tasks under one sidebar route.
-    // Drop a payment preview even on a quick Back / Forward between frames.
     let to = if crate::custody::owns(app.route.path()) {
         crate::custody::route::task(&app.route.0)
     } else {
         app.route.path()
     }
     .to_owned();
+
     if app.shell.page.is_empty() {
         app.shell.page = to;
         return false;

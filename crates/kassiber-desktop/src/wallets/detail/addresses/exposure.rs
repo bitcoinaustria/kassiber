@@ -41,12 +41,33 @@ impl Filter {
     }
 }
 
+/// Keep only the report classification and counts. Keys, scripts, output
+/// identities, amounts and timestamps have no place in the address browser.
+struct Evidence {
+    kind: Filter,
+    received: u64,
+    spent: u64,
+    unspent: u64,
+}
+
+impl Evidence {
+    fn outputs(&self) -> String {
+        tr(
+            "keyExposure:row.outputsHead",
+            &[
+                ("count", &self.received.to_string()),
+                ("unspent", &self.unspent.to_string()),
+            ],
+        )
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     ticket: Option<Ticket>,
     scope: Value,
     taproot_hidden: bool,
-    rows: Option<HashMap<String, HashMap<String, Value>>>,
+    rows: Option<HashMap<String, HashMap<String, Evidence>>>,
     complete: bool,
     pub(super) revision: u64,
     pub(super) filter: Filter,
@@ -61,11 +82,15 @@ pub(super) fn request(a: &mut App) {
     let scope = a.expected_scope();
     let taproot_hidden = a.provenance.key_exposure.taproot_hidden;
     let args = json!({"expected_scope":scope, "wallet":a.wallets.detail.wallet, "taproot_hidden":taproot_hidden});
-    let ticket = a.send_ticket(KIND, args, TAG);
+    let bound = ["workspace_id", "profile_id"]
+        .iter()
+        .all(|key| scope[*key].as_str().is_some_and(|id| !id.trim().is_empty()))
+        && !a.wallets.detail.wallet.trim().is_empty();
+    let ticket = bound.then(|| a.send_ticket(KIND, args, TAG));
     let d = &mut a.wallets.detail;
     d.dialogs += 1;
     d.addresses.exposure = Some(State {
-        ticket: Some(ticket),
+        ticket,
         scope,
         taproot_hidden,
         revision: d.dialogs,
@@ -77,7 +102,6 @@ pub(in crate::wallets::detail) fn enable_for_visit(a: &mut App) {
     if !active(a) {
         return;
     }
-    a.wallets.detail.addresses.input = Default::default();
     if a.wallets.detail.addresses.exposure.is_none() {
         request(a);
     }
@@ -107,11 +131,11 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
         return;
     }
     let p = &r.data;
-    let current = r.error.is_none()
+    let current = r.kind == KIND
+        && r.error.is_none()
         && state.scope == a.expected_scope()
         && state.taproot_hidden == a.provenance.key_exposure.taproot_hidden
         && p["schema_version"] == 1
-        && p["profile"]["id"].as_str().is_some_and(|id| !id.is_empty())
         && p["profile"]["id"] == state.scope["profile_id"]
         && p["scope"]["wallet"]["id"] == a.wallets.detail.wallet
         && p["options"]["taproot_exposed"] == !state.taproot_hidden;
@@ -128,7 +152,8 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
     let Some(rows) = p["addresses"].as_array() else {
         return;
     };
-    let mut index = HashMap::<String, HashMap<String, Value>>::new();
+    let complete = p["coverage"]["complete"] == true;
+    let mut index = HashMap::<String, HashMap<String, Evidence>>::new();
     for row in rows {
         // Bare scripts have no corresponding address in the explorer.
         let Some(address) = row["address"].as_str() else {
@@ -137,22 +162,42 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
         let Some(network) = row["network"].as_str() else {
             return;
         };
-        if !matches!(
-            row["exposure"].as_str(),
-            Some("spent" | "on_receive" | "hidden")
-        ) || !row["wallets"]
+        let kind = match row["exposure"].as_str() {
+            Some("on_receive") => Filter::Receipt,
+            Some("spent") => Filter::Spend,
+            Some("hidden") if state.taproot_hidden && row["script_type"] == "p2tr" => {
+                Filter::Excluded
+            }
+            Some("hidden") if complete && row["script_type"].is_string() => Filter::Hidden,
+            Some("hidden") => Filter::Unknown,
+            _ => return,
+        };
+        let (Some(received), Some(spent), Some(unspent)) = (
+            row["receive_count"].as_u64(),
+            row["spend_count"].as_u64(),
+            row["funded_output_count"].as_u64(),
+        ) else {
+            return;
+        };
+        let evidence = Evidence {
+            kind,
+            received,
+            spent,
+            unspent,
+        };
+        if !row["wallets"]
             .as_array()
             .is_some_and(|ws| ws.iter().any(|w| w["id"] == d.wallet))
             || index
                 .entry(network.to_owned())
                 .or_default()
-                .insert(address.to_owned(), row.clone())
+                .insert(address.to_owned(), evidence)
                 .is_some()
         {
             return;
         }
     }
-    state.complete = p["coverage"]["complete"] == true;
+    state.complete = complete;
     state.rows = Some(index);
 }
 
@@ -160,7 +205,7 @@ impl State {
     pub(super) fn ready(&self) -> bool {
         self.rows.is_some()
     }
-    fn lookup(&self, page: &BranchPage, row: &Value) -> Option<&Value> {
+    fn lookup(&self, page: &BranchPage, row: &Value) -> Option<&Evidence> {
         let network = page.page.as_ref()?["network"].as_str()?;
         self.rows
             .as_ref()?
@@ -168,18 +213,8 @@ impl State {
             .get(row["address"].as_str()?)
     }
 
-    fn kind(&self, item: Option<&Value>) -> Filter {
-        match item.and_then(|v| v["exposure"].as_str()) {
-            Some("on_receive") => Filter::Receipt,
-            Some("spent") => Filter::Spend,
-            Some("hidden")
-                if self.taproot_hidden && item.is_some_and(|v| v["script_type"] == "p2tr") =>
-            {
-                Filter::Excluded
-            }
-            Some("hidden") if self.complete => Filter::Hidden,
-            _ => Filter::Unknown,
-        }
+    fn kind(item: Option<&Evidence>) -> Filter {
+        item.map_or(Filter::Unknown, |v| v.kind)
     }
 
     pub(super) fn offsets(&self, page: &BranchPage, rows: &[Value]) -> Option<Vec<usize>> {
@@ -192,9 +227,9 @@ impl State {
                 .filter_map(|(i, r)| {
                     let item = self.lookup(page, r);
                     let matches = if self.filter == Filter::Reused {
-                        item.is_some_and(|v| v["receive_count"].as_u64().unwrap_or_default() > 1)
+                        item.is_some_and(|v| v.received > 1)
                     } else {
-                        self.kind(item) == self.filter
+                        Self::kind(item) == self.filter
                     };
                     matches.then_some(i)
                 })
@@ -202,12 +237,12 @@ impl State {
         )
     }
 
-    fn presentation(&self, item: &Value) -> (Risk, String) {
-        match self.kind(Some(item)) {
+    fn presentation(item: &Evidence) -> (Risk, String) {
+        match item.kind {
             Filter::Spend => (Risk::Revealed, Filter::Spend.label()),
             Filter::Receipt => (Risk::ByType, Filter::Receipt.label()),
             Filter::Excluded => (Risk::EmptyClean, Filter::Excluded.label()),
-            Filter::Hidden if item["receive_count"].as_u64().unwrap_or_default() > 1 => {
+            Filter::Hidden if item.received > 1 => {
                 (Risk::ReusedHidden, ke::risk_label(Risk::ReusedHidden))
             }
             Filter::Hidden => (Risk::Safe, Filter::Hidden.label()),
@@ -307,8 +342,8 @@ pub(super) fn indicator(
     let pages = &a.wallets.detail.addresses;
     let s = pages.exposure.as_ref()?;
     s.rows.as_ref()?;
-    let compact = width < tk.r(40.);
-    let w = tk.r(if compact { 1.75 } else { 12. });
+    let wide = width >= tk.r(40.);
+    let w = tk.r(if wide { 12. } else { 1.75 });
     let cell = row()
         .w(w)
         .min_w(w)
@@ -324,29 +359,12 @@ pub(super) fn indicator(
                 .help(Filter::Unknown.label()),
         );
     };
-    let (risk, label) = s.presentation(item);
+    let (risk, label) = State::presentation(item);
     let name = tr(
         "keyExposure:explorer.inspect",
         &[("index", &r["index"].to_string()), ("kind", &label)],
     );
-    // Show the evidence already loaded for this address, even in icon-only rows.
-    // Absent counts are unknown, not zero.
-    let evidence = item["outputs"]
-        .as_array()
-        .filter(|outputs| !a.prefs.hide_sensitive() && !outputs.is_empty())
-        .and_then(|outputs| {
-            let unspent = item["funded_output_count"].as_u64()?;
-            Some(tr(
-                "keyExposure:row.outputsHead",
-                &[
-                    ("count", &crate::format::count(outputs.len())),
-                    (
-                        "unspent",
-                        &crate::format::count(usize::try_from(unspent).ok()?),
-                    ),
-                ],
-            ))
-        });
+    let detail = item.outputs();
     let mut cell = cell
         .key(format!("wa-evidence-{branch}-{i}"))
         .fill(rune::Color::TRANSPARENT)
@@ -367,23 +385,20 @@ pub(super) fn indicator(
                 && let Some(s) = &mut pages.exposure
             {
                 s.selected = Some((branch, i));
-                a.provenance.key_exposure.open.remove("proof-key");
             }
         });
-    if let Some(detail) = evidence {
-        cell = cell.description(detail.clone()).help_row(detail);
-    }
-    let color = if item["funded_output_count"] == 0 {
+    cell = cell.description(detail.clone()).help_row(detail);
+    let color = if item.unspent == 0 {
         tk.muted_fg
     } else {
         ke::ink(tk, risk)
     };
     cell = cell.child(ic(&I::KEY_ROUND, tk.r(0.875), color).a11y_hidden());
-    if !compact {
+    if wide {
         cell = cell.child(
             text(label)
                 .font(tk.txs(400.))
-                .color(if item["funded_output_count"] == 0 {
+                .color(if item.unspent == 0 {
                     tk.muted_fg
                 } else {
                     tk.fg
@@ -463,7 +478,7 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
     let Some(item) = s.lookup(page, r) else {
         return;
     };
-    let title = s.presentation(item).1;
+    let title = State::presentation(item).1;
     ui::dialog(
         a,
         tk,
@@ -471,7 +486,35 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         "wa-proof",
         tk.r(44.),
         &title,
-        ke::proof_body(a, tk, item, &title, s.complete),
+        rune::col()
+            .w_full()
+            .gap(tk.r(0.75))
+            .child(ui::card_title(tk, &title))
+            .child(
+                text(r["address"].as_str().unwrap_or_default().to_owned())
+                    .font(tk.tsm(500.).mono())
+                    .color(tk.fg)
+                    .wrap_anywhere(),
+            )
+            .child(ui::helper(
+                tk,
+                &tr(
+                    "keyExposure:row.counts",
+                    &[
+                        ("received", &item.received.to_string()),
+                        ("spent", &item.spent.to_string()),
+                    ],
+                ),
+            ))
+            .child(ui::helper(tk, &item.outputs()))
+            .child(ui::helper(
+                tk,
+                &t(if s.complete {
+                    "keyExposure:why.local"
+                } else {
+                    "keyExposure:explorer.partial"
+                }),
+            )),
         |a| {
             dismiss(&mut a.wallets.detail.addresses);
         },
@@ -492,22 +535,29 @@ pub(in crate::wallets::detail) fn scene(a: &mut App) {
             let reused = !spent && (i == 2 || i == 3);
             let revealed = spent || (branch == 0 && i == 0);
             let addr = r["address"].as_str().unwrap().to_owned();
-            let mut outputs = Vec::new();
-            if revealed {
-                outputs.push(json!({"outpoint":format!("{:064x}:1", 200+branch*10+i),"amount_msat":"450000000","spent":true,"occurred_at":"2025-01-15T12:00:00Z"}));
-            }
-            if !spent {
-                let n = if reused { 2 } else { 1 };
-                for j in 0..n {
-                    outputs.push(json!({"outpoint":format!("{:064x}:0",100+branch*20+i*2+j),"amount_msat":(r["balance_sat"].as_u64().unwrap()*1000/n as u64).to_string(),"spent":false,"occurred_at":"2025-11-18T12:00:00Z"}));
-                }
-                r["coins"] = json!(n);
-            }
-            r["outputs"] = json!(outputs.len());
-            items.insert(addr.clone(),json!({"address":addr,"network":"regtest","script_type":"p2wsh",
-                "exposure":if revealed {"spent"}else{"hidden"},"receive_count":outputs.len(),"spend_count":u8::from(revealed),
-                "funded_output_count":r["coins"],"outputs":outputs,
-                "status":if spent {"clean"} else if revealed {"in_danger"} else if reused {"reused_funded"} else {"clean"}}));
+            let unspent = if spent {
+                0
+            } else if reused {
+                2
+            } else {
+                1
+            };
+            let received = unspent + u64::from(revealed);
+            r["coins"] = json!(unspent);
+            r["outputs"] = json!(received);
+            items.insert(
+                addr,
+                Evidence {
+                    kind: if revealed {
+                        Filter::Spend
+                    } else {
+                        Filter::Hidden
+                    },
+                    received,
+                    spent: u64::from(revealed),
+                    unspent,
+                },
+            );
         }
     }
     d.addresses.exposure = Some(State {
@@ -560,7 +610,7 @@ mod tests {
             json!({
                 "network":"regtest","address":a.wallets.detail.addresses.pages[0].page.as_ref().unwrap()["rows"][i]["address"],
                 "exposure":exposure,"wallets":[{"id":"w"}],"receive_count":if i==2{2}else{1},
-                "script_type":"p2wsh","funded_output_count":1,"outputs":[]
+                "script_type":"p2wsh","funded_output_count":1,"spend_count":0
             })
         };
         json!({"schema_version":1,"scope":{"wallet":{"id":"w"}},"profile":{"id":"p"},
@@ -613,9 +663,39 @@ mod tests {
     }
 
     #[test]
+    fn unbound_book_sends_no_report_and_retry_requires_an_active_tab() {
+        let mut a = app();
+        a.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(json!({}), None),
+        );
+        toggle(&mut a);
+        assert!(a.sent.iter().all(|(kind, _)| kind != KIND));
+        a.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(
+                json!({"activeProfileId":"p", "activeWorkspaceId":"space"}),
+                None,
+            ),
+        );
+        request(&mut a);
+        let id = report_id(&a);
+        let p = result(&a);
+        super::super::clear(&mut a);
+        request(&mut a);
+        drop_answers(&mut a);
+        answer(&mut a, &id, KIND, p);
+        a.pump();
+        assert_eq!(a.sent.iter().filter(|(kind, _)| kind == KIND).count(), 1);
+        assert!(a.wallets.detail.addresses.exposure.is_none());
+        assert!(a.read(KIND).is_none());
+    }
+
+    #[test]
     fn mismatched_or_incomplete_reports_cannot_claim_a_hidden_key() {
         for case in [
             "profile",
+            "workspace",
             "other_wallet",
             "wrong_option",
             "duplicate",
@@ -629,6 +709,13 @@ mod tests {
             let mut p = result(&a);
             match case {
                 "profile" => p["profile"]["id"] = json!("q"),
+                "workspace" => a.reads.insert(
+                    "ui.profiles.snapshot".into(),
+                    crate::scene_reply(
+                        json!({"activeProfileId":"p","activeWorkspaceId":"elsewhere"}),
+                        None,
+                    ),
+                ),
                 "other_wallet" => p["scope"]["wallet"]["id"] = json!("other"),
                 "wrong_option" => p["options"]["taproot_exposed"] = json!(false),
                 "duplicate" => p["addresses"][1] = p["addresses"][0].clone(),
@@ -644,8 +731,8 @@ mod tests {
             if case == "partial" {
                 let page = &pages.pages[0];
                 let rows = &page.page.as_ref().unwrap()["rows"];
-                assert_eq!(state.kind(state.lookup(page, &rows[0])), Filter::Receipt);
-                assert_eq!(state.kind(state.lookup(page, &rows[2])), Filter::Unknown);
+                assert_eq!(State::kind(state.lookup(page, &rows[0])), Filter::Receipt);
+                assert_eq!(State::kind(state.lookup(page, &rows[2])), Filter::Unknown);
             } else {
                 assert!(!state.ready(), "{case}");
             }
@@ -665,15 +752,22 @@ mod tests {
         let s = pages.exposure.as_ref().unwrap();
         let page = &pages.pages[0];
         let rows = &page.page.as_ref().unwrap()["rows"];
-        assert_eq!(s.kind(s.lookup(page, &rows[2])), Filter::Excluded);
-        assert_eq!(s.kind(s.lookup(page, &rows[1])), Filter::Spend);
+        assert_eq!(State::kind(s.lookup(page, &rows[2])), Filter::Excluded);
+        assert_eq!(State::kind(s.lookup(page, &rows[1])), Filter::Spend);
     }
 
     #[test]
     fn full_address_network_and_original_index_bind_filtered_evidence() {
         let mut a = app();
+        let original = super::super::csv(
+            a.wallets.detail.addresses.pages[0].page.as_ref().unwrap(),
+            50,
+        )
+        .unwrap();
         toggle(&mut a);
-        let p = result(&a);
+        let mut p = result(&a);
+        p["addresses"][2]["public_key"] = json!("private-to-report");
+        p["addresses"][2]["outputs"] = json!([{"outpoint":"private-to-report"}]);
         deliver(&mut a, p);
         let pages = &mut a.wallets.detail.addresses;
         let s = pages.exposure.as_mut().unwrap();
@@ -688,11 +782,15 @@ mod tests {
             s.filter = f;
             assert_eq!(s.offsets(page, rows).unwrap(), vec![i]);
         }
-        assert_eq!(s.kind(s.lookup(page, &rows[3])), Filter::Unknown);
+        assert_eq!(State::kind(s.lookup(page, &rows[3])), Filter::Unknown);
+        assert_eq!(
+            super::super::csv(page.page.as_ref().unwrap(), 50).unwrap(),
+            original
+        );
         let row = rows[0].clone();
         page.page.as_mut().unwrap()["network"] = json!("signet");
         assert!(s.lookup(page, &row).is_none());
-        assert_eq!(s.kind(None), Filter::Unknown);
+        assert_eq!(State::kind(None), Filter::Unknown);
     }
 
     #[test]
@@ -717,7 +815,7 @@ mod tests {
     }
 
     #[test]
-    fn filtered_evidence_is_separate_from_inspection_and_copy() {
+    fn filtered_evidence_uses_the_original_row_and_makes_no_further_request() {
         let size = (1120., 820.);
         let spec = rune::AppSpec::new("Evidence", size, app, |a: &App, _| {
             let mut layer = vec![];

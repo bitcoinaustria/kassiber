@@ -1,6 +1,7 @@
 //! Wallet row actions and store-wide archive/restore. Fix the reviewed wallets and
 //! book before sending one scoped command at a time.
 use super::{
+    add::exchange,
     conn::{self, Conn},
     coverage,
     detail::{self, ui},
@@ -68,6 +69,15 @@ struct Review {
     stop_after_current: bool,
     dismissed: bool,
     error: Option<String>,
+}
+
+/// A dismissed review still owns the in-flight request.
+pub(super) fn pending_exchange(app: &App) -> Option<&str> {
+    let review = app.wallets.list.bulk.review.as_ref()?;
+    review.pending.as_ref()?;
+    let target = review.targets.front()?;
+    (review.action == Action::Sync && exchange::model::is_kind(&target.kind))
+        .then_some(target.id.as_str())
 }
 
 fn current_store(app: &App, key: &str) -> Option<Group> {
@@ -144,15 +154,16 @@ fn changed(app: &mut App) {
 }
 
 fn review(app: &mut App, action: Action, targets: VecDeque<Conn>, store: Option<Group>) {
-    if app.wallets.list.bulk.review.is_some()
-        || (action == Action::Sync && detail::sync_running(app))
-    {
+    if app.wallets.list.bulk.review.is_some() {
         return;
     }
     let Some(first) = targets.front() else {
         changed(app);
         return;
     };
+    if action == Action::Sync && detail::sync_running_for(app, &first.id) {
+        return;
+    }
     let scope = app.expected_scope();
     let state = &mut app.wallets.list.bulk;
     state.input = if action == Action::Rename {
@@ -193,7 +204,7 @@ fn close(app: &mut App) {
     state.input = Default::default();
 }
 
-/// Navigation dismisses the prompt and clears secrets immediately. The
+/// Navigation dismisses the prompt and clears the input immediately. The
 /// in-flight write still owns its ticket until we can reconcile the reply.
 pub fn leave(state: &mut State) {
     state.input = Default::default();
@@ -208,16 +219,18 @@ pub fn leave(state: &mut State) {
 }
 
 pub(super) fn reviewing(app: &App) -> bool {
-    app.wallets
+    app.wallets.list.bulk.review.is_some()
+}
+
+pub fn escape(app: &mut App) -> bool {
+    if app
+        .wallets
         .list
         .bulk
         .review
         .as_ref()
-        .is_some_and(|r| !r.dismissed)
-}
-
-pub fn escape(app: &mut App) -> bool {
-    if !reviewing(app) {
+        .is_none_or(|r| r.dismissed)
+    {
         return false;
     }
     close(app);
@@ -254,9 +267,16 @@ fn submit(app: &mut App) {
         changed(app);
         return;
     }
+    // A title-bar refresh can have reached this wallet since the menu opened.
+    if r.action == Action::Sync && detail::sync_running_for(app, &c.id) {
+        close(app);
+        return;
+    }
     let mut args = json!({"wallet":c.id,"expected_scope":r.scope});
     let kind = match r.action {
-        Action::Sync if super::add::exchange::model::is_kind(&c.kind) => {
+        Action::Sync if exchange::model::is_kind(&c.kind) => {
+            let wallet = c.id.clone();
+            exchange::manual_started(app, &wallet);
             "ui.connections.exchange.sync"
         }
         Action::Sync => "ui.wallets.sync",
@@ -274,14 +294,7 @@ fn submit(app: &mut App) {
                 args["expected_exclusive_store"] =
                     json!({"backend":store.backend,"store_id":store.store_id});
             }
-            args["auth_response"] = if app.encrypted {
-                if state.input.text.is_empty() {
-                    return;
-                }
-                json!({"passphrase_secret":state.input.text})
-            } else {
-                json!({"plaintext_change_ack":detail::CHANGE_ACK})
-            };
+            args["expected_wallet_id"] = json!(c.id);
             "ui.wallets.update"
         }
     };
@@ -303,9 +316,27 @@ pub fn on_reply(app: &mut App, tag: &str, reply: &Reply) {
     }
     let Some(c) = r.targets.front() else { return };
     let mut error = reply.error.clone();
+    let syncing_exchange = pending_exchange(app).map(str::to_owned);
+    if syncing_exchange.is_some()
+        && let Some(message) = &reply.error
+    {
+        if super::reimport::Refusal::of(&reply.error_detail).is_some() {
+            let (id, label) = (c.id.clone(), c.label.clone());
+            app.wallets.list.bulk.review = None;
+            exchange::refresh::card_follows(app, &id, reply);
+            exchange::sync_paused(app, &label);
+            app.refresh_reads();
+            return;
+        }
+        let detail = exchange::model::ErrorInfo::from_reply(&reply.error_detail, Some(message));
+        error = Some(exchange::error_text(
+            exchange::provider_name(&c.kind),
+            &detail,
+        ));
+    }
     if r.action == Action::Sync && error.is_none() {
         let journals = &reply.data["journals"];
-        if !super::add::exchange::model::is_kind(&c.kind) {
+        if syncing_exchange.is_none() {
             let res = reply.data["results"]
                 .as_array()
                 .and_then(|v| v.iter().find(|row| row["wallet"] == c.label));
@@ -319,6 +350,9 @@ pub fn on_reply(app: &mut App, tag: &str, reply: &Reply) {
             crate::shell::maint::record_journal_step(app, journals);
         }
     }
+    if let Some(wallet) = syncing_exchange {
+        exchange::refresh::card_follows(app, &wallet, reply);
+    }
     let state = &mut app.wallets.list.bulk;
     let Some(r) = &mut state.review else { return };
     r.pending = None;
@@ -328,8 +362,8 @@ pub fn on_reply(app: &mut App, tag: &str, reply: &Reply) {
     if let Some(msg) = error {
         r.error = Some(format!("{} — {}", c.label, msg));
     }
-    // A refusal (especially failed re-authentication) stops the batch. Never replay
-    // earlier successes or send the same incorrect passphrase to every wallet.
+    // A refusal stops the batch. Never replay
+    // earlier successes.
     if r.error.is_some() {
         if r.dismissed {
             let error = r.error.take();
@@ -442,14 +476,9 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             ),
         ));
     }
-    let secure = matches!(r.action, Action::Archive | Action::Restore) && app.encrypted;
     let rename = r.action == Action::Rename;
-    if !failed && !busy && (secure || rename) {
-        let name = t(if secure {
-            "connections:detail.reveal.passphrase"
-        } else {
-            "connections:manage.newName"
-        });
+    if !failed && !busy && rename {
+        let name = t("connections:manage.newName");
         body = body.child(ui::input_submit(
             tk,
             "wallets-review-input",
@@ -457,7 +486,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             &name,
             &name,
             |a| &mut a.wallets.list.bulk.input,
-            secure,
+            false,
             submit,
         ));
     }
@@ -484,7 +513,6 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     ];
     if !failed {
         let enabled = !busy
-            && (!secure || !state.input.text.is_empty())
             && (!rename
                 || (!state.input.text.trim().is_empty()
                     && r.targets
@@ -572,6 +600,106 @@ mod tests {
         assert_eq!(requests(&a).len(), 1);
         assert!(a.wallets.list.bulk.review.as_ref().unwrap().error.is_some());
     }
+    fn exchange_page() -> App {
+        let mut a = page();
+        a.reads.insert("ui.overview.snapshot".into(), crate::scene_reply(json!({
+            "connections":[{"id":"api","label":"Broker","kind":"kraken","coverage":{"source_mode":"live"}}]
+        }), None));
+        a
+    }
+
+    #[test]
+    fn menu_sync_and_title_bar_count_the_same_wallet_once_in_either_order() {
+        use crate::wallets::add::exchange::{self, refresh};
+        for menu_first in [true, false] {
+            let mut a = exchange_page();
+            let start = |app: &mut App| {
+                open(app, Action::Sync, "api");
+                submit(app);
+                assert_eq!(requests(app).len(), 1);
+            };
+            if menu_first {
+                start(&mut a);
+            }
+            refresh::sync_after_refresh(&mut a);
+            let connections = ["first", "api", "last"]
+                .map(|id| json!({"wallet_id":id, "backend_configured":true, "has_api_key":true}));
+            refresh::on_reply(
+                &mut a,
+                "wallets.exchange.refresh_status",
+                &crate::scene_reply(json!({"connections":connections}), None),
+            );
+            assert_eq!(refresh::refresh_running(&a), Some("first"));
+            if !menu_first {
+                start(&mut a);
+            }
+            let c = conn::find(&a, "api").unwrap();
+            exchange::sync_prime(&mut a, &c);
+            assert!(exchange::sync_pending(&a));
+            exchange::run_sync(&mut a);
+            assert_eq!(
+                a.sent
+                    .iter()
+                    .filter(|(kind, args)| kind == "ui.connections.exchange.sync"
+                        && args["wallet"] == "api")
+                    .count(),
+                1
+            );
+            refresh::on_reply(
+                &mut a,
+                "wallets.exchange.refresh_sync",
+                &crate::scene_reply(json!({"imported":0}), None),
+            );
+            assert_eq!(refresh::refresh_running(&a), Some("last"));
+        }
+    }
+
+    #[test]
+    fn menu_sync_reports_the_same_wait_as_the_exchange_card() {
+        use crate::app::tests::{answer_error, drop_answers};
+        let mut a = exchange_page();
+        let c = conn::find(&a, "api").unwrap();
+        crate::wallets::add::exchange::sync_prime(&mut a, &c);
+        open(&mut a, Action::Sync, "api");
+        submit(&mut a);
+        let id = requests(&a).pop().unwrap();
+        assert_eq!(a.pending[&id].1, "ui.connections.exchange.sync");
+        drop_answers(&mut a);
+        answer_error(
+            &mut a,
+            &id,
+            json!({
+                "code":"rate_limited","message":"provider diagnostic","details":{"retry_after_seconds":47}
+            }),
+        );
+        a.pump();
+        let notice = a
+            .wallets
+            .list
+            .bulk
+            .review
+            .as_ref()
+            .unwrap()
+            .error
+            .as_deref()
+            .unwrap();
+        assert!(notice.contains("Kraken") && notice.contains("47"));
+        assert!(!notice.contains("provider diagnostic"));
+        let card = &a.wallets.add.exchange.sync;
+        assert_eq!(
+            card.last_error.as_ref().unwrap().code.as_deref(),
+            Some("rate_limited")
+        );
+        assert!(!crate::wallets::add::exchange::sync_pending(&a));
+        assert_eq!(
+            a.sent
+                .iter()
+                .filter(|(kind, args)| kind == "ui.connections.exchange.status"
+                    && args["wallet"] == "api")
+                .count(),
+            2
+        );
+    }
     #[test]
     fn store_action_uses_unique_exclusive_wallets_and_rechecks_before_sending() {
         let mut a = page();
@@ -612,14 +740,11 @@ mod tests {
     }
 
     #[test]
-    fn archives_are_serial_authenticated_and_stop_on_refusal() {
+    fn archives_are_serial_scope_bound_and_stop_on_refusal() {
         let mut a = page();
         a.encrypted = true;
         open_store(&mut a, Action::Archive, "shop");
         assert_eq!(a.wallets.list.bulk.review.as_ref().unwrap().total, 2);
-        submit(&mut a);
-        assert!(requests(&a).is_empty());
-        a.wallets.list.bulk.input = TextEdit::new("example");
         submit(&mut a);
         submit(&mut a);
         let first = requests(&a);
@@ -627,7 +752,8 @@ mod tests {
         let args = &a.sent_args[&first[0]];
         assert_eq!(args["wallet"], "a");
         assert_eq!(args["deprecated"], true);
-        assert_eq!(args["auth_response"]["passphrase_secret"], "example");
+        assert_eq!(args["expected_wallet_id"], "a");
+        assert!(args.get("auth_response").is_none());
         a.deliver_as(TAG, &first[0], crate::scene_reply(json!({}), None));
         let next = requests(&a)
             .into_iter()
@@ -706,7 +832,7 @@ mod tests {
         let id = requests(&a).pop().unwrap();
         assert_eq!(
             a.sent_args[&id],
-            json!({"wallet":"d","deprecated":false,"expected_exclusive_store":{"backend":"west","store_id":"same"},"expected_scope":a.expected_scope(),"auth_response":{"plaintext_change_ack":detail::CHANGE_ACK}})
+            json!({"wallet":"d","deprecated":false,"expected_exclusive_store":{"backend":"west","store_id":"same"},"expected_scope":a.expected_scope(),"expected_wallet_id":"d"})
         );
         a.deliver_as(TAG, &id, crate::scene_reply(json!({}), None));
         open(&mut a, Action::Rename, "a");

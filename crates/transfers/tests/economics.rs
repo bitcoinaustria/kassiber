@@ -77,6 +77,231 @@ fn separates_fill_payment_quote_and_fresh_journal() {
     assert!(read(c, json!({}))["events"][0]["journal"].is_null());
 }
 #[test]
+fn liquid_trades_use_bitcoin_quotes_without_changing_the_annual_asset() {
+    for asset in ["LBTC", "L-BTC"] {
+        let (_d, b) = book();
+        let c = b.connection();
+        c.execute("UPDATE transactions SET asset=? WHERE id='buy'", [asset])
+            .unwrap();
+        let purchase = read(c, json!({}));
+        let event = &purchase["events"][0];
+        assert_eq!(event["asset"], asset);
+        assert_eq!(event["in"]["asset"], asset);
+        assert_eq!(event["in"]["msat"], "10000000000");
+        assert_eq!(event["market_value"], "10000");
+        assert_eq!(event["premium_pct"], "1.50");
+        assert_eq!(event["effective_premium_pct"], "2.00");
+        assert_eq!(purchase["annual"][0]["asset"], asset);
+        assert_eq!(purchase["annual"][0]["priced_count"], 1);
+        assert_eq!(purchase["annual"][0]["average_premium_percent"], "2.00");
+
+        // A sale in USD cannot use the book's EUR quote, a stale quote or a later one.
+        c.execute_batch(r#"
+            UPDATE transactions SET kind='sell',direction='outbound',fiat_currency='USD',
+                pricing_provider='River',pricing_method='river_csv',fiat_value_exact='11880',
+                fiat_rate_exact='118800',raw_json='{"Received Currency":"USD","Received Amount":"11940","Fee Currency":"USD","Fee Amount":"60"}'
+                WHERE id='buy';
+            INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at) VALUES
+                ('BTC-USD','2025-01-31T09:59:59Z',90000,'90000','manual','2025-02-01'),
+                ('BTC-USD','2025-02-01T10:00:01Z',130000,'130000','manual','2025-02-01');
+        "#).unwrap();
+        let unpriced = read(c, json!({}));
+        assert!(unpriced["events"][0]["market_value"].is_null());
+        assert!(unpriced["events"][0]["effective_premium_pct"].is_null());
+        assert_eq!(unpriced["annual"][0]["priced_count"], 0);
+
+        c.execute_batch(
+            "INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at)
+            VALUES ('BTC-USD','2025-02-01T10:00:00Z',120000,'120000','manual','2025-02-01')",
+        )
+        .unwrap();
+        let sale = read(c, json!({"annual_index":0}));
+        let event = &sale["events"][0];
+        assert_eq!(event["kind"], "sell");
+        assert_eq!(event["currency"], "USD");
+        assert_eq!(event["asset"], asset);
+        assert_eq!(event["out"]["asset"], asset);
+        assert_eq!(event["out"]["msat"], "10000000000");
+        assert_eq!(event["market_value"], "12000");
+        assert_eq!(event["premium_pct"], "-0.50");
+        assert_eq!(event["effective_premium_pct"], "-1.00");
+        assert_eq!(sale["annual"][0]["asset"], asset);
+        assert_eq!(sale["annual"][0]["priced_count"], 1);
+        assert_eq!(sale["annual"][0]["average_premium_percent"], "-1.00");
+    }
+}
+
+#[test]
+fn liquid_swap_legs_share_bitcoin_quotes_but_stablecoins_require_their_own() {
+    for (out, incoming) in [("LBTC", "USDT"), ("USDT", "L-BTC")] {
+        let (_d, b) = book();
+        let c = b.connection();
+        for (id, asset) in [("send", out), ("recv", incoming)] {
+            c.execute(
+                "UPDATE transactions SET asset=?1, fee=0,
+                 raw_json=CASE WHEN ?1='USDT' THEN '{}' ELSE json_object('chain','liquid') END,
+                 amount=CASE WHEN ?1='USDT' THEN 1000000000000000 ELSE 5000000000 END
+                 WHERE id=?2",
+                [asset, id],
+            )
+            .unwrap();
+        }
+        pair(c, json!({}));
+        let unpriced = read(c, json!({}));
+        let swap = &unpriced["events"][0];
+        assert!(swap["effective_premium_pct"].is_null());
+        let (btc, usdt, premium) = if out == "USDT" {
+            ("in_market_value", "out_market_value", "25.00")
+        } else {
+            ("out_market_value", "in_market_value", "-20.00")
+        };
+        assert_eq!(swap[btc], "10000");
+        assert!(swap[usdt].is_null());
+        c.execute_batch(
+            "INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at)
+            VALUES ('USDT-EUR','2025-02-01T10:00:00Z',1,'0.8','manual','2025-02-01')",
+        )
+        .unwrap();
+        let priced = read(c, json!({}));
+        let swap = &priced["events"][0];
+        assert_eq!(swap["out"]["asset"], out);
+        assert_eq!(swap["in"]["asset"], incoming);
+        assert_eq!(swap[usdt], "8000");
+        assert_eq!(swap["effective_premium_pct"], premium);
+    }
+}
+
+#[test]
+fn snapshot_tracks_used_foreign_quotes_across_pages_even_at_the_same_fetch_time() {
+    let (_d, b) = book();
+    let c = b.connection();
+    pair(c, json!({}));
+    c.execute_batch(
+        "UPDATE transactions SET fiat_currency='USD' WHERE id='buy';
+         INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at)
+         VALUES ('BTC-USD','2025-02-01T10:00:00Z',120000,'120000','manual','2025-02-01')",
+    )
+    .unwrap();
+    let first = read(c, json!({"limit":1}));
+    assert_eq!(first["events"][0]["transaction_id"], "send");
+    let next = || read(c, json!({"offset":1,"limit":1}));
+    let second = next();
+    assert_eq!(second["snapshot"], first["snapshot"]);
+    assert_eq!(second["events"][0]["benchmark"]["rate"], "120000");
+
+    c.execute_batch("UPDATE rates_cache SET rate=1,rate_exact='1' WHERE pair='BTC-EUR'")
+        .unwrap();
+    assert_eq!(next()["snapshot"], first["snapshot"]);
+    c.execute_batch("UPDATE rates_cache SET rate=123456,rate_exact='123456' WHERE pair='BTC-USD'")
+        .unwrap();
+    let revised = next();
+    assert_eq!(revised["events"][0]["benchmark"]["rate"], "123456");
+    assert_eq!(revised["input_version"], first["input_version"]);
+    assert_ne!(revised["snapshot"], first["snapshot"]);
+    for args in [
+        json!({"limit":1}),
+        json!({"annual_index":0}),
+        json!({"group_routes":true}),
+    ] {
+        assert_eq!(read(c, args)["snapshot"], revised["snapshot"]);
+    }
+    c.execute_batch("DELETE FROM rates_cache WHERE pair='BTC-USD'")
+        .unwrap();
+    let missing = next();
+    assert!(missing["events"][0]["benchmark"].is_null());
+    assert_ne!(missing["snapshot"], revised["snapshot"]);
+}
+
+#[test]
+fn an_incoming_swap_quote_changes_the_snapshot_even_outside_the_annual_group() {
+    let (_d, b) = book();
+    let c = b.connection();
+    c.execute_batch("UPDATE transactions SET asset='USDT' WHERE id='recv'")
+        .unwrap();
+    pair(c, json!({}));
+    let before = read(c, json!({}));
+    assert!(before["events"][0]["in_benchmark"].is_null());
+    c.execute_batch(
+        "INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at)
+         VALUES ('USDT-EUR','2025-02-01T10:00:00Z',1,'0.8','manual','2025-02-01')",
+    )
+    .unwrap();
+    let after = read(c, json!({}));
+    assert_eq!(after["events"][0]["in_benchmark"]["rate"], "0.8");
+    assert_ne!(before["snapshot"], after["snapshot"]);
+    assert_eq!(
+        read(c, json!({"annual_index":0}))["snapshot"],
+        after["snapshot"]
+    );
+}
+
+#[test]
+fn unavailable_annual_group_is_distinguishable_from_other_validation_errors() {
+    let (_d, b) = book();
+    let args = from_json(&json!({"annual_index":1})).unwrap();
+    let error = execute(b.connection(), &SCOPE, "transfers.economics", &args).unwrap_err();
+    assert_eq!(error.code, "validation");
+    assert_eq!(
+        to_json(&error.details.unwrap())["unknown_annual_group"],
+        true
+    );
+}
+
+#[test]
+fn publication_binds_offsets_and_annual_rows_even_with_identical_inputs_and_graph() {
+    let (_d, b) = book();
+    let c = b.connection();
+    // Current installations also mark the graph dirty on any profile edit.
+    // Isolate the publication marker from that incidental invalidation.
+    c.execute_batch("DROP TRIGGER chain_index_track_profiles_update")
+        .unwrap();
+    let pages = || {
+        let all = read(c, json!({"limit":1}));
+        assert!(all["snapshot"].as_str().is_some_and(|s| !s.is_empty()));
+        for args in [
+            json!({"offset":1}),
+            json!({"group_routes":true}),
+            json!({"annual_index":0}),
+            json!({"annual_index":0,"offset":1}),
+        ] {
+            assert_eq!(read(c, args)["snapshot"], all["snapshot"]);
+        }
+        all
+    };
+    c.execute_batch(
+        "UPDATE profiles SET last_processed_at='2025-02-03T00:00:00.000001Z',
+        last_processed_tx_count=3,last_processed_input_version=journal_input_version",
+    )
+    .unwrap();
+    // Publishing the timestamp invalidates the semantics stamp until the
+    // writer finishes. Exercise freshness independently of timestamp changes.
+    let publish = || {
+        c.execute(
+        "UPDATE profiles SET journal_semantics_version=?1,required_journal_semantics_version=?1",
+        [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
+    ).unwrap()
+    };
+    let stale = pages();
+    publish();
+    let current = pages();
+    c.execute_batch("UPDATE profiles SET last_processed_at='2025-02-03T00:00:00.000002Z'")
+        .unwrap();
+    publish();
+    let rebuilt = pages();
+    assert_eq!(stale["journal_current"], false);
+    assert_eq!(current["journal_current"], true);
+    assert_eq!(rebuilt["journal_current"], true);
+    for other in [stale, rebuilt] {
+        assert_eq!(current["input_version"], other["input_version"]);
+        assert_eq!(
+            current["wallet_search"]["graph_revision"],
+            other["wallet_search"]["graph_revision"]
+        );
+        assert_ne!(current["snapshot"], other["snapshot"]);
+    }
+}
+
+#[test]
 fn stale_and_future_prices_and_unconfirmed_cash_never_imply_fees_or_payments() {
     let (_d, b) = book();
     let c = b.connection();
@@ -119,6 +344,96 @@ fn layer_difference_and_fee_are_separate_and_group_filter_precedes_paging() {
         json!({"annual_index":1}),
     ] {
         assert!(execute(c, &SCOPE, "transfers.economics", &from_json(&bad).unwrap()).is_err())
+    }
+}
+#[test]
+fn reviewed_liquid_aliases_keep_the_full_debit_and_attested_fee() {
+    for (out, incoming) in [("LBTC", "L-BTC"), ("L-BTC", "LBTC")] {
+        let (_d, b) = book();
+        let c = b.connection();
+        c.execute("UPDATE profiles SET tax_country='at' WHERE id='p'", [])
+            .unwrap();
+        c.execute(
+            "UPDATE transactions SET asset=CASE id WHEN 'send' THEN ?1 ELSE ?2 END,
+             raw_json=json_object('chain','liquid') WHERE id IN ('send','recv')",
+            [out, incoming],
+        )
+        .unwrap();
+        let args = json!({"tx_out":"send","tx_in":"recv","policy":"carrying-value",
+            "residual":"network_fee","notes":"Verified Liquid network fee"});
+        execute(c, &SCOPE, "transfers.pair", &from_json(&args).unwrap()).unwrap();
+
+        let result = read(c, json!({}));
+        let event = &result["events"][0];
+        assert_eq!(event["partial"], false, "{event}");
+        assert_eq!(event["kind"], "transfer");
+        assert_eq!(event["out"]["rail"], "liquid");
+        assert_eq!(event["in"]["rail"], "liquid");
+        assert_eq!(event["out"]["asset"], out);
+        assert_eq!(event["in"]["asset"], incoming);
+        assert_eq!(event["out"]["msat"], "1000000000");
+        assert_eq!(event["in"]["msat"], "987000000");
+        assert_eq!(event["principal_msat"], "997000000");
+        let fees = event["fees"].as_array().unwrap();
+        assert_eq!(fees.len(), 2);
+        assert_eq!(fees[0]["kind"], "observed");
+        assert_eq!(fees[0]["msat"], "3000000");
+        assert_eq!(fees[1]["kind"], "attested");
+        assert_eq!(fees[1]["asset"], out);
+        assert_eq!(fees[1]["msat"], "10000000");
+        assert!(event["difference_msat"].is_null());
+        assert!(event["effective_premium_pct"].is_null());
+    }
+}
+
+#[test]
+fn an_ark_wallet_names_its_layer_without_changing_the_match() {
+    let (_d, b) = book();
+    let c = b.connection();
+    pair(c, json!({}));
+    let link = |c: &Connection| {
+        let out = read(c, json!({}));
+        let events = out["events"].as_array().unwrap();
+        events
+            .iter()
+            .find(|e| e["out"]["transaction_id"] == "send")
+            .unwrap()
+            .clone()
+    };
+    let plain = link(c);
+    assert!(plain["out"]["layer"].is_null());
+    for (kind, config) in [
+        (
+            "custom",
+            r#"{"sync_source":"btcpay","payment_method_id":"BTC-ARK"}"#,
+        ),
+        (
+            "custom",
+            r#"{"sync_source":"btcpay","payment_method_id":"bark_chain"}"#,
+        ),
+        ("coinosv3", "{}"),
+    ] {
+        c.execute(
+            "UPDATE wallets SET kind=?1,config_json=?2 WHERE id='a'",
+            [kind, config],
+        )
+        .unwrap();
+        let mut ark = link(c);
+        assert_eq!(ark["out"]["layer"], "ark", "{config}");
+        assert!(ark["in"]["layer"].is_null());
+        ark["out"].as_object_mut().unwrap().remove("layer");
+        assert_eq!(ark, plain);
+    }
+    for config in [
+        r#"{"sync_source":"btcpay","payment_method_id":"ARKADE"}"#,
+        r#"{"payment_method_id":"BTC-ARK"}"#,
+    ] {
+        c.execute(
+            "UPDATE wallets SET kind='custom',config_json=?1 WHERE id='a'",
+            [config],
+        )
+        .unwrap();
+        assert!(link(c)["out"]["layer"].is_null(), "{config}");
     }
 }
 #[test]
@@ -384,16 +699,36 @@ fn physical_path(c: &Connection, hops: usize) {
 }
 
 #[test]
+fn timeline_skips_oversized_books_without_projecting_a_partial_path() {
+    let (_d, b) = book();
+    let c = b.connection();
+    physical_path(c, 2);
+    c.execute_batch("WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<11998)
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,kind,created_at)
+        SELECT 'row'||i,'w','p','a','fp'||i,'BTC','inbound',100,0,'2025-01-01T10:00:00Z','deposit','2025-01-01' FROM seq").unwrap();
+    let result = read(c, json!({"timeline_paths":true}));
+    assert_eq!(result["limited"], true);
+    assert_eq!(result["paths"], json!([]));
+}
+
+#[test]
 fn local_wallet_search_uses_real_outpoints_over_months_and_stops_at_three_spends() {
     for hops in 1..=4 {
         let (_d, b) = book();
         let c = b.connection();
         physical_path(c, hops);
         let all = read(c, json!({}));
+        let compact = read(c, json!({"timeline_paths":true}));
         if hops > 3 {
             assert_eq!(all["wallet_search"]["found"], 0);
+            assert_eq!(compact["paths"], json!([]));
             continue;
         }
+        assert_eq!(
+            compact,
+            json!({"input_version":all["input_version"],"limited":false,
+            "paths":[{"out_id":"send","in_id":"recv","hops":hops,"competing":false}]})
+        );
         assert_eq!(all["wallet_search"]["found"], 1, "{all}");
         let e = &all["events"][0];
         assert_eq!(e["kind"], "wallet_path");

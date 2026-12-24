@@ -117,10 +117,7 @@ pub fn launch(
                 download: false, ..
             } => RouteChoice::Managed,
         },
-        folder: match location {
-            Location::Picked { data, .. } => data.parent().map(Path::to_owned),
-            _ => None,
-        },
+        folder: location.picked().map(Path::to_owned),
         location_id: location.id(),
     };
     let exe = std::env::current_exe().map_err(|_| "storage")?;
@@ -210,7 +207,8 @@ fn login_request(root: &Path) -> Result<Launch> {
 
 fn installed_request(root: &Path) -> Result<Launch> {
     let saved = storage(root)?.ok_or("storage")?;
-    let location = Location::from(saved.volume);
+    let pruned = saved.pruned;
+    let location = Location::from(saved);
     if !location.connected(root) {
         return Err("drive");
     }
@@ -219,7 +217,7 @@ fn installed_request(root: &Path) -> Result<Launch> {
     }
     Ok(Launch {
         confirm: true,
-        pruned: saved.pruned,
+        pruned,
         download: false,
         route: RouteChoice::Managed,
         folder: None,
@@ -249,7 +247,7 @@ pub fn serve(at_login: bool) -> Result<()> {
     let _lock = lock_session(&root)?;
     let saved = storage(&root)?;
     let location = match (saved, request.folder) {
-        (Some(saved), None) if saved.pruned == request.pruned => Location::from(saved.volume),
+        (Some(saved), None) if saved.pruned == request.pruned => Location::from(saved),
         (None, Some(folder)) if !at_login => Location::pick(&root, &folder)?,
         (None, None) if !at_login => Location::Local,
         _ => return Err("storage"),

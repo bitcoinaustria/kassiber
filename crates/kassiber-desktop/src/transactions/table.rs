@@ -33,6 +33,8 @@ const W_ACTIONS: f32 = 48.0;
 const W_LEAD: f32 = 236.;
 /// A row with a pricing summary: p-2, a 1.5 rem chip, 0.25 rem, two 1 rem lines, p-2, the border.
 const ROW_EST: f32 = 69.3;
+/// Two lines of transaction details with padding and border, before wrapping.
+const ROW_EST_COMPACT: f32 = 59.0;
 /// `MISSING_FIAT_LABEL` (lib/currency.ts), translated.
 fn unpriced() -> String {
     t("common:state.unpriced")
@@ -175,12 +177,6 @@ fn row_el(app: &App, tk: &Tk, i: usize, c: Cols) -> El {
     })
 }
 
-/// The status cell's taxable line: cut with the whole label on hover rather than drawn into
-/// the next cell when a language or font runs it past the column.
-fn tb_sub(sub: String, font: rune::TextStyle, tk: &Tk) -> El {
-    crate::ui::table::cell_text(sub, font, tk.muted_fg)
-}
-
 /// A fixed column width at the current UI scale.
 fn sc(tk: &Tk, w: f32) -> f32 {
     w * tk.rem / 16.0
@@ -191,7 +187,7 @@ fn cell(tk: &Tk, w: Option<f32>, child: El) -> El {
     let c = child.padding(tk.r(0.5)).min_w(0.0);
     match w {
         Some(w) => c.w(sc(tk, w)),
-        None => c.grow(1.0),
+        None => c.grow(1.0).w(0.),
     }
 }
 
@@ -486,22 +482,21 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         t("transactions:table.row.notTaxable")
     };
     // Completed transactions need no status chip.
-    let status = {
-        let mut c = col().w_full().items_start();
-        if r.status != Status::Completed {
-            c = c
-                .child(ring_chip(
-                    tk,
-                    status_chip(tk, r.status),
-                    Some(sg),
-                    r.status.label(),
-                ))
-                .child(tb_sub(sub, xs, tk).mt(tk.r(0.25)));
-        } else {
-            c = c.child(tb_sub(sub, xs, tk));
-        }
-        c
-    };
+    let mut status = col()
+        .key(format!("txs-status-{}", r.id))
+        .w_full()
+        .items_start();
+    if r.status != Status::Completed {
+        status = status
+            .child(ring_chip(
+                tk,
+                status_chip(tk, r.status),
+                Some(sg),
+                r.status.label(),
+            ))
+            .gap(tk.r(0.25));
+    }
+    let status = status.child(text(sub).font(xs).color(tk.muted_fg).wrap());
     // Cell 7: the "⋯" ghost icon button (`size-8`).
     let id = r.id.clone();
     let menu_open = matches!(&ui.popup, Some(Popup::RowMenu(id)) if *id == r.id);
@@ -529,27 +524,30 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         trigger.reveal_hint()
     };
     let actions = cell(tk, Some(W_ACTIONS), col().items_start().child(trigger));
-    let mut cells = row().w_full().center_y();
-    if c.stacked {
-        // Keep status and both currencies in view beside a wide dock.
-        // The Filters menu also offers the status and payment filters.
+    let cells = if c.stacked {
+        // At high text scales the amount may need its own line below the status.
         let details = row()
             .w_full()
             .center_y()
+            .justify_end()
+            .flex_wrap()
             .gap(tk.r(0.5))
-            .child(status.w(0.).grow(1.).min_w(0.))
+            .child(status.w(sc(tk, W_STATUS)).grow(1.))
             .child(cell2.w(sc(tk, W_AMOUNT)));
-        let top = row()
+        col()
+            .w_full()
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .child(cell(tk, None, cell1))
+                    .child(actions),
+            )
+            .child(details.px(tk.r(0.5)).pb(tk.r(0.5)))
+    } else {
+        let mut cells = row()
             .w_full()
             .center_y()
-            .child(cell(tk, None, cell1))
-            .child(actions);
-        cells = col()
-            .w_full()
-            .child(top)
-            .child(details.px(tk.r(0.5)).pb(tk.r(0.5)));
-    } else {
-        cells = cells
             .child(cell(tk, None, cell1))
             .child(cell(tk, Some(W_AMOUNT), cell2));
         // Optional columns appear between stable siblings when expansion adds width.
@@ -583,7 +581,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                             .mt(tk.r(0.25)),
                     ),
                 )
-                .key(format!("txs-cell-accounting-{}", r.id)),
+                .key(format!("txs-accounting-{}", r.id)),
             );
         }
         // Cell 4: pricing: the source chip and the coarse badge (`gap-1.5`), the per-BTC line, the
@@ -637,8 +635,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                         .help(detail),
                 );
             }
-            cells = cells
-                .child(cell(tk, Some(W_PRICING), pc).key(format!("txs-cell-pricing-{}", r.id)));
+            cells = cells.child(cell(tk, Some(W_PRICING), pc).key(format!("txs-pricing-{}", r.id)));
         }
         // Cell 5: network: `rounded-md border px-2 py-0.5 text-xs font-normal text-muted-foreground`.
         if c.network {
@@ -665,11 +662,12 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                         .child(lead)
                         .child(tb::cell_text(label, xs, tk.muted_fg)),
                 )
-                .key(format!("txs-cell-network-{}", r.id)),
+                .key(format!("txs-network-{}", r.id)),
             );
         }
-        cells = cells.child(cell(tk, Some(W_STATUS), status)).child(actions);
-    }
+
+        cells.child(cell(tk, Some(W_STATUS), status)).child(actions)
+    };
     let open_id = r.id.clone();
     let highlighted = ui.highlighted.contains(&r.id);
     // The row opens details. Focus on the amount or menu also reveals the row's metadata.
@@ -688,7 +686,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         .role("row")
         .cursor(rune::Cursor::Pointer)
         .on_press(move |a: &mut App| open_detail(a, &open_id, "details"))
-        .child(cells)
+        .child(cells.key(if c.stacked { "stacked" } else { "columns" }))
 }
 
 // ---- Row menu -----------------------------------------------------------------------------
@@ -925,7 +923,8 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
                 let ex = ex.clone();
                 e.on_press(move |s: &mut App| {
                     s.txs.popup = None;
-                    s.txs.confirm_exclude = Some((ex.clone(), rune::TextEdit::new("")));
+                    s.txs.confirm_exclude =
+                        Some((ex.clone(), rune::TextEdit::new(""), s.expected_scope()));
                 })
             }),
         );
@@ -1377,6 +1376,8 @@ fn expand_button(app: &App, tk: &Tk) -> El {
         },
     )
     .on_press(|a: &mut App, tx: &mut Tx| {
+        // The dock and the table must change width together, just as on a panel toggle.
+        tx.instant();
         a.txs.expanded = !a.txs.expanded;
         if !a.txs.expanded {
             super::timeline::restore_filter(a);
@@ -1488,7 +1489,15 @@ fn sort_button(app: &App, tk: &Tk, key: SortKey) -> El {
             a.txs.scroll_top = true;
             changed(a);
         })
-        .child(text(label).font(tk.tsm(500.0)).color(color))
+        .min_w(0.)
+        .shrink()
+        .child(
+            text(label)
+                .font(tk.tsm(500.0))
+                .color(color)
+                .truncate()
+                .min_w(0.),
+        )
         .child(ic(glyph, tk.r(0.875), color))
 }
 
@@ -1537,6 +1546,12 @@ fn header_filter(app: &App, tk: &Tk, layer: &mut Vec<El>, status: bool) -> El {
                 Some(p2.clone())
             }
         })
+        // Even a sub-point resize can remove the anchor without firing on_layout.
+        .on_unmount(move |a: &mut App, _| {
+            if a.txs.popup.as_ref() == Some(&popup) {
+                a.txs.popup = None;
+            }
+        })
         .child(text(label).font(tk.tsm(500.0)).color(color))
         .child(ic(&I::SLIDERS_HORIZONTAL, tk.r(0.875), color));
     if active {
@@ -1569,8 +1584,10 @@ fn header_filter(app: &App, tk: &Tk, layer: &mut Vec<El>, status: bool) -> El {
 
 /// The sticky header uses the same inset and height as the wallet tables.
 fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
-    let th = |w: Option<f32>, child: El| {
+    // Keep each filter's parent stable as earlier columns appear or disappear.
+    let th = |key: &'static str, w: Option<f32>, child: El| {
         let r = row()
+            .key(key)
             .h(tk.r(2.5))
             .px(tk.r(0.5))
             .center_y()
@@ -1578,13 +1595,14 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
             .child(child);
         match w {
             Some(w) => r.w(sc(tk, w)),
-            None => r.grow(1.0),
+            None => r.grow(1.0).w(0.),
         }
     };
     let plain = |k: &str| text(t(k)).font(tk.tsm(500.0)).color(tk.muted_fg);
     let mut r = crate::ui::table::transaction_head(tk)
-        .child(th(None, sort_button(app, tk, SortKey::Date)).key("txs-th-lead"))
+        .child(th("txs-th-lead", None, sort_button(app, tk, SortKey::Date)))
         .child(th(
+            "txs-th-amount",
             Some(W_AMOUNT),
             row()
                 .w_full()
@@ -1592,28 +1610,35 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
                 .child(sort_button(app, tk, SortKey::Amount)),
         ));
     if c.accounting {
-        r = r.child(
-            th(
-                Some(W_ACCOUNTING),
-                plain("transactions:table.column.accounting"),
-            )
-            .key("txs-th-accounting"),
-        );
+        r = r.child(th(
+            "txs-th-accounting",
+            Some(W_ACCOUNTING),
+            plain("transactions:table.column.accounting"),
+        ));
     }
     if c.pricing {
-        r = r.child(
-            th(Some(W_PRICING), plain("transactions:table.column.pricing")).key("txs-th-pricing"),
-        );
+        r = r.child(th(
+            "txs-th-pricing",
+            Some(W_PRICING),
+            plain("transactions:table.column.pricing"),
+        ));
     }
     if c.network {
-        r = r
-            .child(th(Some(W_NETWORK), header_filter(app, tk, layer, false)).key("txs-th-network"));
+        r = r.child(th(
+            "txs-th-network",
+            Some(W_NETWORK),
+            header_filter(app, tk, layer, false),
+        ));
     }
     if c.stacked {
         r
     } else {
-        r.child(th(Some(W_STATUS), header_filter(app, tk, layer, true)))
-            .child(th(Some(W_ACTIONS), el()))
+        r.child(th(
+            "txs-th-status",
+            Some(W_STATUS),
+            header_filter(app, tk, layer, true),
+        ))
+        .child(th("txs-th-actions", Some(W_ACTIONS), el()))
     }
 }
 
@@ -1621,8 +1646,6 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.txs;
-    let hide = app.prefs.hide_sensitive();
-    let _ = hide;
     let win_h = cx
         .layout_size("sh-root")
         .map(|[_, h]| h)
@@ -1662,6 +1685,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .gap(tk.r(1.0))
             .center_y()
             .on_double_press(|a: &mut App, tx: &mut Tx| {
+                tx.instant();
                 a.txs.expanded = true;
                 tx.scroll_to_instant("app-main", 0.0, 0.0);
             })
@@ -1681,16 +1705,17 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .unwrap_or_else(|| crate::shell::content_width(app, cx, tk))
         - 2. * inset;
     let mut c = cols(width, tk.rem / 16.);
+    // The title shares its line only with the actions when stacked. The status and amount
+    // wrap below it, so even a wide chat dock leaves both in view.
+    let fixed = c.fixed();
     let min = if c.stacked {
-        // Two insets and one gap around the status and amount.
-        sc(tk, W_STATUS + W_AMOUNT + 24.)
+        sc(tk, W_LEAD)
     } else {
-        c.fixed() + sc(tk, W_LEAD)
+        fixed + sc(tk, W_LEAD)
     };
     let (table_w, overflow) = crate::ui::table::fit(width, min);
-    // Give the leading cell all remaining space, even on the first frame after a resize.
     c.route_w = (table_w
-        - c.fixed()
+        - fixed
         - 2.0 * tk.r(0.5)
         - tk.r(crate::ui::table::LEAD)
         - tk.r(crate::ui::table::LEAD_GAP))
@@ -1699,13 +1724,28 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Keep the loading indicator outside the virtual list so a page only appends
     // keys. For an empty filtered page it is the one visible row, triggering load_more.
     let empty_loader = ui.filtered.is_empty() && ui.has_more;
+    // Rune keeps measured heights by transaction ID, including offscreen rows.
+    // A changed per-row baseline invalidates those measurements without losing
+    // the scroll anchor. The uniform estimate alone only affects unvisited rows.
+    // The wallet and date can wrap even when the same columns fit. Budget
+    // up to one more metadata line as the leading cell approaches its minimum.
+    // A version change alone only rescans the supplied heights in Rune.
+    let wrap = (min - fixed) / (table_w - fixed);
+    let baseline = if c.pricing { ROW_EST } else { ROW_EST_COMPACT };
+    let mut row_height = sc(tk, baseline) + tk.r(1.125) * wrap;
+    if c.stacked {
+        row_height += tk.r(3.0); // Amount and status below the title, plus bottom inset.
+        if table_w < sc(tk, W_STATUS + W_AMOUNT) + tk.r(1.5) {
+            row_height += tk.r(3.0); // Two insets and the gap no longer fit on one line.
+        }
+    }
     let rows = col()
         .key("txs-rows")
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(
             ui.filtered.len() + usize::from(empty_loader),
-            sc(tk, ROW_EST),
+            row_height,
             |s: &App, i| match s.txs.filtered.get(i) {
                 Some(&ri) => Cow::Borrowed(s.txs.rows[ri].id.as_str()),
                 None => Cow::Borrowed("txs-loader"),
@@ -1713,6 +1753,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             move |s: &App, i| row_el(s, &tk2, i, c),
         )
         .virtual_rows_version((ui.order_version, empty_loader))
+        .virtual_row_heights(move |_: &App, _| row_height)
+        .virtual_row_heights_version(row_height.to_bits())
         .virtual_rows_append_only()
         // Rows have many text runs. Keep half a viewport prebuilt on each side.
         .virtual_overscan(0.5, 0.25)
@@ -1800,19 +1842,21 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if let Some(Popup::RowMenu(id)) = &ui.popup {
         row_menu(app, tk, id, layer);
     }
-    let _ = cx;
     card
 }
 
 /// The "Exclude this transaction" confirmation (the web uses the native `confirm`).
 pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
-    let Some((_, edit)) = &app.txs.confirm_exclude else {
+    let Some((_, edit, _)) = &app.txs.confirm_exclude else {
         return;
     };
     let close = |s: &mut App| s.txs.confirm_exclude = None;
     let confirm = |s: &mut App| {
-        if let Some((id, edit)) = s.txs.confirm_exclude.take() {
-            let mut args = json!({"transaction": id, "excluded": true});
+        if let Some((id, edit, scope)) = s.txs.confirm_exclude.take()
+            && !s.locked
+            && s.expected_scope() == scope
+        {
+            let mut args = json!({"transaction": id, "excluded": true, "expected_scope": scope});
             crate::txdetail::exclusion::add_reason(&mut args, &edit);
             s.send("ui.transactions.metadata.update", args, "txs.exclude");
         }
@@ -1896,6 +1940,40 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 }
 
 #[test]
+fn confirming_exclusion_keeps_the_reason_private_and_requires_the_original_book() {
+    let size = (960., 640.);
+    let spec = rune::AppSpec::new("exclude", size, crate::app::tests::quiet_app, |app, _| {
+        let mut layer = vec![];
+        confirm_dialog(app, &app.tk(), &mut layer);
+        rune_kit::root(col().w_full().h_full(), layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.prefs.privacy = crate::app::Privacy::HideAll;
+    let current = rt.state.expected_scope();
+    for book in [json!({"profile_id":"other"}), current.clone()] {
+        rt.state.txs.confirm_exclude =
+            Some(("row".into(), rune::TextEdit::new(" private reason "), book));
+        rt.frame(1. / 60.);
+        assert!(
+            !rt.accessibility_json()
+                .to_string()
+                .contains("private reason")
+        );
+        assert!(rt.state.sent.is_empty());
+        rt.click("txs-confirm-ok");
+        rt.frame(1. / 60.);
+        assert!(rt.state.txs.confirm_exclude.is_none());
+    }
+    assert_eq!(rt.state.sent.len(), 1);
+    let (kind, args) = &rt.state.sent[0];
+    assert_eq!(kind, "ui.transactions.metadata.update");
+    assert_eq!(args["transaction"], "row");
+    assert_eq!(args["excluded"], true);
+    assert_eq!(args["reason"], "private reason");
+    assert_eq!(args["expected_scope"], current);
+}
+
+#[test]
 fn transaction_reveal_keeps_identity_and_position_without_opening_details() {
     let size = (1350., 250.);
     let mut rt = rune::App::new(rune::AppSpec::new(
@@ -1957,6 +2035,56 @@ fn transaction_reveal_keeps_identity_and_position_without_opening_details() {
         assert_eq!(rt.find("txs-rowmenu-named"), Some(position));
         assert!(rt.state.txs.popup.is_none() && rt.state.pending.is_empty());
     }
+}
+
+#[test]
+fn subpoint_column_changes_dismiss_only_the_unmounted_header_filter() {
+    let size = (1400., 700.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "transaction-headers",
+        size,
+        crate::app::tests::quiet_app,
+        |app: &App, _| {
+            let tk = Tk::new(true, 1.);
+            let mut layer = vec![];
+            let c = cols(app.shell.window_w, 1.);
+            col()
+                .w_full()
+                .child(header(app, &tk, &mut layer, c))
+                .children(layer)
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    let status = W_LEAD + W_AMOUNT + W_STATUS + W_ACTIONS;
+    let network = status + W_ACCOUNTING + W_PRICING + W_NETWORK;
+    for (width, popup, key) in [
+        (network, Popup::NetworkHeader, "txs-head-network"),
+        (status, Popup::StatusHeader, "txs-head-status"),
+    ] {
+        rt.update(|a, _| a.shell.window_w = width);
+        rt.frame(1. / 60.);
+        rt.click(key);
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.txs.popup, Some(popup));
+        rt.update(|a, _| a.shell.window_w = width - 0.25);
+        rt.frame(1. / 60.);
+        assert!(rt.find(key).is_none());
+        assert!(rt.state.txs.popup.is_none());
+        rt.update(|a, _| a.shell.window_w = width);
+        rt.frame(1. / 60.);
+        assert!(rt.find(key).is_some());
+        assert!(rt.state.txs.popup.is_none());
+    }
+    rt.update(|a, _| a.shell.window_w = network);
+    rt.frame(1. / 60.);
+    rt.click("txs-head-status");
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.txs.popup, Some(Popup::StatusHeader));
+    rt.update(|a, _| a.shell.window_w = network - 0.25);
+    rt.frame(1. / 60.);
+    assert!(rt.find("txs-head-network").is_none());
+    assert!(rt.find("txs-head-status").is_some());
+    assert_eq!(rt.state.txs.popup, Some(Popup::StatusHeader));
 }
 
 #[test]

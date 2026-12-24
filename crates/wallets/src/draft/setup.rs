@@ -508,7 +508,8 @@ fn preview_inner(conn: &Connection, args: &Value) -> Result<Value> {
         }
         result["bsms"] = json!(signers::coordinator(
             &template,
-            result["receive"].as_str().ok_or_else(bad)?
+            result["receive"].as_str().ok_or_else(bad)?,
+            &network_id
         )?);
     }
     Ok(result)

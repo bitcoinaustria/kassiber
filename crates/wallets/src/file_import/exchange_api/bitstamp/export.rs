@@ -33,10 +33,7 @@ const EXPORT: &str =
 
 /// The export's transactions as events, mapped by the API sync's rules.
 pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), AppError> {
-    parse(csv::rows(&source.text()?)?, mapper)
-}
-
-pub(super) fn parse(rows: Vec<csv::Row>, mapper: &mut Mapper) -> Result<(), AppError> {
+    let rows = csv::rows(&source.text()?)?;
     let Some(first) = rows.first() else {
         return Ok(());
     };

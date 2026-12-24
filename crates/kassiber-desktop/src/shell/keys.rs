@@ -25,10 +25,6 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             app.shell.donate_confirm = false;
             true
         }
-        Key::Escape if app.shell.settings_open => {
-            app.shell.settings_open = false;
-            true
-        }
         Key::Escape if app.shell.popup.is_some() => {
             app.shell.popup = None;
             true
@@ -48,10 +44,17 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command(c) => {
             let c = *c;
             match (c, m.shift) {
-                ('k', false) => app.shell.toggle(Popup::Search),
+                ('k', false) if app.onboarding.identity.is_some() => {
+                    if !crate::wallets::private_dialog_open(app) {
+                        app.shell.toggle(Popup::Search)
+                    }
+                }
                 ('b', false) => super::toggle_nav(app, super::narrow_now(app)),
-                ('r', false) | ('s', true) => app.refresh_book_from_title_bar(false),
-                ('r', true) => app.refresh_book_from_title_bar(true),
+                ('r', _) | ('s', true) => {
+                    if crate::native::menu::sync_allowed(app) {
+                        app.refresh_book_from_title_bar(c == 'r' && m.shift);
+                    }
+                }
                 ('j', true) => app.process_journals(),
                 ('h', true) => {
                     app.prefs.privacy = match app.prefs.privacy {
@@ -62,10 +65,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 }
                 ('[', _) => app.go_back(),
                 (']', _) => app.go_forward(),
-                (',', false) => {
-                    app.shell.popup = None;
-                    app.shell.settings_open = true;
-                }
+                (',', false) => crate::settings::open(app),
                 ('-', _) => set_scale(app, app.prefs.scale - 0.05),
                 ('=', _) | ('+', _) => set_scale(app, app.prefs.scale + 0.05),
                 ('0', false) => set_scale(app, crate::app::DEFAULT_SCALE),

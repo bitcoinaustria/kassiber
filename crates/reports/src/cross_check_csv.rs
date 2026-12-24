@@ -1,5 +1,6 @@
 //! Read-only platform CSV parsing. A row refusal stays a visible diagnostic.
 use super::cross_check::*;
+use kassiber_wallets::file_import::{platform_booked_fees, platform_comparison_legs, Format};
 
 pub(super) fn metadata() -> &'static Value {
     static META: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
@@ -343,7 +344,17 @@ fn normalize(
         .map(abs)
         .transpose()?
         .map(|n| {
-            if inbound {
+            // CoinTracking states what was paid or paid out, fee included;
+            // Blockpit states the cash leg without its fee.
+            if ct {
+                if inbound && fee_cash.greater(&n)? {
+                    return Err(AppError::new(
+                        "validation",
+                        format!("{row_label}: the fee is larger than the amount that includes it"),
+                    ));
+                }
+                Ok(n)
+            } else if inbound {
                 n.add(&fee_cash)
             } else {
                 let delta = n.sub(&fee_cash)?;
@@ -395,6 +406,18 @@ fn normalize(
         }
     }
     in_asset = in_asset.or(out_asset);
+    // CoinTracking's send is the wallet debit; the comparison keeps the
+    // principal and the fee apart, as for the book's own rows.
+    let mut amount = abs(amount)?;
+    if ct && !inbound && fee_btc.greater(&Number::zero())? {
+        if fee_btc.greater(&amount)? {
+            return Err(AppError::new(
+                "validation",
+                format!("{row_label}: the fee is larger than the amount that includes it"),
+            ));
+        }
+        amount = amount.sub(&fee_btc)?;
+    }
     Ok(Some(Tool {
         index,
         source: String::new(),
@@ -415,7 +438,7 @@ fn normalize(
         )?),
         direction: direction.into(),
         asset: in_asset.unwrap().into(),
-        amount: abs(amount)?.msat()?,
+        amount: amount.msat()?,
         fee: fee_btc.msat()?,
         kind,
         cash,
@@ -423,19 +446,21 @@ fn normalize(
         error: value_error,
     }))
 }
+fn platform(tool: &str) -> Result<Format> {
+    match tool {
+        "cointracking" => Ok(Format::CoinTracking),
+        "blockpit" => Ok(Format::Blockpit),
+        _ => Err(AppError::new("validation", "Unknown tax platform")),
+    }
+}
 fn crypto_legs(
     record: &[(String, String)],
     index: usize,
     tool: &str,
     book_currency: &str,
+    booked: &std::collections::BTreeSet<usize>,
 ) -> Result<Vec<Tool>> {
-    use kassiber_wallets::file_import::{platform_comparison_legs, Format};
-    let format = match tool {
-        "cointracking" => Format::CoinTracking,
-        "blockpit" => Format::Blockpit,
-        _ => return Err(AppError::new("validation", "Unknown tax platform")),
-    };
-    platform_comparison_legs(format, index, record)?
+    platform_comparison_legs(platform(tool)?, index, record, booked)?
         .into_iter()
         .map(|leg| {
             Ok(Tool {
@@ -516,8 +541,8 @@ pub(super) fn tool_rows(
     }
     let mut result = Vec::new();
     let mut other = 0;
-    for (position, raw) in records.enumerate() {
-        let index = position + 1;
+    let mut table: Vec<Vec<(String, String)>> = Vec::new();
+    for raw in records {
         let mut record: Vec<(String, String)> = Vec::new();
         for (i, h) in header.iter().enumerate().filter(|(_, h)| !h.is_empty()) {
             let v = raw.get(i).cloned().unwrap_or_default();
@@ -527,8 +552,17 @@ pub(super) fn tool_rows(
                 record.push((h.clone(), v));
             }
         }
+        table.push(record);
+    }
+    let booked = if include_other_assets {
+        platform_booked_fees(platform(tool)?, &table)
+    } else {
+        Default::default()
+    };
+    for (position, record) in table.into_iter().enumerate() {
+        let index = position + 1;
         let parsed = if include_other_assets {
-            crypto_legs(&record, index, tool, book_currency)
+            crypto_legs(&record, index, tool, book_currency, &booked)
         } else {
             normalize(&record, index, tool, label, book_currency)
                 .map(|row| row.into_iter().collect())
@@ -585,5 +619,113 @@ pub(super) fn tool_rows(
             result.push(row);
         }
     }
+    if tool == "cointracking" && !include_other_assets {
+        // An `Other Fee` row and another asset's trade naming the same Bitcoin
+        // fee are one fee, as for the importer.
+        let is = |row: &Tool, names: &[&str]| names.contains(&folded(&row.label).as_str());
+        let key = |row: &Tool| {
+            (
+                row.source.clone(),
+                row.at,
+                row.asset.clone(),
+                row.amount.clone(),
+            )
+        };
+        let mut fees = std::collections::BTreeMap::<_, usize>::new();
+        for row in result
+            .iter()
+            .filter(|row| is(row, &["other fee"]) && row.error.is_empty())
+        {
+            *fees.entry(key(row)).or_default() += 1;
+        }
+        result.retain(|row| {
+            // Only a fee standing in for its row is a spend under a type that
+            // is not one.
+            let standalone = row.kind.as_deref() == Some("spend")
+                && !is(row, &["spend", "other fee", "other expense"]);
+            match fees.get_mut(&key(row)) {
+                Some(left) if standalone && *left > 0 => {
+                    *left -= 1;
+                    other += 1;
+                    false
+                }
+                _ => true,
+            }
+        });
+    }
     Ok((result, other))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: &str =
+        "Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Exchange,Date\n";
+
+    fn read(rows: &str) -> (Vec<Tool>, usize) {
+        let file = format!("{HEAD}{rows}");
+        tool_rows(
+            file.as_bytes(),
+            "cointracking",
+            "CoinTracking",
+            "EUR",
+            false,
+        )
+        .unwrap()
+    }
+
+    /// Every asset's legs follow the same fee convention as the import.
+    #[test]
+    fn other_assets_book_one_fee_once_and_split_an_inclusive_send() {
+        let trade = "Trade,300,EUR,1,ETH,0.5,BNB,X,2025-02-01\n";
+        let other = "Other Fee,,,0.5,BNB,,,X,2025-02-01\n";
+        let read = |rows: &str| {
+            let file = format!("{HEAD}{rows}");
+            tool_rows(file.as_bytes(), "cointracking", "CoinTracking", "EUR", true)
+                .unwrap()
+                .0
+        };
+        for (rows, count) in [
+            (trade.to_owned(), 1),
+            (format!("{trade}{other}"), 1),
+            (format!("{other}{trade}"), 1),
+            (format!("{trade}{trade}{other}"), 2),
+        ] {
+            let legs = read(&rows);
+            let fees = legs.iter().filter(|r| r.asset == asset("BNB").0).count();
+            assert_eq!(fees, count, "{rows}");
+        }
+        let send = &read("Withdrawal,,,2,ETH,0.5,ETH,X,2025-02-01\n")[0];
+        assert_eq!(send.amount, 150_000_000_000_i64.into());
+        assert_eq!(send.fee, 50_000_000_000_i64.into());
+    }
+
+    /// The comparison reads a CoinTracking fee as the importer does.
+    #[test]
+    fn cointracking_fees_read_as_the_importer_reads_them() {
+        let trade = "Trade,300,EUR,1,ETH,0.0001,BTC,X,2025-02-01\n";
+        let other = "Other Fee,,,0.0001,BTC,,,X,2025-02-01\n";
+        // One fee, whichever row comes first; two trades keep the second's.
+        for (rows, kept, skipped) in [
+            (format!("{trade}{other}"), 1, 1),
+            (format!("{other}{trade}"), 1, 1),
+            (format!("{trade}{trade}{other}"), 2, 1),
+            (format!("{trade}{}", other.replace(",X,", ",Y,")), 2, 0),
+            (trade.to_owned(), 1, 0),
+        ] {
+            let (found, others) = read(&rows);
+            assert_eq!((found.len(), others), (kept, skipped), "{rows}");
+        }
+        for row in [
+            "Trade,1,BTC,10,EUR,12,EUR,X,2025-02-01\n",
+            "Withdrawal,,,0.001,BTC,0.002,BTC,X,2025-02-01\n",
+        ] {
+            let (found, _) = read(row);
+            assert!(found[0].error.contains("the fee is larger"), "{row}");
+        }
+        assert!(read("Trade,1,BTC,10,EUR,2,EUR,X,2025-02-01\n").0[0]
+            .error
+            .is_empty());
+    }
 }

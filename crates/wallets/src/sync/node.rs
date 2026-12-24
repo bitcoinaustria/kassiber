@@ -56,6 +56,21 @@ fn integer(value: &Value) -> i64 {
     }
 }
 
+/// A channel's new state with the peer's name it had before, which a closed
+/// channel no longer carries. Nothing else of the old state is kept.
+fn with_peer(raw: String, before: &str) -> Result<String> {
+    let parse = |text: &str| kassiber_pytext::loads(text).unwrap_or(Value::Null);
+    let (mut now, before) = (parse(&raw), parse(before));
+    match get(&before, "peer") {
+        Some(peer) if get(&now, "peer").is_none() && matches!(now, Value::Dict(_)) => {
+            kassiber_envelope::set(&mut now, "peer", peer.clone());
+            kassiber_pyjson::dumps(&now, &Options::new().sort_keys(true))
+                .map_err(|_| AppError::new("internal_error", "Invalid Lightning record"))
+        }
+        _ => Ok(raw),
+    }
+}
+
 /// `_upsert_lightning_record`: (inserted, changed).
 #[allow(clippy::too_many_arguments)]
 fn upsert(
@@ -63,7 +78,7 @@ fn upsert(
     profile: &Value,
     wallet_id: &str,
     backend: &str,
-    sync_id: &str,
+    sync_id: Option<&str>,
     node_id: &Value,
     record: &Value,
     timestamp: &str,
@@ -109,6 +124,10 @@ fn upsert(
         value if truthy(value) => kassiber_envelope::py_str(value),
         _ => "{}".into(),
     };
+    let raw = match &existing {
+        Some((_, _, _, Some(before))) if kind == "channel_state" => with_peer(raw, before)?,
+        _ => raw,
+    };
     conn.execute(
         "INSERT INTO lightning_node_records(
             id, workspace_id, profile_id, wallet_id, backend_name, node_id,
@@ -119,15 +138,34 @@ fn upsert(
         ON CONFLICT(profile_id, wallet_id, backend_name, record_type, external_id)
         DO UPDATE SET
             node_id = excluded.node_id,
-            occurred_at = excluded.occurred_at,
+            occurred_at = CASE WHEN excluded.record_type = 'channel_cost'
+                    AND status = 'known' AND excluded.status = 'unknown'
+                THEN occurred_at ELSE excluded.occurred_at END,
             account = excluded.account,
             peer_id = excluded.peer_id,
             channel_id = excluded.channel_id,
             direction = excluded.direction,
-            amount_msat = excluded.amount_msat,
-            fee_msat = excluded.fee_msat,
+            -- A day's fees only grow. A smaller sum means the node has pruned
+            -- part of that day, not that it earned less.
+            -- What an open brought in is best known while the channel is open:
+            -- its closing summary leaves out what was pushed to the peer.
+            amount_msat = CASE WHEN excluded.record_type IN ('forward_day', 'rebalance_day')
+                THEN MAX(amount_msat, excluded.amount_msat)
+                WHEN excluded.record_type = 'channel_funds' AND excluded.tag = 'open'
+                THEN amount_msat ELSE excluded.amount_msat END,
+            -- A mining fee once known stays known when a later sync cannot
+            -- read it. One transaction's fee is shared by all the channels it
+            -- opened or swept; while the node lists only some of them, their
+            -- shares come out too large, so the smallest is the right one.
+            fee_msat = CASE WHEN excluded.record_type IN ('forward_day', 'rebalance_day')
+                THEN MAX(fee_msat, excluded.fee_msat)
+                WHEN excluded.record_type = 'channel_cost' AND status = 'known'
+                THEN CASE WHEN excluded.status = 'known'
+                    THEN MIN(fee_msat, excluded.fee_msat) ELSE fee_msat END
+                ELSE excluded.fee_msat END,
             tag = excluded.tag,
-            status = excluded.status,
+            status = CASE WHEN excluded.record_type = 'channel_cost' AND status = 'known'
+                THEN status ELSE excluded.status END,
             currency = excluded.currency,
             payment_hash = excluded.payment_hash,
             txid = excluded.txid,
@@ -256,6 +294,58 @@ fn to_import(record: &Value) -> Option<Value> {
         ("payment_hash_source", source),
         ("raw_json", s("{}")),
     ]))
+}
+
+/// The receive side of a circular payment. Core Lightning's bookkeeper leaves
+/// a rebalance out of `bkpr-listincome` (`incomestmt.c`: "Skip events for
+/// rebalances"), so the paid invoice is its only record. Without this row the
+/// payment would book as a disposal of the whole amount; with it the recorded
+/// payment-hash rule pairs both sides and only the fee leaves the wallet. A
+/// sync that could not read the income adds none: a node old enough to list
+/// the invoice there would have it booked twice.
+fn circular_receipts(records: &[Value], unread: &[(String, String)]) -> Vec<Value> {
+    if unread.iter().any(|(method, _)| method == "bkpr-listincome") {
+        return Vec::new();
+    }
+    let hashes = |kind: &str| -> std::collections::BTreeSet<String> {
+        records
+            .iter()
+            .filter(|record| or_text(field(record, "record_type")) == kind)
+            .map(|record| or_text(field(record, "payment_hash")))
+            .filter(|hash| !hash.is_empty())
+            .collect()
+    };
+    let (paid, income) = (hashes("pay"), hashes("income"));
+    records
+        .iter()
+        .filter(|record| or_text(field(record, "record_type")) == "invoice")
+        .filter_map(|record| {
+            let hash = or_text(field(record, "payment_hash"));
+            let amount = integer(field(record, "amount_msat"));
+            if amount <= 0 || !paid.contains(&hash) || income.contains(&hash) {
+                return None;
+            }
+            let occurred = text_or(field(record, "occurred_at"), UNKNOWN_OCCURRED_AT);
+            Some(dict([
+                ("id", s(format!("cln:invoice:{hash}").as_str())),
+                ("occurred_at", occurred.clone()),
+                ("confirmed_at", occurred),
+                ("direction", s("inbound")),
+                ("asset", s("BTC")),
+                ("amount", btc(amount)),
+                ("fee", Value::Int(0.into())),
+                ("kind", s("cln_invoice")),
+                (
+                    "description",
+                    text_or(field(record, "status"), "Core Lightning invoice"),
+                ),
+                ("counterparty", Value::Null),
+                ("payment_hash", s(hash.as_str())),
+                ("payment_hash_source", s("core_lightning")),
+                ("raw_json", s("{}")),
+            ]))
+        })
+        .collect()
 }
 
 /// `_daily_routing_income_imports`: earned routing fees, one row per UTC day.
@@ -418,7 +508,7 @@ pub(crate) fn sync_core_lightning(
             profile,
             &wallet_id,
             &name,
-            &sync_id,
+            Some(&sync_id),
             &node_id,
             record,
             &completed_at,
@@ -427,6 +517,7 @@ pub(crate) fn sync_core_lightning(
         updated += i64::from(was_updated);
         imports.extend(to_import(record));
     }
+    imports.extend(circular_receipts(&records, &snapshot.errors));
     imports.extend(routing_income(&records));
     let imports = stamp_network(imports, &Value::Str(snapshot.network.clone()))?;
     let fetched = imports.len();
@@ -675,7 +766,33 @@ pub(crate) fn sync_lnd(
         let (open, closed) = client.wallet_channels(Some(&consent), deadline)?;
         let channels =
             kassiber_chain::lightning::lnd_channel_records(&open, &closed, &history.network)?;
-        persist_lnd_channels(conn, profile, &wallet_id, &name, &channels, &clock.now())?;
+        let now = clock.now();
+        persist_lnd_channels(conn, profile, &wallet_id, &name, &channels, &now)?;
+        // After every read the ledger needs: what the node will not say about
+        // its on-chain costs leaves those costs unknown, not the sync failed.
+        let (transactions, onchain) = client.onchain_wallet(Some(&consent), deadline)?;
+        let earnings = kassiber_chain::lightning::lnd_earning_records(
+            &history,
+            &kassiber_chain::lightning::LndChannels {
+                open: &open,
+                closed: &closed,
+                transactions: transactions.as_deref(),
+                onchain: onchain.as_ref(),
+            },
+            &now,
+        )?;
+        for record in &earnings {
+            upsert(
+                conn,
+                profile,
+                &wallet_id,
+                &name,
+                None,
+                &Value::Null,
+                record,
+                &now,
+            )?;
+        }
         crate::invalidate_journals(conn, &profile_id)?;
         let count = |key: &str| get(&outcome, key).cloned().unwrap_or(Value::Int(0.into()));
         Ok(dict([
@@ -706,4 +823,124 @@ pub(crate) fn sync_lnd(
     })();
     consent.revoke();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A paid invoice becomes a receipt here only when this node paid it and
+    /// the bookkeeper's income does not already carry it.
+    #[test]
+    fn a_circular_payment_books_its_receive_side_once() {
+        let record = |kind: &str, hash: &str| {
+            dict([
+                ("record_type", s(kind)),
+                ("payment_hash", s(hash.repeat(64).as_str())),
+                ("occurred_at", s("2026-12-23T09:42:40Z")),
+                ("amount_msat", Value::Int(200_000_000.into())),
+                ("status", s("own rebalance")),
+            ])
+        };
+        let records = [
+            record("pay", "a"),
+            record("invoice", "a"),
+            record("pay", "b"),
+            record("invoice", "b"),
+            record("income", "b"),
+            record("invoice", "c"),
+            record("income", "c"),
+            record("pay", "d"),
+            // Paid by someone else, and in neither list yet.
+            record("invoice", "e"),
+        ];
+        let failed = |method: &str| [(method.to_owned(), "timed out".to_owned())];
+        assert!(circular_receipts(&records, &failed("bkpr-listincome")).is_empty());
+        let receipts = circular_receipts(&records, &failed("listforwards"));
+        let shown: Vec<_> = receipts
+            .iter()
+            .map(|r| {
+                ["id", "direction", "amount", "payment_hash_source"]
+                    .map(|key| kassiber_envelope::py_str(field(r, key)))
+            })
+            .collect();
+        let id = format!("cln:invoice:{}", "a".repeat(64));
+        assert_eq!(shown, [[id.as_str(), "inbound", "0.002", "core_lightning"]]);
+    }
+
+    /// What an earlier sync knew is not lost to a later one that sees less:
+    /// a mining fee, its fair share of a batch, what was pushed to the peer at
+    /// the opening, and the peer's name. Balances of a closed channel are.
+    #[test]
+    fn a_later_sync_never_forgets_a_fee_and_never_keeps_a_balance() {
+        let conn = &Connection::open_in_memory().unwrap();
+        let schema: Json =
+            serde_json::from_str(include_str!("../../../store/fixtures/creation.json")).unwrap();
+        for sql in schema["statements"].as_array().unwrap() {
+            conn.execute_batch(sql.as_str().unwrap()).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO workspaces(id,label,created_at) VALUES('w','Home','2026');
+             INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,created_at)
+               VALUES('p','w','Main','EUR','generic','2026');
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+               VALUES('node','w','p','Node','lnd','{}','2026');",
+        )
+        .unwrap();
+        let profile = dict([("id", s("p")), ("workspace_id", s("w"))]);
+        let write = |kind: &str, tag: &str, status: &str, amount: i64, fee: i64, raw: &str| {
+            let record = dict([
+                ("record_type", s(kind)),
+                ("external_id", s("x")),
+                (
+                    "occurred_at",
+                    s(if status == "unknown" {
+                        ""
+                    } else {
+                        "2026-02-01T00:00:00Z"
+                    }),
+                ),
+                ("tag", s(tag)),
+                ("status", s(status)),
+                ("amount_msat", Value::Int(amount.into())),
+                ("fee_msat", Value::Int(fee.into())),
+                ("raw_json", s(raw)),
+            ]);
+            let at = "2026-03-01T00:00:00Z";
+            upsert(
+                conn,
+                &profile,
+                "node",
+                "lnd",
+                None,
+                &Value::Null,
+                &record,
+                at,
+            )
+            .unwrap();
+            conn.query_row(
+                "SELECT status||' '||amount_msat||' '||fee_msat||' '||substr(occurred_at,1,10)||' '||raw_json
+                 FROM lightning_node_records WHERE record_type=?",
+                [kind],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        let cost = |status: &str, fee: i64| write("channel_cost", "open", status, 0, fee, "{}");
+        assert_eq!(cost("unknown", 0), "unknown 0 0 1970-01-01 {}");
+        assert_eq!(cost("known", 1783), "known 0 1783 2026-02-01 {}");
+        assert_eq!(cost("known", 892), "known 0 892 2026-02-01 {}");
+        assert_eq!(cost("known", 1783), "known 0 892 2026-02-01 {}");
+        assert_eq!(cost("unknown", 0), "known 0 892 2026-02-01 {}");
+
+        let funds = |amount: i64| write("channel_funds", "open", "", amount, 0, "{}");
+        assert_eq!(funds(900), " 900 0 2026-02-01 {}");
+        assert_eq!(funds(1000), " 900 0 2026-02-01 {}");
+
+        let state = |status: &str, raw: &str| write("channel_state", "local", status, 7, 0, raw);
+        let open = r#"{"active": true, "peer": "ACINQ", "receive": 1, "send": 2}"#;
+        state("open", open);
+        let closed = state("closed", "{}");
+        assert_eq!(closed, r#"closed 7 0 2026-02-01 {"peer": "ACINQ"}"#);
+    }
 }

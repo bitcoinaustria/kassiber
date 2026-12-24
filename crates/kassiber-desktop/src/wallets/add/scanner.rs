@@ -162,6 +162,14 @@ pub struct State {
 
 /// Opens the dialog and starts the camera (the user's press on Scan).
 pub fn open(app: &mut App, title: String) {
+    if app.locked
+        || app.prefs.hide_sensitive()
+        || !app.ov.add_open
+        || super::submitting(app)
+        || (super::selected(app).id == "descriptor" && !super::public::editable(app))
+    {
+        return;
+    }
     app.wallets.add.required_hint = None;
     app.wallets.add.date_picker = None;
     app.wallets.add.select = None;
@@ -205,7 +213,10 @@ fn use_scanned(app: &mut App) {
         return;
     };
     close(app);
-    super::accept_export(app, m);
+    if app.locked || app.prefs.hide_sensitive() {
+        return;
+    }
+    crate::wallets::add::on_material_scanned(app, m);
 }
 
 /// A mode button: the collection starts over and the status says what it looks for (a scan
@@ -315,6 +326,16 @@ fn on_scan(app: &mut App, raw: &str) {
         return;
     }
     match bbqr::process(text, s.mode.scan(), &s.collector) {
+        ScanResult::Single(ref material) | ScanResult::Complete { ref material, .. }
+            if material.len() > 1024 * 1024
+                || super::libs::wallet_material::private_fields(material) =>
+        {
+            s.last = None;
+            s.collector = Collector::default();
+            s.progress = None;
+            s.error = Some(t("connections:walletImport.invalid"));
+            s.status = Status::Failed;
+        }
         ScanResult::Single(material) => {
             s.camera = None;
             s.scanned = Some(material);
