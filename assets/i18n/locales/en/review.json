@@ -1149,7 +1149,12 @@
     "maskAmounts": "Hide amount scale"
   },
   "imports": {
-    "connections": "Wallets & sources"
+    "connections": "Wallets & sources",
+    "sourcesHeading": "All sources",
+    "actionSetup": "Setup",
+    "actionPlanned": "Planned",
+    "early": "Early stage",
+    "statementHint": "CSV or CAMT.053, as evidence for your purchases"
   },
   "inbox": {
     "updating": "Updating the books…",

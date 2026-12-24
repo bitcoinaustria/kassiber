@@ -1,23 +1,24 @@
-//! What Smart Import draws: the drop area to start with, then the one list of files with the
-//! import action, and the short result.
+//! What Smart Import draws: the drop area to start with, then one line that says what happened
+//! and the files under it, like the rows on Matches: the source, what it brought and the wallet
+//! that went into. A row opens for the rest.
 use std::rc::Rc;
 
 use rune::{Cx, El, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::Placement;
 
-use super::batch::{self, Counts, Decision, Entry, LeftOut, Status};
-use super::{Item, Need, State, inspect, open_file, pick, source, statement};
+use super::batch::{self, Counts, Decision, Entry, LeftOut, Notice, Status};
+use super::{Item, Need, Preview, State, inspect, open_file, pick, source, statement};
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::overview::add_connection::{Frame, Source};
 use crate::theme::Tk;
-use crate::ui::button::{self, Size, Variant, button, button_busy, button_trailing};
+use crate::ui::button::{self, Size, Variant, button};
 use crate::ui::kit_menu::{self, Entry as MenuEntry, Item as MenuItem};
 use crate::ui::oneline::{Cut, revealed};
+use crate::ui::pixels::Strip;
 use crate::ui::popup::TriggerExt;
-use crate::ui::{hairline, ic};
-use crate::wallets::detail::ui::checkbox_box;
+use crate::ui::{ic, pairing, table::text_width};
 
 /// Rows drawn at first and with each scroll to the end.
 pub(super) const PAGE: usize = 60;
@@ -58,6 +59,13 @@ fn muted(tk: &Tk, s: impl Into<String>) -> El {
         .wrap()
 }
 
+fn strong(tk: &Tk, s: impl Into<String>) -> El {
+    text(s.into())
+        .font(tk.tsm(500.).features("'tnum' 1"))
+        .color(tk.fg)
+        .wrap()
+}
+
 fn counts(c: &Counts) -> String {
     let mut parts = Vec::new();
     if c.imported > 0 {
@@ -73,20 +81,7 @@ fn counts(c: &Counts) -> String {
     }
 }
 
-/// Rows that stay out: the one reason, or the sum of several. Then all of them, for its hover.
-fn left_out(rows: &[LeftOut]) -> (Option<String>, String) {
-    let reasons = reasons(rows);
-    let detail = reasons.join("\n");
-    let line = match reasons.len() {
-        0 | 1 => reasons.into_iter().next(),
-        _ => {
-            let sum = rows.iter().map(|r| r.count).sum();
-            Some(tc("connections:inbox.leftOther", sum, &[]))
-        }
-    };
-    (line, detail)
-}
-
+/// Rows that stay out, a line for each reason.
 fn reasons(rows: &[LeftOut]) -> Vec<String> {
     let some = rows.iter().filter(|r| r.count > 0);
     some.map(|r| {
@@ -160,10 +155,29 @@ fn note(st: &State, item: &Item, need: Need, decision: Option<&Decision>) -> Opt
 fn provider(app: &App, item: &Item) -> Option<String> {
     match item.format.as_str() {
         "bank_csv" | "camt053" => Some(t("connections:inbox.statement")),
-        "generic_ledger" => Some(t("connections:inbox.table")),
-        "unknown" | "document" => None,
+        "generic_ledger" | "unknown" | "document" => None,
         format => source(app, format).map(|s| s.title()),
     }
+}
+
+/// Exchanges and tax tools are sources to the user; everything else that is imported is a wallet.
+fn sourced(app: &App, item: &Item) -> bool {
+    let tax_tool = matches!(item.format.as_str(), "cointracking_csv" | "blockpit_csv");
+    tax_tool || source(app, &item.format).is_some_and(|s| s.category == "exchanges")
+}
+
+/// The words for a file's destination.
+fn word(app: &App, item: &Item, wallet: &str, source: &str) -> String {
+    t(if sourced(app, item) { source } else { wallet })
+}
+
+fn new_label(app: &App, item: &Item) -> String {
+    word(
+        app,
+        item,
+        "connections:inbox.newWallet",
+        "connections:inbox.newSource",
+    )
 }
 
 fn logo(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item) -> El {
@@ -202,26 +216,8 @@ fn tile(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source, rem: f32) -> El 
     }
 }
 
-/// The provider, the dates and how much is in it.
-fn about(app: &App, item: &Item) -> String {
-    let mut parts: Vec<String> = provider(app, item).into_iter().collect();
-    if let Some(c) = &item.coverage {
-        parts.push(c.dates());
-    }
-    if let Some(rows) = item.rows {
-        parts.push(tc("connections:inbox.rows", rows, &[]));
-    }
-    if let Some(c) = item.coverage.as_ref().filter(|c| c.asset_count > 1) {
-        parts.push(tc("connections:inbox.assets", c.asset_count, &[]));
-    }
-    if let Some(zone) = &app.wallets.imports.inbox.chosen(item).timezone {
-        parts.push(zone.clone());
-    }
-    parts.join(" · ")
-}
-
 /// A row's action: a soft pill as wide as its text up to the column, cut inside it.
-fn pill(tk: &Tk, key: String, glyph: Option<&'static rune::Icon>, label: &str, menu: bool) -> El {
+fn pill(tk: &Tk, key: String, label: &str, menu: bool) -> El {
     let h = tk.r(1.75);
     let mut b = button::sized_surface(tk, row().key(key), Variant::Outline, h)
         .h(h)
@@ -232,9 +228,6 @@ fn pill(tk: &Tk, key: String, glyph: Option<&'static rune::Icon>, label: &str, m
         .shrink()
         .role("button")
         .focusable(true);
-    if let Some(glyph) = glyph {
-        b = b.child(ic(glyph, tk.r(0.75), tk.muted_fg));
-    }
     b = b.child(
         revealed(label.to_owned(), Cut::Middle)
             .font(tk.txs(500.))
@@ -252,13 +245,16 @@ fn commit(app: &mut App) {
         return;
     };
     let value = edit.text.text.trim().to_owned();
-    if edit.zone {
-        if !value.is_empty() {
-            batch::choose(app, edit.index, |c| c.timezone = Some(value.clone()));
-        }
+    if value.is_empty() {
         return;
     }
+    if edit.zone {
+        return batch::choose(app, edit.index, |c| c.timezone = Some(value.clone()));
+    }
     let st = &app.wallets.imports.inbox;
+    if st.item(edit.index).is_some_and(|i| st.done(i)) {
+        return batch::rename(app, edit.index, &value);
+    }
     let shown = st
         .planned()
         .iter()
@@ -266,22 +262,32 @@ fn commit(app: &mut App) {
     if !shown {
         batch::choose(app, edit.index, |c| {
             c.wallet = Some("new".into());
-            c.label = (!value.is_empty()).then(|| value.clone());
+            c.label = Some(value.clone());
         });
     }
 }
 
-fn field(tk: &Tk, edit: &Edit) -> El {
-    let label = t(if edit.zone {
-        "connections:inbox.zone"
+fn rename_label(app: &App, item: &Item) -> String {
+    word(
+        app,
+        item,
+        "connections:inbox.rename",
+        "connections:inbox.renameSource",
+    )
+}
+
+fn field(app: &App, tk: &Tk, item: &Item, edit: &Edit) -> El {
+    let label = if edit.zone {
+        t("connections:inbox.zone")
     } else {
-        "connections:inbox.rename"
-    });
+        rename_label(app, item)
+    };
     let h = tk.r(1.75);
     row()
         .key("inbox-edit")
         .h(h)
         .w_full()
+        .max_w(tk.r(20.))
         .min_w(0.)
         .center_y()
         .radius(tk.r(0.375))
@@ -346,82 +352,82 @@ fn toggle_menu(app: &mut App, menu: Menu) {
     st.menu = (st.menu != Some(menu)).then_some(menu);
 }
 
-/// Where a planned file goes: the wallet as a menu, a new one's name beside its pencil.
+/// Where a file goes once it is imported again: the wallet as a menu, a new one's name beside
+/// its pencil.
 fn destination(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry) -> El {
     let st = &app.wallets.imports.inbox;
     let index = item.index;
     if let Some(edit) = st.edit.as_ref().filter(|e| e.index == index) {
-        return field(tk, edit);
+        return field(app, tk, item, edit);
     }
-    if entry.prices() {
-        return text(t("connections:inbox.prices"))
-            .font(tk.txs(400.))
-            .color(tk.muted_fg)
-            .truncate();
+    let (new, label) = target(app, item, entry);
+    if st.plan.as_ref().is_none_or(|p| p.wallets.is_none()) {
+        return strong(tk, label);
     }
-    let wallets = st.plan.as_ref().and_then(|p| p.wallets.as_deref());
-    // A choice shows at once; its plan follows.
-    let chosen = st.chosen(item);
-    let picked = chosen.wallet.as_deref();
-    let known = |id: &str| {
-        let w = wallets?.iter().find(|w| w.id == id)?;
-        Some(w.label.clone())
-    };
-    let (new, label) = match picked {
-        Some("new") => {
-            let shown = entry.new_wallet.then(|| entry.label.clone());
-            (true, chosen.label.clone().or(shown))
-        }
-        Some(id) => (false, known(id)),
-        None => (entry.new_wallet, Some(entry.label.clone())),
-    };
-    let label = label.unwrap_or_else(|| t("connections:inbox.newWallet"));
-    let shown = if new && label != t("connections:inbox.newWallet") {
-        tr("connections:inbox.newNamed", &[("name", &label)])
-    } else {
-        label.clone()
-    };
-    if wallets.is_none() {
-        return revealed(shown, Cut::Middle).font(tk.tsm(400.)).color(tk.fg);
-    }
-    let glyph = new.then_some(&I::PLUS);
     let anchor = format!("inbox-to-{index}");
     let open = st.menu == Some(Menu::Wallet(index));
     let aria = tr(
         "connections:inbox.destination",
-        &[("file", &name(item)), ("wallet", &shown)],
+        &[("file", &name(item)), ("wallet", &label)],
     );
-    let mut line = row().min_w(0.).w_full().center_y().gap(tk.r(0.125)).child(
-        pill(tk, anchor.clone(), glyph, &shown, true)
+    let mut line = row().min_w(0.).center_y().gap(tk.r(0.125)).child(
+        pill(tk, anchor.clone(), &label, true)
             .label(aria)
             .menu_trigger(open, move |a: &mut App| toggle_menu(a, Menu::Wallet(index))),
     );
     if new {
-        line = line.child(
-            button::icon_button(
-                tk,
-                format!("inbox-rename-{index}"),
-                Variant::Ghost,
-                tk.r(1.75),
-                &I::PENCIL,
-                tk.r(0.75),
-                t("connections:inbox.rename"),
-            )
-            .on_press(move |a: &mut App, tx: &mut Tx| edit(a, tx, index, false, &label)),
-        );
+        line = line.child(pencil(app, tk, item, label));
     }
     if open {
-        let current = if new {
-            None
-        } else {
-            picked.or(entry.wallet_id.as_deref())
-        };
-        wallet_menu(app, tk, layer, item, &anchor, current, new, &[]);
+        let chosen = st.chosen(item).wallet;
+        let current = chosen.as_deref().or(entry.wallet_id.as_deref());
+        wallet_menu(
+            app,
+            tk,
+            layer,
+            item,
+            &anchor,
+            current.filter(|_| !new),
+            new,
+            &[],
+        );
     }
     if st.menu == Some(Menu::Zone(index)) {
         zone_menu(app, tk, layer, item, &anchor);
     }
     line
+}
+
+fn pencil(app: &App, tk: &Tk, item: &Item, label: String) -> El {
+    let index = item.index;
+    button::icon_button(
+        tk,
+        format!("inbox-rename-{index}"),
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::PENCIL,
+        tk.r(0.75),
+        rename_label(app, item),
+    )
+    .on_press(move |a: &mut App, tx: &mut Tx| edit(a, tx, index, false, &label))
+}
+
+/// Whether a planned file's wallet is new, and its name. A choice shows at once; its plan follows.
+fn target(app: &App, item: &Item, entry: &Entry) -> (bool, String) {
+    let st = &app.wallets.imports.inbox;
+    let chosen = st.chosen(item);
+    let (new, label) = match chosen.wallet.as_deref() {
+        Some("new") => {
+            let shown = entry.new_wallet.then(|| entry.label.clone());
+            (true, chosen.label.or(shown))
+        }
+        Some(id) => {
+            let mut wallets = st.plan.iter().flat_map(|p| p.wallets.iter().flatten());
+            (false, wallets.find(|w| w.id == id).map(|w| w.label.clone()))
+        }
+        None => (entry.new_wallet, Some(entry.label.clone())),
+    };
+    (new, label.unwrap_or_else(|| new_label(app, item)))
 }
 
 /// The likely wallets, the others, then a new one.
@@ -462,7 +468,7 @@ fn wallet_menu(
         )
     };
     let mut entries: Vec<MenuEntry> = vec![MenuEntry::Item(
-        MenuItem::new(t("connections:inbox.newWallet"))
+        MenuItem::new(new_label(app, item))
             .checked(new)
             .on_select(move |a: &mut App| {
                 a.wallets.imports.inbox.menu = None;
@@ -563,18 +569,23 @@ fn decide(
     let st = &app.wallets.imports.inbox;
     let index = item.index;
     if let Some(edit) = st.edit.as_ref().filter(|e| e.index == index) {
-        return field(tk, edit);
+        return field(app, tk, item, edit);
     }
     let chosen = st.chosen(item);
     let label = match need {
         Need::Wallet => match chosen.wallet.as_deref() {
-            Some("new") => t("connections:inbox.newWallet"),
+            Some("new") => new_label(app, item),
             Some(id) => {
                 let wallets = st.plan.iter().flat_map(|p| p.wallets.iter().flatten());
                 let mut named = wallets.filter(|w| w.id == id);
                 named.next().map(|w| w.label.clone()).unwrap_or_default()
             }
-            None => t("connections:inbox.pickWallet"),
+            None => word(
+                app,
+                item,
+                "connections:inbox.pickWallet",
+                "connections:inbox.pickSource",
+            ),
         },
         Need::Timezone => chosen
             .timezone
@@ -591,15 +602,15 @@ fn decide(
         _ => None,
     };
     let anchor = format!("inbox-need-{index}");
-    let action = pill(tk, anchor.clone(), None, &label, menu.is_some())
-        .label(format!("{label} · {}", name(item)));
+    let action =
+        pill(tk, anchor.clone(), &label, menu.is_some()).label(format!("{label} · {}", name(item)));
     let action = match menu {
         Some(menu) => action.menu_trigger(st.menu == Some(menu), move |a: &mut App| {
             toggle_menu(a, menu)
         }),
         None => action.on_press(move |a: &mut App| match need {
             Need::Overlap => batch::choose(a, index, |c| c.overlap = true),
-            Need::Rows => super::again(a),
+            Need::Rows => super::retry(a),
             _ => open_file(a, index),
         }),
     };
@@ -611,298 +622,516 @@ fn decide(
         Some(Menu::Zone(_)) => zone_menu(app, tk, layer, item, &anchor),
         None => {}
     }
-    row().min_w(0.).w_full().child(action)
+    row().min_w(0.).child(action)
 }
 
-/// The widths the list lays its rows out with.
-#[derive(Clone, Copy)]
-struct Columns {
-    /// Destination and effect under the name instead of beside it.
-    stacked: bool,
-    to: f32,
-    effect: f32,
+/// How what a file brought and its wallet are joined.
+#[derive(Clone, Copy, PartialEq)]
+enum Link {
+    /// Imported.
+    Solid,
+    /// Not settled yet: it waits for an answer, the import or the user.
+    Dashed,
+    /// Nothing went anywhere.
+    None,
 }
 
-impl Columns {
-    fn new(tk: &Tk, width: f32) -> Self {
-        Self {
-            stacked: width < tk.r(46.),
-            to: (width * 0.28).max(tk.r(13.)),
-            effect: (width * 0.22).max(tk.r(14.)),
-        }
-    }
-}
-
-fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, c: Columns) -> El {
-    let st = &app.wallets.imports.inbox;
-    let hidden = app.prefs.hide_sensitive();
-    let index = item.index;
-    let status = st.status(item);
-    let out = matches!(status, Status::Out);
-    let named = name(item);
-    let title = if hidden {
-        // A file name can say whose it is; the provider alone does not.
-        match provider(app, item) {
-            Some(provider) => text(provider).font(tk.tsm(540.)).color(tk.fg).truncate(),
-            None => crate::ui::sensitive(named.clone(), tk.tsm(540.), tk.fg, true).truncate(),
-        }
+/// `value` runs along a strip into `to`, as on Matches.
+fn flow(tk: &Tk, value: (String, bool), to: Option<El>, link: Link, width: f32) -> El {
+    let (value, quiet) = value;
+    let style = tk.tsm(if quiet { 400. } else { 500. });
+    let sent = text_width(&value, style.features("'tnum' 1"));
+    let from = if quiet {
+        text(value).font(style).color(tk.muted_fg).wrap()
     } else {
-        revealed(named.clone(), Cut::Middle)
-            .font(tk.tsm(if out { 400. } else { 540. }))
-            .color(if out { tk.muted_fg } else { tk.fg })
-    };
-    let mut words = col().w(0.).grow(1.).min_w(0.).gap(tk.r(0.19)).child(title);
-    let about = about(app, item);
-    if !hidden && !about.is_empty() {
-        words = words.child(muted(tk, about));
+        strong(tk, value)
     }
-    // What the file adds, and what of it does not come along.
-    let (mut main, mut small, mut detail) = (None, Vec::new(), String::new());
-    let (mut to, mut check) = (None, None);
-    match &status {
-        _ if hidden => {}
-        Status::Planned(entry) => {
-            main = Some(counts(&entry.counts));
-            if entry.counts.skipped > 0 {
-                small.push(tc("connections:inbox.skipped", entry.counts.skipped, &[]));
-            }
-            if entry.held > 0 {
-                small.push(tc("connections:inbox.held", entry.held, &[]));
-            }
-            let (left, all) = left_out(&entry.left_out);
-            small.extend(left);
-            detail = all;
-            let mut others = entry.export_group.iter().filter(|i| **i != index);
-            match (others.next(), others.count()) {
-                (Some(one), 0) => small.push(tr(
-                    "connections:inbox.linked",
-                    &[("name", &name_of(st, *one))],
-                )),
-                (Some(_), more) => {
-                    small.push(tc("connections:inbox.linkedMore", more + 1, &[]));
-                }
-                _ => {}
-            }
-            check = Some(st.selected().iter().any(|e| e.index == index));
-            to = Some(destination(app, tk, layer, item, entry));
+    .min_w(0.)
+    .shrink();
+    let Some(to) = to else {
+        return row().w_full().child(from);
+    };
+    let strip = |columns: i32, vertical| Strip {
+        colors: [tk.sky.solid, tk.chart_btc],
+        pitch: tk.r(0.1875),
+        columns,
+        dense: true,
+        vertical,
+        reverse: false,
+        clear: None,
+        dashed: link == Link::Dashed,
+        frame: None,
+    };
+    if width < tk.r(22.) {
+        let joint = (link != Link::None).then(|| {
+            row()
+                .a11y_hidden()
+                .child(strip(7, true).view(tk))
+                .pl(tk.r(0.25))
+        });
+        return col()
+            .w_full()
+            .gap(tk.r(0.375))
+            .child(from)
+            .children(joint)
+            .child(row().w_full().child(to));
+    }
+    let slot = (width - tk.r(2.3)) / 2.;
+    let columns = Strip::columns(slot - sent - tk.r(1.), tk.r(0.1875), 1, 201);
+    let joint = row()
+        .w(0.)
+        .grow(1.)
+        .center()
+        .clip_x()
+        .a11y_hidden()
+        .children((columns >= 7 && link != Link::None).then(|| strip(columns, false).view(tk)));
+    let from = row().center_y().gap(tk.r(0.5)).child(from).child(joint);
+    if link == Link::None {
+        // The same slots without an arrow: nothing moved.
+        return row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(2.3))
+            .child(from.w(0.).grow(1.))
+            .child(to.min_w(0.).w(0.).grow(1.));
+    }
+    pairing::Size::List.slots_with_minimum(tk, from, to, tk.r(8.))
+}
+
+fn wallet(tk: &Tk, label: String, new: Option<String>, quiet: bool) -> El {
+    let side = tk.r(1.25);
+    row()
+        .min_w(0.)
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(
+            row()
+                .size(side, side)
+                .center()
+                .radius(side / 2.)
+                .fill(tk.muted)
+                .a11y_hidden()
+                .child(ic(&I::WALLET, tk.r(0.75), tk.muted_fg)),
+        )
+        .child(
+            col()
+                .min_w(0.)
+                .shrink()
+                .gap(tk.r(0.1))
+                .child(
+                    revealed(label, Cut::Middle)
+                        .font(tk.tsm(500.))
+                        .color(if quiet { tk.muted_fg } else { tk.fg }),
+                )
+                .children(new.map(|new| muted(tk, new))),
+        )
+}
+
+/// Where an entry's rows are: a wallet, or the transactions that only got their prices.
+fn place(app: &App, tk: &Tk, item: &Item, entry: &Entry, quiet: bool) -> El {
+    if entry.prices() {
+        return wallet(tk, t("connections:inbox.prices"), None, quiet);
+    }
+    let (new, label) = if app.wallets.imports.inbox.done(item) {
+        (entry.new_wallet, entry.label.clone())
+    } else {
+        target(app, item, entry)
+    };
+    let new = new.then(|| new_label(app, item));
+    wallet(tk, label, new, quiet)
+}
+
+/// What an entry brought, or brings.
+fn brings(entry: &Entry) -> String {
+    if entry.prices() {
+        tc("connections:inbox.pricesAdded", entry.counts.updated, &[])
+    } else {
+        counts(&entry.counts)
+    }
+}
+
+fn rows_in(item: &Item) -> String {
+    item.rows
+        .map(|n| tc("connections:inbox.rows", n, &[]))
+        .unwrap_or_default()
+}
+
+fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, width: f32) -> El {
+    let st = &app.wallets.imports.inbox;
+    let index = item.index;
+    let key = item.key();
+    let status = st.status(item);
+    let named = name(item);
+    let title = provider(app, item).unwrap_or_else(|| named.clone());
+    let wide = width >= tk.r(43.);
+    // On a wide page the source takes some of the room the strip does not need.
+    let left = (width * 0.2).clamp(tk.r(13.), tk.r(22.));
+    let right = tk.r(if width >= tk.r(56.) { 13. } else { 9. });
+    let available = width - tk.r(1.3) - if wide { left + right + tk.r(2.) } else { 0. };
+
+    let (mut entry, mut asks, mut aside) = (None, false, None);
+    let middle = match &status {
+        Status::Done(None) => {
+            let value = (t("connections:inbox.imported"), true);
+            flow(tk, value, None, Link::None, available)
+        }
+        Status::Done(Some(e)) | Status::Planned(e) if e.idle() => {
+            entry = Some(*e);
+            let value = if e.in_book > 0 {
+                tc("connections:inbox.inBook", e.in_book, &[])
+            } else {
+                t("connections:inbox.known")
+            };
+            // A wallet nothing went into was never made.
+            let to = (!e.new_wallet && !e.prices()).then(|| place(app, tk, item, e, true));
+            flow(tk, (value, true), to, Link::None, available)
+        }
+        Status::Done(Some(e)) => {
+            entry = Some(*e);
+            aside = if e.held > 0 {
+                Some(tc("connections:inbox.held", e.held, &[]))
+            } else {
+                (e.in_book > 0).then(|| tc("connections:inbox.inBook", e.in_book, &[]))
+            };
+            let to = place(app, tk, item, e, false);
+            let value = (brings(e), false);
+            flow(tk, value, Some(to), Link::Solid, available)
+        }
+        Status::Planned(e) => {
+            entry = Some(*e);
+            let value = if importing(st) {
+                (brings(e), false)
+            } else {
+                (t("connections:inbox.stopped"), true)
+            };
+            let to = place(app, tk, item, e, !importing(st));
+            flow(tk, value, Some(to), Link::Dashed, available)
         }
         Status::Needs(need, decision) => {
-            to = Some(decide(app, tk, layer, item, *need, *decision));
-            small.extend(note(st, item, *need, *decision));
+            asks = true;
+            let value = note(st, item, *need, *decision).unwrap_or_else(|| rows_in(item));
+            let to = decide(app, tk, layer, item, *need, *decision);
+            let to = to.opacity(if st.working() { 0.5 } else { 1. });
+            flow(tk, (value, true), Some(to), Link::Dashed, available)
         }
-        Status::Waiting => {}
-        Status::Out => small.push(refusal(st, item)),
-    }
-    let loading = !hidden
-        && (matches!(status, Status::Waiting)
-            || (st.planning.is_some() && st.changed.as_deref() == Some(&item.key())));
-    // An import runs: nothing in the list changes until its answer.
-    let to = to.map(|to| to.opacity(if st.applying.is_some() { 0.5 } else { 1. }));
-    let ink = if check == Some(false) {
-        tk.muted_fg
-    } else {
-        tk.fg
+        Status::Waiting => flow(tk, (rows_in(item), true), None, Link::None, available),
     };
-    let mut effect = col().min_w(0.).gap(tk.r(0.19));
-    if !c.stacked {
-        effect = effect.items_end();
-    }
-    if loading {
-        effect = effect.child(
-            crate::ui::loading(tk.r(1.), tk.muted_fg)
-                .role("status")
-                .label(t("connections:inbox.planning")),
-        );
-    } else {
-        if let Some(main) = &main {
-            effect = effect.child(
-                text(main.clone())
-                    .font(tk.tsm(500.).features("'tnum' 1"))
-                    .color(ink)
-                    .wrap(),
-            );
-        }
-        if !small.is_empty() {
-            let mut line = muted(tk, small.join(" · "));
-            if detail.contains('\n') {
-                line = line.help(detail);
-            }
-            let aside = !c.stacked || to.is_some();
-            effect = effect.child(if aside {
-                line.align(rune::Align::End)
-            } else {
-                line
-            });
-        }
-    }
-    let mark = match check {
-        Some(on) => checkbox_box(tk, on, st.applying.is_none()),
-        None => row().size(tk.r(1.), tk.r(1.)),
-    };
-    // The file itself is the checkbox: a press anywhere on it ticks it.
-    let mut file = row()
-        .key(format!("inbox-file-{index}"))
+    // Which file asks matters more than its dates.
+    let dates = item.coverage.as_ref().map(super::Coverage::dates);
+    let under = dates
+        .filter(|_| !asks)
+        .or_else(|| (title != named).then(|| named.clone()));
+    let source = row()
         .min_w(0.)
-        .gap(tk.r(0.75))
         .center_y()
-        .child(mark.a11y_hidden())
-        .child(logo(app, cx, tk, item).opacity(if out { 0.6 } else { 1. }))
-        .child(words);
-    if let Some(on) = check {
-        file = file
-            .role("checkbox")
-            .checked(on)
-            .label(format!("{named} · {}", main.unwrap_or_default()))
-            .focusable(true)
-            .cursor(rune::Cursor::Pointer)
-            .on_press(move |a: &mut App| batch::toggle(a, Some(index)));
-    }
-    let line = if c.stacked {
-        let mut under = row()
-            .w_full()
-            .min_w(0.)
-            .gap(tk.r(0.75))
-            .center_y()
-            .pl(tk.r(4.5));
-        let some = to.is_some();
-        if let Some(to) = to {
-            under = under.child(to.w(0.).grow(1.).shrink());
-        }
-        under = under.child(if some {
-            effect.items_end().max_w(tk.r(14.)).shrink()
+        .gap(tk.r(0.625))
+        .child(logo(app, cx, tk, item))
+        .child(
+            col()
+                .min_w(0.)
+                .shrink()
+                .gap(tk.r(0.125))
+                .child(
+                    revealed(title.clone(), Cut::Middle)
+                        .font(tk.tsm(500.))
+                        .color(tk.fg),
+                )
+                .children(under.map(|s| {
+                    revealed(s, Cut::Middle)
+                        .font(tk.txs(400.).features("'tnum' 1"))
+                        .color(tk.muted_fg)
+                })),
+        );
+    let opened = entry.is_some() && st.opened.as_ref() == Some(&key);
+    let mut end = row()
+        .center_y()
+        .justify_end()
+        .gap(tk.r(0.65))
+        .children(aside.map(|s| muted(tk, s).min_w(0.).shrink()));
+    if entry.is_some() {
+        let glyph = if opened {
+            &I::CHEVRON_UP
         } else {
-            effect.grow(1.)
-        });
-        col()
-            .gap(tk.r(0.5))
-            .child(file.w_full())
-            .children((!hidden).then_some(under))
+            &I::CHEVRON_DOWN
+        };
+        end = end.child(ic(glyph, tk.r(1.), tk.muted_fg).a11y_hidden());
+    }
+    let body = pairing::line(
+        tk,
+        if wide {
+            source.w(left)
+        } else {
+            source.shrink()
+        },
+        middle,
+        if wide { end.w(right) } else { end },
+        wide,
+    );
+    let mut head = row()
+        .key(format!("inbox-file-{index}"))
+        .w_full()
+        .min_h(tk.r(3.5))
+        .center_y()
+        .px(tk.r(0.65))
+        .py(tk.r(0.625))
+        .child(body);
+    if entry.is_some() {
+        head = head
+            .role("button")
+            .label(format!("{title} · {named}"))
+            .focusable(true)
+            .expanded(opened)
+            .hover(tk.row_hover)
+            .focus_highlight(tk.accent)
+            .cursor(rune::Cursor::Pointer)
+            .on_press(move |a: &mut App| {
+                let st = &mut a.wallets.imports.inbox;
+                st.menu = None;
+                st.edit = None;
+                st.opened = (st.opened.as_ref() != Some(&key)).then(|| key.clone());
+            });
+    }
+    let mut line = col()
+        .key(format!("inbox-row-{index}"))
+        .w_full()
+        .role("listitem")
+        .child(head);
+    if let Some(entry) = entry.filter(|_| opened) {
+        line = line
+            .fill(tk.card)
+            .radius(tk.r(0.65))
+            .child(details(app, tk, layer, item, entry, wide));
+    }
+    line
+}
+
+/// What an opened row adds: the file and what of it was not new, left out or stays linked.
+fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, wide: bool) -> El {
+    let st = &app.wallets.imports.inbox;
+    let index = item.index;
+    let fact = |label: &str, value: El| {
+        let label = muted(tk, t(&format!("connections:inbox.fact.{label}")));
+        let cell = col().min_w(0.).shrink().gap(tk.r(0.125));
+        cell.child(label)
+            .child(row().min_h(tk.r(1.75)).min_w(0.).center_y().child(value))
+    };
+    let to = if sourced(app, item) {
+        "source"
     } else {
+        "wallet"
+    };
+    let number = |n: usize| strong(tk, crate::wallets::detail::count(n as f64));
+    let mut facts = vec![fact(
+        "file",
+        revealed(name(item), Cut::Middle)
+            .font(tk.tsm(500.))
+            .color(tk.fg),
+    )];
+    facts.extend(item.rows.map(|n| fact("rows", number(n))));
+    if entry.counts.skipped > 0 {
+        facts.push(fact("known", number(entry.counts.skipped)));
+    }
+    if entry.in_book > 0 {
+        let wallets = entry.in_book_wallets.join(", ");
+        let n = crate::wallets::detail::count(entry.in_book as f64);
+        let all = if wallets.is_empty() {
+            n
+        } else {
+            format!("{n} · {wallets}")
+        };
+        let value = revealed(all, Cut::Middle).font(tk.tsm(500.)).color(tk.fg);
+        facts.push(fact("inBook", value));
+    }
+    if entry.held > 0 {
+        let label = tc("connections:inbox.held", entry.held, &[]);
+        facts.push(fact(
+            "review",
+            if st.done(item) {
+                review(tk, format!("inbox-held-{index}"), &label)
+            } else {
+                strong(tk, label)
+            },
+        ));
+    }
+    if !entry.prices() && !st.done(item) && !st.working() {
+        facts.push(fact(to, destination(app, tk, layer, item, entry)));
+    } else if entry.new_wallet && entry.wallet_id.is_some() && !st.working() {
+        let editing = st.edit.as_ref().filter(|e| e.index == index);
+        facts.push(fact(
+            to,
+            match editing {
+                Some(edit) => field(app, tk, item, edit).w(tk.r(14.)),
+                None => row()
+                    .min_w(0.)
+                    .center_y()
+                    .gap(tk.r(0.25))
+                    .child(
+                        revealed(entry.label.clone(), Cut::Middle)
+                            .font(tk.tsm(500.))
+                            .color(tk.fg)
+                            .shrink(),
+                    )
+                    .child(pencil(app, tk, item, entry.label.clone())),
+            },
+        ));
+    }
+    let mut notes = reasons(&entry.left_out);
+    if entry.save_sync_path {
+        notes.push(t("connections:inbox.kept"));
+    }
+    let layout = if wide {
+        row().gap(tk.r(2.25))
+    } else {
+        col().gap(tk.r(0.5))
+    };
+    col()
+        .key(format!("inbox-details-{index}"))
+        .w_full()
+        // Under the name, past the logo.
+        .pl(tk.r(3.275))
+        .pr(tk.r(0.65))
+        .pb(tk.r(0.875))
+        .gap(tk.r(0.625))
+        .child(layout.w_full().children(facts))
+        .children((!notes.is_empty()).then(|| {
+            col()
+                .gap(tk.r(0.25))
+                .children(notes.into_iter().map(|n| muted(tk, n)))
+        }))
+}
+
+fn review(tk: &Tk, key: String, label: &str) -> El {
+    button(tk, key, Variant::Link, Size::Sm, None, label, true)
+        .role("link")
+        .px(0.)
+        .on_press(|a: &mut App| a.navigate("/review"))
+}
+
+/// From the user's go to its result, statements aside: those have their own dialog.
+fn importing(st: &State) -> bool {
+    st.go.is_some() || (st.applying.is_some() && !st.undoing && st.statement.is_none())
+}
+
+/// What happened, and the one thing to do about it: take it back, or import what is left.
+fn summary(app: &App, tk: &Tk) -> El {
+    let st = &app.wallets.imports.inbox;
+    let line = row()
+        .key("inbox-summary")
+        .w_full()
+        .min_h(tk.r(2.5))
+        .px(tk.r(0.65))
+        .flex_wrap()
+        .center_y()
+        .gap(tk.r(0.75));
+    let title = |s: String| {
+        text(s)
+            .font(tk.tbase(600.).features("'tnum' 1"))
+            .color(tk.fg)
+            .wrap()
+    };
+    let running = if importing(st) {
+        Some("connections:inbox.running")
+    } else {
+        st.undoing.then_some("connections:inbox.undoing")
+    };
+    if let Some(key) = running {
+        return line
+            .gap(tk.r(0.625))
+            .role("status")
+            .child(crate::ui::loading(tk.r(1.), tk.muted_fg).a11y_hidden())
+            .child(title(t(key)));
+    }
+    let left = if st.planning.is_some() { 0 } else { st.left() };
+    let asked = st.rows().iter().filter(|i| st.asks(i)).count();
+    let imported = st.results.values().flatten().next().is_some();
+    let waiting = tc("connections:inbox.left", left, &[]);
+    let words = if imported {
+        counts(&st.total())
+    } else if left > 0 {
+        waiting.clone()
+    } else if asked > 0 {
+        tc("connections:inbox.decide", asked, &[])
+    } else {
+        tc("connections:inbox.count", st.rows().len(), &[])
+    };
+    let held = st.held();
+    let mut line = line.child(
         row()
             .center_y()
-            .gap(tk.r(1.))
-            .child(file.w(0.).grow(1.))
-            .child(
-                row()
-                    .w(c.to)
-                    .min_w(0.)
-                    .children(to.map(|to| to.min_w(0.).shrink())),
-            )
-            .child(effect.w(c.effect))
-    };
-    line.key(format!("inbox-row-{index}"))
-        .w_full()
-        .min_h(tk.r(3.75))
-        .justify_center()
-        .px(tk.r(1.))
-        .py(tk.r(0.625))
-        .role("listitem")
-}
-
-/// The list's head, held in view: every file at once, the total and the import.
-fn head(app: &App, tk: &Tk, count: usize, narrow: bool) -> El {
-    let st = &app.wallets.imports.inbox;
-    let hidden = app.prefs.hide_sensitive();
-    let (planned, selected) = (st.planned(), st.selected());
-    let mut bar = row()
-        .key("inbox-head")
-        .w_full()
-        .min_h(tk.r(3.25))
-        .px(tk.r(1.))
-        .py(tk.r(0.625))
-        .gap(tk.r(0.875))
-        .center_y()
-        .fill(tk.card)
-        .border_sides([0., 0., 1., 0.], tk.border)
-        .border_layout()
-        .sticky_top(0.);
-    if !hidden && !planned.is_empty() {
-        let all = selected.len() == planned.len();
-        bar = bar.child(
-            row()
-                .key("inbox-all")
-                .role("checkbox")
-                .checked(all)
-                .label(t("connections:inbox.all"))
-                .focusable(true)
-                .cursor(rune::Cursor::Pointer)
-                .on_press(|a: &mut App| batch::toggle(a, None))
-                .child(checkbox_box(tk, all, st.applying.is_none())),
-        );
-    }
-    bar = bar
-        .child(
-            text(tc("connections:inbox.count", count, &[]))
-                .font(tk.tbase(600.).lh(tk.r(1.25)))
-                .color(tk.fg)
-                .role("heading"),
-        )
-        .children(undecided(st).filter(|_| !hidden).map(|open| {
-            let label = tc("connections:inbox.decide", open, &[]);
-            crate::ui::chip(tk, "inbox-undecided", &label, st.undecided).on_press(|a: &mut App| {
-                let st = &mut a.wallets.imports.inbox;
-                st.undecided = !st.undecided;
-            })
-        }))
-        .child(row().grow(1.));
-    if hidden {
-        return bar.child(muted(tk, t("connections:inbox.hiddenPlan")));
-    }
-    if planned.is_empty() {
-        return bar;
-    }
-    let mut totals = Counts::default();
-    for e in &selected {
-        totals.imported += e.counts.imported;
-        totals.updated += e.counts.updated;
-    }
-    let kept = selected.iter().filter(|e| e.save_sync_path).count();
-    if !selected.is_empty() {
-        let mut total = col().min_w(0.).shrink().items_end().child(
-            text(counts(&totals))
-                .font(tk.tsm(500.).features("'tnum' 1"))
-                .color(tk.fg),
-        );
-        if kept > 0 && !narrow {
-            total = total.child(muted(tk, tc("connections:inbox.kept", kept, &[])));
-        }
-        bar = bar.child(total);
-    }
-    let running = st.applying.is_some();
-    let ready = !running
-        && !selected.is_empty()
-        && st.planning.is_none()
-        && st.plan.as_ref().is_some_and(batch::Plan::current);
-    let label = if running {
-        t("connections:inbox.running")
-    } else {
-        tc("connections:inbox.confirm", selected.len(), &[])
-    };
-    let mut import = button_busy(
-        tk,
-        "inbox-import",
-        Variant::Default,
-        Size::Sm,
-        running,
-        None,
-        &label,
-        ready,
+            .flex_wrap()
+            .gap(tk.r(0.75))
+            .child(title(words).role("status"))
+            .children((imported && left > 0).then(|| muted(tk, waiting)))
+            .children((held > 0).then(|| {
+                let label = tc("connections:inbox.held", held, &[]);
+                review(tk, "inbox-review".into(), &label)
+            })),
     );
-    if ready {
-        import = import.on_press(batch::apply);
+    line = line.child(row().grow(1.));
+    let idle = !st.working();
+    if imported && st.total().imported > 0 {
+        line = line.child(transactions(st, tk));
     }
-    bar.child(import)
+    if !st.runs.is_empty() {
+        line = line.child(
+            button(
+                tk,
+                "inbox-undo",
+                Variant::Outline,
+                Size::Sm,
+                Some(&I::ROTATE_CCW),
+                &t("connections:inbox.undo"),
+                idle,
+            )
+            .on_press(batch::undo),
+        );
+    }
+    if left > 0 {
+        let label = if st.stopped.is_empty() {
+            "connections:inbox.import"
+        } else {
+            "connections:inbox.importAgain"
+        };
+        line = line.child(
+            button(
+                tk,
+                "inbox-import",
+                Variant::Default,
+                Size::Sm,
+                None,
+                &t(label),
+                idle,
+            )
+            .on_press(batch::go),
+        );
+    }
+    line
 }
 
-fn waits(st: &State, item: &Item) -> bool {
-    matches!(st.status(item), Status::Needs(need, _) if need != Need::Overlap)
-}
-
-/// How many files wait for the user, in a list too long to see them at a glance.
-fn undecided(st: &State) -> Option<usize> {
-    let rows = st.rows();
-    let open = rows.iter().filter(|i| waits(st, i)).count();
-    (rows.len() > 12 && open > 0 && open < rows.len()).then_some(open)
+/// The way to what was imported: the one wallet's transactions, or all.
+fn transactions(st: &State, tk: &Tk) -> El {
+    let entries = st.results.values().flatten().filter(|e| !e.idle());
+    let labels: std::collections::BTreeSet<_> = entries
+        .map(|e| (!e.prices()).then_some(e.label.as_str()))
+        .collect();
+    let to = match labels.first() {
+        Some(Some(label)) if labels.len() == 1 => {
+            let label = crate::wallets::detail::notices_enc(label);
+            format!("/transactions?wallet={label}")
+        }
+        _ => "/transactions".to_owned(),
+    };
+    button(
+        tk,
+        "inbox-transactions",
+        Variant::Link,
+        Size::Sm,
+        None,
+        &t("connections:inbox.transactions"),
+        true,
+    )
+    .role("link")
+    .on_press(move |a: &mut App| a.navigate(&to))
 }
 
 fn more(app: &mut App) {
@@ -914,13 +1143,8 @@ fn more(app: &mut App) {
 
 fn files(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let st = &app.wallets.imports.inbox;
-    let mut rows = st.rows();
-    let count = rows.len();
-    if st.undecided && !app.prefs.hide_sensitive() && undecided(st).is_some() {
-        rows.retain(|i| waits(st, i));
-    }
-    let width = cx.layout_size("inbox-list").map_or(tk.r(60.), |[w, _]| w);
-    let columns = Columns::new(tk, width);
+    let rows = st.rows();
+    let width = cx.layout_size("inbox-rows").map_or(tk.r(60.), |[w, _]| w);
     let shown = rows.len().min(st.shown.max(PAGE));
     let mut list = col()
         .key("inbox-rows")
@@ -928,113 +1152,101 @@ fn files(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .role("list")
         .label(t("connections:inbox.title"));
     for (n, item) in rows.iter().take(shown).enumerate() {
-        if n > 0 {
-            list = list.child(hairline(tk.border));
+        if n > 0 && st.asks(rows[n - 1]) && !st.asks(item) {
+            // What asks stands apart from what is done.
+            list = list.child(rune::el().h(tk.r(1.25)).a11y_hidden());
+        } else if n > 0 {
+            let line = rune::el().h(1.).w_full().fill(tk.fg.alpha(0.055));
+            list = list.child(line.a11y_hidden());
         }
-        list = list.child(file_row(app, cx, tk, layer, item, columns));
+        list = list.child(file_row(app, cx, tk, layer, item, width));
     }
-    crate::ui::surface(tk)
-        .key("inbox-list")
-        .w_full()
-        .min_w(0.)
-        .clip_rounded(tk.r(0.75))
-        .child(head(app, tk, count, columns.stacked))
-        .child(list)
-        .children((shown < rows.len()).then(|| crate::ui::more::end("inbox", shown, more)))
+    list.children((shown < rows.len()).then(|| crate::ui::more::end("inbox", shown, more)))
 }
 
-/// What an import did, and the way to it.
-fn transactions(tk: &Tk, receipt: &batch::Receipt, variant: Variant) -> El {
-    let to = receipt.wallet.as_deref().map_or_else(
-        || "/transactions".to_owned(),
-        |label| {
-            let label = crate::wallets::detail::notices_enc(label);
-            format!("/transactions?wallet={label}")
-        },
-    );
-    button_trailing(
-        tk,
-        "inbox-transactions",
-        variant,
-        Size::Sm,
-        None,
-        &t("connections:inbox.transactions"),
-        &I::ARROW_RIGHT,
-        true,
-    )
-    .role("link")
-    .on_press(move |a: &mut App| a.navigate(&to))
+/// Files that are no import: a line each, or one for all with the same reason.
+fn aside(st: &State, preview: &Preview) -> Vec<String> {
+    let mut reasons = std::collections::BTreeMap::<String, Vec<&Item>>::new();
+    for item in preview.files.iter().filter(|i| !i.candidate()) {
+        reasons.entry(refusal(st, item)).or_default().push(item);
+    }
+    reasons
+        .into_iter()
+        .map(|(reason, items)| match items[..] {
+            [one] => format!("{} · {reason}", name(one)),
+            _ => {
+                let files = tc("connections:inbox.count", items.len(), &[]);
+                format!("{files} · {reason}")
+            }
+        })
+        .collect()
 }
 
-fn imported(receipt: &batch::Receipt) -> String {
-    let counts = counts(&receipt.counts);
-    tr("connections:inbox.done", &[("counts", &counts)])
-}
-
-fn result(app: &App, tk: &Tk) -> Option<El> {
-    let receipt = app.wallets.imports.inbox.receipt.as_ref()?;
-    if app.prefs.hide_sensitive() {
-        return None;
-    }
-    let mut words = col().min_w(0.).grow(1.).w(0.).gap(tk.r(0.19)).child(
-        text(imported(receipt))
-            .font(tk.tsm(500.).features("'tnum' 1"))
-            .color(tk.fg)
-            .wrap(),
-    );
-    if receipt.held > 0 {
-        words = words.child(muted(tk, tc("connections:inbox.held", receipt.held, &[])));
-    }
-    if receipt.warning {
-        words = words.child(
-            text(t("connections:inbox.journal"))
-                .font(tk.txs(400.))
-                .color(tk.warn.text)
-                .wrap(),
-        );
-    }
-    Some(
-        row()
-            .key("inbox-result")
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.625))
-            .role("status")
-            .child(ic(&I::CIRCLE_CHECK, tk.r(1.125), tk.good.text).a11y_hidden())
-            .child(words)
-            // The list below has the primary.
-            .child(transactions(tk, receipt, Variant::Outline)),
-    )
-}
-
-fn problem(app: &App, tk: &Tk) -> Option<El> {
+fn foot(app: &App, tk: &Tk) -> Option<El> {
     let st = &app.wallets.imports.inbox;
-    let partly = st.preview.as_ref().is_some_and(|p| p.truncated);
-    if !st.failed && !partly {
-        return None;
-    }
-    let (key, ink) = if st.failed {
-        ("connections:inbox.error", tk.destructive)
-    } else {
-        ("connections:inbox.truncated", tk.warn.text)
-    };
-    let mut line = row()
-        .key("inbox-problem")
+    let lines = aside(st, st.preview.as_ref()?);
+    (!lines.is_empty()).then(|| {
+        col()
+            .key("inbox-foot")
+            .w_full()
+            .px(tk.r(0.65))
+            .gap(tk.r(0.25))
+            .children(lines.into_iter().map(|line| muted(tk, line)))
+    })
+}
+
+/// A line about something that went wrong, with the one way on.
+fn alert(tk: &Tk, key: &str, ink: rune::Color, words: &str, action: Option<El>) -> El {
+    row()
+        .key(format!("inbox-{key}"))
         .w_full()
+        .px(tk.r(0.65))
         .center_y()
         .gap(tk.r(0.625))
         .role("alert")
         .child(ic(&I::TRIANGLE_ALERT, tk.r(1.), ink).a11y_hidden())
         .child(
-            text(t(key))
+            text(t(words))
                 .font(tk.tsm(400.))
                 .color(tk.fg)
                 .wrap()
-                .w(0.)
-                .grow(1.),
-        );
-    if st.failed && !st.paths.is_empty() && !st.busy() {
-        line = line.child(
+                .min_w(0.)
+                .shrink(),
+        )
+        .children(action)
+}
+
+fn problems(app: &App, tk: &Tk) -> Vec<El> {
+    let st = &app.wallets.imports.inbox;
+    let mut out = Vec::new();
+    if let Some(notice) = &st.notice {
+        let (words, wallets) = match notice {
+            Notice::Refused => ("connections:inbox.refused", None),
+            Notice::Lost => ("connections:inbox.lost", None),
+            Notice::Changed(wallets) => ("connections:inbox.undoChanged", Some(wallets)),
+            Notice::Gone(wallets) => ("connections:inbox.undoGone", Some(wallets)),
+        };
+        let runs = wallets.map(|wallets| {
+            let to = match wallets.first() {
+                Some(one) if wallets.len() == 1 => format!("/connections/{one}"),
+                _ => "/connections".to_owned(),
+            };
+            button(
+                tk,
+                "inbox-runs",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("connections:inbox.runs"),
+                true,
+            )
+            .role("link")
+            .on_press(move |a: &mut App| a.navigate(&to))
+        });
+        out.push(alert(tk, "notice", tk.warn.text, words, runs));
+    }
+    if st.failed {
+        let retry = (!st.paths.is_empty() && !st.working()).then(|| {
             button(
                 tk,
                 "inbox-again",
@@ -1044,36 +1256,49 @@ fn problem(app: &App, tk: &Tk) -> Option<El> {
                 &t("connections:inbox.again"),
                 true,
             )
-            .on_press(super::again),
-        );
+            .on_press(super::retry)
+        });
+        let words = "connections:inbox.error";
+        out.push(alert(tk, "problem", tk.destructive, words, retry));
     }
-    Some(line)
+    if st.preview.as_ref().is_some_and(|p| p.truncated) {
+        let words = "connections:inbox.truncated";
+        out.push(alert(tk, "truncated", tk.warn.text, words, None));
+    }
+    if st.behind {
+        let words = "connections:inbox.journal";
+        out.push(alert(tk, "journal", tk.warn.text, words, None));
+    }
+    out
 }
 
 /// The page's own actions once there is a list: more files, or start over.
 pub(in crate::wallets::imports) fn actions(app: &App, tk: &Tk) -> Vec<El> {
     let st = &app.wallets.imports.inbox;
-    if st.rows().is_empty() || st.applying.is_some() {
+    if st.rows().is_empty() || app.prefs.hide_sensitive() {
+        return vec![];
+    }
+    if st.ticket.is_some() || st.picker.is_some() {
+        return vec![status(app, tk), cancel(tk)];
+    }
+    if st.working() {
         return vec![];
     }
     let mut out = vec![];
-    if st.busy() {
-        out.push(status(app, tk));
-        out.push(cancel(tk));
-        return out;
+    if st.open() {
+        out.push(
+            button(
+                tk,
+                "inbox-clear",
+                Variant::Ghost,
+                Size::Sm,
+                None,
+                &t("connections:inbox.clear"),
+                true,
+            )
+            .on_press(|a: &mut App| a.wallets.imports.inbox = State::default()),
+        );
     }
-    out.push(
-        button(
-            tk,
-            "inbox-clear",
-            Variant::Ghost,
-            Size::Sm,
-            None,
-            &t("connections:inbox.clear"),
-            true,
-        )
-        .on_press(|a: &mut App| a.wallets.imports.inbox.clear()),
-    );
     out.push(
         button::icon_button(
             tk,
@@ -1118,9 +1343,7 @@ fn cancel(tk: &Tk) -> El {
 
 fn status(app: &App, tk: &Tk) -> El {
     let st = &app.wallets.imports.inbox;
-    let key = if st.applying.is_some() {
-        "connections:inbox.running"
-    } else if st.ticket.is_some() {
+    let key = if st.ticket.is_some() {
         "connections:inbox.busy"
     } else {
         "connections:inbox.choosing"
@@ -1153,102 +1376,58 @@ fn logos(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
 /// The start of the page: the drop area is all there is.
 fn start(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     let st = &app.wallets.imports.inbox;
-    // Nothing left to import: what the last one did stands here until more files come.
-    let receipt = st.receipt.as_ref().filter(|_| !app.prefs.hide_sensitive());
-    let (title, line, ink) = match receipt {
-        Some(r) => (
-            imported(r),
-            r.warning.then(|| t("connections:inbox.journal")),
-            tk.warn.text,
-        ),
-        None => (
-            t("connections:inbox.drop"),
-            Some(t("connections:inbox.formats")),
-            tk.muted_fg,
-        ),
-    };
-    let mut inner = col()
+    let words = col()
         .items_center()
-        .gap(tk.r(1.25))
-        .max_w(tk.r(34.))
-        .child(match receipt {
-            Some(_) => ic(&I::CIRCLE_CHECK, tk.r(2.), tk.good.text).a11y_hidden(),
-            None => logos(app, cx, tk),
-        })
+        .gap(tk.r(0.375))
         .child(
-            col()
-                .items_center()
-                .gap(tk.r(0.375))
-                .child(
-                    text(title)
-                        .font(tk.tlg(600.).features("'tnum' 1"))
-                        .color(tk.fg)
-                        .role("heading")
-                        .align(rune::Align::Center)
-                        .wrap(),
-                )
-                .children(line.map(|line| {
-                    text(line)
-                        .font(tk.tsm(400.))
-                        .color(ink)
-                        .align(rune::Align::Center)
-                        .wrap()
-                })),
+            text(t("connections:inbox.drop"))
+                .font(tk.tlg(600.))
+                .color(tk.fg)
+                .role("heading")
+                .align(rune::Align::Center)
+                .wrap(),
+        )
+        .child(
+            text(t("connections:inbox.formats"))
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .align(rune::Align::Center)
+                .wrap(),
         );
     let mut actions = row().center_y().flex_wrap().justify_center().gap(tk.r(0.5));
-    if st.busy() {
-        actions = actions.min_h(tk.r(2.)).child(status(app, tk));
-        if st.applying.is_none() {
-            actions = actions.child(cancel(tk));
-        }
-    } else if let Some(receipt) = receipt {
+    if st.working() {
         actions = actions
-            .child(transactions(tk, receipt, Variant::Default))
-            .child(
-                button(
-                    tk,
-                    "inbox-files",
-                    Variant::Outline,
-                    Size::Sm,
-                    Some(&I::PLUS),
-                    &t("connections:inbox.add"),
-                    true,
-                )
-                .on_press(|a: &mut App, tx: &mut Tx| pick(a, tx, false)),
-            );
+            .min_h(tk.r(2.))
+            .child(status(app, tk))
+            .child(cancel(tk));
     } else {
-        for (folder, variant, glyph, label) in [
+        for (folder, key, variant, glyph, label) in [
             (
                 false,
+                "inbox-files",
                 Variant::Default,
                 &I::FILE_UP,
                 "connections:inbox.files",
             ),
             (
                 true,
+                "inbox-folder",
                 Variant::Outline,
                 &I::FOLDER_OPEN,
                 "connections:inbox.folder",
             ),
         ] {
-            let key = if folder {
-                "inbox-folder"
-            } else {
-                "inbox-files"
-            };
             actions = actions.child(
                 button(tk, key, variant, Size::Sm, Some(glyph), &t(label), true)
                     .on_press(move |a: &mut App, tx: &mut Tx| pick(a, tx, folder)),
             );
         }
     }
-    inner = inner.child(actions);
     col()
         .key("inbox-drop")
         .w_full()
-        .grow(1.)
         .center()
-        .padding(tk.r(1.5))
+        .padding(tk.r(2.))
         .radius(tk.r(0.75))
         .border(1., if st.hover { tk.ring } else { tk.border })
         .border_dash(4., 4.)
@@ -1257,7 +1436,21 @@ fn start(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
         } else {
             rune::Color::TRANSPARENT
         })
-        .child(inner)
+        .child(
+            col()
+                .items_center()
+                .gap(tk.r(1.25))
+                .max_w(tk.r(34.))
+                .child(logos(app, cx, tk))
+                .child(words)
+                .child(actions),
+        )
+}
+
+/// Whether files are being worked on or shown: then the page is theirs alone.
+pub(in crate::wallets::imports) fn listing(app: &App) -> bool {
+    let st = &app.wallets.imports.inbox;
+    !app.prefs.hide_sensitive() && (st.ticket.is_some() || !st.rows().is_empty())
 }
 
 /// The page under its header.
@@ -1268,26 +1461,32 @@ pub(in crate::wallets::imports) fn view(
     layer: &mut Vec<El>,
 ) -> El {
     let st = &app.wallets.imports.inbox;
-    if app.prefs.hide_shares() {
+    if app.prefs.hide_sensitive() {
         return muted(tk, t("connections:inbox.hidden"));
     }
-    let mut body = col().key("inbox-body").w_full().grow(1.).gap(tk.r(1.));
-    body = body.children(problem(app, tk));
+    let body = col()
+        .key("inbox-body")
+        .w_full()
+        .grow(1.)
+        .gap(tk.r(0.75))
+        .children(problems(app, tk));
     if st.rows().is_empty() {
-        if st.preview.as_ref().is_some_and(|p| p.files.is_empty()) {
-            body = body.child(muted(tk, t("connections:inbox.empty")).role("status"));
-        }
-        return body.child(start(app, cx, tk));
+        let empty = st.preview.as_ref().is_some_and(|p| p.files.is_empty());
+        return body
+            .children(empty.then(|| muted(tk, t("connections:inbox.empty")).role("status")))
+            .children(foot(app, tk))
+            .child(start(app, cx, tk));
     }
     statement::dialog(app, tk, layer);
-    body.children(result(app, tk))
+    body.child(summary(app, tk))
         .child(files(app, cx, tk, layer))
+        .children(foot(app, tk))
 }
 
-/// Files dropped anywhere on the page join the list.
+/// Files dropped anywhere on the page are imported.
 pub(in crate::wallets::imports) fn dropping(app: &App, tk: &Tk, page: El) -> El {
     let st = &app.wallets.imports.inbox;
-    if st.busy() || !super::active(app) {
+    if st.working() || !super::active(app) {
         return page;
     }
     let page = page

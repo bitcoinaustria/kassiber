@@ -1,11 +1,12 @@
 use super::*;
 use crate::app::{
     Privacy, Route,
-    tests::{answer, drop_answers, quiet_app, refuse},
+    tests::{answer, drop_answers, quiet_app, refuse, refuse_as},
 };
 
 const PLAN: &str = "ui.wallets.inbox_plan";
 const APPLY: &str = "ui.wallets.inbox_apply";
+const UNDO: &str = "ui.wallets.inbox_undo";
 
 fn start() -> App {
     let mut a = quiet_app();
@@ -41,6 +42,14 @@ fn deliver(a: &mut App, kind: &str, data: Value) {
     assert!(a.read(kind).is_none());
 }
 
+/// [`deliver`] for a kind whose answer other parts of the app keep too.
+fn answered(a: &mut App, kind: &str, data: Value) {
+    let id = pending(a, kind);
+    drop_answers(a);
+    answer(a, &id, kind, data);
+    a.pump();
+}
+
 fn reject(a: &mut App, kind: &str, code: &str) {
     let id = pending(a, kind);
     drop_answers(a);
@@ -71,7 +80,7 @@ fn plan(items: Vec<Value>, decisions: Vec<Value>) -> Value {
         {"id":"w2","label":"Savings","format_match":false}]})
 }
 
-/// Two exports read and planned from one folder.
+/// Two exports in one folder, read and planned, with their import on its way.
 fn two() -> App {
     let mut a = start();
     drop_in(&mut a, &["/exports"]);
@@ -98,7 +107,6 @@ fn coverage_localizes_both_endpoints_and_shows_a_single_day_once() {
     let mut coverage = Coverage {
         first_date: "2023-02-01".into(),
         last_date: "2024-01-02".into(),
-        asset_count: 1,
     };
     set_lang(Lang::De);
     assert_eq!(coverage.dates(), "01.02.2023 – 02.01.2024");
@@ -109,137 +117,437 @@ fn coverage_localizes_both_endpoints_and_shows_a_single_day_once() {
     set_lang(original);
 }
 
+/// The daemon's answer to an import of `files`, which `undo` takes back.
+fn done(files: &[usize], undo: &str) -> Value {
+    let items: Vec<_> = files
+        .iter()
+        .map(|n| {
+            let mut item = planned(*n, "bitstamp_csv", "Bitstamp", None);
+            item["wallet_id"] = json!("made");
+            item
+        })
+        .collect();
+    json!({"items":items,"imported":3,"updated":1,"skipped":4,"undo":undo,
+        "journals":{"status":"ok"}})
+}
+
+/// Both imported.
+fn imported() -> App {
+    let mut a = two();
+    deliver(&mut a, APPLY, done(&[1, 2], "u1"));
+    a
+}
+
+/// One file read, its plan on its way.
+fn planning() -> App {
+    let mut a = start();
+    drop_in(&mut a, &["/one.csv"]);
+    let files = json!([ready(1, "bitstamp_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    a
+}
+
+fn one_item() -> Value {
+    plan(
+        vec![planned(1, "bitstamp_csv", "Bitstamp", Some("w1"))],
+        vec![],
+    )
+}
+
+fn stopped(a: &mut App) -> Vec<String> {
+    st(a).stopped.iter().cloned().collect()
+}
+
+/// Whatever is polled and answered from here on, nothing is written.
+fn writes_nothing(a: &mut App) {
+    for _ in 0..3 {
+        poll(a);
+        if a.pending.values().any(|(_, kind, _)| kind == PLAN) {
+            deliver(a, PLAN, one_item());
+        }
+    }
+    assert!(sent(a, APPLY).is_empty());
+}
+
 #[test]
-fn dropped_files_are_read_and_planned_at_once_then_imported_only_when_confirmed() {
+fn a_drop_is_read_planned_and_imported_once() {
     let mut a = two();
     let scope = a.expected_scope();
     let refs = json!([{"index":1,"digest":"hash-1"},{"index":2,"digest":"hash-2"}]);
     let args = json!({"paths":["/exports"],"files":refs,"expected_scope":scope});
-    assert_eq!(
-        a.sent,
-        vec![
-            (KIND.to_owned(), json!({"paths":["/exports"]})),
-            (PLAN.to_owned(), args.clone()),
-        ]
-    );
-    batch::toggle(&mut a, None);
-    batch::apply(&mut a);
-    assert!(sent(&a, APPLY).is_empty());
-    batch::toggle(&mut a, None);
-    batch::toggle(&mut a, Some(2));
-    batch::apply(&mut a);
-    batch::apply(&mut a);
-    let mut confirmed = args;
-    confirmed["token"] = json!("verified");
-    confirmed["selected"] = json!([1]);
-    confirmed["confirm"] = json!(true);
-    assert_eq!(sent(&a, APPLY), vec![&confirmed]);
-    // Escape and Clear leave a running import alone.
-    st(&mut a).clear();
-    assert!(st(&mut a).applying.is_some());
+    let mut write = args.clone();
+    write["token"] = json!("verified");
+    write["selected"] = json!([1, 2]);
+    write["confirm"] = json!(true);
+    let all = vec![
+        (KIND.to_owned(), json!({"paths":["/exports"]})),
+        (PLAN.to_owned(), args),
+        (APPLY.to_owned(), write),
+    ];
+    assert_eq!(a.sent, all);
+    // While it runs, neither the page nor another drop or answer sends anything.
+    poll(&mut a);
+    batch::go(&mut a);
+    batch::undo(&mut a);
+    drop_in(&mut a, &["/more.csv"]);
+    batch::choose(&mut a, 1, |c| c.wallet = Some("w2".into()));
+    assert_eq!(a.sent, all);
+    deliver(&mut a, APPLY, done(&[1, 2], "u1"));
+    poll(&mut a);
+    batch::go(&mut a);
+    assert_eq!(sent(&a, APPLY).len(), 1);
+    assert_eq!(st(&mut a).total().imported, 6);
+    assert!(!st(&mut a).open() && st(&mut a).left() == 0);
 }
 
 #[test]
-fn an_import_reports_its_result_and_the_other_files_stay_with_a_new_plan() {
-    let mut a = two();
-    batch::toggle(&mut a, Some(2));
-    batch::apply(&mut a);
-    deliver(
-        &mut a,
-        APPLY,
-        json!({"items":[{"index":1,"batch_id":"run"}],"imported":3,"updated":1,"skipped":4,
-            "journals":{"status":"failed","error":{"message":"Journal unavailable"}}}),
-    );
-    assert!(a.shell.journals_failed.is_some());
-    assert!(a.sent.iter().any(|(kind, _)| kind == "status"));
-    let receipt = st(&mut a).receipt.as_ref().unwrap();
-    assert!(receipt.warning);
-    assert_eq!(receipt.wallet.as_deref(), Some("Bitstamp"));
-    let rows: Vec<_> = st(&mut a).rows().iter().map(|i| i.index).collect();
-    assert_eq!(rows, [2]);
-    assert_eq!(
-        sent(&a, PLAN)[1]["files"],
-        json!([{"index":2,"digest":"hash-2"}])
-    );
-    // More files replace a finished selection, and join an open one.
-    st(&mut a).complete("hash-2".into());
-    st(&mut a).planning = None;
-    drop_in(&mut a, &["/later.csv"]);
-    assert_eq!(sent(&a, KIND)[1], &json!({"paths":["/later.csv"]}));
+fn opening_the_page_writes_nothing() {
+    let mut a = start();
+    for _ in 0..3 {
+        assert!(!poll(&mut a));
+    }
+    assert!(a.sent.is_empty());
 }
 
 #[test]
-fn added_files_join_the_selection_and_keep_what_was_decided() {
+fn coming_back_to_the_page_writes_nothing() {
+    // Left while the files were read, or planned.
+    let mut a = start();
+    drop_in(&mut a, &["/one.csv"]);
+    crate::wallets::on_leave(&mut a, "/imports");
+    let files = json!([ready(1, "bitstamp_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    assert!(st(&mut a).preview.is_none());
+    writes_nothing(&mut a);
+    let mut a = planning();
+    crate::wallets::on_leave(&mut a, "/imports");
+    deliver(&mut a, PLAN, one_item());
+    writes_nothing(&mut a);
+    // Left with a file that waits: it is there again, still waiting.
     let mut a = two();
+    let mut one = done(&[1], "u1");
+    one["items"][0]["index"] = json!(1);
+    deliver(&mut a, APPLY, one);
+    crate::wallets::on_leave(&mut a, "/imports");
+    poll(&mut a);
+    let item = planned(2, "cointracking_csv", "CoinTracking", None);
+    deliver(&mut a, PLAN, plan(vec![item], vec![]));
+    poll(&mut a);
+    assert_eq!(sent(&a, APPLY).len(), 1);
+    assert_eq!((st(&mut a).left(), st(&mut a).runs.len()), (1, 1));
+}
+
+#[test]
+fn privacy_mode_ends_the_go() {
+    for mode in [Privacy::HideAmounts, Privacy::HideAll] {
+        // On from the start: nothing is even read.
+        let mut a = start();
+        a.prefs.privacy = mode;
+        drop_in(&mut a, &["/one.csv"]);
+        assert!(a.sent.is_empty());
+        // Turned on while the files are read, or while they are planned.
+        a.prefs.privacy = Privacy::Normal;
+        drop_in(&mut a, &["/one.csv"]);
+        a.prefs.privacy = mode;
+        let files = json!([ready(1, "bitstamp_csv")]);
+        deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+        a.prefs.privacy = Privacy::Normal;
+        writes_nothing(&mut a);
+        let mut a = planning();
+        a.prefs.privacy = mode;
+        deliver(&mut a, PLAN, one_item());
+        a.prefs.privacy = Privacy::Normal;
+        writes_nothing(&mut a);
+        // On and off again between two answers.
+        let mut a = planning();
+        a.prefs.privacy = mode;
+        poll(&mut a);
+        a.prefs.privacy = Privacy::Normal;
+        writes_nothing(&mut a);
+        // The file is there and waits for the user. No button works while it is hidden.
+        assert_eq!(st(&mut a).left(), 1);
+        a.prefs.privacy = mode;
+        batch::go(&mut a);
+        batch::choose(&mut a, 1, |c| c.wallet = Some("w2".into()));
+        assert!(sent(&a, APPLY).is_empty() && st(&mut a).choices.is_empty());
+        a.prefs.privacy = Privacy::Normal;
+        batch::go(&mut a);
+        assert_eq!(sent(&a, APPLY).len(), 1);
+    }
+}
+
+#[test]
+fn another_book_ends_the_go() {
+    const BOOK: &str = "ui.profiles.snapshot";
+    let book = Reply {
+        kind: BOOK.into(),
+        data: json!({"activeWorkspaceId":"w","activeProfileId":"other"}),
+        error: None,
+        error_detail: Value::Null,
+        elapsed: std::time::Duration::ZERO,
+    };
+    let mut a = planning();
+    a.reads.insert(BOOK.into(), book.clone());
+    deliver(&mut a, PLAN, one_item());
+    writes_nothing(&mut a);
+    // Also when the switch is there and back before the plan is.
+    let mut a = planning();
+    a.reads.insert(BOOK.into(), book);
+    poll(&mut a);
+    a.reads.remove(BOOK);
+    writes_nothing(&mut a);
+    // The app's own switch drops the list with everything in it.
+    let mut a = imported();
+    a.reset_book_state();
+    assert!(st(&mut a).preview.is_none() && st(&mut a).runs.is_empty());
+}
+
+#[test]
+fn a_dialog_over_the_page_ends_the_go() {
+    let mut a = planning();
+    a.ov.add_open = true;
+    poll(&mut a);
+    a.ov.add_open = false;
+    writes_nothing(&mut a);
+    let mut a = planning();
+    assert!(dismiss(&mut a));
+    writes_nothing(&mut a);
+}
+
+#[test]
+fn a_refused_or_lost_import_is_read_again_and_waits_for_the_user() {
+    for (code, notice) in [
+        ("import_preview_stale", batch::Notice::Refused),
+        ("daemon_exited", batch::Notice::Lost),
+    ] {
+        let mut a = two();
+        reject(&mut a, APPLY, code);
+        assert_eq!(st(&mut a).notice, Some(notice));
+        assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
+        assert_eq!(sent(&a, KIND).len(), 2);
+        let files = json!([ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")]);
+        deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+        // The first file is in the book after all.
+        let mut known = planned(1, "bitstamp_csv", "Bitstamp", Some("w1"));
+        known["imported"] = json!(0);
+        known["updated"] = json!(0);
+        let open = planned(2, "cointracking_csv", "CoinTracking", None);
+        deliver(&mut a, PLAN, plan(vec![known, open], vec![]));
+        poll(&mut a);
+        assert_eq!(sent(&a, APPLY).len(), 1);
+        assert_eq!(st(&mut a).left(), 1);
+        batch::go(&mut a);
+        batch::go(&mut a);
+        assert_eq!(sent(&a, APPLY).len(), 2);
+        assert!(st(&mut a).notice.is_none());
+    }
+}
+
+#[test]
+fn an_answer_imports_its_file_at_once() {
+    let mut a = planning();
+    let question = json!({"index":1,"need":"wallet","wallets":["w1","w2"]});
+    deliver(&mut a, PLAN, plan(vec![], vec![question]));
+    assert!(sent(&a, APPLY).is_empty() && st(&mut a).go.is_none());
+    batch::choose(&mut a, 1, |c| c.wallet = Some("w1".into()));
+    batch::choose(&mut a, 1, |c| c.wallet = Some("w2".into()));
+    assert_eq!(sent(&a, PLAN).len(), 2);
+    assert_eq!(
+        sent(&a, PLAN)[1]["choices"],
+        json!([{"index":1,"wallet":"w1"}])
+    );
+    deliver(&mut a, PLAN, one_item());
+    assert_eq!(sent(&a, APPLY).len(), 1);
+    assert_eq!(sent(&a, APPLY)[0]["choices"], sent(&a, PLAN)[1]["choices"]);
+}
+
+#[test]
+fn undo_takes_back_the_import_and_nothing_goes_again_by_itself() {
+    let mut a = imported();
+    batch::undo(&mut a);
+    batch::undo(&mut a);
+    let scope = a.expected_scope();
+    let args = json!({"undo":"u1","expected_scope":scope,"confirm":true});
+    assert_eq!(sent(&a, UNDO), vec![&args]);
+    let taken = json!({"removed":6,"restored":2,"wallets_removed":1,
+        "journals":{"status":"failed","error":{"message":"Journal unavailable"}}});
+    deliver(&mut a, UNDO, taken);
+    assert!(a.shell.journals_failed.is_some() && st(&mut a).behind);
+    assert!(st(&mut a).results.is_empty() && st(&mut a).runs.is_empty());
+    let items = vec![
+        planned(1, "bitstamp_csv", "Bitstamp", Some("w1")),
+        planned(2, "cointracking_csv", "CoinTracking", None),
+    ];
+    deliver(&mut a, PLAN, plan(items.clone(), vec![]));
+    poll(&mut a);
+    assert_eq!((sent(&a, APPLY).len(), st(&mut a).left()), (1, 2));
+    // Its wallet can be changed first; that alone imports nothing.
     batch::choose(&mut a, 2, |c| c.label = Some("Old trades".into()));
-    batch::toggle(&mut a, Some(1));
-    drop_in(&mut a, &["/exports", "/more.csv"]);
-    assert_eq!(
-        sent(&a, KIND)[1],
-        &json!({"paths":["/exports","/more.csv"]})
-    );
-    // The list stays while the files are read, and after a failed read.
-    assert_eq!(st(&mut a).rows().len(), 2);
+    deliver(&mut a, PLAN, plan(items.clone(), vec![]));
+    assert_eq!(sent(&a, APPLY).len(), 1);
+    // Another file goes alone, the undone ones stay.
+    drop_in(&mut a, &["/more.csv"]);
     let files = json!([
         ready(1, "bitstamp_csv"),
         ready(2, "cointracking_csv"),
         ready(3, "river_csv")
     ]);
     deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
-    let asked = *sent(&a, PLAN).last().unwrap();
-    assert_eq!(asked["files"].as_array().unwrap().len(), 3);
-    assert_eq!(asked["choices"], json!([{"index":2,"label":"Old trades"}]));
-    assert!(st(&mut a).selected().iter().all(|e| e.index != 1));
+    let mut more = items;
+    more.push(planned(3, "river_csv", "River", None));
+    deliver(&mut a, PLAN, plan(more, vec![]));
+    assert_eq!(sent(&a, APPLY)[1]["selected"], json!([3]));
+    deliver(&mut a, APPLY, done(&[3], "u2"));
+    let items = vec![
+        planned(1, "bitstamp_csv", "Bitstamp", Some("w1")),
+        planned(2, "cointracking_csv", "Old trades", None),
+    ];
+    deliver(&mut a, PLAN, plan(items, vec![]));
+    batch::go(&mut a);
+    let again = sent(&a, APPLY)[2];
+    assert_eq!(again["selected"], json!([1, 2]));
+    assert_eq!(again["choices"], json!([{"index":2,"label":"Old trades"}]));
+}
+
+/// A drop with a question is two imports; one Undo takes both back, the newest first.
+#[test]
+fn undo_takes_back_every_import_of_the_list() {
+    let mut a = two();
+    deliver(&mut a, APPLY, done(&[1], "u1"));
+    let question = json!({"index":2,"need":"wallet","wallets":["w1"]});
+    deliver(&mut a, PLAN, plan(vec![], vec![question]));
+    batch::choose(&mut a, 2, |c| c.wallet = Some("made".into()));
+    let item = planned(2, "cointracking_csv", "Bitstamp", Some("made"));
+    deliver(&mut a, PLAN, plan(vec![item], vec![]));
+    deliver(&mut a, APPLY, done(&[2], "u2"));
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({"removed":3}));
+    // Asked right behind an answer that ended the session: once more, with the same id.
+    reject(&mut a, UNDO, "daemon_exited");
+    deliver(&mut a, UNDO, json!({"removed":3}));
+    let ids: Vec<_> = sent(&a, UNDO).iter().map(|v| v["undo"].clone()).collect();
+    assert_eq!(ids, ["u2", "u1", "u1"]);
+    assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
+    // The answer named a wallet the Undo removed.
+    assert!(st(&mut a).choices.is_empty());
 }
 
 #[test]
-fn a_selection_that_cannot_be_read_leaves_the_list_as_it_was() {
-    let mut a = two();
-    drop_in(&mut a, &["/gone.csv"]);
-    reject(&mut a, KIND, "validation");
-    let st = st(&mut a);
-    assert!(st.failed);
-    assert_eq!(st.paths, ["/exports"]);
-    assert_eq!(st.rows().len(), 2);
-}
-
-#[test]
-fn a_choice_asks_for_a_new_plan_and_cannot_be_imported_before_it() {
-    let mut a = two();
-    batch::choose(&mut a, 1, |c| c.wallet = Some("w2".into()));
-    assert_eq!(
-        sent(&a, PLAN)[1]["choices"],
-        json!([{"index":1,"wallet":"w2"}])
-    );
-    // The rows keep what they show meanwhile.
-    assert_eq!(st(&mut a).planned().len(), 2);
-    batch::apply(&mut a);
-    assert!(sent(&a, APPLY).is_empty());
-    // A second choice before the answer: only the newest plan counts.
-    let first = pending(&a, PLAN);
-    batch::choose(&mut a, 2, |c| c.label = Some("Trades".into()));
+fn a_refused_undo_changes_nothing_and_names_the_import_runs() {
+    let mut a = imported();
+    batch::undo(&mut a);
+    let id = pending(&a, UNDO);
     drop_answers(&mut a);
-    answer(&mut a, &first, PLAN, plan(vec![], vec![]));
+    let error = json!({"code":"conflict","message":"Changed since",
+        "details":{"cause":"changed_since"}});
+    refuse_as(&mut a, &id, error);
     a.pump();
-    assert_eq!(st(&mut a).planned().len(), 2);
-    assert!(st(&mut a).planning.is_some());
-    let choices = json!([{"index":1,"wallet":"w2"},{"index":2,"label":"Trades"}]);
-    assert_eq!(sent(&a, PLAN)[2]["choices"], choices);
+    let wallets = || ["made".to_owned()].into();
+    let list = st(&mut a);
+    assert_eq!(list.notice, Some(batch::Notice::Changed(wallets())));
+    assert_eq!((list.runs.len(), list.results.len()), (1, 2));
+    assert!(!list.working());
+    // Any other refusal: the id is gone. The files are read again, not imported.
+    batch::undo(&mut a);
+    reject(&mut a, UNDO, "not_found");
+    let list = st(&mut a);
+    assert_eq!(list.notice, Some(batch::Notice::Gone(wallets())));
+    assert!(list.runs.is_empty() && list.results.is_empty());
+    assert_eq!(sent(&a, KIND).len(), 2);
+    assert_eq!(sent(&a, APPLY).len(), 1);
+}
+
+/// A core that says nothing to undo, or that knows no Undo yet, leaves the button away.
+#[test]
+fn an_import_without_an_undo_id_cannot_be_undone() {
+    let mut a = two();
+    let mut answer = done(&[1, 2], "u1");
+    answer["undo"] = Value::Null;
+    deliver(&mut a, APPLY, answer);
+    assert!(st(&mut a).runs.is_empty());
+    batch::undo(&mut a);
+    assert!(sent(&a, UNDO).is_empty());
+}
+
+#[test]
+fn a_new_wallet_is_named_in_its_row() {
+    const UPDATE: &str = "ui.wallets.update";
+    let mut a = imported();
+    batch::rename(&mut a, 1, "Bitstamp");
+    assert!(sent(&a, UPDATE).is_empty());
+    batch::rename(&mut a, 1, "Old trades");
+    let scope = a.expected_scope();
+    assert_eq!(
+        sent(&a, UPDATE),
+        vec![
+            &json!({"wallet":"made","label":"Old trades","expected_wallet_id":"made",
+            "expected_scope":scope})
+        ]
+    );
+    answered(&mut a, UPDATE, json!({"id":"made"}));
+    let labels: Vec<_> = st(&mut a).results.values().flatten().collect();
+    assert!(labels.iter().all(|e| e.label == "Old trades"));
+    // After Undo and Import again it keeps the name.
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({"removed":6}));
+    let named = json!({"index":1,"wallet":"new","label":"Old trades"});
+    assert_eq!(sent(&a, PLAN).last().unwrap()["choices"][0], named);
+}
+
+#[test]
+fn an_import_reports_its_result_and_what_the_journals_did() {
+    let mut a = two();
+    let mut answer = done(&[1], "u1");
+    answer["items"][0]["held"] = json!(2);
+    answer["journals"] = json!({"status":"failed","error":{"message":"Journal unavailable"}});
+    deliver(&mut a, APPLY, answer);
+    assert!(a.shell.journals_failed.is_some() && st(&mut a).behind);
+    assert!(a.sent.iter().any(|(kind, _)| kind == "status"));
+    assert_eq!((st(&mut a).total().imported, st(&mut a).held()), (3, 2));
+    assert_eq!(
+        sent(&a, PLAN)[1]["files"],
+        json!([{"index":2,"digest":"hash-2"}])
+    );
+}
+
+/// A finished list gives way to the next drop, but only once that is read.
+#[test]
+fn more_files_replace_a_finished_list() {
+    let mut a = imported();
+    drop_in(&mut a, &["/later.csv"]);
+    assert_eq!(sent(&a, KIND)[1], &json!({"paths":["/later.csv"]}));
+    reject(&mut a, KIND, "validation");
+    assert!(st(&mut a).failed && st(&mut a).go.is_none());
+    assert_eq!((st(&mut a).rows().len(), st(&mut a).runs.len()), (2, 1));
+    drop_in(&mut a, &["/later.csv"]);
+    let files = json!([ready(1, "bitstamp_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    assert!(st(&mut a).runs.is_empty() && st(&mut a).results.is_empty());
+    // The same contents again are planned again: the book says what is there.
+    deliver(&mut a, PLAN, one_item());
+    assert_eq!(sent(&a, APPLY).len(), 2);
 }
 
 #[test]
 fn a_refused_choice_goes_back_to_the_last_one_that_worked() {
-    let mut a = two();
+    let mut a = planning();
+    let question = json!({"index":1,"need":"timezone"});
+    deliver(&mut a, PLAN, plan(vec![], vec![question]));
     batch::choose(&mut a, 1, |c| c.timezone = Some("Nowhere".into()));
     reject(&mut a, PLAN, "validation");
     assert!(sent(&a, PLAN)[2].get("choices").is_none());
-    assert!(!st(&mut a).failed);
+    assert!(!st(&mut a).failed && st(&mut a).go.is_none());
     // A refusal without a choice to blame is said, and nothing asks again by itself.
     reject(&mut a, PLAN, "import_preview_stale");
     assert!(st(&mut a).failed);
     assert!(!poll(&mut a));
-    again(&mut a);
-    assert_eq!(sent(&a, KIND)[1], &json!({"paths":["/exports"]}));
+    // Try again is the user's go.
+    retry(&mut a);
+    assert_eq!(sent(&a, KIND)[1], &json!({"paths":["/one.csv"]}));
+    let files = json!([ready(1, "bitstamp_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    deliver(&mut a, PLAN, one_item());
+    assert_eq!(sent(&a, APPLY).len(), 1);
 }
 
 /// An import ends the daemon's session: what was asked right behind it is asked once more, not
@@ -299,7 +607,7 @@ fn every_undecided_file_names_its_one_need() {
     ];
     deliver(&mut a, PLAN, plan(vec![], decisions));
     let list = st(&mut a);
-    let needs: Vec<_> = (1..=12)
+    let needs: Vec<_> = (1..=9)
         .map(|n| match list.status(list.item(n).unwrap()) {
             batch::Status::Needs(need, _) => Some(need),
             _ => None,
@@ -318,13 +626,11 @@ fn every_undecided_file_names_its_one_need() {
             Some(Need::Review),
             Some(Need::Review),
             Some(Need::Setup),
-            None,
-            None,
-            None,
         ]
     );
     let order: Vec<_> = st(&mut a).rows().iter().map(|i| i.index).collect();
-    assert_eq!(order, [2, 6, 7, 8, 9, 1, 3, 4, 5, 10, 11, 12]);
+    assert_eq!(order, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert!(sent(&a, APPLY).is_empty());
     batch::choose(&mut a, 3, |c| c.overlap = true);
     assert_eq!(
         sent(&a, PLAN)[1]["choices"],
@@ -350,118 +656,60 @@ fn todays_core_without_choices_still_plans_and_leads_on() {
     );
     let st = st(&mut a);
     assert!(st.plan.as_ref().unwrap().wallets.is_none());
-    assert_eq!(st.selected().len(), 1);
     assert!(matches!(
         st.status(st.item(2).unwrap()),
         batch::Status::Needs(Need::Setup, _)
     ));
+    assert_eq!(sent(&a, APPLY)[0]["selected"], json!([1]));
 }
 
+/// Files of one group fill one wallet or build on each other: all of them go, or none.
 #[test]
-fn linked_exports_are_ticked_and_directed_together() {
+fn linked_files_are_imported_and_directed_together() {
     for missing in [true, false] {
         let mut a = start();
         drop_in(&mut a, &["/exports"]);
-        let files = [1, 2].map(|n| ready(n, "bitstamp_csv"));
+        let files = [1, 2, 3].map(|n| ready(n, "bitstamp_csv"));
         deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
-        let mut items = [1, 2]
-            .map(|n| {
-                let mut item = planned(n, "bitstamp_csv", "Bitstamp", None);
-                item["export_group"] = json!([1, 2]);
-                item
-            })
+        st(&mut a).stopped.insert("hash-2".into());
+        let mut items = [1, 2, 3]
+            .map(|n| planned(n, "bitstamp_csv", "Bitstamp", None))
             .to_vec();
+        items[2]["label"] = json!("Bitstamp 2");
+        for item in &mut items[..2] {
+            item["export_group"] = json!([1, 2]);
+        }
         if missing {
-            items.pop();
+            items.remove(1);
         }
         deliver(&mut a, PLAN, plan(items, vec![]));
         if missing {
             assert!(st(&mut a).plan.is_none() && st(&mut a).failed);
+            assert!(sent(&a, APPLY).is_empty());
             continue;
         }
-        batch::toggle(&mut a, Some(2));
-        batch::apply(&mut a);
-        assert!(sent(&a, APPLY).is_empty());
-        batch::choose(&mut a, 2, |c| c.wallet = Some("w1".into()));
-        assert_eq!(
-            sent(&a, PLAN)[1]["choices"],
-            json!([{"index":1,"wallet":"w1"},{"index":2,"wallet":"w1"}])
-        );
+        assert_eq!(sent(&a, APPLY)[0]["selected"], json!([3]));
+        reject(&mut a, APPLY, "validation");
+        st(&mut a).ticket = None;
+        let mut items = [1, 2]
+            .map(|n| planned(n, "bitstamp_csv", "Bitstamp", None))
+            .to_vec();
+        // Linked, but into wallets of their own: each is directed alone.
+        for item in &mut items {
+            item["export_group"] = json!([1, 2]);
+        }
+        for (label, both) in [("Bitstamp", true), ("Bitstamp 2", false)] {
+            items[1]["label"] = json!(label);
+            st(&mut a).choices.clear();
+            batch::renew(&mut a);
+            batch::request(&mut a);
+            deliver(&mut a, PLAN, plan(items.clone(), vec![]));
+            batch::choose(&mut a, 2, |c| c.wallet = Some("w1".into()));
+            let choices = &sent(&a, PLAN).last().unwrap()["choices"];
+            assert_eq!(choices.as_array().unwrap().len(), 1 + usize::from(both));
+            deliver(&mut a, PLAN, plan(items.clone(), vec![]));
+        }
     }
-}
-
-#[test]
-fn files_linked_across_wallets_are_ticked_together_but_directed_apart() {
-    let mut a = start();
-    drop_in(&mut a, &["/exports"]);
-    let files = [ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")];
-    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
-    let mut items = vec![
-        planned(1, "bitstamp_csv", "Bitstamp", None),
-        planned(2, "cointracking_csv", "CoinTracking", None),
-    ];
-    for item in &mut items {
-        item["export_group"] = json!([1, 2]);
-    }
-    items[1]["held"] = json!(2);
-    deliver(&mut a, PLAN, plan(items, vec![]));
-    assert_eq!(st(&mut a).selected().len(), 2);
-    batch::toggle(&mut a, Some(1));
-    assert!(st(&mut a).selected().is_empty());
-    batch::toggle(&mut a, Some(1));
-    batch::choose(&mut a, 1, |c| c.wallet = Some("w1".into()));
-    assert_eq!(
-        sent(&a, PLAN)[1]["choices"],
-        json!([{"index":1,"wallet":"w1"}])
-    );
-}
-
-#[test]
-fn a_whole_folder_is_one_selection_and_a_refused_import_reads_it_again() {
-    let mut a = start();
-    drop_in(&mut a, &["/folder"]);
-    let files: Vec<_> = (1..=120).map(|n| ready(n, "cointracking_csv")).collect();
-    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
-    let items = (1..=120)
-        .map(|n| planned(n, "cointracking_csv", &format!("History {n}"), None))
-        .collect();
-    deliver(&mut a, PLAN, plan(items, vec![]));
-    batch::toggle(&mut a, Some(119));
-    batch::apply(&mut a);
-    let selected = sent(&a, APPLY)[0]["selected"].as_array().unwrap();
-    assert_eq!(selected.len(), 119);
-    assert!(selected.contains(&json!(120)) && !selected.contains(&json!(119)));
-    reject(&mut a, APPLY, "import_preview_stale");
-    assert!(st(&mut a).plan.is_none());
-    assert_eq!(sent(&a, KIND).len(), 2);
-    batch::apply(&mut a);
-    assert_eq!(sent(&a, APPLY).len(), 1);
-}
-
-#[test]
-fn privacy_mode_holds_the_plan_until_it_is_off() {
-    let mut a = start();
-    a.prefs.privacy = Privacy::HideAmounts;
-    drop_in(&mut a, &["/exports"]);
-    let files = json!([ready(1, "bitstamp_csv")]);
-    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
-    assert!(sent(&a, PLAN).is_empty() && !poll(&mut a));
-    a.prefs.privacy = Privacy::Normal;
-    assert!(poll(&mut a) && !poll(&mut a));
-    // Turned on while the plan was out: its answer is not shown, and asked for again.
-    a.prefs.privacy = Privacy::HideAmounts;
-    let item = || planned(1, "bitstamp_csv", "Bitstamp", Some("w1"));
-    deliver(&mut a, PLAN, plan(vec![item()], vec![]));
-    assert!(st(&mut a).plan.is_none() && !st(&mut a).failed);
-    a.prefs.privacy = Privacy::Normal;
-    assert!(poll(&mut a));
-    deliver(&mut a, PLAN, plan(vec![item()], vec![]));
-    a.prefs.privacy = Privacy::HideAmounts;
-    batch::toggle(&mut a, Some(1));
-    batch::choose(&mut a, 1, |c| c.wallet = Some("w2".into()));
-    batch::apply(&mut a);
-    assert!(sent(&a, APPLY).is_empty() && st(&mut a).choices.is_empty());
-    assert_eq!(st(&mut a).selected().len(), 1);
 }
 
 #[test]
@@ -473,23 +721,38 @@ fn a_plan_about_other_files_is_refused() {
     let items = vec![planned(4, "bitstamp_csv", "Bitstamp", None)];
     deliver(&mut a, PLAN, plan(items, vec![]));
     assert!(st(&mut a).plan.is_none() && st(&mut a).failed);
+    assert!(sent(&a, APPLY).is_empty());
 }
 
+/// An import on its way ends well without the page: its result and Undo are there on coming back.
 #[test]
-fn leaving_drops_the_files_but_keeps_a_submitted_import() {
+fn a_running_import_outlives_the_page() {
     let mut a = two();
-    batch::apply(&mut a);
     crate::wallets::on_leave(&mut a, "/imports");
-    assert!(st(&mut a).paths.is_empty() && st(&mut a).preview.is_none());
-    deliver(
-        &mut a,
-        APPLY,
-        json!({"items":[{"index":1},{"index":2}],"imported":8,"updated":1,"skipped":4,
-            "journals":{"status":"failed","error":{"message":"Journal unavailable"}}}),
-    );
+    a.route = Route("/overview".into());
+    let mut answer = done(&[1, 2], "u1");
+    answer["journals"] = json!({"status":"failed","error":{"message":"Journal unavailable"}});
+    deliver(&mut a, APPLY, answer);
     assert!(a.shell.journals_failed.is_some());
     assert_eq!(a.wallets.imports_done, 1);
-    assert!(st(&mut a).receipt.is_none() && !st(&mut a).busy());
+    a.route = Route("/imports".into());
+    poll(&mut a);
+    assert_eq!((st(&mut a).results.len(), st(&mut a).runs.len()), (2, 1));
+    assert_eq!(sent(&a, APPLY).len(), 1);
+    batch::undo(&mut a);
+    assert_eq!(sent(&a, UNDO).len(), 1);
+    // Lost while away: nothing is read or written until the user is back and says so.
+    let mut a = two();
+    crate::wallets::on_leave(&mut a, "/imports");
+    a.route = Route("/overview".into());
+    reject(&mut a, APPLY, "daemon_exited");
+    a.route = Route("/imports".into());
+    poll(&mut a);
+    let item = planned(1, "bitstamp_csv", "Bitstamp", Some("w1"));
+    deliver(&mut a, PLAN, plan(vec![item], vec![]));
+    poll(&mut a);
+    assert_eq!(sent(&a, APPLY).len(), 1);
+    assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
 }
 
 #[test]
@@ -527,6 +790,7 @@ fn reviews() -> App {
         file(6, "wasabi.json", "wasabi_bundle", "review_rows"),
     ]);
     deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    deliver(&mut a, PLAN, plan(vec![], vec![]));
     a.sent.clear();
     a
 }
@@ -561,16 +825,13 @@ fn a_statement_imports_once_by_its_reviewed_digest_and_only_when_confirmed() {
     );
     // A refusal keeps the form open for another try.
     reject(&mut a, IMPORT, "validation");
-    assert!(st(&mut a).completed.is_empty());
+    assert!(st(&mut a).results.is_empty());
     assert!(st(&mut a).statement.is_some());
     assert_eq!(stale(&a), [false, false]);
     statement::submit(&mut a);
     let done = json!({"lines_new":2,"lines_existing":0,"already_imported":false});
-    let id = pending(&a, IMPORT);
-    drop_answers(&mut a);
-    answer(&mut a, &id, IMPORT, done);
-    a.pump();
-    assert!(st(&mut a).completed.contains("hash-1"));
+    answered(&mut a, IMPORT, done);
+    assert!(st(&mut a).results.contains_key("hash-1"));
     assert!(st(&mut a).statement.is_none());
     assert_eq!(stale(&a), [true, true]);
 }
@@ -659,12 +920,6 @@ fn a_folder_file_set_up_by_hand_is_imported_once_from_its_selection() {
     crate::wallets::add::submit::submit(&mut a);
     let create = sent(&a, CREATE)[0];
     assert!(create.get("source_file").is_none() && create.get("inbox").is_none());
-    let answered = |a: &mut App, kind: &str, data: Value| {
-        let id = pending(a, kind);
-        drop_answers(a);
-        answer(a, &id, kind, data);
-        a.pump();
-    };
     answered(&mut a, CREATE, json!({"id":"new","label":"River"}));
     let import = sent(&a, FILE)[0];
     assert!(import.get("source_file").is_none());
@@ -673,9 +928,8 @@ fn a_folder_file_set_up_by_hand_is_imported_once_from_its_selection() {
         json!({"paths":["/private"],"index":1,"digest":"hash-1"})
     );
     answered(&mut a, FILE, json!({"imported":3,"skipped":0}));
-    assert!(st(&mut a).completed.contains("hash-1"));
-    let rows: Vec<_> = st(&mut a).rows().iter().map(|i| i.index).collect();
-    assert_eq!(rows, [2]);
+    assert!(st(&mut a).results.contains_key("hash-1"));
+    assert!(!st(&mut a).results.contains_key("hash-2"));
 }
 
 /// A setup that imported its file takes it off the list; closing it undone does not. Either way
@@ -683,17 +937,24 @@ fn a_folder_file_set_up_by_hand_is_imported_once_from_its_selection() {
 #[test]
 fn closing_a_setup_renews_the_plan() {
     let mut a = two();
+    reject(&mut a, APPLY, "validation");
+    dismiss(&mut a);
+    batch::request(&mut a);
+    let items = vec![planned(1, "bitstamp_csv", "Bitstamp", Some("w1"))];
+    deliver(&mut a, PLAN, plan(items, vec![]));
+    let before = sent(&a, PLAN).len();
     a.ov.add_open = true;
     assert!(!poll(&mut a));
     a.ov.add_open = false;
     assert!(poll(&mut a));
-    assert_eq!(sent(&a, PLAN).len(), 2);
+    assert_eq!(sent(&a, PLAN).len(), before + 1);
     finished(&mut a, "hash-1");
     assert!(poll(&mut a));
     assert_eq!(
-        sent(&a, PLAN)[2]["files"],
+        sent(&a, PLAN).last().unwrap()["files"],
         json!([{"index":2,"digest":"hash-2"}])
     );
+    assert_eq!(sent(&a, APPLY).len(), 1);
 }
 
 #[test]
@@ -708,6 +969,6 @@ fn files_that_cannot_be_imported_send_nothing_and_keep_no_path() {
     );
     deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
     assert!(sent(&a, PLAN).is_empty() && !poll(&mut a));
-    assert!(st(&mut a).paths.is_empty() && st(&mut a).planned().is_empty());
-    assert_eq!(st(&mut a).rows().len(), 201);
+    assert!(st(&mut a).paths.is_empty());
+    assert!(st(&mut a).rows().is_empty() && st(&mut a).go.is_none());
 }

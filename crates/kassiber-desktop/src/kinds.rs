@@ -278,6 +278,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_plan",
     "ui.wallets.inbox_apply",
+    "ui.wallets.inbox_undo",
     "ui.imports.list",
     "ui.imports.rollback",
     "ui.wallets.preview_descriptor",
