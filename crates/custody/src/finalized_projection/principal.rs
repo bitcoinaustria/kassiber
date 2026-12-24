@@ -64,7 +64,9 @@ pub(super) fn slice_row_with_rows<'a, 'q>(
             )
             .principal,
         ),
-        (Some(amt), None) if !includes_fee || !kassiber_pydecimal::amounts::is_outbound(&direction) => {
+        (Some(amt), None)
+            if !includes_fee || !kassiber_pydecimal::amounts::is_outbound(&direction) =>
+        {
             Some(i128::from(amt))
         }
         _ => None,
@@ -76,7 +78,7 @@ pub(super) fn slice_row_with_rows<'a, 'q>(
         } else {
             BigInt::from(0)
         };
-        Some(kassiber_pydecimal::BigRowAmounts::from_row(&direction, amt, f, includes_fee).principal)
+        Some(kassiber_pydecimal::RowAmounts::from_row(&direction, amt, f, includes_fee).principal)
     } else {
         None
     };
