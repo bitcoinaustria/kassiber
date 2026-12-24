@@ -728,11 +728,14 @@ workbook only, never a wallet's import scope.
 - Quantities compare exactly, to 11 decimals; BTC and L-BTC keep their
   tolerance of under one satoshi. A row with a finer amount is listed as
   unreadable. The workbook writes these quantities as text to keep every digit.
-- Only a payment in the book currency gives a value. A trade paid in another
-  currency is reported as a currency difference, a swap has no value, and
-  income without a value leaves the income total open.
+- Values come from a payment in the book currency, else from the file's own
+  value columns, as in the Bitcoin comparison. A trade paid in another currency
+  without either is reported as a currency difference, and income without a
+  value leaves the income total open.
 - Tickers are compared as text. A match says nothing about the token's network,
   ownership or tax treatment.
+- CoinTracking's site numbers some codes (`SOL2`, `DOT2`, `UNI2`). If an export
+  writes them, those rows do not match `SOL`, `DOT` or `UNI` in the book.
 
 ## Generic ledger import
 

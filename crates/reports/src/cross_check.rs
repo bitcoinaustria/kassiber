@@ -29,8 +29,22 @@ pub(super) struct Tool {
     pub fee: BigInt,
     pub kind: Option<String>,
     pub cash: Option<Number>,
-    pub cash_currency: Option<String>,
+    /// The currency paid, when the row has no value in the book currency.
+    pub uncompared_currency: Option<String>,
     pub error: String,
+}
+impl Tool {
+    fn movement(&self) -> BigInt {
+        movement(&self.direction, &self.amount, &self.fee)
+    }
+}
+/// What left or reached the wallet: a send takes its fee along.
+fn movement(direction: &str, amount: &BigInt, fee: &BigInt) -> BigInt {
+    if direction == "outbound" {
+        amount + fee
+    } else {
+        amount.clone()
+    }
 }
 struct BookRow {
     id: String,
@@ -49,12 +63,7 @@ struct BookRow {
 }
 impl BookRow {
     fn movement(&self) -> BigInt {
-        &self.amount
-            + if self.direction == "outbound" {
-                self.fee.clone()
-            } else {
-                0.into()
-            }
+        movement(&self.direction, &self.amount, &self.fee)
     }
 }
 pub(super) fn utc(raw: &str) -> Result<Option<i64>> {
@@ -200,7 +209,7 @@ fn tool_payload(t: &Tool) -> Result<Value> {
         ("value", money(t.cash.as_ref())?),
         ("txid", s(&t.txid)),
     ]);
-    if let Some(currency) = &t.cash_currency {
+    if let Some(currency) = &t.uncompared_currency {
         replace(&mut payload, "source_currency", s(currency));
     }
     Ok(payload)
@@ -425,13 +434,15 @@ fn book_rows(
     Ok((result, other))
 }
 fn fits(t: &Tool, b: &BookRow) -> bool {
+    // A fee alone may be written as the amount or as the fee; two of them are
+    // the same only by the whole, never by their equal zero.
+    let whole = same(&t.asset, &t.movement(), &b.movement());
     if !bitcoin(&t.asset) && (t.amount == 0.into() || b.amount == 0.into()) {
-        return t.amount == b.amount && t.fee == b.fee;
+        return whole;
     }
-    same(&t.asset, &t.amount, &b.amount)
-        || (b.direction == "outbound"
-            && (same(&t.asset, &(&t.amount + &t.fee), &b.movement())
-                || same(&t.asset, &t.amount, &b.movement())))
+    whole
+        || same(&t.asset, &t.amount, &b.amount)
+        || b.direction == "outbound" && same(&t.asset, &t.amount, &b.movement())
 }
 fn chain_id(raw: &str) -> bool {
     raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit())
@@ -604,8 +615,7 @@ fn differences(
         }
     }
     let out = b.direction == "outbound";
-    let movement = &t.amount + if out { t.fee.clone() } else { 0.into() };
-    if out && !same(&t.asset, &movement, &b.movement()) {
+    if out && !same(&t.asset, &t.movement(), &b.movement()) {
         if same(&t.asset, &t.amount, &b.movement()) && t.fee == 0.into() {
             result.push(diff(
                 "fee",
@@ -635,7 +645,7 @@ fn differences(
                 exact(&t.amount)?,
                 exact(&b.amount)?,
                 "Amounts differ".into(),
-                Some(exact(&(movement - b.movement()))?),
+                Some(exact(&(t.movement() - b.movement()))?),
             ));
         }
     } else if !out && !same(&t.asset, &t.amount, &b.amount) {
@@ -657,7 +667,7 @@ fn differences(
             None,
         ));
     }
-    if let Some(currency) = t.cash_currency.as_deref().filter(|c| *c != book_currency) {
+    if let Some(currency) = &t.uncompared_currency {
         result.push(diff(
             "currency",
             "tax",
@@ -1467,7 +1477,7 @@ mod tests {
             fee: BigInt::from(0),
             kind: None,
             cash: None,
-            cash_currency: None,
+            uncompared_currency: None,
             error: String::new(),
         };
         let row = |delta: i64| BookRow {
@@ -1663,6 +1673,74 @@ mod tests {
             assert_eq!(conn.total_changes(), before);
         }
     }
+    /// One report on the book fixture plus `sql`, as JSON.
+    fn compared(sql: &str, tool: &str, csv: &str, wide: bool) -> serde_json::Value {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch(&format!("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,external_id,fiat_value) VALUES {sql}")).unwrap();
+        let args = dict([
+            ("tool", s(tool)),
+            ("year", Value::Int(2023.into())),
+            ("include_other_assets", Value::Bool(wide)),
+        ]);
+        let report = report(conn, &args, csv.as_bytes(), "export.csv").unwrap();
+        serde_json::from_str(&canonical(&report)).unwrap()
+    }
+
+    #[test]
+    fn the_files_own_values_count_the_same_in_both_scopes_and_never_for_a_fee() {
+        let sql = "('stake','ws','p','cold','stake','BTC','inbound',100000000000,0,'2023-03-01T00:00:00Z','a','stake',30000),
+            ('usd','ws','p','cold','usd','BTC','inbound',200000000000,0,'2023-03-02T00:00:00Z','b','usd',40000)";
+        let csv = "Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Exchange,Date,Tx-ID,Buy Value in EUR,Sell Value in EUR\n\
+            Staking,1,BTC,,,,,Venue,2023-03-01,stake,20000,\n\
+            Trade,2,BTC,50000,USD,,,Venue,2023-03-02,usd,40000,40000\n\
+            Trade,2000,USDT,1,ETH,0.01,BNB,Venue,2023-03-03,swap,1800,1810\n\
+            Trade,300,CHF,1,ETH,0.001,BTC,Venue,2023-03-04,fee,310,320\n\
+            Deposit,1,ETH,,,,,Venue,2023-03-05,nan,NaN,\n";
+        for wide in [false, true] {
+            let result = compared(sql, "cointracking", csv, wide);
+            let row = |id: &str, asset: &str| {
+                let rows = result["rows"].as_array().unwrap().iter();
+                rows.clone()
+                    .find(|r| r["tool"]["txid"] == id && r["tool"]["asset"] == asset)
+                    .unwrap_or_else(|| panic!("{id} {asset}: {result}"))
+            };
+            let stake = row("stake", "BTC");
+            assert_eq!(stake["status"], "different", "{wide}");
+            assert_eq!(stake["differences"][0]["field"], "value");
+            assert_eq!(stake["differences"][0]["delta"], "-10000.00");
+            // Paid in dollars, valued by the file: nothing left to report.
+            assert_eq!(row("usd", "BTC")["status"], "matched", "{wide}");
+            if wide {
+                for (id, asset, value) in [
+                    ("swap", "USDT", "1800.00"),
+                    ("swap", "ETH", "1810.00"),
+                    ("swap", "BNB", ""),
+                    ("fee", "ETH", "320.00"),
+                    ("fee", "BTC", ""),
+                ] {
+                    assert_eq!(row(id, asset)["tool"]["value"], value, "{id} {asset}");
+                }
+                assert_eq!(row("nan", "ETH")["status"], "not_comparable");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fee_alone_pairs_whichever_column_the_file_puts_it_in() {
+        let sql = "('fee','ws','p','cold','fee','ETH','outbound',0,1000000000,'2023-03-01T00:00:00Z','a',NULL,NULL)";
+        let csv = "Date (UTC),Integration Name,Label,Outgoing Asset,Outgoing Amount,Incoming Asset,Incoming Amount,Fee Asset,Fee Amount,Trx. ID\n\
+            2023-03-01,Venue,Fee,ETH,0.01,,,,,\n";
+        for (csv, matched) in [(csv.to_owned(), 1), (csv.replace("0.01", "0.02"), 0)] {
+            let result = compared(sql, "blockpit", &csv, true);
+            assert_eq!(result["counts"]["matched"], matched, "{result}");
+            assert_eq!(result["counts"]["only_tool"], 1 - matched);
+        }
+    }
+
     #[test]
     fn cross_check_vectors_pin_parsing_matching_totals_and_workbooks() {
         let cases: Vec<serde_json::Value> =

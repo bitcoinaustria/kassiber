@@ -153,6 +153,39 @@ fn date(raw: &str, label: &str) -> Result<i64> {
         )
     })
 }
+/// The file's own value of what the row received or sent, for a leg without a
+/// payment in the book currency. `_decimal_cell`: junk is no value; a
+/// non-finite value is the error that marks only this row reviewable instead
+/// of refusing the whole comparison.
+fn stated_value(record: &[(String, String)], inbound: bool) -> (Option<Number>, String) {
+    let raw = presentation_cell(
+        record,
+        if inbound {
+            &[
+                "Buy Value in Account Currency",
+                "Buy Value in EUR",
+                "Buy Value",
+            ]
+        } else {
+            &[
+                "Sell Value in Account Currency",
+                "Sell Value in EUR",
+                "Sell Value",
+            ]
+        },
+    );
+    let mut cleaned = raw.replace(['\u{a0}', ' '], "");
+    cleaned = if cleaned.contains(',') && cleaned.rfind(',') > cleaned.rfind('.') {
+        cleaned.replace('.', "").replace(',', ".")
+    } else {
+        cleaned.replace(',', "")
+    };
+    match cleaned.parse::<Number>() {
+        Ok(Number::Finite(n)) => (Number::Finite(n).abs().ok(), String::new()),
+        Ok(_) => (None, "Comparison values must be finite".into()),
+        Err(_) => (None, String::new()),
+    }
+}
 fn normalize(
     record: &[(String, String)],
     index: usize,
@@ -373,38 +406,10 @@ fn normalize(
     if !["", book_currency].contains(&opposing.as_str()) {
         cash = None;
     }
-    let mut value_error = String::new();
-    if cash.is_none() {
-        let raw = presentation_cell(
-            record,
-            if inbound {
-                &[
-                    "Buy Value in Account Currency",
-                    "Buy Value in EUR",
-                    "Buy Value",
-                ]
-            } else {
-                &[
-                    "Sell Value in Account Currency",
-                    "Sell Value in EUR",
-                    "Sell Value",
-                ]
-            },
-        );
-        let mut cleaned = raw.replace(['\u{a0}', ' '], "");
-        cleaned = if cleaned.contains(',') && cleaned.rfind(',') > cleaned.rfind('.') {
-            cleaned.replace('.', "").replace(',', ".")
-        } else {
-            cleaned.replace(',', "")
-        };
-        // `_decimal_cell`: junk is no value; a non-finite value marks only
-        // this row reviewable instead of refusing the whole comparison.
-        match cleaned.parse::<Number>() {
-            Ok(Number::Finite(n)) => cash = Number::Finite(n).abs().ok(),
-            Ok(_) => value_error = "Comparison values must be finite".into(),
-            Err(_) => {}
-        }
-    }
+    let (cash, value_error) = match cash {
+        Some(_) => (cash, String::new()),
+        None => stated_value(record, inbound),
+    };
     in_asset = in_asset.or(out_asset);
     // CoinTracking's send is the wallet debit; the comparison keeps the
     // principal and the fee apart, as for the book's own rows.
@@ -442,7 +447,7 @@ fn normalize(
         fee: fee_btc.msat()?,
         kind,
         cash,
-        cash_currency: None,
+        uncompared_currency: None,
         error: value_error,
     }))
 }
@@ -463,6 +468,27 @@ fn crypto_legs(
     platform_comparison_legs(platform(tool)?, index, record, booked)?
         .into_iter()
         .map(|leg| {
+            let inbound = leg.direction == "inbound";
+            let held = asset(&leg.asset).0;
+            // The value columns are about the coin named beside them, never
+            // about a fee charged in a third asset.
+            let named = currency(&presentation_cell(
+                record,
+                &[if inbound {
+                    "Buy Currency"
+                } else {
+                    "Sell Currency"
+                }],
+            ));
+            let valued = bitcoin(&named).map_or_else(|| asset(&named).0 == held, |id| id == held);
+            let paid = leg
+                .fiat_value
+                .filter(|_| leg.fiat_currency.as_deref() == Some(book_currency))
+                .map(Number::Finite);
+            let (cash, error) = match paid {
+                None if valued => stated_value(record, inbound),
+                paid => (paid, String::new()),
+            };
             Ok(Tool {
                 index,
                 source: String::new(),
@@ -470,16 +496,13 @@ fn crypto_legs(
                 txid: leg.provider_id.unwrap_or_default(),
                 at: utc(&leg.occurred_at)?,
                 direction: leg.direction,
-                asset: asset(&leg.asset).0,
+                asset: held,
                 amount: leg.amount.into(),
                 fee: leg.fee.into(),
                 kind: leg.kind,
-                cash: leg
-                    .fiat_value
-                    .filter(|_| leg.fiat_currency.as_deref() == Some(book_currency))
-                    .map(Number::Finite),
-                cash_currency: leg.fiat_currency,
-                error: String::new(),
+                uncompared_currency: leg.fiat_currency.filter(|_| cash.is_none()),
+                cash,
+                error,
             })
         })
         .collect()
@@ -589,7 +612,7 @@ pub(super) fn tool_rows(
                 fee: 0.into(),
                 kind: None,
                 cash: None,
-                cash_currency: None,
+                uncompared_currency: None,
                 error: e.message,
             }],
         };
