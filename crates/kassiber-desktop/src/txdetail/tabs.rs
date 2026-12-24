@@ -5,7 +5,7 @@ use rune::{Color, El, Tx, col, el, row, text};
 use rune_kit::{TextArea, TextInput};
 use serde_json::Value;
 
-use super::draft::{self, f, opt_s, s};
+use super::draft::{self, Figure, f, opt_s, s};
 use super::widgets::{fact, field_label, hint, select_menu, select_trigger, toggle_select, value};
 use super::{Open, Select, Tab};
 use crate::app::App;
@@ -741,45 +741,26 @@ pub fn set_manual_exact(a: &mut App) {
     a.detail.price.focused = true;
 }
 
-fn on_price(a: &mut App, _tx: &mut Tx) {
-    let amount = a
-        .detail
-        .open
-        .as_ref()
-        .and_then(|o| o.record.as_ref())
-        .map(draft::amount_btc)
-        .unwrap_or(0.0);
-    let v = match draft::parse_decimal(&a.detail.price.text) {
-        Some(p) if amount > 0.0 => format!("{:.2}", p * amount),
-        _ => String::new(),
+/// The user typed one figure: the other field shows what it comes to.
+pub fn on_figure(a: &mut App, figure: Figure) {
+    let Some(o) = a.detail.open.as_mut() else {
+        return;
     };
-    a.detail.value = rune::TextEdit::new(v);
-    if let Some(o) = a.detail.open.as_mut() {
-        o.draft.pricing_source_kind = Some("manual_override".into());
-        o.draft.pricing_quality = "exact".into();
-    }
-    sync_text_fields(a);
-}
-
-fn on_value(a: &mut App, _tx: &mut Tx) {
-    let amount = a
-        .detail
-        .open
-        .as_ref()
-        .and_then(|o| o.record.as_ref())
-        .map(draft::amount_btc)
-        .unwrap_or(0.0);
-    let p = match draft::parse_decimal(&a.detail.value.text) {
-        Some(v) if amount > 0.0 => format!("{:.2}", v / amount),
-        _ => String::new(),
+    let amount = o.record.as_ref().map_or(0., draft::priced_btc);
+    let (typed, derived) = match figure {
+        Figure::Price => (&a.detail.price, &mut a.detail.value),
+        Figure::Value => (&a.detail.value, &mut a.detail.price),
     };
-    let mut e = rune::TextEdit::new(p);
-    e.focused = false;
-    a.detail.price = e;
-    if let Some(o) = a.detail.open.as_mut() {
-        o.draft.pricing_source_kind = Some("manual_override".into());
-        o.draft.pricing_quality = "exact".into();
-    }
+    *derived = rune::TextEdit::new(match draft::parse_decimal(&typed.text) {
+        Some(n) if amount > 0. => match figure {
+            Figure::Price => format!("{:.2}", n * amount),
+            Figure::Value => format!("{:.2}", n / amount),
+        },
+        _ => String::new(),
+    });
+    o.draft.typed_figure = Some(figure);
+    o.draft.pricing_source_kind = Some("manual_override".into());
+    o.draft.pricing_quality = "exact".into();
     sync_text_fields(a);
 }
 
@@ -865,12 +846,12 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                         .on_edit(crate::ui::editor_lens(hide, |a: &mut App| {
                             &mut a.detail.price
                         }))
-                        .on_change(on_price),
+                        .on_change(|a: &mut App, _: &mut Tx| on_figure(a, Figure::Price)),
                     "txd-manual-value" => i
                         .on_edit(crate::ui::editor_lens(hide, |a: &mut App| {
                             &mut a.detail.value
                         }))
-                        .on_change(on_value),
+                        .on_change(|a: &mut App, _: &mut Tx| on_figure(a, Figure::Value)),
                     _ => i
                         .on_edit(crate::ui::editor_lens(hide, |a: &mut App| {
                             &mut a.detail.source
@@ -914,10 +895,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                         text(if hide {
                             t("transactions:pricing.manualOverride")
                         } else {
-                            tr(
-                                "transactions:pricing.calculatedFromAmount",
-                                &[("amount", &draft::row_amount(r))],
-                            )
+                            draft::priced_text(r)
                         })
                         .font(tk.txs(400.))
                         .color(tk.muted_fg)

@@ -234,6 +234,30 @@ fn accepted_coarse_price(tx: &Value, pricing: bool) -> Result<String> {
         .ok_or_else(|| AppError::new("validation", "the coarse price has no value to accept"))
 }
 
+/// The quantity a typed price applies to: the coins the tax engine sells. A
+/// network fee the debit includes is not sold for money. A fee nobody stated
+/// stays in, and a debit that only pays a fee prices that fee.
+pub fn priced_msat(tx: &Value) -> Result<i64> {
+    use kassiber_custody::{codec, components::review::boundary_amounts};
+    let invalid = || {
+        AppError::new(
+            "validation",
+            "The amount and network fee of this transaction do not fit together",
+        )
+    };
+    let amounts = boundary_amounts(&codec::to_json(tx)).map_err(|_| invalid())?;
+    let msat = |key: &str| {
+        amounts[key]
+            .as_i64()
+            .filter(|n| *n >= 0)
+            .ok_or_else(invalid)
+    };
+    match msat("principal_msat")? {
+        0 => msat("fee_msat"),
+        sold => Ok(sold),
+    }
+}
+
 fn pricing(
     conn: &Connection,
     scope: &Scope<'_>,
@@ -301,10 +325,8 @@ fn pricing(
     }
     let mut rate = decimal(&input.fiat_rate, "fiat_rate")?;
     let mut total = decimal(&input.fiat_value, "fiat_value")?;
-    let amount = msat(&value(tx, "amount"))?
+    let amount = Decimal::from(priced_msat(tx)?)
         .div(&Decimal::from(100_000_000_000i64), &CONTEXT)
-        .map_err(arithmetic)?
-        .abs(&CONTEXT)
         .map_err(arithmetic)?;
     if amount.is_positive() {
         if rate.is_none() {

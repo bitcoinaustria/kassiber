@@ -413,7 +413,9 @@ shows the newest and lists the others, with full ids, in
 `sharedExternalIdMatches`; a query that matches no row exactly may be a
 qualified `<txid>:<wallet id or label>`, `<txid>:in|out`, or both, which
 selects one row or fails with `ambiguous_reference`. It does not create a
-browser-side search index.
+browser-side search index. With `include_priced_amount: true` the row also
+carries `pricedAmountSat`, the quantity a typed price applies to
+([tax](tax.md#quarantines)).
 
 `ui.transactions.graph` is the read-only transaction-detail graph model. It
 returns one transaction's safe metadata, public input/output references, fee
