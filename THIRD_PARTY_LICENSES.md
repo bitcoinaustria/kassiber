@@ -34,32 +34,22 @@ properties that Rust's type system alone cannot express. The
 [pinned archives](dev/verus/releases.sha256) are installed separately for
 development. Neither tool ships in Kassiber.
 
-The separate [report proof experiment](dev/report-proof/README.md) locks
-its dependencies in `dev/report-proof/Cargo.lock` and
-`crates/kassiber-verify/Cargo.lock`. Normal report codes use the file comparison and QR encoder.
-The export and ledger proofs use RISC Zero zkVM, binfmt and zkos-v1compat
-(Apache-2.0) for execution and verification, bincode (MIT) for bounded
-receipt encoding and ssh-key (Apache-2.0 or MIT) for offline SSH signatures.
-The standard library provides no zkVM or SSH verifier. The guest and prover
-lockfiles live under dev/report-proof/guest and dev/report-proof/prover.
-Native release builds include the CPU prover. On Windows,
-`dev/report-proof/windows-source.sh` excludes the Unix-only actor client in
-`risc0-zkvm` 3.2.0 and fixes path escaping in the build script of
-`risc0-circuit-keccak` 4.2.0 (Apache-2.0). The Windows prover uses Rayon
-(MIT or Apache-2.0) directly to set the stack size of RISC Zero's parallel
-workers, which the standard library cannot configure.
-The CPU prover reuses Kassiber’s read-only paths crate and its existing
-Serde JSON reader to load bounded, cached public release metadata offline.
-WebAssembly only includes verification.
-The older Bellman experiment stays outside product builds.
-Bellman and bls12_381 (MIT or Apache-2.0) provide Groth16, constraint
-gadgets and curve operations. rand_core (MIT or Apache-2.0) supplies OS
-randomness. quircs (MIT) reads QR codes offline, qr_code (MIT or Apache-2.0)
-encodes them in both the native and WebAssembly tools and wasm-bindgen
-(MIT or Apache-2.0) exposes Rust to the web.
-Rust's standard library lacks these facilities. The experiment also uses
-sha2, base64, image, serde, serde_json, csv, tar and flate2 for hashing and
-file formats already used by Kassiber.
+[Kassiber Proof](docs/reference/kassiber-proof.md) lives in its own program,
+`crates/kassiber-proof`, with its own `Cargo.lock`. It uses
+[Jolt](https://github.com/a16z/jolt) (MIT or Apache-2.0) and
+[Akita](https://github.com/LayerZero-Labs/akita) (MIT or Apache-2.0) as the
+proof system, a16z's fork of [arkworks](https://github.com/a16z/arkworks-algebra)
+(MIT or Apache-2.0) for curve arithmetic, bincode and postcard (MIT or
+Apache-2.0) for bounded encodings and tempfile for the public tables. The
+standard library provides no zero-knowledge virtual machine. The tax program
+links [ZeroOS](https://github.com/LayerZero-Labs/ZeroOS) (MIT or Apache-2.0)
+and [musl](https://musl.libc.org) (MIT) as its C library. The proof programs
+travel inside every proof. The browser build applies
+`crates/kassiber-proof/browser/akita-32-bit.patch` to Akita.
+`crates/kassiber-verify` reads the file format with miniz_oxide (MIT, Zlib or
+Apache-2.0) for the compressed program and ssh-key (Apache-2.0 or MIT) for
+offline SSH signatures. quircs (MIT) reads QR codes and qr_code (MIT or
+Apache-2.0) writes them.
 
 The private custody fusion probe reuses this existing tax-engine crate through
 a development dependency; this adds no external package or runtime dependency.

@@ -14,29 +14,25 @@ install updates. Outbound traffic is limited to the requests listed below.
 Kassiber is pre-release (`0.1.x`) — treat this as a description of
 current behavior, not a long-term contract.
 
-## Calculation proof privacy
+## Kassiber Proof
 
-The default QR comparison skips proving. On request, a local
-[export proof](calculation-proofs.md) exposes the salted comparison
-code, file count and total bytes before embedding. File contents and paths
-are private inputs. The optional calculation discloses summary rows and
-settings for all years and wallets. Treat the original PNG as financial
-data too. Proof generation uses local memory. No remote prover, upload,
-per-report signature or online registry participates. Only an explicit save
-reads the public release metadata beside the executable or, if both
-files are absent, checks the existing local update cache for that release.
-It sends no update request. Only the matching public manifest and detached
-signature can be included from that cache. Verification uses the pinned
-public key offline. On Linux, `scripts/check-packaged-cli-no-egress.sh`
-blocks network sockets and monitors DNS calls during a packaged transaction
-export and verification of its proof.
+An ordinary export makes no proof. On request, a [Kassiber Proof](kassiber-proof.md)
+of a tax report discloses the totals and settings of all years and wallets,
+also in a report that shows less. A proof of a source of funds discloses the
+deposit, how many transactions lead to it, how many links are the holder's
+own statement, the oldest year and the amount. It holds no other transaction
+ID, address, public key or amount. Treat the original QR image like the
+report: it carries the proof.
 
-Proof-bearing report PDFs can include a compressed copy of the formatted
-print data for [local reproduction](calculation-proofs.md#checking-the-numbers-in-the-file).
-This data is readable by anyone holding the file. The 8 MiB limit applies
-before compression. Minimal-disclosure and source-of-funds reports and
-one-page confirmations omit the copy. The native reader uses its own
-template and fonts and does not request remote assets.
+Making and checking a proof stays on the computer. The program
+`kassiber-proof` receives the private data over a pipe, never in a file, an
+argument or an error text, and has no network code. Only a requested proof
+reads the public release files beside the executable or, if they are absent,
+those in the local update cache. It sends no update request. A source of
+funds needs transactions and block headers the book does not hold; see the
+table under [external requests](#external-requests-complete-list). On Linux,
+`scripts/check-packaged-cli-no-egress.sh` blocks sockets and watches DNS calls
+while a package makes and checks a proof of a tax report.
 
 ## Check codes on exports
 
@@ -47,18 +43,17 @@ separate PNG. Keeping the PNG private does not remove a code inside the
 PDF. Use `--no-verify-qr` at export to omit both. Creation and desktop
 PDF and QR comparison are offline and never contact a verifier. The desktop
 decodes the selected PNG in memory and reads only the file or folder the
-recipient selects next. It never follows the decoded URL. For a calculated
-export the app sends the receipt and selected bytes over a local pipe to
+recipient selects next. It never follows the decoded URL. For an export with
+a proof the app sends the proof and the selected bytes over a local pipe to
 the bundled CLI with network access disabled. The worker starts before
-book initialization, receives no paths and returns only the report check
-result. It uses a 1 MiB receipt limit, a 20 MiB report limit and a 30 second
-deadline. The result is cleared when leaving Reports, switching books or
-locking the app. No amounts go to notification history. The separate
-[experimental tool](../../dev/report-proof/README.md) can also create codes.
+book initialization, receives no paths and returns only the result. It uses a
+2 MiB proof limit, a 20 MiB report limit and a 30 second deadline. The result
+is cleared when leaving Reports, switching books or locking the app. No
+amounts go to notification history.
 The preview draws static artwork. The links to the verification guide and
 the GitHub repository are ordinary PDF links. Rendering the report makes
 no network requests.
-Opening a QR link visits the static site at `https://kassiber.app/verify/`.
+Opening a QR link visits the static site at `https://kassiber.app/verify/1/`.
 The host can see the visit. The fragment after `#` stays out of the HTTP
 request. The page reads it locally and attempts to remove it from the
 address bar. QR readers, browser history, extensions and site scripts
@@ -329,6 +324,7 @@ Changing the connection invalidates any pending test result.
 | Opening a transaction in the desktop's detail panel whose stored graph lacks spent-output amounts (or inputs and outputs), while **Settings → Privacy → Fill in transaction details from the wallet's backend** is on (the default) and offline mode and `KASSIBER_NO_EGRESS` are off; the owner-approved exception to "display reads send nothing", because the user already syncs that wallet through that backend | only the backend that transaction's own Bitcoin on-chain wallet syncs from (its chosen backend or the book default it uses), and only once that wallet has synced; never the book's default or another backend in its place, never for Liquid, file-import, BTCPay, Lightning, exchange or never-synced wallets | existing Esplora HTTP(S), Core RPC, or Electrum transport through `kassiber-net` with a narrowly scoped grant, its proxy policy and no redirects; 6-second budget, at most 250 uncached prevout fetches | the transaction id and the ids of the transactions it spends, IP and request timing (which tells that server which transaction the user opened); local, stored and cached references answer first, and the sanitized result is cached so reopening sends nothing. One request per transaction opened; the AI's graph tool, MCP and the CLI cannot ask for it. Rows without such a backend keep the explicit **Look up on-chain** |
 | Expanding **Raw transaction** in desktop **Details** when the book does not hold the transaction's bytes, while the same **Fill in transaction details from the wallet's backend** setting is on and offline mode and `KASSIBER_NO_EGRESS` are off | only the Electrum server that transaction's own Bitcoin wallet last synced from, while it is still the wallet's server and marked as operated by you; a default changed since that sync is not asked, and there is no fallback | Electrum through `kassiber-net` with a narrowly scoped grant and its proxy policy; 6-second budget | IP or proxy address, request timing, a genesis header request and, only once that header shows the right network, the transaction ID |
 | Explicit **Acquire observations** confirmation, CLI `chain-analysis acquire apply --plan …`, or once-only consent to the Assistant's acquisition tool (full agent access only) | only the backend and proxy bound into that plan | bounded, genesis-checked Esplora HTTP(S), Core RPC, or Electrum requests; HTTP redirects refused | selected transaction IDs and queried ancestors/spenders, query timing and IP; the plan itself, local graph queries, PSBT analysis and dataset imports make no network requests |
+| Exporting a source-of-funds PDF with **Include Kassiber Proof** or `--proof`; an export without it asks nobody | only the Electrum servers the wallets on that path already synced from, never a default or another server, and never for a wallet that has not synced | genesis-checked Electrum requests through `kassiber-net` with a narrowly scoped grant and the server's proxy policy, within 90 seconds; when a paired payment lacks steps in the book, at most 40 further transactions up to four steps deep | IP or proxy address, request timing, the IDs of the path's transactions the book lacks and of those whose block it asks for, script hashes of outputs whose block height is unknown, and 2,048-block header ranges; so that server can tell these transactions belong together. Offline mode and `KASSIBER_NO_EGRESS` refuse it |
 | **Look it up** on the timeline card **Follow the coins**, after the card has named the server; preparing the card sends nothing | only the Bitcoin server that payment's wallet syncs from; for a wallet without one (an exchange account, a file import) the server another synced wallet of the book uses, or else the default, named on the card as such | genesis-checked Esplora HTTP(S), Core RPC or Electrum requests: at most 100 requests for 30 transactions within 20 seconds; HTTP redirects refused | the payment's transaction ID, the outputs followed and their addresses, up to six later transactions deep, query timing and IP; refused in offline mode and under `KASSIBER_NO_EGRESS`. A changed payment or server needs a new look at the card |
 | `wallets sync` for a `silent-payment` wallet with a local scanner file | local filesystem path configured by you | local file read | no network request by Kassiber; scanner output and detected Taproot outputs stay local; on POSIX the scanner file must be user-owned and `0600` |
 | `wallets sync` for a `silent-payment` wallet in server-assisted mode | your explicitly configured HTTP(S) SP-capable backend URL/path | HTTP(S) POST through that backend's proxy setting, if any | IP, User-Agent, scan request timing, scan birthday/range, the watch-only `sp()` scan material needed by that backend, and scan completeness depends on that backend not omitting candidates |

@@ -1862,15 +1862,13 @@ daemon broken.
 
 `status`, the `ui.*` snapshots, report export kinds, `ui.wallets.sync`,
 `ui.freshness.*`, and `ui.journals.process` are backed by real data today.
-A backend with an embedded local prover advertises `calculation_proof: true`
-in `ui.report.blockers`. Ordinary saves create comparison codes only.
-Pass `{"export_proof":true}` on the export request to create a
-[local proof](calculation-proofs.md) for that save. The response identifies
-the carrier in `verify_qr.proof` as `pdf` or `png`.
-For an unfiltered full report, `ui.reports.export_pdf`, `ui.reports.export_xlsx`
-and `ui.reports.export_csv` also accept `{"calculation_proof":true}` to include a proof and disclose
-calculated totals for all years and wallets. The exporter checks the three
-realized summary figures before publication. Keep that option out of previews.
+A backend with the program `kassiber-proof` beside it answers `proof: true` in
+`ui.report.blockers`. Ordinary saves create comparison codes only. Pass
+`{"proof":true}` to `ui.reports.export_pdf`, `ui.reports.export_xlsx`,
+`ui.reports.export_csv` or the source-of-funds PDF export to add a
+[Kassiber Proof](kassiber-proof.md) to that save. A tax proof covers the
+unfiltered book. The response names the carrier in `verify_qr.proof` as `pdf`
+or `png`. Keep the option out of previews.
 The private request never appears in the response.
 
 Report export kinds write files under the active project's managed

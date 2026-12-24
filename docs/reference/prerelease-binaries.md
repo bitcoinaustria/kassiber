@@ -21,15 +21,13 @@ release-manifest signing; older unsigned downloads are not retroactively signed.
   for the standalone CLI, desktop UI and bundled CLI. Only
   `finalize-signed-release.yml` publishes after verification.
 
-The read-only calculation job also runs on a requested `ci-full` packaging
-check. It rebuilds the [calculation guest](calculation-proofs.md), checks
-the program ID and a synthetic receipt, and stages the ELF and commitment
-record for the signed manifest. All CLI and desktop jobs embed the checked
-program and build the local prover. Each CLI job verifies a fresh proof and
-checks that changing the export invalidates it. The Linux x86-64 job also
-packages that CLI with the offline reader in `kassiber-proof-linux-x64.tar.gz`
-for systems with glibc 2.35 or later and libstdc++. Download the signed manifest
-and signature separately for release attribution.
+The read-only job `proof-programs` also runs on a requested `ci-full` packaging
+check. It rebuilds the three programs of [Kassiber Proof](kassiber-proof.md)
+and compares them with the pinned list. All CLI and desktop jobs build
+`kassiber-proof` with those programs and package it beside `kassiber`. Each
+CLI job makes a fresh proof and checks that a changed export fails. The
+release stages the list for the signed manifest and the programs as
+`kassiber-proof-programs.tar.gz`.
 
 Keep the packaging workflow's pull-request path filter narrow. For one-off
 branch artifacts outside those paths, use a manual workflow run instead.

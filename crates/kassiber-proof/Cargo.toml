@@ -35,6 +35,8 @@ prove = [
   "dep:rand_core",
   "dep:serde_json",
 ]
+# The page kassiber.app/verify also reads QR codes and compares files.
+browser = ["dep:serde_json", "kassiber-verify/scan"]
 
 [dependencies]
 akita-params = { git = "https://github.com/LayerZero-Labs/akita.git", rev = "5330550721f9573e045bc18b396d1946dbe3f311", default-features = false }
@@ -58,10 +60,8 @@ rand_core = { version = "0.6", features = ["getrandom"], optional = true }
 serde = { workspace = true, features = ["std"] }
 serde_json = { version = "1", optional = true }
 sha2 = "0.10"
-tracer = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
-
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
 tempfile = "3"
+tracer = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
 
 [dev-dependencies]
 k256 = { version = "0.13", features = ["ecdsa"] }

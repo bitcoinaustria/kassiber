@@ -40,8 +40,6 @@ pub fn insert_pdf(pdf: &[u8], proof: &[u8]) -> Result<Vec<u8>> {
     out.extend(&pdf[at..]);
     Ok(out)
 }
-
-#[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn is_export_pdf(bytes: &[u8]) -> bool {
     bytes.starts_with(b"%PDF-") && trailer(bytes).is_ok_and(|at| bytes[..at].ends_with(END))
 }
@@ -74,7 +72,6 @@ pub fn open_pdf(bytes: &[u8]) -> Result<(Vec<u8>, Proof)> {
 
 /// A private ancillary PNG chunk follows IHDR. The QR pixels may be
 /// recompressed by third parties. Always compare the decoded QR separately.
-#[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn png_proof(bytes: &[u8]) -> Result<Vec<u8>> {
     if !bytes.starts_with(PNG) || bytes.get(37..41) != Some(b"kaPR") {
         return Ok(vec![]);

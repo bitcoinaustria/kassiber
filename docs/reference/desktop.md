@@ -188,23 +188,20 @@ consistency only. A missing code, unreadable file and mismatch have distinct
 results. For any original companion PNG, select the image and then the
 original file or folder (up to 128 MiB in total). The standard build reads
 the QR locally. An unsigned code can only produce a comparison result.
-If the PNG carries a receipt, it must verify and agree with the visible QR
+If the PNG carries a proof, it must be valid and agree with the visible QR
 before the app asks for the export.
-The picker also accepts legacy calculation PDFs and .kproof files. The
-packaged app saves a comparison code by default. Choose
-**Include Kassiber Proof** to create a [local proof](calculation-proofs.md) for
-one save. Its info icon says what the proof covers. For eligible full reports it
-also proves three totals and shares summaries and settings for all years and
-wallets. A book without a disposal gets a proof of the file. Changing the scope
-clears the choice. The progress notification remains until proof
-creation finishes and counts the real time. It can be expanded to show an
-animated black hole in the dawn light's inks. The falling digits are made up:
-the artwork reads no book, report or prover data and shows no progress. Its
-ending plays only after a proof was made. Reduced motion shows a still
-picture and no ending. Verify checks the receipt and the file, and compares the
-three realized summary figures with the report. The separate
-[offline reader](calculation-proofs.md#checking-the-numbers-in-the-file) does the
-same without the app.
+The packaged app saves a comparison code by default. Choose
+**Include Kassiber Proof** to add a [Kassiber Proof](kassiber-proof.md) to one
+save of a tax report or a source-of-funds PDF. Its info icon says what the
+proof covers. Changing the scope clears the choice, and the option is missing
+when the program `kassiber-proof` is not beside the app. The progress
+notification remains until proof creation finishes and counts the real time.
+It can be expanded to show an animated black hole in the dawn light's inks.
+The falling digits are made up: the artwork reads no book, report or prover
+data and shows no progress. Its ending plays only after a proof was made.
+Reduced motion shows a still picture and no ending. Verify checks the proof
+and the file, and compares the three realized summary figures of a tax report
+with the proven totals.
 
 The disclosure control takes priority while an identifier grant is active.
 

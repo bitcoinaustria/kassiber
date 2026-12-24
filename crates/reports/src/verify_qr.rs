@@ -1,6 +1,6 @@
 //! The check code an export leaves beside its file: a PNG whose QR lets a
-//! recipient compare the exact bytes at https://kassiber.app/verify/ or
-//! offline. It is made from the published file, after admission, readiness
+//! recipient compare the exact bytes at https://kassiber.app/verify/1/
+//! or offline. It is made from the published file, after admission, readiness
 //! and draft checks have passed, and never changes that file. The comparison
 //! is unsigned: it proves neither origin nor readiness nor tax accuracy.
 //!

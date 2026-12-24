@@ -78,15 +78,14 @@ workflows. They do not help users who verify a forged manifest obtained
 elsewhere. Moving to a hardware-backed key (below) removes the dependence on
 vault and workstation integrity.
 
-## Calculation program approval
+## Approving the proof programs
 
-Signing a manifest containing `kassiber-ledger-v1-<commit>.txt` also approves
-that calculation program for offline verification. Check the full commit
-against the tag. Before signing, rebuild the guest using the
-[pinned toolchain](calculation-proofs.md#build-and-export) and compare the
-record and `kassiber-calculation.elf` digests with both manifest entries.
-The record binds the image ID to the release. Approval says nothing about
-which application created a particular document, or its private inputs.
+Signing a manifest that contains `kassiber-proof-v1-<commit>.txt` also approves
+the three programs and the known blocks in that list for every
+[Kassiber Proof](kassiber-proof.md#which-release-approved-it). Check the full
+commit against the tag. Before signing, [rebuild the programs](kassiber-proof.md#building)
+and compare them with the list. Approval says nothing about which application
+made a particular report, or about its private data.
 
 ## Creating a signed release
 

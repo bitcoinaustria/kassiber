@@ -21,8 +21,6 @@ fn parsed(code: &str) -> Result<ExportCheck> {
     }
     Ok(check)
 }
-
-#[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn pdf_labels(code: &str) -> Result<String> {
     Ok(parsed(code)?.labels())
 }
@@ -41,7 +39,6 @@ fn position(bytes: &[u8]) -> Result<usize> {
 }
 
 /// Extract only. A code found in the document is not an independent reference.
-#[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn embedded_code(bytes: &[u8]) -> Result<String> {
     #[cfg(feature = "proof")]
     if crate::carried::is_export_pdf(bytes) {
@@ -109,8 +106,6 @@ pub fn fill_slot(bytes: &mut [u8], at: usize, issuer: ExportCheck, proof: bool) 
     bytes[at..at + SLOT].copy_from_slice(&stream(&code, PLACES[usize::from(proof)])?);
     Ok(())
 }
-
-#[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn compare_pdf(code: &str, bytes: &[u8]) -> Result<()> {
     #[cfg(feature = "proof")]
     if crate::carried::is_export_pdf(bytes) {

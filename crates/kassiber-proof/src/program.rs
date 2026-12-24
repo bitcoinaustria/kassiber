@@ -69,6 +69,7 @@ impl Program {
 /// One of the programs with its code, as both sides of a proof see it.
 pub struct Loaded {
     pub program: &'static Program,
+    #[cfg(feature = "prove")]
     pub(crate) code: Arc<JoltProgram>,
     pub(crate) facts: Arc<JoltProgramPreprocessing>,
 }
@@ -102,6 +103,7 @@ impl Loaded {
         .map_err(|error| error.to_string())?;
         Ok(Self {
             program,
+            #[cfg(feature = "prove")]
             code: Arc::new(code),
             facts: Arc::new(facts),
         })

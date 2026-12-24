@@ -95,7 +95,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
       - uses: ./.github/actions/setup-rust
       # The signed list names each program by its SHA-256, so anyone can repeat
-      # this. docs/reference/calculation-proofs.md has the commands.
+      # this. docs/reference/kassiber-proof.md has the commands.
       - name: Build the programs and compare them with the pinned list
         shell: bash
         run: |

@@ -841,6 +841,24 @@ mod tests {
     }
 
     #[test]
+    fn offline_mode_refuses_before_any_connection() {
+        let script = vec![(1, String::new()), (1, String::new())];
+        let server = kassiber_net::test_support::FakeElectrum::script(script).unwrap();
+        for state in [
+            kassiber_net::Offline::Offline,
+            kassiber_net::Offline::Unavailable,
+        ] {
+            let mut plan = planned(&[&pay(&[elsewhere(1)], &[60])], &[]);
+            let backend = json!({"kind": "electrum", "url": server.url()});
+            plan.servers.insert("own".into(), backend);
+            let gate = Gate::new(move || state, kassiber_net::Ledger::default());
+            let refused = gather(plan, &gate).err().unwrap();
+            assert_eq!(refused.code, "network_egress_disabled");
+        }
+        assert!(server.requests().is_empty());
+    }
+
+    #[test]
     fn a_path_without_a_beginning_or_a_clear_deposit_is_refused() {
         let alone = pay(&[elsewhere(1)], &[60]);
         let (refused, _) = run(planned(&[&alone], &[]), std::slice::from_ref(&alone));

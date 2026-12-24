@@ -1188,16 +1188,18 @@ projections stay Python. Progress and remaining work for this slice:
   every report export automatically, from the CLI, the desktop and AI tools.
 - [x] Add an export-only comparison page to report PDFs and compare it
   locally from Reports, the browser or a downloaded offline copy.
-- [x] Add local [proofs on regular report and transaction exports](docs/reference/calculation-proofs.md) with offline verification and signed program records.
-- [x] Package the optional Linux x86-64 prover and offline reader and compare the three realized full-report totals across countries in PDF, XLSX and CSV ZIP.
-- [x] Keep QR comparison as the default. Offer a local file proof per save and a separate choice for calculated totals on eligible full reports.
-- [x] Include the local prover in the standard Linux x86-64, macOS arm64 and Windows x64 CLI and desktop release builds.
-- [ ] Review the proof format, measure large ledgers, and specify further report claims and in-app figure checks.
-- [ ] Before offering the experimental KZ 174
-  [sum proofs](dev/report-proof/README.md) in exports, review the statement, bind report figures to approved calculations,
-  authenticate the circuit and verification key through the release process,
-  and independently review setup and privacy. A matching build label alone
-  cannot certify the exporter.
+- [x] Add [Kassiber Proof](docs/reference/kassiber-proof.md) to tax reports and
+  source-of-funds PDFs: made and checked on the user's own computer, in a
+  separate program, with the approved programs listed in the signed release.
+- [ ] Offer the ownership proof in the app. The program and the format exist;
+  a hardware wallet has to sign the message. Never show a public key.
+- [ ] Let the user stop a running proof.
+- [ ] Offer proofs of a single tax year and chain the years, so a later report
+  builds on the closing lots of the one before.
+- [ ] Give the tax program binary input. Reading JSON is a quarter of its steps.
+- [ ] Prove a source of funds with Esplora and Bitcoin Core backends too.
+- [ ] Commission a review of the proof system and the three programs before
+  calling the proofs anything but experimental.
 
 The [report-read boundaries](docs/plan/21-rust-backend.md#r5-reports-first-read-boundary-partial)
 read Python-produced journals through shared native CLI and desktop services.

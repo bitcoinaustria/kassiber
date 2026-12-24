@@ -4,7 +4,7 @@
 [workspace]
 # Cargo would otherwise claim them as undeclared members. The verifier is a
 # copyable crate with its own lockfile; the reports crate uses part of it.
-exclude = ["crates/kassiber-desktop", "crates/kassiber-verify", "dev/report-proof/prover"]
+exclude = ["crates/kassiber-desktop", "crates/kassiber-verify"]
 resolver = "2"
 members = [
   "crates/ai",

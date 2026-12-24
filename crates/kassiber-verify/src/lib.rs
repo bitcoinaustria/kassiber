@@ -33,7 +33,6 @@ fn payload(text: &str) -> Result<&str> {
 
 /// Decode a single QR on a bounded grayscale image.
 #[cfg(feature = "scan")]
-#[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn decode_qr(width: usize, height: usize, pixels: &[u8]) -> Result<String> {
     if !(21..=4096).contains(&width)
         || !(21..=4096).contains(&height)

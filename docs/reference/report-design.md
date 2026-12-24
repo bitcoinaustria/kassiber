@@ -421,9 +421,7 @@ reads either book the same way.
   `KASSIBER_BIN` can have a different revision.
   Both labels are self-reported. A modified build can print the same labels.
   Builds without a known commit still include the version.
-  Every export also gets a separate [check code](#check-codes). The
-  [experimental Austrian sum proof](../../dev/report-proof/README.md) stays
-  a research tool outside the product.
+  Every export also gets a separate [check code](#check-codes).
 - **Charts:** few and quiet: a balance line (market value solid, cost basis
   dashed, quantity thin on a second axis) and monthly bars (gain/loss,
   inflow/outflow). Axes step on round values (1, 2, 2.5 or 5 times a power of
@@ -521,23 +519,22 @@ column names except the unit suffixes and the added `status` above, and every
 
 ## Export proofs
 
-The default save creates only a comparison code. When the sender selects
-a [local proof](calculation-proofs.md) or passes `--export-proof`, report
-PDFs carry a receipt after the last trailer dictionary. Other exports
-carry it in the original QR image. A receipt proves processing of
-the matching bytes. The full PDF, XLSX and CSV ZIP can additionally disclose
-calculated ledger totals. The exporter, the packaged desktop verifier and
-the offline `kassiber-proof` reader compare three summary figures with the proven calculation. See
-[which fields are checked](calculation-proofs.md#checking-the-numbers-in-the-file).
-Previewing a report never starts the prover.
+The default save creates only a comparison code. When the sender asks for a
+[Kassiber Proof](kassiber-proof.md), the PDF ends with a page that names
+Kassiber Proof 1, shows the proven figures and carries the QR code. The proof
+itself sits after the last trailer dictionary. Workbooks and ZIPs carry it in
+the QR image. The page of a source of funds shows the deposit, its amount, the
+number of linked transactions, the oldest year and, if there are any, the
+links stated by the holder. The exporter and the desktop compare three summary
+figures of a tax report with the proven totals. Previewing a report never
+starts the prover.
 
 ## Check codes
 
 Every report or transaction export, for every tax country and format, leaves
 a PNG beside it, named `<file or folder>.verify-qr.png`. Its QR opens
-<https://kassiber.app/verify/> with a salted checksum in the link's fragment,
-and the page compares the original file in the browser. The offline tool in
-[dev/report-proof](../../dev/report-proof/README.md) reads the same code.
+<https://kassiber.app/verify/1/> with a salted checksum in the link's fragment,
+and the page compares the original file in the browser.
 The CLI, the desktop daemon and the AI tools share one path
 (`crates/reports/src/verify_qr.rs`, called by the store after any writer).
 

@@ -11,7 +11,6 @@ const MAX_FILES: usize = 100_000;
 
 /// The header has a mode byte, a public 16-byte nonce and optional public
 /// labels. No automatic extraction of names, book IDs or financial data.
-#[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 pub struct ExportCheck {
     header: Vec<u8>,
     expected: Option<[u8; 32]>,
@@ -49,8 +48,6 @@ fn validate(labels: &str) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 impl ExportCheck {
     /// Supply fresh OS randomness for each new QR. Labels are public,
     /// self-reported country|kind|version|commit. Use "|||" for none.
@@ -147,7 +144,6 @@ impl ExportCheck {
 
 /// A square bitmap of dark modules. The caller adds the four-module margin.
 #[cfg(feature = "qr")]
-#[cfg_attr(feature = "web", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn qr_modules(text: &str) -> Result<Vec<u8>> {
     let code = qr_code::QrCode::new(format!("{}{}", super::VERIFY_LINK, payload(text)?))
         .map_err(|_| "QR encoding failed")?;

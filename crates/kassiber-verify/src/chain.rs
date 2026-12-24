@@ -3,7 +3,7 @@ use crate::Result;
 use sha2::{Digest, Sha256};
 
 /// The Merkle roots over every 2,048 block hashes of the main network, from
-/// the first block on. `dev/kassiber-proof-blocks.py` rebuilds and checks it.
+/// the first block on. `kassiber-proof blocks` rebuilds and checks it.
 pub const MAINNET: &[u8] = include_bytes!("../data/mainnet-blocks.bin");
 /// Blocks under one listed root.
 pub const GROUP: usize = 2048;

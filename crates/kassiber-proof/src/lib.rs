@@ -2,6 +2,10 @@
 //! prover, no account and no network code.
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "prove")]
+pub mod blocks;
+#[cfg(feature = "browser")]
+pub mod browser;
 pub mod program;
 #[cfg(feature = "prove")]
 pub mod prove;
@@ -29,7 +33,6 @@ pub const PROGRAMS: [(&str, &[u8]); 3] = [
 macro_rules! tables {
     ($($name:literal),* $(,)?) => {
         /// The public tables of proof version 1.
-        #[cfg(not(target_family = "wasm"))]
         pub const TABLES: &[(&str, &[u8])] =
             &[$(($name, include_bytes!(concat!("../schedules/v1/", $name)))),*];
     };

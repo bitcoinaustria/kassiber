@@ -437,19 +437,20 @@ appear in the final PDF footer and workbook print footers. Look for
 manifests. Standalone CSV files omit both. These labels cannot authenticate
 a report or prove an official installation.
 
-Ordinary exports use QR comparison only. On the CLI, `--export-proof` adds
-a local proof to the PDF or original QR image. It shows that the program
-processed the matching files. On full PDF, XLSX or CSV ZIP exports,
-`--calculation-proof` includes the proof and calculated ledger totals for
-all years and wallets. Only disclose these on explicit request. The offline
-`kassiber-proof` reader compares proceeds, cost basis and gain against
-the summary to two decimal places. An approved program does not prove
-which app wrote the file. Never project private proof inputs or treat a file
-match as a calculation verdict.
+Ordinary exports use QR comparison only. On the CLI, `--proof` on
+`reports export-pdf`, `export-xlsx`, `export-csv` and `export-source-funds-pdf`
+adds a Kassiber Proof. For a tax report it shows that Kassiber's tax engine
+calculated the totals, and it discloses the totals of all years and wallets.
+For a source of funds it shows that confirmed transactions lead to the deposit
+without naming any other transaction. Links the blockchain does not show are
+counted as stated by the holder. Making one takes seconds to a minute and
+several gigabytes of memory. A proof never shows that the data is complete,
+who made the report or that coins are unspent. Never project private proof
+inputs or treat a file match as a proof.
 
 Every report and transaction export also saves a check code beside it,
 `<file or folder>.verify-qr.png`. Scanned, it opens
-https://kassiber.app/verify/ and compares the original file locally in the
+https://kassiber.app/verify/1/ and compares the original file locally in the
 browser. The result's `verify_qr` reports `created`, `skipped` or `failed`; the
 export itself is complete either way. The code is unsigned. Never call it proof
 of origin, of a final report, or of correct tax figures. For a folder, pass on
