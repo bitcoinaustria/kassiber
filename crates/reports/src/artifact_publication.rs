@@ -81,9 +81,17 @@ fn publish(file: &crate::artifact_csv::File, path: &Path) -> Result<PublishedFil
     })
 }
 
+/// Keep Windows drive, share and verbatim prefixes so the QR issuer reopens
+/// the same file. Fall back to an absolute path for non-file targets.
+#[cfg(windows)]
+pub fn resolve(path: &Path) -> io::Result<PathBuf> {
+    path.canonicalize().or_else(|_| std::path::absolute(path))
+}
+
 /// `Path.resolve()` (`os.path.realpath(strict=False)`): symlinks are followed
 /// as far as they exist, so a device or pipe target such as `/dev/stdout`
 /// still names a path.
+#[cfg(not(windows))]
 pub fn resolve(path: &Path) -> io::Result<PathBuf> {
     use std::collections::BTreeMap;
     fn join(
@@ -181,6 +189,20 @@ mod tests {
             completion: None,
         }
     }
+    #[test]
+    fn published_paths_reopen_the_export_outside_the_working_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("export folder");
+        let files = bundle(&prepared(), &directory).unwrap();
+        let resolved = resolve(&directory).unwrap();
+        assert!(resolved.is_absolute());
+        assert_eq!(resolved.read_dir().unwrap().count(), files.len());
+        for file in files {
+            assert_eq!(file.path.parent(), Some(resolved.as_path()));
+            assert_eq!(std::fs::read(file.path).unwrap(), b"complete\r\n");
+        }
+    }
+
     #[test]
     fn csv_bundle_failure_retains_only_complete_preceding_files() {
         let root = tempfile::tempdir().unwrap();
