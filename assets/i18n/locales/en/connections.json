@@ -3008,6 +3008,7 @@
       "notFound": "{{device}} not found. Connect it, unlock it and try again.",
       "multiple": "More than one {{device}} is connected. Leave only one connected.",
       "busy": "Could not open {{device}}. Close other wallet apps and check the USB permissions.",
+      "pending": "Your {{device}} still has an earlier request open. Answer it there or reconnect the device, then try again.",
       "app": "Unlock your {{device}} and open the Bitcoin app. Use Bitcoin Test for a test network.",
       "refused": "The request was declined on your {{device}}.",
       "network": "{{device}} or this book uses another Bitcoin network. Check both and try again.",
