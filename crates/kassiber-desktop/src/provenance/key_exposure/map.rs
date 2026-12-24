@@ -235,12 +235,9 @@ fn cell(app: &App, tk: &Tk, a: &Value, hide: bool, el_key: String) -> El {
     let r = risk(a);
     let id = row_id(a);
     let picked = app.provenance.key_exposure.selected.as_deref() == Some(id.as_str());
-    let shown = middle(
-        s(a, "address")
-            .or_else(|| s(a, "script_pubkey"))
-            .unwrap_or(""),
-        14,
-        8,
+    let shown = s(a, "address").map_or_else(
+        || middle(s(a, "script_pubkey").unwrap_or(""), 14, 8),
+        crate::ui::address::short,
     );
     let label = match btc(a.get("funded_msat")).filter(|_| !hide) {
         Some(amount) if !matches!(r, Risk::EmptyReused | Risk::EmptyClean) => tr(

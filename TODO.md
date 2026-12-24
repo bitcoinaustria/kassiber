@@ -32,6 +32,18 @@ December 2026. Items that only fixed or compared Python were removed.
   tax-country end-to-end modules, the Bitpanda importer tests and the AI tool
   schema budget test.
 
+## Wallet import by QR code
+
+- [ ] Open a camera on Linux and Windows too. The scanner has one on macOS only;
+  elsewhere animated codes are read from a text file with their frames.
+- [ ] Scan the animated account codes of physical devices. The decoder follows
+  the published BC-UR examples, hummingbird's and Keystone's own test data, and
+  has not met a real display yet.
+- [ ] Read the remaining record types if a device needs them: `output-descriptor`
+  and `account-descriptor` (BCR-2023-010, -019), Keystone's `crypto-multi-accounts`,
+  and the JSON with `bip44`, `bip49` and `bip84` accounts that Passport shows for
+  Sparrow. They are refused today.
+
 ## Hardware wallets over USB
 
 - [ ] Read a Ledger and a BitBox02 on physical devices on macOS, Linux and
@@ -929,6 +941,17 @@ projections stay Python. Progress and remaining work for this slice:
 - [x] Read CoinTracking's and Blockpit's fees as each tool's help defines them
   ([fees in these exports](docs/reference/imports.md#fees-in-these-exports)), in
   the importers, the comparison and the exports.
+- [x] Compare a CoinTracking or Blockpit export with the book in every crypto
+  asset ([opt-in](docs/reference/imports.md#other-crypto-assets-in-the-comparison),
+  #1060).
+- [ ] Confirm with a real CoinTracking export whether it writes the site's
+  numbered codes (`SOL2`, `DOT2`, `UNI2`). Then map them once in the
+  CoinTracking reader, so import and comparison agree.
+- [ ] Read the Bitcoin comparison through the importer in its `bitcoin` scope
+  and delete the second reader (`normalize` in `cross_check_csv.rs`, about 350
+  lines). It changes messages in frozen goldens, so it needs owner approval.
+  It also ends a wrong value there: a Bitcoin fee on another coin's trade
+  takes that coin's Sell Value.
 - [ ] Confirm both fee readings with a real CoinTracking and a real Blockpit
   export, and decide whether opening a book should repair or hold earlier
   CoinTracking imports, as it does for Ledger Live and Phoenix sends. Today

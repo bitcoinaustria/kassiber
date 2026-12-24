@@ -41,6 +41,7 @@ members = [
   "crates/pydecimal",
   "crates/pyjson",
   "crates/pytext",
+  "crates/qr-frames",
   "crates/runtime",
   "crates/tax-countries",
   "crates/test-support",

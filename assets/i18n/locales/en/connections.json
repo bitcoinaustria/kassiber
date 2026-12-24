@@ -996,11 +996,11 @@
   "scanner": {
     "title": "Scan wallet export",
     "scanTitle": "Scan {{title}}",
-    "description": "Scan an output descriptor, xpub-family export, or BBQR sequence from a wallet display.",
+    "description": "Scan a descriptor, an extended public key or an animated QR code from a wallet display.",
     "mode": {
       "auto": "Auto",
       "single": "Single QR",
-      "bbqr": "BBQR"
+      "animated": "Animated"
     },
     "status": {
       "startingCamera": "Starting camera.",
@@ -1009,9 +1009,9 @@
       "cameraUnavailable": "Camera unavailable.",
       "walletScanned": "Wallet QR scanned.",
       "scanFailed": "Scan failed.",
-      "bbqrFrames": "BBQR {{received}} / {{total}} frames scanned.",
-      "bbqrComplete": "BBQR complete: {{received}} / {{total}} frames scanned.",
-      "lookingBbqr": "Looking for BBQR frames.",
+      "frames": "{{received}} / {{total}} frames scanned.",
+      "complete": "Complete: {{received}} / {{total}} frames scanned.",
+      "lookingAnimated": "Looking for an animated QR code.",
       "lookingSingle": "Looking for a single QR.",
       "lookingWallet": "Looking for a wallet QR."
     },
@@ -1019,30 +1019,20 @@
       "ready": "Ready to use",
       "cameraBlocked": "Camera blocked",
       "startingCamera": "Starting camera",
-      "bbqrProgress": "BBQR {{received}}/{{total}}",
-      "collectingBbqr": "Collecting BBQR",
+      "progress": "Frames {{received}}/{{total}}",
+      "collectingFrames": "Collecting frames",
       "scanningQr": "Scanning QR",
       "scanningWallet": "Scanning wallet QR"
     },
-    "bbqrType": "BBQR type {{type}}",
+    "frames": "Frames scanned",
     "cameraFallback": "Camera {{index}}",
     "scannedNote": "Wallet material scanned. Review the pasted field after applying it.",
     "couldNotStart": "Could not start the camera.",
     "couldNotSwitch": "Could not switch camera.",
     "useScannedText": "Use scanned text",
     "messages": {
-      "emptyFrame": "Empty QR frame ignored.",
-      "waitingBbqr": "Waiting for a BBQR frame.",
-      "bbqrInSingle": "BBQR frame seen; switch to Auto or BBQR to collect it.",
-      "hex": "Could not decode BBQR HEX payload.",
-      "base32": "Could not decode BBQR Base32 payload.",
-      "base32Padding": "Could not decode BBQR Base32 padding bits.",
-      "malformed": "Could not decode malformed BBQR frames.",
-      "empty": "The scanned BBQR payload was empty.",
-      "inflate": "Could not decompress the BBQR payload.",
-      "notUtf8": "The scanned BBQR payload is not valid UTF-8 text.",
-      "unsupportedEncoding": "BBQR encoding {{encoding}} is not supported.",
-      "notWalletMaterial": "BBQR type {{type}} is not a wallet export or descriptor.",
+      "waitingFrames": "Waiting for an animated QR code.",
+      "framesInSingle": "This is an animated QR code. Switch to Auto to collect it.",
       "cameraNotFound": "Camera not found.",
       "cameraDenied": "Camera access was denied. Allow Kassiber to use the camera in System Settings."
     }
@@ -1070,6 +1060,16 @@
     "save": "Save wallet",
     "choose": "Choose an account by its script and first address.",
     "invalid": "Could not read this export. Check the book network and use a public descriptor, BSMS record, account key or a single QR image.",
+    "frames": "QR code content",
+    "refused": {
+      "not_a_wallet": "This QR code does not hold a public Bitcoin wallet Kassiber can read.",
+      "private_key": "This QR code holds a private key. Kassiber did not keep it. Export the public account instead.",
+      "cosigner_key": "This QR code holds one key of a multisig wallet. Export the whole wallet from the app that created it.",
+      "mixed_frames": "These frames belong to different QR codes. Start again with one export.",
+      "too_large": "This export is too large.",
+      "missing_frames": "Some frames are missing. Scan the animated QR code or put all its frames into one text file.",
+      "unreadable": "This QR code is damaged or uses an unknown format. Show the export again."
+    },
     "hidden": "Turn off privacy mode to import a wallet."
   },
   "add": {
@@ -3011,6 +3011,7 @@
       "notFound": "{{device}} not found. Connect it, unlock it and try again.",
       "multiple": "More than one {{device}} is connected. Leave only one connected.",
       "busy": "Could not open {{device}}. Close other wallet apps and check the USB permissions.",
+      "pending": "Your {{device}} still has an earlier request open. Answer it there or reconnect the device, then try again.",
       "app": "Unlock your {{device}} and open the Bitcoin app. Use Bitcoin Test for a test network.",
       "refused": "The request was declined on your {{device}}.",
       "network": "{{device}} or this book uses another Bitcoin network. Check both and try again.",

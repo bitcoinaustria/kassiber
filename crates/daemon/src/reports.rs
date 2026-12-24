@@ -780,7 +780,7 @@ mod tests {
 
     #[test]
     fn cross_check_daemon_preserves_uploaded_bytes_and_registration() {
-        let args = kassiber_pytext::loads(r#"{"tool":"cointracking","filename":"history.csv","source_bytes_base64":"YQ==","wallets":["cold"],"year":2024,"tool_sources":["Exchange"],"include_tool_wallets":true}"#).unwrap();
+        let args = kassiber_pytext::loads(r#"{"tool":"cointracking","filename":"history.csv","source_bytes_base64":"YQ==","wallets":["cold"],"year":2024,"tool_sources":["Exchange"],"include_tool_wallets":true,"include_other_assets":true}"#).unwrap();
         for kind in ["ui.reports.cross_check", "ui.reports.export_cross_check"] {
             assert!(KINDS.contains(&kind));
             assert_eq!(cross_check_args(Some(&args)).unwrap(), args);

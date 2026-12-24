@@ -170,9 +170,8 @@ kassiber-provider-broker
 rune accessibility cpu-boot dbus devtools layer-effects macos-standard-menus metal-backend metal-wgsl-compiler native-file-dialog native-surface partial-damage png retained-paint svg svg-raster text-edit tooling wayland-csd-frame x11
 rune-kit
 rune-notify
-# Graph vertex uploads, BBQR raw-DEFLATE decoder and macOS camera queue.
+# Graph vertex uploads and macOS camera queue.
 bytemuck derive
-miniz_oxide
 # Desktop descriptor QR encoding with no optional features or transport.
 qr_code
 # Public account keys over USB HID. Its HTTP client (jade), serial ports (specter)
@@ -181,6 +180,12 @@ async-hwi bitbox coldcard ledger
 # Offline, sandboxed public Bitcoin export reader.
 image png jpeg
 quircs
+# Animated QR codes of public exports: BC-UR parts, CBOR and BBQR's raw DEFLATE.
+# Pure computation without I/O.
+kassiber-qr-frames
+ur
+minicbor alloc
+miniz_oxide
 dispatch2
 
 # Offline WebAssembly extensions. No WASI or host imports.

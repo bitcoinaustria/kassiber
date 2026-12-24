@@ -11,7 +11,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::oneline::{Cut, line, revealed};
-use crate::ui::{ic, sensitive};
+use crate::ui::{address, ic, sensitive};
 
 /// `UTXO_PAGE_SIZE`.
 pub const PAGE: usize = 50;
@@ -492,8 +492,9 @@ fn fmt_outpoint(v: &str) -> String {
 
 /// An address or outpoint in its cell: the whole value on one line, cut in the middle by the
 /// room it gets (the column asks for its short form's width). While amounts are hidden, the
-/// short form masked, with nothing to hover. `reveal`: whole on hover while cut; off where the
-/// caller names the value on hover itself (the outpoint's button), so it has one tooltip.
+/// short form masked, with nothing to hover. `reveal`: an address, in groups and whole on hover
+/// while cut; off where the caller names the value on hover itself (the outpoint's button), so
+/// it has one tooltip.
 fn identifier(
     full: &str,
     short: String,
@@ -505,26 +506,13 @@ fn identifier(
     if hide {
         sensitive(short, style, color, true).truncate()
     } else if reveal {
-        revealed(full, Cut::Middle).font(style).color(color)
+        address::spaced(line(full, Cut::Middle), full)
+            .help_when_truncated(address::grouped(full))
+            .font(style)
+            .color(color)
     } else {
         line(full, Cut::Middle).font(style).color(color)
     }
-}
-
-fn fmt_address(v: &str) -> String {
-    if v.chars().count() <= 24 {
-        return v.to_owned();
-    }
-    let head: String = v.chars().take(12).collect();
-    let tail: String = v
-        .chars()
-        .rev()
-        .take(8)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    format!("{head}…{tail}")
 }
 
 fn location(r: &Value) -> String {
@@ -857,7 +845,7 @@ fn table(
             let named = d.labels.coin(r).map_or(0.0, |l| chars(l) * 7.0 + 8.0);
             (named + chars(&location(r)) * 6.6).min(tk.r(18.0)).max(
                 s(r, "address")
-                    .map(|a| chars(&fmt_address(a)) * 6.5 + 22.0)
+                    .map(|a| chars(&address::short(a)) * 6.5 + 22.0)
                     .unwrap_or(0.0),
             )
         })
@@ -990,7 +978,7 @@ fn table(
                     .child(
                         identifier(
                             addr,
-                            fmt_address(addr),
+                            address::short(addr),
                             tk.txs(400.0).mono(),
                             tk.muted_fg,
                             hide,
@@ -1209,7 +1197,7 @@ fn utxo_label(r: &Value, label: Option<&str>, hide: bool) -> String {
     parts.extend(label.map(|l| mask(l.to_owned())));
     parts.push(mask(location(r)));
     if let Some(a) = s(r, "address") {
-        parts.push(mask(fmt_address(a)));
+        parts.push(mask(address::short(a)));
     }
     parts.push(
         s(r, "block_time")
@@ -1287,6 +1275,26 @@ mod tests {
         rt.elements()
     }
 
+    /// The groups are drawn only: the text to select and copy is the address itself, cut to fit.
+    #[test]
+    fn a_coin_shows_its_address_in_groups_and_keeps_the_original() {
+        const LABEL: &str = "RentMarch2026ForTheOfficeInTheInnerCityPaidLateAndInTwoParts";
+        let els = render(|| {
+            let mut app = app(Privacy::Normal);
+            app.wallets.detail.labels.name(ADDRESS, LABEL);
+            app
+        });
+        let shown = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(ADDRESS))
+            .expect("the address");
+        assert!(shown.rect[2] < 400.0);
+        assert_eq!(shown.help, Some(address::grouped(ADDRESS)));
+        // The label beside it is the user's own text, not an address.
+        let label = els.iter().find(|e| e.text.as_deref() == Some(LABEL));
+        assert_eq!(label.unwrap().help.as_deref(), Some(LABEL));
+    }
+
     #[test]
     fn an_imported_label_names_the_coin_and_hides_with_it() {
         fn labelled(privacy: Privacy) -> App {
@@ -1317,6 +1325,8 @@ mod tests {
             let els = render(make);
             for e in &els {
                 for s in [&e.text, &e.label, &e.help].into_iter().flatten() {
+                    // Addresses are drawn in groups of four.
+                    let s = s.replace(' ', "");
                     assert!(
                         !s.contains(ADDRESS) && !s.contains(TXID) && !s.contains("Receive"),
                         "{:?} gives a whole identifier away: {s}",
@@ -1324,6 +1334,7 @@ mod tests {
                     );
                 }
                 if let Some(h) = &e.help {
+                    let h = h.replace(' ', "");
                     assert!(
                         !h.contains(&TXID[..8]) && !h.contains(&ADDRESS[..12]),
                         "{:?} hovers an identifier: {h}",
