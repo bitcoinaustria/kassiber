@@ -197,3 +197,59 @@ fn a_one_to_many_manual_link_applies_as_planned_whatever_ids_its_pairs_draw() {
         }
     }
 }
+
+/// Each pair is fine on its own, but both pass through one wallet whose network
+/// nobody named. Together they would join two networks, so a batch refuses them
+/// as linking one after the other does.
+#[test]
+fn a_batch_checks_the_routes_its_pairs_form_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = Book::create(dir.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(
+        "INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2025-01-01');
+         INSERT INTO profiles(id,workspace_id,label,fiat_currency,created_at) VALUES('p','w','Book','EUR','2025-01-01');
+         INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+           ('main','w','p','A','descriptor','{\"network\":\"main\"}','2025-01-01'),
+           ('test','w','p','B','descriptor','{\"network\":\"test\"}','2025-01-01'),
+           ('shared','w','p','C','custom','{}','2025-01-01');
+         WITH net(i,name) AS (VALUES(1,'main'),(2,'test')), leg(side,direction) AS (VALUES(0,'outbound'),(1,'inbound'))
+         INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,occurred_at,direction,asset,amount,fee,raw_json,created_at)
+         SELECT direction||'-'||name,'w','p',iif(side,'shared',name),direction||name,printf('%064x',2*i+side),
+             '2025-03-10T09:00:00Z',direction,'BTC',100000000+i,0,
+             json_object('provider','boltz','swap_id','s'||i,'flow','chain','network',name,'chain','bitcoin',
+               'txid',printf('%064x',2*i+side),'send_txid',printf('%064x',2*i),'receive_txid',printf('%064x',2*i+1),
+               'send_amount_msat',100000000+i,'receive_amount_msat',100000000+i),'2025-03-10'
+         FROM net CROSS JOIN leg;",
+    )
+    .unwrap();
+    let pair = |network: &str| {
+        dict([
+            ("out_transaction_id", s(format!("outbound-{network}"))),
+            ("in_transaction_id", s(format!("inbound-{network}"))),
+            ("pair_kind", s("chain-swap")),
+            ("policy", s("carrying-value")),
+            ("reason", s("Exact")),
+        ])
+    };
+    let link = |batch: &[Value]| {
+        let draws = Draws::ascending();
+        kassiber_transfers::pairing::link_exact_batch(conn, &scope(), batch, "user", &draws)
+    };
+    let refused = link(&[pair("main"), pair("test")]).unwrap_err();
+    assert_eq!(refused.code, "custody_component_incomplete");
+    let details = kassiber_pyjson::dumps(
+        refused.details.as_ref().unwrap(),
+        &kassiber_pyjson::Options::new(),
+    )
+    .unwrap();
+    assert!(
+        details.contains("custody_network_scope_laundering"),
+        "{details}"
+    );
+    let stored: i64 = conn
+        .query_row("SELECT count(*) FROM custody_components", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(stored, 0);
+    assert_eq!(link(&[pair("test")]).unwrap().len(), 1);
+}
