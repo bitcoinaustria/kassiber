@@ -2,6 +2,7 @@
 pub(super) mod export;
 pub(super) mod exposure;
 use super::{App, El, I, Reply, Tab, TextEdit, Tk, Tx, Value, col, json, row, t, text, tr, ui};
+use crate::ui::oneline::{Cut, revealed};
 use crate::{app::Ticket, i18n::tc, ui::button::Variant};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -252,6 +253,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     } else {
         s.page = Some(r.data.clone());
     }
+    super::labels::ask(a, &r.data["rows"]);
 }
 
 fn csv(v: &Value, count: usize) -> Option<String> {
@@ -515,7 +517,7 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
             .child(nav);
     }
     let theme = tk.clone();
-    let revision = report.map(|s| s.revision);
+    let revision = (report.map(|s| s.revision), a.wallets.detail.labels.revision);
     let list = col()
         .key(format!("wa-list-{serial}-{filter:?}"))
         .w_full()
@@ -561,19 +563,6 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
                 }),
         );
     card.child(ui::card(tk).child(head).child(list)).child(nav)
-}
-
-/// Group the displayed glyphs while selection, copy and export retain the raw bytes.
-fn address_text(address: &str) -> El {
-    let line = text(address.to_owned());
-    if address.len() > 150 || !address.bytes().all(|c| c.is_ascii_alphanumeric()) {
-        return line;
-    }
-    line.replace_ranges(
-        (4..address.len())
-            .step_by(4)
-            .map(|i| (i..i + 1, format!(" {}", &address[i..i + 1]))),
-    )
 }
 
 fn address_row(
@@ -629,15 +618,25 @@ fn address_row(
             .color(tk.muted_fg)
             .w(tk.r(6.3)),
     );
-    let mut middle = col().grow(1.).w(0.).min_w(0.).gap(tk.r(0.27)).child(
-        address_text(addr)
+    let label = a.wallets.detail.labels.of(addr);
+    let mut middle = col().grow(1.).w(0.).min_w(0.).gap(tk.r(0.27));
+    if let Some(label) = label {
+        middle = middle.child(
+            revealed(label, Cut::End)
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .key(format!("wa-label-{branch}-{index}")),
+        );
+    }
+    middle = middle.child(
+        crate::ui::address::text(addr)
             .font(rune::TextStyle::new(tk.r(0.81), 450.).mono().lh(tk.r(1.2)))
-            .color(if r["outputs"] == 0 {
+            .color(if r["outputs"] == 0 || label.is_some() {
                 tk.muted_fg
             } else {
                 tk.fg
             })
-            .wrap_anywhere()
+            .wrap()
             .w_full(),
     );
     if !wide {
@@ -726,6 +725,36 @@ mod tests {
             assert_eq!(parse_index(text), None);
         }
         assert_eq!(target(&State::default()), Some(0));
+    }
+
+    #[test]
+    fn a_found_address_opens_its_wallet_at_that_index() {
+        let mut a = quiet_app();
+        a.prefs.privacy = crate::app::Privacy::Normal;
+        a.onboarding.identity = Some(Default::default());
+        let book = json!({"connections":[
+            {"id":"w","label":"Savings","kind":"descriptor","chain":"bitcoin"},
+            {"id":"list","label":"Old addresses","kind":"address","chain":"bitcoin"}
+        ]});
+        let book = crate::scene_reply(book, None);
+        a.reads.insert("ui.overview.snapshot".into(), book);
+        super::super::open_address(&mut a, "w", Some(612));
+        assert_eq!(a.route.path(), "/connections/w");
+        assert_eq!(a.wallets.detail.tab, Tab::Addresses);
+        assert_eq!(a.wallets.detail.addresses.input.text, "612");
+        let starts = a.wallets.detail.addresses.pages.each_ref().map(|p| p.start);
+        assert_eq!(starts, [612, 612]);
+        assert!(
+            a.sent
+                .iter()
+                .any(|(kind, args)| kind == KIND && args["index"] == 612)
+        );
+        // An address list has no such tab, a retired key no such index: the coins show the label.
+        for (id, index) in [("list", Some(3)), ("w", None)] {
+            super::super::open_address(&mut a, id, index);
+            assert_eq!(a.wallets.detail.wallet, id);
+            assert_eq!(a.wallets.detail.tab, Tab::Coins);
+        }
     }
 
     #[test]

@@ -14,7 +14,6 @@
 //! the panel also asks its wallet's own backend for missing amounts (`lookup: "wallet_backend"`,
 //! see `auto`), which the daemon confines to that backend and refuses while offline.
 
-mod address;
 pub mod auto;
 mod bridge;
 mod data;

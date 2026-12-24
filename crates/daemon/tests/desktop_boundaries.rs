@@ -124,13 +124,17 @@ fn only_the_local_desktop_names_signers_and_checks_signatures() {
 }
 
 #[test]
-fn raw_transaction_bytes_are_only_for_the_local_desktop() {
-    let kind = kassiber_wallets::transaction_bytes::KIND;
-    assert!(desktop_allowlist().contains(kind));
-    assert!(supported().contains(kind));
-    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
-    assert!(kassiber_ai::get_tool(kind).is_none());
-    assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+fn raw_transaction_bytes_and_address_labels_are_only_for_the_local_desktop() {
+    for kind in [
+        kassiber_wallets::transaction_bytes::KIND,
+        kassiber_wallets::labels::KIND,
+    ] {
+        assert!(desktop_allowlist().contains(kind));
+        assert!(supported().contains(kind));
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+        assert!(kassiber_ai::get_tool(kind).is_none());
+        assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+    }
 }
 
 #[test]

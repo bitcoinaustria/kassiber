@@ -153,7 +153,7 @@ fn io_row(c: &Ctx, p: &Payload, n: &Node, side: Side, v: View) -> El {
     let reference = if !c.hide
         && let Some(value) = n.address.as_deref().filter(|v| !v.is_empty())
     {
-        super::address::text(value)
+        crate::ui::address::text(value)
             .font(tk.txs(500.).mono())
             .color(tk.fg)
             .wrap()

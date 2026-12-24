@@ -127,7 +127,6 @@ impl Frames {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wallets::add::bbqr::{Collector, ScanMode, ScanResult, process};
 
     #[test]
     fn large_descriptors_round_trip_through_the_wallet_scanner() {
@@ -137,19 +136,10 @@ mod tests {
         frames.last -= INTERVAL;
         assert!(frames.poll(&material, &mut Tx::default()));
         assert_eq!(frames.index, 1);
-        let mut state = Collector::default();
-        for index in (0..frames.count).rev() {
-            match process(&frame(material.as_bytes(), index), ScanMode::Auto, &state) {
-                ScanResult::Progress { state: next, .. } => state = next,
-                ScanResult::Complete {
-                    material: result, ..
-                } => {
-                    assert_eq!(result, material);
-                    return;
-                }
-                _ => panic!("scanner rejected descriptor frame"),
-            }
-        }
-        panic!("incomplete descriptor");
+        let all: Vec<_> = (0..frames.count)
+            .rev()
+            .map(|index| frame(material.as_bytes(), index).to_string())
+            .collect();
+        assert_eq!(kassiber_qr_frames::read(&all.join("\n")), Ok(material));
     }
 }

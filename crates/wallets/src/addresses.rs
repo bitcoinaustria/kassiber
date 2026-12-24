@@ -124,6 +124,41 @@ pub(crate) fn policy(
     })
 }
 
+/// Whether [`page`] lists this address at this index, on either branch. Retired
+/// and additional keys of the wallet have other addresses there.
+pub(crate) fn lists(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    address: &str,
+    index: u32,
+) -> Result<bool> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT config_json FROM wallets WHERE id=?1 AND profile_id=?2 AND kind='descriptor'",
+            params![wallet, profile],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(database_error)?;
+    let (Some(raw), Some((network, instance))) = (raw, network::binding(conn, profile)?) else {
+        return Ok(false);
+    };
+    let Ok(account) = policy(conn, profile, &network, instance.as_deref(), &raw) else {
+        return Ok(false);
+    };
+    let network = bdk_state::network(&network)?;
+    let address = crate::identify::address_key(address);
+    Ok([account.receive, account.change].iter().any(|branch| {
+        branch
+            .parse::<Descriptor<DescriptorPublicKey>>()
+            .ok()
+            .and_then(|keys| keys.at_derivation_index(index).ok())
+            .and_then(|key| key.address(network).ok())
+            .is_some_and(|listed| listed.to_string() == address)
+    }))
+}
+
 pub(crate) fn snapshot(
     conn: &Connection,
     id: &str,

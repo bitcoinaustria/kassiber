@@ -58,6 +58,14 @@ callers can re-render the same narrative outside the PDF. The export is
 portfolio-shaped and deliberately omits tax tables; Austrian tax PDFs remain
 the authoritative tax handoff.
 
+In `ui.reports.balance_history` and `reports balance-history`, a holding of an
+asset other than Bitcoin has `market_value: null` until the book has a price
+for it in its own currency. The summary report then leaves that period's total
+value and the unrealized gain unknown. Its Bitcoin quantity and holding age
+count BTC and L-BTC only; every asset's own quantity is in `asset_quantities`.
+Full and summary reports leave out a balance chart with unknown values, keep
+the table, and fill the msat column for Bitcoin only.
+
 `ui.reports.export_year_handoff` writes the bookkeeping year handoff workbook
 (`kassiber reports export-year-handoff`) into the managed exports directory. It
 accepts an integer `year`, plus optional `draft` (explicit watermarked draft
@@ -1084,8 +1092,11 @@ the returned `bare_key` as text with an explicit `script_type`.
 The book selects the Bitcoin environment, with mainnet for an unbound
 book. Supported inputs include public Core descriptor lists, Sparrow
 descriptor text, Specter DIY exports, BIP84 account keys with origins,
-supported watch-only Electrum files and existing native P2WSH policies
-in Caravan or Coldcard format. Plaintext BSMS records must match their
+supported watch-only Electrum files, existing native P2WSH policies
+in Caravan or Coldcard format, and the BBQR or BC-UR frames of such an
+export, one per line. A refused QR capture sets `details.reason`:
+`not_a_wallet`, `private_key`, `cosigner_key`, `mixed_frames`, `too_large`,
+`missing_frames` or `unreadable`. Plaintext BSMS records must match their
 first address and any explicit change branch. The result contains the
 network and one or more accounts with canonical public material, script,
 optional threshold, key origins and first addresses. The user selects
@@ -1612,6 +1623,23 @@ and book and takes only `wallet`, `branch`, `index` and `count` (1–20).
 It fixes `export` to false and returns the wallet, network, branch, starting
 index, tip height and rows with index, address, output count, unspent coin
 count and integer `balance_msat`. The observer epoch stays local.
+
+`ui.wallets.labels` is a desktop-only, admin-class read of the address and
+coin labels stored by `ui.metadata.bip329.import`. It requires
+`expected_scope` and exactly one other field:
+
+- `refs`: 1 to 1,000 addresses or `txid:vout` outpoints. The result's `labels`
+  holds `ref` and `label` for each one that has a label. Nothing is derived.
+- `query`: up to 160 bytes of text. `matches` holds up to eight labels that
+  contain every word, newest first, each with `ref`, `label`, the owning
+  `wallet`, the address `index` if `ui.wallets.addresses` lists the address
+  there today and, for a coin, the local `transaction` row that created it. Labels of addresses no wallet of the book
+  owns are left out. Ownership comes from the same local index as
+  `ui.wallets.identify`.
+
+Labels are returned on one line of up to 200 characters without control or
+text-direction characters. The read contacts no server and writes nothing. It
+is not an AI or MCP tool, and the desktop keeps the reply out of its shared cache.
 
 `ui.reports.preview_layout` is a scoped, read-only desktop request. It
 takes a report kind, its typed export options and a one-based page number.

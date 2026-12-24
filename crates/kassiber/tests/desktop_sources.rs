@@ -1783,6 +1783,32 @@ fn public_wallet_review_requires_scope_and_projects_only_the_checked_account() {
     assert!(!format!("{saved:?}").contains(policy));
 }
 
+#[test]
+fn a_file_of_qr_frames_is_reviewed_and_a_refusal_carries_only_its_reason() {
+    use serde_json::json;
+    let desk = Desk::new("desktop_sources_unrecorded");
+    let file = desk.base.path().join("frames.txt");
+    let policy = "wpkh(0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798)";
+    let hex: String = policy.bytes().map(|b| format!("{b:02X}")).collect();
+    let (a, b) = hex.split_at(80);
+    let args = json!({"source_file":file,"expected_scope":{"workspace_id":"w","profile_id":"p"}});
+    let ask = |frames: &str| {
+        std::fs::write(&file, frames).unwrap();
+        desk.ask("ui.wallets.read_public_export", &args.to_string())
+    };
+    let reply = ask(&format!("B$HU0201{b}\nB$HU0200{a}\n"));
+    let Some(Value::List(accounts)) = get(data(&reply), "accounts") else {
+        panic!("missing accounts: {reply:?}")
+    };
+    let checked = get(&accounts[0], "wallet_material").and_then(text).unwrap();
+    assert!(checked.starts_with(&format!("{policy}#")));
+
+    let refused = ask(&format!("B$HU0200{a}"));
+    assert_eq!(kind_of(&refused), "error");
+    let refused = format!("{refused:?}");
+    assert!(refused.contains("missing_frames") && !refused.contains(a));
+}
+
 const PUBLIC_ACCOUNT: &str = "xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz";
 
 #[test]
