@@ -157,7 +157,7 @@ const STATUSES: [&str; 5] = ["synced", "syncing", "idle", "behind", "error"];
 
 /// `kindFilterOptions`: the distinct kind categories in declaration order, then "Liquid".
 pub fn kind_options() -> Vec<&'static str> {
-    const KINDS: [&str; 27] = [
+    const KINDS: [&str; 29] = [
         "xpub",
         "address",
         "descriptor",
@@ -179,6 +179,8 @@ pub fn kind_options() -> Vec<&'static str> {
         "river",
         "bullbitcoin",
         "coinfinity",
+        "relai",
+        "traderepublic",
         "strike",
         "phoenix",
         "custom",

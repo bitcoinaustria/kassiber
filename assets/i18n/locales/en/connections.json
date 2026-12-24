@@ -1335,6 +1335,8 @@
       "coinfinityCsv": "Coinfinity CSV",
       "pocketbitcoinCsv": "Pocket Bitcoin CSV",
       "twentyonebitcoinCsv": "21bitcoin CSV",
+      "relaiCsv": "Relai CSV",
+      "traderepublicCsv": "Trade Republic transaction CSV",
       "strikeCsv": "Strike CSV",
       "bitstampCsv": "Bitstamp CSV",
       "ledgerliveCsv": "Ledger Live CSV",
@@ -2334,6 +2336,8 @@
       "strike": "In Strike: Settings → Reports → Account activity, CSV.",
       "21bitcoin": "In the 21bitcoin app: Profile → Transaction history → Export.",
       "pocketbitcoin": "In Pocket: Account → Export → CSV.",
+      "relai": "In Relai: Transactions → export (top right) → CSV, for the whole period.",
+      "traderepublic": "In the Trade Republic app: Profile → export transactions, CSV, for the whole period.",
       "coinfinity": "In Coinfinity: Orders → Export CSV.",
       "bullbitcoin": "In Bull Bitcoin: Orders → Export CSV.",
       "binance": "In Binance: Orders → Export, for the months you need.",
@@ -2610,9 +2614,17 @@
         ]
       },
       "relai": {
-        "description": "Bitcoin-only app activity import.",
+        "description": "Order CSV import for exact buy/sell execution pricing.",
         "details": [
-          "Dedicated parser is planned"
+          "Orders give the payments in your own wallet their exact price",
+          "Sync the wallet Relai pays to first, so there are payments to match"
+        ]
+      },
+      "traderepublic": {
+        "description": "Bitcoin rows of the transaction CSV with exact trade pricing.",
+        "details": [
+          "Buys, sales, savings plans and Bitcoin transfers become account activity",
+          "Cash, securities and other crypto in the file are left out"
         ]
       },
       "pocket-bitcoin": {

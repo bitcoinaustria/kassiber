@@ -1659,6 +1659,10 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-add-river", |a| scene_continue(a, "river")),
     ("wallets-add-bisq", |a| scene_continue(a, "bisq")),
+    ("wallets-add-relai", |a| scene_continue(a, "relai")),
+    ("wallets-add-traderepublic", |a| {
+        scene_continue(a, "traderepublic")
+    }),
     ("wallets-add-bullbitcoin", |a| {
         scene_continue(a, "bullbitcoin")
     }),
