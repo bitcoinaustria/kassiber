@@ -2644,6 +2644,9 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [x] Let Smart Import ask instead of refusing: every recognized export joins the
   plan, known skipped rows are counted, and each undecided file names what it
   needs ([decisions](docs/reference/smart-import.md#decisions)).
+- [ ] Plan a 50,000-row export in under 15 seconds. The cost grows with the rows
+  alone (about 0.3 ms each in a release build). What is left is reading the
+  export, normalizing it and storing it twice at confirmation.
 - [ ] Smart Import, still separate: exports inside a `.zip`, Bitfinex's trades,
   movements and ledgers as one import, and exports priced in another currency
   than the book's.

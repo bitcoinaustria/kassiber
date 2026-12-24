@@ -1080,8 +1080,8 @@
   {
     "id": "W-json-raw-null",
     "file": "crates/wallets/src/file_import/generic_json.rs",
-    "find": "get(record, \"raw_json\")\n        .filter(|v| **v != Py::Null)\n        .unwrap_or(record);\n    // Invalid opaque text",
-    "replace": "get(record, \"raw_json\")\n        .unwrap_or(record);\n    // Invalid opaque text",
+    "find": "    get(record, \"raw_json\")\n        .filter(|v| **v != Py::Null)\n        .unwrap_or(record)\n}",
+    "replace": "    get(record, \"raw_json\")\n        .unwrap_or(record)\n}",
     "expect_failing": [
       "python_file_import_vectors"
     ],
@@ -1200,8 +1200,8 @@
   {
     "id": "W-json-unicode-bind",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "generic_json::text_bindings(original, &record.fields)",
-    "replace": "generic_json::text_bindings(&Py::Null, &record.fields)",
+    "find": "generic_json::text_bindings(\n            original,",
+    "replace": "generic_json::text_bindings(\n            &Py::Null,",
     "expect_failing": [
       "python_file_import_vectors"
     ],

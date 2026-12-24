@@ -231,9 +231,12 @@ pub fn execute(
                 "format_match": !fed.is_empty(), "formats": fed})
         })
         .collect();
+    let prepared = import::PreparedOnce::on(&copy)?;
     let trial = WriteLock::begin(&copy, "inbox_trial").map_err(database_error)?;
     let draft = plan::draft(&trial, (&workspace, profile), &choices, &scan.files, ready)?;
     trial.rollback().map_err(database_error)?;
+    drop(prepared);
+    drop(copy);
     let Draft {
         steps,
         items,
@@ -296,7 +299,6 @@ pub fn execute(
     if !remaining.is_empty() {
         return Err(stale("not_planned"));
     }
-    drop(copy);
     let lock = WriteLock::begin(live, "inbox_batch").map_err(database_error)?;
     if revision(&lock, profile)?.1 != version {
         return Err(stale("book_changed"));

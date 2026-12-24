@@ -3,7 +3,7 @@
 //! chat, database, OCR provider or sync backend participates in detection.
 use super::{
     assets, btcpay, bull_wallet, coinosv3, csv, exchange_api, ledger, normalize, platform_csv,
-    river, tax_platform, wasabi, workbook, Format,
+    repeat, river, tax_platform, wasabi, workbook, Format, Record,
 };
 use kassiber_envelope::AppError;
 #[cfg(unix)]
@@ -48,6 +48,8 @@ const MAX_COLUMNS: usize = 256;
 const MAX_CELLS: usize = 2_000_000;
 /// Every row repeats the headings while a reader works on it.
 const MAX_HEADINGS: usize = 64 * 1024 * 1024;
+/// Normalized rows one request holds at a time, across its files.
+const MAX_KEPT: usize = 60_000;
 /// Rows of title or notes an export may carry above its headings.
 const MAX_TITLE_ROWS: usize = 20;
 
@@ -66,7 +68,8 @@ struct Candidate {
     /// The provider's reader splits the file itself the same way.
     native: bool,
     crypto: bool,
-    parsed: Vec<csv::Row>,
+    /// What an import would read and store, where the export can be planned.
+    reading: Option<Reading>,
     table_hash: Option<[u8; 32]>,
 }
 impl Candidate {
@@ -113,31 +116,58 @@ struct Input<'a> {
 /// One export as its provider's reader understands it.
 pub(super) struct Reading {
     pub(super) rows: Vec<csv::Row>,
+    /// The rows an import may store, normalized, with their position among
+    /// `rows`. Bull Bitcoin's reader also returns rows it only counts.
+    pub(super) records: Vec<Normal>,
+    format: Format,
+    /// The assets the rows were read for.
+    scope: assets::Scope,
     pub(super) tally: Option<assets::Tally>,
     voided: Vec<kassiber_pyjson::PyStr>,
     /// Source rows the reader knowingly does not book, by reason.
     pub(super) left_out: BTreeMap<&'static str, i64>,
 }
 
+/// One normalized row and what its evidence says, worked out once.
+pub(super) struct Normal {
+    /// Its position among the read rows.
+    pub(super) at: usize,
+    pub(super) record: Record,
+    pub(super) proof: Option<repeat::Proof>,
+    pub(super) account: String,
+}
+
 impl Reading {
-    /// The parts of a format that reads the wallet's asset scope.
-    pub(super) fn scoped(self) -> super::ScopedLoad {
-        (self.rows, self.tally, self.voided)
+    /// Normalizes the rows once. Everything after this works on the records.
+    pub(super) fn normalized(mut self) -> Result<Self, AppError> {
+        self.records = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.data[bull_wallet::MARK]["skip"].is_null())
+            .map(|(at, row)| {
+                let record = normalize(row)?;
+                let (proof, account) = repeat::receipt(self.format, &record.fields);
+                Ok(Normal {
+                    at,
+                    record,
+                    proof,
+                    account,
+                })
+            })
+            .collect::<Result<_, AppError>>()?;
+        Ok(self)
     }
+}
 
-    pub(super) fn is_bookable(row: &csv::Row) -> bool {
-        row.data[bull_wallet::MARK]["skip"].is_null()
-    }
-
-    /// The rows an import may store; Bull Bitcoin's reader also returns rows
-    /// it only counts.
-    fn bookable(&self) -> impl Iterator<Item = &csv::Row> {
-        self.rows.iter().filter(|row| Self::is_bookable(row))
-    }
-
-    fn into_bookable(self) -> Vec<csv::Row> {
-        self.rows.into_iter().filter(Self::is_bookable).collect()
-    }
+/// The rows of a reading that one import stores, without the plan's repeats.
+pub(super) struct Load {
+    pub(super) rows: Vec<csv::Row>,
+    pub(super) tally: Option<assets::Tally>,
+    pub(super) voided: Vec<kassiber_pyjson::PyStr>,
+    /// The normalized rows, in step with `rows`; `None` leaves that and the
+    /// repeats to the import.
+    pub(super) records: Option<Vec<Record>>,
 }
 
 /// Inspection, plan and import share this one mapping to the providers'
@@ -219,6 +249,9 @@ fn read(
         tally.leave("other", count as i64 - rows.len() as i64 - known);
     }
     Ok(Reading {
+        records: vec![],
+        format,
+        scope: scope.unwrap_or_default(),
         left_out: tally.left_out().clone(),
         tally: Some(tally),
         rows,
@@ -239,6 +272,12 @@ pub(super) struct SelectedFile {
     companion: Option<String>,
     /// Read rows, by position, that the book or an earlier file already has.
     repeats: std::collections::BTreeSet<usize>,
+    /// The export as it was last read, so that a request reads and normalizes
+    /// a file once.
+    reading: Option<Reading>,
+    /// Whether the reading stays until the request ends. Beyond
+    /// [`MAX_KEPT`] rows a file is read again instead of held in memory.
+    keep: bool,
 }
 
 impl SelectedFile {
@@ -274,6 +313,50 @@ impl SelectedFile {
             table: self.table.as_deref(),
         };
         read(self.format, input, target)
+    }
+
+    /// The normalized export for one asset scope: the reading at hand, or a
+    /// fresh one.
+    pub(super) fn take_reading(&mut self, scope: assets::Scope) -> Result<Reading, AppError> {
+        match self.reading.take() {
+            Some(reading) if reading.scope == scope || !self.format.scoped() => Ok(reading),
+            _ => self
+                .read(Some(tax_platform::Target { scope, wallet: "" }))?
+                .normalized(),
+        }
+    }
+
+    /// What the import into a wallet of `target` stores.
+    pub(super) fn load(&self, target: tax_platform::Target<'_>) -> Result<Load, AppError> {
+        // Bull Bitcoin's wallet history is routed by what the book holds
+        // before it is normalized.
+        let kept = self.reading.as_ref().filter(|reading| {
+            (reading.scope == target.scope || !self.format.scoped())
+                && self.format != Format::BullWallet
+        });
+        let Some(reading) = kept else {
+            let Reading {
+                rows,
+                tally,
+                voided,
+                ..
+            } = self.read(Some(target))?;
+            return Ok(Load {
+                rows,
+                tally,
+                voided,
+                records: None,
+            });
+        };
+        let kept = |at: &usize| !self.repeats.contains(at);
+        let rows = (0..).zip(&reading.rows).filter(|(at, _)| kept(at));
+        let records = reading.records.iter().filter(|row| kept(&row.at));
+        Ok(Load {
+            rows: rows.map(|(_, row)| row.clone()).collect(),
+            records: Some(records.map(|row| row.record.clone()).collect()),
+            tally: reading.tally.clone(),
+            voided: reading.voided.clone(),
+        })
     }
 
     pub(super) fn without_repeats(&self, rows: Vec<csv::Row>) -> Vec<csv::Row> {
@@ -313,6 +396,8 @@ struct Scan {
     remaining: u64,
     entries: usize,
     truncated: bool,
+    /// Rows of the readings held for the plan.
+    kept: usize,
     deadline: Instant,
     batch: Option<BTreeMap<usize, SelectedFile>>,
     /// The file wanted for its own review, and that file once read.
@@ -361,6 +446,7 @@ impl Scan {
             remaining: MAX_BATCH,
             entries: 0,
             truncated: false,
+            kept: 0,
             deadline: Instant::now() + BUDGET,
             batch: batch.then(BTreeMap::new),
             wanted: None,
@@ -580,10 +666,10 @@ impl Scan {
                     plannable: item.reason == "choose_timezone",
                     inspected: None,
                 };
-                if item.status == "ready" {
+                if let Some(reading) = &item.reading {
                     match self
                         .overlap
-                        .inspect(item.format, &item.parsed, self.deadline)
+                        .inspect(item.format, &reading.records, self.deadline)
                     {
                         Ok(inspected) => {
                             source.plannable = true;
@@ -604,6 +690,9 @@ impl Scan {
             }
         }
         if let Some(batch) = &mut self.batch {
+            let rows = item.reading.as_ref().map_or(0, |read| read.rows.len());
+            let keep = self.kept + rows <= MAX_KEPT;
+            self.kept += if keep { rows } else { 0 };
             batch.insert(
                 index,
                 SelectedFile {
@@ -617,6 +706,8 @@ impl Scan {
                     crypto: item.crypto,
                     companion: None,
                     repeats: Default::default(),
+                    reading: item.reading.filter(|_| keep),
+                    keep,
                 },
             );
         }

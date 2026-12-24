@@ -5,8 +5,9 @@
 //! An exact repeat is left out by itself. Rows that only partly agree are the
 //! user's to decide; if they take the file, a row that moves the same coins
 //! still stays out and only a different movement is imported.
-use super::super::{csv, query_fields, string, text, Connection, Fields, Format, Record};
+use super::super::{csv, query_fields, string, text, Connection, Format};
 use super::overlap::{slot, Reference, Slot, Terms};
+use super::Normal;
 use kassiber_envelope::AppError;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -66,23 +67,14 @@ impl Claims {
                 string(&fields, "wallet_kind").as_str(),
                 "descriptor" | "silent-payment" | "xpub"
             );
-            claims.add(&wallet, None, &format, &fields, observed);
+            if let Some(terms) = Terms::of(&format, &fields) {
+                claims.add(&wallet, None, slot(&fields), terms, observed);
+            }
         }
         Ok(claims)
     }
 
-    fn add(
-        &mut self,
-        wallet: &str,
-        file: Option<usize>,
-        format: &str,
-        fields: &Fields,
-        observed: bool,
-    ) {
-        let slot = slot(fields);
-        let Some(terms) = Terms::of(format, fields) else {
-            return;
-        };
+    fn add(&mut self, wallet: &str, file: Option<usize>, slot: Slot, terms: Terms, observed: bool) {
         let at = self.legs.len();
         if let Some(identity) = terms.identity(&slot) {
             self.identities.entry(identity).or_default().push(at);
@@ -103,11 +95,13 @@ impl Claims {
         wallet: &str,
         file: usize,
         format: Format,
-        records: &[(usize, Record)],
+        records: &[Normal],
         repeats: &BTreeSet<usize>,
     ) {
-        for (_, record) in records.iter().filter(|(at, _)| !repeats.contains(at)) {
-            self.add(wallet, Some(file), format.name(), &record.fields, false);
+        for row in records.iter().filter(|row| !repeats.contains(&row.at)) {
+            if let Some(terms) = Terms::read(format, row) {
+                self.add(wallet, Some(file), slot(&row.record.fields), terms, false);
+            }
         }
     }
 
@@ -146,15 +140,15 @@ impl Claims {
         destination: &str,
         format: Format,
         rows: &[csv::Row],
-        records: &[(usize, Record)],
+        records: &[Normal],
         decided: bool,
     ) -> Repeats {
         let mut found = Repeats::default();
         let incoming: Vec<(usize, Slot, Terms)> = records
             .iter()
-            .filter_map(|(at, record)| {
-                let terms = Terms::of(format.name(), &record.fields)?;
-                Some((*at, slot(&record.fields), terms))
+            .filter_map(|row| {
+                let terms = Terms::read(format, row)?;
+                Some((row.at, slot(&row.record.fields), terms))
             })
             .collect();
         let elsewhere = |legs: Option<&Vec<usize>>| -> Vec<usize> {
@@ -227,10 +221,10 @@ impl Claims {
         // Half a swap is a sale or purchase that never happened: its legs
         // stay out together, once the user has decided.
         let mut swaps = BTreeMap::<String, Vec<usize>>::new();
-        for (at, _) in records {
-            let reference = text(&rows[*at].data, "swap_ref");
+        for &Normal { at, .. } in records {
+            let reference = text(&rows[at].data, "swap_ref");
             if !reference.is_empty() {
-                swaps.entry(reference).or_default().push(*at);
+                swaps.entry(reference).or_default().push(at);
             }
         }
         for legs in swaps.into_values() {

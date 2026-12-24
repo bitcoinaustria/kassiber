@@ -556,6 +556,21 @@ pub(super) fn reconcile(
         )
         .map_err(database_error)?;
     let mut reconciled = Vec::new();
+    // Where the result lists each transaction, so that no row searches it.
+    let mut listed = BTreeMap::<String, Vec<(usize, usize)>>::new();
+    for (bucket, (key, values)) in result.iter().enumerate() {
+        if !["inserted_records", "updated_records"].contains(key) {
+            continue;
+        }
+        if let Py::List(values) = values {
+            for (at, row) in values.iter().enumerate() {
+                if let Some(Py::Str(id)) = kassiber_envelope::get(row, "transaction_id") {
+                    let id = id.as_str().unwrap_or_default().to_owned();
+                    listed.entry(id).or_default().push((bucket, at));
+                }
+            }
+        }
+    }
     let (provider, slug, _) = request.format.provider();
     let mut excluded = 0;
     for (r, (existing, status)) in records.iter().zip(matches) {
@@ -615,15 +630,9 @@ pub(super) fn reconcile(
             );
         }
         let mut changed = false;
-        for (bucket, values) in result
-            .iter_mut()
-            .filter(|(k, _)| ["inserted_records", "updated_records"].contains(k))
-        {
-            let _ = bucket;
-            if let Py::List(values) = values {
-                for row in values.iter_mut().filter(|row| {
-                    kassiber_envelope::get(row, "transaction_id") == Some(&s(id.as_str()))
-                }) {
+        for &(bucket, at) in listed.get(&id).into_iter().flatten() {
+            if let Py::List(values) = &mut result[bucket].1 {
+                if let Some(row) = values.get_mut(at) {
                     changed = true;
                     set(row, "status", s(*status));
                     set(row, "excluded", Py::Bool(true));

@@ -58,7 +58,7 @@ use kassiber_envelope::{dict, s, AppError};
 use kassiber_pydecimal::{Context, Decimal, DecimalError, Rounding};
 use kassiber_pyjson::Value as Py;
 use kassiber_store::rusqlite::{
-    params, params_from_iter, types::Value as Sql, Connection, OptionalExtension,
+    config::DbConfig, params, params_from_iter, types::Value as Sql, Connection, OptionalExtension,
 };
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
@@ -785,14 +785,19 @@ fn normalize_labeled(input: &csv::Row, label: &str, generic: bool) -> Result<Rec
 }
 fn normalize_row(input: &csv::Row, label: &str, generic: bool) -> Result<Record, AppError> {
     if let Some(original) = &input.original {
-        let mut prepared = generic_json::prepare(original)?;
+        let evidence = generic_json::raw(generic_json::evidence(original));
+        let mut prepared = generic_json::prepare(original, &evidence)?;
         if let (Some(stated), Some(object)) = (
             input.data.get(fee_convention::FILE_STATEMENT),
             prepared.data.as_object_mut(),
         ) {
             object.insert(fee_convention::FILE_STATEMENT.into(), stated.clone());
         }
-        let mut record = normalize_row(&prepared, label, generic)?;
+        let (evidence, evidence_error) = match evidence {
+            Ok(evidence) => (Some(evidence), None),
+            Err(error) => (None, Some(error)),
+        };
+        let mut record = normalize_values(&prepared, evidence, label, generic)?;
         for key in ["kind", "description", "counterparty"] {
             match generic_json::metadata(original, key) {
                 Ok(value) => {
@@ -809,11 +814,24 @@ fn normalize_row(input: &csv::Row, label: &str, generic: bool) -> Result<Record,
                 }
             }
         }
-        record
-            .binding_errors
-            .extend(generic_json::text_bindings(original, &record.fields));
+        record.binding_errors.extend(generic_json::text_bindings(
+            original,
+            &record.fields,
+            evidence_error,
+        ));
         return Ok(record);
     }
+    normalize_values(input, None, label, generic)
+}
+
+/// [`normalize_row`] of a row whose values are text. `evidence` is what
+/// [`generic_json::raw`] gives for its `raw_json`, where the caller has it.
+fn normalize_values(
+    input: &csv::Row,
+    evidence: Option<(String, Json)>,
+    label: &str,
+    generic: bool,
+) -> Result<Record, AppError> {
     let row = &input.data;
     let amount_special = special(&text(row, "amount"));
     let amount = if amount_special.is_some() {
@@ -956,24 +974,29 @@ fn normalize_row(input: &csv::Row, label: &str, generic: bool) -> Result<Record,
             "'<' not supported between instances of 'NoneType' and 'str'",
         ));
     }
-    let supplied_raw = if let Some(raw) = row.get("raw_json").filter(|v| !v.is_null()) {
-        raw.clone()
-    } else {
-        let mut raw = row.clone();
-        raw.as_object_mut()
-            .unwrap()
-            .remove(fee_convention::FILE_STATEMENT);
-        if let Some(rest) = &input.rest {
-            raw.as_object_mut()
-                .unwrap()
-                .insert("null".into(), json!(rest));
+    let (raw_json, raw) = match evidence {
+        Some(evidence) => evidence,
+        None => {
+            let supplied_raw = if let Some(raw) = row.get("raw_json").filter(|v| !v.is_null()) {
+                raw.clone()
+            } else {
+                let mut raw = row.clone();
+                raw.as_object_mut()
+                    .unwrap()
+                    .remove(fee_convention::FILE_STATEMENT);
+                if let Some(rest) = &input.rest {
+                    raw.as_object_mut()
+                        .unwrap()
+                        .insert("null".into(), json!(rest));
+                }
+                raw
+            };
+            let supplied_raw = supplied_raw
+                .as_str()
+                .map_or_else(|| config::stored_json(&supplied_raw), str::to_owned);
+            generic_json::raw(&Py::from(supplied_raw.as_str()))?
         }
-        raw
     };
-    let supplied_raw = supplied_raw
-        .as_str()
-        .map_or_else(|| config::stored_json(&supplied_raw), str::to_owned);
-    let (raw_json, raw) = generic_json::raw(&Py::from(supplied_raw.as_str()))?;
     let (raw_json, raw) = generic_json::stamp_provenance(label, raw_json, raw)?;
     let (raw_json, raw) = match (&own_statement, file_statement) {
         (Ok(None), Some(stated)) => fee_convention::stamp(raw_json, raw, stated)?,
@@ -2333,6 +2356,40 @@ pub enum DesktopImport {
     Samourai(samourai::Request),
 }
 
+/// Keeps cached statements prepared while an import runs. Without it SQLite
+/// plans a statement again whenever its parameters were cleared, which the
+/// statement cache does after every use: once per imported row and query. The
+/// flag only stops the planner from reading bound values, so it chooses by
+/// the schema alone. A statement keeps the way it was first prepared, so the
+/// cache starts empty on both sides. Restored when dropped.
+struct PreparedOnce<'c> {
+    conn: &'c Connection,
+    before: bool,
+}
+
+impl<'c> PreparedOnce<'c> {
+    const FLAG: DbConfig = DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG;
+
+    fn on(conn: &'c Connection) -> Result<Self, AppError> {
+        let before = conn.db_config(Self::FLAG).map_err(database_error)?;
+        if !before {
+            conn.flush_prepared_statement_cache();
+            conn.set_db_config(Self::FLAG, true)
+                .map_err(database_error)?;
+        }
+        Ok(Self { conn, before })
+    }
+}
+
+impl Drop for PreparedOnce<'_> {
+    fn drop(&mut self) {
+        if !self.before {
+            let _ = self.conn.set_db_config(Self::FLAG, false);
+            self.conn.flush_prepared_statement_cache();
+        }
+    }
+}
+
 fn run(
     conn: &Connection,
     request: Request,
@@ -2342,6 +2399,7 @@ fn run(
     reviewed: Option<&inbox::SelectedFile>,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
+    let _prepared = PreparedOnce::on(conn)?;
     let mut ids = Ids { identity, at: 0 };
     let mode = if request.format.active() {
         let mode = exchange::mode(
@@ -2423,6 +2481,8 @@ fn run(
     };
     let mut voided: Vec<kassiber_pyjson::PyStr> = vec![];
     let mut coinos = None;
+    // The records Smart Import already normalized, in step with the rows.
+    let mut normalized = None;
     let (rows, tally) = if let Some(bundle) = &bundle {
         (wasabi::rows(&bundle.records)?, None)
     } else if request.format == Format::Ledger {
@@ -2473,21 +2533,32 @@ fn run(
             wallet: &wallet.label,
         };
         let (rows, tally, ids) = match reviewed {
-            Some(file) => file.read(Some(target))?.scoped(),
+            Some(file) => {
+                let load = file.load(target)?;
+                normalized = load.records;
+                (load.rows, load.tally, load.voided)
+            }
             None => request.format.load_for_voided(&request.file, target)?,
         };
         voided = ids;
         (rows, tally)
     } else {
         match reviewed {
-            Some(file) => (file.read(None)?.rows, None),
+            Some(file) => {
+                let load = file.load(tax_platform::Target {
+                    scope: assets::Scope::Bitcoin,
+                    wallet: "",
+                })?;
+                normalized = load.records;
+                (load.rows, None)
+            }
             None => (request.format.load(&request.file)?, None),
         }
     };
     // Rows the plan found in another wallet or file stay out, by position.
-    let rows = match reviewed {
-        Some(file) => file.without_repeats(rows),
-        None => rows,
+    let rows = match (reviewed, &normalized) {
+        (Some(file), None) => file.without_repeats(rows),
+        _ => rows,
     };
     // A Bull Bitcoin wallet imports only the rows of its configured network,
     // and Lightning rows only where the book proves their network.
@@ -2514,6 +2585,8 @@ fn run(
     // a matched price refusal precedes normalization of any later row.
     let mut records = if mode == Some("relevant") {
         Vec::new()
+    } else if let Some(records) = normalized {
+        records
     } else {
         let generic = matches!(request.format, Format::Csv | Format::Json);
         rows.iter()

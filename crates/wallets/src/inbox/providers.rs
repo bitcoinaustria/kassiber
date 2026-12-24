@@ -136,7 +136,8 @@ fn provider_snapshots_match_native_rows_and_never_reopen_the_path() {
         let (original, expected_tally) = format.load_for(path, target).unwrap();
         let captured = Scan::run(&paths, true).batch.unwrap().remove(&1).unwrap();
         fs::write(path, WORDS).unwrap();
-        let (checked, tally, voided) = captured.read(Some(target)).unwrap().scoped();
+        let load = captured.load(target).unwrap();
+        let (checked, tally, voided) = (load.rows, load.tally, load.voided);
         assert_eq!(tally, expected_tally);
         assert!(voided.is_empty());
         assert_eq!(checked.len(), count);
@@ -234,7 +235,7 @@ fn skipped_rows_are_counted_and_the_rest_imports() {
     ] {
         let (item, counted) = outcome(&input);
         assert_eq!(item.status, "ready", "{input} {:?}", item.issue);
-        assert_eq!((item.parsed.len(), item.crypto), (rows, crypto), "{input}");
+        assert_eq!((item.stored(), item.crypto), (rows, crypto), "{input}");
         assert_eq!(counted, left_out.into_iter().collect(), "{input}");
     }
 }
@@ -259,7 +260,7 @@ fn unreadable_or_ambiguous_exports_are_named_and_never_planned() {
         if reason != "other" {
             assert_eq!(found, reason, "{invalid}");
         }
-        assert!(item.parsed.is_empty());
+        assert!(item.reading.is_none());
     }
     for ambiguous in [
         CT.replace("Comment", "Fee Amount"),

@@ -3,9 +3,10 @@
 //! row. Never a wallet name, an amount alone or a tax tool's exchange column.
 use super::super::{
     database_error, dec, exchange_api, fingerprint, integer_or_zero, ledgerlive, lookup,
-    query_fields, repeat, string, synthetic_csv_identity, Connection, Fields, Format, Record,
+    query_fields, repeat, string, synthetic_csv_identity, Connection, Fields, Format,
 };
 use super::overlap::Terms;
+use super::Normal;
 use kassiber_envelope::AppError;
 use kassiber_store::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
@@ -133,12 +134,13 @@ impl Prior {
     fn same_coins(
         &mut self,
         format: Format,
-        f: &Fields,
+        incoming: &Normal,
         receipts: &BTreeSet<repeat::Proof>,
     ) -> bool {
-        let Some(terms) = Terms::of(format.name(), f) else {
+        let Some(terms) = Terms::read(format, incoming) else {
             return false;
         };
+        let f = &incoming.record.fields;
         let stored = self.slots.get_mut(&Self::slot(f)).and_then(|rows| {
             rows.iter_mut().find(|row| {
                 !row.taken
@@ -156,7 +158,9 @@ impl Prior {
 }
 
 /// Whether a stored row under the same provider id agrees with the export.
-fn compatible(previous: &Fields, incoming: &Fields, format: Format) -> bool {
+fn compatible(previous: &Fields, incoming: &Normal, format: Format) -> bool {
+    let from = &incoming.account;
+    let incoming = &incoming.record.fields;
     if [
         "occurred_at",
         "amount",
@@ -171,9 +175,8 @@ fn compatible(previous: &Fields, incoming: &Fields, format: Format) -> bool {
     {
         return false;
     }
-    let from = repeat::account(format, incoming);
     let to = repeat::account(format, previous);
-    if !from.is_empty() && !to.is_empty() && from != to {
+    if !from.is_empty() && !to.is_empty() && *from != to {
         return false;
     }
     let currency = string(incoming, "fiat_currency");
@@ -201,16 +204,14 @@ fn holders(
     conn: &Connection,
     profile: &str,
     format: Format,
-    fields: &Fields,
+    incoming: &Normal,
 ) -> Result<BTreeSet<String>, AppError> {
-    let Some(terms) = Terms::of(format.name(), fields) else {
-        return Ok(BTreeSet::new());
-    };
+    let fields = &incoming.record.fields;
     let rows = query_fields(
         conn,
         "SELECT wallet_id,external_id,occurred_at,direction,asset,amount,fee,amount_includes_fee,
             kind,counterparty,pricing_external_ref,fiat_currency,fiat_value_exact,raw_json
-         FROM transactions WHERE profile_id=? AND external_id=? AND direction=? AND asset=?
+         FROM transactions WHERE profile_id=? AND external_id=? AND +direction=? AND +asset=?
            AND COALESCE(excluded,0)=0",
         params![
             profile,
@@ -219,6 +220,12 @@ fn holders(
             string(fields, "asset")
         ],
     )?;
+    if rows.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let Some(terms) = Terms::read(format, incoming) else {
+        return Ok(BTreeSet::new());
+    };
     Ok(rows
         .iter()
         .filter(|row| Terms::of(format.name(), row).is_some_and(|t| t.same_quantity(&terms)))
@@ -231,7 +238,7 @@ pub(super) fn evidence(
     profile: &str,
     format: Format,
     digest: &str,
-    records: &[(usize, Record)],
+    records: &[Normal],
 ) -> Result<Evidence, AppError> {
     let mut found = Evidence {
         wallets: same_bytes(conn, profile, format, digest)?,
@@ -241,12 +248,11 @@ pub(super) fn evidence(
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut swaps = repeat::SwapReferences::load(conn, profile, None, format)?;
     let mut times = BTreeMap::<String, Prior>::new();
-    let proofs: Vec<_> = records
-        .iter()
-        .map(|(_, record)| repeat::proof(format, &record.fields))
-        .collect();
-    let receipts: BTreeSet<_> = proofs.iter().copied().flatten().collect();
-    for ((at, record), proof) in records.iter().zip(&proofs) {
+    let receipts: BTreeSet<_> = records.iter().filter_map(|row| row.proof).collect();
+    for row in records {
+        let Normal {
+            at, record, proof, ..
+        } = row;
         if Instant::now() >= deadline {
             found.incomplete = true;
             break;
@@ -268,7 +274,7 @@ pub(super) fn evidence(
             let holders = exchange_api::holding(conn, profile, exchange, "", record)?;
             for id in &holders {
                 let stored = lookup(conn, id, record, &fingerprint(id, record))?;
-                if !stored.is_some_and(|row| compatible(&row, f, format)) {
+                if !stored.is_some_and(|stored| compatible(&stored, row, format)) {
                     conflict([id.clone()].into(), "changed", false);
                 }
             }
@@ -277,7 +283,7 @@ pub(super) fn evidence(
                 continue;
             }
         } else if own_id(f) {
-            let holders = holders(conn, profile, format, f)?;
+            let holders = holders(conn, profile, format, row)?;
             if !holders.is_empty() {
                 found.wallets.extend(holders);
                 continue;
@@ -301,11 +307,11 @@ pub(super) fn evidence(
             found.wallets.extend(ids.iter().cloned());
         } else if format == Format::LedgerLive {
             if !(prior.different_operation(f) || prior.additional_account(f)) {
-                let same = prior.same_coins(format, f, &receipts);
+                let same = prior.same_coins(format, row, &receipts);
                 conflict(wallets, "same_time", same);
             }
         } else if !own_id(f) {
-            let same = prior.same_coins(format, f, &receipts);
+            let same = prior.same_coins(format, row, &receipts);
             conflict(wallets, "same_time", same);
         }
     }
@@ -345,14 +351,14 @@ pub(super) fn redated(
     conn: &Connection,
     wallet: &str,
     format: Format,
-    records: &[(usize, Record)],
+    records: &[Normal],
 ) -> Result<BTreeSet<usize>, AppError> {
     if !format.migration() {
         return Ok(BTreeSet::new());
     }
     type Dates = (BTreeMap<String, usize>, BTreeSet<String>);
     let mut purchases = BTreeMap::<repeat::Proof, Dates>::new();
-    for (at, record) in records {
+    for Normal { at, record, .. } in records {
         let fields = &record.fields;
         if let Some(key) = repeat::without_date(format, &string(fields, "raw_json")) {
             let dates = &mut purchases.entry(key).or_default().0;
@@ -397,7 +403,7 @@ pub(super) fn another_account(
     conn: &Connection,
     wallet: &str,
     format: Format,
-    records: &[(usize, Record)],
+    records: &[Normal],
 ) -> Result<bool, AppError> {
     if !matches!(format, Format::BinanceHistory | Format::Bitstamp) {
         return Ok(false);
@@ -405,7 +411,8 @@ pub(super) fn another_account(
     let named = |fields: &Fields| Some(repeat::account(format, fields)).filter(|a| !a.is_empty());
     let incoming: BTreeSet<_> = records
         .iter()
-        .filter_map(|(_, r)| named(&r.fields))
+        .map(|row| row.account.clone())
+        .filter(|account| !account.is_empty())
         .collect();
     let stored: BTreeSet<_> = query_fields(
         conn,

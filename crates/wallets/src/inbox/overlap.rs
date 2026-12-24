@@ -2,9 +2,10 @@
 //! Only complete receipts from the same reader can reconcile repeated
 //! movements in one slot without individual review.
 use super::super::{
-    csv, dec, exchange_api, integer_or_zero, normalize, repeat, string, synthetic_csv_identity,
-    Decimal, Fields, Format,
+    dec, exchange_api, integer_or_zero, repeat, string, synthetic_csv_identity, Decimal, Fields,
+    Format,
 };
+use super::Normal;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -97,6 +98,18 @@ impl Terms {
     /// `format` names the reader (`bitstamp_csv`), or for a synced wallet its
     /// kind in the same form. `None`: a value that is no number.
     pub(super) fn of(format: &str, fields: &Fields) -> Option<Self> {
+        let account = Format::from_source_format(format)
+            .map(|reader| repeat::account(reader, fields))
+            .unwrap_or_default();
+        Self::with_account(format, fields, account)
+    }
+
+    /// [`Self::of`] a row the plan has read.
+    pub(super) fn read(format: Format, row: &Normal) -> Option<Self> {
+        Self::with_account(format.name(), &row.record.fields, row.account.clone())
+    }
+
+    fn with_account(format: &str, fields: &Fields, account: String) -> Option<Self> {
         let fiat = string(fields, "fiat_value_exact");
         let value = if fiat.is_empty() {
             None
@@ -135,9 +148,7 @@ impl Terms {
         };
         Some(Self {
             source,
-            account: Format::from_source_format(format)
-                .map(|reader| repeat::account(reader, fields))
-                .unwrap_or_default(),
+            account,
             reference,
             kind,
             amount: integer_or_zero(fields.get("amount")),
@@ -301,25 +312,25 @@ impl Index {
     pub(super) fn inspect(
         &mut self,
         format: &str,
-        rows: &[csv::Row],
+        records: &[Normal],
         deadline: Instant,
     ) -> Result<(Value, Observations), &'static str> {
         let reader = Format::from_source_format(format).ok_or("other")?;
         let mut observations = Vec::new();
         let mut evidence = BTreeMap::<String, Occurrences>::new();
-        for row in rows {
+        for row in records {
             if self.limited(deadline) {
                 return Err("limit");
             }
             self.rows += 1;
-            let record = normalize(row).map_err(|_| "other")?;
-            if !repeat::precise(&record) {
+            let record = &row.record;
+            if !repeat::precise(record) {
                 return Err("amount");
             }
             let fields = &record.fields;
             let slot = slot(fields);
-            let terms = Terms::of(format, fields).ok_or("price")?;
-            if let Some(key) = repeat::proof(reader, fields) {
+            let terms = Terms::read(reader, row).ok_or("price")?;
+            if let Some(key) = row.proof {
                 *evidence
                     .entry(slot.0.clone())
                     .or_default()

@@ -237,9 +237,9 @@ fn wasabi(text: &str, count: usize) -> Candidate {
         return Candidate::blocked("limit");
     }
     let input = Input { text, table: None };
-    match read(format, input, None) {
+    match read(format, input, None).and_then(Reading::normalized) {
         Ok(reading) => Candidate {
-            parsed: reading.rows,
+            reading: Some(reading),
             ..Candidate::new(format.name(), "ready", "recognized").with_rows(count)
         },
         Err(_) => Candidate::issue(format, count, None, "other"),
@@ -702,34 +702,44 @@ fn validate(format: Format, text: &str, records: &[Vec<String>]) -> Candidate {
             table: format.migration().then_some(records),
         };
         let target = tax_platform::Target { scope, wallet: "" };
-        read(format, input, Some(target)).and_then(|reading| {
-            for row in reading.bookable() {
-                normalize(row)?;
-            }
-            Ok(reading)
-        })
+        read(format, input, Some(target))
     };
-    let bitcoin = attempt(assets::Scope::Bitcoin);
     let skips = |reading: &Reading| {
         reading
             .tally
             .as_ref()
             .is_some_and(|tally| !assets::Preview::from_tally(tally).other.is_empty())
     };
-    let (reading, crypto) = match bitcoin {
-        Ok(reading) if !skips(&reading) => (reading, false),
-        bitcoin => match (attempt(assets::Scope::Crypto), bitcoin) {
-            (Ok(reading), _) => (reading, true),
-            // The other coins cannot be read exactly. The bitcoin in the
-            // same export still can, and the rest is reported as left out.
-            (Err(_), Ok(reading)) if reading.bookable().next().is_some() => (reading, false),
-            (Err(error), _) => {
-                let (row, reason) = issues::locate(format, records, &error);
-                return Candidate::issue(format, count, row, reason);
-            }
-        },
+    let bitcoin = match attempt(assets::Scope::Bitcoin) {
+        // Only a fallback for the wider reading below.
+        Ok(reading) if skips(&reading) => Ok((reading, true)),
+        read => read
+            .and_then(Reading::normalized)
+            .map(|reading| (reading, false)),
     };
-    if reading.bookable().next().is_none() {
+    let (reading, crypto) = match bitcoin {
+        Ok((reading, false)) => (reading, false),
+        bitcoin => {
+            let wide = attempt(assets::Scope::Crypto).and_then(Reading::normalized);
+            // Where the other coins cannot be read exactly, the bitcoin in
+            // the same export still can, and the rest is left out by count.
+            let narrow = |bitcoin: Result<(Reading, bool), AppError>| {
+                let reading = bitcoin.ok()?.0.normalized().ok()?;
+                (!reading.records.is_empty()).then_some(reading)
+            };
+            match wide {
+                Ok(reading) => (reading, true),
+                Err(error) => match narrow(bitcoin) {
+                    Some(reading) => (reading, false),
+                    None => {
+                        let (row, reason) = issues::locate(format, records, &error);
+                        return Candidate::issue(format, count, row, reason);
+                    }
+                },
+            }
+        }
+    };
+    if reading.records.is_empty() {
         return Candidate::issue(format, count, None, "nothing_to_import");
     }
     let reason = if crypto {
@@ -738,7 +748,7 @@ fn validate(format: Format, text: &str, records: &[Vec<String>]) -> Candidate {
         "recognized"
     };
     Candidate {
-        parsed: reading.into_bookable(),
+        reading: Some(reading),
         crypto,
         ..Candidate::new(format.name(), "ready", reason).with_rows(count)
     }

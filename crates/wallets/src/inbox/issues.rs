@@ -148,11 +148,7 @@ pub(super) fn locate(
             text: &alone,
             table: format.migration().then_some(&table[..]),
         };
-        let outcome = read(format, input, Some(target)).and_then(|reading| {
-            reading
-                .bookable()
-                .try_for_each(|row| normalize(row).map(|_| ()))
-        });
+        let outcome = read(format, input, Some(target)).and_then(Reading::normalized);
         if let Err(error) = outcome {
             return (Some(row), topic(&error.message));
         }

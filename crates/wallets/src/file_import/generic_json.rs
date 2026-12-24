@@ -12,10 +12,13 @@ use kassiber_pyjson::{Key, Options};
 fn py_str(value: &Py) -> String {
     match value {
         Py::Bytes(bytes) => kassiber_pyjson::bytes_repr(bytes),
-        Py::Str(s) => s
-            .code_points()
-            .map(|p| char::from_u32(p).unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect(),
+        Py::Str(s) => match s.as_str() {
+            Some(text) => text.to_owned(),
+            None => s
+                .code_points()
+                .map(|p| char::from_u32(p).unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect(),
+        },
         other => kassiber_envelope::py_str(other),
     }
 }
@@ -82,10 +85,13 @@ pub(super) fn dump(value: &Py) -> Result<String, AppError> {
 }
 pub(super) fn raw(value: &Py) -> Result<(String, Json), AppError> {
     let raw = match value {
-        Py::Str(s) => s
-            .code_points()
-            .map(|p| char::from_u32(p).map_or_else(|| format!("\\u{p:04x}"), |c| c.to_string()))
-            .collect::<String>(),
+        Py::Str(s) => match s.as_str() {
+            Some(text) => text.to_owned(),
+            None => s
+                .code_points()
+                .map(|p| char::from_u32(p).map_or_else(|| format!("\\u{p:04x}"), |c| c.to_string()))
+                .collect::<String>(),
+        },
         other => dump(other)?,
     };
     let parsed = kassiber_pytext::loads(&raw);
@@ -231,7 +237,19 @@ fn stamp_bark_lightning(raw_json: String, raw: Json) -> Result<(String, Json), A
     Ok((dump(&parsed)?, projection(&parsed)))
 }
 
-pub(super) fn prepare(record: &Py) -> Result<csv::Row, AppError> {
+/// The evidence of a passed-through record: its own `raw_json`, or the record
+/// itself. [`raw`] of the result gives the same again, so one call serves the
+/// whole normalization of a row.
+pub(super) fn evidence(record: &Py) -> &Py {
+    get(record, "raw_json")
+        .filter(|v| **v != Py::Null)
+        .unwrap_or(record)
+}
+
+pub(super) fn prepare(
+    record: &Py,
+    evidence_raw: &Result<(String, Json), AppError>,
+) -> Result<csv::Row, AppError> {
     let mut data = projection(record);
     let Py::Dict(fields) = record else {
         return Err(AppError::new(
@@ -307,12 +325,12 @@ pub(super) fn prepare(record: &Py) -> Result<csv::Row, AppError> {
             data[key] = Json::Bool(false);
         }
     }
-    let value = get(record, "raw_json")
-        .filter(|v| **v != Py::Null)
-        .unwrap_or(record);
     // Invalid opaque text is a binding refusal, not a parsing refusal: an
     // unchanged repeat may never write it. The placeholder is never persisted.
-    data["raw_json"] = json!(raw(value).map(|v| v.0).unwrap_or_else(|_| py_str(value)));
+    data["raw_json"] = match evidence_raw {
+        Ok((text, _)) => json!(text),
+        Err(_) => json!(py_str(evidence(record))),
+    };
     if let Some(v) = get(record, "swap_refund_funding_vout") {
         data["swap_refund_funding_vout"] = match v {
             Py::Bool(b) => json!(i32::from(*b).to_string()),
@@ -357,7 +375,11 @@ pub(super) fn metadata(record: &Py, key: &str) -> Result<Sql, AppError> {
     }
 }
 
-pub(super) fn text_bindings(record: &Py, fields: &Fields) -> BTreeMap<String, AppError> {
+pub(super) fn text_bindings(
+    record: &Py,
+    fields: &Fields,
+    evidence_error: Option<AppError>,
+) -> BTreeMap<String, AppError> {
     let mut errors = BTreeMap::new();
     let primary = |key: &str, alias: &str| {
         get(record, key)
@@ -394,10 +416,7 @@ pub(super) fn text_bindings(record: &Py, fields: &Fields) -> BTreeMap<String, Ap
             }
         }
     }
-    let value = get(record, "raw_json")
-        .filter(|v| **v != Py::Null)
-        .unwrap_or(record);
-    if let Err(error) = raw(value) {
+    if let Some(error) = evidence_error {
         errors.insert("raw_json".into(), error);
     }
     errors

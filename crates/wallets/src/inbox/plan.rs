@@ -2,13 +2,11 @@
 //! imported on the private copy before the next one is looked at, so later
 //! files are compared with the book as it will be. What Kassiber cannot know
 //! becomes a [`Decision`] and leaves the copy untouched.
-use super::super::{
-    self as import, database_error, normalize, string, tax_platform::Target, Connection, Record,
-};
+use super::super::{self as import, database_error, string, Connection};
 use super::batch::Choice;
 use super::claims::Claims;
 use super::step::{provider, Destination, Step, REDIRECTED};
-use super::{assets::Scope, issues, target, Format, Reading, SelectedFile};
+use super::{assets::Scope, issues, target, Format, Normal, Reading, SelectedFile};
 use kassiber_custody::codec::to_json;
 use kassiber_envelope::{get, AppError};
 use kassiber_store::rusqlite::OptionalExtension;
@@ -87,17 +85,6 @@ impl From<AppError> for Hold {
     }
 }
 
-/// The rows an import may store, with their position among the read rows.
-fn normalized(reading: &Reading) -> Result<Vec<(usize, Record)>, AppError> {
-    reading
-        .rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| Reading::is_bookable(row))
-        .map(|(at, row)| Ok((at, normalize(row)?)))
-        .collect()
-}
-
 /// Files another file of the selection already covers completely.
 fn covered_by(row: &Value, index: usize, planned: &BTreeSet<usize>) -> Option<BTreeSet<usize>> {
     let single = row["suggested_source"].as_u64().map(|n| vec![n]);
@@ -159,7 +146,6 @@ struct Planner<'a> {
 /// One export read under the scope of the wallet it goes to.
 struct Read {
     reading: Reading,
-    records: Vec<(usize, Record)>,
     found: target::Evidence,
 }
 
@@ -188,27 +174,19 @@ impl Planner<'_> {
             .collect()
     }
 
-    fn read(&self, file: &SelectedFile, digest: &str, scope: Scope) -> Result<Read, Hold> {
-        let target = Target { scope, wallet: "" };
-        let asks = |error: AppError| Hold::Ask(Decision::refused(&error));
-        let reading = file.read(Some(target)).map_err(asks)?;
-        let records = normalized(&reading).map_err(asks)?;
-        let found = target::evidence(self.conn, self.profile, file.format, digest, &records)?;
-        Ok(Read {
-            reading,
-            records,
-            found,
-        })
+    fn read(&self, file: &mut SelectedFile, digest: &str, scope: Scope) -> Result<Read, Hold> {
+        let reading = file
+            .take_reading(scope)
+            .map_err(|error| Hold::Ask(Decision::refused(&error)))?;
+        let records = &reading.records;
+        let found = target::evidence(self.conn, self.profile, file.format, digest, records)?;
+        Ok(Read { reading, found })
     }
 
     /// Wallets of this provider the export may go to, when none of its
     /// records is in the book: fed by the same kind of export, or of the
     /// provider's own kind.
-    fn candidates(
-        &self,
-        file: &SelectedFile,
-        records: &[(usize, Record)],
-    ) -> Result<Vec<String>, AppError> {
+    fn candidates(&self, file: &SelectedFile, records: &[Normal]) -> Result<Vec<String>, AppError> {
         let (_, kind) = provider(file.format);
         let mut found = Vec::new();
         for wallet in wallets(self.conn, self.profile)? {
@@ -267,7 +245,7 @@ impl Planner<'_> {
     fn destination(
         &self,
         file: &SelectedFile,
-        records: &[(usize, Record)],
+        records: &[Normal],
         found: &target::Evidence,
         choice: &Choice,
     ) -> Result<(Destination, &'static str), Hold> {
@@ -356,20 +334,23 @@ impl Planner<'_> {
         } else {
             Scope::Bitcoin
         };
-        let mut read = self.read(&file, digest, own)?;
-        let (destination, how) = self.destination(&file, &read.records, &read.found, &choice)?;
+        let mut read = self.read(&mut file, digest, own)?;
+        let (destination, how) =
+            self.destination(&file, &read.reading.records, &read.found, &choice)?;
         // A wallet that keeps only bitcoin takes the bitcoin of the export.
         if let Destination::Existing(id) = &destination {
             let scope = Scope::of_wallet(self.conn, id)?;
             if scope != own && file.format.scoped() {
-                read = self.read(&file, digest, scope).map_err(|hold| match hold {
-                    Hold::Ask(_) if scope == Scope::Bitcoin => {
-                        Decision::new("wallet", "asset_scope").into()
-                    }
-                    hold => hold,
-                })?;
+                read = self
+                    .read(&mut file, digest, scope)
+                    .map_err(|hold| match hold {
+                        Hold::Ask(_) if scope == Scope::Bitcoin => {
+                            Decision::new("wallet", "asset_scope").into()
+                        }
+                        hold => hold,
+                    })?;
             }
-            if read.records.is_empty() {
+            if read.reading.records.is_empty() {
                 return Err(Decision::new("wallet", "asset_scope").into());
             }
         }
@@ -404,7 +385,7 @@ impl Planner<'_> {
             }
         }
         if !wallet.is_empty() {
-            let moved = target::redated(self.conn, &wallet, file.format, &read.records)?;
+            let moved = target::redated(self.conn, &wallet, file.format, &read.reading.records)?;
             if !moved.is_empty() && !decided {
                 let files = self.sources(&[wallet.clone()].into());
                 return Err(ask("dates", self.known([wallet]), files));
@@ -415,7 +396,7 @@ impl Planner<'_> {
             &wallet,
             file.format,
             &read.reading.rows,
-            &read.records,
+            &read.reading.records,
             decided,
         );
         if !repeats.undecided.is_empty() {
@@ -425,7 +406,7 @@ impl Planner<'_> {
                 repeats.files,
             ));
         }
-        if repeats.rows.len() == read.records.len() && !decided {
+        if repeats.rows.len() == read.reading.records.len() && !decided {
             return Err(ask("covered", self.known(repeats.holders), repeats.files));
         }
         links.extend(repeats.files);
@@ -436,7 +417,7 @@ impl Planner<'_> {
             && !decided
             && super::repeatable(file.directly_selected, &file.bytes)
             && file.format != Format::Wasabi;
-        let step = Step {
+        let mut step = Step {
             index,
             companion: None,
             destination,
@@ -444,12 +425,13 @@ impl Planner<'_> {
             timezone: None,
             decided,
             enrich: false,
-            left_out: read.reading.left_out,
+            left_out: read.reading.left_out.clone(),
             save_sync_path,
             links,
             file,
         };
-        self.accept(step, &read.records)
+        step.file.reading = Some(read.reading);
+        self.accept(step)
     }
 
     /// Bull Bitcoin, Coinfinity, Pocket and Binance's supplemental export
@@ -458,7 +440,7 @@ impl Planner<'_> {
     fn plan_evidence(
         &mut self,
         index: usize,
-        file: SelectedFile,
+        mut file: SelectedFile,
         digest: &str,
         choice: &Choice,
     ) -> Result<(), Hold> {
@@ -468,12 +450,10 @@ impl Planner<'_> {
         } else {
             Scope::Bitcoin
         };
-        let target = Target { scope, wallet: "" };
-        let mut reading = file.read(Some(target)).map_err(asks)?;
-        let records = normalized(&reading).map_err(asks)?;
+        let mut reading = file.take_reading(scope).map_err(asks)?;
         let mut links = BTreeSet::new();
         let mut matched = 0;
-        for (_, record) in &records {
+        for Normal { record, .. } in &reading.records {
             let (stored, status) =
                 import::exchange::find_profile(self.conn, self.profile, record, None)
                     .map_err(asks)?;
@@ -482,28 +462,24 @@ impl Planner<'_> {
                 links.extend(self.file_of(&string(&stored, "id"))?);
             }
         }
-        let (destination, how) = if matched == records.len() && choice.wallet.is_none() {
+        let (destination, how) = if matched == reading.records.len() && choice.wallet.is_none() {
             (Destination::Book, "matched")
         } else {
             let found = target::Evidence {
                 wallets: target::same_bytes(self.conn, self.profile, file.format, digest)?,
                 ..Default::default()
             };
-            self.destination(&file, &records, &found, choice)?
+            self.destination(&file, &reading.records, &found, choice)?
         };
         if let Destination::Existing(id) = &destination {
             let kept = Scope::of_wallet(self.conn, id)?;
             if kept != scope {
-                let target = Target {
-                    scope: kept,
-                    wallet: "",
-                };
                 reading = file
-                    .read(Some(target))
+                    .take_reading(kept)
                     .map_err(|_| Decision::new("wallet", "asset_scope"))?;
             }
         }
-        let step = Step {
+        let mut step = Step {
             index,
             companion: None,
             destination,
@@ -511,12 +487,13 @@ impl Planner<'_> {
             timezone: None,
             decided: choice.overlap == Some(true),
             enrich: matched > 0,
-            left_out: reading.left_out,
+            left_out: reading.left_out.clone(),
             save_sync_path: false,
             links,
             file,
         };
-        self.accept(step, &[])
+        step.file.reading = Some(reading);
+        self.accept(step)
     }
 
     /// Bisq's trade history with its transactions export.
@@ -570,7 +547,7 @@ impl Planner<'_> {
                 links,
                 file,
             };
-            self.accept(step, &[])
+            self.accept(step)
         })();
         match planned {
             Ok(()) => Ok(()),
@@ -607,7 +584,7 @@ impl Planner<'_> {
     }
 
     /// Runs a step on the private copy; a refused one leaves no trace there.
-    fn accept(&mut self, mut step: Step, records: &[(usize, Record)]) -> Result<(), Hold> {
+    fn accept(&mut self, mut step: Step) -> Result<(), Hold> {
         let mut redirected = false;
         let effect = loop {
             let mut created = self.created.clone();
@@ -640,6 +617,7 @@ impl Planner<'_> {
                     let wallet = self.wallet_id(&step.destination);
                     let files = self.sources(&wallet.iter().cloned().collect());
                     if decision.need == "wallet" {
+                        let records = step.file.reading.as_ref().map_or(&[][..], |r| &r.records);
                         let fitting = self.candidates(&step.file, records)?;
                         decision = decision.wallets(self.known(fitting));
                     } else {
@@ -649,14 +627,22 @@ impl Planner<'_> {
                 }
             }
         };
-        if let Some(wallet) = &effect.wallet {
+        // Exchange evidence is stored for review and holds no coins.
+        if let (Some(wallet), Some(reading), false) = (
+            &effect.wallet,
+            &step.file.reading,
+            step.file.format.evidence(),
+        ) {
             self.claims.extend(
                 wallet,
                 step.index,
                 step.file.format,
-                records,
+                &reading.records,
                 &step.file.repeats,
             );
+        }
+        if !step.file.keep {
+            step.file.reading = None;
         }
         if let Some(batch) = effect.batch {
             self.batches.entry(batch).or_insert(step.index);

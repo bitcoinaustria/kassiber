@@ -168,17 +168,39 @@ fn swap(format: Format, id: &str) -> Option<(&str, &str)> {
     .then_some((base, role))
 }
 
+fn account_column(format: Format) -> Option<&'static str> {
+    match format {
+        Format::LedgerLive => Some("Account Name"),
+        Format::BinanceHistory => Some("User_ID"),
+        Format::Bitstamp => Some("Account"),
+        _ => None,
+    }
+}
+
+/// [`proof`] and [`account`] of one row, reading its evidence once.
+pub(super) fn receipt(format: Format, fields: &Fields) -> (Option<Proof>, String) {
+    let raw = string(fields, "raw_json");
+    let Ok(original) = serde_json::from_str::<Json>(&raw) else {
+        return (None, String::new());
+    };
+    let account = account_column(format)
+        .map(|name| named_account(format, name, &original))
+        .unwrap_or_default();
+    (proof_of(format, fields, &raw, original), account)
+}
+
 /// An explicit account column can disprove a match even when a provider
 /// generated no record ID. Never return the account value to the preview.
 pub(super) fn account(format: Format, fields: &Fields) -> String {
-    let name = match format {
-        Format::LedgerLive => "Account Name",
-        Format::BinanceHistory => "User_ID",
-        Format::Bitstamp => "Account",
-        _ => return String::new(),
+    let Some(name) = account_column(format) else {
+        return String::new();
     };
     let raw = serde_json::from_str::<Json>(&string(fields, "raw_json")).unwrap_or_default();
-    let row = raw.as_array().and_then(|a| a.first()).unwrap_or(&raw);
+    named_account(format, name, &raw)
+}
+
+fn named_account(format: Format, name: &str, raw: &Json) -> String {
+    let row = raw.as_array().and_then(|a| a.first()).unwrap_or(raw);
     if format == Format::LedgerLive {
         if let Some(key) = row
             .as_object()
@@ -268,7 +290,11 @@ pub(super) fn without_date(format: Format, raw: &str) -> Option<Proof> {
 
 pub(super) fn proof(format: Format, fields: &Fields) -> Option<Proof> {
     let raw = string(fields, "raw_json");
-    let mut original: Json = serde_json::from_str(&raw).ok()?;
+    let original: Json = serde_json::from_str(&raw).ok()?;
+    proof_of(format, fields, &raw, original)
+}
+
+fn proof_of(format: Format, fields: &Fields, raw: &str, mut original: Json) -> Option<Proof> {
     match &mut original {
         Json::Object(_) => canonical_cells(format, &mut original),
         Json::Array(rows) if format == Format::BinanceHistory => {
@@ -285,7 +311,7 @@ pub(super) fn proof(format: Format, fields: &Fields) -> Option<Proof> {
         tax_platform::trade_reference(format, &mut original);
         json!(["swap", role])
     } else if (format == Format::BinanceHistory && external.starts_with("binance:csv:"))
-        || synthetic_csv_identity(&external, &raw).is_some()
+        || synthetic_csv_identity(&external, raw).is_some()
     {
         json!(["synthetic"])
     } else {

@@ -4,6 +4,13 @@ use std::fs;
 #[path = "providers.rs"]
 mod providers;
 
+impl Candidate {
+    /// The rows an import would store.
+    fn stored(&self) -> usize {
+        self.reading.as_ref().map_or(0, |read| read.records.len())
+    }
+}
+
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
@@ -232,7 +239,7 @@ fn signing_material_is_never_an_import_candidate() {
         let value = CT.replace("private-comment", secret);
         let item = detect::classify(value.as_bytes());
         assert_eq!(item.reason, "private_material", "{secret}");
-        assert!(item.parsed.is_empty() && item.text.is_none() && item.table.is_none());
+        assert!(item.reading.is_none() && item.text.is_none() && item.table.is_none());
         let sheet = kassiber_test_support::xlsx::workbook(&[("Notes", &[&["Comment"], &[secret]])]);
         assert_eq!(detect::classify(&sheet).reason, "private_material");
     }
@@ -474,7 +481,7 @@ fn mixed_assets_infer_crypto_history_and_unreadable_rows_are_named() {
     ] {
         let item = detect::classify(value.as_bytes());
         assert_eq!((item.status, item.rows), ("ready", Some(1)), "{value}");
-        assert_eq!(item.parsed.len(), 1);
+        assert_eq!(item.stored(), 1);
     }
     let second = STAMP.lines().nth(1).unwrap();
     let after = |row: &str| format!("{STAMP}{row}\n");
@@ -499,7 +506,7 @@ fn mixed_assets_infer_crypto_history_and_unreadable_rows_are_named() {
         let item = detect::classify(value.as_bytes());
         assert_eq!(item.status, "needs_input", "{value}");
         assert_eq!(item.issue, Some(issue), "{value}");
-        assert!(item.parsed.is_empty());
+        assert!(item.reading.is_none());
     }
     for value in [
         CT.replace("Comment", "Type"),
@@ -604,7 +611,7 @@ fn provider_samples_state_what_they_still_need() {
         let candidate = detect::classify(csv.as_bytes());
         let found = (candidate.format, candidate.status);
         assert_eq!(found, (format, status), "{:?} {csv}", candidate.issue);
-        assert_eq!(candidate.parsed.is_empty(), status != "ready");
+        assert_eq!(candidate.reading.is_none(), status != "ready");
     }
     let ambiguous = CT.replace("Comment", "Comment,Booking Date,Amount");
     assert_eq!(detect::classify(ambiguous.as_bytes()).reason, "ambiguous");
