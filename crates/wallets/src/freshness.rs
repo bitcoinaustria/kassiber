@@ -668,8 +668,11 @@ impl<'a> Queue<'a> {
         self.upsert(&update)
     }
 
-    pub fn recover(&mut self, profile: Option<&str>) -> Result<Vec<Value>> {
-        let jobs = rows(self.conn,"SELECT * FROM freshness_jobs WHERE status='running' AND (? IS NULL OR profile_id=?) ORDER BY priority ASC,created_at ASC,id ASC",params![profile.filter(|p| !p.is_empty()),profile.filter(|p| !p.is_empty())])?;
+    /// Puts back the jobs a stopped daemon left running, or only those of one
+    /// `source`.
+    pub fn recover(&mut self, profile: Option<&str>, source: Option<&str>) -> Result<Vec<Value>> {
+        let profile = profile.filter(|p| !p.is_empty());
+        let jobs = rows(self.conn,"SELECT * FROM freshness_jobs WHERE status='running' AND (?1 IS NULL OR profile_id=?1) AND (?2 IS NULL OR source_key=?2) ORDER BY priority ASC,created_at ASC,id ASC",params![profile,source])?;
         if jobs.is_empty() {
             return Ok(vec![]);
         }

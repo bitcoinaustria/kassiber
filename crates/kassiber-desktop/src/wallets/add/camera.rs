@@ -12,10 +12,10 @@
 //! - **Other platforms** and every headless run (snapshots, scripts, tests): no camera, the web's
 //!   "Camera not found." state. That also keeps agent tooling from ever prompting for a camera.
 //!
-//! Frames and texts never reach a log. The bundle declares `NSCameraUsageDescription`, as the
-//! Tauri bundle does. Neither app's signing entitlements carry `com.apple.security.device.camera`
-//! (`kassiber-release` pins the exact set), so a hardened-runtime release build is refused the
-//! camera and ends in the "denied" state until the release tool adds that entitlement.
+//! Frames and texts never reach a log. The bundle declares `NSCameraUsageDescription`, and
+//! `kassiber-release` signs the app with `com.apple.security.device.camera`. A hardened-runtime
+//! build needs both: without the entitlement macOS refuses the camera without asking and does not
+//! list the app under Privacy & Security > Camera.
 
 use std::sync::{Arc, Mutex};
 

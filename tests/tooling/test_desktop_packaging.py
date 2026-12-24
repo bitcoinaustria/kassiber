@@ -201,7 +201,7 @@ class DesktopPackagingTest(unittest.TestCase):
 
     def test_macos_bundle_launcher_preserves_cli_context_and_arguments(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
+            root = Path(temp_dir).resolve()
             contents = root / "Kassiber.app/Contents"
             launcher = contents / "Resources/bin/kassiber"
             sidecar = (
@@ -214,6 +214,9 @@ class DesktopPackagingTest(unittest.TestCase):
             sidecar.parent.mkdir(parents=True)
             app_executable.parent.mkdir(parents=True)
             scratch.mkdir()
+            # Relative paths in a command name files in the caller's folder.
+            caller = root / "caller"
+            caller.mkdir()
 
             shutil.copy2(
                 ROOT / "crates/kassiber-desktop/packaging/macos/kassiber-launcher",
@@ -237,14 +240,14 @@ class DesktopPackagingTest(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 env=environment,
-                cwd=root,
+                cwd=caller,
             )
 
             self.assertEqual(
                 completed.stdout.splitlines(),
                 [
                     str(app_executable),
-                    str(scratch),
+                    str(caller),
                     "2",
                     "<status>",
                     "<--machine>",

@@ -81,12 +81,5 @@ fi
 # docs/reference/operator-broker.md) even though ordinary CLI commands bypass AppKit.
 export KASSIBER_NATIVE_AUTH_HELPER=$app_executable
 
-# Match the Rust forwarder's writable working-directory guarantee for frozen
-# dependencies that may otherwise try to write relative startup files.
-scratch=${TMPDIR:-/tmp}
-if [ ! -d "$scratch" ] || [ ! -w "$scratch" ]; then
-  scratch=/tmp
-fi
-cd "$scratch"
-
+# Stay in the caller's folder: relative paths in the arguments name files there.
 exec "$sidecar" "$@"

@@ -103,7 +103,7 @@
     "id": "freshness-control-bdk-batches",
     "file": "crates/wallets/src/fetch.rs",
     "find": ".run(gate, scope, Some(&grant), deadline, cancel, start_time)?;",
-    "replace": ".run(gate, scope, Some(&grant), deadline, cancel.cancellation(), start_time)?;",
+    "replace": ".run(gate, scope, Some(&grant), deadline, &crate::scan::Cancellation::default(), start_time)?;",
     "expect_failing": [
       "test_native_freshness_controls_between_fetch_batches"
     ],
