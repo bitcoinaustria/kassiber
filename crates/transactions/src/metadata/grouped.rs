@@ -234,9 +234,9 @@ fn accepted_coarse_price(tx: &Value, pricing: bool) -> Result<String> {
         .ok_or_else(|| AppError::new("validation", "the coarse price has no value to accept"))
 }
 
-/// The quantity a typed price applies to: the coins the tax engine sells. A
-/// network fee the debit includes is not sold for money. A fee nobody stated
-/// stays in, and a debit that only pays a fee prices that fee.
+/// The quantity a typed price applies to. A sale is priced by the coins the
+/// tax engine sells: a network fee the debit includes is not sold for money, a
+/// fee nobody stated stays in, and a debit that only pays a fee prices that fee.
 pub fn priced_msat(tx: &Value) -> Result<i64> {
     use kassiber_custody::{codec, components::review::boundary_amounts};
     let invalid = || {
@@ -245,6 +245,13 @@ pub fn priced_msat(tx: &Value) -> Result<i64> {
             "The amount and network fee of this transaction do not fit together",
         )
     };
+    if text(tx, "direction") != "outbound" {
+        let amount = integer(&value(tx, "amount"))?;
+        return i64::try_from(amount)
+            .ok()
+            .and_then(i64::checked_abs)
+            .ok_or_else(invalid);
+    }
     let amounts = boundary_amounts(&codec::to_json(tx)).map_err(|_| invalid())?;
     let msat = |key: &str| {
         amounts[key]
