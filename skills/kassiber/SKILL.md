@@ -193,7 +193,7 @@ Related notes:
 | Raw journal export, journal rows, bookkeeping output | `journal-entries` |
 | Year-end bookkeeping handoff (EA, Jahresabschluss), opening/closing balances, rows for an accountant's spreadsheet | `export-year-handoff --year <YYYY>` |
 | Transactions for CoinTracking or Blockpit, one wallet or all, any period | `transactions export --export-format cointracking-csv\|blockpit-csv [--wallet] [--period last-month\|--from --to]` |
-| Does CoinTracking/Blockpit agree with Kassiber, what is missing or different | `cross-check --tool cointracking\|blockpit --file <csv> [--year]` |
+| Does CoinTracking/Blockpit agree with Kassiber, what is missing or different | `cross-check --tool cointracking\|blockpit --file <csv> [--year] [--include-other-assets]` |
 | Exact rollups: fees, counts, totals, realized/unrealized summary | `summary` |
 
 ## Fallback

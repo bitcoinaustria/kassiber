@@ -145,7 +145,8 @@ book (`kassiber reports cross-check`). The renderer sends `tool`, `filename`
 and `source_bytes_base64` from the native picker, never a path; the daemon
 writes the bytes to a private temporary directory that is removed after the
 read. Optional `wallets`/`wallet`, integer `year`, `tool_sources` (a list) and
-`include_tool_wallets` narrow it. It is a read: stale journals and
+`include_tool_wallets` narrow it; `include_other_assets: true` also compares
+[other crypto assets](imports.md#other-crypto-assets-in-the-comparison). It is a read: stale journals and
 quarantines do not block it, and nothing is stored or sent anywhere.
 `ui.reports.export_cross_check` takes the same arguments and writes the
 comparison workbook into the managed exports directory.

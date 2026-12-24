@@ -929,6 +929,9 @@ projections stay Python. Progress and remaining work for this slice:
 - [x] Read CoinTracking's and Blockpit's fees as each tool's help defines them
   ([fees in these exports](docs/reference/imports.md#fees-in-these-exports)), in
   the importers, the comparison and the exports.
+- [x] Compare a CoinTracking or Blockpit export with the book in every crypto
+  asset ([opt-in](docs/reference/imports.md#other-crypto-assets-in-the-comparison),
+  #1060).
 - [ ] Confirm both fee readings with a real CoinTracking and a real Blockpit
   export, and decide whether opening a book should repair or hold earlier
   CoinTracking imports, as it does for Ledger Live and Phoenix sends. Today
