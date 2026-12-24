@@ -2497,9 +2497,38 @@ behind the assistant's consent gate like every mutating tool.
 
 ### Wallets & sources list
 
-Choose **Smart Import** to [inspect local exports](smart-import.md), compare
-overlaps and review destinations before confirming a selection. The same
-page offers individual sources for manual setup.
+Choose **Smart Import** to bring in [local exports](smart-import.md). Drop files
+or a folder anywhere on the page, or choose them. They are read on this
+computer and planned at once, and every file becomes one row of one list:
+
+```
+ ☑ 13 files   6 to decide                592 new · 4 updated  [ Import 3 files ]
+     kontoauszug.csv   Bank statement          [ Review ]
+     otc-trades.xlsx   Table                   [ Assign columns ]
+ ☑   cointracking.csv  CoinTracking · dates    [ + New: CoinTracking ⌄ ] ✎   362 new
+ ☑   bitstamp.csv      Bitstamp · dates        [ Bitstamp ⌄ ]    123 new · 4 updated
+     blockpit.csv      Blockpit · dates        [ Import too ]  Already in cointracking.csv
+     backup.dat                                      May hold keys or a wallet backup
+```
+
+- The destination is a menu with the likely wallets, the other wallets and a new
+  one, whose name the pencil edits. Every choice asks the daemon for a new plan.
+  The rows keep their place meanwhile, and **Import** waits for it.
+- A file that needs a decision shows that one control: a wallet, a time zone,
+  **Import too** for one that another file covers, **Assign columns**, **Review**
+  or **Check again** once an unreadable row is fixed. It never holds up the others.
+- **Assign columns**, **Review** and **Set up** open the setup with the file
+  already chosen. A bank statement has a small dialog of its own.
+- Files that cannot be imported come last, by name, with the reason.
+- **Import** covers the ticked files and stays in view while the list scrolls.
+  Imported files leave the list, the others stay with a new plan, and **Show
+  transactions** leads to the result.
+- **Add files** and further drops join the selection and keep earlier choices.
+  **Clear** or leaving the page forgets files and choices. An import already
+  confirmed still finishes.
+
+Privacy mode shows only each file's provider and asks for no plan. **Set up a
+source by hand** opens the same source picker as **Add wallet**.
 
 The balance card shows BTC and its fiat value when a market rate is available.
 Select the amount to switch the main currency. The second card shows transaction
