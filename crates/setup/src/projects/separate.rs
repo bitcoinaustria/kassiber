@@ -6,7 +6,7 @@ use kassiber_store::{optional as groups, Book, OpenOptions};
 use sha2::{Digest, Sha256};
 use std::fs;
 
-type Query = (&'static str, String);
+pub(super) type Query = (&'static str, String);
 const DIRECT: &str = "
     balance_checkpoints book_network_bindings book_reset_parked_rows book_reset_transactions
     btcpay_account_routes btcpay_store_sync_states chain_analysis_cases chain_analysis_datasets
@@ -66,8 +66,10 @@ const OPTIONS: &[(&str, &[&str])] = &[
 ];
 const TAX_KEYS: &str = "key IN ('tax.calendar.profile.'||?1,'tax.rate_age.profile.'||?1,
     'tax.history.profile.'||?1,'tax.variants.profile.'||?1,'tax_country.ch.ks36:'||?1)";
+/// Checked last (`refuse_chats`): the only blocker the user can clear at once.
+const CHATS: &str = "ai_chat_sessions";
 const BLOCKED: &[(&str, &str)] = &[
-    ("ai_chat_sessions", "move_chats"),
+    (CHATS, "move_chats"),
     ("book_reset_parked_rows", "move_busy"),
     ("chain_analysis_acquisition_grants", "move_grants"),
     // Watches are database-bound. Filed report notices share their inbox
@@ -92,7 +94,7 @@ fn io(_: std::io::Error) -> AppError {
     AppError::new("move_io", "The new set could not be saved.")
 }
 
-fn queries(db: &Connection) -> Result<Vec<Query>> {
+pub(super) fn queries(db: &Connection) -> Result<Vec<Query>> {
     let mut list: Vec<Query> = networks::partition::scopes::SCOPES
         .iter()
         .filter(|(name, _)| *name != "workspaces")
@@ -265,7 +267,7 @@ fn transfer(
 
 fn validate(db: &Connection, id: &str) -> Result<()> {
     sensitive::require_no_legacy(db, &[id.to_owned()], "moving the book")?;
-    for (table, code) in BLOCKED {
+    for (table, code) in BLOCKED.iter().filter(|(table, _)| *table != CHATS) {
         if db
             .query_row(
                 &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE profile_id=?)"),
@@ -302,6 +304,23 @@ fn validate(db: &Connection, id: &str) -> Result<()> {
         moved_config(&text(&wallet, "config_json"))?;
     }
     check(db)
+}
+
+fn refuse_chats(db: &Connection, id: &str) -> Result<()> {
+    let saved = db
+        .query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM {CHATS} WHERE profile_id=?)"),
+            [id],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(sql_error)?;
+    if saved {
+        return Err(AppError::new(
+            "move_chats",
+            "Saved chats can quote other books and do not move.",
+        ));
+    }
+    Ok(())
 }
 
 /// Rebuild the destination config from known public keys. A backend name is
@@ -486,7 +505,7 @@ fn verify(target: &Book, id: &str, list: &[Query], digest: &str) -> Result<()> {
     Ok(())
 }
 
-fn remove_original(
+pub(super) fn remove_original(
     db: &Connection,
     id: &str,
     ws: &str,
@@ -571,6 +590,9 @@ pub fn execute(
     let source = root.parent().ok_or_else(invalid)?;
     let files = files::Files::inventory(db, &id)?;
     files.verify(source)?;
+    // Last of all: the user can let the chats go, which must not turn out to
+    // be for nothing.
+    refuse_chats(db, &id)?;
     let digest = transfer(db, &id, &list, None)?;
     let instance = setting(db, "database_instance_id")?.ok_or_else(invalid)?;
     let revision = hex(&Sha256::digest(format!(

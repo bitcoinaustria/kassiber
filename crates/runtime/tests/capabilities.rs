@@ -266,6 +266,7 @@ fn tables_match_python() {
         ("ui.projects.rename", "ui.projects.create"),
         ("ui.profiles.separate_plan", "ui.profiles.reset_data"),
         ("ui.profiles.separate", "ui.profiles.reset_data"),
+        ("ui.profiles.delete", "ui.profiles.reset_data"),
         (
             "ui.documents.import_statement",
             "ui.documents.import_report",

@@ -3251,8 +3251,10 @@ Remaining:
 - [ ] Add a book-set treasury CSV/PDF export with BTC holdings/activity,
   per-book fiat rows, and a readiness manifest. Keep tax lots, transfers,
   capital gains, and mixed-fiat semantics book-scoped.
-- [ ] Add destructive single-book deletion UX and a scoped `ui.profiles.delete`
+- [x] Add destructive single-book deletion UX and a scoped `ui.profiles.delete`
   contract. Resetting book data and deleting a workspace are separate actions.
+- [ ] Remove the attachment files when a whole books group is deleted
+  (`ui.workspace.delete`), as deleting one book does.
 - [ ] Add scoped handoff import, selected-books audit-package export, and an
   actionable restricted technical-wallet-evidence path. Single-book audit export
   already exists; do not widen default disclosure when adding these paths.

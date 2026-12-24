@@ -1009,6 +1009,18 @@ An encryption failure leaves the previous selection unchanged.
 Encrypted databases require `args.auth_response.passphrase_secret` and
 plaintext databases require `DELETE LOCAL DATA`.
 
+`ui.profiles.delete` accepts
+`{"profile_id":"...","confirm":"DELETE","confirm_profile":"..."}` for any book
+of the open set, with the same authorization. `confirm_profile` must be the
+exact label the store holds for that `profile_id`. In one transaction it
+removes the book's rows in every table, its saved chats and per-book settings,
+and its group when that was the group's last book; other books' rows are
+compared before and after, and a difference rolls everything back. Its
+attachment files go after the commit, except a file another book also names;
+`files_left` counts files that could not be removed. Deleting the open book
+opens another one (`activeProfileId`, `activeWorkspaceId`, `activeChanged`).
+The only book of a set is refused with `last_book`.
+
 `ui.profiles.reset_data` accepts
 `{"confirm":"RESET","confirm_profile":"...","clear_shared_rates":false,"wipe_everything":false}`
 for the current book. It keeps the current group, book, bucket/account

@@ -1552,12 +1552,12 @@ impl App {
         // `mutationAdvancesDaemonSession`: another book is open, whoever switched (the title
         // bar's switcher, the Books page, a book set's overview). Welcome's own switch enters
         // the app afresh already.
-        if matches!(
-            reply.kind.as_str(),
-            "ui.profiles.switch" | "ui.profiles.separate"
-        ) && reply.error.is_none()
-            && tag != "onboarding.import_switch"
-        {
+        let opened = match reply.kind.as_str() {
+            "ui.profiles.switch" | "ui.profiles.separate" => true,
+            "ui.profiles.delete" => reply.data["activeChanged"] == true,
+            _ => false,
+        };
+        if opened && reply.error.is_none() && tag != "onboarding.import_switch" {
             self.begin_book_session();
         }
     }

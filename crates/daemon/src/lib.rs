@@ -129,6 +129,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.projects.rename",
     "ui.profiles.separate_plan",
     "ui.profiles.separate",
+    "ui.profiles.delete",
     "ui.extensions.inspect",
     "ui.extensions.run",
     "ui.extensions.preview",
@@ -340,6 +341,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
                 "ui.profiles.reset_data",
                 "ui.profiles.separate_plan",
                 "ui.profiles.separate",
+                "ui.profiles.delete",
             ]
             .contains(k)
     }));
@@ -1746,6 +1748,7 @@ impl Daemon {
                         | "ui.profiles.create"
                         | "ui.profiles.reset_data"
                         | "ui.profiles.separate"
+                        | "ui.profiles.delete"
                         | "ui.workspace.create"
                         | "ui.workspace.delete"
                         | "ui.onboarding.complete"
@@ -1778,7 +1781,7 @@ impl Daemon {
                     services::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
                 if matches!(
                     kind_text.as_str(),
-                    "ui.profiles.switch" | "ui.profiles.separate"
+                    "ui.profiles.switch" | "ui.profiles.separate" | "ui.profiles.delete"
                 ) {
                     self.analysis.clear();
                     // Document grants are bound to the book they were staged in.
@@ -1825,9 +1828,16 @@ impl Daemon {
             }
         };
         let context = self.book_mut()?.context()?;
+        // A deletion can name a book that is not open; the store says its label.
+        let profile_label = if kind == "ui.profiles.delete" {
+            self.book_mut()?
+                .service(kassiber_runtime::store::BOOK_LABEL, args)?
+        } else {
+            s(context.profile_label)
+        };
         let context = dict([
             ("workspace_label", s(context.workspace_label)),
-            ("profile_label", s(context.profile_label)),
+            ("profile_label", profile_label),
         ]);
         let requirement = kassiber_setup::sensitive::prepare(kind, args, &context)?;
         let auth = get(args, "auth_response");

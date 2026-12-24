@@ -934,6 +934,21 @@ fn row_menu(
                 label,
             ));
         }
+        if !app.onboarding.seed_explicit
+            && app.demo.active.is_none()
+            && let Some(data) = app.read("ui.profiles.snapshot")
+            && model::parse(data).profile_count() > 1
+        {
+            let label = t("onboarding:books.delete.action");
+            let key = format!("books-row-delete-{}", p.id);
+            let (id, name) = (p.id.clone(), p.name.clone());
+            items.push((
+                kit::menu_item(tk, &key, &I::TRASH_2, &label)
+                    .on_press(move |a: &mut App| super::delete::request(a, &id, &name)),
+                key,
+                label,
+            ));
+        }
         let (anchor, placement) = if let Some((x, y)) = app.reports.books.book_menu_at {
             let key = "books-row-context";
             layer.push(el().key(key).absolute(x, y).size(1., 1.).label(label));
