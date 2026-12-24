@@ -27,6 +27,7 @@ use crate::{icons as I, ui::ic};
 use rune::{El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 use std::io::Read;
+pub(super) use verification::suggest_server;
 
 #[cfg(feature = "pro")]
 pub(super) const SIGNERS: &str = "ui.wallets.signing";
@@ -115,6 +116,7 @@ pub(super) struct Setup {
     /// A result that is not an error, such as a cancelled device read.
     note: Option<String>,
     backend: String,
+    server_chosen: bool,
 }
 impl Setup {
     fn select(&mut self, index: usize) {
@@ -402,6 +404,7 @@ fn open(a: &mut App) {
     s.generation = a.book_generation;
     network::request(a);
     a.send("ui.backends.options", Value::Null, "wallets.add.backends");
+    a.send("ui.wallets.list", Value::Null, "wallets.add.wallets");
 }
 
 fn leave_demo(a: &mut App) {
@@ -527,6 +530,12 @@ pub(super) fn scene_wait(a: &mut App) {
     if !a.wallets.pro.slots.is_empty() {
         a.wallets.pro.usb = Some(usb::Job::scene(usb::Device::Coldcard, None));
     }
+}
+
+#[cfg(feature = "tooling")]
+pub(super) fn scene_menu(a: &mut App) {
+    scene_device(a);
+    a.wallets.pro.menu = Some(PolicyMenu::Type);
 }
 
 #[cfg(feature = "tooling")]
@@ -945,6 +954,7 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         return;
     }
     if network::reply(a, tag, r) {
+        suggest_server(a);
         return;
     }
     let s = &mut a.wallets.pro;
@@ -2263,6 +2273,61 @@ mod tests {
         assert!(sent(&a, "ui.networks.bind").is_empty());
     }
 
+    #[test]
+    fn setup_starts_on_the_server_the_other_wallets_use() {
+        let options = json!({"backends":[
+            {"name":"public","kind":"electrum","chain":"bitcoin","network":"main","is_default":true},
+            {"name":"home","kind":"electrum","chain":"bitcoin","network":"main","is_default":false},
+            {"name":"test","kind":"electrum","chain":"bitcoin","network":"signet","is_default":false},
+            {"name":"liquid","kind":"electrum","chain":"liquid","network":"liquidv1","is_default":false}]});
+        let wallet = |server: &str, chain: &str, network: &str| {
+            json!({"chain":chain,"network":network,
+            "deprecated":false,"backend":{"name":server}})
+        };
+        let start = |wallets: Value| {
+            let mut a = bitbox_setup();
+            // The lists may arrive after the network.
+            network_answer(&mut a, Ok(json!({"network":"main"})));
+            assert!(a.wallets.pro.backend.is_empty());
+            // The catalog asked for the same lists. The app holds a newer
+            // answer until the older one is in, so answer both.
+            for (tag, data) in [
+                ("wallets.add.backends", options.clone()),
+                ("wallets.add.wallets", json!({"wallets":wallets})),
+            ] {
+                let open = |a: &App| a.pending.values().filter(|(t, _, _)| *t == tag).count();
+                assert_eq!(open(&a), 2);
+                for id in a
+                    .pending
+                    .iter()
+                    .filter(|(_, (t, _, _))| *t == tag)
+                    .map(|(id, _)| id.clone())
+                    .collect::<Vec<_>>()
+                {
+                    let kind = a.pending[&id].1.clone();
+                    crate::app::tests::answer(&mut a, &id, &kind, data.clone());
+                }
+                a.pump();
+                assert_eq!(open(&a), 0);
+            }
+            a
+        };
+        assert_eq!(start(json!([])).wallets.pro.backend, "public");
+        let own = json!([
+            wallet("home", "bitcoin", "main"),
+            wallet("liquid", "liquid", "liquidv1"),
+            wallet("test", "bitcoin", "signet"),
+            wallet("test", "bitcoin", "signet")
+        ]);
+        let mut a = start(own);
+        assert_eq!(a.wallets.pro.backend, "home");
+        // An explicit choice survives a later refresh of the lists.
+        a.wallets.pro.backend.clear();
+        a.wallets.pro.server_chosen = true;
+        suggest_server(&mut a);
+        assert!(a.wallets.pro.backend.is_empty());
+    }
+
     #[cfg(feature = "tooling")]
     #[test]
     fn cancelling_a_device_read_keeps_the_form() {
@@ -2363,6 +2428,9 @@ mod tests {
             settle(&mut rt);
             rt.click("pro-type");
             settle(&mut rt);
+            // The highlighted row spans the menu, which is as wide as its field.
+            let (field, row) = (rect(&rt, "pro-type"), rect(&rt, "pro-type-opt-single"));
+            assert!(field[2] - row[2] < rt.state.tk().r(1.), "{field:?} {row:?}");
             rt.click("pro-type-opt-multi");
             settle(&mut rt);
             let quorum = rect(&rt, "pro-quorum");

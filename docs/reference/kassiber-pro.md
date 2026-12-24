@@ -186,7 +186,9 @@ not use a sample wallet’s network to configure the book.
    each signer check the policy, all origins and the first address.
    Save an independent backup of the complete public descriptor, including
    every cosigner and origin, for multisig recovery.
-5. Choose a server or configure one later and press **Create wallet**. The
+5. Setup starts on the Electrum server that most other Bitcoin wallets in the
+   book use, or on the default server. Pick another one or **Choose later**.
+   Neither connects to it. Press **Create wallet**. The
    ordinary descriptor wallet stores both branches. Sync explicitly before
    using Coins. Pro actions are hidden while sensitive data is masked.
 

@@ -233,6 +233,61 @@ fn signers(tk: &Tk, s: &Setup, v: &Value) -> El {
     keys.child(list)
 }
 
+/// The Electrum servers this wallet can use, by name.
+fn servers<'a>(a: &'a App, s: &Setup) -> Vec<&'a str> {
+    options(a)
+        .filter(|b| {
+            b["kind"] == "electrum"
+                && b["chain"]
+                    .as_str()
+                    .is_none_or(|c| c.is_empty() || c == "bitcoin")
+                && (b["network"] == s.network
+                    || (s.discovery.is_none() && b["network"].as_str().is_none_or(str::is_empty)))
+        })
+        .filter_map(|b| b["name"].as_str().filter(|n| !n.is_empty()))
+        .collect()
+}
+fn options(a: &App) -> impl Iterator<Item = &Value> {
+    a.read("ui.backends.options")
+        .and_then(|v| v["backends"].as_array())
+        .into_iter()
+        .flatten()
+}
+
+/// Starts on the server the book's other Bitcoin wallets use most, else the
+/// default one. Selecting a server connects to nothing. A choice made here,
+/// also **Choose later**, stays.
+pub(in crate::wallets) fn suggest_server(a: &mut App) {
+    let s = &a.wallets.pro;
+    if !s.open || s.server_chosen || s.network.is_empty() {
+        return;
+    }
+    let names = servers(a, s);
+    let used = |name: &str| {
+        a.read("ui.wallets.list")
+            .and_then(|v| v["wallets"].as_array())
+            .into_iter()
+            .flatten()
+            .filter(|w| {
+                w["backend"]["name"] == name
+                    && w["chain"] == "bitcoin"
+                    && w["network"] == s.network
+                    && w["deprecated"] != true
+            })
+            .count()
+    };
+    let default = |name: &str| options(a).any(|b| b["name"] == name && b["is_default"] == true);
+    // max_by_key keeps the last of equals; the list order decides instead.
+    let best = names
+        .iter()
+        .rev()
+        .map(|&n| (used(n), default(n), n))
+        .filter(|&(used, default, _)| used > 0 || default)
+        .max_by_key(|&(used, default, _)| (used, default));
+    let server = best.map_or_else(String::new, |(_, _, n)| n.to_owned());
+    a.wallets.pro.backend = server;
+}
+
 pub(super) fn backend(a: &App, tk: &Tk, s: &Setup) -> El {
     let option = |key: String, name: &str| {
         let selected = s.backend == name;
@@ -272,33 +327,21 @@ pub(super) fn backend(a: &App, tk: &Tk, s: &Setup) -> El {
                     .w(0.)
                     .wrap_anywhere(),
             )
-            .on_press(move |a: &mut App| a.wallets.pro.backend.clone_from(&name))
+            .on_press(move |a: &mut App| {
+                a.wallets.pro.backend.clone_from(&name);
+                a.wallets.pro.server_chosen = true;
+            })
     };
     let title = t("connections:pro.server");
     let mut list = col()
         .w_full()
         .gap(tk.r(0.1))
         .role("radiogroup")
-        .label(title.clone())
-        .child(option("pro-offline".into(), ""));
-    for (i, b) in a
-        .read("ui.backends.options")
-        .and_then(|v| v["backends"].as_array())
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        if b["kind"] == "electrum"
-            && b["chain"]
-                .as_str()
-                .is_none_or(|c| c.is_empty() || c == "bitcoin")
-            && (b["network"] == s.network
-                || (s.discovery.is_none() && b["network"].as_str().is_none_or(str::is_empty)))
-            && let Some(name) = b["name"].as_str().filter(|n| !n.is_empty())
-        {
-            list = list.child(option(format!("pro-server-{i}"), name));
-        }
+        .label(title.clone());
+    for (i, name) in servers(a, s).into_iter().enumerate() {
+        list = list.child(option(format!("pro-server-{i}"), name));
     }
+    let list = list.child(option("pro-offline".into(), ""));
     col()
         .w_full()
         .gap(tk.r(0.45))

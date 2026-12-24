@@ -3548,6 +3548,8 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-pro-wait", super::pro::scene_wait),
     #[cfg(feature = "tooling")]
     ("wallets-pro-binds", super::pro::scene_binds),
+    #[cfg(feature = "tooling")]
+    ("wallets-pro-menu", super::pro::scene_menu),
     ("wallets-list-stores", scene_stores),
     ("wallets-list-paired", |a| {
         scene_stores(a);

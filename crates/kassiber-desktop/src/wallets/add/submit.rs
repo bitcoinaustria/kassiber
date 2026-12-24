@@ -2987,6 +2987,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.add.public" => super::public::answer(app, r),
         super::usb::TAG => super::usb::answer(app, r),
         "wallets.add.backends" | "wallets.add.settings" | "wallets.add.wallets" => {
+            super::super::pro::suggest_server(app);
             if tag == "wallets.add.backends" {
                 apply_default_backend(app);
             }
