@@ -98,6 +98,13 @@ pub const SCENES: &[crate::app::Scene] = &[
         "wallets-smart-import-opened-wallet",
         inbox::scene_opened_wallet,
     ),
+    ("wallets-smart-import-review", inbox::scene_review),
+    ("wallets-smart-import-review-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        inbox::scene_review(a);
+    }),
+    ("wallets-smart-import-again", inbox::scene_again),
+    ("wallets-smart-import-gaps", inbox::scene_gaps),
     ("wallets-smart-import-undone", inbox::scene_undone),
     ("wallets-smart-import-changed", inbox::scene_changed),
     ("wallets-smart-import-lost", inbox::scene_lost),

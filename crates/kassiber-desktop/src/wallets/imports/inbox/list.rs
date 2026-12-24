@@ -7,10 +7,10 @@ use rune::{Cx, El, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::Placement;
 
 use super::super::sources::entry_of;
-use super::batch::{self, Counts, Decision, Entry, LeftOut, Notice, Status};
+use super::batch::{self, Counts, Decision, Entry, Held, LeftOut, Notice, Status};
 use super::{Item, Need, Preview, State, inspect, open_file, pick, source, statement};
 use crate::app::App;
-use crate::i18n::{t, tc, tr};
+use crate::i18n::{has, t, tc, tr};
 use crate::icons as I;
 use crate::overview::add_connection::{Frame, Source};
 use crate::theme::Tk;
@@ -91,6 +91,7 @@ fn reasons(rows: &[LeftOut]) -> Vec<String> {
             "unsupported_asset" => "connections:inbox.leftAsset",
             "fiat_only" => "connections:inbox.leftFiat",
             "zero" => "connections:inbox.leftZero",
+            "unreadable" => "connections:inbox.leftUnreadable",
             _ => "connections:inbox.leftOther",
         };
         tc(key, r.count, &[])
@@ -122,8 +123,16 @@ fn note(st: &State, item: &Item, need: Need, decision: Option<&Decision>) -> Opt
             let row = decision?.detail.row?.to_string();
             Some(tr("connections:inbox.badRow", &[("row", &row)]))
         }
-        Need::Review if decision?.detail.reason == "companion" => {
-            Some(t("connections:inbox.companion"))
+        // Bisq names its exports by what they hold.
+        Need::Companion => {
+            let named = name(item).to_lowercase();
+            Some(t(if named.contains("trade") {
+                "connections:inbox.addTransactions"
+            } else if named.contains("transaction") {
+                "connections:inbox.addTrades"
+            } else {
+                "connections:inbox.addOther"
+            }))
         }
         Need::Setup if item.format == "sparrow_wallet" => Some(t("connections:inbox.sparrow")),
         Need::Overlap | Need::Setup => {
@@ -151,6 +160,26 @@ fn note(st: &State, item: &Item, need: Need, decision: Option<&Decision>) -> Opt
         }
         _ => None,
     }
+}
+
+fn bad_row(decision: Option<&Decision>) -> Option<(usize, &str)> {
+    let detail = &decision?.detail;
+    Some((detail.row?, detail.reason.as_str()))
+}
+
+/// Which row of a file cannot be read, and why.
+fn bad_row_text((at, reason): (usize, &str)) -> String {
+    let key = format!("connections:inbox.badRowWhy.{reason}");
+    let why = t(if has(&key) {
+        &key
+    } else {
+        "connections:inbox.badRowWhy.other"
+    });
+    let at = at.to_string();
+    tr(
+        "connections:inbox.badRowDetail",
+        &[("row", &at), ("why", &why)],
+    )
 }
 
 fn provider(app: &App, item: &Item) -> Option<String> {
@@ -621,7 +650,9 @@ fn decide(
             .unwrap_or_else(|| t("connections:inbox.zone")),
         Need::Overlap => t("connections:inbox.take"),
         Need::Columns => t("connections:inbox.columns"),
+        Need::Rows if bad_row(decision).is_some() => t("connections:inbox.skipRows"),
         Need::Rows => t("connections:inbox.again"),
+        Need::Companion => t("connections:inbox.addFile"),
         Need::Review => t("connections:inbox.review"),
         Need::Setup => t("connections:inbox.setup"),
     };
@@ -633,13 +664,16 @@ fn decide(
     let anchor = format!("inbox-need-{index}");
     let action =
         pill(tk, anchor.clone(), &label, menu.is_some()).label(format!("{label} · {}", name(item)));
+    let skips = bad_row(decision).is_some();
     let action = match menu {
         Some(menu) => action.menu_trigger(st.menu == Some(menu), move |a: &mut App| {
             toggle_menu(a, menu)
         }),
-        None => action.on_press(move |a: &mut App| match need {
+        None => action.on_press(move |a: &mut App, tx: &mut Tx| match need {
             Need::Overlap => batch::choose(a, index, |c| c.overlap = true),
+            Need::Rows if skips => batch::choose(a, index, |c| c.skip_rows = true),
             Need::Rows => super::retry(a),
+            Need::Companion => pick(a, tx, false),
             _ => open_file(a, index),
         }),
     };
@@ -808,7 +842,7 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
     let right = tk.r(if width >= tk.r(56.) { 13. } else { 9. });
     let available = width - tk.r(1.3) - if wide { left + right + tk.r(2.) } else { 0. };
 
-    let (mut entry, mut asks, mut aside) = (None, false, None);
+    let (mut entry, mut asks, mut aside, mut bad) = (None, false, None, None);
     let middle = match &status {
         Status::Done(None) => {
             let value = (t("connections:inbox.imported"), true);
@@ -829,8 +863,9 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
         }
         Status::Done(Some(e)) => {
             entry = Some(*e);
-            aside = if e.held > 0 && e.counts.imported + e.counts.updated > 0 {
-                Some(tc("connections:inbox.held", e.held, &[]))
+            let waiting = e.held_rows.len();
+            aside = if waiting > 0 {
+                Some(tc("connections:inbox.held", waiting, &[]))
             } else {
                 (e.in_book > 0).then(|| tc("connections:inbox.inBook", e.in_book, &[]))
             };
@@ -843,13 +878,27 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
             let value = if importing(st) {
                 (brings(e), false)
             } else {
-                (t("connections:inbox.stopped"), true)
+                let undone = st.undone.contains(&key);
+                let words = if undone {
+                    "connections:inbox.undone"
+                } else {
+                    "connections:inbox.stopped"
+                };
+                (t(words), true)
             };
             let to = place(app, tk, item, e, !importing(st));
             flow(tk, value, Some(to), Link::Dashed, available)
         }
+        Status::Needs(Need::Timezone, _) if st.zone_from(item).is_some() => {
+            asks = true;
+            let first = st.zone_from(item).map(name).unwrap_or_default();
+            let with = tr("connections:inbox.with", &[("name", &first)]);
+            let value = (rows_in(item), true);
+            flow(tk, value, Some(muted(tk, with)), Link::Dashed, available)
+        }
         Status::Needs(need, decision) => {
             asks = true;
+            bad = bad_row(*decision).filter(|_| *need == Need::Rows);
             let value = note(st, item, *need, *decision).unwrap_or_else(|| rows_in(item));
             let to = decide(app, tk, layer, item, *need, *decision);
             let to = to.opacity(if st.working() { 0.5 } else { 1. });
@@ -883,12 +932,12 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
                         .color(tk.muted_fg)
                 })),
         );
-    let opened = entry.is_some() && st.opened.as_ref() == Some(&key);
+    let opened = (entry.is_some() || bad.is_some()) && st.opened.as_ref() == Some(&key);
     let mut end = row()
         .center_y()
         .justify_end()
         .gap(tk.r(0.65))
-        .children(aside.map(|s| muted(tk, s).min_w(0.).shrink()));
+        .children(aside.map(|s| muted(tk, s).align(rune::Align::End).min_w(0.).shrink()));
     if entry.is_some() {
         let glyph = if opened {
             &I::CHEVRON_UP
@@ -896,6 +945,28 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
             &I::CHEVRON_DOWN
         };
         end = end.child(ic(glyph, tk.r(1.), tk.muted_fg).a11y_hidden());
+    } else if bad.is_some() {
+        // The row has a button of its own, so only the chevron opens it.
+        let key = key.clone();
+        let glyph = if opened {
+            &I::CHEVRON_UP
+        } else {
+            &I::CHEVRON_DOWN
+        };
+        let label = format!("{} · {named}", t("connections:inbox.why"));
+        end = end.child(
+            button::icon_button(
+                tk,
+                format!("inbox-why-{index}"),
+                Variant::Ghost,
+                tk.r(1.25),
+                glyph,
+                tk.r(1.),
+                label,
+            )
+            .expanded(opened)
+            .on_press(move |a: &mut App| toggle_row(a, &key)),
+        );
     }
     let body = pairing::line(
         tk,
@@ -925,12 +996,7 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
             .hover(tk.row_hover)
             .focus_highlight(tk.accent)
             .cursor(rune::Cursor::Pointer)
-            .on_press(move |a: &mut App| {
-                let st = &mut a.wallets.imports.inbox;
-                st.menu = None;
-                st.edit = None;
-                st.opened = (st.opened.as_ref() != Some(&key)).then(|| key.clone());
-            });
+            .on_press(move |a: &mut App| toggle_row(a, &key));
     }
     let mut line = col()
         .key(format!("inbox-row-{index}"))
@@ -943,7 +1009,19 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
             .radius(tk.r(0.65))
             .child(details(app, tk, layer, item, entry, wide));
     }
+    if let Some(bad) = bad.filter(|_| opened) {
+        let why = strong(tk, bad_row_text(bad)).pl(tk.r(3.275));
+        let why = why.pr(tk.r(0.65)).pb(tk.r(0.875));
+        line = line.fill(tk.card).radius(tk.r(0.65)).child(why);
+    }
     line
+}
+
+fn toggle_row(app: &mut App, key: &str) {
+    let st = &mut app.wallets.imports.inbox;
+    st.menu = None;
+    st.edit = None;
+    st.opened = (st.opened.as_deref() != Some(key)).then(|| key.to_owned());
 }
 
 /// What an opened row adds: the file and what of it was not new, left out or stays linked.
@@ -989,13 +1067,15 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
         let value = revealed(all, Cut::Middle).font(tk.tsm(500.)).color(tk.fg);
         facts.push(fact("inBook", value));
     }
-    if entry.held > 0 {
-        let n = crate::wallets::detail::count(entry.held as f64);
-        let value = if st.done(item) {
-            let label = tc("connections:inbox.held", entry.held, &[]);
-            review(tk, format!("inbox-held-{index}"), &n, Some(&entry.label)).label(label)
+    // The rest beyond the rows listed here is in the review queue of the transactions.
+    let beyond = entry.held.saturating_sub(entry.held_rows.len());
+    if beyond > 0 {
+        let value = if st.done(item) && !entry.held_rows.is_empty() {
+            let n = crate::wallets::detail::count(beyond as f64);
+            let label = tc("connections:inbox.held", beyond, &[]);
+            review(tk, format!("inbox-held-{index}"), &n, &entry.label).label(label)
         } else {
-            number(entry.held)
+            number(beyond)
         };
         facts.push(fact("review", value));
     }
@@ -1047,19 +1127,159 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
                 .gap(tk.r(0.25))
                 .children(notes.into_iter().map(|n| muted(tk, n)))
         }))
+        .children((!entry.held_rows.is_empty()).then(|| {
+            let rows = entry
+                .held_rows
+                .iter()
+                .map(|row| (row, entry.label.as_str()));
+            held_rows(app, tk, "file", rows)
+        }))
 }
 
-/// Where held rows are taken: the review queue of the transactions, of `wallet` or of all.
-pub(super) fn review_route(wallet: Option<&str>) -> String {
-    let wallet = wallet.map(|label| {
-        let label = crate::wallets::detail::notices_enc(label);
-        format!("&wallet={label}")
-    });
-    let wallet = wallet.unwrap_or_default();
-    format!("/transactions?period=all&quick=review_queue{wallet}#transactions-table")
+/// An amount as the file or the book has it, in its own coin.
+fn coins(amount: &serde_json::Value, asset: &str) -> String {
+    let amount = match amount {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Null => String::new(),
+        number => number.to_string(),
+    };
+    let amount = amount.trim_start_matches(['-', '+']);
+    let short = match amount.split_once('.') {
+        Some(_) => amount.trim_end_matches('0').trim_end_matches('.'),
+        None => amount,
+    };
+    let asset = crate::wallets::columns::unit_label(asset);
+    format!(
+        "{} {asset}",
+        crate::review::model::format_exact_decimal(short)
+    )
 }
 
-fn review(tk: &Tk, key: String, label: &str, wallet: Option<&str>) -> El {
+fn day(date: &str) -> String {
+    use crate::format::Day;
+    let day = date.get(..10).and_then(Day::parse);
+    day.map_or_else(|| date.to_owned(), Day::numeric_ui)
+}
+
+/// Why a row waits, in one sentence.
+fn held_why(row: &Held) -> String {
+    if let Some(other) = &row.other {
+        let amount = coins(&other.amount, &other.asset);
+        return tr(
+            "connections:inbox.heldLike",
+            &[
+                ("label", &other.label),
+                ("date", &day(&other.date)),
+                ("amount", &amount),
+            ],
+        );
+    }
+    let key = format!("connections:inbox.heldWhy.{}", row.reason);
+    t(if has(&key) {
+        &key
+    } else {
+        "connections:inbox.heldWhy.other"
+    })
+}
+
+/// Rows held for review, one question each: leave it out, or count it.
+fn held_rows<'a>(
+    app: &App,
+    tk: &Tk,
+    place: &str,
+    rows: impl Iterator<Item = (&'a Held, &'a str)>,
+) -> El {
+    let st = &app.wallets.imports.inbox;
+    let mut list = col()
+        .key(format!("inbox-review-{place}"))
+        .w_full()
+        .role("list")
+        .label(t("connections:inbox.fact.review"));
+    for (n, (row, label)) in rows.enumerate() {
+        if n > 0 {
+            let line = rune::el().h(1.).w_full().fill(tk.fg.alpha(0.055));
+            list = list.child(line.a11y_hidden());
+        }
+        list = list.child(held_row(st, tk, place, row, label));
+    }
+    list
+}
+
+fn held_row(st: &State, tk: &Tk, place: &str, held: &Held, label: &str) -> El {
+    let id = &held.transaction_id;
+    let sign = match held.direction.as_str() {
+        "outbound" | "out" | "outgoing" => "− ",
+        _ => "+ ",
+    };
+    let amount = format!("{sign}{}", coins(&held.amount, &held.asset));
+    let date = day(&held.date);
+    let said = format!("{date} · {amount} · {label}");
+    let idle = !st.working() && !st.answering.iter().any(|a| a.row == *id);
+    let answer = |counts: bool| {
+        let words = t(if counts {
+            "connections:inbox.countIt"
+        } else {
+            "connections:inbox.leaveOut"
+        });
+        let (key, variant) = if counts {
+            ("count", Variant::Ghost)
+        } else {
+            ("leave", Variant::Outline)
+        };
+        let row = id.clone();
+        let key = format!("inbox-{key}-{place}-{id}");
+        button(tk, key, variant, Size::Xs, None, &words, idle)
+            .label(format!("{words} · {said}"))
+            .on_press(move |a: &mut App| batch::settle(a, &row, counts))
+    };
+    let small = |s: String| {
+        text(s)
+            .font(tk.tsm(400.).features("'tnum' 1"))
+            .color(tk.muted_fg)
+    };
+    row()
+        .key(format!("inbox-held-{place}-{id}"))
+        .w_full()
+        .min_h(tk.r(3.25))
+        .py(tk.r(0.5))
+        .flex_wrap()
+        .center_y()
+        .gap(tk.r(0.75))
+        .role("listitem")
+        .child(
+            col()
+                .min_w(0.)
+                .shrink()
+                .gap(tk.r(0.125))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .center_y()
+                        .gap(tk.r(0.625))
+                        .child(small(date))
+                        .child(strong(tk, amount))
+                        .child(small(label.to_owned())),
+                )
+                .child(muted(tk, held_why(held))),
+        )
+        .child(row().key("gap").grow(1.))
+        .child(
+            row()
+                .key("answers")
+                .center_y()
+                .gap(tk.r(0.375))
+                .child(answer(false))
+                .child(answer(true)),
+        )
+}
+
+/// The review queue of `wallet`'s transactions.
+pub(super) fn review_route(wallet: &str) -> String {
+    let wallet = crate::wallets::detail::notices_enc(wallet);
+    format!("/transactions?period=all&quick=review_queue&wallet={wallet}#transactions-table")
+}
+
+fn review(tk: &Tk, key: String, label: &str, wallet: &str) -> El {
     let to = review_route(wallet);
     button_trailing(
         tk,
@@ -1115,38 +1335,73 @@ fn summary(app: &App, tk: &Tk) -> El {
         );
     }
     let left = if st.planning.is_some() { 0 } else { st.left() };
-    let asked = st.rows().iter().filter(|i| st.asks(i)).count();
+    let asked = st.questions();
     let imported = st.results.values().flatten().next().is_some();
-    let waiting = tc("connections:inbox.left", left, &[]);
-    let words = if imported {
-        counts(&st.total())
-    } else if left > 0 {
-        waiting.clone()
-    } else if asked > 0 {
-        tc("connections:inbox.decide", asked, &[])
-    } else {
-        tc("connections:inbox.count", st.rows().len(), &[])
-    };
-    let held = st.held();
+    let undone = left > 0 && st.all_undone();
+    let waiting = tc(
+        if undone {
+            "connections:inbox.undoneFiles"
+        } else {
+            "connections:inbox.left"
+        },
+        left,
+        &[],
+    );
+    let total = st.total();
+    let mut words = Vec::new();
+    if imported && total.imported + total.updated > 0 {
+        words.push(counts(&total));
+    } else if left > 0 && !imported {
+        words.push(if undone {
+            t("connections:inbox.undone")
+        } else {
+            waiting.clone()
+        });
+    } else if imported {
+        words.push(t("connections:inbox.known"));
+    }
+    if asked > 0 {
+        words.push(tc("connections:inbox.decide", asked, &[]));
+    }
+    if words.is_empty() {
+        words.push(tc("connections:inbox.count", st.rows().len(), &[]));
+    }
+    let held = st.held().len();
     let line = line.child(
         row()
             .key("inbox-done")
             .center_y()
             .flex_wrap()
             .gap(tk.r(0.75))
-            .child(title(words).role("status"))
+            .child(title(words.join(" · ")).role("status"))
             .children((imported && left > 0).then(|| muted(tk, waiting).key("inbox-left")))
             .children((held > 0).then(|| {
-                let label = tc("connections:inbox.held", held, &[]);
-                review(tk, "inbox-review".into(), &label, None)
+                let open = st.reviewing;
+                button_trailing(
+                    tk,
+                    "inbox-review",
+                    Variant::Link,
+                    Size::Sm,
+                    None,
+                    &tc("connections:inbox.held", held, &[]),
+                    if open {
+                        &I::CHEVRON_UP
+                    } else {
+                        &I::CHEVRON_DOWN
+                    },
+                    true,
+                )
+                .px(0.)
+                .expanded(open)
+                .on_press(|a: &mut App| a.wallets.imports.inbox.reviewing ^= true)
             })),
     );
     let mut actions = row().key("inbox-actions").center_y().gap(tk.r(0.75));
     let idle = !st.working();
-    if imported && st.total().imported > 0 {
+    if imported && total.imported > 0 {
         actions = actions.child(transactions(st, tk));
     }
-    if !st.runs.is_empty() {
+    if st.undoable() {
         actions = actions.child(
             button(
                 tk,
@@ -1238,27 +1493,35 @@ fn files(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     list.children((shown < rows.len()).then(|| crate::ui::more::end("inbox", shown, more)))
 }
 
-/// Files that are no import: a line each, or one for all with the same reason.
+/// Names shown for one reason before the rest is a number.
+const NAMED: usize = 6;
+
+/// Files that are no import, by name, a line for each reason.
 fn aside(st: &State, preview: &Preview) -> Vec<String> {
-    let mut reasons = std::collections::BTreeMap::<String, Vec<&Item>>::new();
+    let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
     for item in preview.files.iter().filter(|i| !i.candidate()) {
-        reasons.entry(refusal(st, item)).or_default().push(item);
+        let names = reasons.entry(refusal(st, item)).or_default();
+        names.push(name(item));
     }
     reasons
         .into_iter()
-        .map(|(reason, items)| match items[..] {
-            [one] => format!("{} · {reason}", name(one)),
-            _ => {
-                let files = tc("connections:inbox.count", items.len(), &[]);
-                format!("{files} · {reason}")
+        .map(|(reason, mut names)| {
+            let more = names.len().saturating_sub(NAMED);
+            if more > 0 && !st.all_named {
+                names.truncate(NAMED);
+                names.push(tc("connections:inbox.more", more, &[]));
             }
+            format!("{} · {reason}", names.join(", "))
         })
         .collect()
 }
 
 fn foot(app: &App, tk: &Tk) -> Option<El> {
     let st = &app.wallets.imports.inbox;
-    let lines = aside(st, st.preview.as_ref()?);
+    let preview = st.preview.as_ref()?;
+    let lines = aside(st, preview);
+    let mut out = preview.files.iter().filter(|i| !i.candidate());
+    let many = out.nth(NAMED).is_some();
     (!lines.is_empty()).then(|| {
         col()
             .key("inbox-foot")
@@ -1266,6 +1529,22 @@ fn foot(app: &App, tk: &Tk) -> Option<El> {
             .px(tk.r(0.65))
             .gap(tk.r(0.25))
             .children(lines.into_iter().map(|line| muted(tk, line)))
+            .children((many && !st.all_named).then(|| {
+                let label = t("connections:inbox.showAll");
+                row().child(
+                    button(
+                        tk,
+                        "inbox-names",
+                        Variant::Link,
+                        Size::Xs,
+                        None,
+                        &label,
+                        true,
+                    )
+                    .px(0.)
+                    .on_press(|a: &mut App| a.wallets.imports.inbox.all_named = true),
+                )
+            }))
     })
 }
 
@@ -1533,7 +1812,19 @@ pub(in crate::wallets::imports) fn view(
             .child(start(app, tk));
     }
     statement::dialog(app, tk, layer);
+    let held = st.held();
+    let reviewing = st.reviewing && !held.is_empty() && !importing(st) && !st.undoing;
+    let review = reviewing.then(|| {
+        col()
+            .key("inbox-reviewing")
+            .w_full()
+            .px(tk.r(0.65))
+            .radius(tk.r(0.65))
+            .fill(tk.card)
+            .child(held_rows(app, tk, "all", held.into_iter()))
+    });
     body.child(summary(app, tk))
+        .children(review)
         .child(files(app, cx, tk, layer))
         .children(foot(app, tk))
 }

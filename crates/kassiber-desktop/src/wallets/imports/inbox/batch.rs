@@ -10,6 +10,8 @@ const PLAN: &str = "ui.wallets.inbox_plan";
 const APPLY: &str = "ui.wallets.inbox_apply";
 const UNDO: &str = "ui.wallets.inbox_undo";
 const RENAME: &str = "ui.wallets.update";
+const SETTLE: &str = "ui.transactions.metadata.update";
+const SETTLE_TAG: &str = "wallets.inbox.settle";
 const PLAN_TAG: &str = "wallets.inbox.plan";
 const APPLY_TAG: &str = "wallets.inbox.apply";
 const UNDO_TAG: &str = "wallets.inbox.undo";
@@ -35,6 +37,9 @@ pub(super) struct Entry {
     /// Imported rows that wait for review and count nothing yet.
     #[serde(default)]
     pub held: usize,
+    /// Those rows, up to a limit, once they are in the book.
+    #[serde(default)]
+    pub held_rows: Vec<Held>,
     /// Rows of accounts the book has already, and the wallets they are in. They stay out.
     #[serde(default)]
     pub in_book: usize,
@@ -42,6 +47,32 @@ pub(super) struct Entry {
     pub in_book_wallets: Vec<String>,
     #[serde(flatten)]
     pub counts: Counts,
+    /// The same contents were imported before from this page.
+    #[serde(skip)]
+    again: bool,
+}
+
+/// A row that is in the book but does not count until the user says so.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Held {
+    pub transaction_id: String,
+    pub date: String,
+    pub direction: String,
+    pub amount: Value,
+    pub asset: String,
+    pub reason: String,
+    /// What it may be a repeat of.
+    pub other: Option<Other>,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Other {
+    pub label: String,
+    pub date: String,
+    pub amount: Value,
+    pub asset: String,
 }
 
 impl Entry {
@@ -52,7 +83,8 @@ impl Entry {
 
     /// Nothing in it is new.
     pub(super) fn idle(&self) -> bool {
-        self.counts.imported + self.counts.updated + self.held == 0
+        let updated = if self.again { 0 } else { self.counts.updated };
+        self.counts.imported + updated + self.held == 0
     }
 
     fn same_wallet(&self, other: &Self) -> bool {
@@ -112,6 +144,7 @@ impl Decision {
             "overlap" => Need::Overlap,
             "columns" => Need::Columns,
             "rows" => Need::Rows,
+            "review" if self.detail.reason == "companion" => Need::Companion,
             "review" => Need::Review,
             _ => Need::Setup,
         }
@@ -144,6 +177,14 @@ pub(super) struct Asked {
 pub(super) struct Run {
     pub undo: String,
     pub files: Vec<String>,
+    /// It brought something the user can see.
+    pub brought: bool,
+}
+
+/// Whether a held row counts, on its way.
+pub(super) struct Answering {
+    ticket: Ticket,
+    pub row: String,
 }
 
 /// A new wallet's name on its way.
@@ -260,16 +301,40 @@ impl State {
     /// What the files of this list brought.
     pub(super) fn total(&self) -> Counts {
         let mut total = Counts::default();
-        for entry in self.results.values().flatten() {
+        for entry in self.results.values().flatten().filter(|e| !e.idle()) {
             total.imported += entry.counts.imported;
             total.updated += entry.counts.updated;
         }
         total
     }
 
-    /// Rows that wait in the review.
-    pub(super) fn held(&self) -> usize {
-        self.results.values().flatten().map(|e| e.held).sum()
+    /// The rows that wait for the user, and where they went.
+    pub(super) fn held(&self) -> Vec<(&Held, &str)> {
+        let entries = self.rows().into_iter();
+        let entries = entries.filter_map(|i| self.results.get(&i.key())?.as_ref());
+        entries
+            .flat_map(|e| e.held_rows.iter().map(|row| (row, e.label.as_str())))
+            .collect()
+    }
+
+    /// Whether there is anything to take back.
+    pub(super) fn undoable(&self) -> bool {
+        self.runs.iter().any(|run| run.brought)
+    }
+
+    /// Whether every file left was taken out by an Undo.
+    pub(super) fn all_undone(&self) -> bool {
+        let mut left = self.planned().into_iter().filter(|e| !e.idle());
+        left.all(|e| {
+            self.item(e.index)
+                .is_some_and(|i| self.undone.contains(&i.key()))
+        })
+    }
+
+    /// The same contents bring nothing a second time, whatever the import touched up.
+    fn mark(&self, entry: &mut Entry) {
+        let known = |i: &Item| self.known.contains(&i.key());
+        entry.again = entry.counts.imported == 0 && self.item(entry.index).is_some_and(known);
     }
 
     /// The plan on screen no longer holds; the rows keep showing it until the next one.
@@ -318,7 +383,7 @@ impl State {
     }
 
     /// The files that ask for the same time zone: a program's exports are written on one computer.
-    fn same_zone(&self, index: usize) -> BTreeSet<usize> {
+    pub(super) fn same_zone(&self, index: usize) -> BTreeSet<usize> {
         let asks = |i: &&Item| matches!(self.status(i), Status::Needs(Need::Timezone, _));
         let Some(item) = self.item(index).filter(asks) else {
             return BTreeSet::new();
@@ -376,6 +441,9 @@ fn args(app: &App) -> Option<Value> {
         }
         if chosen.overlap {
             choice["overlap"] = json!("import");
+        }
+        if chosen.skip_rows {
+            choice["rows"] = json!("skip");
         }
         choices.push(choice);
     }
@@ -497,7 +565,8 @@ pub(super) fn go(app: &mut App) {
 
 /// Takes back everything this list imported.
 pub(super) fn undo(app: &mut App) {
-    if active(app) && !app.wallets.imports.inbox.working() {
+    let st = &app.wallets.imports.inbox;
+    if active(app) && !st.working() && st.undoable() {
         app.wallets.imports.inbox.undoing = true;
         take_back(app);
     }
@@ -546,6 +615,10 @@ fn undone(app: &mut App, r: &Reply) {
         request(app);
         return;
     }
+    for key in &run.files {
+        st.known.remove(key);
+        st.undone.insert(key.clone());
+    }
     st.stop(run.files);
     st.behind = maint::journal_step_needs_attention(&r.data["journals"]);
     let more = !st.runs.is_empty();
@@ -576,6 +649,46 @@ fn look_again(app: &mut App) {
     app.wallets.imports.inbox.plan = None;
     app.refresh_reads_only();
     super::again(app);
+}
+
+/// The user's answer about a held row: it counts, or stays out for good.
+pub(super) fn settle(app: &mut App, row: &str, counts: bool) {
+    let st = &app.wallets.imports.inbox;
+    if !active(app) || st.working() || st.answering.iter().any(|a| a.row == row) {
+        return;
+    }
+    let args = json!({"transaction":row,"excluded":!counts,"expected_scope":app.expected_scope()});
+    // Several rows are answered in a row, and each answer finds its own.
+    let (_, ticket) = app.send_independent(SETTLE, args, SETTLE_TAG);
+    let st = &mut app.wallets.imports.inbox;
+    st.notice = None;
+    st.answering.push(Answering {
+        ticket,
+        row: row.to_owned(),
+    });
+}
+
+fn settled(app: &mut App, r: &Reply) {
+    let answering = &app.wallets.imports.inbox.answering;
+    let Some(at) = answering.iter().position(|a| a.ticket.answers(app)) else {
+        return;
+    };
+    let st = &mut app.wallets.imports.inbox;
+    let done = st.answering.remove(at);
+    if let Some(error) = &r.error {
+        return app.toast(
+            ToastTone::Error,
+            &t("connections:inbox.settleFailed"),
+            Some(error.clone()),
+            Some("inbox-settle"),
+        );
+    }
+    for entry in st.results.values_mut().flatten() {
+        let before = entry.held_rows.len();
+        entry.held_rows.retain(|h| h.transaction_id != done.row);
+        entry.held = entry.held.saturating_sub(before - entry.held_rows.len());
+    }
+    app.refresh_reads();
 }
 
 /// Names a wallet this list created.
@@ -664,6 +777,9 @@ fn checked_plan(app: &App, r: &Reply, args: Value) -> Option<Plan> {
             }
         }
     }
+    for entry in &mut plan.items {
+        inbox.mark(entry);
+    }
     plan.args = args;
     plan.about = sent;
     Some(plan)
@@ -681,6 +797,7 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) -> bool {
         RENAME_TAG if st.renaming.as_ref().is_some_and(|n| n.ticket.answers(app)) => {
             renamed(app, r);
         }
+        SETTLE_TAG => settled(app, r),
         _ => return false,
     }
     true
@@ -761,12 +878,18 @@ fn applied(app: &mut App, r: &Reply) {
         let mut entry = answer.and_then(|i| Entry::deserialize(i).ok()).or(known);
         if let Some(entry) = &mut entry {
             entry.new_wallet |= new;
+            st.mark(entry);
         }
+        st.undone.remove(&key);
+        st.known.insert(key.clone());
         st.results.insert(key.clone(), entry);
         files.push(key);
     }
     if let Some(undo) = r.data["undo"].as_str() {
+        let entries = files.iter().filter_map(|key| st.results.get(key)?.as_ref());
+        let brought = entries.into_iter().any(|e| !e.idle());
         st.runs.push(Run {
+            brought,
             undo: undo.to_owned(),
             files,
         });
