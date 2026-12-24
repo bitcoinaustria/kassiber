@@ -157,6 +157,8 @@ fn a_part_that_came_back_is_never_joined_as_the_whole() {
         [e.text, e.label]
             .into_iter()
             .flatten()
+            // The field draws addresses in groups of four.
+            .map(|s| s.replace(' ', ""))
             .any(|s| s.contains(address) && s.contains("1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"))
     }));
 }
