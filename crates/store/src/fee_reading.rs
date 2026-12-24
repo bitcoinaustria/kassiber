@@ -839,4 +839,61 @@ mod tests {
         let on_top = r#"{"_kassiber_amount_includes_fee":false}"#;
         assert_eq!(classify(&row(false, on_top)), Reading::Current);
     }
+
+    #[test]
+    fn shared_sql_expressions_match_row_amounts_in_sqlite() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE transactions(direction TEXT, amount INTEGER, fee INTEGER, amount_includes_fee INTEGER);",
+        )
+        .unwrap();
+        let sql = format!(
+            "SELECT {}, {}, {}, {} FROM transactions t",
+            kassiber_pydecimal::principal_msat_sql("t"),
+            kassiber_pydecimal::wallet_debit_msat_sql("t"),
+            kassiber_pydecimal::wallet_delta_msat_sql("t"),
+            kassiber_pydecimal::priced_msat_sql("t"),
+        );
+        for (direction, amount, fee, includes_fee) in [
+            ("outbound", 50_000_000_000_i64, 1_000_000_000_i64, false),
+            ("outbound", 51_000_000_000, 1_000_000_000, true),
+            (" OUTBOUND ", 51_000_000_000, 1_000_000_000, true),
+            ("outbound", 0, 1_000_000_000, false),
+            ("outbound", 1_000_000_000, 1_000_000_000, true),
+            ("inbound", 100_000_000_000, 500_000, false),
+            ("inbound", 100_000_000_000, 500_000, true),
+            ("", 100, 10, true),
+        ] {
+            conn.execute("DELETE FROM transactions", []).unwrap();
+            conn.execute(
+                "INSERT INTO transactions VALUES(?,?,?,?)",
+                rusqlite::params![direction, amount, fee, i64::from(includes_fee)],
+            )
+            .unwrap();
+            let got: (i64, i64, i64, i64) = conn
+                .query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .unwrap();
+            let expected = kassiber_pydecimal::RowAmounts::from_row(
+                direction,
+                i128::from(amount),
+                i128::from(fee),
+                includes_fee,
+            );
+            assert_eq!(
+                (
+                    i128::from(got.0),
+                    i128::from(got.1),
+                    i128::from(got.2),
+                    i128::from(got.3)
+                ),
+                (
+                    expected.principal,
+                    expected.wallet_movement,
+                    expected.wallet_delta,
+                    expected.priced
+                ),
+                "direction={direction:?} amount={amount} fee={fee} includes_fee={includes_fee}"
+            );
+        }
+    }
 }

@@ -31,6 +31,12 @@
 //! use `BigUint`. Both give the same results; a differential test checks
 //! the fixed-width paths against the `BigUint` ones.
 
+pub mod amounts;
+pub use amounts::{
+    priced_msat_sql, principal_msat_sql, wallet_debit_msat_sql, wallet_delta_msat_sql,
+    BigRowAmounts, RowAmounts,
+};
+
 mod price;
 pub use price::{
     bounded_price, btc_to_msat, finite_price, validate_transaction_price, PriceError,
