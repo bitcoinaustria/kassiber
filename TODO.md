@@ -50,10 +50,11 @@ December 2026. Items that only fixed or compared Python were removed.
   Windows: locked, Bitcoin app closed, declined, pairing refused, in use by the
   vendor app, unplugged during a read, and plugged in between two searches.
   A COLDCARD was read on macOS with the same driver code.
-- [ ] Decide on Trezor (needs libusb, LGPL-2.1, linked statically on macOS and
-  Windows), Specter DIY (serial ports through an MPL-2.0 crate) and Jade (its
-  driver adds an HTTP client, and unlocking needs a PIN server with explicit
-  consent). They work with exports until then.
+- [ ] Read a Trezor (Model One, a touch model and a Safe 7, whose newer protocol
+  is not implemented), a Jade and a Specter DIY on physical devices on all three
+  systems. Only synthetic devices have answered this code so far.
+- [ ] Decide whether Kassiber should unlock a Jade itself. That needs a PIN
+  server on the network with explicit consent.
 
 ## Test purge follow-ups
 

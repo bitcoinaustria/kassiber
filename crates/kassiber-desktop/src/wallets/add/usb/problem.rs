@@ -14,9 +14,15 @@ pub enum Problem {
     Pending,
     /// Ledger only: locked, or the Bitcoin app is not open. It answers both alike.
     App,
+    Locked,
+    /// Trezor Model One only: it takes the passphrase from the computer.
+    Passphrase,
+    NotSetUp,
     Refused,
     Network,
     Timeout,
+    /// Trezor Safe 7 only: it speaks a protocol this app does not.
+    Unsupported,
     Other,
 }
 
@@ -24,13 +30,20 @@ impl Problem {
     pub fn text(self, model: Device) -> String {
         let key = match self {
             Self::NotFound => "notFound",
+            Self::Multiple if model == Device::Jade => "multipleJade",
             Self::Multiple => "multiple",
             Self::Busy => "busy",
             Self::Pending => "pending",
             Self::App => "app",
+            Self::Locked if model == Device::Jade => "lockedJade",
+            Self::Locked if model == Device::Specter => "lockedSpecter",
+            Self::Locked => "locked",
+            Self::Passphrase => "passphrase",
+            Self::NotSetUp => "notSetUp",
             Self::Refused => "refused",
             Self::Network => "network",
             Self::Timeout => "timeout",
+            Self::Unsupported => "unsupported",
             Self::Other => "other",
         };
         tr(
@@ -113,7 +126,19 @@ mod tests {
         use Problem::*;
         for &model in super::super::DEVICES {
             for p in [
-                NotFound, Multiple, Busy, Pending, App, Refused, Network, Timeout, Other,
+                NotFound,
+                Multiple,
+                Busy,
+                Pending,
+                App,
+                Locked,
+                Passphrase,
+                NotSetUp,
+                Refused,
+                Network,
+                Timeout,
+                Unsupported,
+                Other,
             ] {
                 assert!(!p.text(model).contains("usb.problem"), "{p:?}");
             }
