@@ -981,6 +981,10 @@
           v(14pt,weak:true)
           line(length:100%,stroke:0.5pt+hairline)
         }
+        if "deposit" in c {
+          v(10pt,weak:true)
+          text(size:8pt,font:mono,fill:muted,c.deposit)
+        }
       }))
       // KPDF1 reserves 120 pt at (51, 62) from the bottom left for this page.
       place(bottom + left,dx:edge + 120pt + 20pt,dy:-62pt,block(width:width - 140pt,height:120pt,align(horizon,{

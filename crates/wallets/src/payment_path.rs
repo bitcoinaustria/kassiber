@@ -82,6 +82,16 @@ pub struct Evidence {
     pub transactions: usize,
     /// Links the blockchain does not show.
     pub stated: usize,
+    /// Unix time of the oldest block.
+    pub since: u32,
+}
+
+impl Evidence {
+    /// The deposit's id as explorers and wallets write it.
+    pub fn deposit_id(&self) -> String {
+        let pairs = self.deposit.as_bytes().chunks(2).rev();
+        pairs.flatten().map(|digit| char::from(*digit)).collect()
+    }
 }
 
 /// Reads the book. `row` is the deposit's transaction in `profile`.
@@ -266,40 +276,41 @@ fn observed(conn: &Connection, profile: &str, known: &mut HashMap<Txid, Known>) 
     Ok(())
 }
 
+/// Puts one question to a server. Tests answer it themselves.
+type Ask = Box<dyn FnMut(&str, Value) -> Result<Value>>;
+
+fn electrum(backend: &Value, gate: &Gate, deadline: Instant) -> Result<Ask> {
+    let backend = Backend::new(backend, true)?;
+    let consent = Consent::narrowly_scoped(backend.request());
+    let mut client = ElectrumClient::connect(backend, gate, Some(consent), deadline)?;
+    Ok(Box::new(move |method, params| {
+        client.call(method, Some(&params), deadline)
+    }))
+}
+
 /// One server, and the block hashes it already gave us.
 struct Server {
-    client: ElectrumClient,
+    ask: Ask,
     groups: BTreeMap<u32, Vec<Hash>>,
 }
 
 impl Server {
-    fn connect(backend: &Value, gate: &Gate, network: &str, deadline: Instant) -> Result<Self> {
+    /// Asks for nothing before the server shows it serves this network.
+    fn new(mut ask: Ask, network: &str) -> Result<Self> {
         let expected = genesis::hash("bitcoin", network).ok_or_else(mismatch)?;
-        let backend = Backend::new(backend, true)?;
-        let consent = Consent::narrowly_scoped(backend.request());
-        let client = ElectrumClient::connect(backend, gate, Some(consent), deadline)?;
-        let mut server = Self {
-            client,
-            groups: BTreeMap::new(),
-        };
-        let first = server.call("blockchain.block.header", json!([0]), deadline)?;
+        let first = ask("blockchain.block.header", json!([0]))?;
         let first = first.as_str().and_then(genesis::bitcoin_header_hash);
         if first.as_deref() != Some(expected) {
             return Err(mismatch());
         }
-        Ok(server)
+        Ok(Self {
+            ask,
+            groups: BTreeMap::new(),
+        })
     }
 
-    fn call(&mut self, method: &str, params: Value, deadline: Instant) -> Result<Value> {
-        self.client.call(method, Some(&params), deadline)
-    }
-
-    fn transaction(&mut self, txid: Txid, deadline: Instant) -> Result<Transaction> {
-        let hex = self.call(
-            "blockchain.transaction.get",
-            json!([txid.to_string()]),
-            deadline,
-        )?;
+    fn transaction(&mut self, txid: Txid) -> Result<Transaction> {
+        let hex = (self.ask)("blockchain.transaction.get", json!([txid.to_string()]))?;
         hex.as_str()
             .and_then(|hex| deserialize_hex::<Transaction>(hex).ok())
             .filter(|tx| tx.compute_txid() == txid)
@@ -308,15 +319,11 @@ impl Server {
 
     /// The height of a transaction no wallet of the book holds, from the
     /// history of one of its own outputs.
-    fn height(&mut self, tx: &Transaction, deadline: Instant) -> Result<Option<u32>> {
+    fn height(&mut self, tx: &Transaction) -> Result<Option<u32>> {
         let txid = tx.compute_txid().to_string();
         for output in tx.output.iter().take(3) {
             let script = crate::scan::script_hash_bytes(output.script_pubkey.as_bytes());
-            let history = self.call(
-                "blockchain.scripthash.get_history",
-                json!([script]),
-                deadline,
-            );
+            let history = (self.ask)("blockchain.scripthash.get_history", json!([script]));
             // An address with a very long history is refused. Try the next.
             let Ok(history) = history else { continue };
             let found = history
@@ -334,12 +341,7 @@ impl Server {
 
     /// Looks for transactions that lead from `parent` to `child` through
     /// wallets the book does not hold. Returns them, oldest first.
-    fn bridge(
-        &mut self,
-        parent: Txid,
-        child: &Transaction,
-        deadline: Instant,
-    ) -> Result<Vec<Transaction>> {
+    fn bridge(&mut self, parent: Txid, child: &Transaction) -> Result<Vec<Transaction>> {
         let mut routes: Vec<Vec<Transaction>> = vec![vec![]];
         let mut fetched = 0;
         let mut seen = BTreeSet::new();
@@ -357,7 +359,7 @@ impl Server {
                         continue;
                     }
                     fetched += 1;
-                    let Ok(tx) = self.transaction(txid, deadline) else {
+                    let Ok(tx) = self.transaction(txid) else {
                         continue;
                     };
                     longer.push(route.iter().cloned().chain([tx]).collect());
@@ -370,7 +372,7 @@ impl Server {
 
     /// Hashes of the 2,048 blocks from `start` on. A test network may end
     /// inside them; the missing ones stay zero.
-    fn group(&mut self, start: u32, deadline: Instant) -> Result<Vec<Hash>> {
+    fn group(&mut self, start: u32) -> Result<Vec<Hash>> {
         if let Some(group) = self.groups.get(&start) {
             return Ok(group.clone());
         }
@@ -378,7 +380,7 @@ impl Server {
         while group.len() < GROUP {
             let next = start + group.len() as u32;
             let count = (GROUP - group.len()).min(2016);
-            let answer = self.call("blockchain.block.headers", json!([next, count]), deadline)?;
+            let answer = (self.ask)("blockchain.block.headers", json!([next, count]))?;
             let joined: String = match answer["headers"].as_array() {
                 Some(headers) => headers.iter().filter_map(Value::as_str).collect(),
                 None => answer["hex"].as_str().ok_or_else(mismatch)?.to_owned(),
@@ -398,17 +400,16 @@ impl Server {
         Ok(group)
     }
 
-    fn block(&mut self, txid: Txid, height: u32, deadline: Instant) -> Result<Block> {
-        let header = self.call("blockchain.block.header", json!([height]), deadline)?;
+    fn block(&mut self, txid: Txid, height: u32) -> Result<Block> {
+        let header = (self.ask)("blockchain.block.header", json!([height]))?;
         let header = header
             .as_str()
             .and_then(|header| unhex(header.as_bytes()))
             .filter(|header| header.len() == 80)
             .ok_or_else(mismatch)?;
-        let proof = self.call(
+        let proof = (self.ask)(
             "blockchain.transaction.get_merkle",
             json!([txid.to_string(), height]),
-            deadline,
         )?;
         let merkle: Option<Vec<Hash>> = proof["merkle"]
             .as_array()
@@ -471,8 +472,7 @@ struct Servers<'a> {
     configured: BTreeMap<String, Value>,
     open: BTreeMap<String, Server>,
     network: String,
-    gate: &'a Gate,
-    deadline: Instant,
+    connect: &'a dyn Fn(&Value) -> Result<Ask>,
 }
 
 impl Servers<'_> {
@@ -483,7 +483,7 @@ impl Servers<'_> {
             .to_owned();
         if !self.open.contains_key(&name) {
             let backend = self.configured.get(&name).ok_or_else(mismatch)?;
-            let server = Server::connect(backend, self.gate, &self.network, self.deadline)?;
+            let server = Server::new((self.connect)(backend)?, &self.network)?;
             self.open.insert(name.clone(), server);
         }
         self.open.get_mut(&name).ok_or_else(mismatch)
@@ -493,6 +493,10 @@ impl Servers<'_> {
 /// Follows the deposit back through the book and fetches what is missing.
 pub fn gather(plan: Plan, gate: &Gate) -> Result<Evidence> {
     let deadline = Instant::now() + PATIENCE;
+    collect(plan, &|backend| electrum(backend, gate, deadline))
+}
+
+fn collect(plan: Plan, connect: &dyn Fn(&Value) -> Result<Ask>) -> Result<Evidence> {
     let Plan {
         mut known,
         paired,
@@ -505,8 +509,7 @@ pub fn gather(plan: Plan, gate: &Gate) -> Result<Evidence> {
         configured: servers,
         open: BTreeMap::new(),
         network: network.clone(),
-        gate,
-        deadline,
+        connect,
     };
 
     // The transactions first, from the deposit back.
@@ -522,9 +525,7 @@ pub fn gather(plan: Plan, gate: &Gate) -> Result<Evidence> {
         let entry = known.get_mut(&txid).ok_or_else(mismatch)?;
         let tx = match entry.raw.take() {
             Some(tx) => tx,
-            None => servers
-                .of(entry.server.as_deref())?
-                .transaction(txid, deadline)?,
+            None => servers.of(entry.server.as_deref())?.transaction(txid)?,
         };
         let spent: BTreeSet<Txid> = tx.input.iter().map(|i| i.previous_output.txid).collect();
         let mut before: Vec<Txid> = spent
@@ -538,9 +539,7 @@ pub fn gather(plan: Plan, gate: &Gate) -> Result<Evidence> {
                 continue;
             }
             let server = known[from].server.clone();
-            let steps = servers
-                .of(server.as_deref())?
-                .bridge(*from, &tx, deadline)?;
+            let steps = servers.of(server.as_deref())?.bridge(*from, &tx)?;
             let Some(last) = steps.last().map(Transaction::compute_txid) else {
                 stated.push(*from);
                 before.push(*from);
@@ -548,9 +547,7 @@ pub fn gather(plan: Plan, gate: &Gate) -> Result<Evidence> {
             };
             // The missing steps are in the blockchain: the path takes them.
             for step in steps {
-                let height = servers.of(server.as_deref())?.height(&step, deadline)?;
                 let entry = known.entry(step.compute_txid()).or_default();
-                entry.height = entry.height.or(height);
                 entry.raw.get_or_insert(step);
                 entry.server = entry.server.take().or_else(|| server.clone());
             }
@@ -576,16 +573,20 @@ pub fn gather(plan: Plan, gate: &Gate) -> Result<Evidence> {
     let mainnet = network == "main";
     let mut blocks: Vec<(u32, Block, Option<Vec<Hash>>)> = Vec::new();
     let approved = Programs(PROGRAMS).chain("mainnet");
-    for Found { txid, .. } in &path[1..] {
+    for Found { txid, tx, .. } in &path[1..] {
         let entry = &known[txid];
-        let height = entry
-            .height
-            .ok_or_else(|| refused("A transaction on this path is not confirmed yet"))?;
         let server = servers.of(entry.server.as_deref())?;
-        let block = server.block(*txid, height, deadline)?;
+        // Imported entries have no height. The server knows it.
+        let height = match entry.height {
+            Some(height) => Some(height),
+            None => server.height(tx)?,
+        };
+        let height =
+            height.ok_or_else(|| refused("A transaction on this path is not confirmed yet"))?;
+        let block = server.block(*txid, height)?;
         let listed = !mainnet || approved.as_ref().is_some_and(|list| height < list.blocks);
         let start = height - height % GROUP as u32;
-        let group = listed.then(|| server.group(start, deadline)).transpose()?;
+        let group = listed.then(|| server.group(start)).transpose()?;
         blocks.push((height, block, group));
     }
     let list = if mainnet {
@@ -605,6 +606,11 @@ pub fn gather(plan: Plan, gate: &Gate) -> Result<Evidence> {
     };
     let stated = path.iter().map(|found| found.stated.len()).sum();
     let transactions = path.len();
+    let times = blocks.iter().map(|(_, block, _)| {
+        let time = block.header[68..72].try_into().unwrap_or_default();
+        u32::from_le_bytes(time)
+    });
+    let since = times.min().unwrap_or(0);
     let mut steps = Vec::new();
     let mut path = path.into_iter();
     let last = path.next().map(|found| found.step(None));
@@ -623,6 +629,7 @@ pub fn gather(plan: Plan, gate: &Gate) -> Result<Evidence> {
         sats,
         transactions,
         stated,
+        since,
     })
 }
 
@@ -685,4 +692,170 @@ fn test_list(blocks: &[(u32, Block, Option<Vec<Hash>>)]) -> Result<Vec<u8>> {
     Ok((0..=last)
         .flat_map(|index| roots.get(&index).copied().unwrap_or([0; 32]))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bitcoin::{
+        absolute, constants::genesis_block, transaction, Amount, Network, OutPoint, ScriptBuf,
+        Sequence, TxIn, TxOut, Witness,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    fn pay(from: &[(Txid, u32)], sats: &[u64]) -> Transaction {
+        Transaction {
+            version: transaction::Version::TWO,
+            lock_time: absolute::LockTime::ZERO,
+            input: from
+                .iter()
+                .map(|(txid, vout)| TxIn {
+                    previous_output: OutPoint::new(*txid, *vout),
+                    script_sig: ScriptBuf::new(),
+                    sequence: Sequence::MAX,
+                    witness: Witness::from_slice(&[[7u8; 70]]),
+                })
+                .collect(),
+            output: sats
+                .iter()
+                .map(|sats| TxOut {
+                    value: Amount::from_sat(*sats),
+                    script_pubkey: ScriptBuf::from_bytes(sats.to_le_bytes().to_vec()),
+                })
+                .collect(),
+        }
+    }
+
+    fn elsewhere(n: u8) -> (Txid, u32) {
+        (Txid::from_byte_array([n; 32]), 0)
+    }
+
+    /// A regtest server with one transaction per block, and what it was asked.
+    fn server(txs: &[Transaction]) -> (Ask, Rc<RefCell<Vec<String>>>) {
+        let txs = txs.to_vec();
+        let mut headers = vec![serialize(&genesis_block(Network::Regtest).header)];
+        for (n, tx) in txs.iter().enumerate() {
+            let mut header = headers[n].clone();
+            header[4..36].copy_from_slice(&double_sha(&headers[n]));
+            header[36..68].copy_from_slice(tx.compute_txid().as_byte_array());
+            header[68..72].copy_from_slice(&(1_700_000_000 + n as u32).to_le_bytes());
+            headers.push(header);
+        }
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&asked);
+        let ask = move |method: &str, params: Value| {
+            log.borrow_mut().push(format!("{method} {params}"));
+            let find = |id: &Value| {
+                let found = txs
+                    .iter()
+                    .position(|tx| tx.compute_txid().to_string() == *id);
+                found.ok_or_else(mismatch)
+            };
+            Ok(match method {
+                "blockchain.block.header" => {
+                    json!(hex(&headers[params[0].as_u64().unwrap() as usize]))
+                }
+                "blockchain.block.headers" => {
+                    let start = params[0].as_u64().unwrap() as usize;
+                    json!({"hex": headers.iter().skip(start).map(|h| hex(h)).collect::<String>()})
+                }
+                "blockchain.transaction.get" => json!(hex(&serialize(&txs[find(&params[0])?]))),
+                "blockchain.transaction.get_merkle" => {
+                    find(&params[0])?;
+                    json!({"pos": 0, "merkle": []})
+                }
+                "blockchain.scripthash.get_history" => json!(txs
+                    .iter()
+                    .enumerate()
+                    .map(
+                        |(n, tx)| json!({"tx_hash": tx.compute_txid().to_string(), "height": n + 1})
+                    )
+                    .collect::<Vec<_>>()),
+                other => panic!("unexpected question {other}"),
+            })
+        };
+        (Box::new(ask), asked)
+    }
+
+    fn planned(own: &[&Transaction], paired: &[(&Transaction, &Transaction)]) -> Plan {
+        let id = |tx: &Transaction| tx.compute_txid();
+        let mut links: HashMap<Txid, BTreeSet<Txid>> = HashMap::new();
+        for (from, to) in paired {
+            links.entry(id(to)).or_default().insert(id(from));
+        }
+        let deposit = own.last().unwrap();
+        let sats = deposit.output[0].value.to_sat() as i64;
+        Plan {
+            known: own.iter().map(|tx| (id(tx), Known::default())).collect(),
+            paired: links,
+            servers: BTreeMap::from([("own".into(), json!({}))]),
+            network: "regtest".into(),
+            deposit: id(deposit),
+            amounts: [sats * 1000, 0],
+        }
+    }
+
+    fn run(plan: Plan, txs: &[Transaction]) -> (Result<Evidence>, Vec<String>) {
+        let (ask, asked) = server(txs);
+        let ask = RefCell::new(Some(ask));
+        let evidence = collect(plan, &|_| {
+            Ok(ask.borrow_mut().take().expect("one connection"))
+        });
+        let asked = asked.borrow().clone();
+        (evidence, asked)
+    }
+
+    #[test]
+    fn the_steps_of_a_missing_wallet_are_found_in_the_blockchain() {
+        let first = pay(&[elsewhere(1)], &[90, 5]);
+        let lost = pay(&[(first.compute_txid(), 0)], &[80]);
+        let again = pay(&[(lost.compute_txid(), 0), elsewhere(2)], &[70]);
+        let deposit = pay(&[(again.compute_txid(), 0)], &[60, 9]);
+        let txs = [first.clone(), lost, again.clone(), deposit.clone()];
+        // Without the pairing the path starts at the gap.
+        let own = [&first, &again, &deposit];
+        let (short, _) = run(planned(&own, &[]), &txs);
+        assert_eq!(short.unwrap().transactions, 2);
+        let (whole, _) = run(planned(&own, &[(&first, &again)]), &txs);
+        let whole = whole.unwrap();
+        assert_eq!((whole.transactions, whole.stated), (4, 0));
+        assert_eq!((whole.vout, whole.sats), (0, 60));
+        assert_eq!(whole.since, 1_700_000_000);
+        assert_eq!(whole.chain.network, "regtest");
+        assert_eq!(whole.deposit_id(), deposit.compute_txid().to_string());
+    }
+
+    #[test]
+    fn a_pairing_the_blockchain_does_not_show_counts_as_stated() {
+        let bought = pay(&[elsewhere(1)], &[90]);
+        let returned = pay(&[elsewhere(2)], &[88]);
+        let deposit = pay(&[(returned.compute_txid(), 0)], &[60]);
+        let txs = [bought.clone(), returned.clone(), deposit.clone()];
+        let own = [&bought, &returned, &deposit];
+        let (evidence, asked) = run(planned(&own, &[(&bought, &returned)]), &txs);
+        let evidence = evidence.unwrap();
+        assert_eq!((evidence.transactions, evidence.stated), (3, 1));
+        // The search stays small when it leads nowhere.
+        let fetched = asked.iter().filter(|q| q.contains("transaction.get "));
+        assert!(fetched.count() <= 3 + BRIDGE_FETCHES);
+    }
+
+    #[test]
+    fn a_path_without_a_beginning_or_a_clear_deposit_is_refused() {
+        let alone = pay(&[elsewhere(1)], &[60]);
+        let (refused, _) = run(planned(&[&alone], &[]), std::slice::from_ref(&alone));
+        assert_eq!(refused.err().unwrap().code, "proof_input_refused");
+        let twice = pay(&[(alone.compute_txid(), 0)], &[60, 60]);
+        let (refused, _) = run(
+            planned(&[&alone, &twice], &[]),
+            &[alone.clone(), twice.clone()],
+        );
+        assert!(refused.is_err(), "two outputs carry the recorded amount");
+        // Another network's server learns no transaction id.
+        let mut plan = planned(&[&alone, &pay(&[(alone.compute_txid(), 0)], &[7])], &[]);
+        plan.network = "main".into();
+        let (refused, asked) = run(plan, &[alone]);
+        assert!(refused.is_err());
+        assert_eq!(asked, ["blockchain.block.header [0]"]);
+    }
 }

@@ -94,6 +94,7 @@ pub static ES: &[(&str, &str)] = &[
     ("proof.funds.deposit", "Depósito"),
     ("proof.funds.transactions", "Transacciones enlazadas"),
     ("proof.funds.stated", "Enlaces según el titular"),
+    ("proof.funds.since", "Desde"),
     ("proof.verify", "Compruebe el PDF original en Kassiber o en"),
     ("check.preview", "Solo vista previa"),
     ("check.on_export", "El código QR se genera al exportar el PDF."),

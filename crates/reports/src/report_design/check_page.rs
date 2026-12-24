@@ -61,8 +61,15 @@ fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::
         ] {
             replace(&mut copy, name, s(doc.lang.t(key)));
         }
-        replace(&mut copy, "period", s(doc.period.clone()));
+        // A payment's own label may name a wallet. The page leaves it out.
+        let funds = doc.kind == "source_funds";
+        let period = if funds { "" } else { doc.period.as_str() };
+        replace(&mut copy, "period", s(period));
         replace(&mut copy, "proof", s("Kassiber Proof 1"));
+        let deposit = get(args, "_proof_facts").and_then(|facts| get(facts, "deposit"));
+        if let Some(deposit) = deposit {
+            replace(&mut copy, "deposit", deposit.clone());
+        }
         let facts = get(args, "_proof_facts")
             .map(|facts| path(doc, facts))
             .or_else(|| totals(doc));
@@ -81,19 +88,25 @@ fn path(doc: &Document, facts: &Value) -> Value {
     let number = |key| py_str(value(facts, key)).parse::<u64>().unwrap_or(0);
     let sats = number("sats");
     let btc = format!("{}.{:08}", sats / 100_000_000, sats % 100_000_000);
-    let btc = btc.parse::<Decimal>().unwrap_or_else(|_| Decimal::zero());
+    let btc = btc.trim_end_matches('0').trim_end_matches('.');
+    let places = btc.split_once('.').map_or(0, |(_, places)| places.len());
+    let btc = btc.parse().unwrap_or_else(|_| Decimal::zero());
     let fact =
         |label: &str, shown: String| obj([("label", s(doc.lang.t(label))), ("value", s(shown))]);
     let mut out = vec![
         fact(
             "proof.funds.deposit",
-            format!("{} BTC", doc.lang.number(&btc, 8)),
+            format!("{} BTC", doc.lang.number(&btc, places as _)),
         ),
         fact(
             "proof.funds.transactions",
             number("transactions").to_string(),
         ),
     ];
+    let since = kassiber_rates::time::epoch(number("since") as i64);
+    if let Some(year) = since.as_deref().and_then(|time| time.get(..4)) {
+        out.push(fact("proof.funds.since", year.to_owned()));
+    }
     if number("stated") > 0 {
         out.push(fact("proof.funds.stated", number("stated").to_string()));
     }

@@ -41,6 +41,8 @@ pub(super) fn funds(
         ("sats", Value::Int(evidence.sats.into())),
         ("transactions", Value::Int(evidence.transactions.into())),
         ("stated", Value::Int(evidence.stated.into())),
+        ("since", Value::Int(evidence.since.into())),
+        ("deposit", kassiber_envelope::s(evidence.deposit_id())),
     ]);
     let pending = kassiber_reports::export_request::admitted(conn, || {
         prepare_proof(conn, command, args, root, &ReportSources, Some(facts))

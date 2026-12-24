@@ -94,6 +94,7 @@ pub static JA: &[(&str, &str)] = &[
     ("proof.funds.deposit", "入金"),
     ("proof.funds.transactions", "つながった取引"),
     ("proof.funds.stated", "保有者の申告によるつながり"),
+    ("proof.funds.since", "最も古い年"),
     ("proof.verify", "元のPDFをKassiberまたは次のページで確認できます。"),
     ("check.preview", "プレビューのみ"),
     ("check.on_export", "PDFのエクスポート時にQRコードが生成されます。"),
